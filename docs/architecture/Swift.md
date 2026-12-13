@@ -1,124 +1,58 @@
 # [SWIFT]
 
-Target taxonomy, SwiftPM C and Objective-C++ layout, macro and plugin placement, visibility, errors, and checks for `libs/swift/`.
+Categories, target boundaries, layout, and visibility of `libs/swift/`.
 
-## [01]-[TAXONOMY]
+## [01]-[CATEGORIES]
 
-Place Swift targets at `libs/swift/<category>/<Target>/` and group concepts inside each SDK by domain. `Package.swift` defines the target and product graph.
+Targets sit at `libs/swift/<category>/<Target>/` under these categories:
 
-| [INDEX] | [CATEGORY]      | [TARGETS]                                                | [BOUNDARY]                                    |
-| :-----: | :-------------- | :------------------------------------------------------- | :-------------------------------------------- |
-|  [01]   | `developer`     | `CodingMacros`, `MetalShaderPlugin`, `MetalCompiler`     | Compiler macros and shader builds             |
-|  [02]   | `graphics`      | `Color`, `Rendering`, `ShaderLayout`                     | Color science, rendering, shader data layouts |
-|  [03]   | `hid`           | `Keyboard`, `Pointer`                                    | Keyboard and pointer models                   |
-|  [04]   | `macos`         | `Applications`, `Automation`, `DarwinExports`, `Desktop` | App services and automation                   |
-|  [05]   | `macos`         | `Hosting`, `PrivateSPI`, `WindowControl`, `WindowServer` | Hosting and windowing                         |
-|  [06]   | `network`       | `RPC`                                                    | Transport protocols and codecs                |
-|  [07]   | `serialization` | `Encoding`                                               | Serialization and shared error encoding       |
-|  [08]   | `storage`       | `Caching`                                                | Cache policies and storage                    |
-|  [09]   | `system`        | `Concurrency`, `DarwinC`, `Files`, `Host`, `Processes`   | Headless OS primitives                        |
-|  [10]   | `text`          | `Search`                                                 | Text search and ranking                       |
-|  [11]   | `ui`            | `Canvas`, `Effects`, `Interface`                         | AppKit and SwiftUI components                 |
+| [INDEX] | [CATEGORY]      | [FIELD]                                                           |
+| :-----: | :-------------- | :---------------------------------------------------------------- |
+|  [01]   | `developer`     | Compiler macros and build tool plugins                            |
+|  [02]   | `graphics`      | Color science, rendering, and GPU buffer layouts                  |
+|  [03]   | `hid`           | Keyboards and pointing devices                                    |
+|  [04]   | `macos`         | Application services, automation, hosting, desktop, and windowing |
+|  [05]   | `network`       | Transport protocols and codecs                                    |
+|  [06]   | `serialization` | Encodings and the error forms every target encodes                |
+|  [07]   | `storage`       | Cache policies and stores                                         |
+|  [08]   | `system`        | Headless OS primitives: processes, files, concurrency, host state |
+|  [09]   | `text`          | Text search and ranking                                           |
+|  [10]   | `ui`            | AppKit and SwiftUI components, canvases, and effects              |
 
-- Apple events and trust belong to `Applications`, the automation server to `Automation`, and launchd, diagnostics, and telemetry to `Hosting`
-- `Desktop` owns displays, login sessions, and layout models. `WindowServer` owns native operations, accessibility, capture, and permissions
-- `WindowControl` composes input, layout, and overlays with `WindowServer`, `Interface`, and `Effects`
-- `WindowController.run()` owns input and window observation. Use `execute` for commands and `snapshots()` for the latest desktop state
-- `Interface` and `Canvas` use `Desktop` models. In `Interface`, `WindowRoot` scopes commands, overlays, and input to each window
-- `StatusItemSession` owns status item and panel or menu presentation
+Targets of `macos` divide its field:
+- `Applications` holds Apple events and trust, `Automation` the automation server, and `Hosting` launchd, diagnostics, and telemetry
+- `Desktop` holds display, login session, and layout models, and `WindowServer` native window operations, accessibility, capture, and permissions
+- `WindowControl` composes input, layout, and overlays over `WindowServer`, and `PrivateSPI` holds private framework calls and their weak linkage
 
-## [02]-[PROMOTION]
+## [02]-[TARGETS]
 
-Target splits, merges, and promotions follow dependency, linkage, and consumer boundaries.
-
-| [INDEX] | [ACTION]         | [CONDITION]                                       | [EXAMPLE]                                               |
-| :-----: | :--------------- | :------------------------------------------------ | :------------------------------------------------------ |
-|  [01]   | Create category  | Targets enter an unrepresented shared domain      | Compiler and build plugins belong in `developer/`       |
-|  [02]   | Promote nested   | Reusable domain has independent dependencies      | Headless color math belongs in `graphics/Color/`        |
-|  [03]   | Split by linkage | Part of a domain requires distinct native linkage | `macos/PrivateSPI` isolates weak framework linkage      |
-|  [04]   | Merge targets    | Clients use them together and build needs align   | Theme, commands, and panels belong to `Interface`       |
-|  [05]   | Merge macros     | Macro executables share `SwiftSyntax` helpers     | `CodingMacros` registers error and tagged coding macros |
-
-Keep each type with its consuming domain. Split targets at independent dependency, linkage, or build requirements, including resource processing.
+Root `Package.swift` declares each target and publishes it as a library product of its own name:
+- Targets split where part of a domain needs its own linkage, resource processing, or dependencies
+- `DarwinExports` publishes a dynamic library, and `DarwinExportsABI` its C declarations
+- One `.macro` target registers every attached macro through one `CompilerPlugin`, and build tools take `.plugin` targets in `developer/`
+- Swift GPU layouts sit as C headers in `ShaderLayout`, and `libs/cpp/graphics/` layouts import through `.systemLibrary` and `ImagingLayout`
+- Suites are `<Target>Tests` targets under `tests/libs/swift/<category>/<Target>/`
 
 ## [03]-[TARGET_LAYOUT]
 
-- Place root types at the target root and group domain files in folders (`Tokens/`, `Documents/`)
-- Place Clang sources at the target root and public headers, module maps, and API notes in the default `include/` directory
-- Define shared GPU buffer layouts in C headers and give them Swift names through API Notes
-- `ShaderLayout/layout.c` asserts inline buffer size limits
-- Header-only imports use `.systemLibrary` at the module map directory
-- `DarwinC` and `DarwinExportsABI` point at their owners' `include/` directories
-- `ShadingLayout` and `VectorLayout` import header sets in `libs/cpp/graphics/`
-- `ImagingLayout` compiles `pixel_format.m` and sets `publicHeadersPath` to `.` in `libs/cpp/graphics/imaging/`
-- Keep headers compatible with Swift's Clang importer. `Package.swift` selects the C and C++ dialects for compiled sources
-- One `.macro` target uses one `CompilerPlugin` to register its attached macros, with `internal` syntax helpers
-- Put `Localizable.xcstrings` in the target that displays its strings
+Target roots hold root types, and domain folders group the rest:
+- Clang sources sit at the target root, and public headers, module maps, and API notes in its `include/`
+- Header-only C modules are `.systemLibrary` targets at their module map folder
+- `Localizable.xcstrings` sits in the target displaying its strings
+- Shaders sit in the target's `Metal/` folder, which `Package.swift` excludes and `MetalShaderPlugin` compiles into the target's `default.metallib`
+- `Metal/Inputs.xcfilelist` adds shared shader folders to a target, and `Metal/metal.rsp` sets its compiler options
+- Each target declares its errors beside the operations throwing them, over `DomainError` and `ErrorReason` in `Encoding`'s `Error/` folder
 
-```text
-libs/swift/macos/PrivateSPI/
-├── include/
-│   ├── module.modulemap
-│   ├── accessibility.h
-│   └── window_server.h
-└── window_server.mm
-```
+## [04]-[VISIBILITY]
 
-`MetalShaderPlugin` compiles `.metal` files from SwiftPM sources outside resource processing, generated sources, `Metal/`, and the optional input list into a `default.metallib` for each target. `Rendering` and `Effects` exclude `Metal/` in `Package.swift` and load their libraries through `Bundle.module`.
+Access levels and imports draw each target's surface:
+- `public` marks entry points and types clients name, `package` declarations other targets use, and `internal` the rest
+- `public import` serves modules whose types public signatures name, and `internal import` implementation dependencies
+- Clients naming a native type import its layout or `DarwinC` product directly
 
-- Add shared shader files or directories to `Metal/Inputs.xcfilelist`, one path per line relative to `Metal/`
-- `Rendering` lists shared imaging and vector directories. `Effects` gets `Rendering`'s `Metal/` headers through dependency include paths
-- `MetalShaderPlugin` reads `.config/xcode/metal.cfg` and `MACOSX_DEPLOYMENT_TARGET` in `.config/xcode/xcode.xcconfig` when present
-- Set target-specific compiler options in `Metal/metal.rsp`
-- `MetalCompiler` keys AIR reuse on reported dependencies, input fingerprints, invocation options, and driver, compiler, and SDK identity
+## [05]-[ENFORCEMENT]
 
-## [04]-[VISIBILITY_AND_LINKAGE]
-
-Declare `public` entry points and the types clients must name, including configuration and thrown errors. Expose initializers for values clients construct.
-
-- Use `package` for declarations other targets in the package use and `internal` for module-local declarations
-- Import modules directly for the types and members a file uses. Use `public import` when public signatures name their types
-- Use `internal import` for implementation dependencies, including `WindowServer`'s import of `PrivateSPI`
-- Add the corresponding layout or `DarwinC` product when a client imports a native type. Metal benchmarks use `ShaderLayout` and `TestSupport`
-- Import `DarwinExportsABI` for C declarations and link the dynamic `DarwinExports` product for implementations
-- `PrivateSPI` owns the private framework search path and weak linkage. Guard calls to weak symbols with `#_hasSymbol` or a native availability check
-
-## [05]-[API_REDUCTION]
-
-Use value types and narrow access to model each SDK. Use generics for shared behavior and attached macros for recurring declarations derived from syntax.
-
-| [INDEX] | [BLOAT_PATTERN]                                   | [REBUILD]                                  |
-| :-----: | :------------------------------------------------ | :----------------------------------------- |
-|  [01]   | Single-implementation `*Backend` mock protocol    | Pass closures or a value witness struct    |
-|  [02]   | Repeated error storage and Foundation witnesses   | `@ErrorStorage` on the concrete error type |
-|  [03]   | Mirrors of SDK enums                              | SDK types                                  |
-|  [04]   | Mixed model, transition, and persistence code     | Files grouped by domain responsibility     |
-|  [05]   | Conditional assignments or repeated error mapping | `switch` expressions and typed `throws(E)` |
-
-## [06]-[ERRORS]
-
-Use validated inputs, `Optional` for absence, and typed `throws` for failures. Pass through a host error when it fully describes the failure and use a concrete domain error when callers need domain context.
-
-- `serialization/Encoding/Error/` owns `DomainError`, `ErrorReason`, `AggregateError`, `EncodedError`, and `StatusCode`
-- Domain failures sit with their operations (`SearchError` in `Search`, `MachStatus` in `Processes`)
-- Declare `DomainError` on the concrete error type (`ThemeStore` throws `ThemeError`)
-- Apply `@ErrorStorage` for `subject`, `reason`, their initializer, and Foundation witnesses on the declaring type
-- `@ErrorReason` derives case names, encoded values, and underlying errors. For a nested `Reason`, its tag defaults to the enclosing type name
-- `StatusCode` structs supply the native status name
-- For enum-backed `StatusCode` storage, use `@ErrorStorage(CGError.self, value: \.rawValue)`
-- For integer-backed `StatusCode` storage, use `@ErrorStorage(OSStatus.self, domain: NSOSStatusErrorDomain)`
-- `ClassifyingError` types implement `init(subject:classifying:)`, and `catching(subject:_:)` keeps failures already of that type
-- Use `catching(subject:as:_:)` for an operation-specific mapping
-
-## [07]-[ENFORCEMENT]
-
-Checks cover Swift targets and their native boundaries.
-
-| [INDEX] | [CHECKER]                    | [ENFORCED_INVARIANTS]                                                                |
-| :-----: | :--------------------------- | :----------------------------------------------------------------------------------- |
-|  [01]   | `swiftc`                     | Language features, strict memory safety, and warnings as errors from `Package.swift` |
-|  [02]   | `swiftlint lint`             | `only_rules` in `.config/swiftlint.yml`                                              |
-|  [03]   | `swift format lint --strict` | Formatting and rules in `.config/swift-format.json`                                  |
-|  [04]   | `ast-grep`                   | Concurrency, Metal, SwiftUI, and syntax rules in `tools/ast-grep/rules/swift/`       |
-|  [05]   | `clang-tidy` via Nx          | `CustomChecks` in `.clang-tidy` with `Package.swift` flags for Clang targets         |
-|  [06]   | `nx conformance:check`       | Rules `nx.json` `conformance.rules` lists from `tools/conformance/`                  |
+| [INDEX] | [CHECK]                    | [REFUSES]                                            | [SOURCE]                        |
+| :-----: | :------------------------- | :--------------------------------------------------- | :------------------------------ |
+|  [01]   | `InternalImportsByDefault` | Public signatures naming an internally imported type | `Package.swift` `swiftSettings` |
+|  [02]   | `MemberImportVisibility`   | Members of modules a file does not import            | `Package.swift` `swiftSettings` |

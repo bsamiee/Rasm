@@ -3,7 +3,7 @@
 Checker choice per defect, files each language's checkers read, and division of work between `hk` and Nx.
 
 - Use `docs/typescript/Quality.md` for TypeScript, stylesheet, markup, and bundle checks
-- Use `docs/architecture/<language>.md` for invariants each language enforces
+- Use `docs/architecture/<language>.md` for categories and package boundaries of each language
 - Use `docs/Nx.md` for target hashing and selection
 
 ## [01]-[CHOICE]
