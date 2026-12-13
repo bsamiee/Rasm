@@ -23,8 +23,8 @@ internal sealed class DefinedContentSerializer(SerializerRow row)
 
     // --- [REGISTRATION]
 
-    public IO<Unit> Registered =>
-        Products.Accepted(() => RegisterSerializer(Session.PlugIn.Id)).Catch(error => IO.lift(() => Destroy(this)) >> IO.fail<Unit>(error)).As();
+    public IO<Unit> Registered
+        => Products.Accepted(() => RegisterSerializer(Session.PlugIn.Id)).Catch(error => IO.lift(() => Destroy(this)) >> IO.fail<Unit>(error)).As();
 
     // --- [DESCRIPTIONS]
 
@@ -34,15 +34,15 @@ internal sealed class DefinedContentSerializer(SerializerRow row)
 
     // --- [CALLBACKS]
 
-    public override RenderContent? Read(string pathToFile) =>
-        Session.Run(
+    public override RenderContent? Read(string pathToFile)
+        => Session.Run(
             row.Read.Traverse(read => OnFile(pathToFile, RhinoReason.Unreadable, Products.Transfer(() => read(pathToFile), static created =>
                     IO.lift(() => Fault.Unless(Contents.RuntimeSerialNumber(created) > 0, RhinoReason.Invalid, created.Id).Map(_ => Contents.AutoDeleting(created, autoDelete: false))))))
                 .As().Map(static held => held.ValueUnsafe()),
             failed: null);
 
-    public override bool Write(string pathToFile, RenderContent renderContent, CreatePreviewEventArgs? previewArgs) =>
-        Session.Run(
+    public override bool Write(string pathToFile, RenderContent renderContent, CreatePreviewEventArgs? previewArgs)
+        => Session.Run(
             row.Write.Traverse(write => OnFile(pathToFile, RhinoReason.Unwritable, write(pathToFile, renderContent, Optional(previewArgs)))).As().Map(static written => written.IsSome),
             failed: false);
 

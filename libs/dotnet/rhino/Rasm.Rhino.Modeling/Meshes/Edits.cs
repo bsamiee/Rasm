@@ -16,8 +16,8 @@ public sealed partial class QuadSplit {
     public static readonly QuadSplit MinimumNormalAngle = new(5);
     public static readonly QuadSplit MaximumNormalAngle = new(6);
 
-    public Step<Mesh> Triangulate(Option<double> planarTolerance, Option<double> angleTolerance) =>
-        Step.Count<Mesh>(mesh => mesh.Faces.ConvertNonPlanarQuadsToTriangles(Conversions.Unset(planarTolerance), Conversions.Unset(angleTolerance), Key), static count => count >= 0);
+    public Step<Mesh> Triangulate(Option<double> planarTolerance, Option<double> angleTolerance)
+        => Step.Count<Mesh>(mesh => mesh.Faces.ConvertNonPlanarQuadsToTriangles(Conversions.Unset(planarTolerance), Conversions.Unset(angleTolerance), Key), static count => count >= 0);
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -28,8 +28,8 @@ public abstract partial record FacePatch {
 
     public sealed record ThreeVertices(ComponentIndex A, ComponentIndex B, ComponentIndex C) : FacePatch;
 
-    public Step<Mesh> Patch =>
-        Switch(
+    public Step<Mesh> Patch
+        => Switch(
             vertexEdge: static patch => (Corners: Seq(patch.Vertex), Edges: Seq(patch.Edge)),
             twoEdges: static patch => (Corners: Seq<ComponentIndex>(), Edges: Seq(patch.EdgeA, patch.EdgeB)),
             threeVertices: static patch => (Corners: Seq(patch.A, patch.B, patch.C), Edges: Seq<int>())) switch {
@@ -51,8 +51,8 @@ public static class MeshEdits {
 
     // --- [REDUCTION]
 
-    public static Step<Mesh> Reduce(Func<ReduceMeshParameters> parameters, bool threaded) =>
-        Step.Derived<Mesh>(mesh =>
+    public static Step<Mesh> Reduce(Func<ReduceMeshParameters> parameters, bool threaded)
+        => Step.Derived<Mesh>(mesh =>
             from fresh in IO.lift(parameters)
             from reduced in IO.lift(env => {
                 fresh.CancelToken = env.Token;
@@ -63,34 +63,34 @@ public static class MeshEdits {
 
     // --- [COMPONENTS]
 
-    public static Step<Mesh> UnweldVertices(Seq<int> topologyVertices, bool modifyNormals) =>
-        Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, topologyVertices, (mesh, vertices) =>
+    public static Step<Mesh> UnweldVertices(Seq<int> topologyVertices, bool modifyNormals)
+        => Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, topologyVertices, (mesh, vertices) =>
             mesh.UnweldEdge(toSeq(vertices.Bind(vertex => toSeq(mesh.TopologyVertices.ConnectedEdges(vertex))).Distinct()), modifyNormals));
 
-    public static Step<Mesh> Align(double distance, bool average, Seq<int> vertices) =>
-        Step.At<Mesh>(ComponentIndexType.MeshVertex, vertices, (mesh, held) => mesh.Vertices.Align(distance, average, toSeq(Range(0, mesh.Vertices.Count)).Map(toHashSet(held).Contains)) >= 0);
+    public static Step<Mesh> Align(double distance, bool average, Seq<int> vertices)
+        => Step.At<Mesh>(ComponentIndexType.MeshVertex, vertices, (mesh, held) => mesh.Vertices.Align(distance, average, toSeq(Range(0, mesh.Vertices.Count)).Map(toHashSet(held).Contains)) >= 0);
 
-    public static Step<Mesh> Subdivide(Seq<int> faces) =>
-        Step.At<Mesh>(ComponentIndexType.MeshFace, faces, static (mesh, held) => mesh.Subdivide(held));
+    public static Step<Mesh> Subdivide(Seq<int> faces)
+        => Step.At<Mesh>(ComponentIndexType.MeshFace, faces, static (mesh, held) => mesh.Subdivide(held));
 
-    public static Step<Mesh> DeleteFaces(Seq<int> faces, bool compactVertices) =>
-        Step.At<Mesh>(ComponentIndexType.MeshFace, faces, (mesh, held) => mesh.Faces.DeleteFaces(held, compactVertices) == held.Count);
+    public static Step<Mesh> DeleteFaces(Seq<int> faces, bool compactVertices)
+        => Step.At<Mesh>(ComponentIndexType.MeshFace, faces, (mesh, held) => mesh.Faces.DeleteFaces(held, compactVertices) == held.Count);
 
     [SupportedOSPlatform("macos")]
-    public static unsafe Step<Mesh> CollapseVertex(int topologyVertex, Option<int> into) =>
-        Step.Derived<Mesh>(mesh => Native.Made<Mesh>(mesh, (source, made) =>
+    public static unsafe Step<Mesh> CollapseVertex(int topologyVertex, Option<int> into)
+        => Step.Derived<Mesh>(mesh => Native.Made<Mesh>(mesh, (source, made) =>
             NativeMethods.rasm_rhino_modeling_mesh_collapse_vertex(source, topologyVertex, into.IfNone(-1), made)));
 
     [SupportedOSPlatform("macos")]
-    public static unsafe Step<Mesh> WeldEdges(Seq<int> topologyEdges) =>
-        Step.Derived<Mesh>(mesh => Native.Made<Mesh>(mesh, (source, made) => {
+    public static unsafe Step<Mesh> WeldEdges(Seq<int> topologyEdges)
+        => Step.Derived<Mesh>(mesh => Native.Made<Mesh>(mesh, (source, made) => {
             fixed (int* edges = topologyEdges.AsSpan())
                 return NativeMethods.rasm_rhino_modeling_mesh_weld_edges(source, edges, (nuint)topologyEdges.Count, made);
         }));
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Mesh> JoinWithAttributes(Seq<Mesh> meshes, Option<Seq<Color>> missingVertexColors = default) =>
-        Native.Made<Mesh>(meshes.Count, meshes.Map<GeometryBase>(static mesh => mesh), (_, made) => {
+    public static unsafe IO<Mesh> JoinWithAttributes(Seq<Mesh> meshes, Option<Seq<Color>> missingVertexColors = default)
+        => Native.Made<Mesh>(meshes.Count, meshes.Map<GeometryBase>(static mesh => mesh), (_, made) => {
             using SimpleArrayMeshPointer inputs = new();
             meshes.Iter(mesh => inputs.Add(mesh, asConst: true));
             Seq<rasm_rhino_color> colors = missingVertexColors.IfNone(Seq<Color>())

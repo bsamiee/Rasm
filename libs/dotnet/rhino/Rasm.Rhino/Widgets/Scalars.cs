@@ -119,8 +119,8 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 
     public static Place On(Plane plane, Scalar x, Scalar y) => ((Place)plane.Origin).Offset(plane, x, y);
 
-    public static Place On(Plane plane, Scalar x, Scalar y, Scalar z) =>
-        On(plane, x, y) switch {
+    public static Place On(Plane plane, Scalar x, Scalar y, Scalar z)
+        => On(plane, x, y) switch {
             var at => new(at.X + (plane.ZAxis.X * z), at.Y + (plane.ZAxis.Y * z), at.Z + (plane.ZAxis.Z * z)),
         };
 
@@ -128,8 +128,8 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 
     public static Place Of(Part part) => new(new Scalar.Placed(part, 0), new Scalar.Placed(part, 1), new Scalar.Placed(part, 2));
 
-    public Place Offset(Plane axes, Scalar x, Scalar y) =>
-        new(X + (axes.XAxis.X * x) + (axes.YAxis.X * y), Y + (axes.XAxis.Y * x) + (axes.YAxis.Y * y), Z + (axes.XAxis.Z * x) + (axes.YAxis.Z * y));
+    public Place Offset(Plane axes, Scalar x, Scalar y)
+        => new(X + (axes.XAxis.X * x) + (axes.YAxis.X * y), Y + (axes.XAxis.Y * x) + (axes.YAxis.Y * y), Z + (axes.XAxis.Z * x) + (axes.YAxis.Z * y));
 
     public Place Toward(Place to, Scalar at) => new(X + ((to.X - X) * at), Y + ((to.Y - Y) * at), Z + ((to.Z - Z) * at));
 

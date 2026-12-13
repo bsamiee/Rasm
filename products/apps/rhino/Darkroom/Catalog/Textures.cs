@@ -130,8 +130,8 @@ internal sealed record NoiseTexture(
         (nameof(Waves), static _ => Waves), (nameof(LightLeak), static _ => LightLeak), (nameof(Flow), static _ => Flow),
         (nameof(Vortex), static _ => Vortex), (nameof(Smoke), static _ => Smoke), (nameof(Mist), static _ => Mist)];
 
-    public static Fin<Option<PixelPass>> Pass(NoiseTexture state, PixelPass input, PassContext context) =>
-        RampTables.Of(state.Colors, context.Working).Map(colors => Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.NoiseLayer(
+    public static Fin<Option<PixelPass>> Pass(NoiseTexture state, PixelPass input, PassContext context)
+        => RampTables.Of(state.Colors, context.Working).Map(colors => Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.NoiseLayer(
             state.Noise, state.WarpBasis, state.Warp, state.Timing.At(context).TotalSeconds, state.Placement.Frame(context.Extent), NoiseStream.NoiseTexture.Seed(state.Seed), colors,
             state.Incandescence.Map(emission => emission.Glow(context.Working)), context.Encoding, state.VortexShape, state.Envelope, state.Extinction)))));
 }

@@ -205,8 +205,8 @@ public sealed class ScalerCoreImagePresenterTests {
         return texture;
     }
 
-    private static void AssertOidnClose(Vector3[] expected, PixelFrame actual, float tolerance) =>
-        Assert.AreSequenceEqual(
+    private static void AssertOidnClose(Vector3[] expected, PixelFrame actual, float tolerance)
+        => Assert.AreSequenceEqual(
             expected,
             MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(static pixel => pixel.AsVector3()),
             EqualityComparer<Vector3>.Create((reference, pixel) => Vector3.LessThanOrEqualAll(Vector3.Abs(pixel - reference) / Vector3.Max(Vector3.One, Vector3.Abs(reference)), new Vector3(tolerance))),

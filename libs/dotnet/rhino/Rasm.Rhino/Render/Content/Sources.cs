@@ -14,11 +14,11 @@ public static class Contents {
 
     // --- [KINDS]
 
-    internal static RenderContentKind KindOf(RenderContent content) =>
-        ByKind(content, static _ => RenderContentKind.Material, static _ => RenderContentKind.Environment, static _ => RenderContentKind.Texture);
+    internal static RenderContentKind KindOf(RenderContent content)
+        => ByKind(content, static _ => RenderContentKind.Material, static _ => RenderContentKind.Environment, static _ => RenderContentKind.Texture);
 
-    private static TResult ByKind<TResult>(RenderContent content, Func<RenderMaterial, TResult> material, Func<RenderEnvironment, TResult> environment, Func<RenderTexture, TResult> texture) =>
-        content switch {
+    private static TResult ByKind<TResult>(RenderContent content, Func<RenderMaterial, TResult> material, Func<RenderEnvironment, TResult> environment, Func<RenderTexture, TResult> texture)
+        => content switch {
             RenderMaterial found => material(found),
             RenderEnvironment found => environment(found),
             RenderTexture found => texture(found),
@@ -27,15 +27,15 @@ public static class Contents {
 
     // --- [ROWS]
 
-    public static IO<Seq<RenderContent>> Rows(RhinoDoc doc, RenderContentKind kinds) =>
-        IO.lift(() => Seq<(RenderContentKind Kind, IEnumerable<RenderContent> Table)>(
+    public static IO<Seq<RenderContent>> Rows(RhinoDoc doc, RenderContentKind kinds)
+        => IO.lift(() => Seq<(RenderContentKind Kind, IEnumerable<RenderContent> Table)>(
                 (RenderContentKind.Material, doc.RenderMaterials), (RenderContentKind.Environment, doc.RenderEnvironments), (RenderContentKind.Texture, doc.RenderTextures))
             .Filter(row => kinds.HasFlag(row.Kind))
             .Bind(static row => toSeq(row.Table))
             .Strict());
 
-    public static IO<RenderContent> Resolve(RhinoDoc doc, RenderContentKind kinds, ComponentRef<RenderContent> row, Seq<string> slots) =>
-        from top in row.Switch(
+    public static IO<RenderContent> Resolve(RhinoDoc doc, RenderContentKind kinds, ComponentRef<RenderContent> row, Seq<string> slots)
+        => from top in row.Switch(
                 (Doc: doc, Kinds: kinds),
                 byId: static (state, byId) => IO.lift(() => Optional(RenderContent.FromId(state.Doc, byId.Id)).Filter(found => state.Kinds.HasFlag(KindOf(found)))),
                 byIndex: static (state, byIndex) => Rows(state.Doc, state.Kinds).Map(rows => rows.At(byIndex.Index)),
@@ -50,8 +50,8 @@ public static class Contents {
 
     // --- [LIFECYCLE]
 
-    public static RenderContent? FromXml([StringSyntax(StringSyntaxAttribute.Xml)] string xml, RhinoDoc? doc) =>
-        RenderContent.FromXml(xml, doc) is { } floating ? AutoDeleting(floating, autoDelete: true) : null;
+    public static RenderContent? FromXml([StringSyntax(StringSyntaxAttribute.Xml)] string xml, RhinoDoc? doc)
+        => RenderContent.FromXml(xml, doc) is { } floating ? AutoDeleting(floating, autoDelete: true) : null;
 
     internal static RenderContent AutoDeleting(RenderContent content, bool autoDelete) {
         AutoDelete(content, autoDelete);
@@ -66,30 +66,30 @@ public static class Contents {
 
     // --- [TABLES]
 
-    public static IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents) =>
-        WithinTableChange(doc, Products.Each(contents.Map(content =>
+    public static IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents)
+        => WithinTableChange(doc, Products.Each(contents.Map(content =>
             Products.Accepted(() => ByKind(content, doc.RenderMaterials.Add, doc.RenderEnvironments.Add, doc.RenderTextures.Add))))).Map(unit);
 
-    public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds) =>
-        (from rows in Rows(doc, kinds)
+    public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
+        => (from rows in Rows(doc, kinds)
          from undo in use(() => new ContentUndoHelper(doc))
          from purged in WithinTableChange(doc, Products.Each(rows
              .Filter(static content => content.UseCount() is 0 && !content.IsDefaultInstance && !content.IsHiddenByAutoDelete)
              .Map(content => Removed(doc, undo, content))))
          select purged).Bracket();
 
-    private static IO<Guid> Removed(RhinoDoc doc, ContentUndoHelper undo, RenderContent content) =>
-        (from recorded in IO.lift(() => undo.ModifyContent(content))
+    private static IO<Guid> Removed(RhinoDoc doc, ContentUndoHelper undo, RenderContent content)
+        => (from recorded in IO.lift(() => undo.ModifyContent(content))
          from removed in use(Products.Accepted(() => ByKind(content, doc.RenderMaterials.Remove, doc.RenderEnvironments.Remove, doc.RenderTextures.Remove)).Map(_ => content))
          select removed.Id).Bracket();
 
-    private static IO<T> WithinTableChange<T>(RhinoDoc doc, IO<T> body) =>
-        IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)) >> body.Finally(IO.lift(doc.RenderMaterials.EndChange));
+    private static IO<T> WithinTableChange<T>(RhinoDoc doc, IO<T> body)
+        => IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)) >> body.Finally(IO.lift(doc.RenderMaterials.EndChange));
 
     // --- [EDITS]
 
-    public static IO<RenderContent> Edit(RenderContent content, RenderContent.ChangeContexts cc, Seq<Step<RenderContent>> steps) =>
-        (from undo in IO.lift(() => Optional(content.DocumentOwner)).Bind(static owner => owner.Traverse(static doc => use(() => new ContentUndoHelper(doc))).As())
+    public static IO<RenderContent> Edit(RenderContent content, RenderContent.ChangeContexts cc, Seq<Step<RenderContent>> steps)
+        => (from undo in IO.lift(() => Optional(content.DocumentOwner)).Bind(static owner => owner.Traverse(static doc => use(() => new ContentUndoHelper(doc))).As())
          from recorded in IO.lift(() => undo.Iter(held => held.ModifyContent(content)))
          from edited in (from begun in IO.lift(() => content.BeginChange(cc))
                          from ended in Products.Released(content.EndChange)
@@ -97,15 +97,15 @@ public static class Contents {
                          select staged).Bracket()
          select edited).Bracket();
 
-    public static Step<RenderContent> Child(Func<RenderContent?> make, string slot, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        new(target => Products.Transfer(make, child => Products.Accepted(() => target.SetChild(child, slot), member, line), member, line).Map(_ => target), (member, line));
+    public static Step<RenderContent> Child(Func<RenderContent?> make, string slot, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => new(target => Products.Transfer(make, child => Products.Accepted(() => target.SetChild(child, slot), member, line), member, line).Map(_ => target), (member, line));
 
     // --- [CHOOSERS]
 
     public static IO<(Utilities.ContentNewExistingResults Choice, Seq<Guid> Contents)> ShowContentNewExistingBrowser(
         RhinoDoc doc, Option<Guid> defaultType, Option<Guid> defaultInstance, RenderContentKind kinds, Utilities.ContentNewExistingFlags flags,
-        Option<string> presetCategory, Seq<string> categories, Seq<Guid> types) =>
-        IO.lift(() => Utilities.ShowContentNewExistingBrowser(
+        Option<string> presetCategory, Seq<string> categories, Seq<Guid> types)
+        => IO.lift(() => Utilities.ShowContentNewExistingBrowser(
                 doc, Conversions.Unset(defaultType), Conversions.Unset(defaultInstance), kinds, flags, Conversions.Unset(presetCategory), categories, types, out Guid[] contents)
             is not Utilities.ContentNewExistingResults.None and var choice ? Fin.Succ((Choice: choice, Contents: toSeq(contents))) : Errors.Cancelled);
 }

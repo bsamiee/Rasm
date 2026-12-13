@@ -53,34 +53,34 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public SettingsNode Child(string key) => this with { Path = Path.Add(key) };
 
-    public IO<Option<PersistentSettings>> Existing =>
-        IO.lift(() => Root.Settings.Map(root => Path.Fold(Some(root), static (held, key) =>
+    public IO<Option<PersistentSettings>> Existing
+        => IO.lift(() => Root.Settings.Map(root => Path.Fold(Some(root), static (held, key) =>
             held.Bind(parent => Conversions.Present(parent.TryGetChild(key, out PersistentSettings child), child)))));
 
-    public IO<PersistentSettings> Created =>
-        IO.lift(() => Root.Settings.Map(root => Path.Fold(root, static (parent, key) => parent.AddChild(key))));
+    public IO<PersistentSettings> Created
+        => IO.lift(() => Root.Settings.Map(root => Path.Fold(root, static (parent, key) => parent.AddChild(key))));
 
-    public IO<Unit> Delete(string key) =>
-        from found in Existing
+    public IO<Unit> Delete(string key)
+        => from found in Existing
         from deleted in IO.lift(() => found.Filter(node => node.ChildKeys.Contains(key)).Iter(node => node.DeleteChild(key)))
         select deleted;
 
     // --- [READS]
 
-    public IO<Option<T>> Default<T>(string key) where T : notnull =>
-        from found in Existing
+    public IO<Option<T>> Default<T>(string key) where T : notnull
+        => from found in Existing
         from value in IO.lift(() => found.Bind(node => SettingOverloads<T>.Default(node, key)))
         select value;
 
-    public IO<Seq<(string Key, Option<Type> Type)>> Keys =>
-        from found in Existing
+    public IO<Seq<(string Key, Option<Type> Type)>> Keys
+        => from found in Existing
         from keys in IO.lift(() => found.ToSeq()
             .Bind(static node => Names(node).Values.Map(key => (Key: key, Type: Conversions.Present(node.TryGetSettingType(key, out Type type), type))))
             .Strict())
         select keys;
 
-    public IO<Seq<SettingsNode>> Children =>
-        from found in Existing
+    public IO<Seq<SettingsNode>> Children
+        => from found in Existing
         from children in IO.lift(() => found.ToSeq().Bind(static node => toSeq(node.ChildKeys)).Map(Child).Strict())
         select children;
 
@@ -90,11 +90,11 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public HostEvent<Unit> Saved => Saves.Signal;
 
-    public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino =>
-        Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
+    public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino
+        => Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
 
-    private HostEvent<PersistentSettingsSavedEventArgs> Saves =>
-        OwnedByRhino
+    private HostEvent<PersistentSettingsSavedEventArgs> Saves
+        => OwnedByRhino
             ? s_rhinoSaves
             : new($"{Root}.{nameof(PlugIn.SettingsSaved)}", deliver =>
                 IO.lift(() => Root.Owner).Bind(found => found.Match(
@@ -116,8 +116,8 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 internal sealed class PersistentSettingsConfigurationProvider(Func<PersistentSettings> root) : ConfigurationProvider {
     public override void Load() => Data = new Dictionary<string, string?>(Rows(root(), []), StringComparer.OrdinalIgnoreCase);
 
-    private static Seq<KeyValuePair<string, string?>> Rows(PersistentSettings settings, Seq<string> path) =>
-        SettingsNode.Names(settings) switch {
+    private static Seq<KeyValuePair<string, string?>> Rows(PersistentSettings settings, Seq<string> path)
+        => SettingsNode.Names(settings) switch {
             var (children, values) =>
                 values.Choose(key => SettingOverloads<string>.Read(settings, key).Map(value => KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)value)))
                 + children.Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child))).Bind(row => Rows(row.Child, path.Add(row.Key))),
@@ -143,8 +143,8 @@ internal static class SettingOverloads<T> where T : notnull {
         || Bound<Func<PersistentSettings, string, T, T>>(static _ => true)
             .Map(static Action<PersistentSettings, string, T> (read) => (settings, key, fallback) => read(settings, key, fallback));
 
-    private static Option<TDelegate> Bound<TDelegate>(Func<string, bool> named) where TDelegate : Delegate =>
-        from signature in Optional(typeof(TDelegate).GetMethod(nameof(Action.Invoke)))
+    private static Option<TDelegate> Bound<TDelegate>(Func<string, bool> named) where TDelegate : Delegate
+        => from signature in Optional(typeof(TDelegate).GetMethod(nameof(Action.Invoke)))
         from method in toSeq(typeof(PersistentSettings).GetMethods(BindingFlags.Public | BindingFlags.Instance))
             .Filter(method => method.IsGenericMethodDefinition == typeof(T).IsEnum && named(method.Name))
             .Map(static method => method.IsGenericMethodDefinition ? method.MakeGenericMethod(typeof(T)) : method)
@@ -159,8 +159,8 @@ internal static class SettingOverloads<T> where T : notnull {
 
     internal static Option<T> Read(PersistentSettings settings, string key) => s_reader.Bind(read => Present(read, settings, key));
 
-    internal static Option<T> Default(PersistentSettings settings, string key) =>
-        typeof(T).IsEnum
+    internal static Option<T> Default(PersistentSettings settings, string key)
+        => typeof(T).IsEnum
             ? Conversions.Present(settings.TryGetDefault(key, out int stored), stored).Map(static held => (T)Enum.ToObject(typeof(T), held))
             : s_defaultReader.Bind(read => Present(read, settings, key));
 
@@ -171,6 +171,6 @@ internal static class SettingOverloads<T> where T : notnull {
         return rule.Iter(check => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue)));
     }
 
-    private static Option<T> Present(SettingRead<T> read, PersistentSettings settings, string key) =>
-        read(settings, key, out T value) && value is not (null or string { Length: 0 }) ? Some(value) : None;
+    private static Option<T> Present(SettingRead<T> read, PersistentSettings settings, string key)
+        => read(settings, key, out T value) && value is not (null or string { Length: 0 }) ? Some(value) : None;
 }

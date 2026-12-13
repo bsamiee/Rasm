@@ -35,8 +35,8 @@ internal sealed record FlareSource(FlareAnchor Anchor, Vector2 Position, bool Oc
 
     public Seq<GuideRole> Guides => Occlusion ? Anchor.Occluders : [];
 
-    public Fin<Option<(LightAnchor Anchor, Option<PixelPass> Depth)>> Located(PassContext context) =>
-        Anchor.Locate(Position, Light, context).Map(located =>
+    public Fin<Option<(LightAnchor Anchor, Option<PixelPass> Depth)>> Located(PassContext context)
+        => Anchor.Locate(Position, Light, context).Map(located =>
             from anchor in located
             from depth in Guides.IsEmpty ? Some(Option<PixelPass>.None) : context.Guide(GuideRole.Depth).Map(static guide => Some(guide))
             select (anchor, depth));
@@ -79,13 +79,13 @@ internal sealed record LensFlare(
 
     public static Seq<GuideRole> Guides(LensFlare state) => state.Source.Guides;
 
-    public static Fin<Option<PixelPass>> Pass(LensFlare state, PixelPass input, PassContext context) =>
-        Seq(state.Hotspot, state.Starburst, state.Bar, state.Ring, state.Ghosts).Exists(static gain => gain.IsSome)
+    public static Fin<Option<PixelPass>> Pass(LensFlare state, PixelPass input, PassContext context)
+        => Seq(state.Hotspot, state.Starburst, state.Bar, state.Ring, state.Ghosts).Exists(static gain => gain.IsSome)
             ? state.Source.Located(context).Bind(located => located.Traverse(source => state.Layered(input, source.Anchor, source.Depth, context)).As())
             : Option<PixelPass>.None;
 
-    private Fin<PixelPass> Layered(PixelPass input, LightAnchor anchor, Option<PixelPass> depth, PassContext context) =>
-        from hotspot in RampTables.Of(HotspotColors, context.Working)
+    private Fin<PixelPass> Layered(PixelPass input, LightAnchor anchor, Option<PixelPass> depth, PassContext context)
+        => from hotspot in RampTables.Of(HotspotColors, context.Working)
         from starburst in RampTables.Of(StarburstColors, context.Working)
         from bar in RampTables.Of(BarColors, context.Working)
         from ring in RampTables.Of(RingColors, context.Working)
@@ -108,8 +108,8 @@ internal sealed record LightRays(
 
     public static Seq<GuideRole> Guides(LightRays state) => state.Source.Guides;
 
-    public static Fin<Option<PixelPass>> Pass(LightRays state, PixelPass input, PassContext context) =>
-        state.Source.Located(context).Bind(located => located.Traverse(source =>
+    public static Fin<Option<PixelPass>> Pass(LightRays state, PixelPass input, PassContext context)
+        => state.Source.Located(context).Bind(located => located.Traverse(source =>
             new PixelPass.Generated(context.Extent, new ProceduralField.Rays(
                 source.Anchor, new PixelPass.Positional(input, new PositionalOperation.BrightPass(state.Threshold, state.Softness)), source.Depth, state.Tint, context.Encoding,
                 float.Truncate(state.Size * context.Extent.ShortSide), state.Jitter, float.Exp2(state.Layer.Exposure),

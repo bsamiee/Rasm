@@ -13,8 +13,8 @@ public sealed class HandlesTests {
     // --- [DECLARATIONS]
 
     [Fact]
-    public void CrownAndLobeControlsAreDeclaredOnlyWhenThereIsAChoice() =>
-        Assert.All(Seq<(Arch Arch, bool Crown, bool Lobes)>(
+    public void CrownAndLobeControlsAreDeclaredOnlyWhenThereIsAChoice()
+        => Assert.All(Seq<(Arch Arch, bool Crown, bool Lobes)>(
             (Arch.Semicircular, false, false),
             (Arch.Trefoil, true, false),
             (Arch.Multifoil, true, true)),
@@ -92,10 +92,10 @@ public sealed class HandlesTests {
 
     // --- [FIXTURES]
 
-    private static Seq<DeclaredProperty<ArchState>> Declared(ArchState state) =>
-        Hosts.Declare(state, UnitsAndTolerances.Validated(LengthUnit.Meters, Tolerances.Validated(0.001, 0.01, Math.PI / 180d).ThrowIfFail(), DistanceDisplayMode.Decimal, 3).ThrowIfFail(), ArchHandles.Of);
+    private static Seq<DeclaredProperty<ArchState>> Declared(ArchState state)
+        => Hosts.Declare(state, UnitsAndTolerances.Validated(LengthUnit.Meters, Tolerances.Validated(0.001, 0.01, Math.PI / 180d).ThrowIfFail(), DistanceDisplayMode.Decimal, 3).ThrowIfFail(), ArchHandles.Of);
 
-    private static ArchState State(Arch type, ArchForm form, bool keyed) =>
-        new(ArchChoice.First(type), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, form,
+    private static ArchState State(Arch type, ArchForm form, bool keyed)
+        => new(ArchChoice.First(type), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, form,
             ArchBody.Validated(1d, 2d, 5, keyed ? Some(Keystone.Validated(1d, 0d).ThrowIfFail()) : None).ThrowIfFail());
 }

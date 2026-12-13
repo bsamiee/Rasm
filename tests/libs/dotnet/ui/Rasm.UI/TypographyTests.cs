@@ -16,8 +16,8 @@ public sealed class TypographyTests {
     // --- [SPANS_AND_FACES]
 
     [Fact]
-    public void SpanCutConservesTextAcrossArbitraryDuplicateAndOutOfBoundsOffsets() =>
-        Gen.OneOf("alpha", "beta", "gamma", "delta", "").Array[1, 5]
+    public void SpanCutConservesTextAcrossArbitraryDuplicateAndOutOfBoundsOffsets()
+        => Gen.OneOf("alpha", "beta", "gamma", "delta", "").Array[1, 5]
             .Select(Gen.Int[-5, 35].Array[0, 10])
             .Sample(static (parts, rawOffsets) => {
                 Seq<Span> runs = toSeq(parts).Map(static text => new Span(text) { Role = StyleRole.Code }).Strict();
@@ -82,8 +82,8 @@ public sealed class TypographyTests {
 
         await Task.WhenAll(workers);
 
-        static (int LineCount, Seq<ushort> Glyphs, float Width) Snapshot(Typeset set) =>
-            (set.Lines.Count, set.Lines.Bind(static line => line.Runs.Bind(static held => toSeq(held.Run.Glyphs.ToArray()))).Strict(), set.Size.Width);
+        static (int LineCount, Seq<ushort> Glyphs, float Width) Snapshot(Typeset set)
+            => (set.Lines.Count, set.Lines.Bind(static line => line.Runs.Bind(static held => toSeq(held.Run.Glyphs.ToArray()))).Strict(), set.Size.Width);
     }
 
     // --- [WRAPPING_ELISION_AND_HIT_TESTING]

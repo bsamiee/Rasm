@@ -17,8 +17,8 @@ public abstract partial record Interior {
 
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.IsSolid).Map(_ => new Solid(brep));
 
-        public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options) =>
-            Products.Of(() => subd.ToBrep(options)).Bind(static brep => IO.lift(Validated(brep)));
+        public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options)
+            => Products.Of(() => subd.ToBrep(options)).Bind(static brep => IO.lift(Validated(brep)));
     }
 
     public sealed record Closed : Interior {
@@ -26,8 +26,8 @@ public abstract partial record Interior {
 
         public Mesh Mesh { get; }
 
-        public static Fin<Closed> Validated(Mesh mesh) =>
-            (mesh.IsClosed, mesh.IsManifold()) switch {
+        public static Fin<Closed> Validated(Mesh mesh)
+            => (mesh.IsClosed, mesh.IsManifold()) switch {
                 var held => Fault.Unless(held is (true, true), RhinoReason.Invalid, held).Map(_ => new Closed(mesh)),
             };
     }
@@ -39,20 +39,20 @@ public abstract partial record Interior {
 
         public Plane Plane { get; }
 
-        public static Fin<Planar> Validated(Curve curve, Plane plane) =>
-            (Fault.Unless(curve.IsClosed, RhinoReason.Invalid, curve.IsClosed), Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane))
+        public static Fin<Planar> Validated(Curve curve, Plane plane)
+            => (Fault.Unless(curve.IsClosed, RhinoReason.Invalid, curve.IsClosed), Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane))
                 .Apply((_, _) => new Planar(curve, plane)).As();
     }
 
-    public PointContainment Contains(Tolerances tolerances, Point3d point) =>
-        Switch(
+    public PointContainment Contains(Tolerances tolerances, Point3d point)
+        => Switch(
             (Point: point, Tolerance: tolerances.Absolute),
             solid: static (at, solid) => Classified(strictlyIn => solid.Brep.IsPointInside(at.Point, at.Tolerance, strictlyIn)),
             closed: static (at, closed) => Classified(strictlyIn => closed.Mesh.IsPointInside(at.Point, at.Tolerance, strictlyIn)),
             planar: static (at, planar) => planar.Curve.Contains(at.Point, planar.Plane, at.Tolerance));
 
-    private static PointContainment Classified(Func<bool, bool> inside) =>
-        inside(true) ? PointContainment.Inside
+    private static PointContainment Classified(Func<bool, bool> inside)
+        => inside(true) ? PointContainment.Inside
         : inside(false) ? PointContainment.Coincident
         : PointContainment.Outside;
 }
@@ -60,8 +60,8 @@ public abstract partial record Interior {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Proximity {
-    public static Fin<Option<Closest>> Nearest(GeometryBase subject, Point3d query, Option<double> limit) =>
-        subject switch {
+    public static Fin<Option<Closest>> Nearest(GeometryBase subject, Point3d query, Option<double> limit)
+        => subject switch {
             Curve curve => Found(curve.ClosestPoint(query, out double t, limit.IfNone(0d)), limit, () => new Closest(
                 curve.PointAt(t), curve is PolyCurve polycurve ? Some(new ComponentIndex(ComponentIndexType.PolycurveSegment, polycurve.SegmentIndex(t))) : None, [t], Some(curve.TangentAt(t)))),
             BrepFace face => Found(face.ClosestPointOnFace(query, out double u, out double v, limit.IfNone(0d)), limit, () => new Closest(
@@ -84,12 +84,12 @@ public static class Proximity {
             _ => Fault.Of(RhinoReason.Mismatched, subject.ObjectType),
         };
 
-    public static Fin<Option<(Point3d OnCurve, Point3d OnObject, T Geometry)>> Nearest<T>(Curve curve, Seq<T> candidates, Option<double> limit) where T : GeometryBase =>
-        Found(curve.ClosestPoints(candidates, out Point3d onCurve, out Point3d onObject, out int index, limit.IfNone(0d)), limit, () => (OnCurve: onCurve, OnObject: onObject, Geometry: candidates[index]));
+    public static Fin<Option<(Point3d OnCurve, Point3d OnObject, T Geometry)>> Nearest<T>(Curve curve, Seq<T> candidates, Option<double> limit) where T : GeometryBase
+        => Found(curve.ClosestPoints(candidates, out Point3d onCurve, out Point3d onObject, out int index, limit.IfNone(0d)), limit, () => (OnCurve: onCurve, OnObject: onObject, Geometry: candidates[index]));
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Option<(Closest A, Closest B)>> Between(Mesh a, Mesh b, Option<double> limit, bool threaded = true) =>
-        Native.WithGeometry([a, b], () => {
+    public static unsafe IO<Option<(Closest A, Closest B)>> Between(Mesh a, Mesh b, Option<double> limit, bool threaded = true)
+        => Native.WithGeometry([a, b], () => {
             rasm_rhino_mesh_proximity result = default;
             rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_meshes_closest_read((void*)Interop.NativeGeometryConstPointer(a),
                 (void*)Interop.NativeGeometryConstPointer(b), Conversions.Unset(limit), threaded, &result);
@@ -97,8 +97,8 @@ public static class Proximity {
                 : status.ToFin(limit, result).Map(static found => Some((A: Located(found.a), B: Located(found.b))));
         });
 
-    private static Closest Located(rasm_rhino_mesh_location at) =>
-        new(at.point, Some(new ComponentIndex(ComponentIndexType.MeshFace, at.face)), toSeq(((ReadOnlySpan<double>)at.weights).ToArray()), None);
+    private static Closest Located(rasm_rhino_mesh_location at)
+        => new(at.point, Some(new ComponentIndex(ComponentIndexType.MeshFace, at.face)), toSeq(((ReadOnlySpan<double>)at.weights).ToArray()), None);
 
     private static Fin<Option<Closest>> Capped(Extrusion extrusion, Point3d query, Option<double> limit) {
         using Brep? brep = extrusion.ToBrep(splitKinkyFaces: false);
@@ -107,8 +107,8 @@ public static class Proximity {
 
     private static Fin<Option<T>> Found<T>(bool found, Option<double> limit, Func<T> answer) => Found(found ? Some(answer()) : None, limit);
 
-    private static Fin<Option<T>> Found<T>(Option<T> found, Option<double> limit) =>
-        found.IsSome || limit.IsSome ? found : Fault.Of(RhinoReason.Missing, nameof(Nearest));
+    private static Fin<Option<T>> Found<T>(Option<T> found, Option<double> limit)
+        => found.IsSome || limit.IsSome ? found : Fault.Of(RhinoReason.Missing, nameof(Nearest));
 
     private static bool Inside(Point3d query, Closest at, Option<double> limit) => limit.ForAll(distance => query.DistanceTo(at.Point) <= distance);
 }

@@ -12,12 +12,12 @@ namespace Rasm.Metal;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ImageDecoding {
-    public static IO<PixelFrame> Read(string path, Option<string> layer = default) =>
-        ImageFile.Read(path, layer)
+    public static IO<PixelFrame> Read(string path, Option<string> layer = default)
+        => ImageFile.Read(path, layer)
         | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => Decoded(path));
 
-    private static IO<PixelFrame> Decoded(string path) =>
-        (from source in use(IO.lift(() => Optional(CGImageSource.FromUrl(NSUrl.FromFilename(path))).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
+    private static IO<PixelFrame> Decoded(string path)
+        => (from source in use(IO.lift(() => Optional(CGImageSource.FromUrl(NSUrl.FromFilename(path))).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
          from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, path))
          from image in use(IO.lift(() => Optional(source.CreateThumbnail((int)source.GetPrimaryImageIndex(), new CGImageThumbnailOptions {
              CreateThumbnailFromImageAlways = true, CreateThumbnailWithTransform = true, ShouldAllowFloat = true,
@@ -38,6 +38,7 @@ public static class ImageDecoding {
             context.SetBlendMode(CGBlendMode.Copy);
             context.DrawImage(new CGRect(0, 0, extent.Width, extent.Height), image);
         }
+
         ImageFile.Unassociated(MemoryMarshal.Cast<float, Vector4>(block));
     }
 }

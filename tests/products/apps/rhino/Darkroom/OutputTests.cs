@@ -16,8 +16,8 @@ public sealed class OutputTests {
     // --- [TARGETS]
 
     [Fact]
-    public void ChangingFileFormatKeepsASupportedDepthAndReplacesAnUnsupportedOne() =>
-        Assert.All(Seq<(TargetFile File, OutputDepth Original, OutputDepth Replacement)>(
+    public void ChangingFileFormatKeepsASupportedDepthAndReplacesAnUnsupportedOne()
+        => Assert.All(Seq<(TargetFile File, OutputDepth Original, OutputDepth Replacement)>(
             (TargetFile.Png, OutputDepth.Float16, OutputDepth.UInt8),
             (TargetFile.Tiff, OutputDepth.Float16, OutputDepth.Float16),
             (TargetFile.Exr, OutputDepth.UInt8, OutputDepth.Float16),
@@ -56,8 +56,8 @@ public sealed class OutputTests {
     // --- [CHANNELS]
 
     [Fact]
-    public void DepthExportPreservesDistanceAndAddsItsReciprocal() =>
-        Assert.All(Seq<(LayerReader Target, string LayerName)>(
+    public void DepthExportPreservesDistanceAndAddsItsReciprocal()
+        => Assert.All(Seq<(LayerReader Target, string LayerName)>(
             (LayerReader.Blender, "Depth"),
             (LayerReader.NukeWorld, "z")),
             static row => {
@@ -85,8 +85,8 @@ public sealed class OutputTests {
     // --- [REFERENCE_LIGHTING]
 
     [Fact]
-    public void ReferenceDistributionsReproduceEachSeedAndVaryBetweenSeeds() =>
-        Assert.All(ReferenceDistribution.Items, static distribution => {
+    public void ReferenceDistributionsReproduceEachSeedAndVaryBetweenSeeds()
+        => Assert.All(ReferenceDistribution.Items, static distribution => {
             Seq<ReferenceLighting> samples = toSeq(Enumerable.Range(0, 12).Select(distribution.Rolled)).Strict();
 
             Assert.Equal(samples, toSeq(Enumerable.Range(0, 12).Select(distribution.Rolled)).Strict());

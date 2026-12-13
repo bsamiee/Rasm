@@ -101,6 +101,7 @@ public sealed class PassGraphAndFusionTests {
             fixed (Vector4* ptr = frameB)
                 input.ReplaceRegion(MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0, (nint)ptr, (nuint)(extent.Width * sizeof(Vector4)));
         }
+
         RunOnce(encoder, pass, input, output2);
         Vector4 p1 = MetalTests.Read(output1, extent)[frameA.Length / 2];
         Vector4 p2 = MetalTests.Read(output2, extent)[frameA.Length / 2];

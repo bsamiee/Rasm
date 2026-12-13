@@ -30,8 +30,8 @@ public sealed partial class HelpTopic {
 
     internal static IO<Unit> Shown(Option<HelpTopic> row) => Of(row).Traverse(static topic => topic.Show).As().Map(unit);
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        (value, validationError) = value.TrimOrNullify() is { } trimmed
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
+        => (value, validationError) = value.TrimOrNullify() is { } trimmed
             ? (trimmed, default(Fault<RhinoReason>))
             : (value, Fault.Of(RhinoReason.Invalid, value));
 }
@@ -46,8 +46,8 @@ public sealed partial class PageDialog {
     [UseDelegateFromConstructor]
     public partial Window? WindowForPage(OptionsDialogPage page);
 
-    public IO<Unit> Open(RhinoDoc doc, string englishTitle) =>
-        IO.lift(() => Conversions.Required(RhinoGet.StringToCommandOptionName(englishTitle)))
+    public IO<Unit> Open(RhinoDoc doc, string englishTitle)
+        => IO.lift(() => Conversions.Required(RhinoGet.StringToCommandOptionName(englishTitle)))
             .Bind(name => new Macro(Command, [new ScriptStep.Literal(new ScriptValue.Named(name))]).Run(doc));
 }
 
@@ -115,16 +115,16 @@ public abstract partial record View {
         public Option<Color> NavigationColor { get; init; }
         public Seq<Page> SubPages { get; init; }
 
-        public static Page Preferences(Type key, string caption, PageDialog dialog, params Seq<Row> rows) =>
-            new() { Identity = key, Caption = caption, Kind = dialog, Commit = new CommitMode.Immediate(), Children = [ControlRows.Fixed(rows)] };
+        public static Page Preferences(Type key, string caption, PageDialog dialog, params Seq<Row> rows)
+            => new() { Identity = key, Caption = caption, Kind = dialog, Commit = new CommitMode.Immediate(), Children = [ControlRows.Fixed(rows)] };
     }
 
     public sealed record PropertiesPage : View {
         public required PageSubject Subject { get; init; }
         public Option<int> Index { get; init; }
 
-        public static PropertiesPage Of<TObject>(Type key, string caption, ObjectType supported, Func<Seq<TObject>, Seq<Row>> rows) where TObject : RhinoObject =>
-            new() {
+        public static PropertiesPage Of<TObject>(Type key, string caption, ObjectType supported, Func<Seq<TObject>, Seq<Row>> rows) where TObject : RhinoObject
+            => new() {
                 Identity = key,
                 Caption = caption,
                 Subject = new PageSubject.Objects { SupportedTypes = supported },
@@ -156,17 +156,17 @@ public sealed record ViewStore {
 
 [AdHocUnion<ControlRows, HolderRow, ContainerRow>(T1Name = "Control", T2Name = "Holder", T3Name = "Container")]
 public sealed partial class Child {
-    internal bool Fill =>
-        Switch(control: static row => row.Fill, holder: static _ => true, container: static row => row.Map(split: true, tabs: true, disclosure: false, tiles: false));
+    internal bool Fill
+        => Switch(control: static row => row.Fill, holder: static _ => true, container: static row => row.Map(split: true, tabs: true, disclosure: false, tiles: false));
 
-    internal Seq<ControlRows> Controls =>
-        Descendants.Choose(static child => child.IsControl ? Some(child.AsControl) : None);
+    internal Seq<ControlRows> Controls
+        => Descendants.Choose(static child => child.IsControl ? Some(child.AsControl) : None);
 
-    internal Seq<View.Section> Sections =>
-        Descendants.Bind(static child => child.IsHolder ? child.AsHolder.Sections : []);
+    internal Seq<View.Section> Sections
+        => Descendants.Bind(static child => child.IsHolder ? child.AsHolder.Sections : []);
 
-    private Seq<Child> Nested =>
-        Switch(
+    private Seq<Child> Nested
+        => Switch(
             control: static _ => Seq<Child>(),
             holder: static _ => Seq<Child>(),
             container: static row => row.Switch(
@@ -181,11 +181,11 @@ public sealed partial class Child {
 public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
     private static readonly Atom<Option<ViewCatalog>> s_loaded = Atom(Option<ViewCatalog>.None);
 
-    internal static ViewCatalog Current =>
-        s_loaded.Value.IfNone(static () => throw new InvalidOperationException($"{typeof(ViewCatalog).Assembly.GetName().Name} holds no loaded view catalog"));
+    internal static ViewCatalog Current
+        => s_loaded.Value.IfNone(static () => throw new InvalidOperationException($"{typeof(ViewCatalog).Assembly.GetName().Name} holds no loaded view catalog"));
 
-    internal static IO<Unit> Load(ViewCatalog catalog) =>
-        from published in IO.lift(() => s_loaded.Swap(_ => Some(catalog)))
+    internal static IO<Unit> Load(ViewCatalog catalog)
+        => from published in IO.lift(() => s_loaded.Swap(_ => Some(catalog)))
         from registered in unless(RhinoApp.IsRunningHeadless, Products.Each(Seq(
             ViewRegistration.RegisterPanels(),
             when(catalog.Rows.Exists(static view => view is View.ContentSection),
@@ -201,9 +201,9 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
             Toolbars.Registered(catalog.Definition.Toolbars))).Map(unit)).As()
         select unit;
 
-    internal Seq<TCase> Listed<TCase>() where TCase : View =>
-        Rows.Choose(static view => Optional(view as TCase));
+    internal Seq<TCase> Listed<TCase>() where TCase : View
+        => Rows.Choose(static view => Optional(view as TCase));
 
-    internal static Seq<View> Tree(View view) =>
-        toSeq(SuperEnumerable.TraverseDepthFirst(view, static held => held.Children.Bind(static child => child.Sections)));
+    internal static Seq<View> Tree(View view)
+        => toSeq(SuperEnumerable.TraverseDepthFirst(view, static held => held.Children.Bind(static child => child.Sections)));
 }

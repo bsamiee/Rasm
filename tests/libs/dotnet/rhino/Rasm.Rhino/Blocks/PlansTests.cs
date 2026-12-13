@@ -15,8 +15,8 @@ public sealed class PlansTests {
     // --- [RECONCILE]
 
     [Fact]
-    public Task EachDefinitionIsCreatedAfterEveryDefinitionItPlacesAndASecondReconcilePlansNothing() =>
-        s_nesting.SampleAsync(static async nesting => {
+    public Task EachDefinitionIsCreatedAfterEveryDefinitionItPlacesAndASecondReconcilePlansNothing()
+        => s_nesting.SampleAsync(static async nesting => {
             using Point mark = new(Point3d.Origin);
             Seq<Seq<int>> placed = toSeq(Enumerable.Range(0, nesting.Count)).Map(at => toSeq(Enumerable.Range(0, at)).Filter(below => nesting.Edges[at, below]).Strict()).Strict();
             Seq<PlannedDefinition> plans = toSeq(nesting.Order)

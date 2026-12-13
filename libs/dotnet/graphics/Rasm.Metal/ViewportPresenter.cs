@@ -22,8 +22,8 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
 
     // --- [DRAWING]
 
-    public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, float opacity = 1f, bool flipY = false) =>
-        PipelineCache.Cached(_pipelines, target, () => CreatePipeline(target)).Map(held => {
+    public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, float opacity = 1f, bool flipY = false)
+        => PipelineCache.Cached(_pipelines, target, () => CreatePipeline(target)).Map(held => {
             using Lifetime<IMTLRenderPipelineState> pipeline = held;
             Present_uniforms uniforms = new() {
                 opacity = opacity,
@@ -36,12 +36,13 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
                 encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(Present_uniforms), 0);
                 encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(Present_uniforms), 0);
             }
+
             encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, 3);
             return unit;
         });
 
-    private Fin<IMTLRenderPipelineState> CreatePipeline(PresentTarget target) =>
-        from vertex in _functions.Function(typeof(ViewportPresenter).Assembly, "present_vertex")
+    private Fin<IMTLRenderPipelineState> CreatePipeline(PresentTarget target)
+        => from vertex in _functions.Function(typeof(ViewportPresenter).Assembly, "present_vertex")
         from fragment in _functions.Function(typeof(ViewportPresenter).Assembly, "present_fragment")
         from state in BuildPipeline(vertex, fragment, target)
         select state;
@@ -65,6 +66,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
             color0.SourceAlphaBlendFactor = MTLBlendFactor.One;
             color0.DestinationAlphaBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
         }
+
         descriptor.ColorAttachments[1].PixelFormat = target.Color1;
         return PipelineCache.Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, target);
     }

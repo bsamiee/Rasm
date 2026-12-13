@@ -13,14 +13,14 @@ public class GraphCacheBenchmarks : CacheBenchmarks {
     [ParamsAllValues]
     public Resolution Size { get; init; }
 
-    private protected override (IDisposable Cache, Func<long, long> Probe) Opened() =>
-        new GraphCache(MetalFixtures.Device) switch {
+    private protected override (IDisposable Cache, Func<long, long> Probe) Opened()
+        => new GraphCache(MetalFixtures.Device) switch {
             var cache => (cache, key => cache.Cached(new ChannelSort(Shape(key), 0, Descending: true)).Map(static held => {
                 using (held)
                     return (long)held.Value.Feeds.Count;
             }).ThrowIfFail()),
         };
 
-    private PixelExtent Shape(long key) =>
-        PixelExtent.Validated(Size.Extent.Width - (int)(key switch { 0L => 0L, _ => 1L + (key % (Shapes - 1)) }), Size.Extent.Height).ThrowIfFail();
+    private PixelExtent Shape(long key)
+        => PixelExtent.Validated(Size.Extent.Width - (int)(key switch { 0L => 0L, _ => 1L + (key % (Shapes - 1)) }), Size.Extent.Height).ThrowIfFail();
 }

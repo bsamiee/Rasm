@@ -47,8 +47,8 @@ internal sealed class HostedSection : IDisposable {
 
     // --- [CALLBACKS]
 
-    internal Option<IHeaderButtonHandler> Header =>
-        _actions.IsEmpty
+    internal Option<IHeaderButtonHandler> Header
+        => _actions.IsEmpty
             ? None
             : Some<IHeaderButtonHandler>(new HeaderButtons(_section, _actions.Map(static action => action.Appearance), index =>
                 Realized.Bind(body => IO.lift(Conversions.Required(body.Clicks.At(index)))).Bind(static click => click)));
@@ -60,13 +60,13 @@ internal sealed class HostedSection : IDisposable {
         _hosted.Run(body => body.Shown(shown));
     }
 
-    private IO<ViewBody> Realized =>
-        IO.lift(() => _hosted.Current).Bind(current => current.Match(
+    private IO<ViewBody> Realized
+        => IO.lift(() => _hosted.Current).Bind(current => current.Match(
             Some: static body => IO.pure(body),
             None: () => _hosted.Realizing.Bind(made => made.Body.Shown(_visible).Map(_ => made.Body))));
 
-    private IO<Unit> Listening =>
-        IO.lift(() => Optional(_section.Parent as Expander)).Bind(expander =>
+    private IO<Unit> Listening
+        => IO.lift(() => Optional(_section.Parent as Expander)).Bind(expander =>
             IO.lift(() => expander.ForAll(static held => held.Expanded) && !_excluded()).Bind(shows => shows ? Realized.Map(unit) : _hosted.Cleared) switch {
                 var evaluated =>
                     from expansions in expander.Traverse(held => Subscriptions.On<EventArgs>(h => held.ExpandedChanged += h, h => held.ExpandedChanged -= h).Attach(_ => evaluated)).As()
@@ -93,8 +93,8 @@ internal sealed class HeaderButtons(Control section, Seq<CommandAppearance> appe
         return shown;
     }
 
-    public bool OnButtonClicked(int index) =>
-        Session.Run(appearances.At(index).Map(_ => click(index).Map(static _ => true)).IfNone(IO.pure(value: false)), failed: false);
+    public bool OnButtonClicked(int index)
+        => Session.Run(appearances.At(index).Map(_ => click(index).Map(static _ => true)).IfNone(IO.pure(value: false)), failed: false);
 
     public Rectangle ButtonRect(int index, Rectangle rectHeader) => Rectangle.Empty;
 
@@ -148,7 +148,8 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        if (disposing) _hosted.Dispose();
+        if (disposing)
+            _hosted.Dispose();
         base.Dispose(disposing);
     }
 }
@@ -164,14 +165,14 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
 
     // --- [HOLDS]
 
-    internal static IO<SectionHolder> Hold(HolderRow holder, RowScope scope) =>
-        from stack in use(() => new SectionHolder(holder.Fill.Map(_ => holder.Above.Count)), Detached)
+    internal static IO<SectionHolder> Hold(HolderRow holder, RowScope scope)
+        => from stack in use(() => new SectionHolder(holder.Fill.Map(_ => holder.Above.Count)), Detached)
         from sections in holder.Sections.TraverseM(row => IO.lift(() => stack.Add(new DefinedSection(row, row.Identity.GUID, expanded: true, _ => ViewBody.Realize(row, row.Actions, scope))))).As()
         from fitted in IO.lift(stack.Fit)
         select stack;
 
-    internal static IO<SectionHolder> Disclose(ContainerRow.Disclosure disclosure, RowScope scope) =>
-        from stack in use(static () => new SectionHolder(None), Detached)
+    internal static IO<SectionHolder> Disclose(ContainerRow.Disclosure disclosure, RowScope scope)
+        => from stack in use(static () => new SectionHolder(None), Detached)
         let row = new View.Section { Identity = typeof(SectionHolder), Caption = disclosure.Caption, Children = toSeq(disclosure.Body) }
         from added in IO.lift(() => stack.Add(new DefinedSection(row, UUIDNext.Uuid.NewNameBased(Session.PlugIn.Id, disclosure.Caption), disclosure.Expanded, _ => ViewBody.Disclosed(row, scope))))
         select stack;
@@ -183,28 +184,29 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
 
     // --- [CALLBACKS]
 
-    internal static IO<Unit> HolderVisible(Control content, bool visible) =>
-        content switch {
+    internal static IO<Unit> HolderVisible(Control content, bool visible)
+        => content switch {
             SectionHolder stack => Products.Each(toSeq(stack.Sections).Choose(static section => Optional(section as EtoCollapsibleSection2))
                 .Map(section => IO.lift(() => section.HolderVisible(visible)))).Map(unit),
             Container container and not TabControl => Products.Each(toSeq(container.Controls).Map(child => HolderVisible(child, visible))).Map(unit),
             _ => IO.pure(unit),
         };
 
-    internal static IO<Unit> Fitted(Control content) =>
-        IO.lift(() => Optional(content.Parent as DefinedSection).Bind(static section => section.Holder).Iter(static holder => holder.Fit()));
+    internal static IO<Unit> Fitted(Control content)
+        => IO.lift(() => Optional(content.Parent as DefinedSection).Bind(static section => section.Holder).Iter(static holder => holder.Fit()));
 
     // --- [LAYOUT]
 
-    private Unit Fit() =>
-        _above.Iter(count => {
+    private Unit Fit()
+        => _above.Iter(count => {
             Seq<ICollapsibleSection> sections = toSeq(Sections).Strict();
             SetFullHeightSection(SectionAt((sections.At(count).Exists(static fill => fill.Hidden) ? sections : sections.Take(count)).Filter(static section => !section.Hidden).Count));
         });
 
     protected override void OnPreLoad(EventArgs e) {
         base.OnPreLoad(e);
-        if (UseScrollbars && toSeq(Parents).Exists(static parent => parent is Scrollable)) UseScrollbars = false;
+        if (UseScrollbars && toSeq(Parents).Exists(static parent => parent is Scrollable))
+            UseScrollbars = false;
     }
 }
 
@@ -226,8 +228,8 @@ public static class SectionCommands {
 
     // --- [VALUES]
 
-    private static IO<Seq<Seq<Command<Invoke>>>> Listing(HistoryBinding history, RowScope scope) =>
-        from held in history.History
+    private static IO<Seq<Seq<Command<Invoke>>>> Listing(HistoryBinding history, RowScope scope)
+        => from held in history.History
         let pastes = Clipboard.Instance.ContainsText
         from zone in IO.lift(() => history.Clock.ToZonedClock().Zone)
         let stamp = LocalDateTimePattern.Create("g", LocalText.Culture)
@@ -244,16 +246,16 @@ public static class SectionCommands {
                         Heard(history.Restore(entry.Serial), scope)))]),
                 }).Filter(_ => !held.Done.IsEmpty));
 
-    private static Command<Invoke> Ran<T>(string name, string caption, IO<T> run) =>
-        new Command<Invoke>.Run(new CommandAppearance(name, caption), new Invoke.Effect(_ => run.Map(unit)));
+    private static Command<Invoke> Ran<T>(string name, string caption, IO<T> run)
+        => new Command<Invoke>.Run(new CommandAppearance(name, caption), new Invoke.Effect(_ => run.Map(unit)));
 
-    private static IO<ValueDiff> Heard(IO<ValueDiff> step, RowScope scope) =>
-        from diff in step
+    private static IO<ValueDiff> Heard(IO<ValueDiff> step, RowScope scope)
+        => from diff in step
         from changed in scope.Changed(toSeq(diff.Changes.Keys))
         select diff;
 
-    private static string Described(HistoryEntry entry) =>
-        toSeq(entry.Diff.Changes.Keys) switch {
+    private static string Described(HistoryEntry entry)
+        => toSeq(entry.Diff.Changes.Keys) switch {
             [var only] => LocalText.Of(EntryKey.Name(only.Path)).Local,
             var many => LocalText.Of("{0} values", many.Count).Local,
         };

@@ -23,8 +23,8 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     // --- [OVERRIDES]
 
     [SupportedOSPlatform("macos")]
-    internal static IO<HashMap<Guid, HashMap<Guid, Guid>>> DisplayMaterialRefs(RhinoDoc doc, Seq<Guid> ids) =>
-        IO.lift(() => DocumentRows.Read<HashMap<Guid, HashMap<Guid, Guid>>>(ids, context => ReadOverrides(doc, ids, context))).OnUiThread();
+    internal static IO<HashMap<Guid, HashMap<Guid, Guid>>> DisplayMaterialRefs(RhinoDoc doc, Seq<Guid> ids)
+        => IO.lift(() => DocumentRows.Read<HashMap<Guid, HashMap<Guid, Guid>>>(ids, context => ReadOverrides(doc, ids, context))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status ReadOverrides(RhinoDoc doc, Seq<Guid> ids, nint context) {
@@ -34,13 +34,13 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveOverrides(void* context, rasm_rhino_override* rows, nuint count) =>
-        DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_override>(rows, checked((int)count)).ToArray())
+    private static unsafe void ReceiveOverrides(void* context, rasm_rhino_override* rows, nuint count)
+        => DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_override>(rows, checked((int)count)).ToArray())
             .Fold(HashMap<Guid, HashMap<Guid, Guid>>(), static (held, row) =>
                 held.AddOrUpdate(row.object_id, held.Find(row.object_id).IfNone(HashMap<Guid, Guid>()).AddOrUpdate(row.viewport, row.material))));
 
-    internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
-        DisplayModes.With(mode, description =>
+    internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode)
+        => DisplayModes.With(mode, description =>
             from allowed in IO.lift(() => Assignable(description))
             from written in OperatingSystem.IsMacOSVersionAtLeast(27)
                 ? AttributeEdits.WriteOverride(staged, slot, Some(mode))
@@ -56,8 +56,8 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = ArchivableDictionaries.Json<HashMap<Guid, Guid>>(nameof(DisplayModeRule), 1);
 
-    private static IO<HashMap<Guid, Guid>> Marked(ObjectAttributes attributes) =>
-        IO.lift(() => attributes.HasUserData).Bind(held => held
+    private static IO<HashMap<Guid, Guid>> Marked(ObjectAttributes attributes)
+        => IO.lift(() => attributes.HasUserData).Bind(held => held
             ? (from copy in use(() => attributes.Duplicate())
                from mark in ArchivableDictionaries.Read(DictionaryOwner.Of(IO.pure(copy)), s_mark)
                select mark.IfNone(HashMap<Guid, Guid>())).Bracket()
@@ -66,8 +66,8 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     // --- [RECONCILIATION]
 
     [SupportedOSPlatform("macos")]
-    public static IO<Seq<Guid>> Reconcile(RhinoDoc doc, Seq<DisplayModeRule> rules, Seq<RhinoObject> objects, RedrawPolicy redraw) =>
-        (from slots in Products.Each(rules.Map(rule => rule.Viewport
+    public static IO<Seq<Guid>> Reconcile(RhinoDoc doc, Seq<DisplayModeRule> rules, Seq<RhinoObject> objects, RedrawPolicy redraw)
+        => (from slots in Products.Each(rules.Map(rule => rule.Viewport
              .Match(Some: target => Viewports.With(doc, target, static row => IO.pure(row.Viewport.Id)), None: static () => IO.pure(Guid.Empty))
              .Map(slot => (Slot: slot, Rule: rule))))
          from current in DisplayMaterialRefs(doc, objects.Map(static found => found.Id))
@@ -80,8 +80,8 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
              : Commits.Commit(doc, "Apply display mode rules", redraw, apply).Map(static result => result.Value)
          select written).OnUiThread();
 
-    private static IO<Option<RuledObject>> Planned(RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots, HashMap<Guid, Guid> current) =>
-        from marked in Marked(found.Attributes)
+    private static IO<Option<RuledObject>> Planned(RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots, HashMap<Guid, Guid> current)
+        => from marked in Marked(found.Attributes)
         from desired in IO.lift(() => toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode))))
         let ruled = toHashSet(desired.Keys.Concat(marked.Keys).Filter(slot => current.Find(slot).ForAll(mode => marked.Find(slot) == Some(mode))))
         let planned = new RuledObject(
@@ -91,8 +91,8 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
         select Conversions.Present(!planned.Writes.IsEmpty || planned.Mark != marked, planned);
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> Written(ObjectAttributes staged, RuledObject row) =>
-        from overridden in Products.Each(toSeq<(Guid Slot, Option<Guid> Mode)>(row.Writes).Map(write => write.Mode.Match(
+    private static IO<Unit> Written(ObjectAttributes staged, RuledObject row)
+        => from overridden in Products.Each(toSeq<(Guid Slot, Option<Guid> Mode)>(row.Writes).Map(write => write.Mode.Match(
             Some: mode => SetDisplayModeOverride(staged, write.Slot, mode),
             None: () => AttributeEdits.WriteOverride(staged, write.Slot, None))))
         let owner = DictionaryOwner.Of(IO.pure(staged))
@@ -102,13 +102,13 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     // --- [REGISTRATION]
 
     [SupportedOSPlatform("macos")]
-    public static IO<Unit> Declared(Seq<DisplayModeRule> rules) =>
-        from assignable in Products.Each(rules.Map(static rule => rule.Mode).Distinct().Map(static mode => DisplayModes.With(mode, static description => IO.lift(() => Assignable(description)))))
+    public static IO<Unit> Declared(Seq<DisplayModeRule> rules)
+        => from assignable in Products.Each(rules.Map(static rule => rule.Mode).Distinct().Map(static mode => DisplayModes.With(mode, static description => IO.lift(() => Assignable(description)))))
         from attached in Touched.Coalesced(static key => key, static _ => unit).Attach(pending => Drained(rules, pending))
         select unit;
 
-    private static HostEvent<(uint Document, Option<Guid> Object)> Touched =>
-        Subscriptions.Merged(
+    private static HostEvent<(uint Document, Option<Guid> Object)> Touched
+        => Subscriptions.Merged(
             Touches(Subscriptions.Watched<RhinoObjectEventArgs>(static (watcher, h) => {
                 watcher.AddRhinoObject += h;
                 watcher.UndeleteRhinoObject += h;
@@ -119,18 +119,18 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
                 .Documents(static args => args.Document), static _ => Option<RhinoObject>.None),
             Documents.Arrived.Choose(static serial => Some((serial, Option<Guid>.None))));
 
-    private static HostEvent<(uint Document, Option<Guid> Object)> Touches<TArgs>(DocumentEvent<TArgs> row, Func<TArgs, Option<RhinoObject>> touched) =>
-        row.Choose(args => row.Serial(args).Map(serial => (serial, touched(args).Map(static found => found.Id))));
+    private static HostEvent<(uint Document, Option<Guid> Object)> Touches<TArgs>(DocumentEvent<TArgs> row, Func<TArgs, Option<RhinoObject>> touched)
+        => row.Choose(args => row.Serial(args).Map(serial => (serial, touched(args).Map(static found => found.Id))));
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> Drained(Seq<DisplayModeRule> rules, HashMap<(uint Document, Option<Guid> Object), Unit> pending) =>
-        Products.Each(toSeq(toSeq(pending.Keys).GroupBy(static key => key.Document, static key => key.Object))
+    private static IO<Unit> Drained(Seq<DisplayModeRule> rules, HashMap<(uint Document, Option<Guid> Object), Unit> pending)
+        => Products.Each(toSeq(toSeq(pending.Keys).GroupBy(static key => key.Document, static key => key.Object))
             .Choose(static touched => Optional(RhinoDoc.FromRuntimeSerialNumber(touched.Key)).Map(doc => (Document: doc, Objects: toSeq(touched))))
             .Map(row => IO.lift(() => Candidates(row.Document, row.Objects)).Bind(objects => Reconcile(row.Document, rules, objects, new RedrawPolicy.AllViews(Deferred: true)))))
             .Map(unit);
 
-    private static Seq<RhinoObject> Candidates(RhinoDoc doc, Seq<Option<Guid>> touched) =>
-        (touched.Exists(static held => held.IsNone)
+    private static Seq<RhinoObject> Candidates(RhinoDoc doc, Seq<Option<Guid>> touched)
+        => (touched.Exists(static held => held.IsNone)
             ? Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true }))
             : touched.Somes().Choose(id => Optional(doc.Objects.FindId(id))))
         .Filter(static found => !found.IsDeleted && !found.IsReference && !found.IsInstanceDefinitionGeometry)

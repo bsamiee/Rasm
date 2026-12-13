@@ -46,8 +46,8 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     // --- [GRAPH]
 
     [Fact]
-    public void ReferencesNameTheFileDeclaringEach() =>
-        Assert.Equal(
+    public void ReferencesNameTheFileDeclaringEach()
+        => Assert.Equal(
             [("graph/libs/Core", "graph/apps/App/App.csproj"), ("graph/libs/Shared", "graph/Directory.Build.props")],
             analyzed.Node("graph/apps/App/App.csproj").References
                 .Select(static reference => (reference.Root, reference.Declared))
@@ -70,8 +70,8 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     }
 
     [Fact]
-    public void LockFileIsTheOneNuGetLockFilePathNames() =>
-        Assert.Equal(["locked/Custom/locks/custom.json"], analyzed.Node("locked/Custom/Custom.csproj").Locks);
+    public void LockFileIsTheOneNuGetLockFilePathNames()
+        => Assert.Equal(["locked/Custom/locks/custom.json"], analyzed.Node("locked/Custom/Custom.csproj").Locks);
 
     // --- [STATED]
 

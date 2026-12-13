@@ -13,15 +13,15 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
 
     // --- [REGISTRATION]
 
-    public IO<Unit> Register =>
-        from plugin in IO.lift(static () => Session.PlugIn.Id)
+    public IO<Unit> Register
+        => from plugin in IO.lift(static () => Session.PlugIn.Id)
         from added in Native.Call<Unit>(Key, (_, _) => NativeMethods.rasm_rhino_content_data_register(plugin, Key))
         select added;
 
     // --- [PERSISTENCE]
 
-    public unsafe IO<Option<T>> Read(RenderContent content) =>
-        (from plugin in IO.lift(static () => Session.PlugIn.Id)
+    public unsafe IO<Option<T>> Read(RenderContent content)
+        => (from plugin in IO.lift(static () => Session.PlugIn.Id)
          from text in use(static () => new StringHolder())
          from found in Native.Find<Unit>(Key, (_, _) => {
              rasm_rhino_status status = NativeMethods.rasm_rhino_content_data_read((void*)content.CppPointer, plugin, Key, (void*)text.NonConstPointer());
@@ -32,8 +32,8 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
              Optional(JsonSerializer.Deserialize(text.ToStringSafe(), Format)).ToFin(Fault.Of(RhinoReason.Invalid, Key)))).As()
          select value).Bracket();
 
-    public unsafe IO<Unit> Write(RenderContent content, T value) =>
-        from plugin in IO.lift(static () => Session.PlugIn.Id)
+    public unsafe IO<Unit> Write(RenderContent content, T value)
+        => from plugin in IO.lift(static () => Session.PlugIn.Id)
         from bytes in IO.lift(() => JsonSerializer.SerializeToUtf8Bytes(value, Format))
         from written in Native.Call<Unit>(Key, (_, _) => {
             fixed (byte* text = bytes) {

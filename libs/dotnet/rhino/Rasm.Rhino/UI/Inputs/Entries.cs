@@ -26,8 +26,8 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
 
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<EntryRow> latest, LocalizeStringPair label, RowScope scope) =>
-        from first in latest
+    public static IO<RowCells> Realize(IO<EntryRow> latest, LocalizeStringPair label, RowScope scope)
+        => from first in latest
         from entry in first.Form.Switch(
             singleLine: static _ =>
                 from box in use(static () => new TextBox())
@@ -75,8 +75,8 @@ internal sealed record Entry(Control Shown, TextControl Field, Func<string> Read
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Entries {
-    internal static HostEvent<Unit> Committing(TextControl field) =>
-        Subscriptions.Merged(
+    internal static HostEvent<Unit> Committing(TextControl field)
+        => Subscriptions.Merged(
             Subscriptions.Inline<EventArgs>(h => field.LostFocus += h, h => field.LostFocus -= h).Signal,
             Subscriptions.Inline<KeyEventArgs>(h => field.KeyDown += h, h => field.KeyDown -= h).Choose(args =>
                 Conversions.Present(args.KeyData == (field is TextArea { AcceptsReturn: true } ? Application.Instance.CommonModifier | Keys.Enter : Keys.Enter), args).Map(static held => {

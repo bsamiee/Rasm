@@ -170,8 +170,8 @@ public static class Appearance {
 
     public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Setting(SettingsNode.Options.Child("Appearance"), "FuzzyAutocomplete", fallback: true);
 
-    private static IO<Unit> CommandMode(string option) =>
-        Products.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false));
+    private static IO<Unit> CommandMode(string option)
+        => Products.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false));
 
     // --- [GENERAL]
 
@@ -262,8 +262,8 @@ public static class Appearance {
     public static Preference<Duration> StepDelay { get; } =
         Delay(Products.Scoped(static () => get_StepEventsDelay(owner: null)), "StepEventsDelay");
 
-    private static Preference<Duration> Delay(IO<double> seconds, string key) =>
-        Preference.Of(
+    private static Preference<Duration> Delay(IO<double> seconds, string key)
+        => Preference.Of(
             seconds.Map(Duration.FromSeconds),
             delay => s_runtime.Created.Bind(node => IO.lift(() => node.SetDouble(key, delay.TotalSeconds))),
             Some(s_runtime.Saved));
@@ -292,14 +292,14 @@ public static class Appearance {
 
     public static Preference<int> SelectionFilterIconSize { get; } = Strip("SelectionFilterIconSize", Products.Scoped(static () => SelectionFilterUiIconSize(owner: null)));
 
-    private static Preference<int> Toolbar(Func<object> setting) =>
-        Preference.Of(
+    private static Preference<int> Toolbar(Func<object> setting)
+        => Preference.Of(
             Products.Scoped(() => Get(setting())),
             size => Products.Scoped(() => Set(setting(), size)),
             Some(s_buttonsChanged));
 
-    private static Preference<int> Strip(string key, IO<int> current) =>
-        Preference.Of(
+    private static Preference<int> Strip(string key, IO<int> current)
+        => Preference.Of(
             current,
             size =>
                 from node in SettingsNode.Application.Created
@@ -310,8 +310,8 @@ public static class Appearance {
 
     // --- [DENSITY]
 
-    public static Seq<IO<IO<Unit>>> IconSizes(int stripHeight, int glyph, int row) =>
-        IO.lift(() => Fault.Unless(int.IsEvenInteger(row - glyph), RhinoReason.OutOfRange, (row, glyph))) switch {
+    public static Seq<IO<IO<Unit>>> IconSizes(int stripHeight, int glyph, int row)
+        => IO.lift(() => Fault.Unless(int.IsEvenInteger(row - glyph), RhinoReason.OutOfRange, (row, glyph))) switch {
             var even => (even >> Products.Scoped(static () => ItemPadding(owner: null).Height)).Map(inset => stripHeight - (2 * inset)) switch {
                 var tab => Seq(
                     even >> ButtonPadding.Swap((row - glyph) / 2),
@@ -323,8 +323,8 @@ public static class Appearance {
             },
         };
 
-    public static IO<int> HistoryBand(RhinoDoc doc, Option<int> promptRow, int stack) =>
-        from settings in IO.lift(AppearanceSettings.GetCurrentState)
+    public static IO<int> HistoryBand(RhinoDoc doc, Option<int> promptRow, int stack)
+        => from settings in IO.lift(AppearanceSettings.GetCurrentState)
         from pitch in (from font in use(() => new Font(settings.CommandPromptFontName, settings.CommandPromptFontSize / 10f)) select (int)font.LineHeight).Bracket()
         from sites in Products.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
         from chrome in Products.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))

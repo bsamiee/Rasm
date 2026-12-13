@@ -99,8 +99,8 @@ internal sealed class Reads : ILogger {
 
     string? ILogger.Parameters { get => null; set { } }
 
-    public void Initialize(IEventSource eventSource) =>
-        eventSource.AnyEventRaised += (_, raised) => Optional(raised switch {
+    public void Initialize(IEventSource eventSource)
+        => eventSource.AnyEventRaised += (_, raised) => Optional(raised switch {
             EnvironmentVariableReadEventArgs environment => environment.EnvironmentVariableName,
             UninitializedPropertyReadEventArgs uninitialized => uninitialized.PropertyName,
             _ => null,
@@ -154,8 +154,8 @@ internal static partial class Workspace {
             [.. reads.Read.Order(StringComparer.OrdinalIgnoreCase)]);
     }
 
-    public static Seq<string> SolutionProjects(SolutionFile solution) =>
-        toSeq(solution.ProjectsInOrder).Filter(static project => project.ProjectType is SolutionProjectType.KnownToBeMSBuildFormat).Map(static project => project.AbsolutePath);
+    public static Seq<string> SolutionProjects(SolutionFile solution)
+        => toSeq(solution.ProjectsInOrder).Filter(static project => project.ProjectType is SolutionProjectType.KnownToBeMSBuildFormat).Map(static project => project.AbsolutePath);
 
     private static Fin<Solution> ReadSolution(string root, string file, FrozenDictionary<string, Fin<Location>> located, Probing probing, EvaluationContext context, ProjectCollection collection) {
         string path = Path.GetFullPath(Path.Combine(root, file));
@@ -185,10 +185,12 @@ internal static partial class Workspace {
             wrapper.AppendChild(group);
             return group;
         }
+
         void Hook(string position) {
             string directory = $"$(MSBuildExtensionsPath)/$(MSBuildToolsVersion)/SolutionFile/Import{position}";
             wrapper.AddImport(directory + "/*").Condition = $"'$(ImportByWildcardBeforeSolution)' != 'false' and Exists('{directory}')";
         }
+
         void DirectoryImport(string kind, string extension) {
             string enabled = $"ImportDirectorySolution{kind}";
             string location = $"DirectorySolution{kind}Path";
@@ -201,10 +203,12 @@ internal static partial class Workspace {
             defaults.AddProperty(location, $"$([System.IO.Path]::Combine('$({directory})', '$({name})'))").Condition = $"'$({directory})' != '' and '$({name})' != ''";
             wrapper.AddImport($"$({location})").Condition = $"'$({enabled})' != 'false' and Exists('$({location})')";
         }
+
         void LocalImport(string position) {
             string local = ProjectCollection.Escape(Path.Combine(folder, $"{position}.{hookName}.targets"));
             wrapper.AddImport(local).Condition = $"Exists('{local}')";
         }
+
         Hook("Before");
         DirectoryImport("Props", "props");
         LocalImport("before");
@@ -230,8 +234,8 @@ internal static partial class Workspace {
         ProjectInstance outer = Load(path, Defaults, context, collection);
         string defaultConfiguration = outer.GetPropertyValue("Configuration");
         Seq<string> frameworks = Listed(outer, "TargetFrameworks");
-        Seq<ProjectInstance> Inner(ProjectInstance parent, ImmutableDictionary<string, string> properties) =>
-            Listed(parent, "TargetFrameworks") is { IsEmpty: false } listed && parent.GetPropertyValue("TargetFramework").Length is 0
+        Seq<ProjectInstance> Inner(ProjectInstance parent, ImmutableDictionary<string, string> properties)
+            => Listed(parent, "TargetFrameworks") is { IsEmpty: false } listed && parent.GetPropertyValue("TargetFramework").Length is 0
                 ? listed.Map(framework => Load(path, properties.SetItem("TargetFramework", framework), context, collection))
                 : Seq(parent);
         Seq<ProjectInstance> evaluated = Inner(outer, Defaults);
@@ -276,12 +280,12 @@ internal static partial class Workspace {
             .Map(Path.GetFullPath)
             .Distinct()
             .Filter(at => imports.Exists(import => import.Equals(at, StringComparison.OrdinalIgnoreCase)));
-        Seq<string> Held(Seq<string> files) =>
-            files
+        Seq<string> Held(Seq<string> files)
+            => files
                 .Filter(input => Under(input, root) && !Under(input, folder) && !bases.Exists(at => Under(input, at)) && !catalogs.Exists(at => at.Equals(input, StringComparison.OrdinalIgnoreCase)) && probing.FileExists(input))
                 .Map(input => Relative(root, input));
-        Seq<string> Items(Seq<string> types) =>
-            from instance in instances
+        Seq<string> Items(Seq<string> types)
+            => from instance in instances
             from type in types
             from item in toSeq(instance.GetItems(type))
             select item.GetMetadataValue("FullPath");
@@ -371,8 +375,8 @@ internal static partial class Workspace {
             bases + hosted + instances.Bind(static instance => Seq("ArtifactsPath", "PublishDir", "PackageOutputPath").Map(instance.GetPropertyValue)).Filter(static at => at.Length > 0).Map(at => Path.GetFullPath(Path.Combine(folder, at)))));
     }
 
-    public static ProjectInstance Load(string path, IDictionary<string, string> properties, EvaluationContext context, ProjectCollection collection) =>
-        ProjectInstance.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context, LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition });
+    public static ProjectInstance Load(string path, IDictionary<string, string> properties, EvaluationContext context, ProjectCollection collection)
+        => ProjectInstance.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context, LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition });
 
     private static string Extensions(ProjectInstance instance) => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("MSBuildProjectExtensionsPath")));
 
@@ -385,18 +389,18 @@ internal static partial class Workspace {
             toSeq(settings.GetConfigFilePaths()).Choose(config => entries.Find(entry => entry.Equals(config, StringComparison.OrdinalIgnoreCase))).Map(found => Relative(root, found)));
     }
 
-    private static Seq<string> Ancestors(string root, string folder) =>
-        Path.GetRelativePath(root, folder) is "." ? Seq(folder) : Seq(folder) + Optional(Path.GetDirectoryName(folder)).ToSeq().Bind(parent => Ancestors(root, parent));
+    private static Seq<string> Ancestors(string root, string folder)
+        => Path.GetRelativePath(root, folder) is "." ? Seq(folder) : Seq(folder) + Optional(Path.GetDirectoryName(folder)).ToSeq().Bind(parent => Ancestors(root, parent));
 
-    private static Seq<string> Listed(ProjectInstance instance, string property) =>
-        toSeq(instance.GetPropertyValue(property).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    private static Seq<string> Listed(ProjectInstance instance, string property)
+        => toSeq(instance.GetPropertyValue(property).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
-    private static bool Flag(ProjectInstance instance, string property) =>
-        bool.TryParse(instance.GetPropertyValue(property), out bool value) && value;
+    private static bool Flag(ProjectInstance instance, string property)
+        => bool.TryParse(instance.GetPropertyValue(property), out bool value) && value;
 
-    private static bool Under(string path, string folder) =>
-        Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    private static bool Under(string path, string folder)
+        => Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    private static string Relative(string root, string path) =>
-        Path.GetRelativePath(root, path).Replace('\\', '/').TrimEnd('/');
+    private static string Relative(string root, string path)
+        => Path.GetRelativePath(root, path).Replace('\\', '/').TrimEnd('/');
 }

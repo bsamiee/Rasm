@@ -28,6 +28,6 @@ public sealed record WidgetBinding<T>(IO<T> Read, Func<Edit<Func<T, Fin<T>>>, IO
 
     public static WidgetBinding<T> Of(Preference<T> held) => Of(held.Read, held.Write) with { Changed = Some(held.Signal) };
 
-    internal static WidgetBinding<T> Of(IO<T> read, Func<T, IO<Unit>> write) =>
-        new(read, edit => edit.Applied.Traverse(change => read.Bind(current => IO.lift(change(current))).Bind(write)).As().Map(static _ => unit));
+    internal static WidgetBinding<T> Of(IO<T> read, Func<T, IO<Unit>> write)
+        => new(read, edit => edit.Applied.Traverse(change => read.Bind(current => IO.lift(change(current))).Bind(write)).As().Map(static _ => unit));
 }

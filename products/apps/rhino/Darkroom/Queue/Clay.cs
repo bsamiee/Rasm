@@ -21,8 +21,8 @@ internal sealed class ClayMeshProvider : DefinedMeshProvider {
 
     private ClayMeshProvider(uint serial, RenderMaterial clay) : base("Clay") => (_serial, _clay) = (serial, clay);
 
-    public static IO<Unit> Register(RhinoDoc document, float albedo) =>
-        from material in Products.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.PhysicallyBasedMaterialType, document) as RenderMaterial)
+    public static IO<Unit> Register(RhinoDoc document, float albedo)
+        => from material in Products.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.PhysicallyBasedMaterialType, document) as RenderMaterial)
         from gamma in Lights.PreProcessGamma(document)
         from edited in Contents.Edit(material, RenderContent.ChangeContexts.Program, [
             Step.Of<RenderContent>(content => content.SetParameter(PhysicallyBased.BaseColor, Color4f.ApplyGamma(new Color4f(albedo, albedo, albedo, 1f), 1f / gamma))),
@@ -30,10 +30,10 @@ internal sealed class ClayMeshProvider : DefinedMeshProvider {
         from provider in Register(() => new ClayMeshProvider(document.RuntimeSerialNumber, material))
         select unit;
 
-    protected override IO<(bool Provides, Flags Flags)> Provides(MeshRequest request, RhinoDoc document, Guid objectId) =>
-        IO.lift(() => (Provides: request.Display.IsNone && document.RuntimeSerialNumber == _serial, request.Flags));
+    protected override IO<(bool Provides, Flags Flags)> Provides(MeshRequest request, RhinoDoc document, Guid objectId)
+        => IO.lift(() => (Provides: request.Display.IsNone && document.RuntimeSerialNumber == _serial, request.Flags));
 
-    protected override IO<MeshBuild> Build(MeshRequest request, RhinoDoc document, Guid objectId, Seq<InstanceObject> ancestry, Seq<Instance> previous) =>
-        IO.lift(() => previous.Iter(instance => (instance.Material, instance.IsForcedMaterial) = (_clay, true)))
+    protected override IO<MeshBuild> Build(MeshRequest request, RhinoDoc document, Guid objectId, Seq<InstanceObject> ancestry, Seq<Instance> previous)
+        => IO.lift(() => previous.Iter(instance => (instance.Material, instance.IsForcedMaterial) = (_clay, true)))
             .Map(_ => new MeshBuild(previous, ContentKeys.Of<ClayMeshProvider>(stream => stream.Integer(_clay.RenderHash)), request.Flags));
 }

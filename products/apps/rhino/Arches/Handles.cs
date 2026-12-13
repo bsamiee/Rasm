@@ -79,8 +79,8 @@ internal static class ArchHandles {
 
     // --- [PARTS]
 
-    private static Widget Spanned(Option<Error> refused, Property<Point3d> at, Plane frame) =>
-        Handles.Ring(Grip(refused, new Drag(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ)) { Guide = new PointGuide { Constraint = new DragConstraint.OnPlane(frame) } }));
+    private static Widget Spanned(Option<Error> refused, Property<Point3d> at, Plane frame)
+        => Handles.Ring(Grip(refused, new Drag(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ)) { Guide = new PointGuide { Constraint = new DragConstraint.OnPlane(frame) } }));
 
     private static Part Grip(Option<Error> refused, Drag drag) => Handles.Grip(drag) switch { var grip => grip with { Readout = refused.Map(Reason) | grip.Readout } };
 
@@ -88,6 +88,6 @@ internal static class ArchHandles {
 
     private static NumberRange Lengths(double resolution, double low, double high) => new(low, high) { Step = resolution, Origin = 0d };
 
-    private static Readout Reason(Error error) =>
-        error.Filter<Fault<ArchReason>>().Head is Fault<ArchReason> { Reason.Case: ArchReason reason } ? reason.Message : error.Message;
+    private static Readout Reason(Error error)
+        => error.Filter<Fault<ArchReason>>().Head is Fault<ArchReason> { Reason.Case: ArchReason reason } ? reason.Message : error.Message;
 }

@@ -40,23 +40,23 @@ internal sealed record FilmDamage(
         return state.WeaveX.IsNone && state.WeaveY.IsNone ? marked : state.Weave((float)time.TotalSeconds).Map(weave => Some(marked.IfNone(input).Through(weave)));
     }
 
-    private PixelPass.Generated Marked(PixelPass input, Duration time, PixelExtent extent) =>
-        ((float)time.TotalSeconds, (float)HairLength.Pixels(extent)) switch {
+    private PixelPass.Generated Marked(PixelPass input, Duration time, PixelExtent extent)
+        => ((float)time.TotalSeconds, (float)HairLength.Pixels(extent)) switch {
             var (clock, length) => new(extent, new ProceduralField.FilmDamage(
                 input, Specks.Marked(time, Seed), Dirt.Marked(time, Seed), Blotches.Marked(time, Seed), Scratches.Marked(time, Seed), ScratchCount, (float)ScratchWidth.Pixels(extent),
                 clock * ScratchRate, Hairs.Marked(time, Seed), HairCount, (float)HairWidth.Pixels(extent), length, HairCurl, clock * HairRate)),
         };
 
-    private Fin<CoordinateMap> Weave(float clock) =>
-        PoseShake.Validated(WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, NoiseStream.FilmWeave.Seed(Seed)).Map(CoordinateMap (shake) =>
+    private Fin<CoordinateMap> Weave(float clock)
+        => PoseShake.Validated(WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, NoiseStream.FilmWeave.Seed(Seed)).Map(CoordinateMap (shake) =>
             new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)));
 }
 
 internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Timing) : IPixelStage<FilmFlicker> {
     public static FilmFlicker Default { get; } = new(0f, 5f * 0.5f * 24f, 0, Timing.Default);
 
-    public static Fin<Option<PixelPass>> Pass(FilmFlicker state, PixelPass input, PassContext context) =>
-        state.Depth is 0f ? None
+    public static Fin<Option<PixelPass>> Pass(FilmFlicker state, PixelPass input, PassContext context)
+        => state.Depth is 0f ? None
             : Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.Flicker(
                 input, state.Depth, (float)state.Timing.At(context).TotalSeconds * state.Rate, NoiseStream.FilmFlicker.Seed(state.Seed))));
 }

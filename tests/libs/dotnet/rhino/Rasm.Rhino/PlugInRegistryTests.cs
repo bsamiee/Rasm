@@ -14,12 +14,12 @@ public sealed class PlugInRegistryTests {
     // --- [IDENTITY]
 
     [Fact]
-    public void DeclaredAssemblyGuidIsThePlugInIdentity() =>
-        Assert.Equal(new Guid(0x5f0c9b8e, 0x3d2a, 0x4c61, 0x9a, 0x7e, 0x2b, 0x1d, 0x6e, 0x4f, 0x8a, 0x03), PlugInRegistry.Identity(typeof(PlugInRegistryTests).Assembly).ThrowIfFail());
+    public void DeclaredAssemblyGuidIsThePlugInIdentity()
+        => Assert.Equal(new Guid(0x5f0c9b8e, 0x3d2a, 0x4c61, 0x9a, 0x7e, 0x2b, 0x1d, 0x6e, 0x4f, 0x8a, 0x03), PlugInRegistry.Identity(typeof(PlugInRegistryTests).Assembly).ThrowIfFail());
 
     [Fact]
-    public void AssemblyWithoutAGuidDeclarationHasNoIdentity() =>
-        Expect.FailedReason(PlugInRegistry.Identity(AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoIdentity"), AssemblyBuilderAccess.RunAndCollect)), RhinoReason.Missing);
+    public void AssemblyWithoutAGuidDeclarationHasNoIdentity()
+        => Expect.FailedReason(PlugInRegistry.Identity(AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoIdentity"), AssemblyBuilderAccess.RunAndCollect)), RhinoReason.Missing);
 
     [Fact]
     public void MalformedDeclaredGuidIsAnInvalidIdentityRatherThanAMissingOne() {

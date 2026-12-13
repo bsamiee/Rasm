@@ -19,8 +19,8 @@ public static class ViewCaptures {
 
     // --- [SETTINGS]
 
-    public static IO<ViewCaptureSettings> Settings(ViewportRef row, CaptureRequest request) =>
-        from settings in Products.Of(() => row.View is RhinoPageView page && row.Viewport.ViewportType is ViewportType.PageViewMainViewport
+    public static IO<ViewCaptureSettings> Settings(ViewportRef row, CaptureRequest request)
+        => from settings in Products.Of(() => row.View is RhinoPageView page && row.Viewport.ViewportType is ViewportType.PageViewMainViewport
             ? new ViewCaptureSettings(page, request.Density)
             : new ViewCaptureSettings(row.View, request.Media.IfNone(() => row.Viewport.Size), request.Density))
         from bound in IO.lift(() => {
@@ -38,33 +38,33 @@ public static class ViewCaptures {
 
     public static Step<ViewCaptureSettings> Window(Point3d first, Point3d second) => Window(settings => settings.SetWindowRect(first, second));
 
-    private static Step<ViewCaptureSettings> Window(Action<ViewCaptureSettings> bound, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        Set(settings => {
+    private static Step<ViewCaptureSettings> Window(Action<ViewCaptureSettings> bound, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => Set(settings => {
             settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
             bound(settings);
         }, member, line);
 
-    public static Step<ViewCaptureSettings> Margins(PrinterMargins inset) =>
-        Step.Of<ViewCaptureSettings>(settings => settings.SetMargins(UnitSystem.Millimeters, Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)));
+    public static Step<ViewCaptureSettings> Margins(PrinterMargins inset)
+        => Step.Of<ViewCaptureSettings>(settings => settings.SetMargins(UnitSystem.Millimeters, Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)));
 
-    public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, Length x, Length y) =>
-        Set(settings => {
+    public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, Length x, Length y)
+        => Set(settings => {
             settings.OffsetAnchor = anchor;
             settings.SetOffset(UnitSystem.Millimeters, fromMargin, Millimeters(x), Millimeters(y));
         });
 
-    public static Step<ViewCaptureSettings> Scaled(DrawingScale scale) =>
-        Set(settings => settings.SetModelScaleToValue(Millimeters(scale.ToModel(Length.FromMillimeters(1)))));
+    public static Step<ViewCaptureSettings> Scaled(DrawingScale scale)
+        => Set(settings => settings.SetModelScaleToValue(Millimeters(scale.ToModel(Length.FromMillimeters(1)))));
 
-    private static Step<ViewCaptureSettings> Set(Action<ViewCaptureSettings> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        Step.Derived<ViewCaptureSettings>(settings => IO.lift(() => write(settings)).Map(_ => settings), member, line);
+    private static Step<ViewCaptureSettings> Set(Action<ViewCaptureSettings> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => Step.Derived<ViewCaptureSettings>(settings => IO.lift(() => write(settings)).Map(_ => settings), member, line);
 
     private static double Millimeters(Length length) => length.Millimeters.ToDouble();
 
     // --- [SCOPES]
 
-    public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body) =>
-        (from selected in ObjectTarget.Selection(doc)
+    public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
+        => (from selected in ObjectTarget.Selection(doc)
          from rows in Viewports.Resolve(doc, views)
          from scopes in IO.lift(() =>
              (rows.Bind(static row => Seq(

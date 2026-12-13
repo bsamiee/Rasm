@@ -34,19 +34,19 @@ public enum RenderMeshChange {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public record HostEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit>> Attach) {
-    public HostEvent<TValue> Choose<TValue>(Func<TArgs, Option<TValue>> choose) =>
-        new(Label, deliver => Attach(args => IO.lift(() => choose(args)).Bind(chosen => chosen.Match(deliver, static () => IO.pure(unit)))));
+    public HostEvent<TValue> Choose<TValue>(Func<TArgs, Option<TValue>> choose)
+        => new(Label, deliver => Attach(args => IO.lift(() => choose(args)).Bind(chosen => chosen.Match(deliver, static () => IO.pure(unit)))));
 
     public HostEvent<Unit> Signal => Choose(static _ => Some(unit));
 
-    public HostEvent<HashMap<TKey, TValue>> Coalesced<TKey, TValue>(Func<TArgs, TKey> key, Func<TArgs, TValue> value) =>
-        new(Label, deliver =>
+    public HostEvent<HashMap<TKey, TValue>> Coalesced<TKey, TValue>(Func<TArgs, TKey> key, Func<TArgs, TValue> value)
+        => new(Label, deliver =>
             from post in Mailboxes.Idle(deliver)
             from attached in Attach(args => post(key(args), value(args)))
             select attached);
 
-    public HostEvent<TArgs> DistinctUntilChanged<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull =>
-        new(Label, deliver =>
+    public HostEvent<TArgs> DistinctUntilChanged<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull
+        => new(Label, deliver =>
             from marks in IO.lift(static () => Ref(HashMap<TKey, TMark>()))
             from attached in Attach(args =>
                 from raised in IO.lift(() => (Key: key(args), Mark: mark(args)))
@@ -68,8 +68,8 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
         : this(label, subject, HeadlessEventSources.All, rows.ToFrozenDictionary(static row => row.Kind)) { }
 
     private EventFamily(string label, Option<Guid> subject, HeadlessEventSources headless, FrozenDictionary<rasm_rhino_event_kind, EventRow<TEvent>> rows)
-        : base(label, deliver => Registered(label, subject, headless, rows, observeInline: false, raised => Session.Start(IO.pure(raised).Bind(deliver), label))) =>
-        (Subject, Headless, Rows) = (subject, headless, rows);
+        : base(label, deliver => Registered(label, subject, headless, rows, observeInline: false, raised => Session.Start(IO.pure(raised).Bind(deliver), label)))
+        => (Subject, Headless, Rows) = (subject, headless, rows);
 
     private Option<Guid> Subject { get; }
 
@@ -77,8 +77,8 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
 
     private FrozenDictionary<rasm_rhino_event_kind, EventRow<TEvent>> Rows { get; }
 
-    public EventFamily<TCase> Of<TCase>() where TCase : TEvent =>
-        new(Label, Subject, Headless, Rows.Values.Where(static row => typeof(TCase).IsAssignableFrom(row.Case))
+    public EventFamily<TCase> Of<TCase>() where TCase : TEvent
+        => new(Label, Subject, Headless, Rows.Values.Where(static row => typeof(TCase).IsAssignableFrom(row.Case))
             .ToFrozenDictionary(static row => row.Kind,
                 static row => new EventRow<TCase>(row.Kind, row.Case, raw => row.Decode(raw).Bind(static raised => raised is TCase found ? Some(found) : None))));
 
@@ -87,8 +87,8 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
     public IO<Unit> Observe(Action<TEvent> read) => Registered(Label, Subject, Headless, Rows, observeInline: true, read);
 
     private static IO<Unit> Registered(
-        string label, Option<Guid> subject, HeadlessEventSources headless, FrozenDictionary<rasm_rhino_event_kind, EventRow<TEvent>> rows, bool observeInline, Action<TEvent> read) =>
-        rows.Count is 0
+        string label, Option<Guid> subject, HeadlessEventSources headless, FrozenDictionary<rasm_rhino_event_kind, EventRow<TEvent>> rows, bool observeInline, Action<TEvent> read)
+        => rows.Count is 0
             ? IO.pure(unit)
             : Subscriptions.Registered(rows.Keys.Aggregate(0UL, static (mask, kind) => mask | (1UL << (int)kind)), headless, subject, label, observeInline,
                 raw => rows[raw.kind].Decode(raw).Iter(read));
@@ -311,36 +311,36 @@ public static class Subscriptions {
 
     // --- [HOSTS]
 
-    public static HostEvent<TArgs> On<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, [CallerArgumentExpression(nameof(add))] string label = "") =>
-        On<EventHandler<TArgs>, TArgs>(add, remove, static handler => handler, label);
+    public static HostEvent<TArgs> On<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, [CallerArgumentExpression(nameof(add))] string label = "")
+        => On<EventHandler<TArgs>, TArgs>(add, remove, static handler => handler, label);
 
     public static HostEvent<TArgs> On<THandler, TArgs>(
         Action<THandler> add, Action<THandler> remove, Func<EventHandler<TArgs>, THandler> adapt, [CallerArgumentExpression(nameof(add))] string label = "")
-        where THandler : Delegate =>
-        new(label, deliver => Attached(add, remove, adapt((_, args) => Session.Start(IO.pure(args).Bind(deliver), label))));
+        where THandler : Delegate
+        => new(label, deliver => Attached(add, remove, adapt((_, args) => Session.Start(IO.pure(args).Bind(deliver), label))));
 
-    public static HostEvent<TArgs> Inline<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, [CallerArgumentExpression(nameof(add))] string label = "") =>
-        Inline<EventHandler<TArgs>, TArgs>(add, remove, static handler => handler, label);
+    public static HostEvent<TArgs> Inline<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, [CallerArgumentExpression(nameof(add))] string label = "")
+        => Inline<EventHandler<TArgs>, TArgs>(add, remove, static handler => handler, label);
 
     public static HostEvent<TArgs> Inline<THandler, TArgs>(
         Action<THandler> add, Action<THandler> remove, Func<EventHandler<TArgs>, THandler> adapt, [CallerArgumentExpression(nameof(add))] string label = "")
-        where THandler : Delegate =>
-        new(label, deliver => Attached(add, remove, adapt((_, args) => Session.Run(IO.pure(args).Bind(deliver), label))));
+        where THandler : Delegate
+        => new(label, deliver => Attached(add, remove, adapt((_, args) => Session.Run(IO.pure(args).Bind(deliver), label))));
 
-    public static HostEvent<TArgs> Watched<TArgs>(Action<EventWatcher, EventHandler<TArgs>> add, [CallerArgumentExpression(nameof(add))] string label = "") =>
-        new(label, deliver =>
+    public static HostEvent<TArgs> Watched<TArgs>(Action<EventWatcher, EventHandler<TArgs>> add, [CallerArgumentExpression(nameof(add))] string label = "")
+        => new(label, deliver =>
             from watcher in use(static () => new EventWatcher(includeHeadlessDocuments: true))
             from added in IO.lift(() => add(watcher, (_, args) => Session.Start(IO.pure(args).Bind(deliver), label)))
             select unit);
 
-    public static DocumentEvent<MouseEvent> Mouse =>
-        new(
+    public static DocumentEvent<MouseEvent> Mouse
+        => new(
             nameof(Mouse),
             static deliver => use(() => new MouseHook(raised => Session.Run(deliver(raised))) { Enabled = true }, static hook => hook.Enabled = false).Map(unit),
             static raised => Conversions.Serial(raised.Args.View.Document));
 
-    private static IO<Unit> Attached<THandler>(Action<THandler> add, Action<THandler> remove, THandler handler) where THandler : Delegate =>
-        use(() => {
+    private static IO<Unit> Attached<THandler>(Action<THandler> add, Action<THandler> remove, THandler handler) where THandler : Delegate
+        => use(() => {
             add(handler);
             return handler;
         }, remove).Map(unit);
@@ -350,8 +350,8 @@ public static class Subscriptions {
     private static readonly FrozenDictionary<rasm_rhino_alias_event, AliasChange> s_aliasChanges = AliasChange.Items.ToFrozenDictionary(static item => item.Lowered);
     private static readonly FrozenDictionary<rasm_rhino_rendering_info, RenderSetting> s_renderSettings = RenderSetting.Items.ToFrozenDictionary(static item => item.Lowered);
 
-    private static EventRow<TEvent> Case<TEvent, TCase>(rasm_rhino_event_kind kind, Func<rasm_rhino_event, Option<TCase>> decode) where TCase : TEvent =>
-        new(kind, typeof(TCase), raw => decode(raw).Map<TEvent>(static raised => raised));
+    private static EventRow<TEvent> Case<TEvent, TCase>(rasm_rhino_event_kind kind, Func<rasm_rhino_event, Option<TCase>> decode) where TCase : TEvent
+        => new(kind, typeof(TCase), raw => decode(raw).Map<TEvent>(static raised => raised));
 
     [SupportedOSPlatform("macos")]
     public static EventFamily<ObjectEvent> Objects { get; } =
@@ -446,8 +446,8 @@ public static class Subscriptions {
                 from document in raw.Document select new RenderingEvent.TextureMappingsChanged(document, raw.id)));
 
     [SupportedOSPlatform("macos")]
-    public static EventFamily<RenderWindowEvent> RenderWindow(Guid session) =>
-        new(nameof(RenderWindow), Some(session),
+    public static EventFamily<RenderWindowEvent> RenderWindow(Guid session)
+        => new(nameof(RenderWindow), Some(session),
             Case<RenderWindowEvent, RenderWindowEvent.ChannelChanged>(rasm_rhino_event_kind.render_window_channel, static _ => Some(new RenderWindowEvent.ChannelChanged())),
             Case<RenderWindowEvent, RenderWindowEvent.SessionStateChanged>(rasm_rhino_event_kind.render_window_session_state, static _ => Some(new RenderWindowEvent.SessionStateChanged())),
             Case<RenderWindowEvent, RenderWindowEvent.PostEffectProgressed>(rasm_rhino_event_kind.render_window_post_effect_progress, static _ => Some(new RenderWindowEvent.PostEffectProgressed())),
@@ -455,37 +455,37 @@ public static class Subscriptions {
             Case<RenderWindowEvent, RenderWindowEvent.PostEffectToggled>(rasm_rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new RenderWindowEvent.PostEffectToggled())));
 
     [SupportedOSPlatform("macos")]
-    public static HostQuestion<LayerDeletion, Seq<Layer>> LayerDeletions(bool headless) =>
-        new(nameof(LayerDeletions), answer => Registered(1UL << (int)rasm_rhino_event_kind.delete_layer_check, headless ? HeadlessEventSources.All : HeadlessEventSources.None, None, nameof(LayerDeletions), observeInline: true, raised =>
+    public static HostQuestion<LayerDeletion, Seq<Layer>> LayerDeletions(bool headless)
+        => new(nameof(LayerDeletions), answer => Registered(1UL << (int)rasm_rhino_event_kind.delete_layer_check, headless ? HeadlessEventSources.All : HeadlessEventSources.None, None, nameof(LayerDeletions), observeInline: true, raised =>
             raised.Document.Iter(document => raised.Allow(answer(new LayerDeletion(document, raised.Layers.Choose(index => Optional(document.Layers.FindIndex(index))).Strict(), raised.flag))
                 .Map(static layer => layer.Index)))));
 
     [SupportedOSPlatform("macos")]
-    internal static unsafe IO<Unit> Registered(ulong kinds, HeadlessEventSources headless, Option<Guid> subject, string label, bool observeInline, Action<rasm_rhino_event> on) =>
-        Native.Register(label, on, (session, context, handle) => NativeMethods.rasm_rhino_events_watcher_register(
+    internal static unsafe IO<Unit> Registered(ulong kinds, HeadlessEventSources headless, Option<Guid> subject, string label, bool observeInline, Action<rasm_rhino_event> on)
+        => Native.Register(label, on, (session, context, handle) => NativeMethods.rasm_rhino_events_watcher_register(
             session, kinds, (rasm_rhino_headless_flags)headless, Conversions.Unset(subject),
             new rasm_rhino_event_watcher_callbacks { on = &Raised, released = &Native.Released, context = context, observe_inline = observeInline }, handle)).Map(static _ => unit);
 
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe rasm_rhino_status Raised(void* context, rasm_rhino_event* raised) =>
-        Native.Dispatch<Action<rasm_rhino_event>>(context, on => {
+    private static unsafe rasm_rhino_status Raised(void* context, rasm_rhino_event* raised)
+        => Native.Dispatch<Action<rasm_rhino_event>>(context, on => {
             on(*raised);
             return rasm_rhino_status.done;
         });
 
     // --- [CELLS]
 
-    public static HostEvent<TValue> Changed<TValue>(Atom<TValue> cell, [CallerArgumentExpression(nameof(cell))] string label = "") =>
-        On<AtomChangedEvent<TValue>, TValue>(handler => cell.Change += handler, handler => cell.Change -= handler, static handler => value => handler(sender: null, value), label);
+    public static HostEvent<TValue> Changed<TValue>(Atom<TValue> cell, [CallerArgumentExpression(nameof(cell))] string label = "")
+        => On<AtomChangedEvent<TValue>, TValue>(handler => cell.Change += handler, handler => cell.Change -= handler, static handler => value => handler(sender: null, value), label);
 
-    public static HostEvent<TValue> Changed<TValue>(Ref<TValue> cell, [CallerArgumentExpression(nameof(cell))] string label = "") =>
-        On<AtomChangedEvent<TValue>, TValue>(handler => cell.Change += handler, handler => cell.Change -= handler, static handler => value => handler(sender: null, value), label);
+    public static HostEvent<TValue> Changed<TValue>(Ref<TValue> cell, [CallerArgumentExpression(nameof(cell))] string label = "")
+        => On<AtomChangedEvent<TValue>, TValue>(handler => cell.Change += handler, handler => cell.Change -= handler, static handler => value => handler(sender: null, value), label);
 
     // --- [COMBINATION]
 
-    public static HostEvent<TArgs> Merged<TArgs>(params Seq<HostEvent<TArgs>> rows) =>
-        new(string.Join(" | ", rows.Map(static row => row.Label)), deliver => rows.TraverseM(row => row.Attach(deliver)).As().Map(unit));
+    public static HostEvent<TArgs> Merged<TArgs>(params Seq<HostEvent<TArgs>> rows)
+        => new(string.Join(" | ", rows.Map(static row => row.Label)), deliver => rows.TraverseM(row => row.Attach(deliver)).As().Map(unit));
 
     // --- [DOCUMENTS]
 
@@ -501,8 +501,8 @@ public static class Subscriptions {
 
     // --- [FILES]
 
-    public static HostEvent<Either<ErrorEventArgs, FileSystemEventArgs>> Files(DirectoryInfo directory, Seq<string> filters, bool subdirectories) =>
-        new(directory.FullName, deliver =>
+    public static HostEvent<Either<ErrorEventArgs, FileSystemEventArgs>> Files(DirectoryInfo directory, Seq<string> filters, bool subdirectories)
+        => new(directory.FullName, deliver =>
             from watcher in use(() => new FileSystemWatcher(directory.FullName) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size, IncludeSubdirectories = subdirectories })
                 | @catch(
                     static error => error.HasException<ArgumentException>() || error.HasException<FileNotFoundException>(),
@@ -531,30 +531,30 @@ public static class NamedCallbacks {
     [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_namedCallbacks")]
     private static extern ref Dictionary<string, EventHandler<NamedParametersEventArgs>> Handlers([UnsafeAccessorType("Rhino.Runtime.HostUtils, RhinoCommon")] object? owner);
 
-    public static IO<Unit> Register(string name, Func<NamedParametersEventArgs, IO<Unit>> reply) =>
-        IO.lift(() => Fault.Unless(!Handlers(owner: null).ContainsKey(name), RhinoReason.Taken, name))
+    public static IO<Unit> Register(string name, Func<NamedParametersEventArgs, IO<Unit>> reply)
+        => IO.lift(() => Fault.Unless(!Handlers(owner: null).ContainsKey(name), RhinoReason.Taken, name))
         >> Subscriptions.Inline<NamedParametersEventArgs>(handler => HostUtils.RegisterNamedCallback(name, handler), _ => HostUtils.RemoveNamedCallback(name))
             .Attach(args => reply(args) >> IO.lift(() => args.Set(HandledEntry, value: true)));
 
     // --- [EXECUTION]
 
-    public static IO<T> Execute<T>(string name, Func<NamedParametersEventArgs, Option<T>> read, params Seq<Action<NamedParametersEventArgs>> entries) =>
-        (from args in use(static () => new NamedParametersEventArgs())
+    public static IO<T> Execute<T>(string name, Func<NamedParametersEventArgs, Option<T>> read, params Seq<Action<NamedParametersEventArgs>> entries)
+        => (from args in use(static () => new NamedParametersEventArgs())
          from entered in IO.lift(() => entries.Iter(entry => entry(args)))
          from executed in Products.Accepted(() => HostUtils.ExecuteNamedCallback(name, args))
          from value in IO.lift(Conversions.Required(read(args)))
          select value).Bracket();
 
-    public static Option<Unit> Handled(NamedParametersEventArgs args) =>
-        Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);
+    public static Option<Unit> Handled(NamedParametersEventArgs args)
+        => Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);
 }
 
 public static class Mailboxes {
 
     // --- [IDLE]
 
-    public static IO<Func<TKey, TValue, IO<Unit>>> Idle<TKey, TValue>(Func<HashMap<TKey, TValue>, IO<Unit>> drain) =>
-        from scope in IO.env
+    public static IO<Func<TKey, TValue, IO<Unit>>> Idle<TKey, TValue>(Func<HashMap<TKey, TValue>, IO<Unit>> drain)
+        => from scope in IO.env
         from pending in IO.lift(static () => Ref(HashMap<TKey, TValue>()))
         from waiting in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
         let idle = Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static handler => handler.Invoke)

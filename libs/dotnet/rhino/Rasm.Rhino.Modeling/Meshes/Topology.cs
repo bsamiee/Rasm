@@ -24,8 +24,8 @@ public abstract partial record MeshExtraction {
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MeshManifold {
-    public static IO<MeshManifold> Of(Mesh mesh) =>
-        IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Boundary: hasBoundary) switch {
+    public static IO<MeshManifold> Of(Mesh mesh)
+        => IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Boundary: hasBoundary) switch {
             (Manifold: false, _) => new NonManifold(),
             (_, Boundary: true) => new Open(isOriented),
             _ when mesh.SolidOrientation() is not 0 and var orientation => new Solid(Outward: orientation > 0),
@@ -44,8 +44,8 @@ public static class MeshTopology {
 
     // --- [SPLITS]
 
-    public static IO<(Seq<Mesh> Meshes, Option<Seq<Point3d>> OpenCutEnds)> Split(Tolerances tolerances, Mesh mesh, MeshSplit method, Option<IProgress<double>> progress) =>
-        from options in Configured(tolerances, method.SwitchPartially(
+    public static IO<(Seq<Mesh> Meshes, Option<Seq<Point3d>> OpenCutEnds)> Split(Tolerances tolerances, Mesh mesh, MeshSplit method, Option<IProgress<double>> progress)
+        => from options in Configured(tolerances, method.SwitchPartially(
             @default: static _ => static () => new(),
             byMeshes: static of => of.Options,
             self: static of => of.Options), progress)
@@ -62,8 +62,8 @@ public static class MeshTopology {
         from meshes in Products.Many(() => cut, required: false)
         select (Meshes: meshes, OpenCutEnds: Optional(options.OpenCutEnds).Map(static ends => toSeq(ends)));
 
-    internal static IO<T> Configured<T>(Tolerances tolerances, Func<T> options, Option<IProgress<double>> progress) where T : MeshSplitOptions =>
-        IO.lift(env => {
+    internal static IO<T> Configured<T>(Tolerances tolerances, Func<T> options, Option<IProgress<double>> progress) where T : MeshSplitOptions
+        => IO.lift(env => {
             T fresh = options();
             (fresh.Tolerance, fresh.CancellationToken, fresh.ProgressReporter) = (tolerances.MeshIntersection, env.Token, progress.IfNone(fresh.ProgressReporter));
             return fresh;
@@ -73,8 +73,8 @@ public static class MeshTopology {
 
     // --- [EXTRACTION]
 
-    public static IO<(Mesh Remaining, Option<Mesh> Extracted)> Extract(Mesh source, MeshExtraction extraction) =>
-        from copy in Products.Copied(source)
+    public static IO<(Mesh Remaining, Option<Mesh> Extracted)> Extract(Mesh source, MeshExtraction extraction)
+        => from copy in Products.Copied(source)
         from extracted in extraction.Switch(
             copy,
             nonManifoldEdges: static (held, of) => Products.Maybe(() => held.ExtractNonManifoldEdges(of.Selective)),
@@ -85,14 +85,14 @@ public static class MeshTopology {
 
     // --- [MATCHING]
 
-    public static IO<Seq<Mesh>> MatchEdges(Seq<Mesh> inputMeshes, double distance, bool simpleSplits, bool rachet, bool average, bool join) =>
-        Products.Each(inputMeshes.Map(static mesh => Products.Copied(mesh)))
+    public static IO<Seq<Mesh>> MatchEdges(Seq<Mesh> inputMeshes, double distance, bool simpleSplits, bool rachet, bool average, bool join)
+        => Products.Each(inputMeshes.Map(static mesh => Products.Copied(mesh)))
             .Bind(copies => Products.Many(() => Mesh.MatchEdges(copies, distance, simpleSplits, rachet, average, join)));
 
     // --- [MEASURES]
 
-    public static IO<Seq<MeshThicknessMeasurement>> ComputeThickness(Seq<Mesh> meshes, double maximumThickness, Option<double> sharpAngle) =>
-        IO.lift(env => toSeq(sharpAngle.Match(
+    public static IO<Seq<MeshThicknessMeasurement>> ComputeThickness(Seq<Mesh> meshes, double maximumThickness, Option<double> sharpAngle)
+        => IO.lift(env => toSeq(sharpAngle.Match(
             Some: angle => Mesh.ComputeThickness(meshes, maximumThickness, angle, env.Token),
             None: () => Mesh.ComputeThickness(meshes, maximumThickness, env.Token))));
 }

@@ -67,8 +67,8 @@ public sealed class CageTests(Fixtures fixtures) {
     private static CageDefinition Definition => new(
         toSeq(new BoundingBox(new Point3d(-2, -2, -2), new Point3d(2, 2, 2)).GetCorners()), new(2, 2), new(2, 2), new(2, 2));
 
-    private static IO<Guid> PlaceCaptive(RhinoDoc doc) =>
-        IO.lift(() => {
+    private static IO<Guid> PlaceCaptive(RhinoDoc doc)
+        => IO.lift(() => {
             using Brep brep = Brep.CreateFromBox(new BoundingBox(new Point3d(-1, -1, -1), new Point3d(1, 1, 1)));
             return Conversions.Required(Conversions.Present(doc.Objects.AddBrep(brep)));
         });

@@ -19,8 +19,8 @@ public sealed class ConstructionsTests {
     }
 
     [Fact]
-    public void StruckHalfArchesJoinSpringingToTheRequestedCrown() =>
-        Assert.All(Seq<(Arch Arch, double Rise)>(
+    public void StruckHalfArchesJoinSpringingToTheRequestedCrown()
+        => Assert.All(Seq<(Arch Arch, double Rise)>(
             (Arch.Semicircular, 0.5),
             (Arch.Segmental, 0.3),
             (Arch.Horseshoe, 0.9),
@@ -44,8 +44,8 @@ public sealed class ConstructionsTests {
             });
 
     [Fact]
-    public void FoiledIntradosHasHalfTheLobesPlusTheCrownAndAnIndependentEnclosure() =>
-        Assert.All(Seq<(Arch Arch, int Lobes, ArchCrown Crown)>(
+    public void FoiledIntradosHasHalfTheLobesPlusTheCrownAndAnIndependentEnclosure()
+        => Assert.All(Seq<(Arch Arch, int Lobes, ArchCrown Crown)>(
             (Arch.Trefoil, 3, ArchCrown.Rounded),
             (Arch.Trefoil, 3, ArchCrown.Pointed),
             (Arch.Cinquefoil, 5, ArchCrown.Rounded),
@@ -95,6 +95,6 @@ public sealed class ConstructionsTests {
     [Theory]
     [InlineData(0.5)]
     [InlineData(0.501)]
-    public void ConcaveOffsetAtOrBeyondItsRadiusFailsAsRingThick(double distance) =>
-        Assert.Equal(ArchReason.RingThick, ArchArc.Offset([new(new(-0.5, 0.5), new(-0.5, 0d), Math.PI / 2d)], distance).RequireFailure().Single<Fault<ArchReason>>().Reason);
+    public void ConcaveOffsetAtOrBeyondItsRadiusFailsAsRingThick(double distance)
+        => Assert.Equal(ArchReason.RingThick, ArchArc.Offset([new(new(-0.5, 0.5), new(-0.5, 0d), Math.PI / 2d)], distance).RequireFailure().Single<Fault<ArchReason>>().Reason);
 }

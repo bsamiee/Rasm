@@ -19,8 +19,8 @@ public sealed class ProjectionTests {
     // --- [COORDINATES]
 
     [Fact]
-    public void AtOffsetsLocalPointerIntoSceneCoordinates() =>
-        Assert.Equal(new SKPoint(12f, 3f), Projection.At(new PointF(17f, -4f), new SKPoint(-5f, 7f)));
+    public void AtOffsetsLocalPointerIntoSceneCoordinates()
+        => Assert.Equal(new SKPoint(12f, 3f), Projection.At(new PointF(17f, -4f), new SKPoint(-5f, 7f)));
 
     // --- [KEYS]
 
@@ -38,8 +38,8 @@ public sealed class ProjectionTests {
     [Theory]
     [Trait("Platform", "macOS")]
     [MemberData(nameof(ShortcutKeys))]
-    public Task MappedPhysicalKeyTargetsItsDeclaredShortcut(Keys key, ConsoleKey expected) =>
-        Application.Instance.InvokeAsync(() => {
+    public Task MappedPhysicalKeyTargetsItsDeclaredShortcut(Keys key, ConsoleKey expected)
+        => Application.Instance.InvokeAsync(() => {
             using Shaping shaping = new();
             KeyModifiers modifiers = new(Primary: true, Alternate: false, Shift: true);
             Shortcut shortcut = new(expected, modifiers);
@@ -64,8 +64,8 @@ public sealed class ProjectionTests {
     [Trait("Platform", "macOS")]
     [InlineData(Keys.Keypad0, ConsoleKey.NumPad0, ConsoleKey.D0)]
     [InlineData(Keys.Keypad9, ConsoleKey.NumPad9, ConsoleKey.D9)]
-    public Task KeypadDigitsDoNotActivateEitherNumberShortcut(Keys key, ConsoleKey keypad, ConsoleKey digit) =>
-        Application.Instance.InvokeAsync(() => {
+    public Task KeypadDigitsDoNotActivateEitherNumberShortcut(Keys key, ConsoleKey keypad, ConsoleKey digit)
+        => Application.Instance.InvokeAsync(() => {
             using Shaping shaping = new();
             View root = new View.Flex(PhysicalAxis.Vertical, Seq(keypad, digit).Map(static number => new Part.Press(static _ => IO.pure(unit)).Drawn(new View.Box {
                 Key = new Key.Named(number.ToString()),
@@ -86,6 +86,6 @@ public sealed class ProjectionTests {
     [InlineData(Keys.Shift, false, false, true)]
     [InlineData(Keys.Control, false, false, false)]
     [InlineData(Keys.Application | Keys.Alt | Keys.Shift, true, true, true)]
-    public Task ModifiersUseMacCommandAndOptionRatherThanControl(Keys keys, bool primary, bool alternate, bool shift) =>
-        Application.Instance.InvokeAsync(() => Assert.Equal(new KeyModifiers(primary, alternate, shift), Projection.Modifiers(keys)));
+    public Task ModifiersUseMacCommandAndOptionRatherThanControl(Keys keys, bool primary, bool alternate, bool shift)
+        => Application.Instance.InvokeAsync(() => Assert.Equal(new KeyModifiers(primary, alternate, shift), Projection.Modifiers(keys)));
 }

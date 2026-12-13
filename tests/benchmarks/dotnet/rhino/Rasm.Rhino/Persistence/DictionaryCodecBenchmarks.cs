@@ -43,6 +43,6 @@ public class DictionaryCodecBenchmarks {
     public StoredRecord<HashMap<Guid, Guid>> FromDictionary() => s_current.FromDictionary(ProceduralFixtures.Required(_stored)).ThrowIfFail();
 
     [GlobalCleanup]
-    public void Verify() =>
-        DigestValidator.Require($"codec-{Regime}", FromDictionary() is StoredRecord<HashMap<Guid, Guid>>.Decoded { Value: var decoded } && decoded == _assignments);
+    public void Verify()
+        => DigestValidator.Require($"codec-{Regime}", FromDictionary() is StoredRecord<HashMap<Guid, Guid>>.Decoded { Value: var decoded } && decoded == _assignments);
 }

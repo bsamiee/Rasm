@@ -25,13 +25,13 @@ internal sealed class AppKitPlatform : IHostPlatform {
             Observed(static (deliver, label) => NSApplication.Notifications.ObserveDidChangeScreenParameters((_, _) => Session.Start(deliver(unit), label))),
             Observed(static (deliver, label) => NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, _ => Session.Start(deliver(unit), label))));
 
-    private static HostEvent<Unit> Observed(Func<Func<Unit, IO<Unit>>, string, NSObject> observe, [CallerArgumentExpression(nameof(observe))] string label = "") =>
-        new(label, deliver => use(() => observe(deliver, label)).Map(unit));
+    private static HostEvent<Unit> Observed(Func<Func<Unit, IO<Unit>>, string, NSObject> observe, [CallerArgumentExpression(nameof(observe))] string label = "")
+        => new(label, deliver => use(() => observe(deliver, label)).Map(unit));
 
     // --- [ACCESSIBILITY]
 
-    public IO<AccessibilityDisplay> Accessibility =>
-        IO.lift(static () => NSWorkspace.SharedWorkspace switch {
+    public IO<AccessibilityDisplay> Accessibility
+        => IO.lift(static () => NSWorkspace.SharedWorkspace switch {
             var workspace => new AccessibilityDisplay(
                 workspace.AccessibilityDisplayShouldIncreaseContrast,
                 workspace.AccessibilityDisplayShouldDifferentiateWithoutColor,
@@ -43,8 +43,8 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
     private readonly AtomHashMap<(float Size, bool Bold), Font> _faces = AtomHashMap<(float Size, bool Bold), Font>();
 
-    public IO<Unit> Digits(Control control) =>
-        IO.lift(() => Optional(control as CommonControl).Iter(common => common.Font = _faces.FindOrAdd((common.Font.Size, common.Font.Bold), () => {
+    public IO<Unit> Digits(Control control)
+        => IO.lift(() => Optional(control as CommonControl).Iter(common => common.Font = _faces.FindOrAdd((common.Font.Size, common.Font.Bold), () => {
             Font.IHandler face = Platform.Instance.Create<Font.IHandler>();
             ((WidgetHandler<NSFont, Font>)face).Control = Conversions.Required(NSFont.MonospacedDigitSystemFontOfSize(common.Font.Size, common.Font.Bold ? NSFontWeight.Bold : NSFontWeight.Regular)).ThrowIfFail();
             return new Font(face);
@@ -52,8 +52,8 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
     // --- [FRAMES]
 
-    public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<Duration, bool> tick) =>
-        from host in IO.lift(() => Conversions.Required(view.ControlObject switch {
+    public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<Duration, bool> tick)
+        => from host in IO.lift(() => Conversions.Required(view.ControlObject switch {
             NSView content => content,
             NSWindow window => window.ContentView,
             _ => null,

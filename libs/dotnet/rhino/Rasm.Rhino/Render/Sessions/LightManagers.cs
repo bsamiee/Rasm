@@ -27,8 +27,8 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
 
     protected DefinedLightManager() => s_constructed.Swap(_ => Some(this));
 
-    public static IO<DefinedLightManager<TSelf>> Present =>
-        IO.lift(static () => s_constructed.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TSelf).Name)));
+    public static IO<DefinedLightManager<TSelf>> Present
+        => IO.lift(static () => s_constructed.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TSelf).Name)));
 
     // --- [IDENTITY]
 
@@ -72,57 +72,57 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
 
     private static IO<Option<EngineLight>> Held(RhinoDoc doc, Guid id) => TSelf.Definition.Read(doc).Map(held => held.Find(engine => engine.Light.Id == id));
 
-    private static IO<Light> Staged(Light target, LightState state, float gamma) =>
-        Lights.Written(state.Spec, gamma).Run(target).Map(written => {
+    private static IO<Light> Staged(Light target, LightState state, float gamma)
+        => Lights.Written(state.Spec, gamma).Run(target).Map(written => {
             written.Id = state.Id;
             return written;
         });
 
     // --- [EDITS]
 
-    public sealed override void ModifyLight(RhinoDoc doc, Light light) =>
-        Session.Run(
+    public sealed override void ModifyLight(RhinoDoc doc, Light light)
+        => Session.Run(
             from state in IO.lift(() => Lights.State(light))
             from modified in TSelf.Definition.Modify(doc, state)
             from notified in Changed(doc, LightMangerSupportCustomEvent.light_modified)
             select unit);
 
-    public sealed override bool DeleteLight(RhinoDoc doc, Light light, bool bUndelete) =>
-        Session.Run(
+    public sealed override bool DeleteLight(RhinoDoc doc, Light light, bool bUndelete)
+        => Session.Run(
             TSelf.Definition.Delete.Traverse(delete =>
                 from deleted in delete(doc, bUndelete, light.Id)
                 from notified in Changed(doc, bUndelete ? LightMangerSupportCustomEvent.light_undeleted : LightMangerSupportCustomEvent.light_deleted)
                 select unit).As().Map(static deleted => deleted.IsSome),
             failed: false);
 
-    public sealed override bool OnEditLight(RhinoDoc doc, ref LightArray light_array) =>
-        Session.Run(Requested(light_array, TSelf.Definition.Edit.Map(edit => par(edit, doc))), failed: false);
+    public sealed override bool OnEditLight(RhinoDoc doc, ref LightArray light_array)
+        => Session.Run(Requested(light_array, TSelf.Definition.Edit.Map(edit => par(edit, doc))), failed: false);
 
-    public sealed override void GroupLights(RhinoDoc doc, ref LightArray light_array) =>
-        Session.Run(Requested(light_array, TSelf.Definition.Group.Map(group => par(group, doc, b: true))));
+    public sealed override void GroupLights(RhinoDoc doc, ref LightArray light_array)
+        => Session.Run(Requested(light_array, TSelf.Definition.Group.Map(group => par(group, doc, b: true))));
 
-    public sealed override void UnGroup(RhinoDoc doc, ref LightArray light_array) =>
-        Session.Run(Requested(light_array, TSelf.Definition.Group.Map(group => par(group, doc, b: false))));
+    public sealed override void UnGroup(RhinoDoc doc, ref LightArray light_array)
+        => Session.Run(Requested(light_array, TSelf.Definition.Group.Map(group => par(group, doc, b: false))));
 
-    private static IO<bool> Requested(LightArray lights, Option<Func<Seq<Guid>, IO<Unit>>> request) =>
-        request.Traverse(apply => IO.lift(() => toSeq(Range(0, lights.Count())).Map(index => lights.ElementAt(index).Id).Strict()).Bind(apply)).As()
+    private static IO<bool> Requested(LightArray lights, Option<Func<Seq<Guid>, IO<Unit>>> request)
+        => request.Traverse(apply => IO.lift(() => toSeq(Range(0, lights.Count())).Map(index => lights.ElementAt(index).Id).Strict()).Bind(apply)).As()
             .Map(static applied => applied.IsSome);
 
     // --- [SOLO]
 
-    public sealed override bool SetLightSolo(RhinoDoc doc, Guid uuid_light, bool bSolo) =>
-        Session.Run(TSelf.Definition.Solo.Map(solo => solo.Set(doc, uuid_light, bSolo).Map(static _ => true)).IfNone(IO.lift(() => base.SetLightSolo(doc, uuid_light, bSolo))), failed: false);
+    public sealed override bool SetLightSolo(RhinoDoc doc, Guid uuid_light, bool bSolo)
+        => Session.Run(TSelf.Definition.Solo.Map(solo => solo.Set(doc, uuid_light, bSolo).Map(static _ => true)).IfNone(IO.lift(() => base.SetLightSolo(doc, uuid_light, bSolo))), failed: false);
 
-    public sealed override bool GetLightSolo(RhinoDoc doc, Guid uuid_light) =>
-        Session.Run(TSelf.Definition.Solo.Map(solo => solo.Read(doc, uuid_light)).IfNone(IO.lift(() => base.GetLightSolo(doc, uuid_light))), failed: false);
+    public sealed override bool GetLightSolo(RhinoDoc doc, Guid uuid_light)
+        => Session.Run(TSelf.Definition.Solo.Map(solo => solo.Read(doc, uuid_light)).IfNone(IO.lift(() => base.GetLightSolo(doc, uuid_light))), failed: false);
 
-    public sealed override int LightsInSoloStorage(RhinoDoc doc) =>
-        Session.Run(TSelf.Definition.Solo.Map(solo => solo.Count(doc)).IfNone(IO.lift(() => base.LightsInSoloStorage(doc))), failed: 0);
+    public sealed override int LightsInSoloStorage(RhinoDoc doc)
+        => Session.Run(TSelf.Definition.Solo.Map(solo => solo.Count(doc)).IfNone(IO.lift(() => base.LightsInSoloStorage(doc))), failed: 0);
 
     // --- [NOTICES]
 
-    public IO<Unit> Changed(RhinoDoc doc, LightMangerSupportCustomEvent change) =>
-        IO.lift(() => {
+    public IO<Unit> Changed(RhinoDoc doc, LightMangerSupportCustomEvent change)
+        => IO.lift(() => {
             Light? none = null;
             OnCustomLightEvent(doc, change, ref none);
         });

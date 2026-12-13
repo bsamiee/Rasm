@@ -41,13 +41,13 @@ public sealed class FaultsTests {
     // --- [GUARDS]
 
     [Fact]
-    public void UnlessReturnsUnitWhenTrue() =>
-        Gen.Int[-10, 10].Select(Gen.Int[0, 5]).Sample(static (value, index) =>
+    public void UnlessReturnsUnitWhenTrue()
+        => Gen.Int[-10, 10].Select(Gen.Int[0, 5]).Sample(static (value, index) =>
             Assert.True(Fault.Unless(flag: true, SampleReason.Invalid, value, index).IsSucc));
 
     [Fact]
-    public void UnlessPreservesReasonSubjectAndIndexWhenFalse() =>
-        Gen.Int[-10, 10].Select(Gen.Int[0, 5]).Sample(static (value, index) => {
+    public void UnlessPreservesReasonSubjectAndIndexWhenFalse()
+        => Gen.Int[-10, 10].Select(Gen.Int[0, 5]).Sample(static (value, index) => {
             Fault<SampleReason> fault = Expect.FailedReason(Fault.Unless(flag: false, SampleReason.Invalid, value, index), SampleReason.Invalid);
             Assert.Equal(value, fault.Subject);
             Assert.Equal(Some(index), fault.Index);
@@ -77,8 +77,8 @@ public sealed class FaultsTests {
 
     [Fact]
     public void ValidateHandlesNullValidSingleFaultAndUnrelatedFailure() {
-        static Fin<SampleValue> Read(string raw) =>
-            raw switch {
+        static Fin<SampleValue> Read(string raw)
+            => raw switch {
                 "bad-fault" => Fault.Of(SampleReason.Invalid, raw),
                 "bad-plain" => Error.New("not a fault"),
                 _ => new SampleValue(raw),

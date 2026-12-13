@@ -17,34 +17,34 @@ public sealed partial class Tolerances {
 
     public double MeshIntersection => Absolute * Intersection.MeshIntersectionsTolerancesCoefficient;
 
-    public static Fin<Tolerances> Validated(double absolute, double relative, double angle) =>
-        Fault.Unless((absolute, relative, angle) is ( > 0d and < double.PositiveInfinity, > 0d and < 1d, > 0d and <= double.Pi), RhinoReason.OutOfRange, (absolute, relative, angle))
+    public static Fin<Tolerances> Validated(double absolute, double relative, double angle)
+        => Fault.Unless((absolute, relative, angle) is ( > 0d and < double.PositiveInfinity, > 0d and < 1d, > 0d and <= double.Pi), RhinoReason.OutOfRange, (absolute, relative, angle))
             .Map(_ => new Tolerances(absolute, relative, angle));
 
     public static IO<Tolerances> Read(RhinoDoc doc, Space space) => IO.lift(() => space.Read(doc).Tolerances);
 
-    public bool Matches(Plane left, Plane right) =>
-        left.Origin.DistanceTo(right.Origin) <= Absolute
+    public bool Matches(Plane left, Plane right)
+        => left.Origin.DistanceTo(right.Origin) <= Absolute
         && Vector3d.VectorAngle(left.XAxis, right.XAxis) <= Angle
         && Vector3d.VectorAngle(left.YAxis, right.YAxis) <= Angle;
 }
 
 [ValueObject<Length>(SkipFactoryMethods = true, KeyMemberName = nameof(Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
 public sealed partial class Resolution {
-    public static Fin<Resolution> Validated(Length length) =>
-        Fault.Unless(QuantityValue.IsFinite(length.Value) && length > Length.Zero, RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
+    public static Fin<Resolution> Validated(Length length)
+        => Fault.Unless(QuantityValue.IsFinite(length.Value) && length > Length.Zero, RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
 
-    public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit) =>
-        new(display switch {
+    public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit)
+        => new(display switch {
             DistanceDisplayMode.Decimal => Quantities.From(QuantityValue.FromPowerOfTen(1, -precision), spaceUnit),
             DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => Length.FromInches(QuantityValue.Pow(QuantityValue.FromTerms(1, 2), precision)),
         });
 
-    public int Precision(LengthDisplay display, LengthUnit spaceUnit) =>
-        Precision(display is LengthDisplay.InchesFractional or LengthDisplay.FeetAndInches ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal, spaceUnit);
+    public int Precision(LengthDisplay display, LengthUnit spaceUnit)
+        => Precision(display is LengthDisplay.InchesFractional or LengthDisplay.FeetAndInches ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal, spaceUnit);
 
-    public int Precision(DistanceDisplayMode display, LengthUnit spaceUnit) =>
-        Enumerable.InfiniteSequence(0, 1).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
+    public int Precision(DistanceDisplayMode display, LengthUnit spaceUnit)
+        => Enumerable.InfiniteSequence(0, 1).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
 }
 
 [ComplexValueObject(SkipFactoryMethods = true, SkipToString = true)]
@@ -58,21 +58,21 @@ public sealed partial class UnitsAndTolerances {
 
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{LengthUnit.Symbol} {Tolerances} {Display} {Precision}");
 
-    public static Fin<UnitsAndTolerances> Validated(LengthUnit lengthUnit, Tolerances tolerances, DistanceDisplayMode display, int precision) =>
-        Fault.Unless(Enum.IsDefined(display) && precision is >= 0 and <= 8, RhinoReason.OutOfRange, (display, precision))
+    public static Fin<UnitsAndTolerances> Validated(LengthUnit lengthUnit, Tolerances tolerances, DistanceDisplayMode display, int precision)
+        => Fault.Unless(Enum.IsDefined(display) && precision is >= 0 and <= 8, RhinoReason.OutOfRange, (display, precision))
             .Map(_ => new UnitsAndTolerances(lengthUnit, tolerances, display, precision));
 
-    public IO<Unit> Write(RhinoDoc doc, Space space) =>
-        Commits.Undoable(doc, $"{space.Name} {nameof(UnitsAndTolerances)}", IO.lift(() => space.Read(doc)), value => Assigned(doc, space, value), this);
+    public IO<Unit> Write(RhinoDoc doc, Space space)
+        => Commits.Undoable(doc, $"{space.Name} {nameof(UnitsAndTolerances)}", IO.lift(() => space.Read(doc)), value => Assigned(doc, space, value), this);
 
-    public static IO<Unit> Adjust(RhinoDoc doc, Space space, LengthUnit units, bool scale) =>
-        Products.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, units, scale));
+    public static IO<Unit> Adjust(RhinoDoc doc, Space space, LengthUnit units, bool scale)
+        => Products.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, units, scale));
 
-    public string Format(Length length, bool appendUnitSystemName) =>
-        Localization.FormatNumber(Quantities.As(length, LengthUnit), LengthUnit, Display, Precision, appendUnitSystemName);
+    public string Format(Length length, bool appendUnitSystemName)
+        => Localization.FormatNumber(Quantities.As(length, LengthUnit), LengthUnit, Display, Precision, appendUnitSystemName);
 
-    private static IO<Unit> Assigned(RhinoDoc doc, Space space, UnitsAndTolerances value) =>
-        unless(IO.lift(() => space.Read(doc).LengthUnit == value.LengthUnit), Adjust(doc, space, value.LengthUnit, scale: false)).As() >> IO.lift(() => space.Write(doc, value));
+    private static IO<Unit> Assigned(RhinoDoc doc, Space space, UnitsAndTolerances value)
+        => unless(IO.lift(() => space.Read(doc).LengthUnit == value.LengthUnit), Adjust(doc, space, value.LengthUnit, scale: false)).As() >> IO.lift(() => space.Write(doc, value));
 }
 
 [SmartEnum]
@@ -111,6 +111,6 @@ public static class Quantities {
 
     public static Length From(QuantityValue value, LengthUnit spaceUnit) => Length.FromMeters(value * LengthUnit.Scale(in spaceUnit, in LengthUnit.Meters));
 
-    public static double As(Length length, LengthUnit spaceUnit) =>
-        (length.Meters * LengthUnit.Scale(in LengthUnit.Meters, in spaceUnit)).ToDouble();
+    public static double As(Length length, LengthUnit spaceUnit)
+        => (length.Meters * LengthUnit.Scale(in LengthUnit.Meters, in spaceUnit)).ToDouble();
 }

@@ -21,8 +21,8 @@ internal sealed record Resampling(Sampling Sampling, WrapMode Wrap) {
 internal sealed record Twirl(Angle Angle, ShortSideLength Radius, float Falloff, int Arms, Angle ArmOffset, Vector2 Center, Resampling Resampling) : IPixelStage<Twirl> {
     public static Twirl Default { get; } = new(Angle.Zero, ShortSideLength.Create(0.5f), 1f, 0, Angle.Zero, new Vector2(0.5f), Resampling.Default with { Wrap = WrapMode.Periodic });
 
-    public static Fin<Option<PixelPass>> Pass(Twirl state, PixelPass input, PassContext context) =>
-        state.Angle == Angle.Zero ? None
+    public static Fin<Option<PixelPass>> Pass(Twirl state, PixelPass input, PassContext context)
+        => state.Angle == Angle.Zero ? None
             : Some(state.Resampling.Displaced(input, new Displacement.Twirl((float)state.Angle.Radians, state.Radius, state.Falloff, state.Arms, (float)state.ArmOffset.Radians), state.Center));
 }
 
@@ -38,8 +38,8 @@ internal sealed partial class BulgeMode {
 internal sealed record Bulge(float Amount, BulgeMode Mode, ShortSideLength Radius, Vector2 Center, Resampling Resampling) : IPixelStage<Bulge> {
     public static Bulge Default { get; } = new(0f, BulgeMode.Round, ShortSideLength.Create(0.5f), new Vector2(0.5f), Resampling.Default with { Wrap = WrapMode.Clamp });
 
-    public static Fin<Option<PixelPass>> Pass(Bulge state, PixelPass input, PassContext context) =>
-        state.Amount is 0f ? None
+    public static Fin<Option<PixelPass>> Pass(Bulge state, PixelPass input, PassContext context)
+        => state.Amount is 0f ? None
             : Some(state.Resampling.Displaced(input, new Displacement.Bulge(state.Amount, state.Mode.Axes, state.Radius), state.Center));
 }
 
@@ -60,8 +60,8 @@ internal sealed record WaveWarp(
         WaveFront.Linear, WaveProfile.Sine, 5, ShortSideLength.Create(10f / ReferenceFrame.Height), ShortSideLength.Create(120f / ReferenceFrame.Height), 5f / 35f, 1f, Vector2.Zero,
         Angle.Zero, Angle.Zero, Angle.Zero, ShortSideLength.Create(0.5f), new Vector2(0.5f), 0f, 0, Timing.Default, Hold.MinValue, Resampling.Default);
 
-    public static Fin<Option<PixelPass>> Pass(WaveWarp state, PixelPass input, PassContext context) =>
-        state.Amount == Vector2.Zero || state is { MinAmplitude: 0f, MaxAmplitude: 0f } ? Option<PixelPass>.None
+    public static Fin<Option<PixelPass>> Pass(WaveWarp state, PixelPass input, PassContext context)
+        => state.Amount == Vector2.Zero || state is { MinAmplitude: 0f, MaxAmplitude: 0f } ? Option<PixelPass>.None
             : Displacement.Wave.Validated(
                     state.Profile, state.Count, (state.MinWavelength, state.MaxWavelength), (state.MinAmplitude, state.MaxAmplitude), state.Amount,
                     (float)state.Direction.Radians, (float)state.Spread.Radians, (float)state.Phase.Revolutions - (state.Rate * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds),
@@ -75,8 +75,8 @@ internal sealed record Turbulence(
         NoiseBasis.Perlin.Default, ShortSideLength.Create(ReferenceFrame.GreaterSide / 2f), ShortSideLength.Create(ReferenceFrame.GreaterSide / 2f), Vector2.Zero, 0f,
         0, Timing.Default, Hold.MinValue, Resampling.Default with { Wrap = WrapMode.Clamp });
 
-    public static Fin<Option<PixelPass>> Pass(Turbulence state, PixelPass input, PassContext context) =>
-        state.Amount == Vector2.Zero ? None
+    public static Fin<Option<PixelPass>> Pass(Turbulence state, PixelPass input, PassContext context)
+        => state.Amount == Vector2.Zero ? None
             : Some(state.Resampling.Displaced(
                 input, new Displacement.Turbulence(
                     new NoiseSource(state.Basis, state.ScaleX, state.ScaleY, 0f, 0f, state.Rate), state.Amount, state.Hold.Held(state.Timing.At(context)).TotalSeconds,
@@ -97,8 +97,8 @@ internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount,
 
     static StageFiles IPixelStage<MapDisplacement>.Files(MapDisplacement state) => new() { Images = state.Moving.Bind(_ => state.Source).ToSeq() };
 
-    public static Fin<Option<PixelPass>> Pass(MapDisplacement state, PixelPass input, PassContext context) =>
-        state.Moving.Match(
+    public static Fin<Option<PixelPass>> Pass(MapDisplacement state, PixelPass input, PassContext context)
+        => state.Moving.Match(
             Some: reading => state.Source.Traverse(context.Image).As().Map(map => Some(reading.Pass(
                 input, context.Extent, map, state.TileSize, state.Softness, state.Amount, (float)state.Rotation.Radians, context.Working, (float)context.Exposure, state.Resampling.Sampling, state.Resampling.Wrap))),
             None: () => state.Source.Filter(_ => state.Reading.IsNone).Map(path => input.Through(new CoordinateMap.STMap(
@@ -115,8 +115,8 @@ internal sealed record Glass(
 
     public Option<ShortSideLength> Blur { get; init; }
 
-    public static Fin<Option<PixelPass>> Pass(Glass state, PixelPass input, PassContext context) =>
-        state is { Texture: GlassSurface.Raindrops { Density: 0f } } or { Texture: not GlassSurface.Raindrops, Strength: 0f, Blur.IsNone: true } ? None
+    public static Fin<Option<PixelPass>> Pass(Glass state, PixelPass input, PassContext context)
+        => state is { Texture: GlassSurface.Raindrops { Density: 0f } } or { Texture: not GlassSurface.Raindrops, Strength: 0f, Blur.IsNone: true } ? None
             : Some(state.Texture.Pass(
                 input, context.Extent, state.Scale, state.Strength, state.Smoothness, state.Blur, (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
                 NoiseStream.Glass.Seed(state.Seed), state.Resampling.Sampling, state.Resampling.Wrap));
@@ -132,8 +132,8 @@ internal sealed record Glass(
 [JsonDerivedType(typeof(Stereographic), nameof(Stereographic))]
 [JsonDerivedType(typeof(Panini), nameof(Panini))]
 internal abstract partial record PanoramaProjection {
-    public Fin<Projection> Of(Projection.Rectilinear rendering) =>
-        Switch(
+    public Fin<Projection> Of(Projection.Rectilinear rendering)
+        => Switch(
             rendering,
             rectilinear: static (held, _) => held,
             equirectangular: static (held, _) => new Projection.Equirectangular(held.Extent),
@@ -177,8 +177,8 @@ internal abstract partial record PanoramaProjection {
 internal sealed record Panorama(PanoramaProjection Output, Angle Heading, Angle Elevation, Angle Roll, Resampling Resampling) : IPixelStage<Panorama> {
     public static Panorama Default { get; } = new(new PanoramaProjection.Rectilinear(), Angle.Zero, Angle.Zero, Angle.Zero, Resampling.Default);
 
-    public static Fin<Option<PixelPass>> Pass(Panorama state, PixelPass input, PassContext context) =>
-        (from camera in context.Camera
+    public static Fin<Option<PixelPass>> Pass(Panorama state, PixelPass input, PassContext context)
+        => (from camera in context.Camera
          from rendering in camera.Rectilinear
          where state with { Resampling = Default.Resampling } != Default
          select (Camera: camera, Rendering: rendering))
@@ -197,15 +197,15 @@ internal sealed partial class PolarConversion {
 internal sealed record PolarCoordinates(PolarConversion Conversion, Vector2 Center, Resampling Resampling) : IPixelStage<PolarCoordinates> {
     public static PolarCoordinates Default { get; } = new(PolarConversion.RectangularToPolar, new Vector2(0.5f), Resampling.Default);
 
-    public static Fin<Option<PixelPass>> Pass(PolarCoordinates state, PixelPass input, PassContext context) =>
-        Some(input.Through(new CoordinateMap.Polar(state.Conversion.Inverse, state.Center, state.Resampling.Sampling, state.Resampling.Edges)));
+    public static Fin<Option<PixelPass>> Pass(PolarCoordinates state, PixelPass input, PassContext context)
+        => Some(input.Through(new CoordinateMap.Polar(state.Conversion.Inverse, state.Center, state.Resampling.Sampling, state.Resampling.Edges)));
 }
 
 internal sealed record Kaleidoscope(int Mirrors, Angle Rotation, Vector2 Center, float Zoom, Resampling Resampling) : IPixelStage<Kaleidoscope> {
     public static Kaleidoscope Default { get; } = new(3, Angle.FromDegrees(90d), new Vector2(0.5f), 1f, Resampling.Default with { Wrap = WrapMode.Mirror });
 
-    public static Fin<Option<PixelPass>> Pass(Kaleidoscope state, PixelPass input, PassContext context) =>
-        Displacement.Kaleidoscope.Validated(state.Mirrors, (float)state.Rotation.Radians, state.Zoom).Map(mirrors => Some(state.Resampling.Displaced(input, mirrors, state.Center)));
+    public static Fin<Option<PixelPass>> Pass(Kaleidoscope state, PixelPass input, PassContext context)
+        => Displacement.Kaleidoscope.Validated(state.Mirrors, (float)state.Rotation.Radians, state.Zoom).Map(mirrors => Some(state.Resampling.Displaced(input, mirrors, state.Center)));
 }
 
 internal sealed record Shake(Vector2 Amplitude, Angle Rotation, float Zoom, float Rate, Octaves Octaves, int Seed, Timing Timing, Hold Hold) {
@@ -217,8 +217,8 @@ internal sealed record Shake(Vector2 Amplitude, Angle Rotation, float Zoom, floa
 internal sealed record ShutterMotion(Shake Shake, Duration Shutter, float Position) {
     public static ShutterMotion Default { get; } = new(Shake.Default, Duration.Zero, 0.5f);
 
-    public Fin<Func<double, WarpSample>> Path(Pose motion, Matrix3x2 placed, Resampling resampling, PassContext context) =>
-        PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseStream.CameraShake.Seed(Shake.Seed)).Map(Func<double, WarpSample> (shake) =>
+    public Fin<Func<double, WarpSample>> Path(Pose motion, Matrix3x2 placed, Resampling resampling, PassContext context)
+        => PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseStream.CameraShake.Seed(Shake.Seed)).Map(Func<double, WarpSample> (shake) =>
             time => new WarpSample(
                 ((float)time - Position, Shake.Still) switch {
                     (var share, true) => new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges),
@@ -239,13 +239,13 @@ internal sealed record AffineTransform(
 
     private bool Placed => (Offset, Rotation, Scale, SkewX, SkewY) != (Default.Offset, Default.Rotation, Default.Scale, Default.SkewX, Default.SkewY);
 
-    public static Fin<Option<PixelPass>> Pass(AffineTransform state, PixelPass input, PassContext context) =>
-        state.Swept || state.Placed || !state.Motion.Shake.Still
+    public static Fin<Option<PixelPass>> Pass(AffineTransform state, PixelPass input, PassContext context)
+        => state.Swept || state.Placed || !state.Motion.Shake.Still
             ? state.Path(context).Map(path => Some<PixelPass>(new PixelPass.Warped(input, state.Swept ? CoordinateMap.Integrated(context.Integration, path) : [path(0d)])))
             : Option<PixelPass>.None;
 
-    private Fin<Func<double, WarpSample>> Path(PassContext context) =>
-        (Pivot: context.Extent.Point(Pivot), Side: (float)context.Extent.ShortSide) switch {
+    private Fin<Func<double, WarpSample>> Path(PassContext context)
+        => (Pivot: context.Extent.Point(Pivot), Side: (float)context.Extent.ShortSide) switch {
             var (pivot, side) => (
                     Pose.Validated(Travel * side, (float)Turn.Radians, new Vector2(Zoom), Vector2.Zero, pivot),
                     Pose.Validated(Offset * side, (float)Rotation.Radians, Scale, new Vector2((float)SkewX.Radians, (float)SkewY.Radians), pivot))
@@ -256,15 +256,15 @@ internal sealed record AffineTransform(
 internal sealed record CameraShake(ShutterMotion Motion, Resampling Resampling) : IPixelStage<CameraShake> {
     public static CameraShake Default { get; } = new(ShutterMotion.Default, Resampling.Default with { Wrap = WrapMode.Periodic });
 
-    public static Fin<Option<PixelPass>> Pass(CameraShake state, PixelPass input, PassContext context) =>
-        AffineTransform.Pass(AffineTransform.Default with { Motion = state.Motion, Resampling = state.Resampling }, input, context);
+    public static Fin<Option<PixelPass>> Pass(CameraShake state, PixelPass input, PassContext context)
+        => AffineTransform.Pass(AffineTransform.Default with { Motion = state.Motion, Resampling = state.Resampling }, input, context);
 }
 
 internal sealed record CornerPin(Vector2 TopLeft, Vector2 TopRight, Vector2 BottomRight, Vector2 BottomLeft, Resampling Resampling) : IPixelStage<CornerPin> {
     public static CornerPin Default { get; } = new(Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY, Resampling.Default);
 
-    public static Fin<Option<PixelPass>> Pass(CornerPin state, PixelPass input, PassContext context) =>
-        state with { Resampling = Default.Resampling } == Default ? Option<PixelPass>.None
+    public static Fin<Option<PixelPass>> Pass(CornerPin state, PixelPass input, PassContext context)
+        => state with { Resampling = Default.Resampling } == Default ? Option<PixelPass>.None
             : from quad in FrameQuad.Validated(
                   context.Extent.Point(state.TopLeft), context.Extent.Point(state.TopRight), context.Extent.Point(state.BottomRight), context.Extent.Point(state.BottomLeft))
               select Some(input.Through(CoordinateMap.Planar.Pinned(quad, context.Extent, state.Resampling.Sampling, state.Resampling.Edges)));

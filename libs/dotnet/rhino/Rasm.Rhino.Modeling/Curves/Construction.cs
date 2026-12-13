@@ -16,8 +16,8 @@ public static class CurveConstruction {
 
     // --- [FITS]
 
-    public static IO<NurbsCurveFit> CreateNurbsCurveFit(Curve curve, Interval domain, NurbsCurveFitParameters rebuildOptions) =>
-        from answered in Products.Of(() => (
+    public static IO<NurbsCurveFit> CreateNurbsCurveFit(Curve curve, Interval domain, NurbsCurveFitParameters rebuildOptions)
+        => from answered in Products.Of(() => (
             Curve.CreateNurbsCurveFit(curve, domain, rebuildOptions, out Line separation, out double source, out double fit), (Separation: separation, Source: source, Fit: fit)))
         select new NurbsCurveFit(answered.Value, Conversions.Present(answered.Out.Separation),
             from source in Conversions.Present(answered.Out.Source)
@@ -26,8 +26,8 @@ public static class CurveConstruction {
 
     // --- [RIBBONS]
 
-    public static IO<Ribbon> RibbonOffset(Curve curve, RibbonOffsetParameters parameters) =>
-        from answered in Products.Of(() => parameters.RibbonSurfaceGenerationMethod is RibbonOffsetSurfaceMethod.None
+    public static IO<Ribbon> RibbonOffset(Curve curve, RibbonOffsetParameters parameters)
+        => from answered in Products.Of(() => parameters.RibbonSurfaceGenerationMethod is RibbonOffsetSurfaceMethod.None
             ? (curve.RibbonOffset(parameters.OffsetDistance, parameters.BlendRadius, parameters.OffsetLocation, parameters.OffsetPlaneVector3d, parameters.OffsetTolerance,
                 out Curve[] sections, out Surface[] ruled), (Rails: System.Array.Empty<Curve>(), Sections: sections, Surfaces: ruled))
             : (curve.RibbonOffset(parameters, out Curve[] rails, out Curve[] crossSections, out Brep[] breps), (Rails: rails, Sections: crossSections, Surfaces: (GeometryBase[])breps)))
@@ -39,8 +39,8 @@ public static class CurveConstruction {
     // --- [OFFSETS]
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<NurbsCurve> OffsetNormal(Tolerances tolerances, Surface surface, Curve curve, Law height, Spacing sampling) =>
-        (from converted in Products.Acquired(Native.WithGeometry([curve], () => Conversions.Required(curve.ToNurbsCurve())))
+    public static unsafe IO<NurbsCurve> OffsetNormal(Tolerances tolerances, Surface surface, Curve curve, Law height, Spacing sampling)
+        => (from converted in Products.Acquired(Native.WithGeometry([curve], () => Conversions.Required(curve.ToNurbsCurve())))
          from path in Products.Of(() => converted)
          from stations in IO.lift(height.Sampling(sampling).Along(tolerances, path))
          let interior = stations.Filter(station => station.Parameter > path.Domain.T0 && station.Parameter < path.Domain.T1)
@@ -55,28 +55,28 @@ public static class CurveConstruction {
 
     // --- [TANGENCY]
 
-    public static Fin<Circle> TangentCircle(Curve first, CurveAddress nearFirst, Curve second, CurveAddress nearSecond) =>
-        from circle in (CurveEvaluation.Resolve(first, nearFirst), CurveEvaluation.Resolve(second, nearSecond)).Apply((t1, t2) => Circle.TryFitCircleTT(first, second, t1, t2)).As()
+    public static Fin<Circle> TangentCircle(Curve first, CurveAddress nearFirst, Curve second, CurveAddress nearSecond)
+        => from circle in (CurveEvaluation.Resolve(first, nearFirst), CurveEvaluation.Resolve(second, nearSecond)).Apply((t1, t2) => Circle.TryFitCircleTT(first, second, t1, t2)).As()
         from valid in Fault.Unless(circle.IsValid, RhinoReason.Declined, circle)
         select circle;
 
-    public static Fin<Circle> TangentCircle(Curve first, CurveAddress nearFirst, Curve second, CurveAddress nearSecond, Curve third, CurveAddress nearThird) =>
-        from circle in (CurveEvaluation.Resolve(first, nearFirst), CurveEvaluation.Resolve(second, nearSecond), CurveEvaluation.Resolve(third, nearThird))
+    public static Fin<Circle> TangentCircle(Curve first, CurveAddress nearFirst, Curve second, CurveAddress nearSecond, Curve third, CurveAddress nearThird)
+        => from circle in (CurveEvaluation.Resolve(first, nearFirst), CurveEvaluation.Resolve(second, nearSecond), CurveEvaluation.Resolve(third, nearThird))
             .Apply((t1, t2, t3) => Circle.TryFitCircleTTT(first, second, third, t1, t2, t3)).As()
         from valid in Fault.Unless(circle.IsValid, RhinoReason.Declined, circle)
         select circle;
 
     // --- [JOINS]
 
-    public static IO<Curve> Joined(Tolerances tolerances, Seq<Curve> pieces, bool preserveDirection) =>
-        from joined in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute, preserveDirection))
+    public static IO<Curve> Joined(Tolerances tolerances, Seq<Curve> pieces, bool preserveDirection)
+        => from joined in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute, preserveDirection))
         from single in IO.lift(Fault.Unless(joined.Count is 1, RhinoReason.Declined, joined.Count).Map(_ => joined[0]))
         select single;
 
     // --- [CHAMFERS]
 
-    public static Step<Curve> Chamfer(Tolerances tolerances, double before, double after) =>
-        Step.Derived<Curve>(curve =>
+    public static Step<Curve> Chamfer(Tolerances tolerances, double before, double after)
+        => Step.Derived<Curve>(curve =>
             from kinks in IO.lift(() => CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous))
             from corners in IO.lift(curve.IsClosed && kinks.Exists(t => t >= curve.Domain.T1)
                 ? Reseated(curve, kinks.Filter(t => t < curve.Domain.T1).Last.IfNone(curve.Domain.T0), after / (before + after)).Map(_ => CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous))
@@ -85,8 +85,8 @@ public static class CurveConstruction {
             from chamfered in cuts.IsEmpty ? IO.pure(curve) : Cut(tolerances, curve, cuts)
             select chamfered);
 
-    private static Fin<Unit> Reseated(Curve curve, double last, double share) =>
-        from seam in CurveMeasure.Length.Resolve(curve, double.Lerp(curve.GetLength(new Interval(curve.Domain.T0, last)), curve.GetLength(), share))
+    private static Fin<Unit> Reseated(Curve curve, double last, double share)
+        => from seam in CurveMeasure.Length.Resolve(curve, double.Lerp(curve.GetLength(new Interval(curve.Domain.T0, last)), curve.GetLength(), share))
         from changed in Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam)
         select changed;
 
@@ -98,8 +98,8 @@ public static class CurveConstruction {
                select cuts;
     }
 
-    private static IO<Curve> Cut(Tolerances tolerances, Curve curve, Seq<Interval> cuts) =>
-        from pieces in Products.Many(() => curve.Split(cuts.Bind(static cut => Seq(cut.T0, cut.T1))))
+    private static IO<Curve> Cut(Tolerances tolerances, Curve curve, Seq<Interval> cuts)
+        => from pieces in Products.Many(() => curve.Split(cuts.Bind(static cut => Seq(cut.T0, cut.T1))))
         from lines in Products.Many(() => cuts.Map(cut => new LineCurve(curve.PointAt(cut.T0), curve.PointAt(cut.T1))))
         from joined in Joined(tolerances, pieces.Filter(piece => !cuts.Exists(cut => cut.IncludesParameter(piece.Domain.Mid))) + lines.Map(static line => (Curve)line), preserveDirection: true)
         select joined;

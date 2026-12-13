@@ -26,13 +26,13 @@ public sealed class TransformsTests {
 
     [Theory]
     [MemberData(nameof(NonFiniteCases))]
-    public void ValidatedRejectsNonFiniteVectorsWithRange(double[] x, double[] y, double[] z, double[] translation) =>
-        Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), Vec(translation)), GeometryRule.Range);
+    public void ValidatedRejectsNonFiniteVectorsWithRange(double[] x, double[] y, double[] z, double[] translation)
+        => Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), Vec(translation)), GeometryRule.Range);
 
     [Theory]
     [MemberData(nameof(SingularCases))]
-    public void ValidatedRejectsSingularMapsWithSingular(double[] x, double[] y, double[] z) =>
-        Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), new(1d, 2d, 3d)), GeometryRule.Singular);
+    public void ValidatedRejectsSingularMapsWithSingular(double[] x, double[] y, double[] z)
+        => Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), new(1d, 2d, 3d)), GeometryRule.Singular);
 
     // --- [APPLICATION]
 

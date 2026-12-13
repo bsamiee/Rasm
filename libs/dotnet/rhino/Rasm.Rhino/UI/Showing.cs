@@ -17,8 +17,8 @@ public static class Showing {
 
     // --- [WINDOWS]
 
-    public static IO<Form> Show(View.Window row, RhinoDoc doc) =>
-        IO.lift(() => toSeq(EtoExtensions.WindowsFromDocument<HostedWindow>(doc)).Find(open => open.Row.Identity == row.Identity)).Bind(open => open.Match(
+    public static IO<Form> Show(View.Window row, RhinoDoc doc)
+        => IO.lift(() => toSeq(EtoExtensions.WindowsFromDocument<HostedWindow>(doc)).Find(open => open.Row.Identity == row.Identity)).Bind(open => open.Match(
             Some: static found => IO.lift(found.BringToFront).Map(_ => (Form)found),
             None: () =>
                 from window in IO.lift(() => new HostedWindow(row, doc))
@@ -26,8 +26,8 @@ public static class Showing {
                 from shown in IO.lift(() => window.Show(doc))
                 select (Form)window));
 
-    private static IO<Unit> Opened(HostedWindow window, RhinoDoc doc) =>
-        from held in window.Hosted.Realizing
+    private static IO<Unit> Opened(HostedWindow window, RhinoDoc doc)
+        => from held in window.Hosted.Realizing
         from main in IO.lift(Conversions.Required(RhinoEtoApp.MainWindowForDocument(doc)))
         from icon in window.Row.Icon.TraverseM(art => Icons.Themed(art, IconSlot.Small, window, frames => window.Icon = frames)).As()
         from configured in IO.lift(() => {
@@ -43,13 +43,13 @@ public static class Showing {
 
     // --- [DIALOGS]
 
-    public static IO<Option<Unit>> ShowSemiModal(View.Dialog row, RhinoDoc doc) =>
-        row.Suppression.Match(
+    public static IO<Option<Unit>> ShowSemiModal(View.Dialog row, RhinoDoc doc)
+        => row.Suppression.Match(
             Some: shows => HostDialogs.Suppressing(shows, box => Presented(row, doc, Some(box))),
             None: () => Presented(row, doc, None).Map(Some));
 
-    private static IO<Unit> Presented(View.Dialog row, RhinoDoc doc, Option<CheckBox> box) =>
-        (from attended in HostDialogs.s_attended
+    private static IO<Unit> Presented(View.Dialog row, RhinoDoc doc, Option<CheckBox> box)
+        => (from attended in HostDialogs.s_attended
          from dialog in use(static () => new CommandDialog())
          from body in ViewBody.Open(row, Some(doc), new CommitMode.Deferred(ValueSet.Empty), None)
          let apply = body.Scope.Apply(body.Group)
@@ -73,8 +73,8 @@ public static class Showing {
 
     // --- [PICKS]
 
-    public static IO<T> PushPickButton<T>(Control control, IO<T> pick) =>
-        from window in IO.lift(() => Conversions.Required(control.ParentWindow))
+    public static IO<T> PushPickButton<T>(Control control, IO<T> pick)
+        => from window in IO.lift(() => Conversions.Required(control.ParentWindow))
         from token in cancelToken
         from picked in Products.Captured<T>(answer => IO.lift(() => window.PushPickButton((_, _) => answer(Session.RunSafe(pick, token)))))
         select picked;

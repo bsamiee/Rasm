@@ -165,6 +165,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
             Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes([0.2f, 0.5f]).ToArray(), 0, 1));
             Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes([0.3f, 0.6f]).ToArray(), 0, 2));
         }
+
         PixelFrame separate = await ImageFile.Read(separatePath).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal([0.1f, 0.2f, 0.3f, 1f, 0.4f, 0.5f, 0.6f, 1f], separate.Block.ToArray());
 
@@ -179,6 +180,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
             Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
             Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes([0.25f, 0.75f]).ToArray(), 0));
         }
+
         PixelFrame gray = await ImageFile.Read(grayPath).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal([0.25f, 0.25f, 0.25f, 1f, 0.75f, 0.75f, 0.75f, 1f], gray.Block.ToArray());
 
@@ -195,6 +197,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
             Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
             Assert.All(from ty in Enumerable.Sequence(0, 16, 16) from tx in Enumerable.Sequence(0, 16, 16) select (X: tx, Y: ty), tile => Assert.True(tiff.WriteTile(TileBytes(tile.X, tile.Y), tile.X, tile.Y, 0, 0) > 0));
         }
+
         PixelFrame tiled = await ImageFile.Read(tiledPath).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(new Vector4(17f, 16f, 0.5f, 1f), tiled.View.Span[16, 17]);
         Assert.Equal(new Vector4(0f, 0f, 0.5f, 1f), tiled.View.Span[0, 0]);

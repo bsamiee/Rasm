@@ -10,8 +10,8 @@ namespace Rasm.Rhino.Render.Content;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ContentField<TState> where TState : notnull {
-    internal ContentField(string key, Func<FieldDictionary, string, TState, Field> add, Func<Field, TState, TState> read, Func<TState, object> value, bool file) =>
-        (Key, Add, Read, Value, File) = (key, add, read, value, file);
+    internal ContentField(string key, Func<FieldDictionary, string, TState, Field> add, Func<Field, TState, TState> read, Func<TState, object> value, bool file)
+        => (Key, Add, Read, Value, File) = (key, add, read, value, file);
 
     public string Key { get; }
     public Option<string> Prompt { get; init; }
@@ -40,8 +40,8 @@ public static class ContentField {
             state => value.Get(state), file: false));
     }
 
-    public static ContentField<TState> File<TState>(string key, Lens<TState, string> path) where TState : notnull =>
-        new(key, (fields, prompt, state) => fields.AddFilename(key, path.Get(state), prompt, sectionId: 0),
+    public static ContentField<TState> File<TState>(string key, Lens<TState, string> path) where TState : notnull
+        => new(key, (fields, prompt, state) => fields.AddFilename(key, path.Get(state), prompt, sectionId: 0),
             (field, state) => path.Set(field.GetValue<string>(), state), state => path.Get(state), file: true);
 
     private static Fin<TDelegate> Adding<TDelegate>(string member) where TDelegate : Delegate {
@@ -58,8 +58,8 @@ public static class ContentField {
     private const string VariantName = "Rhino.Render.Variant, RhinoCommon";
     private static readonly Type s_variantType = Type.GetType(VariantName, throwOnError: true) ?? throw new UnreachableException($"{VariantName} resolves or throws");
 
-    internal static IO<Option<T>> Unwrapped<T>(Func<object?> read, string name) where T : notnull =>
-        (from held in Products.Maybe(read)
+    internal static IO<Option<T>> Unwrapped<T>(Func<object?> read, string name) where T : notnull
+        => (from held in Products.Maybe(read)
          from variant in Products.Acquired(IO.pure(held.Filter(s_variantType.IsInstanceOfType).Bind(static lent => Optional(lent as IDisposable))))
          from value in IO.lift(variant.Match(Some: static lent => Optional(AsObject(lent)), None: () => held).Traverse(found => Conversions.Cast<T>(found, name)).As())
          select value).Bracket();
@@ -73,16 +73,16 @@ public static class ContentField {
 
     // --- [PARAMETERS]
 
-    public static IO<Option<T>> GetParameter<T>(RenderContent content, string parameter, Option<string> requirement = default) where T : notnull =>
-        Unwrapped<T>(() => requirement.Match(Some: extra => content.GetExtraRequirementParameter(parameter, extra), None: () => content.GetParameter(parameter)), parameter);
+    public static IO<Option<T>> GetParameter<T>(RenderContent content, string parameter, Option<string> requirement = default) where T : notnull
+        => Unwrapped<T>(() => requirement.Match(Some: extra => content.GetExtraRequirementParameter(parameter, extra), None: () => content.GetParameter(parameter)), parameter);
 
-    public static IO<Option<T>> GetParameter<T>(RhinoObject rhinoObject, Guid meshProvider, string parameter) where T : notnull =>
-        Unwrapped<T>(() => rhinoObject.GetCustomRenderMeshParameter(meshProvider, parameter), parameter);
+    public static IO<Option<T>> GetParameter<T>(RhinoObject rhinoObject, Guid meshProvider, string parameter) where T : notnull
+        => Unwrapped<T>(() => rhinoObject.GetCustomRenderMeshParameter(meshProvider, parameter), parameter);
 
     public static IO<Unit> SetParameter(
         RenderContent content, string parameter, object value, Option<string> requirement = default,
-        RenderContent.ExtraRequirementsSetContexts context = RenderContent.ExtraRequirementsSetContexts.Program) =>
-        requirement.Match(
+        RenderContent.ExtraRequirementsSetContexts context = RenderContent.ExtraRequirementsSetContexts.Program)
+        => requirement.Match(
             Some: extra => use(Products.Of(() => NewVariant(value) as IDisposable))
                 .Bind(variant => Products.Accepted(() => content.SetExtraRequirementParameter(parameter, extra, variant, context)))
                 .Bracket(),

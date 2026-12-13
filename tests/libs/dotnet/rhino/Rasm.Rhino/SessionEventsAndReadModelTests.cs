@@ -47,6 +47,7 @@ public sealed class SessionEventsAndReadModelTests {
                 released.TrySetResult();
                 await closing.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
             }
+
             Assert.True(running.IsCompleted);
             return unit;
         })));
@@ -116,13 +117,13 @@ public sealed class SessionEventsAndReadModelTests {
         Assert.Equal((3, 1, 17, 17, 29, 3, true), result);
     }
 
-    private static IO<Unit> Marked(Func<Option<uint>, IO<Unit>> post, uint serial, int count) =>
-        (from sent in Products.Each(toSeq(Enumerable.Repeat(Some(serial), count)).Map(post))
+    private static IO<Unit> Marked(Func<Option<uint>, IO<Unit>> post, uint serial, int count)
+        => (from sent in Products.Each(toSeq(Enumerable.Repeat(Some(serial), count)).Map(post))
          from passed in IdleTurn()
          select passed).OnUiThread();
 
-    private static IO<Unit> IdleTurn() =>
-        (from idle in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+    private static IO<Unit> IdleTurn()
+        => (from idle in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
          from owned in use(() => {
              EventHandler handler = (_, _) => idle.TrySetResult();
              RhinoApp.Idle += handler;

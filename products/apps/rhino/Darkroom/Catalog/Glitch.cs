@@ -16,8 +16,8 @@ namespace Darkroom.Catalog;
 internal sealed record PixelSort(SortMetric Key, float Low, float High, SortDirection Direction) : IPixelStage<PixelSort> {
     public static PixelSort Default { get; } = new(SortMetric.Luma, 0f, 0.3f, SortDirection.Right);
 
-    public static Fin<Option<PixelPass>> Pass(PixelSort state, PixelPass input, PassContext context) =>
-        Some(state.Direction.Sorted(input, state.Key, context.Formed ? GradingStyle.Video : GradingStyle.Linear, context.Working, state.Low, state.High));
+    public static Fin<Option<PixelPass>> Pass(PixelSort state, PixelPass input, PassContext context)
+        => Some(state.Direction.Sorted(input, state.Key, context.Formed ? GradingStyle.Video : GradingStyle.Linear, context.Working, state.Low, state.High));
 }
 
 internal sealed record CodecDamage(int Quality, JpegColor ColorType, int Generations) : IPixelStage<CodecDamage> {
@@ -29,8 +29,8 @@ internal sealed record CodecDamage(int Quality, JpegColor ColorType, int Generat
 
     public Option<int> Coded { get; init; }
 
-    public static Fin<Option<PixelPass>> Pass(CodecDamage state, PixelPass input, PassContext context) =>
-        state.Coded.Traverse(lines =>
+    public static Fin<Option<PixelPass>> Pass(CodecDamage state, PixelPass input, PassContext context)
+        => state.Coded.Traverse(lines =>
                 PixelExtent.Validated(int.CreateSaturating(double.Max(1d, double.Round((double)context.Extent.Width * lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As()
             .Bind(size => RasterCodec.Jpeg.Validated(state.Quality, state.ColorType).Map(codec => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(
                 codec, state.Generations, size, VideoStandard.Encoding(context))))));
@@ -71,14 +71,14 @@ internal sealed record Glitch(
 
     private bool Corrupts => BlockDensity is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f);
 
-    public static Fin<Option<PixelPass>> Pass(Glitch state, PixelPass input, PassContext context) =>
-        (state.Displaced(input, context), state.Corrupts) switch {
+    public static Fin<Option<PixelPass>> Pass(Glitch state, PixelPass input, PassContext context)
+        => (state.Displaced(input, context), state.Corrupts) switch {
             (var displaced, true) => state.Matrix.Decomposed(displaced.IfNone(input), context, signal => state.Corrupted(signal, context)).Map(static corrupted => Some(corrupted)),
             (var displaced, false) => displaced,
         };
 
-    private Option<PixelPass> Displaced(PixelPass input, PassContext context) =>
-        (Split is not 0f, Moves, Plane: Offsets(context)) switch {
+    private Option<PixelPass> Displaced(PixelPass input, PassContext context)
+        => (Split is not 0f, Moves, Plane: Offsets(context)) switch {
             (true, _, var plane) => Some<PixelPass>(new PixelPass.Warped(
                 input,
                 (CoordinateMap.Integrated(context.Integration, tau => Sample(plane, 1d - Slide + (Slide * tau), Vector4.UnitX))
@@ -88,13 +88,13 @@ internal sealed record Glitch(
             (false, false, _) => None,
         };
 
-    private PixelPass.Generated Offsets(PassContext context) =>
-        new(context.Extent, new ProceduralField.GlitchOffsets(
+    private PixelPass.Generated Offsets(PassContext context)
+        => new(context.Extent, new ProceduralField.GlitchOffsets(
             Block(context.Extent), new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), SplitJitter, BlockDensity,
             (float)Tear.Pixels(context.Extent), (float)TearPeriod.Pixels(context.Extent), Field(context)));
 
-    private WarpSample Sample(PixelPass.Generated plane, double share, Vector4 gains) =>
-        (Reach: (float)(share * Split * plane.Extent.ShortSide), Along: float.SinCos((float)SplitDirection.Radians.ToDouble())) switch {
+    private WarpSample Sample(PixelPass.Generated plane, double share, Vector4 gains)
+        => (Reach: (float)(share * Split * plane.Extent.ShortSide), Along: float.SinCos((float)SplitDirection.Radians.ToDouble())) switch {
             var (reach, along) => new CoordinateMap.Offsets(
                 plane, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, -reach * along.Cos, reach * along.Sin, 0f, 0f, 0f, 0f, 0f, 1f), Sampling.Linear, (Wrap, Wrap)) switch {
                     var split => new WarpSample(Moves ? new CoordinateMap.Composed(Moved(plane), split) : split, gains),
@@ -103,8 +103,8 @@ internal sealed record Glitch(
 
     private CoordinateMap.Offsets Moved(PixelPass.Generated plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
 
-    private PixelPass.Generated Corrupted(PixelPass signal, PassContext context) =>
-        new(context.Extent, new ProceduralField.GlitchCorruption(signal, Block(context.Extent), BlockDensity, LumaCorruption, ChromaCorruption, Field(context)));
+    private PixelPass.Generated Corrupted(PixelPass signal, PassContext context)
+        => new(context.Extent, new ProceduralField.GlitchCorruption(signal, Block(context.Extent), BlockDensity, LumaCorruption, ChromaCorruption, Field(context)));
 
     private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
 

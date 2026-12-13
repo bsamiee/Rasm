@@ -71,7 +71,8 @@ public sealed record CommandDefinition<TInput>(string EnglishName, TInput Input)
     internal override Command Realized() => Shell.Match(Some: static create => create(), None: () => TInput.Plain(this));
 
     internal override Unit Configure(Command command) {
-        if (History.Exists(static history => history.ReplayOnAttributeChange)) command.HistoryReplayOnObjectAttributeChange = true;
+        if (History.Exists(static history => history.ReplayOnAttributeChange))
+            command.HistoryReplayOnObjectAttributeChange = true;
         return Input.Configure(command);
     }
 }
@@ -87,8 +88,8 @@ public static class Results {
     private static readonly FrozenDictionary<RhinoReason, Result> s_endings =
         s_precedence.Choose(static result => Ended(result) is Fin<Unit>.Fail(Fault<RhinoReason> fault) ? fault.Reason.Map(reason => KeyValuePair.Create(reason, result)) : None).ToFrozenDictionary();
 
-    public static Fin<Unit> Ended(Result result, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        result switch {
+    public static Fin<Unit> Ended(Result result, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => result switch {
             Result.Success => unit,
             Result.Cancel or Result.CancelModelessDialog => Errors.Cancelled,
             Result.Nothing => Fault.Of(RhinoReason.Nothing, (member, line)),
@@ -97,18 +98,18 @@ public static class Results {
             _ => Fault.Of(RhinoReason.Declined, (member, line)),
         };
 
-    public static Fin<Result> Of(Fin<Unit> outcome) =>
-        outcome.Map(static _ => Result.Success).BindFail(static error => s_precedence.Find(toHashSet(error.AsIterable().Choose(Ending)).Contains).ToFin(error));
+    public static Fin<Result> Of(Fin<Unit> outcome)
+        => outcome.Map(static _ => Result.Success).BindFail(static error => s_precedence.Find(toHashSet(error.AsIterable().Choose(Ending)).Contains).ToFin(error));
 
-    public static IO<Result> Of(IO<Unit> effect) =>
-        effect.Map(static _ => Result.Success).Catch(static error => IO.lift(Of(Fin.Fail<Unit>(error)))).As();
+    public static IO<Result> Of(IO<Unit> effect)
+        => effect.Map(static _ => Result.Success).Catch(static error => IO.lift(Of(Fin.Fail<Unit>(error)))).As();
 
     internal static bool Ends(Error error) => error.AsIterable().Exists(static leaf => Reason(leaf).IsSome);
 
     private static Option<Result> Ending(Error leaf) => Reason(leaf) || Conversions.Present(leaf.Is(Errors.Cancelled), Result.Cancel);
 
-    private static Option<Result> Reason(Error leaf) =>
-        leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault ? fault.Reason.Bind(static reason => s_endings.TryGetValue(reason, out Result result) ? Some(result) : None) : None;
+    private static Option<Result> Reason(Error leaf)
+        => leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault ? fault.Reason.Bind(static reason => s_endings.TryGetValue(reason, out Result result) ? Some(result) : None) : None;
 }
 
 public static class ActiveCommands {
@@ -123,8 +124,8 @@ public static class ActiveCommands {
 
     // --- [PROXIES]
 
-    public static IO<Unit> RunProxyCommand(IO<Unit> body) =>
-        from running in IO.lift(Command.InCommand)
+    public static IO<Unit> RunProxyCommand(IO<Unit> body)
+        => from running in IO.lift(Command.InCommand)
         from answer in running ? body : Products.Captured<Unit>(capture => IO.lift(() => Command.RunProxyCommand(
             (_, _, _) => {
                 Fin<Unit> result = Session.RunSafe(body, CancellationToken.None);

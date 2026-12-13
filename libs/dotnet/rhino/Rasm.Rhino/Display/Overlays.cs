@@ -59,8 +59,8 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
 
     // --- [OVERLAYS]
 
-    public static IO<Unit> Show(Atom<Seq<Overlay>> overlays, Func<Action<DrawEventArgs>, ConduitChannel> stage, ConduitBinding binding, RedrawPolicy redraw) =>
-        from enabled in Conduits.Enable(
+    public static IO<Unit> Show(Atom<Seq<Overlay>> overlays, Func<Action<DrawEventArgs>, ConduitChannel> stage, ConduitBinding binding, RedrawPolicy redraw)
+        => from enabled in Conduits.Enable(
             new ConduitDefinition(Seq(
                 ConduitChannel.BoundingBox(_ => Conversions.Present(overlays.Value.Fold(BoundingBox.Empty, static (box, overlay) => BoundingBox.Union(box, overlay.Bounds)))),
                 stage(args => overlays.Value.Iter(overlay => overlay.Draw(args.Display))))) { Binding = binding },
@@ -83,8 +83,8 @@ public abstract partial record DisplayImage {
     // --- [NATIVE]
 
     [SupportedOSPlatform("macos")]
-    internal unsafe IO<rasm_rhino_handle> Acquire() =>
-        Native.Acquire(Switch<object>(svg: static _ => nameof(Svg), pixels: static pixels => (pixels.Size, pixels.Format, pixels.BottomUp)), Switch<Entry<rasm_rhino_handle>>(
+    internal unsafe IO<rasm_rhino_handle> Acquire()
+        => Native.Acquire(Switch<object>(svg: static _ => nameof(Svg), pixels: static pixels => (pixels.Size, pixels.Format, pixels.BottomUp)), Switch<Entry<rasm_rhino_handle>>(
             svg: static svg => (session, image) => {
                 using StringWrapper text = new(svg.Text);
                 rasm_rhino_image_definition definition = new() {
@@ -134,8 +134,8 @@ public sealed record Frame {
 
     // --- [READING]
 
-    public static unsafe IO<Frame> Read(DisplayPipeline pipeline, double tolerance) =>
-        from facts in IO.lift(() => Native.Invoke<rasm_rhino_frame>(pipeline.Viewport.Id, (_, frame) => {
+    public static unsafe IO<Frame> Read(DisplayPipeline pipeline, double tolerance)
+        => from facts in IO.lift(() => Native.Invoke<rasm_rhino_frame>(pipeline.Viewport.Id, (_, frame) => {
             rasm_rhino_status status = NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame);
             GC.KeepAlive(pipeline);
             return status;
@@ -143,8 +143,8 @@ public sealed record Frame {
         from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
         select new Frame { Facts = facts, Print = print };
 
-    public static IO<T> CaptureDepth<T>(RhinoView view, Size size, Func<(Bitmap Color, Memory2D<float> Depth, float Min, float Max), IO<T>> body, Option<Rectangle> region = default) =>
-        (from valid in IO.lift(Fault.Unless(size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, size))
+    public static IO<T> CaptureDepth<T>(RhinoView view, Size size, Func<(Bitmap Color, Memory2D<float> Depth, float Min, float Max), IO<T>> body, Option<Rectangle> region = default)
+        => (from valid in IO.lift(Fault.Unless(size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, size))
          from color in Products.Acquired(Products.Of(() => view.CaptureToBitmap(size, grid: false, worldAxes: false, cplaneAxes: false)))
          let extent = color.Size
          let area = region.IfNone(new Rectangle(System.Drawing.Point.Empty, extent))
@@ -202,8 +202,8 @@ public abstract class RenderState {
         private Seq<Action<DisplayPipelineAttributes>> Edits { get; } = edits;
         private rasm_rhino_frame_push_flags Options { get; } = options;
 
-        public bool SavesDepthAfterClear(FrameState inner) =>
-            Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth_in_place) && inner.Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth);
+        public bool SavesDepthAfterClear(FrameState inner)
+            => Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth_in_place) && inner.Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth);
 
         public FrameState Then(FrameState next) => new(
             next.Projected | Projected,
@@ -282,8 +282,8 @@ public abstract class RenderState {
     public static RenderState ColorWriteDisabled { get; } = new FrameState(options: rasm_rhino_frame_push_flags.disables_color_write);
 
     [SupportedOSPlatform("macos")]
-    public static RenderState Attributes(Action<DisplayPipelineAttributes> edit) =>
-        new FrameState(edits: Seq(edit), options: rasm_rhino_frame_push_flags.saves_attributes);
+    public static RenderState Attributes(Action<DisplayPipelineAttributes> edit)
+        => new FrameState(edits: Seq(edit), options: rasm_rhino_frame_push_flags.saves_attributes);
 
     // --- [DRAWING]
 
@@ -307,15 +307,15 @@ public abstract class RenderState {
 
     private static Action<DisplayPipeline> AroundManaged(Managed state, Action<DisplayPipeline> draw) => pipeline => state.Draw(pipeline, draw);
 
-    private static Action<DisplayPipeline> WithinFrame(Option<FrameState> frame, Action<DisplayPipeline> draw) =>
-        frame.Match(
+    private static Action<DisplayPipeline> WithinFrame(Option<FrameState> frame, Action<DisplayPipeline> draw)
+        => frame.Match(
             Some: state => OperatingSystem.IsMacOSVersionAtLeast(27)
                 ? state.AroundFrame(draw)
                 : _ => Session.Failed(Fault.Of(RhinoReason.Unsupported, state)),
             None: () => draw);
 
-    private static Managed Pushed<T>(Func<DisplayPipeline, T> push, Action<DisplayPipeline, T> pop) =>
-        new((pipeline, draw) => {
+    private static Managed Pushed<T>(Func<DisplayPipeline, T> push, Action<DisplayPipeline, T> pop)
+        => new((pipeline, draw) => {
             T held = push(pipeline);
             try {
                 draw(pipeline);
@@ -326,6 +326,6 @@ public abstract class RenderState {
 
     private static Managed Pushed(Action<DisplayPipeline> push, Action<DisplayPipeline> pop) => Pushed(fun(push), (pipeline, _) => pop(pipeline));
 
-    private static Managed Replaced<T>(Func<DisplayPipeline, T> read, Action<DisplayPipeline, T> write, T value) =>
-        Pushed(pipeline => (Prior: read(pipeline), Written: fun(write)(pipeline, value)).Prior, write);
+    private static Managed Replaced<T>(Func<DisplayPipeline, T> read, Action<DisplayPipeline, T> write, T value)
+        => Pushed(pipeline => (Prior: read(pipeline), Written: fun(write)(pipeline, value)).Prior, write);
 }

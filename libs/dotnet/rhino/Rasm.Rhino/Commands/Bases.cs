@@ -27,15 +27,15 @@ internal sealed class CommandBody<TInput>(CommandDefinition<TInput> definition) 
 
     public string HelpUrl => Conversions.Unset(Optional(PlugIn.GetPlugInInfo(_host.Id)).Bind(static info => Conversions.Present(info.WebSite)));
 
-    public void Help() =>
-        Session.Run(definition.Help.Match(Some: static topic => topic.Show, None: () => IO.lift(() => ignore(_host.DisplayHelp(windowHandle: 0)))), member: definition.EnglishName);
+    public void Help()
+        => Session.Run(definition.Help.Match(Some: static topic => topic.Show, None: () => IO.lift(() => ignore(_host.DisplayHelp(windowHandle: 0)))), member: definition.EnglishName);
 
     // --- [EXECUTION]
 
     public Result Run(IO<Unit> body) => Session.Operation($"{nameof(Command)}.{definition.EnglishName}", Results.Of(body), Result.Failure);
 
-    public bool Replay(ReplayHistoryData data, Func<ReplayHistoryData, bool> inherited) =>
-        Session.Run(
+    public bool Replay(ReplayHistoryData data, Func<ReplayHistoryData, bool> inherited)
+        => Session.Run(
             definition.History.Match(
                 Some: row => row.Replay(data).Map(value: true),
                 None: () => IO.lift(() => inherited(data))),
@@ -111,8 +111,8 @@ public abstract class TransformationHost(CommandDefinition<CommandInput.Transfor
 
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => _body.Replay(replayData, base.ReplayHistory);
 
-    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) =>
-        _body.Run(
+    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode)
+        => _body.Run(
             (from list in use(static () => new TransformObjectList())
              from selected in IO.lift(Results.Ended(SelectObjects(LocalText.Of(_body.Definition.Input.Prompt).Local, _body.Definition.Input.Filter, list)))
              from moved in _body.Definition.Input.Body(doc, mode, list)

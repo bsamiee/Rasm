@@ -77,8 +77,8 @@ public sealed class PlatformsAndLengthsTests {
 
     [Theory]
     [MemberData(nameof(RejectedToleranceLimits))]
-    public void TolerancesRejectOutOfDomainAndNonFiniteValues(double absolute, double relative, double angle) =>
-        _ = Expect.FailedReason(Tolerances.Validated(absolute, relative, angle), RhinoReason.OutOfRange);
+    public void TolerancesRejectOutOfDomainAndNonFiniteValues(double absolute, double relative, double angle)
+        => _ = Expect.FailedReason(Tolerances.Validated(absolute, relative, angle), RhinoReason.OutOfRange);
 
     // --- [RESOLUTION_AND_UNITS]
 
@@ -106,13 +106,13 @@ public sealed class PlatformsAndLengthsTests {
     [InlineData(-0.1d)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public void ResolutionRejectsNonPositiveAndNonFiniteLengths(double millimeters) =>
-        _ = Expect.FailedReason(Resolution.Validated(Length.FromMillimeters(millimeters)), RhinoReason.OutOfRange);
+    public void ResolutionRejectsNonPositiveAndNonFiniteLengths(double millimeters)
+        => _ = Expect.FailedReason(Resolution.Validated(Length.FromMillimeters(millimeters)), RhinoReason.OutOfRange);
 
     // --- [LOADER]
 
     private sealed class Without(string platform, string[] absent) : AssemblyLoadContext(platform, isCollectible: true) {
-        protected override Assembly? Load(AssemblyName assemblyName) =>
-            absent.Contains(assemblyName.Name, StringComparer.Ordinal) ? AssemblyBuilder.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.RunAndCollect) : null;
+        protected override Assembly? Load(AssemblyName assemblyName)
+            => absent.Contains(assemblyName.Name, StringComparer.Ordinal) ? AssemblyBuilder.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.RunAndCollect) : null;
     }
 }

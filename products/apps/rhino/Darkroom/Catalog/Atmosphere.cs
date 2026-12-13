@@ -32,8 +32,8 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
 
     public static Seq<GuideRole> Guides(Fog state) => state.Attenuation.IsSome ? [GuideRole.Depth] : [];
 
-    public static Fin<Option<PixelPass>> Pass(Fog state, PixelPass input, PassContext context) =>
-        from colors in RampTables.Of(state.Colors, context.Working)
+    public static Fin<Option<PixelPass>> Pass(Fog state, PixelPass input, PassContext context)
+        => from colors in RampTables.Of(state.Colors, context.Working)
         from layer in state.Attenuation.Match(
             Some: attenuation => from camera in context.Camera
                                  from depth in context.Guide(GuideRole.Depth)
@@ -43,11 +43,11 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
             None: () => Veil(colors, context).Map(static veil => Some(veil)))
         select layer.Map(PixelPass (held) => state.Layer.Over(input, Diffused(state, input, held, context), state.Amount));
 
-    private static Fin<PixelPass> Veil(ColorRamp colors, PassContext context) =>
-        RampTables.Associated([colors.Samples[^1]], context).Map(PixelPass (texel) => new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)));
+    private static Fin<PixelPass> Veil(ColorRamp colors, PassContext context)
+        => RampTables.Associated([colors.Samples[^1]], context).Map(PixelPass (texel) => new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)));
 
-    private static PixelPass Diffused(Fog state, PixelPass input, PixelPass layer, PassContext context) =>
-        state.Diffusion.Match(
+    private static PixelPass Diffused(Fog state, PixelPass input, PixelPass layer, PassContext context)
+        => state.Diffusion.Match(
             Some: radius => layer.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(radius.Pixels(context.Extent) / 3d, WrapMode.Clamp))),
             None: () => layer);
 }
@@ -61,8 +61,8 @@ internal sealed record Starfield(
         NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.56f, 2f), 0.1f, Fractal.Fbm, 0f, 1f)) },
         0.5f, Presets.Grayscale, 0f, GeneratedLayer.Added, 0, Timing.Default);
 
-    public static Fin<Option<PixelPass>> Pass(Starfield state, PixelPass input, PassContext context) =>
-        from stars in RampTables.Of(state.StarColors, context.Working)
+    public static Fin<Option<PixelPass>> Pass(Starfield state, PixelPass input, PassContext context)
+        => from stars in RampTables.Of(state.StarColors, context.Working)
         from clouds in RampTables.Of(state.NebulaColors, context.Working)
         select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
             state.Stars, stars, state.StarScale, state.StarRadius, state.StarExposure, state.Twinkle, state.TwinkleRate, state.Nebula, clouds, state.NebulaDensity, state.NebulaExposure,

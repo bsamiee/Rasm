@@ -34,8 +34,8 @@ public abstract partial record RigTarget {
 
     public sealed record Fixed(Point3d Focus, double Radius) : RigTarget;
 
-    public IO<Fixed> Resolved(RhinoDoc doc) =>
-        Switch(
+    public IO<Fixed> Resolved(RhinoDoc doc)
+        => Switch(
             doc,
             subjects: static (document, subjects) =>
                 from found in new ObjectTarget.Ids(toSeq(subjects.Ids)).Objects(document)
@@ -52,8 +52,8 @@ public abstract partial record RigBasis {
 
     public sealed record Frame(Guid Object) : RigBasis;
 
-    public IO<Plane> At(RhinoDoc doc, Point3d focus) =>
-        Switch(
+    public IO<Plane> At(RhinoDoc doc, Point3d focus)
+        => Switch(
             (Document: doc, Focus: focus),
             world: static (state, _) => IO.pure(new Plane(state.Focus, Vector3d.XAxis, Vector3d.ZAxis)),
             view: static (state, view) => Viewports.With(state.Document, view.Target, static row => Products.Accepted(() => (row.Viewport.GetCameraFrame(out Plane frame), frame)))
@@ -66,15 +66,15 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     // --- [PLACEMENT]
 
-    public Seq<(string Slot, LightSpec Spec)> Placed(RigTarget.Fixed target, Plane basis, double metersPerUnit) =>
-        (Transform.Rotation(Rotation.Radians.ToDouble(), basis.YAxis, basis.Origin)
+    public Seq<(string Slot, LightSpec Spec)> Placed(RigTarget.Fixed target, Plane basis, double metersPerUnit)
+        => (Transform.Rotation(Rotation.Radians.ToDouble(), basis.YAxis, basis.Origin)
             * Transform.Rotation(-Elevation.Radians.ToDouble(), basis.XAxis, basis.Origin)
             * Transform.PlaneToPlane(Plane.WorldXY, basis)) switch {
                 var placing => Lights.Map(light => (light.Slot, Spec: Positioned(light, target, placing, metersPerUnit))).Strict(),
             };
 
-    private LightSpec Positioned(RigLight light, RigTarget.Fixed target, Transform placing, double metersPerUnit) =>
-        (Reach: light.Distance * target.Radius,
+    private LightSpec Positioned(RigLight light, RigTarget.Fixed target, Transform placing, double metersPerUnit)
+        => (Reach: light.Distance * target.Radius,
          Facing: placing
              * Transform.Rotation(light.Azimuth.Radians.ToDouble(), Vector3d.YAxis, Point3d.Origin)
              * Transform.Rotation(-light.Elevation.Radians.ToDouble(), Vector3d.XAxis, Point3d.Origin)) switch {
@@ -95,16 +95,16 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     // --- [RECONCILIATION]
 
-    public IO<Committed<Seq<(string Slot, Guid Id, bool Created)>>> Reconcile(RhinoDoc doc, string undo, RedrawPolicy redraw) =>
-        Commits.Commit(doc, undo, redraw,
+    public IO<Committed<Seq<(string Slot, Guid Id, bool Created)>>> Reconcile(RhinoDoc doc, string undo, RedrawPolicy redraw)
+        => Commits.Commit(doc, undo, redraw,
             from target in Target.Resolved(doc)
             from basis in Basis.At(doc, target.Focus)
             from placed in Objects.Lights.Reconcile(doc, Name, Placed(target, basis, RhinoMath.MetersPerUnit(doc.ModelUnitSystem)))
             from grouped in unless(placed.ForAll(static row => !row.Created), Grouped(doc, placed.Map(static row => row.Id))).As()
             select placed);
 
-    private static IO<Unit> Grouped(RhinoDoc doc, Seq<Guid> ids) =>
-        (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
+    private static IO<Unit> Grouped(RhinoDoc doc, Seq<Guid> ids)
+        => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
          from lights in use(static () => new LightArray())
          from found in ids.TraverseM(id => Objects.Lights.Found(doc, id)).As()
          from appended in IO.lift(() => found.Iter(row => lights.Append(row.LightGeometry)))
@@ -113,14 +113,14 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     // --- [FOLLOWING]
 
-    public IO<Unit> Follow(RhinoDoc doc, string undo, RedrawPolicy redraw) =>
-        Target.Switch(
+    public IO<Unit> Follow(RhinoDoc doc, string undo, RedrawPolicy redraw)
+        => Target.Switch(
             (Document: doc, Rig: this, Undo: undo, Redraw: redraw),
             subjects: static (state, subjects) => state.Rig.Following(state.Document, subjects, state.Undo, state.Redraw),
             @fixed: static (_, _) => IO.pure(unit));
 
-    private IO<Unit> Following(RhinoDoc doc, RigTarget.Subjects subjects, string undo, RedrawPolicy redraw) =>
-        from initial in subjects.Resolved(doc)
+    private IO<Unit> Following(RhinoDoc doc, RigTarget.Subjects subjects, string undo, RedrawPolicy redraw)
+        => from initial in subjects.Resolved(doc)
         from previous in IO.lift(() => Ref(initial))
         from watched in Touched(doc.RuntimeSerialNumber, toHashSet(subjects.Ids)).Coalesced(static _ => unit, static _ => unit).Attach(_ =>
             from target in subjects.Resolved(doc)
@@ -129,8 +129,8 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             select unit)
         select unit;
 
-    private static HostEvent<Unit> Touched(uint serial, HashSet<Guid> ids) =>
-        Subscriptions.Merged(
+    private static HostEvent<Unit> Touched(uint serial, HashSet<Guid> ids)
+        => Subscriptions.Merged(
             Subscriptions.Watched<RhinoReplaceObjectEventArgs>(static (watcher, h) => watcher.ReplaceRhinoObject += h).Documents(static args => args.DocumentSerialNumber).In(serial)
                 .Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit)),
             Subscriptions.Watched<RhinoObjectEventArgs>(static (watcher, h) => {

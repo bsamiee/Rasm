@@ -23,12 +23,12 @@ internal sealed record FileIdentity(ulong Device, ulong Inode, long Bytes) {
 }
 
 internal sealed record OutputReceipt(string Destination, FileIdentity File, string Digest) {
-    public static Fin<OutputReceipt> Of(OutputPath destination, OutputPath staged) =>
-        FileIdentity.Read(staged).ToFin(Fault.Of(DarkroomReason.Missing, (string)staged))
+    public static Fin<OutputReceipt> Of(OutputPath destination, OutputPath staged)
+        => FileIdentity.Read(staged).ToFin(Fault.Of(DarkroomReason.Missing, (string)staged))
             .Map(file => new OutputReceipt(destination, file, Hashed(staged)));
 
-    public bool Owns(OutputPath path) =>
-        FileIdentity.Read(path).Exists(found => found == File && string.Equals(Digest, Hashed(path), StringComparison.Ordinal));
+    public bool Owns(OutputPath path)
+        => FileIdentity.Read(path).Exists(found => found == File && string.Equals(Digest, Hashed(path), StringComparison.Ordinal));
 
     private static string Hashed(OutputPath path) {
         using FileStream stream = System.IO.File.OpenRead(path);
@@ -43,18 +43,18 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
 
     public OutputPath Staged(OutputPath path) => OutputPath.Of(Path.Join(Folder(path), Path.GetFileName(path))).ThrowIfFail();
 
-    public IO<Unit> Open() =>
-        from paths in IO.lift(Paths)
+    public IO<Unit> Open()
+        => from paths in IO.lift(Paths)
         from created in paths.Map(Folder).Distinct().TraverseM(static folder => IO.lift(() => Directory.CreateDirectory(folder))).As()
         select unit;
 
-    public IO<FramePublication> Encoded(Guid session, Duration duration) =>
-        from paths in IO.lift(Paths)
+    public IO<FramePublication> Encoded(Guid session, Duration duration)
+        => from paths in IO.lift(Paths)
         from found in IO.lift(paths.Traverse(path => OutputReceipt.Of(path, Staged(path))).As())
         select this with { Rendered = Some(new RenderedOutputs(session, duration, found)) };
 
-    public IO<Duration> Published(bool overwrite) =>
-        (from rendered in IO.lift(Rendered.ToFin(Fault.Of(DarkroomReason.Unsaved, Frame)))
+    public IO<Duration> Published(bool overwrite)
+        => (from rendered in IO.lift(Rendered.ToFin(Fault.Of(DarkroomReason.Unsaved, Frame)))
          from paths in IO.lift(Paths)
          from matched in IO.lift(Fault.Unless(rendered.Receipts.Map(static receipt => receipt.Destination) == Destinations, DarkroomReason.Unsaved, Frame))
          from prepared in IO.lift(paths.Zip(rendered.Receipts).Traverse(row => Placement(row.First, row.Second, overwrite)).As())
@@ -62,8 +62,8 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
          from cleared in Clear()
          select rendered.Elapsed).Uninterruptible();
 
-    public IO<Unit> Clear() =>
-        from paths in IO.lift(Paths)
+    public IO<Unit> Clear()
+        => from paths in IO.lift(Paths)
         from removed in paths.TraverseM(path => IO.lift(() => {
             OutputPath staged = Staged(path);
             if (Rendered.ForAll(held => held.Receipts.Exists(receipt => string.Equals(receipt.Destination, path, StringComparison.Ordinal) && receipt.Owns(staged))))
@@ -79,8 +79,8 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
 
     private string Folder(OutputPath path) => Path.Join(path.Folder, $".darkroom-{Stage:N}");
 
-    private Fin<Option<(OutputPath Staged, OutputPath Destination)>> Placement(OutputPath destination, OutputReceipt receipt, bool overwrite) =>
-        destination switch {
+    private Fin<Option<(OutputPath Staged, OutputPath Destination)>> Placement(OutputPath destination, OutputReceipt receipt, bool overwrite)
+        => destination switch {
             var path when receipt.Owns(path) => Option<(OutputPath, OutputPath)>.None,
             var path when !overwrite && Path.Exists(path) => Fault.Of(RhinoReason.Taken, (string)path),
             var path => Staged(path) switch {

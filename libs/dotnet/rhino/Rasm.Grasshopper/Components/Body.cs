@@ -69,8 +69,8 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
             Responder.GotFocus += (_, _) => target.HasFocus = true;
             Responder.LostFocus += (_, _) => target.HasFocus = false;
 
-            Func<ResponseMouseArgs, Response> Inside(Func<ResponseMouseArgs, Response> forward) =>
-                args => ContentBox.Contains(args.ContentLocation) ? forward(args) : Response.Ignored;
+            Func<ResponseMouseArgs, Response> Inside(Func<ResponseMouseArgs, Response> forward)
+                => args => ContentBox.Contains(args.ContentLocation) ? forward(args) : Response.Ignored;
         });
     }
 

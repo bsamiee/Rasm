@@ -22,8 +22,8 @@ public sealed class SceneViewTests {
     [InlineData(5, 0)]
     [InlineData(-1, 4)]
     [InlineData(5, -1)]
-    public Task EmptyLogicalExtentLeavesDestinationUntouched(int width, int height) =>
-        Application.Instance.InvokeAsync(() => {
+    public Task EmptyLogicalExtentLeavesDestinationUntouched(int width, int height)
+        => Application.Instance.InvokeAsync(() => {
             SKImageInfo format = new(6, 4, SKColorType.Rgba8888, SKAlphaType.Premul);
             using SKSurface surface = SKSurface.Create(format);
             surface.Canvas.Clear(SKColors.Red);
@@ -39,14 +39,15 @@ public sealed class SceneViewTests {
         });
 
     [Fact]
-    public Task BlitPreservesRowsChannelsAndLogicalExtentAtDoubleScale() =>
-        Application.Instance.InvokeAsync(static () => {
+    public Task BlitPreservesRowsChannelsAndLogicalExtentAtDoubleScale()
+        => Application.Instance.InvokeAsync(static () => {
             using Bitmap destination = new(5, 4, PixelFormat.Format32bppRgba);
             SKImageInfo format;
             using (BitmapData probe = destination.Lock()) {
                 format = new(6, 4, (probe.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
                     probe.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
             }
+
             using SKSurface surface = SKSurface.Create(format);
             using SKPaint blue = new() { Color = SKColors.Blue };
             surface.Canvas.Clear(SKColors.Red);
@@ -65,8 +66,8 @@ public sealed class SceneViewTests {
     // --- [ENTRIES]
 
     [Fact]
-    public Task NativeEntryReportsChangesAndCommitsOnEnterAndFocusLoss() =>
-        Application.Instance.InvokeAsync(static () => {
+    public Task NativeEntryReportsChangesAndCommitsOnEnterAndFocusLoss()
+        => Application.Instance.InvokeAsync(static () => {
             using SceneView view = Create();
             using Form owner = new() { ClientSize = new Size(120, 80), Content = view, ShowActivated = false, ShowInTaskbar = false };
             Atom<Seq<Edit<string>>> changes = Atom(Seq<Edit<string>>());
@@ -75,7 +76,9 @@ public sealed class SceneViewTests {
                 view.Show(new View.Text(["initial"]) {
                     Key = new Key.Named("entry"),
                     Placeholder = "Type here",
-                    Edited = Some<Func<Edit<string>, IO<Unit>>>(edit => IO.lift(() => { changes.Swap(prior => prior.Add(edit)); return unit; })),
+                    Edited = Some<Func<Edit<string>, IO<Unit>>>(edit => IO.lift(() => {
+                        changes.Swap(prior => prior.Add(edit));
+                        return unit; })),
                 }).Run();
                 TextBox entry = Assert.Single(owner.Children.OfType<TextBox>());
                 Assert.Equal("initial", entry.Text);
@@ -98,8 +101,8 @@ public sealed class SceneViewTests {
     // --- [LIFECYCLE]
 
     [Fact]
-    public Task RightButtonReleasePreservesAnActivePrimaryCapture() =>
-        Application.Instance.InvokeAsync(static () => {
+    public Task RightButtonReleasePreservesAnActivePrimaryCapture()
+        => Application.Instance.InvokeAsync(static () => {
             using SceneView view = Create();
             using Form owner = new() { Content = view, ClientSize = new Size(100, 80), ShowActivated = false, ShowInTaskbar = false };
             owner.Show();
@@ -120,8 +123,8 @@ public sealed class SceneViewTests {
         });
 
     [Fact]
-    public Task DisposingASceneWithAPopupTwiceReleasesTheWindowOnce() =>
-        Application.Instance.InvokeAsync(static () => {
+    public Task DisposingASceneWithAPopupTwiceReleasesTheWindowOnce()
+        => Application.Instance.InvokeAsync(static () => {
             SceneView view = Create();
             using Form owner = new() { Content = view, ClientSize = new Size(100, 80), ShowActivated = false, ShowInTaskbar = false };
             owner.Show();
@@ -151,7 +154,7 @@ public sealed class SceneViewTests {
             }
         });
 
-    private static SceneView Create() =>
-        new(StyleSheet.Empty, new FakeTimeProvider(), Duration.FromMilliseconds(16), static error => throw new InvalidOperationException(error.Message));
+    private static SceneView Create()
+        => new(StyleSheet.Empty, new FakeTimeProvider(), Duration.FromMilliseconds(16), static error => throw new InvalidOperationException(error.Message));
 
 }

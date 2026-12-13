@@ -12,16 +12,16 @@ public static class Points {
 
     // --- [CLOUDS]
 
-    public static IO<(PointCloud Above, PointCloud Below)> Split(PointCloud cloud, Plane plane) =>
-        from split in Products.Accepted(() => (cloud.Split(plane, out PointCloud? above, out PointCloud? below), (Above: above, Below: below)))
+    public static IO<(PointCloud Above, PointCloud Below)> Split(PointCloud cloud, Plane plane)
+        => from split in Products.Accepted(() => (cloud.Split(plane, out PointCloud? above, out PointCloud? below), (Above: above, Below: below)))
         from above in Products.Of(() => split.Above)
         from below in Products.Of(() => split.Below)
         select (above, below);
 
     // --- [NORMALS]
 
-    public static IO<PointCloud> Normals(PointCloud cloud, int neighbours) =>
-        from estimated in IO.lift(() => Estimated(cloud, neighbours))
+    public static IO<PointCloud> Normals(PointCloud cloud, int neighbours)
+        => from estimated in IO.lift(() => Estimated(cloud, neighbours))
         from copy in Products.Copied(cloud)
         from written in IO.lift(() => estimated.ForEach((normal, index) => copy[index].Normal = normal))
         select copy;

@@ -26,13 +26,13 @@ public abstract class DefinedTab<TSelf>(RhinoDoc document) : HostedPanel<TSelf, 
 
     public void Destroy() => Dispose();
 
-    public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId) =>
-        IO.lift(() => Optional(RenderTabs.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId) as TSelf));
+    public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId)
+        => IO.lift(() => Optional(RenderTabs.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId) as TSelf));
 }
 
 public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf, View.Pane>(document, HostedView.Styled) where TSelf : DefinedPane<TSelf>, IDefined<View.Pane> {
-    public IO<Option<RenderWindow>> Window =>
-        IO.lift(() => Optional(RenderPanelInstances.FindExistingPanelData(owner: null, Session.PlugIn.Id, typeof(TSelf).GUID))
+    public IO<Option<RenderWindow>> Window
+        => IO.lift(() => Optional(RenderPanelInstances.FindExistingPanelData(owner: null, Session.PlugIn.Id, typeof(TSelf).GUID))
             .Bind(data => Conversions.Present(RenderPanelInstances.SidePaneUiIdFromPanelObject(data, this)))
             .Bind(static id => Optional(RenderWindow.FromSessionId(id))));
 
@@ -40,8 +40,8 @@ public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf,
 
     public void Destroy() => Dispose();
 
-    public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId) =>
-        IO.lift(() => Optional(RenderPanels.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId))
+    public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId)
+        => IO.lift(() => Optional(RenderPanels.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId))
             .Bind(static instance => Optional(RenderPanelInstances.PanelObject(instance) as TSelf)));
 }
 
@@ -74,21 +74,22 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     private Seq<RenderContent> Selected => toSeq(GetSelection()).Strict();
 
-    private IO<ViewBody> Realized =>
-        from rows in RowScope.Open(Selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(this))
+    private IO<ViewBody> Realized
+        => from rows in RowScope.Open(Selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(this))
         from held in ViewBody.Realize(_row, _row.Actions, rows)
         from fields in FieldChanges(rows)
         select held;
 
-    private IO<Unit> FieldChanges(RowScope rows) =>
-        from attached in Subscriptions.On<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
+    private IO<Unit> FieldChanges(RowScope rows)
+        => from attached in Subscriptions.On<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
             .Documents(static args => args.Document)
             .Coalesced(static args => EntryKey.Named(EntryKey.TypeOwner(args.Content.TypeId), args.FieldName), static args => args.Content.Id)
             .Attach(changed => IO.lift(() => toHashSet(Selected.Map(static content => content.Id))).Bind(selected => rows.Changed(toSeq(changed.Filter(selected.Contains).Keys))))
         select unit;
 
     protected override void Dispose(bool disposing) {
-        if (disposing) _hosted.Dispose();
+        if (disposing)
+            _hosted.Dispose();
         base.Dispose(disposing);
     }
 }

@@ -8,8 +8,8 @@ namespace Rasm.Rhino.Document.Tables;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryPair> Geometry) : NamedState(Markups.Table, Name) {
-    internal override IO<NamedWrite> Save(RhinoDoc doc) =>
-        from ended in Markups.Ended(doc)
+    internal override IO<NamedWrite> Save(RhinoDoc doc)
+        => from ended in Markups.Ended(doc)
         from prior in IO.lift(() => Conversions.Present(doc.Markups.Find(Name)))
         from cleared in prior.Traverse(index => Products.Accepted(() => doc.Markups.Delete(index, quiet: true))).As()
         from index in IO.lift(Conversions.Required(Conversions.Present(
@@ -19,8 +19,8 @@ public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryP
 }
 
 public sealed record MarkupRestore(StateName Name) : NamedRestore(Markups.Table, Name) {
-    internal override IO<NamedWrite> Restore(RhinoDoc doc) =>
-        from index in Markups.Index(doc, Name)
+    internal override IO<NamedWrite> Restore(RhinoDoc doc)
+        => from index in Markups.Index(doc, Name)
         from held in Markups.Hold(doc)
         from viewed in held.OrUndo(Products.Accepted(() => doc.Markups.View(index)))
         select held;
@@ -55,13 +55,13 @@ public static class Markups {
                 .Map(Entry))),
     };
 
-    private static NamedEntry Entry(Markup row) =>
-        new(Table, row.Name, Conversions.Present(row.Id));
+    private static NamedEntry Entry(Markup row)
+        => new(Table, row.Name, Conversions.Present(row.Id));
 
     // --- [HOLDS]
 
-    internal static IO<NamedWrite> Hold(RhinoDoc doc) =>
-        from view in Products.Of(() => doc.Views.ActiveView)
+    internal static IO<NamedWrite> Hold(RhinoDoc doc)
+        => from view in Products.Of(() => doc.Views.ActiveView)
         from held in IO.lift(() => new ViewInfo(view.ActiveViewport))
         select new NamedWrite(
             Commits.WithinRedraw(doc, new RedrawPolicy.View(view), Ended(doc) >> Products.Accepted(() => view.ActiveViewport.PushViewInfo(held, includeTraceImage: true))),
@@ -69,12 +69,12 @@ public static class Markups {
 
     // --- [HOSTS]
 
-    internal static IO<int> Index(RhinoDoc doc, string name) =>
-        Table.Found(name, () => Conversions.Present(doc.Markups.Find(name)));
+    internal static IO<int> Index(RhinoDoc doc, string name)
+        => Table.Found(name, () => Conversions.Present(doc.Markups.Find(name)));
 
-    internal static IO<Markup> Named(RhinoDoc doc, int index, StateName name) =>
-        Rows.Edit(doc, Kind, index, [Rows.Set<Markup, string>(static row => row.Name, static (row, held) => row.Name = held, name)]);
+    internal static IO<Markup> Named(RhinoDoc doc, int index, StateName name)
+        => Rows.Edit(doc, Kind, index, [Rows.Set<Markup, string>(static row => row.Name, static (row, held) => row.Name = held, name)]);
 
-    internal static IO<Unit> Ended(RhinoDoc doc) =>
-        IO.lift(() => doc.MarkupMode is not MarkupMode.None).Bind(active => when(active, Products.Accepted(() => doc.Markups.Cancel())).As());
+    internal static IO<Unit> Ended(RhinoDoc doc)
+        => IO.lift(() => doc.MarkupMode is not MarkupMode.None).Bind(active => when(active, Products.Accepted(() => doc.Markups.Cancel())).As());
 }

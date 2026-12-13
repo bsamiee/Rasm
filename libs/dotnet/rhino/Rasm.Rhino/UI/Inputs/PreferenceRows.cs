@@ -18,14 +18,14 @@ public static class PreferenceRows {
     extension<TControl, T>(ValueRow<TControl, T> row)
         where TControl : Control
         where T : notnull {
-        public ValueRow<TControl, T> Over(Preference<T> preference) =>
-            Bound(row, preference.Read.Map(Some), preference.Write, preference.Swap, preference.Signal);
+        public ValueRow<TControl, T> Over(Preference<T> preference)
+            => Bound(row, preference.Read.Map(Some), preference.Write, preference.Swap, preference.Signal);
 
-        public ValueRow<TControl, T> Over(Preference<Option<T>> preference) =>
-            Bound(row, preference.Read, held => preference.Write(held), held => preference.Swap(held), preference.Signal);
+        public ValueRow<TControl, T> Over(Preference<Option<T>> preference)
+            => Bound(row, preference.Read, held => preference.Write(held), held => preference.Swap(held), preference.Signal);
 
-        public ValueRow<TControl, T> Over(Seq<Preference<T>> targets) =>
-            row with {
+        public ValueRow<TControl, T> Over(Seq<Preference<T>> targets)
+            => row with {
                 Current = targets.TraverseM(static target => target.Read).As().Map(static values => values.Head.Filter(first => values.ForAll(value => EqualityComparer<T>.Default.Equals(value, first)))),
                 Changes = row.Changes + targets.Map(static target => target.Signal),
                 Edited = edit => edit.Applied.Traverse(value => targets.TraverseM(target => target.Write(value)).As()).As().Map(unit),
@@ -53,16 +53,16 @@ public static class PreferenceRows {
 
         public static Row Of<T>(string label, Preference<T> preference) where T : struct, Enum => Row.Of(label, Values.Enumerated<T>(None, Ignored).Over(preference));
 
-        public static Row Of<T>(string label, Preference<T> preference, Func<T, string> caption) where T : class, ISmartEnum<string, T, ValidationError> =>
-            Row.Of(label, Values.Choice(None, toSeq(T.Items).Map(item => new ChoiceItem<T>(item, caption(item))), Ignored).Over(preference));
+        public static Row Of<T>(string label, Preference<T> preference, Func<T, string> caption) where T : class, ISmartEnum<string, T, ValidationError>
+            => Row.Of(label, Values.Choice(None, toSeq(T.Items).Map(item => new ChoiceItem<T>(item, caption(item))), Ignored).Over(preference));
     }
 
     // --- [EDITS]
 
     private static ValueRow<TControl, T> Bound<TControl, T>(ValueRow<TControl, T> row, IO<Option<T>> current, Func<T, IO<Unit>> write, Func<T, IO<IO<Unit>>> swap, HostEvent<Unit> signal)
         where TControl : Control
-        where T : notnull =>
-        Ref(Option<IO<Unit>>.None) switch {
+        where T : notnull
+        => Ref(Option<IO<Unit>>.None) switch {
             var restore => row with {
                 Current = current,
                 Changes = row.Changes.Add(signal),

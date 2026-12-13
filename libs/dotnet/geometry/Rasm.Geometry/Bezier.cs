@@ -12,14 +12,14 @@ public sealed record CubicBezier(Vector3D<double> Start, Vector3D<double> StartC
 public sealed record HermiteStation(Vector3D<double> Point, Vector3D<double> In, Vector3D<double> Out);
 
 public sealed record HermiteSpline {
-    private HermiteSpline(Seq<HermiteStation> stations) =>
-        Spans = stations.Zip(stations.Tail, static (start, end) => new CubicBezier(start.Point, start.Point + (start.Out / 3d), end.Point - (end.In / 3d), end.Point)).Strict();
+    private HermiteSpline(Seq<HermiteStation> stations)
+        => Spans = stations.Zip(stations.Tail, static (start, end) => new CubicBezier(start.Point, start.Point + (start.Out / 3d), end.Point - (end.In / 3d), end.Point)).Strict();
     public Seq<CubicBezier> Spans { get; }
 
     public static Fin<HermiteSpline> Through(Seq<HermiteStation> stations) => Fault.Unless(stations.Count >= 2, GeometryRule.Count, stations.Count).Map(_ => new HermiteSpline(stations));
 
-    public static Fin<HermiteSpline> Tcb(Seq<Vector3D<double>> points, double tension, double continuity, double bias, bool closed) =>
-        from valid in (Fault.Unless(points.Count >= 2, GeometryRule.Count, points.Count),
+    public static Fin<HermiteSpline> Tcb(Seq<Vector3D<double>> points, double tension, double continuity, double bias, bool closed)
+        => from valid in (Fault.Unless(points.Count >= 2, GeometryRule.Count, points.Count),
              Fault.Unless(double.IsFinite(tension) && double.IsFinite(continuity) && double.IsFinite(bias), GeometryRule.Range, (tension, continuity, bias)))
                 .Apply(static (_, _) => unit).As()
         let before = (1d - tension) * (1d + bias) / 2d
@@ -44,8 +44,8 @@ public sealed record RationalQuadratic {
 
     public static RationalQuadratic Rho(Vector3D<double> start, Vector3D<double> apex, Vector3D<double> end, ConicRho rho) => new(start, apex, end, (double)rho / (1d - (double)rho));
 
-    public static Fin<RationalQuadratic> Hyperbola(double a, double b, ParameterSpan u) =>
-        from valid in Fault.Unless((a, b) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), GeometryRule.Range, (a, b))
+    public static Fin<RationalQuadratic> Hyperbola(double a, double b, ParameterSpan u)
+        => from valid in Fault.Unless((a, b) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), GeometryRule.Range, (a, b))
         let weight = double.Cosh(u.Length / 2d)
         let start = Branch(a, b, u.Start)
         let apex = Branch(a, b, u.Start + (u.Length / 2d)) / weight
@@ -64,8 +64,8 @@ public sealed partial class HomogeneousGrid {
     public Matrix<double> Z => _components[2].Clone();
     public Matrix<double> W => _components[3].Clone();
 
-    public static Fin<HomogeneousGrid> Validated(Matrix<double> x, Matrix<double> y, Matrix<double> z, Matrix<double> w) =>
-        from components in Fin.Succ(Seq(x, y, z, w))
+    public static Fin<HomogeneousGrid> Validated(Matrix<double> x, Matrix<double> y, Matrix<double> z, Matrix<double> w)
+        => from components in Fin.Succ(Seq(x, y, z, w))
         let shapes = components.Map(static component => (component.RowCount, component.ColumnCount))
         from valid in Fault.Unless(shapes.Distinct() is [( >= 2, >= 2)], GeometryRule.Shape, shapes)
         select new HomogeneousGrid(components.Map(static component => component.Clone()).Strict());
@@ -75,8 +75,8 @@ public sealed partial class HomogeneousGrid {
         return new(_components.Map(component => rows * component.TransposeAndMultiply(columns)).Strict());
     }
 
-    private static Matrix<double> Basis(int order, ParameterSpan span) =>
-        Matrix<double>.Build.Dense(order, order, (row, power) => SpecialFunctions.Binomial(row, power) / SpecialFunctions.Binomial(order - 1, power))
+    private static Matrix<double> Basis(int order, ParameterSpan span)
+        => Matrix<double>.Build.Dense(order, order, (row, power) => SpecialFunctions.Binomial(row, power) / SpecialFunctions.Binomial(order - 1, power))
         * Matrix<double>.Build.Dense(order, order, (power, column) => (column - power) switch { < 0 => 0d, var rest => SpecialFunctions.Binomial(column, power) * double.Pow(span.Start, rest) * double.Pow(span.Length, power) });
 }
 
@@ -105,6 +105,7 @@ public sealed partial class BezierVolume {
                 foreach (double weight in uBasis)
                     sum += controls[index++] * (row * weight);
             }
+
         return sum;
 
         static Span<double> Bernstein(Span<double> values, double at) {
@@ -114,8 +115,8 @@ public sealed partial class BezierVolume {
         }
     }
 
-    public static Fin<BezierVolume> Validated(int uDegree, int vDegree, int wDegree, Seq<Vector3D<double>> controls) =>
-        (Fault.Unless((uDegree, vDegree, wDegree) is ( >= 1, >= 1, >= 1), GeometryRule.Range, (uDegree, vDegree, wDegree)),
+    public static Fin<BezierVolume> Validated(int uDegree, int vDegree, int wDegree, Seq<Vector3D<double>> controls)
+        => (Fault.Unless((uDegree, vDegree, wDegree) is ( >= 1, >= 1, >= 1), GeometryRule.Range, (uDegree, vDegree, wDegree)),
          Fault.Unless(controls.Count == ((Int128)uDegree + 1) * (vDegree + 1L) * (wDegree + 1L), GeometryRule.Count, controls.Count))
             .Apply((_, _) => new BezierVolume(uDegree, vDegree, wDegree, controls.Strict())).As();
 }

@@ -22,12 +22,12 @@ internal static unsafe class StockOidn {
 
     // --- [DEVICE]
 
-    static StockOidn() =>
-        NativeLibrary.SetDllImportResolver(typeof(StockOidnApi).Assembly, static (name, _, _) =>
+    static StockOidn()
+        => NativeLibrary.SetDllImportResolver(typeof(StockOidnApi).Assembly, static (name, _, _) =>
             NativeLibrary.Load(Path.Join(NSBundle.MainBundle.ResourcePath, "stock-oidn", "lib", name)));
 
-    internal static Vector3[] Render(IMTLCommandQueue queue, PixelExtent extent, Vector4[] color, Vector4[] albedo, Vector4[] normal, bool cleanAux) =>
-        Render(queue, extent, color, albedo, normal, new StockOidnOptions(CleanAux: cleanAux, Quality: DenoiseQuality.High));
+    internal static Vector3[] Render(IMTLCommandQueue queue, PixelExtent extent, Vector4[] color, Vector4[] albedo, Vector4[] normal, bool cleanAux)
+        => Render(queue, extent, color, albedo, normal, new StockOidnOptions(CleanAux: cleanAux, Quality: DenoiseQuality.High));
 
     internal static Vector3[] Render(IMTLCommandQueue queue, PixelExtent extent, Vector4[] primary, Vector4[] albedo, Vector4[] normal, StockOidnOptions options) {
         void* handle = (void*)(nint)queue.Handle;
@@ -94,6 +94,7 @@ internal static unsafe class StockOidn {
             fixed (byte* bytes = name)
                 StockOidnApi.oidnSetFilterBool(filter, (sbyte*)bytes, value);
         }
+
         OIDNQuality quality = options.Quality switch {
             DenoiseQuality.Fast => OIDNQuality.OIDN_QUALITY_FAST,
             DenoiseQuality.Balanced => OIDNQuality.OIDN_QUALITY_BALANCED,

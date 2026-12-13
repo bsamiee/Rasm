@@ -56,8 +56,8 @@ public abstract partial record CageControl {
     public sealed record Surfaces(Surface Origin, Surface Target) : CageControl;
 
     [SupportedOSPlatform("macos")]
-    public unsafe IO<MorphControl> Create(Seq<CageLocalizer> localizers) =>
-        Native.Made<MorphControl>(this, Switch(
+    public unsafe IO<MorphControl> Create(Seq<CageLocalizer> localizers)
+        => Native.Made<MorphControl>(this, Switch(
             volume: static _ => Seq<GeometryBase>(),
             curves: static curves => Seq<GeometryBase>(curves.Origin, curves.Target),
             surfaces: static surfaces => Seq<GeometryBase>(surfaces.Origin, surfaces.Target)), (_, result) => {
@@ -69,8 +69,8 @@ public abstract partial record CageControl {
                     (localizer, offset) => localizer.Lower(address + (offset * sizeof(Plane))))];
                     fixed (rasm_rhino_localizer* first = rows) {
                         nint localizerAddress = (nint)first;
-                        rasm_rhino_status CreateControl(rasm_rhino_control_definition definition) =>
-                            NativeMethods.rasm_rhino_cages_morph_control_create(&definition, (rasm_rhino_localizer*)localizerAddress, (nuint)rows.Length, (void**)result);
+                        rasm_rhino_status CreateControl(rasm_rhino_control_definition definition)
+                            => NativeMethods.rasm_rhino_cages_morph_control_create(&definition, (rasm_rhino_localizer*)localizerAddress, (nuint)rows.Length, (void**)result);
 
                         return Switch(CreateControl,
                             volume: static (create, volume) => volume.Definition.Lower(definition => create(new() { kind = rasm_rhino_control_kind.cage, geometry = new() { cage = *definition } })),
@@ -98,23 +98,23 @@ public abstract partial record CageControl {
 
 public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Option<CageCapture>> Of(RhinoDoc doc, Guid id) =>
-        (from held in use(static () => new SimpleArrayGuid())
+    public static unsafe IO<Option<CageCapture>> Of(RhinoDoc doc, Guid id)
+        => (from held in use(static () => new SimpleArrayGuid())
          from control in Native.Find<Guid>(id, (_, found) => NativeMethods.rasm_rhino_cages_captives_read(
              new() { document = doc.RuntimeSerialNumber, id = id }, (void*)held.NonConstPointer(), found))
          select control.Map(found => new CageCapture(found, toSeq(held.ToArray())))).Bracket();
 
     [SupportedOSPlatform("macos")]
-    public static IO<CageCapture> Capture(RhinoDoc doc, Guid control, Seq<Guid> captives) =>
-        Commits.Commit(doc, "Capture objects", new RedrawPolicy.Silent(), Captured(doc, control, captives)).Map(static result => result.Value).OnUiThread();
+    public static IO<CageCapture> Capture(RhinoDoc doc, Guid control, Seq<Guid> captives)
+        => Commits.Commit(doc, "Capture objects", new RedrawPolicy.Silent(), Captured(doc, control, captives)).Map(static result => result.Value).OnUiThread();
 
     [SupportedOSPlatform("macos")]
-    public static IO<Unit> ReleaseInActiveDocument(RhinoDoc doc, Guid captive) =>
-        Native.Call<Unit>((doc.RuntimeSerialNumber, captive), (_, _) => NativeMethods.rasm_rhino_cages_captive_release(new() { document = doc.RuntimeSerialNumber, id = captive }));
+    public static IO<Unit> ReleaseInActiveDocument(RhinoDoc doc, Guid captive)
+        => Native.Call<Unit>((doc.RuntimeSerialNumber, captive), (_, _) => NativeMethods.rasm_rhino_cages_captive_release(new() { document = doc.RuntimeSerialNumber, id = captive }));
 
     [SupportedOSPlatform("macos")]
-    internal static unsafe IO<CageCapture> Captured(RhinoDoc doc, Guid controlId, Seq<Guid> joining) =>
-        (from joined in use(() => new SimpleArrayGuid(joining))
+    internal static unsafe IO<CageCapture> Captured(RhinoDoc doc, Guid controlId, Seq<Guid> joining)
+        => (from joined in use(() => new SimpleArrayGuid(joining))
          from held in use(static () => new SimpleArrayGuid())
          from control in Native.Call<Guid>(controlId, (_, found) => NativeMethods.rasm_rhino_cages_captives_capture(
              new() { document = doc.RuntimeSerialNumber, id = controlId }, (void*)joined.ConstPointer(), (void*)held.NonConstPointer(), found))
@@ -136,13 +136,13 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
     // --- [DOCUMENTS]
 
     [SupportedOSPlatform("macos")]
-    public unsafe IO<Guid> Set(RhinoDoc doc, Option<Guid> replaced) =>
-        Native.Call<Guid>((doc.RuntimeSerialNumber, replaced), (_, placed) =>
+    public unsafe IO<Guid> Set(RhinoDoc doc, Option<Guid> replaced)
+        => Native.Call<Guid>((doc.RuntimeSerialNumber, replaced), (_, placed) =>
             Lower(definition => NativeMethods.rasm_rhino_cages_cage_set(new() { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, definition, placed)));
 
     [SupportedOSPlatform("macos")]
-    public IO<CageCapture> Edit(RhinoDoc doc, Seq<CageLocalizer> localizers, Seq<Guid> captives) =>
-        Commits.Commit(doc, "Edit cage", new RedrawPolicy.Silent(),
+    public IO<CageCapture> Edit(RhinoDoc doc, Seq<CageLocalizer> localizers, Seq<Guid> captives)
+        => Commits.Commit(doc, "Edit cage", new RedrawPolicy.Silent(),
             (from active in IO.lift(() => Fault.Unless(RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unsupported, doc.RuntimeSerialNumber))
              from control in use(ToMorphControl(localizers))
              from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.AddMorphControl(control))))
@@ -157,20 +157,20 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
     public IO<MorphControl> ToMorphControl(Seq<CageLocalizer> localizers) => new CageControl.Volume(this).Create(localizers);
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<CageDefinition> Read(GeometryBase cage) =>
-        ReadLattice(cage,
+    public static unsafe IO<CageDefinition> Read(GeometryBase cage)
+        => ReadLattice(cage,
             (read, points, knots, localizers) => NativeMethods.rasm_rhino_cages_cage_read((void*)Interop.NativeGeometryConstPointer(cage), read, points, knots, localizers),
             Seq(cage));
 
     [SupportedOSPlatform("macos")]
-    public unsafe IO<CageDefinition> Refine(CageAxis axis, double knot, int multiplicity = 1) =>
-        ReadLattice(this, (read, points, knots, _) =>
+    public unsafe IO<CageDefinition> Refine(CageAxis axis, double knot, int multiplicity = 1)
+        => ReadLattice(this, (read, points, knots, _) =>
             Lower(definition => NativeMethods.rasm_rhino_cages_cage_refine(definition, (int)axis, knot, multiplicity, read, points, knots)))
             .Map(refined => refined with { Localizers = Localizers });
 
     [SupportedOSPlatform("macos")]
-    public unsafe IO<NurbsSurface> IsoSurface(CageAxis axis, double parameter) =>
-        Native.Made<NurbsSurface>(this, [], (_, surface) =>
+    public unsafe IO<NurbsSurface> IsoSurface(CageAxis axis, double parameter)
+        => Native.Made<NurbsSurface>(this, [], (_, surface) =>
             Lower(definition => NativeMethods.rasm_rhino_cages_cage_surface_read(definition, (int)axis, parameter, (void**)surface)));
 
     // --- [MARSHALING]
@@ -180,8 +180,8 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
     private delegate rasm_rhino_status ReadDefinition(rasm_rhino_cage* definition, void* coordinates, void* knots, void* localizers);
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<CageDefinition> ReadLattice(object subject, ReadDefinition read, Seq<GeometryBase> sources = default) =>
-        (from points in use(static () => new SimpleArrayDouble())
+    private static unsafe IO<CageDefinition> ReadLattice(object subject, ReadDefinition read, Seq<GeometryBase> sources = default)
+        => (from points in use(static () => new SimpleArrayDouble())
          from knots in use(static () => new SimpleArrayDouble())
          from localizers in use(static () => new SimpleArrayByte())
          from dimensions in Native.WithGeometry(sources, () => Native.Invoke<rasm_rhino_cage>(subject, (_, found) =>

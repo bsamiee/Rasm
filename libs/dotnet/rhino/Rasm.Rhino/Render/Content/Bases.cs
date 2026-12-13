@@ -40,11 +40,11 @@ internal sealed class ContentBody<TState> where TState : notnull {
 
     public TState State() => _fields.Fold(_definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state));
 
-    public IO<RenderContent> Changed(Func<TState, TState> change) =>
-        Contents.Edit(_content, RenderContent.ChangeContexts.Program, [Step.Derived<RenderContent>(_ => Written(change))]);
+    public IO<RenderContent> Changed(Func<TState, TState> change)
+        => Contents.Edit(_content, RenderContent.ChangeContexts.Program, [Step.Derived<RenderContent>(_ => Written(change))]);
 
-    private IO<RenderContent> Written(Func<TState, TState> change) =>
-        from next in IO.lift(() => change(State()))
+    private IO<RenderContent> Written(Func<TState, TState> change)
+        => from next in IO.lift(() => change(State()))
         from written in Products.Each(_fields.Map(bound => ContentField.SetParameter(_content, bound.Field.Name, bound.Row.Value(next))))
         select _content;
 
@@ -52,13 +52,13 @@ internal sealed class ContentBody<TState> where TState : notnull {
 
     public string TypeDescription => LocalText.Of(_definition.Help).Local;
 
-    public IEnumerable<string> FilesToEmbed =>
-        _fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()));
+    public IEnumerable<string> FilesToEmbed
+        => _fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()));
 
     public bool Icon(Size size, out Bitmap? bitmap) => (bitmap = DrawingUtilities.BitmapFromSvg(_definition.Svg, size.Width, size.Height, adjustForDarkMode: true)) is not null;
 
-    public void Sections() =>
-        Session.Run(when(_definition.Fields.Exists(static field => field.Prompt.IsSome), Products.Accepted(() => _content.AddAutomaticUserInterfaceSection(TypeName, 0))).As());
+    public void Sections()
+        => Session.Run(when(_definition.Fields.Exists(static field => field.Prompt.IsSome), Products.Accepted(() => _content.AddAutomaticUserInterfaceSection(TypeName, 0))).As());
 
     public void ConvertUnits(LengthUnit from, LengthUnit to) => _definition.ConvertUnits.Iter(convert => Session.Run(Written(state => convert(state, from, to))));
 
@@ -146,8 +146,8 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture
 
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
-    public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags) =>
-        new Evaluator(evaluatorFlags, _body.State(), evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping) ? Transform.Identity : LocalMappingTransform, Sample);
+    public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags)
+        => new Evaluator(evaluatorFlags, _body.State(), evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping) ? Transform.Identity : LocalMappingTransform, Sample);
 
     private sealed class Evaluator(TextureEvaluatorFlags flags, TState state, Transform mapping, Func<TState, Point3d, Vector3d, Vector3d, Color4f> sample) : TextureEvaluator(flags) {
         public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy) => sample(state, mapping * uvw, mapping * duvwdx, mapping * duvwdy);

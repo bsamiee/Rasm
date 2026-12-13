@@ -209,8 +209,8 @@ public static class DeterministicFixtures {
             .Items;
     }
 
-    private static DeterministicLcg PerturbMesh(Mesh mesh, DeterministicLcg rng, double amplitude) =>
-        Enumerable.Range(0, mesh.Vertices.Count).Aggregate(rng, (cursor, index) => {
+    private static DeterministicLcg PerturbMesh(Mesh mesh, DeterministicLcg rng, double amplitude)
+        => Enumerable.Range(0, mesh.Vertices.Count).Aggregate(rng, (cursor, index) => {
             Point3d point = mesh.Vertices.Point3dAt(index);
             (Vector3d delta, DeterministicLcg next) = cursor.NextVector(amplitude);
             return mesh.Vertices.SetVertex(index, point + delta)
@@ -255,6 +255,7 @@ public static class DeterministicFixtures {
                 if (archive.Objects.AddMesh(mesh, attributes) == Guid.Empty)
                     throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus mesh {index}."));
             }
+
             foreach ((int index, NurbsCurve curve) in CreateNurbsCurves(spec.CurveCount, controlPointCount: 32, degree: 3, span: 80d, unchecked(spec.Seed + 1_000u)).Index()) {
                 using (curve) {
                     using ObjectAttributes attributes = LayerAttributes(layers, index);
@@ -262,6 +263,7 @@ public static class DeterministicFixtures {
                         throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus curve {index}."));
                 }
             }
+
             foreach ((int index, Brep brep) in CreateBrepBoxes(spec.BrepCount, cellSize: 8d, jitter: 2d, unchecked(spec.Seed + 2_000u)).Index()) {
                 using (brep) {
                     using ObjectAttributes attributes = LayerAttributes(layers, index);
@@ -269,6 +271,7 @@ public static class DeterministicFixtures {
                         throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus Brep {index}."));
                 }
             }
+
             _ = Enumerable.Range(0, spec.PointCount).Aggregate(rng, (cursor, index) => {
                 (Point3d point, DeterministicLcg next) = cursor.NextPoint(250d);
                 using ObjectAttributes attributes = LayerAttributes(layers, index);
@@ -372,8 +375,8 @@ public static class DeterministicFixtures {
         }
     }
 
-    private static DeterministicLcg PlaceBlockInstances(RhinoDoc doc, DeterministicLcg rng, int definitionIndex, int defIndex, int instancesPerDefinition) =>
-        rng.Generate(instancesPerDefinition, (cursor, instance) => {
+    private static DeterministicLcg PlaceBlockInstances(RhinoDoc doc, DeterministicLcg rng, int definitionIndex, int defIndex, int instancesPerDefinition)
+        => rng.Generate(instancesPerDefinition, (cursor, instance) => {
             (Point3d origin, DeterministicLcg s1) = cursor.NextPoint(120d);
             (double angle, DeterministicLcg s2) = s1.NextRange(0d, double.Tau);
             Transform xform = Transform.Translation(origin.X, origin.Y, origin.Z + (defIndex * 2d)) * Transform.Rotation(angle, Vector3d.ZAxis, Point3d.Origin);
@@ -386,8 +389,8 @@ public static class DeterministicFixtures {
         ImmutableArray<T> items,
         ImmutableArray<int> layers,
         Func<T, ObjectAttributes, Guid> add,
-        string kind) where T : GeometryBase =>
-        (items.Length, items.Index().Aggregate(BoundingBox.Empty, (bounds, entry) => {
+        string kind) where T : GeometryBase
+        => (items.Length, items.Index().Aggregate(BoundingBox.Empty, (bounds, entry) => {
             using T item = entry.Item;
             using ObjectAttributes attributes = LayerAttributes(layers, entry.Index);
             BoundingBox grown = BoundingBox.Union(bounds, item.GetBoundingBox(accurate: false));
@@ -396,8 +399,8 @@ public static class DeterministicFixtures {
                 : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add deterministic {kind} {entry.Index}."));
         }));
 
-    private static ObjectAttributes LayerAttributes(ImmutableArray<int> layers, int index) =>
-        layers.IsEmpty ? new ObjectAttributes() : new ObjectAttributes { LayerIndex = layers[index % layers.Length] };
+    private static ObjectAttributes LayerAttributes(ImmutableArray<int> layers, int index)
+        => layers.IsEmpty ? new ObjectAttributes() : new ObjectAttributes { LayerIndex = layers[index % layers.Length] };
 
     private static T RequireGeometry<T>(Func<T?> create, string kind) where T : GeometryBase {
         T? geometry = create();

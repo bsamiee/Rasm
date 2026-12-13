@@ -64,8 +64,8 @@ public sealed record ListRow<TItem, TKey>(IterableNE<ListColumn<TItem>> Columns,
 
     public RowShape Shape { get; init; } = RowShape.Filled;
 
-    public static IO<RowCells> Realize(IO<ListRow<TItem, TKey>> latest, LocalizeStringPair label, RowScope scope) =>
-        from first in latest
+    public static IO<RowCells> Realize(IO<ListRow<TItem, TKey>> latest, LocalizeStringPair label, RowScope scope)
+        => from first in latest
         from grid in use(static () => new TreeGridView { GridLines = GridLines.None, Border = BorderType.None, AllowEmptySelection = true })
         from faced in IO.lift(() => { (grid.ShowHeader, grid.AllowMultipleSelection) = (toSeq(first.Columns).Exists(static column => column.Caption.IsSome), first.AllowMultipleSelection); })
         from emphasis in IO.lift(static () => SystemFonts.Bold(SystemFonts.Label().Size))
@@ -115,8 +115,8 @@ public sealed record ListRow<TItem, TKey>(IterableNE<ListColumn<TItem>> Columns,
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class RowItem<TItem> : TreeGridItem where TItem : notnull {
-    internal RowItem(TItem row, Seq<RowItem<TItem>> kids) : base(kids.Map<ITreeGridItem>(static kid => kid)) =>
-        (Row, Kids) = (row, kids);
+    internal RowItem(TItem row, Seq<RowItem<TItem>> kids) : base(kids.Map<ITreeGridItem>(static kid => kid))
+        => (Row, Kids) = (row, kids);
 
     public TItem Row { get; internal set; }
     public Seq<RowItem<TItem>> Kids { get; }
@@ -137,16 +137,16 @@ internal static class Lists {
 
     internal static Seq<RowItem<TItem>> Chosen<TItem>(TreeGridView grid) where TItem : notnull => toSeq(grid.SelectedItems).Choose(RowItem<TItem>.Of);
 
-    internal static Seq<int> Indices<TItem, TKey>(ListRow<TItem, TKey> row, Seq<RowItem<TItem>> shown, HashSet<TKey> keys) where TItem : notnull where TKey : notnull =>
-        shown.Choose((index, node) => Conversions.Present(keys.Contains(row.Key(node.Row)), index));
+    internal static Seq<int> Indices<TItem, TKey>(ListRow<TItem, TKey> row, Seq<RowItem<TItem>> shown, HashSet<TKey> keys) where TItem : notnull where TKey : notnull
+        => shown.Choose((index, node) => Conversions.Present(keys.Contains(row.Key(node.Row)), index));
 
-    internal static HashSet<TKey> Open<TItem, TKey>(ListRow<TItem, TKey> row, Seq<RowItem<TItem>> nodes) where TItem : notnull where TKey : notnull =>
-        toHashSet(nodes.Bind(static node => node.Preorder).Filter(static node => node.Expanded).Map(node => row.Key(node.Row)));
+    internal static HashSet<TKey> Open<TItem, TKey>(ListRow<TItem, TKey> row, Seq<RowItem<TItem>> nodes) where TItem : notnull where TKey : notnull
+        => toHashSet(nodes.Bind(static node => node.Preorder).Filter(static node => node.Expanded).Map(node => row.Key(node.Row)));
 
     // --- [FILLS]
 
-    internal static IO<Unit> Fill<TItem, TKey>(TreeGridView grid, Atom<ListState<TItem>> list, Atom<Func<TItem, bool>> keep, ListRow<TItem, TKey> row) where TItem : notnull where TKey : notnull =>
-        from kept in keep.ValueIO
+    internal static IO<Unit> Fill<TItem, TKey>(TreeGridView grid, Atom<ListState<TItem>> list, Atom<Func<TItem, bool>> keep, ListRow<TItem, TKey> row) where TItem : notnull where TKey : notnull
+        => from kept in keep.ValueIO
         from icons in toSeq(toHashSet(
                 from column in toSeq(row.Columns)
                 from icon in column.Switch(
@@ -165,8 +165,8 @@ internal static class Lists {
         }))).As()
         select unit;
 
-    private static ListState<TItem> Filled<TItem, TKey>(ListRow<TItem, TKey> row, ListState<TItem> state, Func<TItem, bool> keep) where TItem : notnull where TKey : notnull =>
-        (Before: state.Nodes.Bind(static node => node.Preorder), After: Built(row, state.Sorted, row.Items, Open(row, state.Nodes), keep)) switch {
+    private static ListState<TItem> Filled<TItem, TKey>(ListRow<TItem, TKey> row, ListState<TItem> state, Func<TItem, bool> keep) where TItem : notnull where TKey : notnull
+        => (Before: state.Nodes.Bind(static node => node.Preorder), After: Built(row, state.Sorted, row.Items, Open(row, state.Nodes), keep)) switch {
             var built => built.After.Bind(static node => node.Preorder) switch {
                 var after when after.Map(node => (row.Key(node.Row), node.Kids.Count)) == built.Before.Map(node => (row.Key(node.Row), node.Kids.Count)) => state with {
                     Reloads = built.Before.Zip(after).Filter(static pair => !EqDefault<TItem>.Equals(pair.First.Row, pair.Second.Row)).Map(static pair => (pair.First, pair.Second.Row)),
@@ -177,8 +177,8 @@ internal static class Lists {
 
     private static Seq<RowItem<TItem>> Built<TItem, TKey>(ListRow<TItem, TKey> row, Option<(int Column, bool Descending)> sorted, Seq<TItem> items, HashSet<TKey> open, Func<TItem, bool> keep)
         where TItem : notnull
-        where TKey : notnull =>
-        ((from held in sorted
+        where TKey : notnull
+        => ((from held in sorted
           from column in toSeq(row.Columns).At(held.Column)
           from order in column.Order
           select held.Descending ? (left, right) => order(right, left) : order)
@@ -188,13 +188,13 @@ internal static class Lists {
             .Filter(pair => !pair.Kids.IsEmpty || keep(pair.Item))
             .Map(pair => new RowItem<TItem>(pair.Item, pair.Kids) { Expanded = open.Contains(row.Key(pair.Item)) });
 
-    internal static Seq<TItem> Replaced<TItem, TKey>(Func<TItem, TKey> key, Option<ListBranches<TItem, TKey>> branches, Seq<TItem> items, TItem edited) where TItem : notnull where TKey : notnull =>
-        items.Map(item => EqDefault<TKey>.Equals(key(item), key(edited))
+    internal static Seq<TItem> Replaced<TItem, TKey>(Func<TItem, TKey> key, Option<ListBranches<TItem, TKey>> branches, Seq<TItem> items, TItem edited) where TItem : notnull where TKey : notnull
+        => items.Map(item => EqDefault<TKey>.Equals(key(item), key(edited))
             ? edited
             : branches.Fold(item, (held, tree) => tree.Children.Update(kids => Replaced(key, branches, kids, edited), held)));
 
-    private static Seq<TItem> Reordered<TItem, TKey>(ListRow<TItem, TKey> row, Seq<TItem> items, HashSet<TKey> moved, TKey target, bool after) where TItem : notnull where TKey : notnull =>
-        (Kept: items.Filter(item => !moved.Contains(row.Key(item))), Chosen: items.Filter(item => moved.Contains(row.Key(item)))) switch {
+    private static Seq<TItem> Reordered<TItem, TKey>(ListRow<TItem, TKey> row, Seq<TItem> items, HashSet<TKey> moved, TKey target, bool after) where TItem : notnull where TKey : notnull
+        => (Kept: items.Filter(item => !moved.Contains(row.Key(item))), Chosen: items.Filter(item => moved.Contains(row.Key(item)))) switch {
             var split when split.Chosen.Count == moved.Count && items.Exists(item => EqDefault<TKey>.Equals(row.Key(item), target)) =>
                 split.Kept.Map(static (item, at) => (Item: item, At: at)).Find(held => EqDefault<TKey>.Equals(row.Key(held.Item), target)).Map(held => held.At + (after ? 1 : 0)).IfNone(split.Kept.Count) switch {
                     var place => split.Kept.Take(place) + split.Chosen + split.Kept.Skip(place),
@@ -204,8 +204,8 @@ internal static class Lists {
 
     // --- [COLUMNS]
 
-    internal static IO<Unit> Columns<TItem, TKey>(ListRow<TItem, TKey> row, TreeGridView grid, Atom<ListState<TItem>> list) where TItem : notnull where TKey : notnull =>
-        toSeq(row.Columns).Map(static (column, index) => (Column: column, Index: index)).TraverseM(entry =>
+    internal static IO<Unit> Columns<TItem, TKey>(ListRow<TItem, TKey> row, TreeGridView grid, Atom<ListState<TItem>> list) where TItem : notnull where TKey : notnull
+        => toSeq(row.Columns).Map(static (column, index) => (Column: column, Index: index)).TraverseM(entry =>
             from cell in CellFor(entry.Column, list)
             from column in use(static () => new GridColumn())
             from placed in IO.lift(() => {
@@ -216,8 +216,8 @@ internal static class Lists {
             })
             select unit).As().Map(unit);
 
-    private static IO<Cell> CellFor<TItem>(ListColumn<TItem> column, Atom<ListState<TItem>> list) where TItem : notnull =>
-        column.Switch(list,
+    private static IO<Cell> CellFor<TItem>(ListColumn<TItem> column, Atom<ListState<TItem>> list) where TItem : notnull
+        => column.Switch(list,
             label: static (held, label) => label.Icon.Match(
                 Some: icon =>
                     from cell in use(static () => new ImageTextCell())
@@ -240,18 +240,18 @@ internal static class Lists {
                 from bound in IO.lift(() => cell.Binding = Binding.Delegate<RowItem<TItem>, float?>(node => progress.Read(node.Row).ToNullable()))
                 select (Cell)cell);
 
-    private static IndirectBinding<Image?> Pictured<TItem>(Func<TItem, IconResource> icon, Atom<ListState<TItem>> list) where TItem : notnull =>
-        Binding.Delegate<RowItem<TItem>, Image?>(node => list.Value.Icons.Find(icon(node.Row)).ValueUnsafe());
+    private static IndirectBinding<Image?> Pictured<TItem>(Func<TItem, IconResource> icon, Atom<ListState<TItem>> list) where TItem : notnull
+        => Binding.Delegate<RowItem<TItem>, Image?>(node => list.Value.Icons.Find(icon(node.Row)).ValueUnsafe());
 
-    private static IndirectBinding<string> Written<TItem>(ListColumn<TItem>.Label label) where TItem : notnull =>
-        Binding.Delegate<RowItem<TItem>, string>(
+    private static IndirectBinding<string> Written<TItem>(ListColumn<TItem>.Label label) where TItem : notnull
+        => Binding.Delegate<RowItem<TItem>, string>(
             node => label.Read(node.Row),
             (node, value) => Session.Run(label.Rename.Traverse(rename => IO.lift(() => rename(node.Row, value)).Map(item => node.Row = item)).As()));
 
     // --- [EXPANSION]
 
-    internal static IO<Unit> Expand<TItem, TKey>(TreeGridView grid, Atom<ListState<TItem>> list, ListRow<TItem, TKey> row, HashSet<TKey> open) where TItem : notnull where TKey : notnull =>
-        list.ValueIO.Bind(state => state.Nodes.Bind(static node => node.Preorder)
+    internal static IO<Unit> Expand<TItem, TKey>(TreeGridView grid, Atom<ListState<TItem>> list, ListRow<TItem, TKey> row, HashSet<TKey> open) where TItem : notnull where TKey : notnull
+        => list.ValueIO.Bind(state => state.Nodes.Bind(static node => node.Preorder)
             .Filter(node => node.Expanded != open.Contains(row.Key(node.Row)))
             .TraverseM(node => IO.lift(fun(() => {
                 node.Expanded = !node.Expanded;
@@ -264,8 +264,8 @@ internal static class Lists {
 
     internal static IO<Unit> Gestures<TItem, TKey>(TreeGridView grid, IO<ListRow<TItem, TKey>> latest, Font emphasis, Func<Keys, IO<bool>> keyed, Atom<ListState<TItem>> list, IO<Unit> shown)
         where TItem : notnull
-        where TKey : notnull =>
-        from dragging in IO.lift(static () => Ref(HashSet<TKey>()))
+        where TKey : notnull
+        => from dragging in IO.lift(static () => Ref(HashSet<TKey>()))
         from gestures in Products.Each(Seq(
             Subscriptions.Inline<KeyEventArgs>(h => grid.KeyDown += h, h => grid.KeyDown -= h).Attach(args => latest.Bind(current => Pressed(grid, current, keyed, args))),
             Subscriptions.Inline<MouseEventArgs>(h => grid.MouseDown += h, h => grid.MouseDown -= h).Attach(args => when(args.Buttons is MouseButtons.Alternate, IO.lift(() => RowItem<TItem>.Of(grid.GetCellAt(args.Location).Item)
@@ -301,8 +301,8 @@ internal static class Lists {
             HostTheme.Applied(grid, list.SwapIO(static state => state with { Icons = [] }).Bind(_ => shown).Bind(_ => IO.lift(grid.ReloadData))))).Map(unit)
         select unit;
 
-    private static IO<Unit> Pressed<TItem, TKey>(TreeGridView grid, ListRow<TItem, TKey> row, Func<Keys, IO<bool>> keyed, KeyEventArgs args) where TItem : notnull where TKey : notnull =>
-        from rows in IO.lift(() => toSeq(grid.SelectedRows).Strict())
+    private static IO<Unit> Pressed<TItem, TKey>(TreeGridView grid, ListRow<TItem, TKey> row, Func<Keys, IO<bool>> keyed, KeyEventArgs args) where TItem : notnull where TKey : notnull
+        => from rows in IO.lift(() => toSeq(grid.SelectedRows).Strict())
         from handled in args.KeyData switch {
             Keys.F2 => Handled(args,
                 from at in rows.Head
@@ -313,8 +313,8 @@ internal static class Lists {
         }
         select handled;
 
-    private static IO<Unit> Handled(KeyEventArgs args, Option<Action> action) =>
-        IO.lift(fun(() => {
+    private static IO<Unit> Handled(KeyEventArgs args, Option<Action> action)
+        => IO.lift(fun(() => {
             action.Iter(static run => run());
             args.Handled = action.IsSome;
         }));
@@ -322,25 +322,25 @@ internal static class Lists {
     // --- [COMMANDS]
 
     internal static IO<(Option<Control> Pair, Seq<Seq<Command<Invoke>>> Menu, Func<Keys, IO<bool>> Keyed, IO<Unit> Refresh)> Commanded(
-        Option<(Command<Invoke>.Run Add, Command<Invoke>.Run Remove)> pair, Seq<Command<Invoke>> commands, RowScope scope) =>
-        from paired in pair.Traverse(held => CommandControl.AddRemove(held.Add, held.Remove, scope)).As()
+        Option<(Command<Invoke>.Run Add, Command<Invoke>.Run Remove)> pair, Seq<Command<Invoke>> commands, RowScope scope)
+        => from paired in pair.Traverse(held => CommandControl.AddRemove(held.Add, held.Remove, scope)).As()
         let menu = pair.Map(static held => Seq<Command<Invoke>>(held.Add, held.Remove)).ToSeq().Add(commands)
         from keyed in CommandRows.Keyed(menu, scope)
         select (paired.Map(static held => held.Control), menu, keyed, paired.Map(static held => held.Refresh).IfNone(IO.pure(unit)));
 
     // --- [PLACEMENT]
 
-    internal static IO<Control> Paired(Control content, Option<Control> pair) =>
-        pair.Match(Some: buttons => Stacked(new StackLayoutItem(content, expand: true), new StackLayoutItem(buttons, HorizontalAlignment.Left)), None: () => IO.pure(content));
+    internal static IO<Control> Paired(Control content, Option<Control> pair)
+        => pair.Match(Some: buttons => Stacked(new StackLayoutItem(content, expand: true), new StackLayoutItem(buttons, HorizontalAlignment.Left)), None: () => IO.pure(content));
 
-    private static IO<Control> Stacked(params Seq<StackLayoutItem> items) =>
-        Containers.Frame(() => new StackLayout([.. items]) {
+    private static IO<Control> Stacked(params Seq<StackLayoutItem> items)
+        => Containers.Frame(() => new StackLayout([.. items]) {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Panel),
         }).Map(static stack => (Control)stack);
 
-    internal static IO<(Control Control, Func<Option<ListSearch<TItem>>, IO<Unit>> Shown)> Searched<TItem>(Control content, Option<ListSearch<TItem>> search, Func<Func<TItem, bool>, IO<Unit>> keep) where TItem : notnull =>
-        search.Match(
+    internal static IO<(Control Control, Func<Option<ListSearch<TItem>>, IO<Unit>> Shown)> Searched<TItem>(Control content, Option<ListSearch<TItem>> search, Func<Func<TItem, bool>, IO<Unit>> keep) where TItem : notnull
+        => search.Match(
             Some: held =>
                 from field in use(() => new SearchBox { PlaceholderText = LocalText.Of(held.Placeholder).Local })
                 from typed in Subscriptions.On<EventArgs>(h => field.TextChanged += h, h => field.TextChanged -= h).Attach(_ =>

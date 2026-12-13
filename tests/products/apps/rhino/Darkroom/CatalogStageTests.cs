@@ -38,8 +38,8 @@ public sealed class CatalogStageTests {
     [Theory]
     [InlineData(1_000_000L)]
     [InlineData(8_000_000_000L)]
-    public void InclusiveHoldLimitsAreAccepted(long nanoseconds) =>
-        Assert.Equal(Duration.FromNanoseconds(nanoseconds), Hold.Create(Duration.FromNanoseconds(nanoseconds)).Held(Duration.FromNanoseconds(nanoseconds)));
+    public void InclusiveHoldLimitsAreAccepted(long nanoseconds)
+        => Assert.Equal(Duration.FromNanoseconds(nanoseconds), Hold.Create(Duration.FromNanoseconds(nanoseconds)).Held(Duration.FromNanoseconds(nanoseconds)));
 
     [Theory]
     [InlineData(-201L, 4294967293u, -300L)]
@@ -58,8 +58,8 @@ public sealed class CatalogStageTests {
     }
 
     [Fact]
-    public void HeldTimeAlwaysBracketsTheInputWithinOnePeriod() =>
-        Gen.Int[1, 8_000].Select(Gen.Int[-20_000, 20_000]).Sample(static sample => {
+    public void HeldTimeAlwaysBracketsTheInputWithinOnePeriod()
+        => Gen.Int[1, 8_000].Select(Gen.Int[-20_000, 20_000]).Sample(static sample => {
             Duration interval = Duration.FromMilliseconds(sample.Item1);
             Duration time = Duration.FromMilliseconds(sample.Item2);
             Hold hold = Hold.Create(interval);
@@ -76,12 +76,12 @@ public sealed class CatalogStageTests {
     [InlineData(16384d, 0f, 600d, 0d)]
     [InlineData(-16385d, 1f, 0d, -1d)]
     [InlineData(7d, -2f, 5d, -3d)]
-    public void TimingScalesSceneTimeBeforeWrappingAt16384Seconds(double clock, float pace, double scene, double expected) =>
-        Assert.Equal(Duration.FromSeconds(expected), new Timing(Duration.FromSeconds(clock), pace).At(Context() with { Time = Some(Duration.FromSeconds(scene)) }));
+    public void TimingScalesSceneTimeBeforeWrappingAt16384Seconds(double clock, float pace, double scene, double expected)
+        => Assert.Equal(Duration.FromSeconds(expected), new Timing(Duration.FromSeconds(clock), pace).At(Context() with { Time = Some(Duration.FromSeconds(scene)) }));
 
     [Fact]
-    public void MissingSceneTimeUsesOnlyTheClockOffset() =>
-        Assert.Equal(Duration.FromSeconds(7.5d), new Timing(Duration.FromSeconds(7.5d), 23f).At(Context()));
+    public void MissingSceneTimeUsesOnlyTheClockOffset()
+        => Assert.Equal(Duration.FromSeconds(7.5d), new Timing(Duration.FromSeconds(7.5d), 23f).At(Context()));
 
     // --- [RAMPS]
 
@@ -159,8 +159,8 @@ public sealed class CatalogStageTests {
         (new ToneMapping.PbrNeutral(), typeof(ColorTransform.PbrNeutral)),
     ];
 
-    public static IEnumerable<TheoryDataRow<Type, string>> FormationCases =>
-        s_views.Map(static view => new TheoryDataRow<Type, string>(view.View.GetType(), Display.Srgb.Key))
+    public static IEnumerable<TheoryDataRow<Type, string>> FormationCases
+        => s_views.Map(static view => new TheoryDataRow<Type, string>(view.View.GetType(), Display.Srgb.Key))
             .Concat(Seq(Display.DisplayP3, Display.Rec2020, Display.Rec2100PqHdr)
                 .Map(static display => new TheoryDataRow<Type, string>(typeof(ToneMapping.AgXView), display.Key)));
 
@@ -219,8 +219,8 @@ public sealed class CatalogStageTests {
     [InlineData(0f, 0f)]
     [InlineData(0.4f, 0f)]
     [InlineData(0f, 0.8f)]
-    public void AnalogVideoWithEitherSnowFactorAbsentAndNoOtherNoiseIsAnIdentity(float snow, float density) =>
-        Assert.True(AnalogVideo.Pass(AnalogVideo.Default with { Snow = snow, SnowDensity = density }, new PixelPass.Frame(), Context()).ThrowIfFail().IsNone);
+    public void AnalogVideoWithEitherSnowFactorAbsentAndNoOtherNoiseIsAnIdentity(float snow, float density)
+        => Assert.True(AnalogVideo.Pass(AnalogVideo.Default with { Snow = snow, SnowDensity = density }, new PixelPass.Frame(), Context()).ThrowIfFail().IsNone);
 
     [Fact]
     public void AnalogHumUsesFractionalPhaseAndRec709Luminance() {
@@ -305,18 +305,18 @@ public sealed class CatalogStageTests {
     [Theory]
     [InlineData(0)]
     [InlineData(101)]
-    public void InvalidCodecQualityIsRejected(int quality) =>
-        ImagingFault(CodecDamage.Pass(CodecDamage.Default with { Quality = quality }, new PixelPass.Frame(), Context()), ImagingReason.Range);
+    public void InvalidCodecQualityIsRejected(int quality)
+        => ImagingFault(CodecDamage.Pass(CodecDamage.Default with { Quality = quality }, new PixelPass.Frame(), Context()), ImagingReason.Range);
 
     [Fact]
-    public void CodecRejectsInvalidCodedHeightBeforeQuantizing() =>
-        ImagingFault(CodecDamage.Pass(CodecDamage.Default with { Coded = Some(0) }, new PixelPass.Frame(), Context()), ImagingReason.Range);
+    public void CodecRejectsInvalidCodedHeightBeforeQuantizing()
+        => ImagingFault(CodecDamage.Pass(CodecDamage.Default with { Coded = Some(0) }, new PixelPass.Frame(), Context()), ImagingReason.Range);
 
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
-    public void PosterizeRejectsFewerThanTwoLevels(int levels) =>
-        ImagingFault(Posterize.Pass(Posterize.Default with { Levels = levels }, new PixelPass.Frame(), Context()), ImagingReason.Range);
+    public void PosterizeRejectsFewerThanTwoLevels(int levels)
+        => ImagingFault(Posterize.Pass(Posterize.Default with { Levels = levels }, new PixelPass.Frame(), Context()), ImagingReason.Range);
 
     [Fact]
     public void PosterizeUsesMaximumCodeOneBelowTheLevelsAndPixelScaledDitherCell() {
@@ -340,8 +340,8 @@ public sealed class CatalogStageTests {
     [InlineData(3, 0f)]
     [InlineData(3, float.PositiveInfinity)]
     [InlineData(3, float.NaN)]
-    public void KaleidoscopeRejectsInvalidMirrorCountsAndZoom(int mirrors, float zoom) =>
-        ImagingFault(Kaleidoscope.Pass(Kaleidoscope.Default with { Mirrors = mirrors, Zoom = zoom }, new PixelPass.Frame(), Context()), ImagingReason.Range);
+    public void KaleidoscopeRejectsInvalidMirrorCountsAndZoom(int mirrors, float zoom)
+        => ImagingFault(Kaleidoscope.Pass(Kaleidoscope.Default with { Mirrors = mirrors, Zoom = zoom }, new PixelPass.Frame(), Context()), ImagingReason.Range);
 
     [Fact]
     public void KaleidoscopeConvertsRotationToRadiansAndPreservesOffCenterMirrorPlacement() {
@@ -389,8 +389,8 @@ public sealed class CatalogStageTests {
     [InlineData("aa")]
     [InlineData("A\n")]
     [InlineData("A\u2028")]
-    public void GlyphCellsRejectEmptyRepeatedAndNonprintingGraphemes(string characters) =>
-        ImagingFault(GlyphCells.Pass(GlyphCells.Default with { Characters = characters }, new PixelPass.Frame(), Context()), ImagingReason.Range);
+    public void GlyphCellsRejectEmptyRepeatedAndNonprintingGraphemes(string characters)
+        => ImagingFault(GlyphCells.Pass(GlyphCells.Default with { Characters = characters }, new PixelPass.Frame(), Context()), ImagingReason.Range);
 
     [Fact]
     public void GlyphCellsPreserveUnicodeGraphemesFontAndPixelPitchInTheirAtlas() {
@@ -412,9 +412,9 @@ public sealed class CatalogStageTests {
 
     private static PassContext Context() => ChainScene.Empty.Context(PixelExtent.Validated(320, 180).ThrowIfFail(), [], None, new GaussLegendreRule(-1d, 1d, 4));
 
-    private static PixelPass PassOf<T>(T state, PixelPass input, PassContext context) where T : IPixelStage<T> =>
-        T.Pass(state, input, context).ThrowIfFail().IfNone(static () => throw new InvalidOperationException($"Expected a pass from {typeof(T).Name}"));
+    private static PixelPass PassOf<T>(T state, PixelPass input, PassContext context) where T : IPixelStage<T>
+        => T.Pass(state, input, context).ThrowIfFail().IfNone(static () => throw new InvalidOperationException($"Expected a pass from {typeof(T).Name}"));
 
-    private static void ImagingFault<T>(Fin<T> result, ImagingReason expected) =>
-        Assert.Equal(Some(expected), Assert.IsType<Fault<ImagingReason>>(Assert.IsType<Fin<T>.Fail>(result).Error).Reason);
+    private static void ImagingFault<T>(Fin<T> result, ImagingReason expected)
+        => Assert.Equal(Some(expected), Assert.IsType<Fault<ImagingReason>>(Assert.IsType<Fin<T>.Fail>(result).Error).Reason);
 }

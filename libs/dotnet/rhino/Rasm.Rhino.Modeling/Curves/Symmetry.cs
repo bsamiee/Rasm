@@ -23,8 +23,8 @@ public abstract partial record CurveSymmetry {
     }
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Seq<Plane>> Mirrors(Tolerances tolerances, NurbsCurve curve) =>
-        Native.WithGeometry([curve], () => {
+    public static unsafe IO<Seq<Plane>> Mirrors(Tolerances tolerances, NurbsCurve curve)
+        => Native.WithGeometry([curve], () => {
             using SimpleArrayPlane planes = new();
             rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_curve_symmetry_read((void*)Interop.NativeGeometryConstPointer(curve),
                 tolerances.Absolute, tolerances.Angle, (void*)planes.NonConstPointer());

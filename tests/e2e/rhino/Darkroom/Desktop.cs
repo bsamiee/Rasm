@@ -254,12 +254,14 @@ internal sealed class Desktop : IDisposable {
                 await stopped.CancelAsync().ConfigureAwait(false);
                 return answer;
             }
+
             Task<bool> eventReceived = changed.Reader.ReadAsync(stopped.Token).AsTask();
             if (await Task.WhenAny(eventReceived, exited).ConfigureAwait(false) == exited) {
                 await exited.ConfigureAwait(false);
                 await stopped.CancelAsync().ConfigureAwait(false);
                 return Read() ?? throw new InvalidOperationException("Rhino exited before publishing its receipt.", transient);
             }
+
             _ = await eventReceived.ConfigureAwait(false);
         }
 
@@ -347,14 +349,14 @@ internal sealed class Desktop : IDisposable {
         return Assert.Single(releases.FirstOrDefault() ?? throw new InvalidDataException($"No {name} Yak archive in {folder} supports Rhino {hostBuild} on macOS.")).Path;
     }
 
-    private static string Configured(string key) =>
-        AppContext.GetData(key) as string ?? throw new InvalidOperationException($"Missing test runtime setting {key}");
+    private static string Configured(string key)
+        => AppContext.GetData(key) as string ?? throw new InvalidOperationException($"Missing test runtime setting {key}");
 
-    private static string Parent(string path) =>
-        Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Expected a parent folder for {path}");
+    private static string Parent(string path)
+        => Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Expected a parent folder for {path}");
 
-    internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args, string directory) =>
-        new(file, args) {
+    internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args, string directory)
+        => new(file, args) {
             WorkingDirectory = directory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -371,6 +373,7 @@ internal sealed class Desktop : IDisposable {
             await StopAsync(process).ConfigureAwait(false);
             throw;
         }
+
         string output = await stdout.ConfigureAwait(false);
         string error = await stderr.ConfigureAwait(false);
         Assert.True(process.ExitCode is 0, string.Create(CultureInfo.InvariantCulture, $"{start.FileName} {string.Join(' ', start.ArgumentList)} exited {process.ExitCode}\n{output}\n{error}"));
@@ -383,6 +386,7 @@ internal sealed class Desktop : IDisposable {
                 process.Kill(entireProcessTree: true);
         } catch (InvalidOperationException) when (process.HasExited) {
         }
+
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
         await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
     }

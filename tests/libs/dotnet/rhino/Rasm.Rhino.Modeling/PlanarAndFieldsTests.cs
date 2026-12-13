@@ -11,8 +11,8 @@ public sealed class PlanarAndFieldsTests {
     // --- [PLANAR_VALIDATION]
 
     [Fact]
-    public void EmptyPlanarGeometryIsMissing() =>
-        Assert.Equal(RhinoReason.Missing, PlanarGeometry.Validated([], [], []).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+    public void EmptyPlanarGeometryIsMissing()
+        => Assert.Equal(RhinoReason.Missing, PlanarGeometry.Validated([], [], []).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     [Fact]
     public void OpenOuterBoundaryIsInvalid() {
@@ -70,8 +70,8 @@ public sealed class PlanarAndFieldsTests {
     }
 
     [Fact]
-    public Task EnclosingRectangleAndWidthPreserveAnObliqueRectanglesMeasures() =>
-        ModelGrid.Point.Select(ModelGrid.Turn, ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (origin, turn, length, shortSide) => {
+    public Task EnclosingRectangleAndWidthPreserveAnObliqueRectanglesMeasures()
+        => ModelGrid.Point.Select(ModelGrid.Turn, ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (origin, turn, length, shortSide) => {
             Transform rotation = Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
             Plane plane = new(origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis);
             double longSide = length + shortSide;
@@ -118,8 +118,8 @@ public sealed class PlanarAndFieldsTests {
     [InlineData(1.0000000000000002)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public async Task ConcaveRatioOutsideUnitIntervalIsOutOfRange(double ratio) =>
-        Assert.Equal(RhinoReason.OutOfRange, (await RhinoHost.RunSafeAsync(
+    public async Task ConcaveRatioOutsideUnitIntervalIsOutOfRange(double ratio)
+        => Assert.Equal(RhinoReason.OutOfRange, (await RhinoHost.RunSafeAsync(
             Planar.ConcaveBoundary(ModelGrid.Model, Plane.WorldXY, [new(1, 1, 0), new(8, 1, 0), new(8, 5, 0), new(1, 5, 0)], new ConcaveCriterion.MaximumEdgeLengthRatio(ratio), holesAllowed: false))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     [Theory]
@@ -167,8 +167,8 @@ public sealed class PlanarAndFieldsTests {
     // --- [FIELD_DISTANCES]
 
     [Fact]
-    public void SolidFieldUsesSignedDistancesInTheBoxsOwnPlane() =>
-        ModelGrid.Point.Select(ModelGrid.Turn).Sample(static (origin, turn) => {
+    public void SolidFieldUsesSignedDistancesInTheBoxsOwnPlane()
+        => ModelGrid.Point.Select(ModelGrid.Turn).Sample(static (origin, turn) => {
             Transform rotation = Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
             Plane plane = new(origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis);
             ScalarField field = ScalarFields.Solid(new Box(plane, new Interval(-2, 5), new Interval(1, 7), new Interval(-3, 2))).ThrowIfFail();

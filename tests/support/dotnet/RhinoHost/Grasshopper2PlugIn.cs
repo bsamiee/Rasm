@@ -9,8 +9,8 @@ namespace Rasm.Rhino.Host;
 
 [CollectionDefinition]
 public sealed class Grasshopper2PlugIn : ICollectionFixture<Grasshopper2PlugIn>, IAsyncLifetime {
-    public async ValueTask InitializeAsync() =>
-        await RhinoHost.RunAsync((PlugInRegistry.LoadPlugIns([PlugIn.IdFromName("Grasshopper2")]) >> IO.lift(static () => {
+    public async ValueTask InitializeAsync()
+        => await RhinoHost.RunAsync((PlugInRegistry.LoadPlugIns([PlugIn.IdFromName("Grasshopper2")]) >> IO.lift(static () => {
             Assert.Equal(0, PluginServer.LoadAllScopedPlugins().failed);
             Assert.All(
                 typeof(Grasshopper2PlugIn).Assembly.GetTypes().Where(static type => type is { IsAbstract: false, ContainsGenericParameters: false } && type.IsAssignableTo(typeof(GrasshopperIO.IStorable))),

@@ -55,8 +55,8 @@ public sealed class QueuePlanningAndEstimationTests {
     }
 
     [Fact]
-    public void OverscanCentersTheDisplayWindowForAsymmetricExtents() =>
-        Gen.Int[1, 1000].Select(Gen.Int[1, 1000], Gen.Int[0, 50]).Sample(static (width, height, percent) => {
+    public void OverscanCentersTheDisplayWindowForAsymmetricExtents()
+        => Gen.Int[1, 1000].Select(Gen.Int[1, 1000], Gen.Int[0, 50]).Sample(static (width, height, percent) => {
             PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
             double ratio = percent / 100d;
             OverscanFrame frame = OverscanFrame.Around(extent, ratio).ThrowIfFail();
@@ -133,8 +133,8 @@ public sealed class QueuePlanningAndEstimationTests {
     }
 
     [Fact]
-    public void ObservedRequiresBothProcessIdentityAndALiveHeartbeat() =>
-        Assert.All(Seq<(bool SameStart, bool Ended, int Age, Func<int, RunState> Expected)>(
+    public void ObservedRequiresBothProcessIdentityAndALiveHeartbeat()
+        => Assert.All(Seq<(bool SameStart, bool Ended, int Age, Func<int, RunState> Expected)>(
             (true, false, 9, static pid => new RunState.Active(pid)),
             (true, false, 10, static _ => new RunState.Crashed()),
             (false, false, 1, static _ => new RunState.Crashed()),
@@ -189,8 +189,8 @@ public sealed class QueuePlanningAndEstimationTests {
 
     private static QueuedEntry Queued(string view) => new(Renders: true, RenderSettings.RenderingSources.NamedView, Some(view), new Size(120, 80));
 
-    private static QueueContext Context(DirectoryInfo folder, TimeProvider clock, Func<QueueEvent, IO<Unit>> notify) =>
-        new(OutputPath.Of(Path.Join(folder.FullName, "progress.json")).ThrowIfFail(),
+    private static QueueContext Context(DirectoryInfo folder, TimeProvider clock, Func<QueueEvent, IO<Unit>> notify)
+        => new(OutputPath.Of(Path.Join(folder.FullName, "progress.json")).ThrowIfFail(),
             IO.pure(new QueueSettings(1, Duration.FromSeconds(2), SampleEstimate: true, KeepAwake: false, ShutDownAfterSuccess: false, new QueueHeartbeat(Duration.FromSeconds(5), 2), new NoticeSettings(new Uri("https://example.invalid"), None))),
             clock, notify);
 }

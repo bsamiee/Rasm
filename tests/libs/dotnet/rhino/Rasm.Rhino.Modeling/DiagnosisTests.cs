@@ -19,8 +19,8 @@ public sealed class DiagnosisTests {
     }
 
     [Fact]
-    public Task PolylineOpenWithinToleranceIsClosedByItsRepairWithAKinkAtItsSeam() =>
-        ModelGrid.Size.Select(ModelGrid.Size, Gen.Int[1, 999]).SampleAsync(static async (width, depth, gap) => {
+    public Task PolylineOpenWithinToleranceIsClosedByItsRepairWithAKinkAtItsSeam()
+        => ModelGrid.Size.Select(ModelGrid.Size, Gen.Int[1, 999]).SampleAsync(static async (width, depth, gap) => {
             using PolylineCurve open = new([new Point3d(0, 0, 0), new Point3d(width, 0, 0), new Point3d(width, depth, 0), new Point3d(0, depth, 0), new Point3d(0, 0, gap * ModelGrid.Model.Absolute / 1000d)]);
             Diagnosis<PolylineCurve> found = await RhinoHost.RunAsync(open.Diagnose(ModelGrid.Model));
             Assert.Equal([DefectKind.OpenCurve], found.Defects.Map(static defect => defect.Kind));
@@ -30,15 +30,15 @@ public sealed class DiagnosisTests {
         });
 
     [Fact]
-    public Task PolylineOpenBeyondToleranceIsNotOfferedClosure() =>
-        ModelGrid.Size.Select(ModelGrid.Size, Gen.Int[1, 1000]).SampleAsync(static async (width, depth, excess) => {
+    public Task PolylineOpenBeyondToleranceIsNotOfferedClosure()
+        => ModelGrid.Size.Select(ModelGrid.Size, Gen.Int[1, 1000]).SampleAsync(static async (width, depth, excess) => {
             using PolylineCurve open = new([new Point3d(0, 0, 0), new Point3d(width, 0, 0), new Point3d(width, depth, 0), new Point3d(0, depth, 0), new Point3d(0, 0, ModelGrid.Model.Absolute * (1d + (excess / 1000d)))]);
             Assert.Empty((await RhinoHost.RunAsync(open.Diagnose(ModelGrid.Model))).Defects);
         });
 
     [Fact]
-    public Task ClosedRectangleWithItsSeamMidEdgeHasNoDefects() =>
-        ModelGrid.Size.Select(ModelGrid.Size).SampleAsync(static async (width, depth) => {
+    public Task ClosedRectangleWithItsSeamMidEdgeHasNoDefects()
+        => ModelGrid.Size.Select(ModelGrid.Size).SampleAsync(static async (width, depth) => {
             using PolylineCurve closed = new([new Point3d(width / 2, 0, 0), new Point3d(width, 0, 0), new Point3d(width, depth, 0), new Point3d(0, depth, 0), new Point3d(0, 0, 0), new Point3d(width / 2, 0, 0)]);
             Assert.Empty((await RhinoHost.RunAsync(closed.Diagnose(ModelGrid.Model))).Defects);
         });
@@ -46,8 +46,8 @@ public sealed class DiagnosisTests {
     // --- [BREPS]
 
     [Fact]
-    public Task InwardBoxIsDiagnosedAndRepairedOutwardKeepingItsVolume() =>
-        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
+    public Task InwardBoxIsDiagnosedAndRepairedOutwardKeepingItsVolume()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
             box.Flip();
             Diagnosis<Brep> found = await RhinoHost.RunAsync(box.Diagnose(ModelGrid.Model));
@@ -73,8 +73,8 @@ public sealed class DiagnosisTests {
     // --- [MESHES]
 
     [Fact]
-    public Task InwardMeshIsDiagnosedAndRepairedOutwardKeepingItsVolume() =>
-        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
+    public Task InwardMeshIsDiagnosedAndRepairedOutwardKeepingItsVolume()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
             using Mesh mesh = Box(x, y, z);
             mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true);
             Diagnosis<Mesh> found = await RhinoHost.RunAsync(mesh.Diagnose(ModelGrid.Model));
@@ -87,8 +87,8 @@ public sealed class DiagnosisTests {
         });
 
     [Fact]
-    public Task UnusedMeshVerticesAreCountedAndCulledByTheRepairWhichKeepsEveryFaceAndUsedVertex() =>
-        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Point.Array[1, 12]).SampleAsync(static async (x, y, z, strays) => {
+    public Task UnusedMeshVerticesAreCountedAndCulledByTheRepairWhichKeepsEveryFaceAndUsedVertex()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Point.Array[1, 12]).SampleAsync(static async (x, y, z, strays) => {
             using Mesh mesh = Box(x, y, z);
             Point3d[] used = [.. mesh.Vertices.ToPoint3dArray()];
             toSeq(strays).Iter(stray => {

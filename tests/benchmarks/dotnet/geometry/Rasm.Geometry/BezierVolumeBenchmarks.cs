@@ -35,6 +35,7 @@ public class BezierVolumeBenchmarks {
             Vector3D<double> point = volume.At(query);
             total += point.X + point.Y + point.Z;
         }
+
         return total;
     }
 

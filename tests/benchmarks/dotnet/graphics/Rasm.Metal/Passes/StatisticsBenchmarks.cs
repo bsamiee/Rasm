@@ -29,11 +29,11 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
     ];
 
     [GlobalSetup]
-    public void Prepare() =>
-        Start(new PixelPass.Measured(new PixelPass.Frame(), Case.Measurement), MetalFixtures.Plates(Size.Extent, [211u, 212u], Statistics.Extent(Case.Measurement, Size.Extent)), Case.Holds, Case.Name);
+    public void Prepare()
+        => Start(new PixelPass.Measured(new PixelPass.Frame(), Case.Measurement), MetalFixtures.Plates(Size.Extent, [211u, 212u], Statistics.Extent(Case.Measurement, Size.Extent)), Case.Holds, Case.Name);
 
-    private static bool Compared(FrameTextures frame, Vector4[] strip) =>
-        (strip[(int)(frame.Read.Width * frame.Read.Height)], 3d * frame.Read.Width * frame.Read.Height) switch {
+    private static bool Compared(FrameTextures frame, Vector4[] strip)
+        => (strip[(int)(frame.Read.Width * frame.Read.Height)], 3d * frame.Read.Width * frame.Read.Height) switch {
             var (totals, count) => double.Sqrt(totals.X / count) is > 0.099d and < 0.101d and var rmse
                 && double.Sqrt(totals.X / totals.Y) is > 0.01d and < 0.5d
                 && 10d * double.Log10(double.Max(1d, totals.Z) * double.Max(1d, totals.Z) / (rmse * rmse)) is > 30d and < 45d,

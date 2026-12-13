@@ -16,8 +16,8 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     // --- [PATHS]
 
-    public static IO<SunPaths> Of(SunSite site, int year, Sphere dome) =>
-        from valid in IO.lift(() => Fault.Unless(dome.IsValid, RhinoReason.Invalid, dome))
+    public static IO<SunPaths> Of(SunSite site, int year, Sphere dome)
+        => from valid in IO.lift(() => Fault.Unless(dome.IsValid, RhinoReason.Invalid, dome))
         let days = toSeq(new DateInterval(new LocalDate(year, 1, 1), new LocalDate(year, 12, 31)))
         let hours = toSeq(Range(0, NodaConstants.HoursPerDay)).Map(static hour => LocalTime.Midnight.PlusHours(hour))
         from grid in site.Observed(sun => days.Traverse(date => hours.Traverse(hour => SunSite.Universal(date.At(hour).WithOffset(site.Standard).ToInstant()).Map(utc => {
@@ -37,13 +37,13 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     // --- [SKY]
 
-    private static Vector3d Polar(SunSite site) =>
-        (Math.SinCos(site.North.Radians.ToDouble()), Math.SinCos(site.Place.Latitude.Radians.ToDouble())) switch {
+    private static Vector3d Polar(SunSite site)
+        => (Math.SinCos(site.North.Radians.ToDouble()), Math.SinCos(site.Place.Latitude.Radians.ToDouble())) switch {
             var ((northSin, northCos), (latitudeSin, latitudeCos)) => new Vector3d(latitudeCos * northCos, latitudeCos * northSin, latitudeSin),
         };
 
-    private static Seq<Seq<Vector3d>> Arcs(Seq<Vector3d> loop) =>
-        loop.Map(static (sky, index) => (Sky: sky, Index: index)).Find(static point => point.Sky.Z <= 0d).Match(
+    private static Seq<Seq<Vector3d>> Arcs(Seq<Vector3d> loop)
+        => loop.Map(static (sky, index) => (Sky: sky, Index: index)).Find(static point => point.Sky.Z <= 0d).Match(
             Some: below => toSeq(Range(below.Index, loop.Count))
                 .Map(step => (First: loop[step % loop.Count], Second: loop[(step + 1) % loop.Count]))
                 .Fold((Arcs: Seq<Seq<Vector3d>>(), Open: Seq<Vector3d>()), static (cut, edge) => (edge.First.Z > 0d, edge.Second.Z > 0d) switch {
@@ -57,8 +57,8 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     private static Vector3d Horizon(Vector3d from, Vector3d to) => from + ((to - from) * (from.Z / (from.Z - to.Z)));
 
-    private static Seq<Seq<Vector3d>> Band(Arr<Vector3d> sky, int columns, int june, int december) =>
-        (from row in toSeq(Range(Math.Min(june, december), Math.Abs(december - june)))
+    private static Seq<Seq<Vector3d>> Band(Arr<Vector3d> sky, int columns, int june, int december)
+        => (from row in toSeq(Range(Math.Min(june, december), Math.Abs(december - june)))
          from column in toSeq(Range(0, columns))
          select Seq(
                 (row * columns) + column,
@@ -70,8 +70,8 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
                 : Seq(Seq(quad[0], quad[1], quad[2]), Seq(quad[0], quad[2], quad[3]))
                     .Map(triangle => Clipped(sky, triangle)).Filter(static polygon => !polygon.IsEmpty));
 
-    private static Seq<Vector3d> Clipped(Arr<Vector3d> sky, Seq<int> corners) =>
-        corners.Exists(slot => sky[slot].Z > 0d)
+    private static Seq<Vector3d> Clipped(Arr<Vector3d> sky, Seq<int> corners)
+        => corners.Exists(slot => sky[slot].Z > 0d)
             ? corners.Zip(corners.Tail.Add(corners[0])).Bind(edge => Seq(
                 Some(sky[edge.First]).Filter(static point => point.Z >= 0d),
                 Some((Low: Math.Min(edge.First, edge.Second), High: Math.Max(edge.First, edge.Second)))
@@ -79,8 +79,8 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
                     .Map(span => Horizon(sky[span.Low], sky[span.High]))).Somes())
             : Seq<Vector3d>();
 
-    private static (Seq<Point3d> Vertices, Seq<MeshFace> Faces) Covered(Seq<Seq<Vector3d>> polygons, Sphere dome) =>
-        polygons.Bind(static polygon => polygon).Distinct() switch {
+    private static (Seq<Point3d> Vertices, Seq<MeshFace> Faces) Covered(Seq<Seq<Vector3d>> polygons, Sphere dome)
+        => polygons.Bind(static polygon => polygon).Distinct() switch {
             var points => toHashMap(points.Map(static (point, index) => (point, index))) switch {
                 var indices => (
                     points.Map(point => Projected(dome, point)),

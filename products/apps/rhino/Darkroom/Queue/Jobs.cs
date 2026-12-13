@@ -28,21 +28,21 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
 
     // --- [OUTBOUND]
 
-    internal static QueueJob Of(RenderBatch batch, string copy) =>
-        new(RhinoApp.ExeVersion, copy, [.. batch.Entries.Map(static entry => Entried(entry, entry.Outputs.Map(static output => new Output(
+    internal static QueueJob Of(RenderBatch batch, string copy)
+        => new(RhinoApp.ExeVersion, copy, [.. batch.Entries.Map(static entry => Entried(entry, entry.Outputs.Map(static output => new Output(
             output.Name.Number.IfNone(SequenceNumber.MinValue), output.Target, output.Name.Scope,
             output.Name.Version is OutputVersioning.Pinned pinned ? Some(pinned.Version) : None, output.Name.Parts))))]);
 
-    internal static Entry Identity<TPath>(QueueEntry<TPath> entry) =>
-        Entried(entry, entry.Outputs.Map(static output => (output.Target, output.Name.Scope, output.Name.Parts)).Distinct()
+    internal static Entry Identity<TPath>(QueueEntry<TPath> entry)
+        => Entried(entry, entry.Outputs.Map(static output => (output.Target, output.Name.Scope, output.Name.Parts)).Distinct()
             .Map(static output => new Output(SequenceNumber.MinValue, output.Target, output.Scope, None, output.Parts)));
 
     private static Entry Entried<TPath>(QueueEntry<TPath> entry, Seq<Output> outputs) => new(entry.Queued, entry.Folder, entry.Stem, entry.Overwrite, [.. outputs]);
 
     // --- [INBOUND]
 
-    internal IO<RenderBatch> Batch(RhinoDoc doc) =>
-        from settings in use(RenderSettingsSource.Snapshot(doc))
+    internal IO<RenderBatch> Batch(RhinoDoc doc)
+        => from settings in use(RenderSettingsSource.Snapshot(doc))
         from entries in IO.lift(Entries.Map(static (entry, index) => (Entry: entry, Index: index))
             .Traverse(held => Planned(held.Entry, settings).MapFail(error => Fault.Of(DarkroomReason.Unplanned, held.Entry.Queued.Label, held.Index, error)))
             .As()
@@ -50,8 +50,8 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
         from batch in RenderBatch.Placed(doc, entries, overwrite: true)
         select batch;
 
-    private static Fin<QueueEntry<Unit>> Planned(Entry entry, RenderSettings settings) =>
-        from frames in FrameSpan.Of(entry.Queued.Sun)
+    private static Fin<QueueEntry<Unit>> Planned(Entry entry, RenderSettings settings)
+        => from frames in FrameSpan.Of(entry.Queued.Sun)
         from outputs in toSeq(entry.Outputs).Map(static (output, index) => (Output: output, Index: index)).Traverse(held =>
                 Fault.Unless((int)held.Output.Frame < frames.Numbers.Count, DarkroomReason.Beyond, (held.Output.Frame, frames.Numbers.Count), held.Index)
                     .Map(_ => new QueueOutput<Unit>(held.Output.Target, new OutputName(
@@ -61,8 +61,8 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
             .As()
         select new QueueEntry<Unit>(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
 
-    internal static IO<QueueJob> Read(string path) =>
-        from found in FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
+    internal static IO<QueueJob> Read(string path)
+        => from found in FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
             toSeq((stored[nameof(Entries)] as JsonArray)?.OfType<JsonObject>())
                 .Bind(static entry => toSeq((entry[nameof(Entry.Outputs)] as JsonArray)?.OfType<JsonObject>()))
                 .Choose(static output => Optional(output[nameof(Output.Target)] as JsonObject))

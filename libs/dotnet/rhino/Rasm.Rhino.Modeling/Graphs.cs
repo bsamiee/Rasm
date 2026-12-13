@@ -14,13 +14,13 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
         return toSeq(Graph.Vertices.GroupBy(vertex => component[vertex], static (_, vertices) => toSeq(vertices).Strict())).Strict();
     }
 
-    internal static TopologyGraph Of(IEnumerable<int> vertices, Func<int, IEnumerable<TaggedUndirectedEdge<int, int>>> adjacent, Func<TaggedUndirectedEdge<int, int>, double> weight) =>
-        new(vertices.ToDelegateUndirectedGraph(adjacent), weight);
+    internal static TopologyGraph Of(IEnumerable<int> vertices, Func<int, IEnumerable<TaggedUndirectedEdge<int, int>>> adjacent, Func<TaggedUndirectedEdge<int, int>, double> weight)
+        => new(vertices.ToDelegateUndirectedGraph(adjacent), weight);
 
     internal static TaggedUndirectedEdge<int, int> Edge(int a, int b, int tag) => new(Math.Min(a, b), Math.Max(a, b), tag);
 
-    internal static IEnumerable<TaggedUndirectedEdge<int, int>> Across(int edge, int face, int[] faces) =>
-        Enumerable.Range(0, faces.Length).Where(index => faces[index] == face).ToArray() switch {
+    internal static IEnumerable<TaggedUndirectedEdge<int, int>> Across(int edge, int face, int[] faces)
+        => Enumerable.Range(0, faces.Length).Where(index => faces[index] == face).ToArray() switch {
             var incident => faces.SelectMany((other, index) => other == face
                 ? faces.Skip(index + 1).Select(next => Edge(face, next, edge))
                 : incident.SkipWhile(at => at <= index).Select(_ => Edge(other, face, edge))),
@@ -99,8 +99,8 @@ public abstract partial record TopologySource {
 
     public sealed record CurveNetwork(Seq<Curve> Curves) : TopologySource;
 
-    public IO<TopologyGraph> Graph(Tolerances tolerances, Adjacency adjacency) =>
-        IO.lift(() => Switch(
+    public IO<TopologyGraph> Graph(Tolerances tolerances, Adjacency adjacency)
+        => IO.lift(() => Switch(
             (Tolerances: tolerances, Adjacency: adjacency),
             brepTopology: static (at, of) => at.Adjacency.OfBrep(of.Brep),
             meshTopology: static (at, of) => at.Adjacency.OfMesh(of.Mesh),

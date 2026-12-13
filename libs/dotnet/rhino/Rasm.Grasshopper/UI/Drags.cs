@@ -20,8 +20,8 @@ internal static class Drags {
 
     // --- [BANDS]
 
-    public static Padding Bands(SizeF minimum, SizeF maximum) =>
-        new(minimum.Width.Equals(maximum.Width) ? 0 : ResizableAttributes<IDocumentObject>.EdgeSize, minimum.Height.Equals(maximum.Height) ? 0 : ResizableAttributes<IDocumentObject>.EdgeSize);
+    public static Padding Bands(SizeF minimum, SizeF maximum)
+        => new(minimum.Width.Equals(maximum.Width) ? 0 : ResizableAttributes<IDocumentObject>.EdgeSize, minimum.Height.Equals(maximum.Height) ? 0 : ResizableAttributes<IDocumentObject>.EdgeSize);
 
     // --- [PROTOCOL]
 

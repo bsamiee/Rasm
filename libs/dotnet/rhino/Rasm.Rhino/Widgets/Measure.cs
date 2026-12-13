@@ -31,8 +31,8 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
 
     public Interval Visible => Soft.IfNone(new Interval(Range.Low, Range.High));
 
-    public (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Displayed =>
-        Format.Switch(
+    public (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Displayed
+        => Format.Switch(
             Range,
             length: static (range, _) => Scaled(range, 1d, None),
             angle: static (range, held) => held.Display switch {
@@ -44,8 +44,8 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
             split: static (range, _) => Scaled(range, 1d, None),
             item: static (range, _) => Scaled(range, 1d, None));
 
-    private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Scaled(NumberRange range, double factor, Option<string> suffix) =>
-        (range with {
+    private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Scaled(NumberRange range, double factor, Option<string> suffix)
+        => (range with {
             Low = Times(range.Low, factor),
             High = Times(range.High, factor),
             Step = range.Step.Map(step => Times(step, factor)),
@@ -69,28 +69,28 @@ public abstract record Measure(Seq<MeasureComponent> Components) {
 
     // --- [NUMBERS]
 
-    public static Measure<double> Number(NumberRange range, ValueFormat format) =>
-        new([new MeasureComponent(range, format)], static values => values[0], static (value, values) => values[0] = value);
+    public static Measure<double> Number(NumberRange range, ValueFormat format)
+        => new([new MeasureComponent(range, format)], static values => values[0], static (value, values) => values[0] = value);
 
     public static Measure<double> Length(NumberRange range) => Number(range, new ValueFormat.Length());
 
     public static Measure<double> Angle(NumberRange range, DimensionStyle.AngleDisplayFormat display) => Number(range, new ValueFormat.Angle(display));
 
-    public static Measure<int> Count(NumberRange range) =>
-        Number(range with { Step = range.Step | Some(1d), Decimals = Some(0) }, new ValueFormat.Number()).Map(static value => (int)Math.Round(value, MidpointRounding.ToEven), static count => count);
+    public static Measure<int> Count(NumberRange range)
+        => Number(range with { Step = range.Step | Some(1d), Decimals = Some(0) }, new ValueFormat.Number()).Map(static value => (int)Math.Round(value, MidpointRounding.ToEven), static count => count);
 
     // --- [CHOICES]
 
-    public static Measure<T> Choice<T>(Seq<T> items, Func<T, string> label) where T : notnull =>
-        Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label)))
+    public static Measure<T> Choice<T>(Seq<T> items, Func<T, string> label) where T : notnull
+        => Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label)))
             .Map(value => items[(int)Math.Round(value, MidpointRounding.ToEven)], item => items.TakeWhile(held => !held.Equals(item)).Count);
 
     public static Measure<bool> Flag(string off, string on) => Choice([false, true], held => held ? on : off);
 
     // --- [SPACES]
 
-    public static Measure<Interval> Interval(NumberRange range) =>
-        Length(range).Zip(Length(range)).Map(static pair => new Interval(pair.First, pair.Second), static interval => (interval.T0, interval.T1));
+    public static Measure<Interval> Interval(NumberRange range)
+        => Length(range).Zip(Length(range)).Map(static pair => new Interval(pair.First, pair.Second), static interval => (interval.T0, interval.T1));
 
     public static Measure<Point3d> Point { get; } =
         Length(s_everywhere).Zip(Length(s_everywhere)).Zip(Length(s_everywhere))
@@ -110,11 +110,11 @@ public abstract record Measure(Seq<MeasureComponent> Components) {
 }
 
 public sealed record Measure<T>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, T> Read, Action<T, Span<double>> Write) : Measure(Components) {
-    public Measure<TResult> Map<TResult>(Func<T, TResult> to, Func<TResult, T> from) =>
-        new(Components, values => to(Read(values)), (value, values) => Write(from(value), values));
+    public Measure<TResult> Map<TResult>(Func<T, TResult> to, Func<TResult, T> from)
+        => new(Components, values => to(Read(values)), (value, values) => Write(from(value), values));
 
-    public Measure<(T First, TOther Second)> Zip<TOther>(Measure<TOther> other) =>
-        new(Components + other.Components,
+    public Measure<(T First, TOther Second)> Zip<TOther>(Measure<TOther> other)
+        => new(Components + other.Components,
             values => (Read(values[..Components.Count]), other.Read(values[Components.Count..])),
             (pair, values) => {
                 Write(pair.First, values[..Components.Count]);

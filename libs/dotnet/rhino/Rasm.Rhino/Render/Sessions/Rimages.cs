@@ -26,13 +26,13 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
 
     private HashMap<Guid, long> Planes { get; init; }
 
-    public Seq<RenderWindow.StandardChannels> Available =>
-        toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
+    public Seq<RenderWindow.StandardChannels> Available
+        => toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
             .Filter(channel => Channels.Components(channel) is { IsEmpty: false } components && components.ForAll(component => Planes.ContainsKey(RenderWindow.ChannelId(component))))
             .Strict();
 
-    public IO<Memory2D<float>> Channel(RenderWindow.StandardChannels channel) =>
-        OnFile(FileName, file =>
+    public IO<Memory2D<float>> Channel(RenderWindow.StandardChannels channel)
+        => OnFile(FileName, file =>
             from planes in Channels.Components(channel).Map(RenderWindow.ChannelId).Traverse(id => Planes.Find(id).Map(at => (Id: id, At: at)).ToFin(Fault.Of(RhinoReason.Missing, id))).As()
             from pixels in planes.IsEmpty ? Fault.Of(RhinoReason.Unsupported, channel) : Pixels(file, planes)
             select pixels);
@@ -49,9 +49,11 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
             if (!Ascii.Equals(lead[..PlaneMark.Length], PlaneMark) || new Guid(lead[PlaneMark.Length..]) != planes[channel].Id)
                 return Fault.Of(RhinoReason.Mismatched, planes[channel]);
             file.ReadExactly(MemoryMarshal.AsBytes(plane.Span));
-            if (!BitConverter.IsLittleEndian) BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<float, int>(plane.Span), MemoryMarshal.Cast<float, int>(plane.Span));
+            if (!BitConverter.IsLittleEndian)
+                BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<float, int>(plane.Span), MemoryMarshal.Cast<float, int>(plane.Span));
             plane.Span.AsSpan2D(count, 1).CopyTo(pixels[.., channel..(channel + 1)]);
         }
+
         Channels.Widen(pixels, planes.Count);
         return new Memory2D<float>(rgba, Size.Height, 4 * Size.Width);
     }
@@ -62,11 +64,11 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
     private const string StartMark = "[RIMAGE-START]";
     private const string BodyMark = "[RIMAGE-BODY]";
 
-    public static IO<Rimage> Open(string fileName) =>
-        OnFile(fileName, file => Header(file).Bind(header => Decoded(fileName, header.Xml, header.Body)));
+    public static IO<Rimage> Open(string fileName)
+        => OnFile(fileName, file => Header(file).Bind(header => Decoded(fileName, header.Xml, header.Body)));
 
-    private static IO<T> OnFile<T>(string fileName, Func<FileStream, Fin<T>> read) =>
-        use(() => new FileStream(fileName, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Share = FileShare.Read, Options = FileOptions.RandomAccess }))
+    private static IO<T> OnFile<T>(string fileName, Func<FileStream, Fin<T>> read)
+        => use(() => new FileStream(fileName, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Share = FileShare.Read, Options = FileOptions.RandomAccess }))
             .Bind(file => IO.lift(() => read(file)).MapFail(error => Fault.Of(RhinoReason.Unreadable, fileName, inner: error)))
             .Bracket();
 
@@ -86,8 +88,8 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
 
     // --- [XML]
 
-    private static Fin<Rimage> Decoded(string fileName, XElement xml, long body) =>
-        from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
+    private static Fin<Rimage> Decoded(string fileName, XElement xml, long body)
+        => from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
         from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, size)
         from listed in Conversions.Required(xml.Element("post-effects-new"), subject: "post-effects-new")
         from effects in Products.Each(toSeq(listed.Elements()), (stage, _) => Stage(listed, stage)).Map(static stages => stages.Flatten())
@@ -96,26 +98,26 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
             (channel, _) => (Value<Guid>(channel, "uuid"), Value<long>(channel, "start")).Apply((id, start) => (Id: id, At: body + start)).As())
         select new Rimage(fileName, size, effects.Map(static row => row.Effect), toHashMap(effects.Map(static row => (row.Effect.Id, row.Fields)))) { Planes = toHashMap(planes) };
 
-    private static Fin<Seq<(EffectEntry Effect, HashMap<string, string> Fields)>> Stage(XElement effects, XElement stage) =>
-        from mapper in stage.Name == "tone-mapping"
+    private static Fin<Seq<(EffectEntry Effect, HashMap<string, string> Fields)>> Stage(XElement effects, XElement stage)
+        => from mapper in stage.Name == "tone-mapping"
             ? (Text(stage, "selection") | Text(effects, "tone-mapping-selection")).Traverse(Parsed<Guid>).As().Map(static chosen => Some(EffectList.ToneMapper(chosen)))
             : Option<Guid>.None
         from entries in Products.Each(toSeq(stage.Elements("plug-in")).Filter(static entry => entry.Attribute("name") is not null), (entry, _) => Entry(mapper, entry))
         select entries;
 
-    private static Fin<(EffectEntry Effect, HashMap<string, string> Fields)> Entry(Option<Guid> mapper, XElement entry) =>
-        from id in Value<Guid>(entry, "id")
+    private static Fin<(EffectEntry Effect, HashMap<string, string> Fields)> Entry(Option<Guid> mapper, XElement entry)
+        => from id in Value<Guid>(entry, "id")
         from effect in mapper.Match(
             Some: Fin<EffectEntry> (chosen) => new EffectEntry.Selectable(id, chosen == id),
             None: () => (Text(entry, "on").Traverse(Parsed<bool>).As(), Text(entry, "shown").Traverse(Parsed<bool>).As())
                 .Apply((enabled, shown) => (EffectEntry)new EffectEntry.Listed(id, enabled.IfNone(noneValue: false), shown.IfNone(noneValue: false))).As())
         select (effect, toHashMap(toSeq(entry.Element("state")?.Elements()).Map(static field => (field.Name.LocalName, field.Value))));
 
-    private static Fin<T> Value<T>(XElement parent, XName part) where T : IParsable<T> =>
-        Text(parent, part).ToFin(Fault.Of(RhinoReason.Missing, part)).Bind(Parsed<T>);
+    private static Fin<T> Value<T>(XElement parent, XName part) where T : IParsable<T>
+        => Text(parent, part).ToFin(Fault.Of(RhinoReason.Missing, part)).Bind(Parsed<T>);
 
     private static Option<string> Text(XElement parent, XName part) => Optional((string?)parent.Attribute(part) ?? (string?)parent.Element(part));
 
-    private static Fin<T> Parsed<T>(string text) where T : IParsable<T> =>
-        T.TryParse(text, CultureInfo.InvariantCulture, out T? value) ? value : Fault.Of(RhinoReason.Unqualified, text);
+    private static Fin<T> Parsed<T>(string text) where T : IParsable<T>
+        => T.TryParse(text, CultureInfo.InvariantCulture, out T? value) ? value : Fault.Of(RhinoReason.Unqualified, text);
 }

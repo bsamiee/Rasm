@@ -21,8 +21,8 @@ public sealed partial class ColorFilter {
 
     public Unicolour Light => Lights.Peaked(new Unicolour(ColourSpace.RgbLinear, Red, Green, Blue));
 
-    public static Fin<ColorFilter> Validated(double red, double green, double blue) =>
-        Fault.Unless(double.Min(red, double.Min(green, blue)) >= 0d && double.Max(red, double.Max(green, blue)) is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (red, green, blue))
+    public static Fin<ColorFilter> Validated(double red, double green, double blue)
+        => Fault.Unless(double.Min(red, double.Min(green, blue)) >= 0d && double.Max(red, double.Max(green, blue)) is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (red, green, blue))
             .Map(_ => new ColorFilter(red, green, blue));
 }
 
@@ -36,8 +36,8 @@ public abstract partial record LightShape {
         rectangularLight: static _ => LightStyle.WorldRectangular,
         ambientLight: static _ => LightStyle.Ambient);
 
-    internal void Write(Light light) =>
-        Switch(
+    internal void Write(Light light)
+        => Switch(
             light,
             pointLight: static (target, point) => (target.Location, target.Radius) = (point.Location, point.Radius),
             spotLight: static (target, spot) => (target.Location, target.Direction, target.SpotAngleRadians, target.HotSpot, target.Radius) =
@@ -61,8 +61,8 @@ public abstract partial record LightShape {
 
     public sealed record AmbientLight : LightShape;
 
-    public static Option<LightShape> Of(Light light) =>
-        light.LightStyle switch {
+    public static Option<LightShape> Of(Light light)
+        => light.LightStyle switch {
             LightStyle.CameraPoint or LightStyle.WorldPoint => new PointLight(light.Location, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera),
             LightStyle.CameraSpot or LightStyle.WorldSpot => new SpotLight(
                 light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera),
@@ -77,8 +77,8 @@ public abstract partial record LightShape {
 
 [AdHocUnion<Color, UnitsNet.Temperature, ColorFilter>(T1Name = "Rgb", T2Name = "Blackbody", T3Name = "Linear")]
 public sealed partial class LightColor {
-    internal (Color Diffuse, double Gain) Emitted(float gamma) =>
-        Switch(
+    internal (Color Diffuse, double Gain) Emitted(float gamma)
+        => Switch(
             gamma,
             rgb: static (_, diffuse) => (diffuse, 1d),
             blackbody: static (exponent, temperature) => Lights.Emitted(Lights.Peaked(new Unicolour(temperature.Kelvins.ToDouble())), exponent),
@@ -87,15 +87,15 @@ public sealed partial class LightColor {
 
 [AdHocUnion<Power, LuminousFlux, LuminousIntensity>]
 public sealed partial class LightPower {
-    internal void Write(Light light) =>
-        Switch(
+    internal void Write(Light light)
+        => Switch(
             light,
             power: static (target, power) => target.PowerWatts = power.Watts.ToDouble(),
             luminousFlux: static (target, flux) => target.PowerLumens = flux.Lumens.ToDouble(),
             luminousIntensity: static (target, intensity) => target.PowerCandela = intensity.Candela.ToDouble());
 
-    public static Option<LightPower> Of(Light light) =>
-        Conversions.Present<LightPower>(light.PowerWatts > 0d, Power.FromWatts(Quantities.Exact(light.PowerWatts)));
+    public static Option<LightPower> Of(Light light)
+        => Conversions.Present<LightPower>(light.PowerWatts > 0d, Power.FromWatts(Quantities.Exact(light.PowerWatts)));
 }
 
 public sealed record LightSpec(Option<string> Name, bool Enabled, LightShape Shape, LightColor Color, double Intensity, Option<LightPower> Power, double ShadowIntensity, Vector3d AttenuationVector);
@@ -110,21 +110,21 @@ public static class Lights {
 
     public static Unicolour Peaked(Unicolour light) => Scaled(Scaled(light).MapToRgbGamut());
 
-    private static Unicolour Scaled(Unicolour light) =>
-        (light.RgbLinear, Peak: double.Abs(double.MaxMagnitude(light.RgbLinear.R, double.MaxMagnitude(light.RgbLinear.G, light.RgbLinear.B)))) switch {
+    private static Unicolour Scaled(Unicolour light)
+        => (light.RgbLinear, Peak: double.Abs(double.MaxMagnitude(light.RgbLinear.R, double.MaxMagnitude(light.RgbLinear.G, light.RgbLinear.B)))) switch {
             var (rgb, peak) => new Unicolour(light.Configuration, ColourSpace.RgbLinear, rgb.R / peak, rgb.G / peak, rgb.B / peak),
         };
 
-    internal static (Color Diffuse, double Gain) Emitted(Unicolour light, float gamma) =>
-        (Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma).AsSystemColor(), 1d / light.Xyz.Y);
+    internal static (Color Diffuse, double Gain) Emitted(Unicolour light, float gamma)
+        => (Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma).AsSystemColor(), 1d / light.Xyz.Y);
 
-    public static IO<float> PreProcessGamma(RhinoDoc doc) =>
-        (from settings in use(() => doc.RenderSettings)
+    public static IO<float> PreProcessGamma(RhinoDoc doc)
+        => (from settings in use(() => doc.RenderSettings)
          from flow in use(() => settings.LinearWorkflow)
          select flow.PreProcessColors ? flow.PreProcessGamma : 1f).Bracket();
 
-    public static IO<Option<float>> PostProcessGamma(RhinoDoc doc) =>
-        (from settings in use(() => doc.RenderSettings)
+    public static IO<Option<float>> PostProcessGamma(RhinoDoc doc)
+        => (from settings in use(() => doc.RenderSettings)
          from flow in use(() => settings.LinearWorkflow)
          from effects in use(Products.Of(() => settings.PostEffects))
          from held in Products.Acquired(Products.Many(() => effects, required: false))
@@ -132,8 +132,8 @@ public static class Lights {
 
     // --- [STAGES]
 
-    public static Step<Light> Written(LightSpec spec, float gamma) =>
-        Step.Then<Light>(light => {
+    public static Step<Light> Written(LightSpec spec, float gamma)
+        => Step.Then<Light>(light => {
             (light.Diffuse, double gain) = spec.Color.Emitted(gamma);
             (light.LightStyle, light.Name, light.IsEnabled, light.Intensity, light.PowerWatts, light.ShadowIntensity, light.AttenuationVector) =
                 (spec.Shape.Style, Conversions.Unset(spec.Name), spec.Enabled, spec.Intensity * gain, 0d, spec.ShadowIntensity, spec.AttenuationVector);
@@ -144,43 +144,43 @@ public static class Lights {
 
     // --- [READS]
 
-    public static Fin<LightState> State(Light light) =>
-        Conversions.Required(LightShape.Of(light)).Map(shape => new LightState(light.Id, new LightSpec(
+    public static Fin<LightState> State(Light light)
+        => Conversions.Required(LightShape.Of(light)).Map(shape => new LightState(light.Id, new LightSpec(
             Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector)));
 
-    public static IO<Seq<LightState>> States(RhinoDoc doc) =>
-        IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Map(static row => row.LightGeometry).Strict().Traverse(State).As());
+    public static IO<Seq<LightState>> States(RhinoDoc doc)
+        => IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Map(static row => row.LightGeometry).Strict().Traverse(State).As());
 
-    public static IO<(Seq<Error> Fails, Seq<(LightState Light, bool Solo, string Description)> Succs)> Managed(RhinoDoc doc) =>
-        (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
+    public static IO<(Seq<Error> Fails, Seq<(LightState Light, bool Solo, string Description)> Succs)> Managed(RhinoDoc doc)
+        => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
          from lights in use(client.GetLights)
          select toSeq(Range(0, lights.Count())).Map(lights.ElementAt)
              .Map(light => State(light).Map(state => (Light: state, Solo: client.GetLightSolo(light), Description: client.LightDescription(light)))).Strict().Partition()).Bracket();
 
     // --- [WRITES]
 
-    public static IO<Guid> Add(RhinoDoc doc, LightSpec spec, Option<ObjectAttributes> attributes) =>
-        (from gamma in PreProcessGamma(doc)
+    public static IO<Guid> Add(RhinoDoc doc, LightSpec spec, Option<ObjectAttributes> attributes)
+        => (from gamma in PreProcessGamma(doc)
          from staged in use(static () => new Light())
          from written in Written(spec, gamma).Run(staged)
          from index in Products.Accepted(() => doc.Lights.Add(written, attributes.ValueUnsafe()) switch { var added => (added >= 0, added) })
          select doc.Lights[index].Id).Bracket();
 
-    public static IO<Unit> Modify(RhinoDoc doc, Guid id, LightSpec spec) =>
-        (from gamma in PreProcessGamma(doc)
+    public static IO<Unit> Modify(RhinoDoc doc, Guid id, LightSpec spec)
+        => (from gamma in PreProcessGamma(doc)
          from live in Found(doc, id)
          let original = live.LightGeometry
          let stage = RhinoObjects.Replacement<Light>(valid => Products.Accepted(() => doc.Lights.Modify(id, valid)))
          from modified in Edits.Retained(original, Edits.Apply(stage, original, Seq(Written(spec, gamma))))
          select unit).Bracket().OnUiThread();
 
-    public static IO<LightObject> Found(RhinoDoc doc, Guid id) =>
-        Products.Accepted(() => doc.Lights.Find(id, ignoreDeleted: true) switch { var index => (index >= 0, index) }).Map(index => doc.Lights[index]);
+    public static IO<LightObject> Found(RhinoDoc doc, Guid id)
+        => Products.Accepted(() => doc.Lights.Find(id, ignoreDeleted: true) switch { var index => (index >= 0, index) }).Map(index => doc.Lights[index]);
 
     // --- [RECONCILIATION]
 
-    public static IO<Seq<(string Slot, Guid Id, bool Created)>> Reconcile(RhinoDoc doc, KeyName group, Seq<(string Slot, LightSpec Spec)> lights) =>
-        from unique in IO.lift(Conversions.Unique(lights, static light => light.Slot, StringComparer.Ordinal))
+    public static IO<Seq<(string Slot, Guid Id, bool Created)>> Reconcile(RhinoDoc doc, KeyName group, Seq<(string Slot, LightSpec Spec)> lights)
+        => from unique in IO.lift(Conversions.Unique(lights, static light => light.Slot, StringComparer.Ordinal))
         let key = $"{Session.PlugIn.Id:N}.{group}"
         from held in IO.lift(() => toHashMap(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
             .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (slot, row.Id)))))

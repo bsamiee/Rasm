@@ -40,8 +40,8 @@ internal static partial class Catalog {
     [GeneratedRegex("^(?![0-9]+$)g?[0-9a-f]{7,40}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Commit { get; }
 
-    public static IO<int> Upgrade(string root, string solution, bool dry) =>
-        from pins in IO.lift(() => Pinned(solution))
+    public static IO<int> Upgrade(string root, string solution, bool dry)
+        => from pins in IO.lift(() => Pinned(solution))
         from released in Released(root, pins.Bind(static pin => pin.Ids).Distinct())
         let ranked = pins.Map(pin => (Pin: pin, Candidates: Ranked(pin, released))).Strict()
         let settled = Settled(ranked, released, toHashMap(ranked.Choose(static held => held.Candidates.Head.Map(newest => (held.Pin.Element, newest)))))
@@ -51,8 +51,8 @@ internal static partial class Catalog {
     private static Seq<Pin> Pinned(string solution) {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
         using ProjectCollection collection = new();
-        Project Load(string path, ImmutableDictionary<string, string> properties) =>
-            Project.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context });
+        Project Load(string path, ImmutableDictionary<string, string> properties)
+            => Project.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context });
         Seq<(ProjectElement Element, string Written, string Id, Option<Consumer> Consumer)> read =
             from project in Workspace.SolutionProjects(SolutionFile.Parse(solution))
             let outer = Load(project, Workspace.Defaults)
@@ -90,16 +90,16 @@ internal static partial class Catalog {
             .Fold(HashMap<EqStringOrdinalIgnoreCase, string, NuGetVersion>(), static (supplied, library) => supplied.AddOrUpdate(library.Name, library.Version));
     }
 
-    private static HashMap<NuGetFramework, FrozenSet<string>> Locked(Project project) =>
-        Path.Combine(project.DirectoryPath, project.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName) switch {
+    private static HashMap<NuGetFramework, FrozenSet<string>> Locked(Project project)
+        => Path.Combine(project.DirectoryPath, project.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName) switch {
             var locked when File.Exists(locked) => toHashMap(PackagesLockFileFormat.Read(locked).Targets
                 .Where(static target => string.IsNullOrEmpty(target.RuntimeIdentifier))
                 .Select(static target => (target.TargetFramework, target.Dependencies.Select(static dependency => dependency.Id).ToFrozenSet(StringComparer.OrdinalIgnoreCase)))),
             _ => HashMap<NuGetFramework, FrozenSet<string>>(),
         };
 
-    private static IO<HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>>> Released(string root, Seq<string> ids) =>
-        IO.liftAsync(async env => {
+    private static IO<HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>>> Released(string root, Seq<string> ids)
+        => IO.liftAsync(async env => {
             ISettings settings = Settings.LoadDefaultSettings(root);
             PackageSourceMapping mapping = PackageSourceMapping.GetPackageSourceMapping(settings);
             using SourceCacheContext cache = new() { NoCache = true };
@@ -113,11 +113,11 @@ internal static partial class Catalog {
             return toHashMap(found.Select(static held => (held.Id, toHashMap(held.Found.AsEnumerable().DistinctBy(static release => release.Identity.Version).Select(static release => (release.Identity.Version, release))))));
         });
 
-    private static Option<IPackageSearchMetadata> Release(HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released, string id, NuGetVersion version) =>
-        released.Find(id).Bind(versions => versions.Find(version));
+    private static Option<IPackageSearchMetadata> Release(HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released, string id, NuGetVersion version)
+        => released.Find(id).Bind(versions => versions.Find(version));
 
-    private static Option<Seq<PackageDependency>> Dependencies(IPackageSearchMetadata release, NuGetFramework framework) =>
-        release.DependencySets.ToArray() switch {
+    private static Option<Seq<PackageDependency>> Dependencies(IPackageSearchMetadata release, NuGetFramework framework)
+        => release.DependencySets.ToArray() switch {
             [] => Some(Seq<PackageDependency>()),
             var groups => Optional(NuGetFrameworkUtility.GetNearest(
                     System.Array.FindAll(groups, group => StringComparer.OrdinalIgnoreCase.Equals(group.TargetFramework.Framework, framework.Framework)) is { Length: > 0 } kin ? kin : groups,
@@ -127,8 +127,8 @@ internal static partial class Catalog {
         };
 
     private static Seq<NuGetVersion> Ranked(Pin pin, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
-        bool Usable(NuGetVersion current, NuGetVersion version) =>
-            (from id in pin.Ids
+        bool Usable(NuGetVersion current, NuGetVersion version)
+            => (from id in pin.Ids
              let prior = Release(released, id, current).Bind(static found => Optional(found.Published))
              select Release(released, id, version).Exists(found =>
                  (!version.IsPrerelease || (!version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published))) && pin.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
@@ -139,8 +139,8 @@ internal static partial class Catalog {
     }
 
     private static HashMap<ProjectElement, NuGetVersion> Settled(Seq<(Pin Pin, Seq<NuGetVersion> Candidates)> ranked, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released, HashMap<ProjectElement, NuGetVersion> table) {
-        bool Satisfied(Pin pin, NuGetVersion version) =>
-            (from consumer in pin.Consumers
+        bool Satisfied(Pin pin, NuGetVersion version)
+            => (from consumer in pin.Consumers
              from id in pin.Ids
              from found in Release(released, id, version).ToSeq()
              from dependencies in Dependencies(found, consumer.Framework).ToSeq()

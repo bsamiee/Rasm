@@ -33,8 +33,8 @@ internal sealed record Denoise(DenoisePasses Guides, GuidePrefilter Prefilter, D
 
     static Seq<GuideRole> IPixelStage<Denoise>.Guides(Denoise state) => state.Guides.Roles;
 
-    public static Fin<Option<PixelPass>> Pass(Denoise state, PixelPass input, PassContext context) =>
-        context.Rendering ? None
+    public static Fin<Option<PixelPass>> Pass(Denoise state, PixelPass input, PassContext context)
+        => context.Rendering ? None
             : Some<PixelPass>(new PixelPass.Denoised(input,
                 new DenoiseFilter.Beauty(state.Guides.Roles.Find(static role => role == GuideRole.Albedo).Bind(context.Guide).Map(albedo => state.Prefilter.Cleaned(
                     new DenoiseGuides(albedo, state.Guides.Roles.Find(static role => role == GuideRole.Normal).Bind(context.Guide), Clean: false), state.Quality))),
@@ -44,8 +44,8 @@ internal sealed record Denoise(DenoisePasses Guides, GuidePrefilter Prefilter, D
 internal sealed record Clarity(float Highlights, float Shadows, float Detail) : IPixelStage<Clarity> {
     public static Clarity Default { get; } = new(1f, 1f, 1f);
 
-    public static Fin<Option<PixelPass>> Pass(Clarity state, PixelPass input, PassContext context) =>
-        state == Default ? None
+    public static Fin<Option<PixelPass>> Pass(Clarity state, PixelPass input, PassContext context)
+        => state == Default ? None
             : Some<PixelPass>(new PixelPass.Filtered(input, new ImageFilter.LocalTone(
                 state.Highlights, state.Shadows, state.Detail, 64d / ReferenceFrame.Height * context.Extent.ShortSide,
                 0.5d * ReferenceFrame.GreaterSide / 6d * context.Extent.ShortSide, context.Working)));
@@ -62,8 +62,8 @@ internal sealed record FilmGrain(
 
     static StageFiles IPixelStage<FilmGrain>.Files(FilmGrain state) => new() { Images = state.Grainless ? [] : state.Scan.ToSeq() };
 
-    public static Fin<Option<PixelPass>> Pass(FilmGrain state, PixelPass input, PassContext context) =>
-        state.Grainless ? Option<PixelPass>.None
+    public static Fin<Option<PixelPass>> Pass(FilmGrain state, PixelPass input, PassContext context)
+        => state.Grainless ? Option<PixelPass>.None
             : from scores in state.Scan.Traverse(scan =>
                   from frame in context.Image(scan)
                   from ranked in GrainNoise.NormalScores(new PixelPass.Data(new ImageSource.Frame(frame)), frame.Size, state.ScanSpan.Pixels(context.Extent))
@@ -80,8 +80,8 @@ internal sealed record FilmGrain(
 internal sealed record SensorNoise(float Shot, float Read, float Chroma, int Seed, Timing Timing, Hold Hold) : IPixelStage<SensorNoise> {
     public static SensorNoise Default { get; } = new(0.1875f * 0.25f * MathF.Sqrt(Metering.MiddleGray), 0f, 0f, 0, Timing.Default, Hold.MinValue);
 
-    public static Fin<Option<PixelPass>> Pass(SensorNoise state, PixelPass input, PassContext context) =>
-        state is { Shot: 0f, Read: 0f } ? Option<PixelPass>.None
+    public static Fin<Option<PixelPass>> Pass(SensorNoise state, PixelPass input, PassContext context)
+        => state is { Shot: 0f, Read: 0f } ? Option<PixelPass>.None
             : GrainNoise.Photon(input, state.Shot, state.Read, state.Chroma, context.Exposure, context.Working,
                 NoiseStream.SensorNoise.Seed(state.Seed, state.Hold.Period(state.Timing.At(context)))).Map(static pass => Some(pass));
 }

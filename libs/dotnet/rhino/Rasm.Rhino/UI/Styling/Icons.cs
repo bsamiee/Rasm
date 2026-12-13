@@ -19,8 +19,8 @@ public sealed record IconResource(Assembly Assembly, string Id) {
 
     internal static IconResource Options { get; } = new(typeof(IconResource).Assembly, "options.svg");
 
-    public static Option<IconResource> PlugIn(Assembly plugIn) =>
-        Optional(plugIn.GetManifestResourceInfo(PlugInMaster)).Map(_ => new IconResource(plugIn, PlugInMaster));
+    public static Option<IconResource> PlugIn(Assembly plugIn)
+        => Optional(plugIn.GetManifestResourceInfo(PlugInMaster)).Map(_ => new IconResource(plugIn, PlugInMaster));
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -41,8 +41,8 @@ public sealed partial class IconSlot {
 
     internal IO<Size> Square => Extent.Map(static extent => new Size(extent, extent));
 
-    internal IO<Size> Device(Option<Control> owner) =>
-        Native.Filter(_ => owner.IsNone).IfNone(() =>
+    internal IO<Size> Device(Option<Control> owner)
+        => Native.Filter(_ => owner.IsNone).IfNone(() =>
             from extent in Extent
             from scale in IO.lift(() => owner.Bind(static control => Optional(control.ParentWindow)).IfNone(static () => RhinoEtoApp.MainWindow).LogicalPixelSize)
             select Eto.Drawing.Size.Ceiling(new Eto.Drawing.Size(extent, extent) * scale) switch { var device => new Size(device.Width, device.Height) });
@@ -54,11 +54,11 @@ public static class Icons {
 
     // --- [ETO]
 
-    public static IO<Eto.Drawing.Icon> Frames(IconResource icon, IconSlot slot) =>
-        slot.Extent.Bind(extent => Found(icon, static assembly => assembly.EtoAssets().Icons, new Eto.Drawing.Size(extent, extent)));
+    public static IO<Eto.Drawing.Icon> Frames(IconResource icon, IconSlot slot)
+        => slot.Extent.Bind(extent => Found(icon, static assembly => assembly.EtoAssets().Icons, new Eto.Drawing.Size(extent, extent)));
 
-    public static IO<Unit> Themed(IconResource icon, IconSlot slot, Option<Control> owner, Action<Eto.Drawing.Icon> write) =>
-        HostTheme.Applied(owner, Frames(icon, slot).Bind(frames => IO.lift(() => write(frames))));
+    public static IO<Unit> Themed(IconResource icon, IconSlot slot, Option<Control> owner, Action<Eto.Drawing.Icon> write)
+        => HostTheme.Applied(owner, Frames(icon, slot).Bind(frames => IO.lift(() => write(frames))));
 
     // --- [DRAWING]
 
@@ -72,6 +72,6 @@ public static class Icons {
 
     // --- [RESOURCES]
 
-    private static IO<TImage> Found<TImage, TSize>(IconResource icon, Func<Assembly, ResourceCache<TImage, TSize>> cache, TSize size) where TImage : class =>
-        IO.lift(() => Conversions.Required(cache(icon.Assembly).TryGet(icon.Id, size), subject: icon));
+    private static IO<TImage> Found<TImage, TSize>(IconResource icon, Func<Assembly, ResourceCache<TImage, TSize>> cache, TSize size) where TImage : class
+        => IO.lift(() => Conversions.Required(cache(icon.Assembly).TryGet(icon.Id, size), subject: icon));
 }

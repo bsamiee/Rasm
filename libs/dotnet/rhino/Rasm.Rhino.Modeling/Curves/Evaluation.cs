@@ -9,8 +9,8 @@ namespace Rasm.Rhino.Modeling.Curves;
 public sealed partial class AscendingParameters {
     public Seq<double> Values { get; }
 
-    public static Fin<AscendingParameters> Validated(Seq<double> values) =>
-        (Fault.Unless(values.Count >= 2, RhinoReason.OutOfRange, values.Count), Products.Each(values.Zip(values.Tail), static (pair, index) => Fault.Unless(pair.First < pair.Second, RhinoReason.OutOfRange, pair, index)))
+    public static Fin<AscendingParameters> Validated(Seq<double> values)
+        => (Fault.Unless(values.Count >= 2, RhinoReason.OutOfRange, values.Count), Products.Each(values.Zip(values.Tail), static (pair, index) => Fault.Unless(pair.First < pair.Second, RhinoReason.OutOfRange, pair, index)))
             .Apply((_, _) => new AscendingParameters(values)).As();
 }
 
@@ -50,8 +50,8 @@ public static class CurveEvaluation {
 
     // --- [ADDRESSES]
 
-    public static Fin<double> Resolve(Curve curve, CurveAddress at) =>
-        at.Switch(
+    public static Fin<double> Resolve(Curve curve, CurveAddress at)
+        => at.Switch(
             curve,
             along: static (held, address) => address.Measure.Resolve(held, address.Value),
             onSegment: static (held, address) => held.Within(ComponentIndexType.PolycurveSegment, Seq(address.Segment)).Bind(_ => {
@@ -64,26 +64,26 @@ public static class CurveEvaluation {
 
     // --- [JETS]
 
-    public static Fin<CurveJet> Jet(Curve curve, CurveAddress at, int order, CurveEvaluationSide side) =>
-        from t in Resolve(curve, at)
+    public static Fin<CurveJet> Jet(Curve curve, CurveAddress at, int order, CurveEvaluationSide side)
+        => from t in Resolve(curve, at)
         from tangent in Conversions.Required(Conversions.Present(curve.TangentAt(t)).Filter(static tangent => !tangent.IsTiny()))
         from derivatives in Conversions.Required(curve.DerivativeAt(t, order, side))
         select new CurveJet(CurveSample.Of(curve, t), tangent, curve.CurvatureAt(t), curve.TorsionAt(t), toSeq(derivatives).Tail.Strict());
 
-    public static Fin<double> LengthAt(Curve curve, CurveAddress at) =>
-        from t in Resolve(curve, at)
+    public static Fin<double> LengthAt(Curve curve, CurveAddress at)
+        => from t in Resolve(curve, at)
         let length = curve.GetLength(new Interval(curve.Domain.T0, t))
         from measured in Fault.Unless(length > 0d || t == curve.Domain.T0, RhinoReason.Declined, t).Map(_ => length)
         select measured;
 
     // --- [SCANS]
 
-    internal static Seq<double> Kinks(Tolerances tolerances, Curve curve, Continuity kind) =>
-        Breaks(tolerances, kind, curve.IsClosed, curve.Domain, (read, t0, t1, cosAngleTolerance, curvatureTolerance) =>
+    internal static Seq<double> Kinks(Tolerances tolerances, Curve curve, Continuity kind)
+        => Breaks(tolerances, kind, curve.IsClosed, curve.Domain, (read, t0, t1, cosAngleTolerance, curvatureTolerance) =>
             Conversions.Present(curve.GetNextDiscontinuity(read, t0, t1, cosAngleTolerance, curvatureTolerance, out double t), t));
 
-    internal static Seq<double> Breaks(Tolerances tolerances, Continuity kind, bool closed, Interval domain, Func<Continuity, double, double, double, double, Option<double>> next) =>
-        (closed ? kind switch {
+    internal static Seq<double> Breaks(Tolerances tolerances, Continuity kind, bool closed, Interval domain, Func<Continuity, double, double, double, double, Option<double>> next)
+        => (closed ? kind switch {
             Continuity.C0_continuous => Continuity.C0_locus_continuous,
             Continuity.C1_continuous => Continuity.C1_locus_continuous,
             Continuity.C2_continuous => Continuity.C2_locus_continuous,
@@ -97,8 +97,8 @@ public static class CurveEvaluation {
 
     // --- [DEVIATION]
 
-    public static Fin<(CurveDeviation Maximum, CurveDeviation Minimum)> Deviation(Tolerances tolerances, Curve curveA, Curve curveB) =>
-        Fault.Unless(
+    public static Fin<(CurveDeviation Maximum, CurveDeviation Minimum)> Deviation(Tolerances tolerances, Curve curveA, Curve curveB)
+        => Fault.Unless(
                 Curve.GetDistancesBetweenCurves(curveA, curveB, tolerances.Absolute, out double maximum, out double maximumA, out double maximumB, out double minimum, out double minimumA, out double minimumB),
                 RhinoReason.Declined, tolerances.Absolute)
             .Map(_ => (

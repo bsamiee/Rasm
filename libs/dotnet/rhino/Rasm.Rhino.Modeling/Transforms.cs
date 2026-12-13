@@ -38,8 +38,8 @@ public abstract partial record Decomposition {
 
     public sealed record Singular(Vector3d Translation, Transform Linear) : Decomposition;
 
-    public static Fin<Decomposition> Of(Transform xform, double tolerance) =>
-        !xform.IsAffine ? Fault.Of(RhinoReason.Unsupported, xform)
+    public static Fin<Decomposition> Of(Transform xform, double tolerance)
+        => !xform.IsAffine ? Fault.Of(RhinoReason.Unsupported, xform)
         : xform.DecomposeRigid(out Vector3d rigidTranslation, out Transform rigidRotation, tolerance) is not TransformRigidType.NotRigid ? new Rigid(rigidTranslation, rigidRotation)
         : xform.DecomposeSimilarity(out Vector3d similarTranslation, out double dilation, out Transform similarRotation, tolerance) is not TransformSimilarityType.NotSimilarity
             ? new Similarity(similarTranslation, dilation, similarRotation)
@@ -47,8 +47,8 @@ public abstract partial record Decomposition {
             ? new Affine(affineTranslation, affineRotation, orthogonal, diagonal)
         : Fault.Unless(xform.DecomposeAffine(out Vector3d translation, out Transform linear), RhinoReason.Declined, xform).Map(Decomposition (_) => new Singular(translation, linear));
 
-    public Fin<Transform> Interpolate(Decomposition other, double t) =>
-        from ends in (Conversions.Within(new Interval(0d, 1d), t), Polar.ToFin(Fault.Of(RhinoReason.Unsupported, this)), other.Polar.ToFin(Fault.Of(RhinoReason.Unsupported, other))).Apply(static (_, start, end) => (Start: start, End: end)).As()
+    public Fin<Transform> Interpolate(Decomposition other, double t)
+        => from ends in (Conversions.Within(new Interval(0d, 1d), t), Polar.ToFin(Fault.Of(RhinoReason.Unsupported, this)), other.Polar.ToFin(Fault.Of(RhinoReason.Unsupported, other))).Apply(static (_, start, end) => (Start: start, End: end)).As()
         let start = ends.Start
         let end = ends.End
         from oriented in Fault.Unless(start.Orientation == end.Orientation, RhinoReason.Mismatched, (start.Orientation, end.Orientation))
@@ -57,11 +57,11 @@ public abstract partial record Decomposition {
             * Transform.Diagonal(start.Orientation, start.Orientation, start.Orientation)
             * Blend(start.Stretch, end.Stretch, t);
 
-    private static Silk.NET.Maths.Quaternion<double> Turn(Transform rotation) =>
-        Silk.NET.Maths.Quaternion<double>.CreateFromRotationMatrix(new Silk.NET.Maths.Matrix3X3<double>(rotation.M00, rotation.M01, rotation.M02, rotation.M10, rotation.M11, rotation.M12, rotation.M20, rotation.M21, rotation.M22));
+    private static Silk.NET.Maths.Quaternion<double> Turn(Transform rotation)
+        => Silk.NET.Maths.Quaternion<double>.CreateFromRotationMatrix(new Silk.NET.Maths.Matrix3X3<double>(rotation.M00, rotation.M01, rotation.M02, rotation.M10, rotation.M11, rotation.M12, rotation.M20, rotation.M21, rotation.M22));
 
-    private static Transform Turned(Silk.NET.Maths.Quaternion<double> turn) =>
-        Silk.NET.Maths.Matrix4X4.CreateFromQuaternion(turn) switch {
+    private static Transform Turned(Silk.NET.Maths.Quaternion<double> turn)
+        => Silk.NET.Maths.Matrix4X4.CreateFromQuaternion(turn) switch {
             var rotation => new Transform(1d) {
                 M00 = rotation.M11, M01 = rotation.M12, M02 = rotation.M13,
                 M10 = rotation.M21, M11 = rotation.M22, M12 = rotation.M23,
@@ -69,8 +69,8 @@ public abstract partial record Decomposition {
             },
         };
 
-    private static Transform Blend(Transform start, Transform end, double t) =>
-        new() {
+    private static Transform Blend(Transform start, Transform end, double t)
+        => new() {
             M00 = double.Lerp(start.M00, end.M00, t), M01 = double.Lerp(start.M01, end.M01, t), M02 = double.Lerp(start.M02, end.M02, t),
             M10 = double.Lerp(start.M10, end.M10, t), M11 = double.Lerp(start.M11, end.M11, t), M12 = double.Lerp(start.M12, end.M12, t),
             M20 = double.Lerp(start.M20, end.M20, t), M21 = double.Lerp(start.M21, end.M21, t), M22 = double.Lerp(start.M22, end.M22, t),
@@ -84,8 +84,8 @@ public static class Transformations {
 
     // --- [TRANSFORMS]
 
-    public static IO<T> Transformed<T>(T source, Transform xform) where T : GeometryBase =>
-        from copy in Products.Copied(source)
+    public static IO<T> Transformed<T>(T source, Transform xform) where T : GeometryBase
+        => from copy in Products.Copied(source)
         from subject in xform.SimilarityType is TransformSimilarityType.NotSimilarity ? Deformable(copy, None) : IO.pure(copy)
         from reverse in IO.lift(() => xform.Determinant < 0d && (subject switch {
             Brep brep => brep.SolidOrientation is BrepSolidOrientation.Outward,
@@ -104,16 +104,16 @@ public static class Transformations {
 
     // --- [DEFORMABLE]
 
-    internal static IO<T> Deformable<T>(T copy, Option<int> index) where T : GeometryBase =>
-        IO.lift(copy.MakeDeformable).Bind(deformable => deformable ? IO.pure(copy) : (GeometryBase)copy switch {
+    internal static IO<T> Deformable<T>(T copy, Option<int> index) where T : GeometryBase
+        => IO.lift(copy.MakeDeformable).Bind(deformable => deformable ? IO.pure(copy) : (GeometryBase)copy switch {
             Extrusion extrusion => Successor<T>(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
             Surface surface => Successor<T>(Products.Of<GeometryBase>(surface.ToNurbsSurface)),
             Curve curve => Successor<T>(Products.Of<GeometryBase>(curve.ToNurbsCurve)),
             _ => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, copy.ObjectType, index)),
         });
 
-    internal static IO<T> Successor<T>(IO<GeometryBase> successor) where T : GeometryBase =>
-        successor.Bind(static made => IO.lift(Conversions.Cast<T>(made)));
+    internal static IO<T> Successor<T>(IO<GeometryBase> successor) where T : GeometryBase
+        => successor.Bind(static made => IO.lift(Conversions.Cast<T>(made)));
 
     // --- [CONVERSIONS]
 
@@ -131,8 +131,8 @@ public static class Transformations {
         public Fin<ParameterSpan> ToSpan() => ParameterSpan.Validated(interval.T0, interval.T1);
     }
     extension(Transform xform) {
-        public Fin<AffineMap> ToAffine() =>
-            Fault.Unless(xform.IsAffine, RhinoReason.Unsupported, xform)
+        public Fin<AffineMap> ToAffine()
+            => Fault.Unless(xform.IsAffine, RhinoReason.Unsupported, xform)
                 .Bind(_ => AffineMap.Validated(new(xform.M00, xform.M10, xform.M20), new(xform.M01, xform.M11, xform.M21), new(xform.M02, xform.M12, xform.M22), new(xform.M03, xform.M13, xform.M23)));
     }
     extension(BoundingBox box) {

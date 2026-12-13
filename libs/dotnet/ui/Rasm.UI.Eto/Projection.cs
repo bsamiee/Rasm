@@ -30,18 +30,18 @@ internal static class Projection {
 
     // --- [INPUT]
 
-    internal static Cursor Pointer(CursorShape shape) =>
-        Cursors.Cached(shape.Map(
+    internal static Cursor Pointer(CursorShape shape)
+        => Cursors.Cached(shape.Map(
             @default: CursorType.Default, pointer: CursorType.Pointer, text: CursorType.IBeam, crosshair: CursorType.Crosshair, move: CursorType.SizeAll,
             grab: CursorType.Move, grabbing: CursorType.Move, columnResize: CursorType.VerticalSplit, rowResize: CursorType.HorizontalSplit, notAllowed: CursorType.NotAllowed));
 
-    internal static KeyModifiers Modifiers(Keys keys) =>
-        new(Primary: (keys & Application.Instance.CommonModifier) is not Keys.None, Alternate: (keys & Application.Instance.AlternateModifier) is not Keys.None, Shift: keys.HasFlag(Keys.Shift));
+    internal static KeyModifiers Modifiers(Keys keys)
+        => new(Primary: (keys & Application.Instance.CommonModifier) is not Keys.None, Alternate: (keys & Application.Instance.AlternateModifier) is not Keys.None, Shift: keys.HasFlag(Keys.Shift));
 
     internal static SKPoint At(PointF location, SKPoint origin) => new(location.X + origin.X, location.Y + origin.Y);
 
-    internal static Option<InputEvent> Keyed(Option<Mount> mount, KeyEventArgs args) =>
-        (args.Key switch {
+    internal static Option<InputEvent> Keyed(Option<Mount> mount, KeyEventArgs args)
+        => (args.Key switch {
             >= Keys.A and <= Keys.Z => ConsoleKey.A + (args.Key - Keys.A),
             >= Keys.D0 and <= Keys.D9 => ConsoleKey.D0 + (args.Key - Keys.D0),
             >= Keys.F1 and <= Keys.F12 => ConsoleKey.F1 + (args.Key - Keys.F1),

@@ -131,6 +131,7 @@ public static partial class Scene {
                     Render();
                     return;
                 }
+
                 PrepareMetal();
             } catch (Exception error) when (HostFailure(error)) {
                 ReportFailure(error.ToString());
@@ -150,6 +151,7 @@ public static partial class Scene {
                     Require(RhinoApp.RunScript("_DarkroomRenderJob", echo: true), "Rhino refused the exported-job macro");
                     return;
                 }
+
                 RhinoDoc doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Missing active scratch document");
                 Require(string.IsNullOrEmpty(doc.Path) && !doc.Modified, "Expected an unmodified new document");
                 doc.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.NeverUpdate;
@@ -171,6 +173,7 @@ public static partial class Scene {
                     using Sun sun = settings.Sun;
                     sun.Enabled = false;
                 }
+
                 Command.EndCommand += InitialRenderEnded;
                 Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_-Render", echo: false), "Rhino refused the initial render that populates document post effects");
             } catch (Exception error) when (HostFailure(error)) {
@@ -188,6 +191,7 @@ public static partial class Scene {
                     foreach (RhinoView view in document.Views)
                         view.ActiveViewport.DisplayMode = display;
             }
+
             Require(RhinoDoc.OpenDocuments().All(static document => document.Views.Cast<RhinoView>().All(static view => view.RealtimeDisplayMode is null)),
                 "A Cycles viewport could contaminate the render receipt.");
 
@@ -202,6 +206,7 @@ public static partial class Scene {
                 ReportFailure($"Rhino returned {args.CommandResult} from the initial render.");
                 return;
             }
+
             RhinoApp.Idle += CloseInitialRender;
         }
 
@@ -222,6 +227,7 @@ public static partial class Scene {
                 ReportFailure($"Rhino returned {args.CommandResult} closing the initial render window.");
                 return;
             }
+
             RhinoApp.Idle += FinishScene;
         }
 
@@ -259,6 +265,7 @@ public static partial class Scene {
                     });
                     Require(data.SetParameter("state", state), "Rhino refused the stripe effect state");
                 }
+
                 using (Rhino.DocObjects.AnimationProperties animation = doc.AnimationProperties) {
                     animation.CaptureType = Rhino.DocObjects.AnimationProperties.CaptureTypes.DaySunStudy;
                     (animation.StartYear, animation.EndYear) = (2026, 2026);
@@ -271,6 +278,7 @@ public static partial class Scene {
                     animation.MinutesBetweenFrames = 1;
                     doc.AnimationProperties = animation;
                 }
+
                 Require(doc.SaveAs(scene), "Could not save the scratch scene");
                 RhinoDoc.EndOpenDocument += Opened;
                 RhinoDoc existing = RhinoDoc.Open(Canonical(scene), out bool alreadyOpen)
@@ -341,6 +349,7 @@ public static partial class Scene {
                 ReportFailure($"{args.CommandEnglishName} returned {args.CommandResult} while waiting for {expected[commandIndex]}\n{history}");
                 return;
             }
+
             lock (reportGate) {
                 if (!failed)
                     Publish(report, "Success\n" + history);
@@ -492,12 +501,12 @@ public static partial class Scene {
         }
     }
 
-    private static bool HostFailure(Exception error) =>
-        error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException
+    private static bool HostFailure(Exception error)
+        => error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException
             or ApplicationException or TypeLoadException or MissingMemberException or TypeInitializationException;
 
-    internal static (string Device, string Output) ReadDeviceReceipt(string output) =>
-        output.Split(CyclesDevicePrefix, StringSplitOptions.None) switch {
+    internal static (string Device, string Output) ReadDeviceReceipt(string output)
+        => output.Split(CyclesDevicePrefix, StringSplitOptions.None) switch {
             [_, var selected] when selected.IndexOf('\n', StringComparison.Ordinal) is var lineEnd && lineEnd >= 0
                 && selected[..lineEnd].Trim() is { Length: > 0 } device => (device, selected[lineEnd..]),
             [_, _] => throw new InvalidDataException("Missing device name in the Cycles device marker."),

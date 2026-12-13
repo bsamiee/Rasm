@@ -35,8 +35,8 @@ internal abstract partial record QueueTarget {
     public bool RendersHere => this is Local || Quits;
     public bool Quits => this is Packaged { Use.Quits: true };
 
-    public static OutputFolder Jobs(OutputFolder folder) =>
-        folder.Switch<OutputFolder>(
+    public static OutputFolder Jobs(OutputFolder folder)
+        => folder.Switch<OutputFolder>(
             absolute: static absolute => new OutputFolder.Absolute(Path.Join(absolute.Folder, s_jobsPart)),
             besideDocument: static beside => new OutputFolder.BesideDocument(beside.Segments.Add(s_jobsPart)));
 
@@ -45,8 +45,8 @@ internal abstract partial record QueueTarget {
 }
 
 internal sealed record QueueContext(OutputPath Record, IO<QueueSettings> Settings, TimeProvider Clock, Func<QueueEvent, IO<Unit>> Notify) {
-    public static IO<QueueContext> Open =>
-        from record in IO.lift(static () => OutputPath.Of(Path.Join(Directory.CreateDirectory(Session.PlugIn.SettingsDirectory).FullName, $"{nameof(QueueProgress)}.json")))
+    public static IO<QueueContext> Open
+        => from record in IO.lift(static () => OutputPath.Of(Path.Join(Directory.CreateDirectory(Session.PlugIn.SettingsDirectory).FullName, $"{nameof(QueueProgress)}.json")))
         from sender in NoticeSender.Acquire(QueueSettings.Read.Map(static held => held.Notices), DarkroomPlugIn.Clock)
         select new QueueContext(record, QueueSettings.Read, DarkroomPlugIn.Clock, sender.Notify);
 }
@@ -66,8 +66,8 @@ internal static partial class Dispatch {
 
     public static Seq<PlugInCommand> Commands { get; } = [s_queued, s_renderJob];
 
-    public static IO<Unit> Load =>
-        IO.lift(static () => Session.Start((
+    public static IO<Unit> Load
+        => IO.lift(static () => Session.Start((
             from context in QueueContext.Open
             from found in QueueRuns.Resumable(context)
             from ran in found.Traverse(relaunch => Relaunched(context, relaunch)).As()
@@ -77,8 +77,8 @@ internal static partial class Dispatch {
 
     private const float Albedo = 0.8f;
 
-    private static IO<Unit> Edited(RhinoDoc doc) =>
-        from listed in QueueState.Read(doc).Bind(Shown)
+    private static IO<Unit> Edited(RhinoDoc doc)
+        => from listed in QueueState.Read(doc).Bind(Shown)
         from capture in OutputCapture.Read(doc)
         let targets = Seq<QueueTarget>(
             new QueueTarget.Local(),
@@ -121,8 +121,8 @@ internal static partial class Dispatch {
         select unit;
 
     private static OptionSpec<StageStep<QueueRequest, IO<Unit>>> Added(
-        string caption, IO<Seq<QueuePlacement>> placed, RhinoDoc doc, QueueRequest request, StageTransitions<QueueRequest, IO<Unit>> transitions) =>
-        OptionSpec.Plain(caption, None, hidden: false, _ =>
+        string caption, IO<Seq<QueuePlacement>> placed, RhinoDoc doc, QueueRequest request, StageTransitions<QueueRequest, IO<Unit>> transitions)
+        => OptionSpec.Plain(caption, None, hidden: false, _ =>
             from placements in placed
             from extent in SaveSource.Extent(doc)
             let size = new Size(extent.Width, extent.Height)
@@ -137,8 +137,8 @@ internal static partial class Dispatch {
             from step in transitions.Advance(request)
             select step);
 
-    private static IO<Unit> Shown(QueueState state) =>
-        IO.lift(() => LanguageExt.List.iter(state.Entries, static (index, entry) => RhinoApp.WriteLine(LocalText.Of(entry.Renders ? "{0}: {1}" : "{0}: {1} (off)", index + 1, entry.Label).Local)));
+    private static IO<Unit> Shown(QueueState state)
+        => IO.lift(() => LanguageExt.List.iter(state.Entries, static (index, entry) => RhinoApp.WriteLine(LocalText.Of(entry.Renders ? "{0}: {1}" : "{0}: {1} (off)", index + 1, entry.Label).Local)));
 
     // --- [SENDING]
 
@@ -172,8 +172,8 @@ internal static partial class Dispatch {
 
     // --- [PACKAGES]
 
-    private static IO<HashMap<PackageFile, OutputPath>> Packed(RhinoDoc doc, QueuePlan plan, Option<QueueProgress> resumed, OutputFolder folder, Stem stem, LocalDateTime stamp) =>
-        from batch in plan.Resolved(doc, resumed)
+    private static IO<HashMap<PackageFile, OutputPath>> Packed(RhinoDoc doc, QueuePlan plan, Option<QueueProgress> resumed, OutputFolder folder, Stem stem, LocalDateTime stamp)
+        => from batch in plan.Resolved(doc, resumed)
         from date in IO.lift(NamePart.Validated(LocalDateTimePattern.ExtendedIso.Format(stamp.With(TimeAdjusters.TruncateToSecond))))
         from placed in Destinations.Resolve(doc, folder, stem, overwrite: false, OutputConvention.Default, toSeq(PackageFile.Items).Map(file => file.Name(date)))
         let paths = toHashMap(toSeq(PackageFile.Items).Zip(placed, static (file, row) => (file, row.Path)))
@@ -182,8 +182,8 @@ internal static partial class Dispatch {
 
     // --- [HANDOFF]
 
-    private static IO<Unit> Handed(QueueContext context, RhinoDoc doc, QueuePlan plan, LocalDateTime stamp, bool resume, OutputFolder folder, Stem stem) =>
-        (from lease in QueueProgress.Acquire(context.Record)
+    private static IO<Unit> Handed(QueueContext context, RhinoDoc doc, QueuePlan plan, LocalDateTime stamp, bool resume, OutputFolder folder, Stem stem)
+        => (from lease in QueueProgress.Acquire(context.Record)
          from saved in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static open => open.TraverseM(Exchange.Save).As()).OnUiThread()
          from resumed in Resume(context, doc, resume)
          from paths in Packed(doc, plan, resumed, folder, stem, stamp).OnUiThread()
@@ -198,8 +198,8 @@ internal static partial class Dispatch {
          from quit in Quit.OnUiThread()
          select unit).Bracket();
 
-    private static IO<Option<QueueProgress>> Resume(QueueContext context, RhinoDoc doc, bool resume) =>
-        from document in QueueDocument.Of(doc)
+    private static IO<Option<QueueProgress>> Resume(QueueContext context, RhinoDoc doc, bool resume)
+        => from document in QueueDocument.Of(doc)
         from prior in QueueProgress.Read(context.Record)
         from resumed in QueueProgress.Resumed(prior, None, document, resume)
         select resumed;
@@ -213,8 +213,8 @@ internal static partial class Dispatch {
         ]) { UseShellExecute = false };
     }
 
-    private static IO<Unit> Quit =>
-        from flushed in IO.lift(PlugIn.FlushSettingsSavedQueue)
+    private static IO<Unit> Quit
+        => from flushed in IO.lift(PlugIn.FlushSettingsSavedQueue)
         from exited in IO.lift(static () => RhinoApp.Exit(allowCancel: false))
         select unit;
 
@@ -224,8 +224,8 @@ internal static partial class Dispatch {
 
     private static string ParentVariable => ProcessEnvironment.Key(Some(Session.Activities.Name), "RENDER_PARENT");
 
-    private static IO<Unit> Job =>
-        from path in IO.lift(static () => Conversions.Present(Environment.GetEnvironmentVariable(JobVariable)).ToFin(Fault.Of(DarkroomReason.Unset, JobVariable)))
+    private static IO<Unit> Job
+        => from path in IO.lift(static () => Conversions.Present(Environment.GetEnvironmentVariable(JobVariable)).ToFin(Fault.Of(DarkroomReason.Unset, JobVariable)))
         from loaded in Loaded(path)
         from parent in IO.lift(Conversions.Present(Environment.GetEnvironmentVariable(ParentVariable))
             .Traverse(static text => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? Fin.Succ(id) : Fault.Of(DarkroomReason.ProcessId, text)).As())
@@ -240,20 +240,20 @@ internal static partial class Dispatch {
             select finished), kind: ActivityKind.Consumer, parent: ProcessEnvironment.Extract(Some(Session.Activities.Name)))))
         select unit;
 
-    private static IO<Unit> Launched(IO<Unit> run) =>
-        (Products.Released(Quit.OnUiThread()) >> run.Catch(static error =>
+    private static IO<Unit> Launched(IO<Unit> run)
+        => (Products.Released(Quit.OnUiThread()) >> run.Catch(static error =>
             IO.lift(() => Session.Failed(error, s_renderJob.EnglishName)) >> IO.fail<Unit>(error))).Bracket();
 
-    internal static IO<Unit> Relaunched(QueueContext context, Relaunch relaunch) =>
-        from delayed in IO.yieldFor(relaunch.Checkpoint.Delay.ToTimeSpan())
+    internal static IO<Unit> Relaunched(QueueContext context, Relaunch relaunch)
+        => from delayed in IO.yieldFor(relaunch.Checkpoint.Delay.ToTimeSpan())
         from claimed in atomIO(value: false)
         from ran in QueueRuns.Run(context, Loaded(relaunch.Job),
                 Some((relaunch, writeIO(claimed, value: true).Map(unit))))
             .Finally(claimed.ValueIO.Bind(static active => when(active, Quit.OnUiThread()).As()))
         select ran;
 
-    private static IO<QueueRun> Loaded(string path) =>
-        from input in IO.lift(InputPath.Of(path))
+    private static IO<QueueRun> Loaded(string path)
+        => from input in IO.lift(InputPath.Of(path))
         from job in QueueJob.Read(input)
         from copy in IO.lift(InputPath.Of(job.Copy))
         select new QueueRun(new DocumentSource.WorkingCopy(copy), Some((string)input), Resume: true, (doc, _) => job.Batch(doc));

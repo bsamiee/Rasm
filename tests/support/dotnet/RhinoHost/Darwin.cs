@@ -40,6 +40,7 @@ internal sealed partial class ScratchProfile : IDisposable {
                 target.Directory?.Create();
                 File.Copy(file, target.FullName);
             }
+
             string preferences = Path.Combine(_home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
             SetVariables([_home.FullName, _home.FullName, _home.FullName, preferences, Path.Combine(_home.FullName, "alerts.log")], hostKind);
         } catch {
@@ -93,8 +94,8 @@ internal static partial class RhinoPlatform {
             throw new InvalidOperationException("Could not install the Rhino background host hooks.");
     }
 
-    private static string Required(string variable) =>
-        Environment.GetEnvironmentVariable(variable) ?? throw new InvalidOperationException($"{variable} is unset for the background library.");
+    private static string Required(string variable)
+        => Environment.GetEnvironmentVariable(variable) ?? throw new InvalidOperationException($"{variable} is unset for the background library.");
 
     [LibraryImport("librasm-background.dylib", EntryPoint = "rasm_background_install", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

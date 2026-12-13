@@ -26,8 +26,8 @@ public static class Commits {
 
     // --- [REDRAW]
 
-    public static IO<T> WithinRedraw<T>(RhinoDoc doc, RedrawPolicy redraw, IO<T> body) =>
-        redraw.Switch(
+    public static IO<T> WithinRedraw<T>(RhinoDoc doc, RedrawPolicy redraw, IO<T> body)
+        => redraw.Switch(
             (Document: doc, Body: body),
             silent: static (state, _) => state.Body,
             view: static (state, view) => state.Body.Finally(IO.lift(view.Target.Redraw)),
@@ -39,8 +39,8 @@ public static class Commits {
 
     // --- [RECORDS]
 
-    public static IO<Committed<T>> Commit<T>(RhinoDoc doc, string name, RedrawPolicy redraw, IO<T> body) =>
-        WithinRedraw(doc, redraw,
+    public static IO<Committed<T>> Commit<T>(RhinoDoc doc, string name, RedrawPolicy redraw, IO<T> body)
+        => WithinRedraw(doc, redraw,
             from begun in IO.lift(() =>
                 Fault.Unless(doc.UndoRecordingEnabled && (!Command.InCommand() || doc.UndoRecordingIsActive), RhinoReason.Unavailable, (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive))
                     .Map(_ => Conversions.Present(doc.BeginUndoRecord(name))))
@@ -50,23 +50,23 @@ public static class Commits {
             from record in Ended(doc, begun)
             select new Committed<T>(value, record));
 
-    public static IO<Unit> Step(RhinoDoc doc, Func<bool> step, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        from stepped in Products.Accepted(step, member, line)
+    public static IO<Unit> Step(RhinoDoc doc, Func<bool> step, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => from stepped in Products.Accepted(step, member, line)
         from open in IO.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber))
         from closed in open.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
         select unit;
 
-    private static IO<Option<uint>> Ended(RhinoDoc doc, Option<uint> begun) =>
-        begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial)).Map(_ => serial)).As()
+    private static IO<Option<uint>> Ended(RhinoDoc doc, Option<uint> begun)
+        => begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial)).Map(_ => serial)).As()
             .Map(closed => closed.Filter(serial => doc.GetUndoRecords().Any(entry => entry.SerialNumber == serial)));
 
     // --- [CUSTOM]
 
-    public static IO<Unit> Register(RhinoDoc doc, string description, IO<Unit> undo, IO<Unit> redo) =>
-        Products.Accepted(() => doc.AddCustomUndoEvent(description, (_, args) => Session.Run(undo >> Register(args.Document, description, redo, undo))));
+    public static IO<Unit> Register(RhinoDoc doc, string description, IO<Unit> undo, IO<Unit> redo)
+        => Products.Accepted(() => doc.AddCustomUndoEvent(description, (_, args) => Session.Run(undo >> Register(args.Document, description, redo, undo))));
 
-    public static IO<Unit> Undoable<T>(RhinoDoc doc, string description, IO<T> read, Func<T, IO<Unit>> write, T next) =>
-        from prior in read
+    public static IO<Unit> Undoable<T>(RhinoDoc doc, string description, IO<T> read, Func<T, IO<Unit>> write, T next)
+        => from prior in read
         from registered in Register(doc, description, write(prior), write(next))
         from written in write(next)
         select written;

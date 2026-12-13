@@ -23,8 +23,8 @@ internal sealed class RowTable {
 
     // --- [REALIZATION]
 
-    public static IO<RowTable> Realize(ControlRows rows, RowScope scope) =>
-        from made in Made(scope)
+    public static IO<RowTable> Realize(ControlRows rows, RowScope scope)
+        => from made in Made(scope)
         let shown = rows.Read(scope).Bind(made.Show)
         from post in Mailboxes.Idle<Unit, Unit>(_ => shown)
         from signals in rows.Signals(scope)
@@ -33,16 +33,16 @@ internal sealed class RowTable {
         from first in shown
         select made;
 
-    public static IO<RowTable> Made(RowScope scope) =>
-        from shows in Mailboxes.Idle<RowTable, Unit>(static marked => Products.Each(toSeq(marked.Keys).Map(static table => table._state.ValueIO.Bind(held => table.Show(held.Rows)))).Map(unit))
+    public static IO<RowTable> Made(RowScope scope)
+        => from shows in Mailboxes.Idle<RowTable, Unit>(static marked => Products.Each(toSeq(marked.Keys).Map(static table => table._state.ValueIO.Bind(held => table.Show(held.Rows)))).Map(unit))
         from made in use(() => new RowTable(scope, new Panel(), shows), static table => table.Released)
         from sized in Subscriptions.On<EventArgs>(h => made._view.SizeChanged += h, h => made._view.SizeChanged -= h).Coalesced(static _ => unit, static _ => unit).Attach(_ => made.Fitted)
         select made;
 
     // --- [DISPLAY]
 
-    public IO<Unit> Show(Seq<Row> rows) =>
-        (from shown in rows.TraverseM(row => _scope.Holds(row.Visible).Map(visible => Conversions.Present(visible, row))).As()
+    public IO<Unit> Show(Seq<Row> rows)
+        => (from shown in rows.TraverseM(row => _scope.Holds(row.Visible).Map(visible => Conversions.Present(visible, row))).As()
          from prior in _state.ValueIO
          from current in Identified(shown.Somes()).TraverseM(entry => Placed(prior.Bodies.Find(entry.Id), entry.Row).Map(body => (entry.Id, Body: body))).As()
          from laid in Arranged(prior.Laid, current.Map(static held => held.Body.Value), prior.Laid.Map(static held => held.Beside).IfNone(noneValue: true))
@@ -52,12 +52,12 @@ internal sealed class RowTable {
          select prior.Bodies.Filter((id, body) => next.Bodies.Find(id) != Some(body)).Values.ToSeq())
         .BracketFail().Bind(static retired => Products.Each(retired.Map(static body => body.Release))).Map(unit);
 
-    private static Seq<(RowId Id, Row Row)> Identified(Seq<Row> rows) =>
-        toSeq(rows.IndexBy(static row => (Kind: row.Kind.GetType(), row.Shape, row.Label)))
+    private static Seq<(RowId Id, Row Row)> Identified(Seq<Row> rows)
+        => toSeq(rows.IndexBy(static row => (Kind: row.Kind.GetType(), row.Shape, row.Label)))
             .Map(static entry => (new RowId(entry.item.Kind.GetType(), entry.item.Shape, entry.item.Label, entry.index), entry.item));
 
-    private IO<Owned<RowBody>> Placed(Option<Owned<RowBody>> held, Row row) =>
-        from body in held.Match(
+    private IO<Owned<RowBody>> Placed(Option<Owned<RowBody>> held, Row row)
+        => from body in held.Match(
             Some: existing => existing.Value.Restate(row).Scoped(existing.Scope).Map(_ => existing),
             None: () => Products.Owned(Realized(row)))
         from enabled in _scope.Holds(row.Enabled)
@@ -67,8 +67,8 @@ internal sealed class RowTable {
         })
         select body;
 
-    private IO<RowBody> Realized(Row row) =>
-        from made in row.Realize(LocalText.Of(row.Label), _scope)
+    private IO<RowBody> Realized(Row row)
+        => from made in row.Realize(LocalText.Of(row.Label), _scope)
         from main in made.Cells.Pick.Match(Some: pick => Lined([new TableCell(made.Cells.Value, scaleWidth: true), new TableCell(pick)]), None: () => IO.pure(made.Cells.Value))
         from value in made.Cells.Lines.IsEmpty
             ? IO.pure(main)
@@ -85,14 +85,14 @@ internal sealed class RowTable {
         from caption in row.Shape.Labeled ? use(static () => new Label()).Map(Some) : IO.pure(Option<Label>.None)
         select new RowBody(row.Shape, caption, value, made.Restate);
 
-    private IO<Unit> Watching(Seq<Row> rows) =>
-        from cleared in Products.Clear(_watched)
+    private IO<Unit> Watching(Seq<Row> rows)
+        => from cleared in Products.Clear(_watched)
         let changes = rows.Bind(static row => row.Visible.ToSeq() + row.Enabled.ToSeq()).Bind(rule => rule.Changes(_scope))
         from attached in unless(changes.IsEmpty, Products.Replace(_watched, Subscriptions.Merged(changes).Attach(raised => _post(this, raised)))).As()
         select unit;
 
-    private IO<Unit> Released =>
-        from prior in _state.Exchange(static _ => new Contents([], [], None))
+    private IO<Unit> Released
+        => from prior in _state.Exchange(static _ => new Contents([], [], None))
         from unwatched in Products.Clear(_watched)
         from cleared in prior.Laid.Traverse(Cleared).As()
         from released in Products.Each(prior.Bodies.Values.ToSeq().Map(static body => body.Release))
@@ -101,14 +101,14 @@ internal sealed class RowTable {
 
     // --- [ARRANGEMENT]
 
-    private IO<Unit> Fitted =>
-        from prior in _state.ValueIO
+    private IO<Unit> Fitted
+        => from prior in _state.ValueIO
         from laid in prior.Laid.Traverse(held => IO.lift(() => _view.Width >= Needed(held.Rows)).Bind(beside => Arranged(prior.Laid, held.Rows, beside))).As()
         from stored in atomicIO(() => _state.Value = _state.Value with { Laid = laid })
         select unit;
 
-    private IO<Arrangement> Arranged(Option<Arrangement> current, Seq<RowBody> rows, bool beside) =>
-        current.Filter(held => held.Rows == rows && held.Beside == beside).Match(
+    private IO<Arrangement> Arranged(Option<Arrangement> current, Seq<RowBody> rows, bool beside)
+        => current.Filter(held => held.Rows == rows && held.Beside == beside).Match(
             Some: static held => IO.pure(held),
             None: () =>
                 from cleared in current.Traverse(Cleared).As()
@@ -116,8 +116,8 @@ internal sealed class RowTable {
                 from shown in IO.lift(() => { _view.Content = arrangement.Table; })
                 select arrangement);
 
-    private IO<Unit> Cleared(Arrangement held) =>
-        IO.lift(() => {
+    private IO<Unit> Cleared(Arrangement held)
+        => IO.lift(() => {
             _view.Content = null;
             held.Table.RemoveAll();
             held.Runs.Iter(static run => {
@@ -136,19 +136,19 @@ internal sealed class RowTable {
         return new Arrangement(rows, beside, new TableLayout(segments.Bind(static segment => segment.Rows) + filler) { Padding = 0, Spacing = spacing }, segments.Choose(static segment => segment.Run));
     }
 
-    private static TableLayout Paired(Seq<RowBody> run, Size spacing) =>
-        new(run.Map(static row => row.Caption.Match(
+    private static TableLayout Paired(Seq<RowBody> run, Size spacing)
+        => new(run.Map(static row => row.Caption.Match(
             Some: caption => RhinoLayout.LabelRow(caption, row.Control, stretch: true),
             None: () => new TableRow(new TableCell(), new TableCell(row.Control, scaleWidth: true))))) { Padding = 0, Spacing = spacing };
 
-    private static Seq<TableRow> Stacked(RowBody row) =>
-        row.Caption.Map(static caption => {
+    private static Seq<TableRow> Stacked(RowBody row)
+        => row.Caption.Map(static caption => {
             caption.TextAlignment = TextAlignment.Left;
             return new TableRow(caption);
         }).ToSeq().Add(new TableRow(row.Control) { ScaleHeight = row.Shape.Fills });
 
-    private static int Needed(Seq<RowBody> rows) =>
-        rows.Filter(static row => !row.Shape.Spans) switch {
+    private static int Needed(Seq<RowBody> rows)
+        => rows.Filter(static row => !row.Shape.Spans) switch {
             var inline => Widest(inline.Choose(static row => row.Caption.Map(static caption => (Control)caption))) + RhinoLayout.Spacing(RhinoLayout.SpacingType.Table).Width + Widest(inline.Map(static row => row.Control)),
         };
 
@@ -156,8 +156,8 @@ internal sealed class RowTable {
 
     // --- [BODIES]
 
-    public static IO<Control> Lined(Seq<TableCell> cells) =>
-        Containers.Frame(() => new TableLayout(new TableRow(cells)) { Padding = 0, Spacing = RhinoLayout.Spacing(RhinoLayout.SpacingType.Table) }).Map(static table => (Control)table);
+    public static IO<Control> Lined(Seq<TableCell> cells)
+        => Containers.Frame(() => new TableLayout(new TableRow(cells)) { Padding = 0, Spacing = RhinoLayout.Spacing(RhinoLayout.SpacingType.Table) }).Map(static table => (Control)table);
 
     // --- [CONTENTS]
 

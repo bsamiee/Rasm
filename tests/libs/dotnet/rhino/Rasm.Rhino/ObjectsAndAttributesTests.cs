@@ -80,14 +80,14 @@ public sealed class ObjectsAndAttributesTests {
     // --- [CUSTOM_STATE]
 
     [Fact]
-    public async Task DefinitionReadsKnownRecordVersion() =>
-        Assert.Equal(79, (await DefinitionStateAsync(2)).ThrowIfFail());
+    public async Task DefinitionReadsKnownRecordVersion()
+        => Assert.Equal(79, (await DefinitionStateAsync(2)).ThrowIfFail());
 
     [Theory]
     [InlineData(1)]
     [InlineData(3)]
-    public async Task DefinitionRefusesUnknownRecordVersions(int version) =>
-        Expect.FailedReason(await DefinitionStateAsync(version), RhinoReason.Unreadable);
+    public async Task DefinitionRefusesUnknownRecordVersions(int version)
+        => Expect.FailedReason(await DefinitionStateAsync(version), RhinoReason.Unreadable);
 
     private static Task<Fin<int>> DefinitionStateAsync(int version) {
         DictionaryCodec<int> codec = new("ObjectState", 2, static _ => new ArchivableDictionary(), static stored => ArchivableDictionaries.Required<int>(stored, "state"));

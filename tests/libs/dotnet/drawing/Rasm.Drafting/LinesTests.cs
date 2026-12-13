@@ -10,8 +10,8 @@ public sealed class LinesTests {
     // --- [GROUPS]
 
     [Fact]
-    public void LineGroupResolvesAllFourWeightsAndHatchingGeometry() =>
-        Assert.All(Seq<(LineGroup Group, decimal Narrow, decimal Medium, decimal Wide, decimal ExtraWide, decimal HatchSpacing)>(
+    public void LineGroupResolvesAllFourWeightsAndHatchingGeometry()
+        => Assert.All(Seq<(LineGroup Group, decimal Narrow, decimal Medium, decimal Wide, decimal ExtraWide, decimal HatchSpacing)>(
             (LineGroup.Group025, 0.13m, 0.18m, 0.25m, 0.5m, 1.3m),
             (LineGroup.Group035, 0.18m, 0.25m, 0.35m, 0.7m, 1.8m),
             (LineGroup.Group050, 0.25m, 0.35m, 0.5m, 1m, 2.5m),
@@ -28,8 +28,8 @@ public sealed class LinesTests {
     // --- [PATTERNS_AND_CAPS]
 
     [Fact]
-    public void LineTypePatternsScaleByWidthAndAdjustForButtAndRoundCaps() =>
-        Assert.All(Seq<(LineType Type, Seq<decimal> ButtMm, Seq<decimal> RoundMm)>(
+    public void LineTypePatternsScaleByWidthAndAdjustForButtAndRoundCaps()
+        => Assert.All(Seq<(LineType Type, Seq<decimal> ButtMm, Seq<decimal> RoundMm)>(
             (LineType.Continuous, [6m], [5.5m]),
             (LineType.Dashed, [6m, -1.5m], [5.5m, -2m]),
             (LineType.Dotted, [0.25m, -1.5m], [0m, -2m]),
@@ -40,8 +40,8 @@ public sealed class LinesTests {
             });
 
     [Fact]
-    public void RoundCapConservesDashGapPeriodWhenAllStrokesExceedLineWidth() =>
-        Assert.All(Seq(LineType.Dashed, LineType.DashedSpaced, LineType.LongDashedShortDashed, LineType.LongDashedDoubleShortDashed), static lineType => {
+    public void RoundCapConservesDashGapPeriodWhenAllStrokesExceedLineWidth()
+        => Assert.All(Seq(LineType.Dashed, LineType.DashedSpaced, LineType.LongDashedShortDashed, LineType.LongDashedDoubleShortDashed), static lineType => {
             Length buttPeriod = toSeq(lineType.Pattern(LineWidth.Width035, LineCap.Butt)).Fold(Length.Zero, static (sum, seg) => sum + seg.Abs());
             Length roundPeriod = toSeq(lineType.Pattern(LineWidth.Width035, LineCap.Round)).Fold(Length.Zero, static (sum, seg) => sum + seg.Abs());
             Assert.Equal(buttPeriod, roundPeriod);

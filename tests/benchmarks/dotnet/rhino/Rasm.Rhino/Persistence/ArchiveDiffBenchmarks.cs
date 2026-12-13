@@ -25,6 +25,7 @@ public class ArchiveDiffBenchmarks {
             _ = PersistenceFixtures.Placed(building, Changed, start: Objects, seed: 343u);
             _after = RhinoBenchHost.Run(Archives.Graph(building.Archive));
         }
+
         Verify();
     }
 
@@ -32,7 +33,7 @@ public class ArchiveDiffBenchmarks {
     public ArchiveDiff Of() => ArchiveDiff.Of(ProceduralFixtures.Required(_before), ProceduralFixtures.Required(_after));
 
     [GlobalCleanup]
-    public void Verify() =>
-        DigestValidator.Require($"diff-{Changed}", Of() is { Added.Count: var added, Removed.Count: var removed, Linked.Count: var linked, Unlinked.Count: var unlinked }
+    public void Verify()
+        => DigestValidator.Require($"diff-{Changed}", Of() is { Added.Count: var added, Removed.Count: var removed, Linked.Count: var linked, Unlinked.Count: var unlinked }
             && (added, removed) == (Changed, Changed) && linked >= Changed && unlinked >= Changed);
 }

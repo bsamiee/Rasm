@@ -78,8 +78,8 @@ file sealed class MorphBatch : IDisposable {
         return geometry;
     }
 
-    public IO<GeometryBase> Stage<T>(T target, int index, rasm_rhino_morph_settings settings) where T : GeometryBase =>
-        from documentOwned in IO.lift(() => target.IsDocumentControlled)
+    public IO<GeometryBase> Stage<T>(T target, int index, rasm_rhino_morph_settings settings) where T : GeometryBase
+        => from documentOwned in IO.lift(() => target.IsDocumentControlled)
         let prepare = target switch {
             Surface surface and not Extrusion when !settings.preserve_structure => Products.Of<GeometryBase>(surface.ToBrep).Map(Add),
             _ => from copy in Products.Copied(target).Map(Add)
@@ -106,16 +106,16 @@ public static class Morphs {
 
     // --- [DOCUMENTS]
 
-    public static IO<Guid> Apply(RhinoDoc doc, Guid id, Tolerances tolerances, MorphKind kind, ObjectMorphMode mode, bool replace, bool preserveStructure, bool quickPreview) =>
-        (from morph in Made(kind, tolerances)
+    public static IO<Guid> Apply(RhinoDoc doc, Guid id, Tolerances tolerances, MorphKind kind, ObjectMorphMode mode, bool replace, bool preserveStructure, bool quickPreview)
+        => (from morph in Made(kind, tolerances)
          from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
          from applied in ObjectMorphs.Apply(doc, id, space, mode, replace, Settings(tolerances, preserveStructure, quickPreview))
          select applied).Bracket();
 
     // --- [GEOMETRY]
 
-    public static IO<Seq<T>> Morph<T>(Tolerances tolerances, Seq<T> targets, MorphKind kind, bool preserveStructure, bool quickPreview) where T : GeometryBase =>
-        (from morph in Made(kind, tolerances)
+    public static IO<Seq<T>> Morph<T>(Tolerances tolerances, Seq<T> targets, MorphKind kind, bool preserveStructure, bool quickPreview) where T : GeometryBase
+        => (from morph in Made(kind, tolerances)
          from owned in use(static () => new MorphBatch())
          let settings = Settings(tolerances, preserveStructure, quickPreview)
          from staged in targets.Map((target, index) => owned.Stage(target, index, settings)).TraverseM(static stage => stage).As()
@@ -137,8 +137,8 @@ public static class Morphs {
              select typed).TraverseM(static validate => validate).As()
          select owned.Transfer(validated)).Bracket();
 
-    public static IO<Seq<Plane>> Morph(Tolerances tolerances, Seq<Plane> planes, MorphKind kind, bool quickPreview) =>
-        (from morph in Made(kind, tolerances)
+    public static IO<Seq<Plane>> Morph(Tolerances tolerances, Seq<Plane> planes, MorphKind kind, bool quickPreview)
+        => (from morph in Made(kind, tolerances)
          from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
          let settings = Settings(tolerances, preserveStructure: false, quickPreview)
          from morphed in NativeAvailable && NativeGeometryMorph.CanBorrow(space)
@@ -148,8 +148,8 @@ public static class Morphs {
                      .Map(_ => plane))))
          select morphed).Bracket();
 
-    public static IO<Seq<Point3d>> MorphPoint(Tolerances tolerances, Seq<Point3d> points, MorphKind kind) =>
-        (from morph in Made(kind, tolerances)
+    public static IO<Seq<Point3d>> MorphPoint(Tolerances tolerances, Seq<Point3d> points, MorphKind kind)
+        => (from morph in Made(kind, tolerances)
          from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
          from morphed in NativeAvailable && NativeGeometryMorph.CanBorrow(space)
              ? NativePoints(space, points)
@@ -170,8 +170,8 @@ public static class Morphs {
 
     // --- [MORPHERS]
 
-    private static IO<Either<MorphControl, SpaceMorph>> Made(MorphKind kind, Tolerances tolerances) =>
-        kind.Switch(
+    private static IO<Either<MorphControl, SpaceMorph>> Made(MorphKind kind, Tolerances tolerances)
+        => kind.Switch(
             tolerances,
             bend: static (_, of) => of.Extent.Switch(
                 of,
@@ -227,8 +227,8 @@ public static class Morphs {
                 let length = of.Source.Path.GetLength()
                 select Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => Flowed(of, parameters, length, source, target, point))));
 
-    private static Point3d Flowed(MorphKind.Along of, double[] parameters, double length, Seq<Station> source, Seq<Station> target, Point3d point) =>
-        length > 0d
+    private static Point3d Flowed(MorphKind.Along of, double[] parameters, double length, Seq<Station> source, Seq<Station> target, Point3d point)
+        => length > 0d
         && of.Source.Path.ClosestPoint(point, out double t)
         && of.Source.Path.GetLength(new Interval(of.Source.Path.Domain.T0, t)) / length is var normalized
         && of.Target.Path.NormalizedLengthParameter(normalized, out double onTarget)
@@ -241,8 +241,8 @@ public static class Morphs {
         return new(path.PointAt(t), frame.XAxis - (frame.XAxis * tangent * tangent), Vector3d.CrossProduct(tangent, frame.XAxis));
     }
 
-    private static IO<Either<MorphControl, SpaceMorph>> Bent(MorphKind.Bend bend, double angle, bool straight) =>
-        !bend.NonAttenuated
+    private static IO<Either<MorphControl, SpaceMorph>> Bent(MorphKind.Bend bend, double angle, bool straight)
+        => !bend.NonAttenuated
             ? Hosted(() => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, angle, straight, bend.Symmetric), static morph => morph.IsValid)
             : NativeAvailable ? NativeDefinition(bend, new() {
                 kind = rasm_rhino_morph_kind.bend,
@@ -267,19 +267,19 @@ public static class Morphs {
     [SupportedOSPlatform("macos")]
     private static bool AreNative(Seq<SpaceMorph> parts) => parts.ForAll(NativeGeometryMorph.CanBorrow);
 
-    private static rasm_rhino_morph_settings Settings(Tolerances tolerances, bool preserveStructure, bool quickPreview) =>
-        new() { tolerance = tolerances.Absolute, preserve_structure = preserveStructure, quick_preview = quickPreview };
+    private static rasm_rhino_morph_settings Settings(Tolerances tolerances, bool preserveStructure, bool quickPreview)
+        => new() { tolerance = tolerances.Absolute, preserve_structure = preserveStructure, quick_preview = quickPreview };
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeDefinition(object subject, rasm_rhino_morph_definition definition) =>
-        NativeGeometryMorph.Create(subject, (_, made) => {
+    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeDefinition(object subject, rasm_rhino_morph_definition definition)
+        => NativeGeometryMorph.Create(subject, (_, made) => {
             rasm_rhino_morph_definition input = definition;
             return NativeMethods.rasm_rhino_morph_create(&input, (void**)made);
         }).Map(static morph => Right<MorphControl, SpaceMorph>(morph));
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeControl(MorphControl control) =>
-        NativeGeometryMorph.Create(control.ObjectType, (_, made) => {
+    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeControl(MorphControl control)
+        => NativeGeometryMorph.Create(control.ObjectType, (_, made) => {
             rasm_rhino_morph_definition input = new() {
                 kind = rasm_rhino_morph_kind.control,
                 source = new() { control = (void*)Interop.NativeGeometryConstPointer(control) },
@@ -288,8 +288,8 @@ public static class Morphs {
         }, geometries: [control]).Map(static morph => Right<MorphControl, SpaceMorph>(morph));
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeFlow(MorphKind.Flow flow) =>
-        NativeGeometryMorph.Create(flow, (_, made) => {
+    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeFlow(MorphKind.Flow flow)
+        => NativeGeometryMorph.Create(flow, (_, made) => {
             Surface? surface = flow.Onto.ValueUnsafe();
             rasm_rhino_morph_definition input = new() {
                 kind = rasm_rhino_morph_kind.flow,
@@ -307,8 +307,8 @@ public static class Morphs {
         }, geometries: [flow.Base, flow.Target, .. flow.Onto.ToSeq()]).Map(static morph => Right<MorphControl, SpaceMorph>(morph));
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeSequence(Seq<SpaceMorph> parts) =>
-        from held in parts.TraverseM(static part => use(() => new NativeGeometryMorph.Borrowed(part))).As()
+    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeSequence(Seq<SpaceMorph> parts)
+        => from held in parts.TraverseM(static part => use(() => new NativeGeometryMorph.Borrowed(part))).As()
         from sequence in NativeGeometryMorph.Create(parts.Count, (_, made) => {
             nint[] handles = [.. held.Map(static part => part.Address)];
             fixed (nint* first = handles) {
@@ -322,8 +322,8 @@ public static class Morphs {
         select Right<MorphControl, SpaceMorph>(sequence);
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeLattice(MorphKind.Lattice lattice) =>
-        from valid in Products.Accepted(() => lattice.Reference.IsValid)
+    private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeLattice(MorphKind.Lattice lattice)
+        => from valid in Products.Accepted(() => lattice.Reference.IsValid)
         from morph in NativeGeometryMorph.Create(lattice.Volume.Controls.Count, (_, made) => {
             static double Scale(Interval span) => span.IsSingleton ? 0d : 1d / span.Length;
 
@@ -360,8 +360,8 @@ public static class Morphs {
     }
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Seq<Point3d>> NativePoints(SpaceMorph morph, Seq<Point3d> points) =>
-        IO.lift(() => {
+    private static unsafe IO<Seq<Point3d>> NativePoints(SpaceMorph morph, Seq<Point3d> points)
+        => IO.lift(() => {
             using NativeGeometryMorph.Borrowed source = new(morph);
             Point3d[] values = [.. points];
             fixed (Point3d* buffer = values) {
@@ -371,8 +371,8 @@ public static class Morphs {
         });
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Seq<Plane>> NativePlanes(SpaceMorph morph, Seq<Plane> planes, rasm_rhino_morph_settings settings) =>
-        IO.lift(() => {
+    private static unsafe IO<Seq<Plane>> NativePlanes(SpaceMorph morph, Seq<Plane> planes, rasm_rhino_morph_settings settings)
+        => IO.lift(() => {
             using NativeGeometryMorph.Borrowed source = new(morph);
             Plane[] values = [.. planes];
             fixed (Plane* buffer = values) {
@@ -382,8 +382,8 @@ public static class Morphs {
         });
 
     private static IO<Either<MorphControl, SpaceMorph>> Hosted<TMorph>(Func<TMorph> create, Func<TMorph, bool> valid, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        where TMorph : SpaceMorph, IDisposable =>
-        from morph in use(create)
+        where TMorph : SpaceMorph, IDisposable
+        => from morph in use(create)
         from accepted in Products.Accepted(() => valid(morph), member, line)
         select Right<MorphControl, SpaceMorph>(morph);
 }

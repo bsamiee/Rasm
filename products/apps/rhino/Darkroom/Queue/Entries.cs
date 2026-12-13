@@ -24,8 +24,8 @@ internal sealed record FrameSpan {
 
     public Option<SequenceNumber> Named(SequenceNumber frame) => Animation.Map(_ => frame);
 
-    public static Fin<FrameSpan> Of(Option<SunWindow> sun) =>
-        sun.Traverse(static window => toSeq(Enumerable.Range(0, window.Frames.Count)).Traverse(SequenceNumber.Validated).As()).As()
+    public static Fin<FrameSpan> Of(Option<SunWindow> sun)
+        => sun.Traverse(static window => toSeq(Enumerable.Range(0, window.Frames.Count)).Traverse(SequenceNumber.Validated).As()).As()
             .Map(static animation => new FrameSpan(animation));
 }
 
@@ -53,24 +53,24 @@ internal sealed record QueueState(Seq<QueuedEntry> Entries) {
 
     public static QueueState Empty { get; } = new([]);
 
-    public static IO<QueueState> Read(RhinoDoc doc) =>
-        ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static held => held.IfNone(Empty));
+    public static IO<QueueState> Read(RhinoDoc doc)
+        => ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static held => held.IfNone(Empty));
 
     public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSource.Dictionary(doc), s_codec, this);
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record QueueEdit {
-    public IO<QueueState> Committed(RhinoDoc doc) =>
-        from prior in QueueState.Read(doc)
+    public IO<QueueState> Committed(RhinoDoc doc)
+        => from prior in QueueState.Read(doc)
         let next = Applied(toSeq(prior.Entries))
         from committed in when(!next.Touched.IsEmpty, Commits.Commit(
                 doc, $"{GetType().Name} {string.Join(", ", next.Touched.Map(static entry => entry.Label))}", new RedrawPolicy.Silent(), next.Queue.Written(doc))
             .Map(static _ => unit)).As()
         select next.Queue;
 
-    private (QueueState Queue, Seq<QueuedEntry> Touched) Applied(Seq<QueuedEntry> prior) =>
-        Switch(prior,
+    private (QueueState Queue, Seq<QueuedEntry> Touched) Applied(Seq<QueuedEntry> prior)
+        => Switch(prior,
             add: static (held, add) => toSeq(add.Entries.Except(held, new ProjectionEqualityComparer<QueuedEntry, QueuedEntry>(static entry => entry with { Renders = false }))) switch {
                 var fresh => (new QueueState(held + fresh), fresh),
             },
@@ -101,8 +101,8 @@ internal sealed record QueueEntry<TPath>(QueuedEntry Queued, RenderSettings Sett
 internal sealed record RenderBatch(Seq<QueueEntry<OutputPath>> Entries) {
     public long Frames => Entries.Fold(0L, static (sum, entry) => sum + entry.Frames.Numbers.Count);
 
-    public static IO<RenderBatch> Placed(RhinoDoc doc, Seq<QueueEntry<Unit>> entries, bool overwrite) =>
-        from groups in Products.Each(toSeq(entries.GroupBy(entry => (entry.Folder, entry.Stem, Overwrite: entry.Overwrite || overwrite))).Map(batch =>
+    public static IO<RenderBatch> Placed(RhinoDoc doc, Seq<QueueEntry<Unit>> entries, bool overwrite)
+        => from groups in Products.Each(toSeq(entries.GroupBy(entry => (entry.Folder, entry.Stem, Overwrite: entry.Overwrite || overwrite))).Map(batch =>
             from files in IO.pure(from entry in toSeq(batch) let key = entry.Key from output in entry.Outputs select (Key: key, Output: output))
             from placed in Destinations.Resolve(doc, new OutputFolder.Absolute(batch.Key.Folder), new Stem.Literal(batch.Key.Stem), batch.Key.Overwrite, OutputConvention.Default,
                 files.Map(static file => file.Output.Name))
@@ -122,8 +122,8 @@ internal sealed record QueuePlan {
 
     // --- [PLANS]
 
-    public static Fin<QueuePlan> Of(OutputCapture capture, Option<string> saved, RenderSettings settings, Seq<QueuedEntry> entries) =>
-        from location in (capture.Folder.Of(saved), capture.Stem.Of(saved), toSeq(capture.Targets).Traverse(static target => Fault.Unless(target.FileFormat.Depths.Exists(depth => depth == target.ColorDepth), DarkroomReason.ColorDepth, (target.FileFormat.Key, target.ColorDepth.Key))).As())
+    public static Fin<QueuePlan> Of(OutputCapture capture, Option<string> saved, RenderSettings settings, Seq<QueuedEntry> entries)
+        => from location in (capture.Folder.Of(saved), capture.Stem.Of(saved), toSeq(capture.Targets).Traverse(static target => Fault.Unless(target.FileFormat.Depths.Exists(depth => depth == target.ColorDepth), DarkroomReason.ColorDepth, (target.FileFormat.Key, target.ColorDepth.Key))).As())
             .Apply(static (folder, stem, _) => (Folder: folder, Stem: stem)).As()
         from planned in entries.Map(static (entry, index) => (Entry: entry, Index: index)).Traverse(held =>
                 (held.Entry.View.Traverse(NamePart.Validated).As(), FrameSpan.Of(held.Entry.Sun))
@@ -134,8 +134,8 @@ internal sealed record QueuePlan {
         from unique in Conversions.Unique(planned, static entry => entry.Key)
         select new QueuePlan(capture, unique);
 
-    public IO<RenderBatch> Resolved(RhinoDoc doc, Option<QueueProgress> resumed) =>
-        RenderBatch.Placed(doc, Entries.Map(entry => resumed.Bind(record => record.Entries.Find(entry.Key)) switch {
+    public IO<RenderBatch> Resolved(RhinoDoc doc, Option<QueueProgress> resumed)
+        => RenderBatch.Placed(doc, Entries.Map(entry => resumed.Bind(record => record.Entries.Find(entry.Key)) switch {
             var prior => entry.Placed(
                 from frame in entry.Frames.Numbers
                 from output in entry.Outputs

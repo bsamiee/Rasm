@@ -109,8 +109,8 @@ internal static unsafe class Denoiser {
 
     // --- [STATUS]
 
-    internal static Fin<Unit> Status(rasm_metal_status status, rasm_metal_error* error, object subject) =>
-        status switch {
+    internal static Fin<Unit> Status(rasm_metal_status status, rasm_metal_error* error, object subject)
+        => status switch {
             rasm_metal_status.done => unit,
             rasm_metal_status.unsupported => Fault.Of(MetalReason.Missing, subject, inner: Cause(error)),
             rasm_metal_status.failed => Fault.Of(MetalReason.DenoiserFailed, subject, inner: Cause(error)),
@@ -118,13 +118,13 @@ internal static unsafe class Denoiser {
             rasm_metal_status.invalid => Fault.Of(MetalReason.Refused, (status, subject), inner: Cause(error)),
         };
 
-    private static Option<Error> Cause(rasm_metal_error* error) =>
-        error is null ? None : Optional(Marshal.PtrToStringUTF8((nint)NativeMethods.rasm_metal_error_message_read(error))).Map(static text => Error.New(text));
+    private static Option<Error> Cause(rasm_metal_error* error)
+        => error is null ? None : Optional(Marshal.PtrToStringUTF8((nint)NativeMethods.rasm_metal_error_message_read(error))).Map(static text => Error.New(text));
 
     // --- [EXECUTION]
 
-    internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination) =>
-        pass.Filter.Switch((Scope: scope, pass.Quality, Color: color, Destination: destination),
+    internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination)
+        => pass.Filter.Switch((Scope: scope, pass.Quality, Color: color, Destination: destination),
             beauty: static (state, beauty) =>
                 from albedo in beauty.Guides.TraverseM(guides => state.Scope.Image(guides.Albedo)).As()
                 from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(normal => state.Scope.Image(normal)).As()
@@ -139,8 +139,8 @@ internal static unsafe class Denoiser {
                 Filtered(state.Scope, rasm_metal_denoise_kind.normal, rasm_metal_denoise_flags.none, state.Quality, state.Color, None, None, state.Destination));
 
     private static IO<Unit> Filtered(
-        CommandScope scope, rasm_metal_denoise_kind kind, rasm_metal_denoise_flags flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination) =>
-        (from extent in Plane(source)
+        CommandScope scope, rasm_metal_denoise_kind kind, rasm_metal_denoise_flags flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination)
+        => (from extent in Plane(source)
          from written in Plane(destination)
          from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
          from albedoChecked in albedo.TraverseM(image => Plane(image).Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
@@ -181,13 +181,13 @@ internal static unsafe class Denoiser {
          })
          select loaded).Bracket();
 
-    private static IO<PixelExtent> Plane(MPSImage image) =>
-        from extent in image.Colored
+    private static IO<PixelExtent> Plane(MPSImage image)
+        => from extent in image.Colored
         from planar in IO.lift(Fault.Unless(image.Texture.ArrayLength == 1, ImagingReason.Unsupported, image.Texture.ArrayLength))
         select extent;
 
-    private static IO<IMTLBuffer> PrivateBuffer(IMTLDevice device, nuint bytes, PixelExtent extent) =>
-        use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))));
+    private static IO<IMTLBuffer> PrivateBuffer(IMTLDevice device, nuint bytes, PixelExtent extent)
+        => use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))));
 
     private static Unit Copy(IMTLBlitCommandEncoder blit, IMTLTexture texture, MTLSize size, IMTLBuffer buffer, nuint row, nuint bytes) {
         blit.CopyFromTexture(texture, 0, 0, new MTLOrigin(0, 0, 0), size, buffer, 0, row, bytes);

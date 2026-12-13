@@ -66,14 +66,14 @@ public static class Selections {
 
     // --- [FRUSTUM]
 
-    public static IO<T> Frustum<T>(RhinoDoc doc, PickRequest request, Func<PickContext, IO<T>> body) =>
-        Viewports.With(doc, request.Viewport, row =>
+    public static IO<T> Frustum<T>(RhinoDoc doc, PickRequest request, Func<PickContext, IO<T>> body)
+        => Viewports.With(doc, request.Viewport, row =>
             (from context in use(static () => new PickContext())
              from value in Activated(row, Picked(row, request, context, body))
              select value).Bracket());
 
-    private static IO<T> Picked<T>(ViewportRef row, PickRequest request, PickContext context, Func<PickContext, IO<T>> body) =>
-        from frame in IO.lift(() => request.Region.Switch(
+    private static IO<T> Picked<T>(ViewportRef row, PickRequest request, PickContext context, Func<PickContext, IO<T>> body)
+        => from frame in IO.lift(() => request.Region.Switch(
             row.Viewport,
             pointPick: static (viewport, pick) => (Style: PickStyle.PointPick, Transform: viewport.GetPickTransform(pick.Client), pick.Client.X, pick.Client.Y),
             rectanglePick: static (viewport, pick) => (Style: pick.Crossing ? PickStyle.CrossingPick : PickStyle.WindowPick,
@@ -93,8 +93,8 @@ public static class Selections {
         from value in body(context)
         select value;
 
-    private static IO<T> Activated<T>(ViewportRef row, IO<T> body) =>
-        row.View is RhinoPageView page
+    private static IO<T> Activated<T>(ViewportRef row, IO<T> body)
+        => row.View is RhinoPageView page
             ? IO.lift(() => Conversions.Present(page.ActiveDetailId))
                 .Bind(prior => Viewports.Activate(page, Conversions.Present(row.Viewport.ViewportType is ViewportType.DetailViewport, row.Viewport.Id)) >> body.Finally(Viewports.Activate(page, prior)))
             : body;
@@ -102,16 +102,16 @@ public static class Selections {
     // --- [PICKS]
 
     public static IO<Seq<PickCapture>> Pick(
-        RhinoDoc doc, PickRequest request, Option<Func<ObjRef, int>> selection = default, GeometryAttributeFilter attributes = default) =>
-        Frustum(doc, request, context =>
+        RhinoDoc doc, PickRequest request, Option<Func<ObjRef, int>> selection = default, GeometryAttributeFilter attributes = default)
+        => Frustum(doc, request, context =>
             from picked in IO.lift(() => toSeq(doc.Objects.PickObjects(context)).Strict())
             from references in picked.TraverseM(static reference => use(Products.Of(() => reference))).As()
             from matching in attributes == default ? IO.pure(references) : Matching(references, attributes)
             from captured in Capture(matching, selection)
             select captured);
 
-    private static IO<Seq<ObjRef>> Matching(Seq<ObjRef> references, GeometryAttributeFilter attributes) =>
-        (from filter in use(() => new GetObject { GeometryAttributeFilter = attributes })
+    private static IO<Seq<ObjRef>> Matching(Seq<ObjRef> references, GeometryAttributeFilter attributes)
+        => (from filter in use(() => new GetObject { GeometryAttributeFilter = attributes })
          from matching in IO.lift(() => references.Filter(reference => {
              using GeometryBase? geometry = reference.Geometry();
              return geometry is not null && reference.Object() is { } parent &&
@@ -119,8 +119,8 @@ public static class Selections {
          }).Strict())
          select matching).Bracket();
 
-    private static IO<Seq<PickCapture>> Capture(Seq<ObjRef> references, Option<Func<ObjRef, int>> selection) =>
-        from selected in selection.TraverseM(call => IO.lift(() => Products.Each(references, (reference, index) =>
+    private static IO<Seq<PickCapture>> Capture(Seq<ObjRef> references, Option<Func<ObjRef, int>> selection)
+        => from selected in selection.TraverseM(call => IO.lift(() => Products.Each(references, (reference, index) =>
             Fault.Unless(call(reference) is not 0, RhinoReason.Declined, reference.ObjectId, index)))).As()
         from captures in references.TraverseM(PickCapture.Of).As()
         select captures;
@@ -128,8 +128,8 @@ public static class Selections {
     // --- [FILTERS]
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Unit> Filter(PickFilterDefinition definition) =>
-        definition.IsAcceptableCandidate.Match(
+    public static unsafe IO<Unit> Filter(PickFilterDefinition definition)
+        => definition.IsAcceptableCandidate.Match(
             Some: predicate => Native.Register(definition, predicate, (session, context, handle) =>
                 Register(session, handle, definition, new rasm_rhino_pick_filter_callbacks { on = &Decide, released = &Native.Released, context = context })),
             None: () => Native.Acquire(definition, (session, handle) => Register(session, handle, definition, default)))
@@ -151,8 +151,8 @@ public static class Selections {
 
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe rasm_rhino_status Decide(void* context, rasm_rhino_pick_filter_event* candidate) =>
-        Native.Dispatch<Func<PickCandidate, bool>>(context, accepts => {
+    private static unsafe rasm_rhino_status Decide(void* context, rasm_rhino_pick_filter_event* candidate)
+        => Native.Dispatch<Func<PickCandidate, bool>>(context, accepts => {
             *candidate->accepted = accepts(new PickCandidate(*candidate)) ? 1U : 0U;
             return rasm_rhino_status.done;
         });

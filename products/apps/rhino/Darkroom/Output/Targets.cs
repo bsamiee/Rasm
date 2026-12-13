@@ -41,8 +41,8 @@ internal abstract partial record OutputWrite {
 
     public sealed record Staged(OutputPath Path) : OutputWrite(Path);
 
-    public IO<Unit> Encoded(Func<FileStream, IO<Unit>> encode) =>
-        Switch(encode,
+    public IO<Unit> Encoded(Func<FileStream, IO<Unit>> encode)
+        => Switch(encode,
             published: static (write, output) => FilePublication.Write(output.Path, output.Overwrite, write),
             staged: static (write, output) =>
                 (from stream in use(() => new FileStream(output.Path, new FileStreamOptions {
@@ -86,37 +86,37 @@ internal sealed partial class TargetFile {
     [UseDelegateFromConstructor]
     private partial IO<Unit> Write(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputWrite output);
 
-    public IO<Unit> Write(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputPath path, bool overwrite) =>
-        Write(doc, source, target, metadata, new OutputWrite.Published(path, overwrite));
+    public IO<Unit> Write(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputPath path, bool overwrite)
+        => Write(doc, source, target, metadata, new OutputWrite.Published(path, overwrite));
 
-    public IO<Unit> Stage(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputPath path) =>
-        Write(doc, source, target, metadata, new OutputWrite.Staged(path));
+    public IO<Unit> Stage(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputPath path)
+        => Write(doc, source, target, metadata, new OutputWrite.Staged(path));
 
     // --- [WRITES]
 
-    private static Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, OutputWrite, IO<Unit>> Encoded(Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, IO<ImageFile>> still) =>
-        (doc, source, target, metadata, output) =>
+    private static Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, OutputWrite, IO<Unit>> Encoded(Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, IO<ImageFile>> still)
+        => (doc, source, target, metadata, output) =>
             from file in still(doc, source, target, metadata)
             from written in output.Encoded(stream => file.Write(metadata, stream))
             select written;
 
-    private static IO<Unit> Windowed(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputWrite output) =>
-        output.Switch((source.Rendering, target.Alpha),
+    private static IO<Unit> Windowed(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputWrite output)
+        => output.Switch((source.Rendering, target.Alpha),
             published: static (held, path) => PublishedWindow(held.Rendering, held.Alpha, path),
             staged: static (held, path) =>
                 from free in IO.lift(() => Fault.Unless(!Path.Exists(path.Path), RhinoReason.Taken, (string)path.Path))
                 from saved in IO.lift(() => held.Rendering.SaveRenderImageAs(path.Path, held.Alpha))
                 select unit);
 
-    private static IO<Unit> PublishedWindow(Rhino.Render.RenderWindow window, bool alpha, OutputWrite.Published output) =>
-        from scratch in IO.lift(() => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}{Path.GetExtension(output.Path)}"))
+    private static IO<Unit> PublishedWindow(Rhino.Render.RenderWindow window, bool alpha, OutputWrite.Published output)
+        => from scratch in IO.lift(() => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}{Path.GetExtension(output.Path)}"))
         from published in (from saved in IO.lift(() => window.SaveRenderImageAs(scratch, alpha))
                            from written in output.Encoded(stream => CopyWindow(scratch, stream))
                            select written).Finally(IO.lift(() => File.Delete(scratch)))
         select published;
 
-    private static IO<Unit> CopyWindow(string scratch, FileStream target) =>
-        IO.liftAsync(async environment => {
+    private static IO<Unit> CopyWindow(string scratch, FileStream target)
+        => IO.liftAsync(async environment => {
             FileStream source = File.OpenRead(scratch);
             await using (source.ConfigureAwait(false))
                 await source.CopyToAsync(target, environment.Token).ConfigureAwait(false);
@@ -125,8 +125,8 @@ internal sealed partial class TargetFile {
 
     // --- [LAYERS]
 
-    private static IO<Seq<ExrLayer<PixelFrame>>> Passes(RhinoDoc doc, SaveSource source, OutputTarget target, LayerReader reader) =>
-        from beauty in source.Linear
+    private static IO<Seq<ExrLayer<PixelFrame>>> Passes(RhinoDoc doc, SaveSource source, OutputTarget target, LayerReader reader)
+        => from beauty in source.Linear
         from channels in source.Channels(target.Position)
         from position in IO.lift(target.Position
             ? (channels.Find(static held => held.Channel == SavedChannel.Distance).ToFin(Fault.Of(DarkroomReason.Missing, SavedChannel.Distance)),
@@ -139,15 +139,15 @@ internal sealed partial class TargetFile {
         from rendered in (layers.Flatten() + position).TraverseM(layer => source.Rendered(layer.Pixels).Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels))).As()
         select reader.Naming.Beauty(beauty, target.Alpha).Cons(rendered);
 
-    private static Fin<Seq<ExrLayer<PixelPass>>> Layers(RhinoDoc doc, SaveSource source, LayerReader reader, SavedChannel channel, PixelFrame frame) =>
-        from identities in channel.Identified(doc, source, frame)
+    private static Fin<Seq<ExrLayer<PixelPass>>> Layers(RhinoDoc doc, SaveSource source, LayerReader reader, SavedChannel channel, PixelFrame frame)
+        => from identities in channel.Identified(doc, source, frame)
         let named = Named(identities).Map(matte => (Name: $"{channel.Key}.{matte.Name}", matte.Colors))
         let mattes = named.IsEmpty ? named : (Name: channel.Key.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
         from painted in mattes.Traverse(matte => ImageFile.Matte(channel.Plane(frame), matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba))).As()
         select channel.Layers(channel.PartName, channel.Plane(frame), reader, source.Scene.Camera) + painted;
 
-    private static IO<ImageFile> Document(RhinoDoc doc, SaveSource source, OutputTarget target) =>
-        from beauty in source.Formed(target.ColorDepth)
+    private static IO<ImageFile> Document(RhinoDoc doc, SaveSource source, OutputTarget target)
+        => from beauty in source.Formed(target.ColorDepth)
         from channels in source.Channels(target.Position)
         from planes in channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome)
             .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Encoding)).As()
@@ -156,8 +156,8 @@ internal sealed partial class TargetFile {
             static (pass, size) => PassEncoder.Rendered(new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()), size))
         select (ImageFile)document;
 
-    private static IO<DocumentLayer> Layer(RhinoDoc doc, SaveSource source, SavedChannel channel, PixelFrame frame, Option<ColorEncoding> encoding) =>
-        channel.Sources.IsNone
+    private static IO<DocumentLayer> Layer(RhinoDoc doc, SaveSource source, SavedChannel channel, PixelFrame frame, Option<ColorEncoding> encoding)
+        => channel.Sources.IsNone
             ? source.Rendered(channel.Plane(frame)).Map(DocumentLayer (plane) => new DocumentLayer.Raster(channel.PartName, plane, BlendingMode.Normal, 1f, Visible: false))
             : from identities in IO.lift(channel.Identified(doc, source, frame))
               from mattes in Named(identities).TraverseM(named =>
@@ -166,8 +166,8 @@ internal sealed partial class TargetFile {
                   select (DocumentLayer)new DocumentLayer.Raster(named.Name, painted, BlendingMode.Normal, 1f, Visible: true)).As()
               select (DocumentLayer)new DocumentLayer.Folder(channel.PartName, None, 1f, Visible: true, Open: false, mattes);
 
-    private static Seq<(string Name, Map<ushort, Vector3> Colors)> Named(Seq<IdentitySource> identities) =>
-        toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))
+    private static Seq<(string Name, Map<ushort, Vector3> Colors)> Named(Seq<IdentitySource> identities)
+        => toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))
             .Map(static group => (group.Key, toMap(group.Select(static owner => (owner.Id, owner.Color)))));
 }
 
@@ -192,8 +192,8 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
 
     // --- [NAMES]
 
-    public Seq<QueueOutput<Unit>> Names(Seq<NamePart> scope) =>
-        toHashMap(Targets.Index().DistinctBy(static held => held.Item.FileFormat.Extension).Select(static held => (held.Item.FileFormat.Extension, held.Index))) switch {
+    public Seq<QueueOutput<Unit>> Names(Seq<NamePart> scope)
+        => toHashMap(Targets.Index().DistinctBy(static held => held.Item.FileFormat.Extension).Select(static held => (held.Item.FileFormat.Extension, held.Index))) switch {
             var first => toSeq(Targets).Map((target, index) => new QueueOutput<Unit>(target, new OutputName(
                 scope,
                 new OutputVersioning.Next(),
@@ -204,8 +204,8 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
 
     // --- [ARCHIVES]
 
-    public static IO<OutputCapture> Read(RhinoDoc doc) =>
-        ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static stored => stored.IfNone(Empty));
+    public static IO<OutputCapture> Read(RhinoDoc doc)
+        => ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static stored => stored.IfNone(Empty));
 
     public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSource.Dictionary(doc), s_codec, this);
 }

@@ -12,8 +12,8 @@ public sealed class AlphaTests {
     // --- [PROPERTIES]
 
     [Fact]
-    public void UnassociatedColorRestoresStraightSamplesWithoutChangingOpacity() =>
-        Gen.Int[-8, -1].Select(Gen.Int[1, 255], Gen.Int[-255, -1], Gen.Int[256, 511]).Sample(static sample => {
+    public void UnassociatedColorRestoresStraightSamplesWithoutChangingOpacity()
+        => Gen.Int[-8, -1].Select(Gen.Int[1, 255], Gen.Int[-255, -1], Gen.Int[256, 511]).Sample(static sample => {
             (int exponent, int red, int green, int blue) = sample;
             float alpha = float.ScaleB(1f, exponent);
             Vector4[] pixels = [
@@ -28,8 +28,8 @@ public sealed class AlphaTests {
         });
 
     [Fact]
-    public void UnassociatedDividesNonDyadicFractionalAlphaWithinSinglePrecisionTolerance() =>
-        Gen.Float[0.01f, 0.99f].Select(Gen.Float[-100f, 100f], Gen.Float[-100f, 100f], Gen.Float[-100f, 100f]).Sample(static sample => {
+    public void UnassociatedDividesNonDyadicFractionalAlphaWithinSinglePrecisionTolerance()
+        => Gen.Float[0.01f, 0.99f].Select(Gen.Float[-100f, 100f], Gen.Float[-100f, 100f], Gen.Float[-100f, 100f]).Sample(static sample => {
             (float alpha, float red, float green, float blue) = sample;
             Vector4[] pixels = [new(red * alpha, green * alpha, blue * alpha, alpha)];
 

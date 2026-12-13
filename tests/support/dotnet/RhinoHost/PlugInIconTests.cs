@@ -16,8 +16,8 @@ public sealed class PlugInIconTests {
     [InlineData(32)]
     [InlineData(48)]
     [InlineData(256)]
-    public async Task RhinoReadsTheDescribedPlugInIconAsAVisibleBitmapOfEachStandardSize(int size) =>
-        Assert.Equal((new Size(size, size), true), await RhinoHost.RunAsync(IO.lift(() => {
+    public async Task RhinoReadsTheDescribedPlugInIconAsAVisibleBitmapOfEachStandardSize(int size)
+        => Assert.Equal((new Size(size, size), true), await RhinoHost.RunAsync(IO.lift(() => {
             string shell = AppContext.GetData("RhinoPlugIn") as string ?? throw new InvalidOperationException("RhinoPlugIn is absent from the test runtime configuration.");
             AssemblyLoadContext isolated = new(Path.GetFileName(shell), isCollectible: true);
             try {

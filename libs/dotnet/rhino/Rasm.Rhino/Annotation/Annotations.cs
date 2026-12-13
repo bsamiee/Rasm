@@ -26,8 +26,8 @@ public static class Annotations {
 
     // --- [FONTS]
 
-    public static IO<MissingFontReading> MissingFonts(RhinoDoc doc) =>
-        (OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc
+    public static IO<MissingFontReading> MissingFonts(RhinoDoc doc)
+        => (OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc
             ? NativeMissingFonts(doc)
             : IO.lift(() => {
                 Seq<GeometryBase> geometry = ObjectTarget.All(doc.Objects, ObjectType.Annotation | ObjectType.TextDot).Choose(static item => Optional(item.Geometry)).Strict();
@@ -44,18 +44,18 @@ public static class Annotations {
             })).OnUiThread();
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<MissingFontReading> NativeMissingFonts(RhinoDoc doc) =>
-        IO.lift(() => DocumentRows.Read<MissingFontReading>(doc.RuntimeSerialNumber, context =>
+    private static unsafe IO<MissingFontReading> NativeMissingFonts(RhinoDoc doc)
+        => IO.lift(() => DocumentRows.Read<MissingFontReading>(doc.RuntimeSerialNumber, context =>
             NativeMethods.rasm_rhino_document_fonts_missing_read(doc.RuntimeSerialNumber, (void*)context, &ReceiveFonts)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveFonts(void* context, rasm_rhino_document_text* candidates, nuint count, uint missing) =>
-        DocumentRows.Receive(context, () => new MissingFontReading(Some(missing),
+    private static unsafe void ReceiveFonts(void* context, rasm_rhino_document_text* candidates, nuint count, uint missing)
+        => DocumentRows.Receive(context, () => new MissingFontReading(Some(missing),
             toSeq(new ReadOnlySpan<rasm_rhino_document_text>(candidates, checked((int)count)).ToArray()).Map(DocumentRows.Text).Strict()));
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<TextMesh> MeshText(Font font, string text, double height, double tolerance) =>
-        Products.Transfer(static () => new Mesh(), mesh =>
+    public static unsafe IO<TextMesh> MeshText(Font font, string text, double height, double tolerance)
+        => Products.Transfer(static () => new Mesh(), mesh =>
             IO.lift(() => {
                 using StringWrapper source = new(text);
                 Fin<rasm_rhino_glyph_mesh_metrics> metrics = Native.Invoke<rasm_rhino_glyph_mesh_metrics>(text, (_, value) => NativeMethods.rasm_rhino_document_text_meshes_read(
@@ -71,22 +71,22 @@ public static class Annotations {
 
     public static IO<T> Create<T>(
         RhinoDoc doc, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides, Func<DimensionStyle, T?> create, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        where T : AnnotationBase =>
-        from parent in style.Match(Some: address => Rows.Find(doc.DimStyles, address), None: () => IO.lift(() => doc.DimStyles.Current))
+        where T : AnnotationBase
+        => from parent in style.Match(Some: address => Rows.Find(doc.DimStyles, address), None: () => IO.lift(() => doc.DimStyles.Current))
         from annotation in Products.Of(() => create(parent), member, line)
         from overridden in unless(overrides.IsEmpty, DimensionStyles.Override(doc, annotation, overrides)).As()
         select annotation;
 
     [SupportedOSPlatform("macos")]
-    public static unsafe Preference<Option<Guid>> DimensionLayer(RhinoDoc doc) =>
-        Preference.Of(
+    public static unsafe Preference<Option<Guid>> DimensionLayer(RhinoDoc doc)
+        => Preference.Of(
             Native.Call<Guid>(doc.RuntimeSerialNumber, (_, layer) => NativeMethods.rasm_rhino_document_dimension_layer_read(doc.RuntimeSerialNumber, layer)).Map(Conversions.Present),
             layer => Native.Call<Unit>(doc.RuntimeSerialNumber, (_, _) => NativeMethods.rasm_rhino_document_dimension_layer_set(doc.RuntimeSerialNumber, Conversions.Unset(layer))),
             Some(Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Signal));
 
     [SupportedOSPlatform("macos")]
-    public static IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<Guid> page) =>
-        (from held in use(doc.CreateDefaultAttributes)
+    public static IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<Guid> page)
+        => (from held in use(doc.CreateDefaultAttributes)
          from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
          from layer in DimensionLayer(doc).Read
          from layered in IO.lift(() => layer.Iter(dimension => held.LayerIndex = doc.Layers.FindId(dimension).Index))
@@ -95,8 +95,8 @@ public static class Annotations {
 
     [SupportedOSPlatform("macos")]
     public static IO<Guid> Measured(
-        RhinoDoc doc, DetailViewObject detail, Line span, Point3d through, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides) =>
-        (from page in IO.lift(() => (Xform: detail.WorldToPageTransform, Scale: RhinoMath.UnitScale(doc.PageUnitSystem, doc.ModelUnitSystem) / detail.DetailGeometry.PageToModelRatio))
+        RhinoDoc doc, DetailViewObject detail, Line span, Point3d through, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides)
+        => (from page in IO.lift(() => (Xform: detail.WorldToPageTransform, Scale: RhinoMath.UnitScale(doc.PageUnitSystem, doc.ModelUnitSystem) / detail.DetailGeometry.PageToModelRatio))
          let points = (Start: page.Xform * span.From, End: page.Xform * span.To, Line: page.Xform * through)
          from dimension in use(Create(doc, style, overrides, parent => LinearDimension.Create(
              AnnotationType.Rotated, parent, Plane.WorldXY, Vector3d.XAxis, points.Start, points.End, points.Line, Math.Atan2(points.End.Y - points.Start.Y, points.End.X - points.Start.X))))
@@ -106,16 +106,16 @@ public static class Annotations {
 
     // --- [EDITS]
 
-    public static IO<Unit> Edit<T>(RhinoDoc doc, Guid id, Seq<Step<T>> steps) where T : AnnotationBase =>
-        (from resolved in ObjectTarget.Resolve<AnnotationObjectBase, T>(doc, id)
+    public static IO<Unit> Edit<T>(RhinoDoc doc, Guid id, Seq<Step<T>> steps) where T : AnnotationBase
+        => (from resolved in ObjectTarget.Resolve<AnnotationObjectBase, T>(doc, id)
          from edited in Edits.Apply(Staged<T>(doc, id), resolved.Geometry, steps)
          select unit).Bracket().OnUiThread();
 
-    public static IO<Unit> SaveOverrides(RhinoDoc doc, Guid id) =>
-        Edit(doc, id, [Rows.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy)).Write]);
+    public static IO<Unit> SaveOverrides(RhinoDoc doc, Guid id)
+        => Edit(doc, id, [Rows.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy)).Write]);
 
-    private static Stage<T> Staged<T>(RhinoDoc doc, Guid id) where T : AnnotationBase =>
-        new(
+    private static Stage<T> Staged<T>(RhinoDoc doc, Guid id) where T : AnnotationBase
+        => new(
             Copy: live =>
                 from parent in DimensionStyles.Parent(doc, live)
                 from copy in Products.Copied(live, staged => staged.ParentDimensionStyle = parent)
@@ -128,8 +128,8 @@ public static class Annotations {
 
     // --- [TEXT]
 
-    public static IO<string> Text(RhinoDoc doc, DimensionObject owner) =>
-        (from style in DimensionStyles.Effective(doc, owner.AnnotationGeometry, None)
+    public static IO<string> Text(RhinoDoc doc, DimensionObject owner)
+        => (from style in DimensionStyles.Effective(doc, owner.AnnotationGeometry, None)
          let units = owner.Attributes.Space is ActiveSpace.PageSpace ? doc.PageUnits : doc.ModelUnits
          from text in IO.lift(Fin<string> () => owner.AnnotationGeometry switch {
              LinearDimension linear => linear.GetDistanceDisplayText(units, style),
@@ -140,8 +140,8 @@ public static class Annotations {
          })
          select text).Bracket();
 
-    public static IO<Transform> TextTransform(AnnotationBase annotation, DimensionStyle style, double scale, Option<RhinoViewport> viewport) =>
-        (from info in viewport.Traverse(static view => use(() => new ViewportInfo(view))).As()
+    public static IO<Transform> TextTransform(AnnotationBase annotation, DimensionStyle style, double scale, Option<RhinoViewport> viewport)
+        => (from info in viewport.Traverse(static view => use(() => new ViewportInfo(view))).As()
          from xform in IO.lift(Fin<Transform> () => (annotation, info.Case) switch {
              (Dimension dimension, ViewportInfo view) => dimension.GetTextTransform(view, style, scale, style.DrawForward),
              (TextEntity text, ViewportInfo view) => text.GetTextTransform(view, scale, style),
@@ -150,8 +150,8 @@ public static class Annotations {
          })
          select xform).Bracket();
 
-    public static IO<Seq<Seq<T>>> Outlines<T>(RhinoDoc doc, TextEntity text, Option<Transform> placement, Func<TextEntity, DimensionStyle, IO<Seq<Seq<T>>>> create) where T : GeometryBase =>
-        (from copy in use(Products.Copied(text))
+    public static IO<Seq<Seq<T>>> Outlines<T>(RhinoDoc doc, TextEntity text, Option<Transform> placement, Func<TextEntity, DimensionStyle, IO<Seq<Seq<T>>>> create) where T : GeometryBase
+        => (from copy in use(Products.Copied(text))
          from transformed in placement.Traverse(xform =>
              from placing in DimensionStyles.Effective(doc, copy, None)
              from moved in Products.Accepted(() => copy.Transform(xform, placing))
@@ -174,8 +174,8 @@ public static class Annotations {
 
     // --- [DISPLAY]
 
-    public static IO<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Display(Dimension dimension, DimensionStyle style, double scale) =>
-        IO.lift(Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> () => dimension switch {
+    public static IO<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Display(Dimension dimension, DimensionStyle style, double scale)
+        => IO.lift(Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> () => dimension switch {
             LinearDimension linear => Shown(linear.GetTextRectangle(out Point3d[] corners), corners, linear.GetDisplayLines(style, scale, out IEnumerable<Line> lines), lines, []),
             RadialDimension radial => Shown(radial.GetTextRectangle(out Point3d[] corners), corners, radial.GetDisplayLines(style, scale, out IEnumerable<Line> lines), lines, []),
             OrdinateDimension ordinate => Shown(ordinate.GetTextRectangle(out Point3d[] corners), corners, ordinate.GetDisplayLines(style, scale, out IEnumerable<Line> lines), lines, []),
@@ -183,12 +183,12 @@ public static class Annotations {
             var other => Fault.Of(RhinoReason.Unsupported, other.AnnotationType),
         });
 
-    private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Shown(bool texted, Point3d[] corners, bool lined, IEnumerable<Line> lines, IEnumerable<Arc> arcs) =>
-        Fault.Unless(texted && lined, RhinoReason.Declined, (texted, lined))
+    private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Shown(bool texted, Point3d[] corners, bool lined, IEnumerable<Line> lines, IEnumerable<Arc> arcs)
+        => Fault.Unless(texted && lined, RhinoReason.Declined, (texted, lined))
             .Map(_ => (toSeq(lines).Filter(static line => line.IsValid).Strict(), toSeq(arcs).Filter(static arc => arc.IsValid).Strict(), toSeq(corners)));
 
-    public static IO<T> Display<T>(Hatch hatch, HatchPattern pattern, double scale, Func<(Seq<Curve> Bounds, Seq<Line> Lines, Option<Brep> Solid), IO<T>> body) =>
-        (from display in IO.lift(() => {
+    public static IO<T> Display<T>(Hatch hatch, HatchPattern pattern, double scale, Func<(Seq<Curve> Bounds, Seq<Line> Lines, Option<Brep> Solid), IO<T>> body)
+        => (from display in IO.lift(() => {
             hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
             return (Bounds: bounds, Lines: lines, Solid: solid);
         })

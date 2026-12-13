@@ -49,20 +49,20 @@ public sealed record ConduitChannel {
 
     // --- [EVENTS]
 
-    public static ConduitChannel PreDrawTransparentObjects(Action<DrawEventArgs> draw) =>
-        Event(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h, static args => args.Viewport, static _ => null, draw);
+    public static ConduitChannel PreDrawTransparentObjects(Action<DrawEventArgs> draw)
+        => Event(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h, static args => args.Viewport, static _ => null, draw);
 
-    public static ConduitChannel PostDrawObject(Action<DrawObjectEventArgs> draw) =>
-        Event(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h, static args => args.Viewport, static args => args.RhinoObject, draw);
+    public static ConduitChannel PostDrawObject(Action<DrawObjectEventArgs> draw)
+        => Event(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h, static args => args.Viewport, static args => args.RhinoObject, draw);
 
-    public static ConduitChannel InitFrameBuffer(Action<InitFrameBufferEventArgs> draw) =>
-        Event(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h, static _ => null, static _ => null, draw);
+    public static ConduitChannel InitFrameBuffer(Action<InitFrameBufferEventArgs> draw)
+        => Event(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h, static _ => null, static _ => null, draw);
 
     private static ConduitChannel Conduit(Func<DisplayConduit> made) => new() { Attach = (_, _) => IO.lift(() => Some(made())) };
 
     private static ConduitChannel Event<TArgs>(
-        Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Func<TArgs, RhinoViewport?> viewport, Func<TArgs, RhinoObject?> drawn, Action<TArgs> draw) =>
-        new() {
+        Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Func<TArgs, RhinoViewport?> viewport, Func<TArgs, RhinoObject?> drawn, Action<TArgs> draw)
+        => new() {
             Attach = (definition, shows) => use(() => {
                 HashSet<Guid> ids = toHashSet(definition.Scope.Objects);
                 EventHandler<TArgs> handler = (_, args) => {
@@ -91,13 +91,13 @@ public sealed record ObjectScope {
     public ObjectSelection Selection { get; init; }
     public Seq<Guid> Objects { get; init; }
 
-    internal bool Holds(RhinoObject obj, HashSet<Guid> ids) =>
-        (Geometry is ObjectType.AnyObject || (obj.ObjectType & Geometry) is not ObjectType.None)
+    internal bool Holds(RhinoObject obj, HashSet<Guid> ids)
+        => (Geometry is ObjectType.AnyObject || (obj.ObjectType & Geometry) is not ObjectType.None)
         && AcceptsSelection(obj)
         && (ids.IsEmpty || ids.Contains(obj.Id));
 
-    internal bool AcceptsSelection(RhinoObject obj) =>
-        Selection switch {
+    internal bool AcceptsSelection(RhinoObject obj)
+        => Selection switch {
             ObjectSelection.Any => true,
             ObjectSelection.Selected => obj.IsSelected(checkSubObjects: false) is not 0,
             ObjectSelection.SelectedIncludingSubobjects => obj.IsSelected(checkSubObjects: true) is not 0,
@@ -131,8 +131,8 @@ public abstract partial record ConduitBinding {
 
     public sealed record Bound(RhinoDoc Document, IterableNE<ViewportSet> Sets, bool Exclusive) : ConduitBinding;
 
-    internal IO<Seq<RhinoDoc>> Documents =>
-        IO.lift(() => Switch(everywhere: static _ => Conversions.Rows(RhinoDoc.OpenDocuments()), bound: static bound => Seq(bound.Document)));
+    internal IO<Seq<RhinoDoc>> Documents
+        => IO.lift(() => Switch(everywhere: static _ => Conversions.Rows(RhinoDoc.OpenDocuments()), bound: static bound => Seq(bound.Document)));
 }
 
 public sealed record ConduitDefinition(Seq<ConduitChannel> Channels) {
@@ -145,8 +145,8 @@ public sealed record ConduitDefinition(Seq<ConduitChannel> Channels) {
     public Option<Interval> Depth { get; init; }
     public Option<Atom<Seq<ObjectLook>>> Looks { get; init; }
 
-    internal bool Holds(RhinoViewport viewport) =>
-        Space is ActiveSpace.None || Space == (viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace);
+    internal bool Holds(RhinoViewport viewport)
+        => Space is ActiveSpace.None || Space == (viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -200,8 +200,8 @@ file sealed class FrameBufferConduit(Action<Size, ReadOnlySpan<byte>> read) : Di
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Conduits {
-    public static IO<Unit> Enable(ConduitDefinition definition, RedrawPolicy redraw) =>
-        from scope in IO.env
+    public static IO<Unit> Enable(ConduitDefinition definition, RedrawPolicy redraw)
+        => from scope in IO.env
         from shown in IO.lift(static () => Atom(HashSet<Guid>()))
         from slots in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
         from made in definition.Channels.TraverseM(channel => channel.Attach(definition, viewport => Shows(definition.Binding, shown.Value, viewport))).As()
@@ -219,8 +219,8 @@ public static class Conduits {
         from installed in refresh
         select unit;
 
-    private static HostEvent<Unit> ViewsChanged(RhinoDoc document) =>
-        Subscriptions.Merged(
+    private static HostEvent<Unit> ViewsChanged(RhinoDoc document)
+        => Subscriptions.Merged(
             Subscriptions.Merged(
                     Subscriptions.On<ViewEventArgs>(static h => RhinoView.Create += h, static h => RhinoView.Create -= h),
                     Subscriptions.On<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h),
@@ -229,8 +229,8 @@ public static class Conduits {
                 .Documents(static args => args.View.Document).In(document.RuntimeSerialNumber).Signal,
             Viewports.s_activeDetailChanged.In(document.RuntimeSerialNumber).Signal);
 
-    private static HostEvent<Unit> SelectionChanged(ConduitBinding binding) =>
-        Subscriptions.Merged(
+    private static HostEvent<Unit> SelectionChanged(ConduitBinding binding)
+        => Subscriptions.Merged(
             Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
                 .Choose(static args => Conversions.Serial(args.Document)),
             Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h)
@@ -244,8 +244,8 @@ public static class Conduits {
             .Coalesced(static _ => unit, static _ => unit)
             .Signal;
 
-    private static bool Shows(ConduitBinding binding, HashSet<Guid> shown, RhinoViewport viewport) =>
-        binding.Switch(
+    private static bool Shows(ConduitBinding binding, HashSet<Guid> shown, RhinoViewport viewport)
+        => binding.Switch(
             (Shown: shown, Viewport: viewport),
             everywhere: static (_, _) => true,
             bound: static (state, bound) => state.Viewport.ParentView?.Document?.RuntimeSerialNumber == bound.Document.RuntimeSerialNumber
@@ -260,8 +260,8 @@ public static class Conduits {
         return conduit;
     }
 
-    private static IO<Unit> Rebound(ConduitDefinition definition, Seq<DisplayConduit> conduits, Atom<HashSet<Guid>> shown, Ref<Option<Owned<Unit>>> slots) =>
-        definition.Binding.Switch(
+    private static IO<Unit> Rebound(ConduitDefinition definition, Seq<DisplayConduit> conduits, Atom<HashSet<Guid>> shown, Ref<Option<Owned<Unit>>> slots)
+        => definition.Binding.Switch(
             (Definition: definition, Conduits: conduits, Shown: shown, Slots: slots),
             everywhere: static (state, _) =>
                 from hosted in Products.Replace(state.Slots, Hosted(state.Definition, 0u, [], exclusive: false))
@@ -286,8 +286,8 @@ public static class Conduits {
                     select unit);
             });
 
-    private static IO<Unit> Hosted(ConduitDefinition definition, uint document, Seq<Guid> ports, bool exclusive) =>
-        from looks in IO.lift(() => definition.Looks.Map(static held => held.Value).IfNone([]))
+    private static IO<Unit> Hosted(ConduitDefinition definition, uint document, Seq<Guid> ports, bool exclusive)
+        => from looks in IO.lift(() => definition.Looks.Map(static held => held.Value).IfNone([]))
         let lists = definition.Channels.Choose(static channel => Optional(channel.Widget))
         let configured = definition.Lighting.IsSome || !definition.Clipping.IsEmpty || definition.Depth.IsSome || !looks.IsEmpty
         let requests = lists.IsEmpty
@@ -301,8 +301,8 @@ public static class Conduits {
         select unit;
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<rasm_rhino_handle> Added(ShownWidget? list, ConduitDefinition settings, bool configured, Seq<ObjectLook> looks, uint document, Seq<Guid> ports, bool exclusive) =>
-        Native.Acquire((document, ports), (session, attached) => {
+    private static unsafe IO<rasm_rhino_handle> Added(ShownWidget? list, ConduitDefinition settings, bool configured, Seq<ObjectLook> looks, uint document, Seq<Guid> ports, bool exclusive)
+        => Native.Acquire((document, ports), (session, attached) => {
             Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting = configured ? settings.Lighting : None;
             using SimpleArrayGeometryPointer lights = new(lighting.Map(static value => value.Lights).IfNone([]));
             Seq<Plane> clipping = configured ? settings.Clipping : [];
@@ -330,6 +330,7 @@ public static class Conduits {
                     firstObject += scope.Objects.Count;
                     firstEffect += rowEffects.Length;
                 }
+
                 rasm_rhino_conduit conduit = new() {
                     viewports = viewports, viewport_count = (nuint)ports.Count,
                     looks = rows, look_count = (nuint)rules.Length,
@@ -348,8 +349,8 @@ public static class Conduits {
 
     private static rasm_rhino_color ColorOf(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 
-    private static rasm_rhino_look_effect Effect(LookEffect effect) =>
-        effect.Switch<rasm_rhino_look_effect>(
+    private static rasm_rhino_look_effect Effect(LookEffect effect)
+        => effect.Switch<rasm_rhino_look_effect>(
             tinted: static held => new() { kind = rasm_rhino_look_kind.tinted, data = new() { tint = ColorOf(held.Color) } },
             faded: static held => new() { kind = rasm_rhino_look_kind.faded, data = new() { fade = new() { toward = ColorOf(held.Toward), amount = held.Amount } } },
             dithered: static held => new() { kind = rasm_rhino_look_kind.dithered, data = new() { dither = held.Amount } },
@@ -358,6 +359,6 @@ public static class Conduits {
             placed: static held => new() { kind = rasm_rhino_look_kind.placed, data = new() { pose = held.Motion } },
             hidden: static _ => new() { kind = rasm_rhino_look_kind.hidden });
 
-    private static IO<Unit> Redrawn(ConduitBinding binding, RedrawPolicy redraw, IO<Unit> change) =>
-        binding.Documents.Bind(docs => docs.Fold(change, (body, doc) => Commits.WithinRedraw(doc, redraw, body)));
+    private static IO<Unit> Redrawn(ConduitBinding binding, RedrawPolicy redraw, IO<Unit> change)
+        => binding.Documents.Bind(docs => docs.Fold(change, (body, doc) => Commits.WithinRedraw(doc, redraw, body)));
 }

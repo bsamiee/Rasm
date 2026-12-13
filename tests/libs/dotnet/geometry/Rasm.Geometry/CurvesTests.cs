@@ -12,8 +12,8 @@ public sealed class CurvesTests {
     // --- [PARAMETER_SPAN]
 
     [Fact]
-    public void ParameterSpanRejectsInvalidOrderNonFiniteAndOverflowingBounds() =>
-        Assert.All(Seq<(double Start, double End, GeometryRule Expected)>(
+    public void ParameterSpanRejectsInvalidOrderNonFiniteAndOverflowingBounds()
+        => Assert.All(Seq<(double Start, double End, GeometryRule Expected)>(
             (2d, 2d, GeometryRule.Order),
             (3d, 1d, GeometryRule.Order),
             (double.NaN, 1d, GeometryRule.Range),
@@ -116,8 +116,8 @@ public sealed class CurvesTests {
     }
 
     [Fact]
-    public void SuperformulaRejectsInvalidCountsZeroAndNonFiniteExponentsOrRadii() =>
-        Assert.All(Seq<(int Num, int Den, double N1, double N2, double N3, double A, double B, GeometryRule Expected)>(
+    public void SuperformulaRejectsInvalidCountsZeroAndNonFiniteExponentsOrRadii()
+        => Assert.All(Seq<(int Num, int Den, double N1, double N2, double N3, double A, double B, GeometryRule Expected)>(
             (0, 1, 1d, 1d, 1d, 1d, 1d, GeometryRule.Count),
             (1, 0, 1d, 1d, 1d, 1d, 1d, GeometryRule.Count),
             (4, 1, 0d, 1d, 1d, 1d, 1d, GeometryRule.Range),

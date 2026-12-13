@@ -62,8 +62,8 @@ public sealed class BezierTests {
     [InlineData(double.NaN, 0d, 0d)]
     [InlineData(0d, double.PositiveInfinity, 0d)]
     [InlineData(0d, 0d, double.NegativeInfinity)]
-    public void TcbRejectsNonFiniteParameters(double tension, double continuity, double bias) =>
-        Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d), new(1d, 0d, 0d)], tension, continuity, bias, closed: false), GeometryRule.Range);
+    public void TcbRejectsNonFiniteParameters(double tension, double continuity, double bias)
+        => Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d), new(1d, 0d, 0d)], tension, continuity, bias, closed: false), GeometryRule.Range);
 
     // --- [CONICS]
 
@@ -74,8 +74,8 @@ public sealed class BezierTests {
     [InlineData(1.25d)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public void ConicRhoRejectsEndpointsOutsideZeroOneAndNonFinite(double value) =>
-        Expect.FailedReason(ConicRho.Validated(value), GeometryRule.Range);
+    public void ConicRhoRejectsEndpointsOutsideZeroOneAndNonFinite(double value)
+        => Expect.FailedReason(ConicRho.Validated(value), GeometryRule.Range);
 
     [Theory]
     [InlineData(double.Epsilon, double.Epsilon)]
@@ -110,8 +110,8 @@ public sealed class BezierTests {
     [InlineData(1d, 0d)]
     [InlineData(double.NaN, 1d)]
     [InlineData(1d, double.PositiveInfinity)]
-    public void HyperbolaRejectsInvalidSemiAxes(double a, double b) =>
-        Expect.FailedReason(RationalQuadratic.Hyperbola(a, b, ParameterSpan.Validated(-1d, 1d).ThrowIfFail()), GeometryRule.Range);
+    public void HyperbolaRejectsInvalidSemiAxes(double a, double b)
+        => Expect.FailedReason(RationalQuadratic.Hyperbola(a, b, ParameterSpan.Validated(-1d, 1d).ThrowIfFail()), GeometryRule.Range);
 
     [Theory]
     [InlineData(-800d, 800d)]
@@ -194,8 +194,8 @@ public sealed class BezierTests {
         return ((arc.Start * b0) + (arc.Apex * b1) + (arc.End * b2)) / (b0 + b1 + b2);
     }
 
-    internal static double EvalPower(Matrix<double> coefficients, double u, double v) =>
-        (from i in Enumerable.Range(0, coefficients.RowCount)
+    internal static double EvalPower(Matrix<double> coefficients, double u, double v)
+        => (from i in Enumerable.Range(0, coefficients.RowCount)
          from j in Enumerable.Range(0, coefficients.ColumnCount)
          select coefficients[i, j] * double.Pow(u, i) * double.Pow(v, j)).Sum();
 

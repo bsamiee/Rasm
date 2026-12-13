@@ -11,16 +11,16 @@ public static class PlugInRegistry {
 
     // --- [READS]
 
-    public static IO<Seq<PlugInInfo>> InstalledPlugIns =>
-        Products.Many(static () => PlugIn.GetInstalledPlugIns().Keys.Select(PlugIn.GetPlugInInfo), required: false);
+    public static IO<Seq<PlugInInfo>> InstalledPlugIns
+        => Products.Many(static () => PlugIn.GetInstalledPlugIns().Keys.Select(PlugIn.GetPlugInInfo), required: false);
 
-    public static Fin<Guid> Identity(Assembly plugIn) =>
-        from declared in Optional(plugIn.GetCustomAttribute<GuidAttribute>()).ToFin(Fault.Of(RhinoReason.Missing, plugIn))
+    public static Fin<Guid> Identity(Assembly plugIn)
+        => from declared in Optional(plugIn.GetCustomAttribute<GuidAttribute>()).ToFin(Fault.Of(RhinoReason.Missing, plugIn))
         from id in parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, plugIn))
         select id;
 
-    public static Seq<Type> Types(Assembly plugIn) =>
-        toSeq(Try.lift<Type?[]>(plugIn.GetTypes).Run()
+    public static Seq<Type> Types(Assembly plugIn)
+        => toSeq(Try.lift<Type?[]>(plugIn.GetTypes).Run()
                 .BindFail(static error => error.Exception.Case is ReflectionTypeLoadException { Types: var loaded } ? loaded : error)
                 .ThrowIfFail())
             .Choose(Optional);
@@ -36,8 +36,8 @@ public static class PlugInRegistry {
 
     // --- [LOADS]
 
-    public static IO<Guid> LoadPlugIn(InputPath path) =>
-        IO.lift(Fin<Guid> () => Optional(PlugIn.GetPlugInInfo(PlugIn.IdFromPath(path))).Filter(static info => info.IsLoaded).Match(
+    public static IO<Guid> LoadPlugIn(InputPath path)
+        => IO.lift(Fin<Guid> () => Optional(PlugIn.GetPlugInInfo(PlugIn.IdFromPath(path))).Filter(static info => info.IsLoaded).Match(
             Some: static Fin<Guid> (info) => info.Id,
             None: () => PlugIn.LoadPlugIn(path, out Guid loaded) switch {
                 LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded => loaded,
@@ -46,16 +46,16 @@ public static class PlugInRegistry {
 
     public static IO<Unit> LoadPlugIns(Seq<Guid> ids) => Products.Each(ids.Map(LoadInstalled)).Map(unit);
 
-    private static IO<Unit> LoadInstalled(Guid id) =>
-        from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
+    private static IO<Unit> LoadInstalled(Guid id)
+        => from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
         from silent in IO.lift(Fault.Unless(info.LoadsSilently, RhinoReason.Unavailable, id))
         from loaded in when(!info.IsLoaded, Products.Accepted(() => PlugIn.LoadPlugIn(id))).As()
         select unit;
 
     // --- [PROTECTION]
 
-    public static IO<Unit> SetLoadProtection(Guid id, bool loadSilently) =>
-        from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
+    public static IO<Unit> SetLoadProtection(Guid id, bool loadSilently)
+        => from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
         let changed = info.LoadsSilently != loadSilently
         from loaded in IO.lift(Fault.Unless(!changed || !info.IsLoaded, RhinoReason.Unavailable, id))
         from written in when(changed, IO.lift(() => PlugIn.SetLoadProtection(id, loadSilently))).As()

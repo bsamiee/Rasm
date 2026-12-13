@@ -134,8 +134,8 @@ public sealed class ColorimetryAndGamutTests {
 
     // --- [FIXTURES]
 
-    private static void AssertMatrixClose(Matrix4x4 expected, Matrix4x4 actual, float tolerance) =>
-        Assert.All(
+    private static void AssertMatrixClose(Matrix4x4 expected, Matrix4x4 actual, float tolerance)
+        => Assert.All(
             from row in Enumerable.Range(0, 4)
             from col in Enumerable.Range(0, 4)
             select (row, col),

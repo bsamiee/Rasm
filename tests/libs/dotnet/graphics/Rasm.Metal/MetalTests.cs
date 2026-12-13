@@ -90,12 +90,12 @@ public sealed partial class MetalTests {
 
     // --- [PIXELS]
 
-    internal static Vector4[] Samples(PixelExtent extent, float scale) =>
-        [.. Enumerable.Range(0, extent.Width * extent.Height)
+    internal static Vector4[] Samples(PixelExtent extent, float scale)
+        => [.. Enumerable.Range(0, extent.Width * extent.Height)
             .Select(index => new Vector4(scale * (1 << (index % 5)), index % extent.Width * 0.25f, index / extent.Width * 0.5f, 0.25f))];
 
-    internal static PixelPass.Data Data(Vector4[] pixels, PixelExtent extent) =>
-        new(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => pixels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))));
+    internal static PixelPass.Data Data(Vector4[] pixels, PixelExtent extent)
+        => new(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => pixels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))));
 
     internal static IMTLTexture Texture(IMTLDevice device, PixelExtent extent, ReadOnlySpan<Vector4> pixels) {
         using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);

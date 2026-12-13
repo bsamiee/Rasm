@@ -30,8 +30,8 @@ public static class Flattening {
 
     // --- [UNROLLING]
 
-    public static IO<UnrollResult> Unroll(Tolerances tolerances, UnrollSource source, Option<double> explode, Seq<Curve> curves, Seq<Point3d> points, Seq<TextDot> dots) =>
-        from unroller in IO.lift(() => {
+    public static IO<UnrollResult> Unroll(Tolerances tolerances, UnrollSource source, Option<double> explode, Seq<Curve> curves, Seq<Point3d> points, Seq<TextDot> dots)
+        => from unroller in IO.lift(() => {
             Unroller created = source.Switch(surface: static surface => new Unroller(surface), brep: static brep => new Unroller(brep));
             (created.AbsoluteTolerance, created.RelativeTolerance, created.ExplodeOutput) = (tolerances.Absolute, tolerances.Relative, explode.IsSome);
             explode.Iter(spacing => created.ExplodeSpacing = spacing);
@@ -51,8 +51,8 @@ public static class Flattening {
 
     // --- [SQUISHING]
 
-    public static IO<SquishResult> Squish(SquishSource source, SquishParameters parameters, Seq<GeometryBase> marks) =>
-        from squisher in use(static () => new Squisher())
+    public static IO<SquishResult> Squish(SquishSource source, SquishParameters parameters, Seq<GeometryBase> marks)
+        => from squisher in use(static () => new Squisher())
         from squished in source.Switch(
             (Squisher: squisher, Parameters: parameters, Marks: marks),
             surface: static (run, surface) => Marked(flatMarks => run.Squisher.SquishSurface(run.Parameters, surface, run.Marks, flatMarks)),
@@ -64,13 +64,13 @@ public static class Flattening {
             Conversions.Rows(squisher.GetLengthConstrained2dLines()).Zip(Conversions.Rows(squisher.GetLengthConstrained3dLines())),
             Conversions.Rows(squisher.GetAreaConstrainedTrianglesIndices()));
 
-    public static IO<Seq<(GeometryBase Flat, Option<GeometryBase> Source)>> SquishBack(GeometryBase squished, Seq<GeometryBase> marks) =>
-        from back in IO.lift(() => Conversions.Required(Squisher.SquishBack2dMarks(squished, marks)))
+    public static IO<Seq<(GeometryBase Flat, Option<GeometryBase> Source)>> SquishBack(GeometryBase squished, Seq<GeometryBase> marks)
+        => from back in IO.lift(() => Conversions.Required(Squisher.SquishBack2dMarks(squished, marks)))
         from slots in Slots(back)
         select marks.Zip(slots);
 
-    private static IO<(GeometryBase Flat, Seq<Option<GeometryBase>> Marks)> Marked(Func<List<GeometryBase>, GeometryBase?> squish, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        from flatMarks in IO.lift(static () => new List<GeometryBase>())
+    private static IO<(GeometryBase Flat, Seq<Option<GeometryBase>> Marks)> Marked(Func<List<GeometryBase>, GeometryBase?> squish, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => from flatMarks in IO.lift(static () => new List<GeometryBase>())
         from flat in Products.Of(() => squish(flatMarks), member, line)
         from slots in Slots(flatMarks)
         select (Flat: flat, Marks: slots);
@@ -79,8 +79,8 @@ public static class Flattening {
 
     // --- [UNWRAPPING]
 
-    public static IO<Seq<Mesh>> Unwrap(Seq<Mesh> meshes, MeshUnwrapMethod method, Option<Plane> symmetry) =>
-        from copies in Products.Each(meshes.Map(static mesh => Products.Copied(mesh)))
+    public static IO<Seq<Mesh>> Unwrap(Seq<Mesh> meshes, MeshUnwrapMethod method, Option<Plane> symmetry)
+        => from copies in Products.Each(meshes.Map(static mesh => Products.Copied(mesh)))
         from unwrapped in (from unwrapper in use(() => new MeshUnwrapper(copies))
                            from configured in IO.lift(() => symmetry.Iter(plane => unwrapper.SymmetryPlane = plane))
                            from applied in Products.Accepted(() => unwrapper.Unwrap(method))

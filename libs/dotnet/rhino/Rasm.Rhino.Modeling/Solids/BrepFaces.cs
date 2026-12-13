@@ -34,8 +34,8 @@ public abstract partial record FaceBendConstraint {
         closed: static item => Constraint(rasm_rhino_bend_constraint_kind.closed_side, (int)item.Side),
         seam: static item => Constraint(rasm_rhino_bend_constraint_kind.seam, (int)item.Side));
 
-    private static (rasm_rhino_bend_constraint, GeometryBase?) Constraint(rasm_rhino_bend_constraint_kind kind, int component, GeometryBase? target = null) =>
-        (new() { kind = kind, trim_or_side = component }, target);
+    private static (rasm_rhino_bend_constraint, GeometryBase?) Constraint(rasm_rhino_bend_constraint_kind kind, int component, GeometryBase? target = null)
+        => (new() { kind = kind, trim_or_side = component }, target);
 }
 
 public enum EdgeTangentMode { Automatic = 0, Isocurve = 1, Perpendicular = 2 }
@@ -47,8 +47,8 @@ public sealed record EdgeChainSample(Point3d Point, Vector3d Tangent, Vector3d B
 
 public static class BrepFaces {
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<NurbsSurface> Bend(Tolerances tolerances, BrepFace face, Seq<FaceBendConstraint> constraints, Option<TimeSpan> timeLimit = default) =>
-        from source in Native.WithGeometry([face], () => Fin.Succ((face.Brep, face.FaceIndex)))
+    public static unsafe IO<NurbsSurface> Bend(Tolerances tolerances, BrepFace face, Seq<FaceBendConstraint> constraints, Option<TimeSpan> timeLimit = default)
+        => from source in Native.WithGeometry([face], () => Fin.Succ((face.Brep, face.FaceIndex)))
         let lowered = constraints.Map(static constraint => constraint.Lowered).Strict()
         from surface in Native.Made<NurbsSurface>(nameof(Bend), [source.Brep, .. lowered.Select(static constraint => constraint.Target).OfType<GeometryBase>()], (_, made) => {
             rasm_rhino_bend_constraint[] rows = [.. lowered.Map(static constraint => constraint.Row with {
@@ -61,8 +61,8 @@ public static class BrepFaces {
         select surface;
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<EdgeChainSample> Along(Brep brep, Seq<(int Trim, bool Reversed)> chain, double normalized, EdgeTangentMode mode) =>
-        Native.WithGeometry([brep], () => {
+    public static unsafe IO<EdgeChainSample> Along(Brep brep, Seq<(int Trim, bool Reversed)> chain, double normalized, EdgeTangentMode mode)
+        => Native.WithGeometry([brep], () => {
             rasm_rhino_edge_link[] rows = [.. chain.Map(static link => new rasm_rhino_edge_link { trim = link.Trim, reversed = link.Reversed })];
             fixed (rasm_rhino_edge_link* first = rows) {
                 rasm_rhino_edge_tangents result = default;

@@ -34,8 +34,8 @@ public sealed partial class FileExtension {
 
     public static Fin<FileExtension> Validated(string value) => TryCreate(value, out FileExtension? extension, out Fault<RhinoReason>? fault) ? extension : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        validationError = value is [Mark, _, ..] && !value.AsSpan(1).ContainsAny(NamePart.s_reserved) && !value.AsSpan(1).Contains(Mark) ? null : Fault.Of(RhinoReason.Unqualified, value);
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
+        => validationError = value is [Mark, _, ..] && !value.AsSpan(1).ContainsAny(NamePart.s_reserved) && !value.AsSpan(1).Contains(Mark) ? null : Fault.Of(RhinoReason.Unqualified, value);
 }
 
 [ValueObject<int>]
@@ -49,8 +49,8 @@ public sealed partial class OutputVersion : IMinMaxValue<OutputVersion> {
 
     public static Fin<OutputVersion> Validated(int value) => TryCreate(value, out OutputVersion? version, out Fault<RhinoReason>? fault) ? version : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref int value) =>
-        validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.OutOfRange, value);
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref int value)
+        => validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.OutOfRange, value);
 }
 
 [ValueObject<int>]
@@ -62,8 +62,8 @@ public sealed partial class SequenceNumber : IMinMaxValue<SequenceNumber> {
 
     public static Fin<SequenceNumber> Validated(int value) => TryCreate(value, out SequenceNumber? number, out Fault<RhinoReason>? fault) ? number : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref int value) =>
-        validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.OutOfRange, value);
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref int value)
+        => validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.OutOfRange, value);
 }
 
 [RegularUnion]
@@ -80,8 +80,8 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
 public sealed record OutputConvention(char Separator, string VersionMark, int VersionDigits, int SequenceDigits) {
     public static OutputConvention Default { get; } = new('_', "v", 3, 4);
 
-    public string Compose(NamePart stem, OutputName name, Option<OutputVersion> version) =>
-        string.Concat([
+    public string Compose(NamePart stem, OutputName name, Option<OutputVersion> version)
+        => string.Concat([
             string.Join(Separator, [stem, .. name.Scope, .. version.ToSeq().Map(held => VersionMark + ((int)held).ToString(CultureInfo.InvariantCulture).PadLeft(VersionDigits, '0')), .. name.Parts]),
             .. name.Number.ToSeq().Map(held => FileExtension.Mark + ((int)held).ToString(CultureInfo.InvariantCulture).PadLeft(SequenceDigits, '0')),
             name.Extension,
@@ -106,8 +106,8 @@ public abstract partial record OutputFolder : IConvertible<string> {
 
     public sealed record BesideDocument(Seq<NamePart> Segments) : OutputFolder;
 
-    public static Fin<OutputFolder> Validated(string value) =>
-        value.StartsWith(DocumentMark, StringComparison.Ordinal)
+    public static Fin<OutputFolder> Validated(string value)
+        => value.StartsWith(DocumentMark, StringComparison.Ordinal)
             ? toSeq(value[DocumentMark.Length..].Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)).Traverse(NamePart.Validated).As()
                 .Map(static segments => (OutputFolder)new BesideDocument(segments))
             : new Absolute(value);
@@ -118,8 +118,8 @@ public abstract partial record OutputFolder : IConvertible<string> {
         absolute: static absolute => absolute.Folder,
         besideDocument: static beside => DocumentMark + string.Join('/', beside.Segments));
 
-    public Fin<string> Of(Option<string> saved) =>
-        Switch(saved,
+    public Fin<string> Of(Option<string> saved)
+        => Switch(saved,
             absolute: static (_, absolute) => Path.IsPathFullyQualified(absolute.Folder) ? absolute.Folder : Fault.Of(RhinoReason.Unqualified, absolute.Folder),
             besideDocument: static (documentPath, beside) => Conversions.Required(documentPath).Map(path => Path.Join([Path.GetDirectoryName(path), .. beside.Segments])));
 }
@@ -132,8 +132,8 @@ public abstract partial record Stem : IConvertible<string> {
 
     public sealed record Literal(NamePart Value) : Stem;
 
-    public static Fin<Stem> Validated(string value) =>
-        Conversions.Present(value).Match(
+    public static Fin<Stem> Validated(string value)
+        => Conversions.Present(value).Match(
             Some: static named => NamePart.Validated(named).Map(static part => (Stem)new Literal(part)),
             None: static () => new DocumentName());
 
@@ -143,8 +143,8 @@ public abstract partial record Stem : IConvertible<string> {
         documentName: static _ => "",
         literal: static literal => (string)literal.Value);
 
-    public Fin<NamePart> Of(Option<string> saved) =>
-        Switch(saved,
+    public Fin<NamePart> Of(Option<string> saved)
+        => Switch(saved,
             documentName: static (documentPath, _) => Conversions.Required(documentPath).Bind(static path => NamePart.Validated(Path.GetFileNameWithoutExtension(path))),
             literal: static (_, literal) => literal.Value);
 }
@@ -155,19 +155,19 @@ public static class Destinations {
 
     // --- [RESOLUTION]
 
-    public static IO<Seq<(OutputName Name, OutputPath Path)>> Preview(RhinoDoc document, OutputFolder folder, Stem stem, bool overwrite, OutputConvention convention, Seq<OutputName> names) =>
-        Planned(document, folder, stem, overwrite, convention, names).Map(static planned => planned.Placed);
+    public static IO<Seq<(OutputName Name, OutputPath Path)>> Preview(RhinoDoc document, OutputFolder folder, Stem stem, bool overwrite, OutputConvention convention, Seq<OutputName> names)
+        => Planned(document, folder, stem, overwrite, convention, names).Map(static planned => planned.Placed);
 
-    public static IO<Seq<(OutputName Name, OutputPath Path)>> Resolve(RhinoDoc document, OutputFolder folder, Stem stem, bool overwrite, OutputConvention convention, Seq<OutputName> names) =>
-        from planned in Planned(document, folder, stem, overwrite, convention, names)
+    public static IO<Seq<(OutputName Name, OutputPath Path)>> Resolve(RhinoDoc document, OutputFolder folder, Stem stem, bool overwrite, OutputConvention convention, Seq<OutputName> names)
+        => from planned in Planned(document, folder, stem, overwrite, convention, names)
         from created in unless(planned.Placed.IsEmpty, FilePublication.Faulted(planned.Folder, RhinoReason.Unwritable, IO.lift(() => ignore(Directory.CreateDirectory(planned.Folder))))).As()
         select planned.Placed;
 
     // --- [PLANNING]
 
     private static IO<(string Folder, Seq<(OutputName Name, OutputPath Path)> Placed)> Planned(
-        RhinoDoc document, OutputFolder folder, Stem stem, bool overwrite, OutputConvention convention, Seq<OutputName> names) =>
-        from saved in IO.lift(() => Conversions.Present(document.Path))
+        RhinoDoc document, OutputFolder folder, Stem stem, bool overwrite, OutputConvention convention, Seq<OutputName> names)
+        => from saved in IO.lift(() => Conversions.Present(document.Path))
         from location in IO.lift((folder.Of(saved), stem.Of(saved)).Apply(static (path, part) => (Folder: path, Stem: part)).As())
         let fresh = names.Filter(static name => name.Version is OutputVersioning.Next).Map(static name => name.Scope).Distinct()
         from entries in FilePublication.Faulted(location.Folder, RhinoReason.Unreadable, IO.lift(() =>

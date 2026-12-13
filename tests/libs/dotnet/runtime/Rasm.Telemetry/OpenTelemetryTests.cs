@@ -32,12 +32,12 @@ public sealed class OpenTelemetryTests {
     [InlineData("darkroom", "log-level", "DARKROOM_LOG_LEVEL")]
     [InlineData("3d-app", "a.b/c", "_3D_APP_A_B_C")]
     [InlineData("app", "café", "APP_CAF_")]
-    public void ProcessEnvironmentKeyNormalizesIdentifiers(string? program, string name, string expected) =>
-        Assert.Equal(expected, ProcessEnvironment.Key(Optional(program), name));
+    public void ProcessEnvironmentKeyNormalizesIdentifiers(string? program, string name, string expected)
+        => Assert.Equal(expected, ProcessEnvironment.Key(Optional(program), name));
 
     [Fact]
-    public void ProcessEnvironmentKeyAlwaysProducesValidShellVariableName() =>
-        Gen.String.Select(Gen.String).Sample(static (program, name) => {
+    public void ProcessEnvironmentKeyAlwaysProducesValidShellVariableName()
+        => Gen.String.Select(Gen.String).Sample(static (program, name) => {
             string key = ProcessEnvironment.Key(program.Length is 0 ? None : Some(program), name);
             Assert.NotEmpty(key);
             Assert.False(char.IsAsciiDigit(key[0]));

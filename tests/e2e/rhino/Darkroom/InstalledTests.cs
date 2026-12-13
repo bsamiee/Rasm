@@ -59,8 +59,8 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         output.WriteLine(await Desktop.CheckedAsync(probe, cancellation));
     }
 
-    private static IEnumerable<string> RenderedImages(string directory) =>
-        Directory.EnumerateFiles(directory).Where(static path => Path.GetExtension(path) is ".png" or ".exr");
+    private static IEnumerable<string> RenderedImages(string directory)
+        => Directory.EnumerateFiles(directory).Where(static path => Path.GetExtension(path) is ".png" or ".exr");
 
     private static CancellationTokenSource Deadline() {
         CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -89,7 +89,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         return Convert.ToHexString(SHA256.HashData(file));
     }
 
-    private static string Image(string directory, string scene, int frame, string extension) =>
-        Assert.Single(Directory.GetFiles(directory, $"{scene}_*.{extension}"),
+    private static string Image(string directory, string scene, int frame, string extension)
+        => Assert.Single(Directory.GetFiles(directory, $"{scene}_*.{extension}"),
             path => int.TryParse(Path.GetFileNameWithoutExtension(path).Split('.')[^1], NumberStyles.None, CultureInfo.InvariantCulture, out int number) && frame == number);
 }

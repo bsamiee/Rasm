@@ -81,8 +81,8 @@ public sealed class FilletsLoftsSweepsShellsTests {
     }
 
     [Fact]
-    public Task StraightLoftBetweenParallelSectionsHasTheAreaOfTheirRuledRectangle() =>
-        ModelGrid.Size.Select(ModelGrid.Size).SampleAsync(static async (width, height) => {
+    public Task StraightLoftBetweenParallelSectionsHasTheAreaOfTheirRuledRectangle()
+        => ModelGrid.Size.Select(ModelGrid.Size).SampleAsync(static async (width, height) => {
             using LineCurve first = new(new Point3d(0, 0, 3), new Point3d(width, 0, 3));
             using LineCurve second = new(new Point3d(0, height, 3), new Point3d(width, height, 3));
             using Brep loft = Assert.Single(await RhinoHost.RunAsync(new Loft([first, second]) { Type = LoftType.Straight }.ToBreps(ModelGrid.Model)));

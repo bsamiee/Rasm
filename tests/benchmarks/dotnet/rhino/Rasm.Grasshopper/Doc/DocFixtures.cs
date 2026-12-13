@@ -67,8 +67,8 @@ internal static class DocFixtures {
 
     internal static int Wires(int components) => (2 * Width) + 1 + (((2 * Width) - 1) * (Depth(components) - 1));
 
-    internal static IO<Ladder> Built(int components) =>
-        (from document in IO.lift(static () => Grasshopper2.Doc.Document.NewInertDocument())
+    internal static IO<Ladder> Built(int components)
+        => (from document in IO.lift(static () => Grasshopper2.Doc.Document.NewInertDocument())
          from head in Placed(document, new AffineStage(), new DeterministicLcg(371u), column: 0, row: Width / 2)
          from chains in toSeq(Range(0, Width)).TraverseM(chain => toSeq(Range(0, Depth(components)))
              .TraverseM(level => Placed(document, new AffineStage(), new DeterministicLcg(372u + (uint)((chain * 1_000) + level)), level + 1, chain)).As()).As()
@@ -93,8 +93,8 @@ internal static class DocFixtures {
         return head.Fold(0d, static (sum, value) => sum + value) + last.Bind(static chain => chain).Fold(0d, static (sum, value) => sum + value);
     }
 
-    private static IO<T> Placed<T>(Grasshopper2.Doc.Document document, T stage, DeterministicLcg rng, int column, int row) where T : Grasshopper2.Doc.IDocumentObject =>
-        from added in DocumentEdits.Add(document, stage)
+    private static IO<T> Placed<T>(Grasshopper2.Doc.Document document, T stage, DeterministicLcg rng, int column, int row) where T : Grasshopper2.Doc.IDocumentObject
+        => from added in DocumentEdits.Add(document, stage)
         from moved in IO.lift(() => {
             (double dx, DeterministicLcg next) = rng.NextRange(-40d, 40d);
             (double dy, _) = next.NextRange(-20d, 20d);
@@ -102,8 +102,8 @@ internal static class DocFixtures {
         })
         select added;
 
-    private static IO<Unit> Wired(AffineStage head, Seq<Seq<AffineStage>> chains, SumStage tail) =>
-        from fed in chains.TraverseM(chain => Connected(head.Parameters.Output(0), chain[0].Parameters.Input(0))).As()
+    private static IO<Unit> Wired(AffineStage head, Seq<Seq<AffineStage>> chains, SumStage tail)
+        => from fed in chains.TraverseM(chain => Connected(head.Parameters.Output(0), chain[0].Parameters.Input(0))).As()
         from carried in chains.Bind(static chain => chain.Zip(chain.Tail)).TraverseM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(0))).As()
         from crossed in chains.Zip(chains.Tail).Bind(static pair => pair.First.Zip(pair.Second.Tail))
             .TraverseM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(1))).As()

@@ -107,8 +107,8 @@ public static class Placements {
         (SnappingRule.AlignTopEdges, new ObjectPlacement.Align(Orientation.Vertical, 0f)),
         (SnappingRule.AlignBottomEdges, new ObjectPlacement.Align(Orientation.Vertical, 1f)));
 
-    public static Seq<Command> Commands =>
-        (s_edges.Map(static edge => (Func<SnappingSettings, ObjectPlacement>)(_ => edge.Align))
+    public static Seq<Command> Commands
+        => (s_edges.Map(static edge => (Func<SnappingSettings, ObjectPlacement>)(_ => edge.Align))
          + toSeq(LayoutAxis.Items).Bind(static axis => Seq<Func<SnappingSettings, ObjectPlacement>>(
              _ => new ObjectPlacement.Space(axis.Key, None),
              settings => new ObjectPlacement.Space(axis.Key, Some(axis.Gap(settings)))))
@@ -118,8 +118,8 @@ public static class Placements {
             canvas => IO.lift(static () => SnappingSettings.Current).Bind(settings => Selected(place(settings))(canvas)),
             enabled: static canvas => canvas.Document is { Objects.SelectedCount: > 0 }));
 
-    public static Func<Canvas, IO<Unit>> Selected(ObjectPlacement placement) =>
-        canvas =>
+    public static Func<Canvas, IO<Unit>> Selected(ObjectPlacement placement)
+        => canvas =>
             from document in IO.lift(() => Conversions.Required(canvas.Document, subject: placement.Verb))
             from arranged in Arrange(document, toSeq(document.Objects.SelectedObjects).Map(static item => item.InstanceId), Seq(placement))
             select unit;
@@ -128,8 +128,8 @@ public static class Placements {
 
     private sealed record Nudge(Document Document, HashMap<Guid, PivotAction> Started);
 
-    public static IO<Unit> Nudging(Canvas canvas, IO<bool> enabled) =>
-        from gesture in use(IO.lift(static () => Ref(Option<Nudge>.None)), Ended)
+    public static IO<Unit> Nudging(Canvas canvas, IO<bool> enabled)
+        => from gesture in use(IO.lift(static () => Ref(Option<Nudge>.None)), Ended)
         from pressed in Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => (
                 from direction in Direction(args.Key)
                 from step in args.Modifiers switch {
@@ -148,8 +148,8 @@ public static class Placements {
         from blurred in Subscriptions.Inline<EventArgs>(h => canvas.LostFocus += h, h => canvas.LostFocus -= h).Attach(_ => Ended(gesture))
         select unit;
 
-    private static Option<SizeF> Direction(Keys key) =>
-        key switch {
+    private static Option<SizeF> Direction(Keys key)
+        => key switch {
             Keys.Left => Some(new SizeF(-1f, 0f)),
             Keys.Right => Some(new SizeF(1f, 0f)),
             Keys.Up => Some(new SizeF(0f, -1f)),
@@ -159,7 +159,8 @@ public static class Placements {
 
     private static Unit Nudged(Canvas canvas, Document document, SizeF offset, Ref<Option<Nudge>> gesture, KeyEventArgs args) {
         Seq<IDocumentObject> rows = Rows(document, toHashSet(toSeq(document.Objects.SelectedObjects).Bind(item => Movable(document, item))));
-        if (rows.IsEmpty) return unit;
+        if (rows.IsEmpty)
+            return unit;
         atomic(() => gesture.Swap(held => Some(new Nudge(
             document, held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()).TryAddRange(rows.Map(static row => (row.InstanceId, new PivotAction(row))))))));
         rows.Iter(row => row.Attributes.Pivot += offset);
@@ -168,8 +169,8 @@ public static class Placements {
         return unit;
     }
 
-    private static IO<Unit> Ended(Ref<Option<Nudge>> gesture) =>
-        from held in gesture.Exchange(static _ => None)
+    private static IO<Unit> Ended(Ref<Option<Nudge>> gesture)
+        => from held in gesture.Exchange(static _ => None)
         from committed in held.Traverse(static nudge => DocumentEdits.Commit(nudge.Document, Named("Nudge", nudge.Started.Count), actions =>
             IO.lift(() => nudge.Started.Values.Iter(action => actions.Add(action))))).As()
         select unit;
@@ -178,8 +179,8 @@ public static class Placements {
 
     private sealed record WireLevel(Guid Source, Guid Target, float Offset);
 
-    public static IO<bool> Arrange(Document document, Seq<Guid> objects, Seq<ObjectPlacement> placements) =>
-        IO.lift(() => {
+    public static IO<bool> Arrange(Document document, Seq<Guid> objects, Seq<ObjectPlacement> placements)
+        => IO.lift(() => {
             Seq<IDocumentObject> rows = Rows(document, toHashSet(objects.Choose(id => Optional(document.Objects.Find(id))).Bind(item => Movable(document, item))))
                 .Filter(static row => row.Attributes.Snappable).Strict();
             HashMap<Guid, IDocumentObject> lookup = toHashMap(rows.Map(static row => (row.InstanceId, row)));
@@ -196,8 +197,8 @@ public static class Placements {
             HashMap<Guid, float> y = Along(LayoutAxis.Vertical, levels);
             return rows.Map(row => (Object: row, Pivot: new PointF(x[row.InstanceId], y[row.InstanceId]))).Filter(static move => move.Pivot != move.Object.Attributes.Pivot).Strict();
 
-            HashMap<Guid, float> Along(LayoutAxis axis, Memo<Seq<WireLevel>> wired) =>
-                new Arrangement(axis, rows, toHashMap(rows.Map(static row => (row.InstanceId, new Variable()))), SnappingSettings.Current, layers, wired).Solved(placements);
+            HashMap<Guid, float> Along(LayoutAxis axis, Memo<Seq<WireLevel>> wired)
+                => new Arrangement(axis, rows, toHashMap(rows.Map(static row => (row.InstanceId, new Variable()))), SnappingSettings.Current, layers, wired).Solved(placements);
         })
             .Bind(changed => changed.IsEmpty
                 ? IO.pure(value: false)
@@ -217,8 +218,8 @@ public static class Placements {
         };
     }
 
-    private static Seq<IDocumentObject> Rows(Document document, HashSet<Guid> objects) =>
-        toSeq(document.Objects.Forwards).Filter(item => objects.Contains(item.InstanceId)).Strict();
+    private static Seq<IDocumentObject> Rows(Document document, HashSet<Guid> objects)
+        => toSeq(document.Objects.Forwards).Filter(item => objects.Contains(item.InstanceId)).Strict();
 
     private sealed record Arrangement(
         LayoutAxis Axis, Seq<IDocumentObject> Rows, HashMap<Guid, Variable> Pivots, SnappingSettings Settings, Memo<Seq<Seq<IDocumentObject>>> Layers, Memo<Seq<WireLevel>> Levels) {
@@ -281,15 +282,15 @@ public static class Placements {
 
         // --- [CONSTRAINTS]
 
-        private Seq<Rule> Spaced(Seq<IDocumentObject> ordered, Option<int> gap) =>
-            gap.Match(
+        private Seq<Rule> Spaced(Seq<IDocumentObject> ordered, Option<int> gap)
+            => gap.Match(
                 Some: size => toSeq(ordered.Window(2, static pair => (A: pair[0], B: pair[1]))).Map(pair => Linked(Constraint.Equal(Between(pair.A, pair.B), size, Strength.Strong), pair.A, pair.B)),
                 None: () => toSeq(ordered.Window(3, static triple => (A: triple[0], B: triple[1], C: triple[2])))
                     .Map(triple => Linked(Constraint.Equal(Between(triple.A, triple.B), Between(triple.B, triple.C), Strength.Strong), triple.A, triple.B, triple.C))
                     + (ordered.Count > 2 ? Seq(ordered.Head, ordered.Last).Somes() : []).Map(end => new Rule(Kept(end, Strength.Strong), [])));
 
-        private Seq<Rule> Levelled() =>
-            Levels.Value.Map(wire => new Rule(Constraint.Equal(Pivots[wire.Target] - Pivots[wire.Source], wire.Offset, Strength.Medium), Seq(wire.Source, wire.Target)));
+        private Seq<Rule> Levelled()
+            => Levels.Value.Map(wire => new Rule(Constraint.Equal(Pivots[wire.Target] - Pivots[wire.Source], wire.Offset, Strength.Medium), Seq(wire.Source, wire.Target)));
 
         private Seq<(IDocumentObject A, IDocumentObject B)> Pairs(LayoutAxis axis) {
             HashMap<Guid, int> order = toHashMap(Rows.Map(static (row, index) => (row.InstanceId, index)));

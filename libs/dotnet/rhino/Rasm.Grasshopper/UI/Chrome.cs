@@ -18,8 +18,8 @@ public static class Chrome {
 
     // --- [COMMANDS]
 
-    public static Command Run(Nomen nomen, Func<Canvas, IO<Unit>> run, Keys shortcut = Keys.None, Func<Canvas, bool>? enabled = null) =>
-        fun((Canvas? canvas) => Optional(canvas).Filter(enabled ?? (static _ => true))) switch {
+    public static Command Run(Nomen nomen, Func<Canvas, IO<Unit>> run, Keys shortcut = Keys.None, Func<Canvas, bool>? enabled = null)
+        => fun((Canvas? canvas) => Optional(canvas).Filter(enabled ?? (static _ => true))) switch {
             var ready => new Command {
                 MenuText = nomen.Name,
                 ToolTip = nomen.Info,
@@ -30,8 +30,8 @@ public static class Chrome {
             },
         };
 
-    public static CheckCommand Toggle(Nomen nomen, Preference<bool> state) =>
-        new((sender, _) => Shown(nomen,
+    public static CheckCommand Toggle(Nomen nomen, Preference<bool> state)
+        => new((sender, _) => Shown(nomen,
             from active in state.Read
             from written in state.Write(!active)
             from shown in IO.lift(() => Optional(sender as CheckCommand).Iter(toggle => toggle.Checked = !active))
@@ -41,8 +41,8 @@ public static class Chrome {
             Tag = state,
         };
 
-    private static Unit Shown(Nomen nomen, IO<Unit> effect) =>
-        Session.Run(
+    private static Unit Shown(Nomen nomen, IO<Unit> effect)
+        => Session.Run(
             effect | @catch(
                 static error => !error.IsCancellation,
                 error => IO.lift(() => (error.IsExceptional
@@ -53,25 +53,28 @@ public static class Chrome {
 
     private static void Execute(Command command, FlexControl control) {
         command.CommandParameter = control;
-        if ((command.DelegatedCommand ?? command).CanExecute(control)) command.Execute();
+        if ((command.DelegatedCommand ?? command).CanExecute(control))
+            command.Execute();
     }
 
-    private static bool Refreshed(CheckCommand toggle) =>
-        toggle.Checked = toggle.Tag is Preference<bool> state ? Session.Run(state.Read, toggle.Checked) : toggle.Checked;
+    private static bool Refreshed(CheckCommand toggle)
+        => toggle.Checked = toggle.Tag is Preference<bool> state ? Session.Run(state.Read, toggle.Checked) : toggle.Checked;
 
-    private static Unit Updated(Seq<Command> commands, Action<Command, RelayCommand<Canvas>> relayed) =>
-        commands.Iter(command => {
-            if (command is CheckCommand toggle) Refreshed(toggle);
-            else if (command.DelegatedCommand is RelayCommand<Canvas> relay) relayed(command, relay);
+    private static Unit Updated(Seq<Command> commands, Action<Command, RelayCommand<Canvas>> relayed)
+        => commands.Iter(command => {
+            if (command is CheckCommand toggle)
+                Refreshed(toggle);
+            else if (command.DelegatedCommand is RelayCommand<Canvas> relay)
+                relayed(command, relay);
         });
 
     // --- [MENUS]
 
-    public static IO<Unit> Editor(Func<Editor, IO<Unit>> attach) =>
-        IO.lift(static () => Optional(Grasshopper2.UI.Editor.Instance)).Bind(present => present.Match(Some: attach, None: () => Built(attach)));
+    public static IO<Unit> Editor(Func<Editor, IO<Unit>> attach)
+        => IO.lift(static () => Optional(Grasshopper2.UI.Editor.Instance)).Bind(present => present.Match(Some: attach, None: () => Built(attach)));
 
-    private static IO<Unit> Built(Func<Editor, IO<Unit>> attach) =>
-        from scope in envIO
+    private static IO<Unit> Built(Func<Editor, IO<Unit>> attach)
+        => from scope in envIO
         from waiting in use(() => EnvIO.New(token: scope.Token))
         from subscribed in IO.liftVAsync(() => ActiveCommands.Changed
             .Choose(static _ => Optional(Grasshopper2.UI.Editor.Instance))
@@ -79,8 +82,8 @@ public static class Chrome {
             .RunAsync(waiting))
         select subscribed;
 
-    public static IO<Unit> Menu(Seq<Command> commands) =>
-        unless(commands.IsEmpty, Editor(editor =>
+    public static IO<Unit> Menu(Seq<Command> commands)
+        => unless(commands.IsEmpty, Editor(editor =>
             from host in IO.lift(() => (EditorMainMenu)editor.Menu)
             from menu in use(() => {
                 SubMenuItem submenu = new() { Text = Session.PlugIn.Name };
@@ -97,8 +100,8 @@ public static class Chrome {
             from settled in closed
             select unit)).As();
 
-    public static IO<Unit> Context(Canvas canvas, Pick kind, Func<SelectionResult, Seq<Command>> rows) =>
-        Subscriptions.Inline<PopulateContextMenuEventArgs>(h => canvas.PopulateContextMenu += h, h => canvas.PopulateContextMenu -= h).Attach(args => IO.lift(() => (
+    public static IO<Unit> Context(Canvas canvas, Pick kind, Func<SelectionResult, Seq<Command>> rows)
+        => Subscriptions.Inline<PopulateContextMenuEventArgs>(h => canvas.PopulateContextMenu += h, h => canvas.PopulateContextMenu -= h).Attach(args => IO.lift(() => (
             from document in Optional(canvas.Document)
             let pick = canvas.ResolvePick(canvas.Map(args.MouseEvent.Location, CoordinateSystem.Control, CoordinateSystem.Content), includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true)
             where pick.Kind == kind && (!canvas.AllowedActions.AllowObjectMenu || document.Objects.Find(pick.ObjectUnderPick) is null)
@@ -113,8 +116,8 @@ public static class Chrome {
                 });
             })));
 
-    public static IO<Unit> Floating(FlexControl control, FloatingPosition position, Seq<Command> commands) =>
-        commands.TraverseM(command => use(() => {
+    public static IO<Unit> Floating(FlexControl control, FloatingPosition position, Seq<Command> commands)
+        => commands.TraverseM(command => use(() => {
             Memo<Color> rest = memo(() => control.FloatingButtons[command.MenuText].Colour);
             control.FloatingButtons.Add(position, command.MenuText, command.ToolTip, click: (button, _) => {
                 Execute(command, control);
@@ -127,8 +130,8 @@ public static class Chrome {
             Unit Shaded(FloatingButton button, Color colour) => Optional(command as CheckCommand).Iter(toggle => button.ModifyColour(Refreshed(toggle) ? SystemColors.Highlight : colour));
         }, name => control.FloatingButtons.Close(name))).As().Map(unit);
 
-    public static IO<Unit> Shortcuts(Canvas canvas, Seq<Command> commands) =>
-        Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => when(args is { Handled: false, KeyData: not Keys.None }, IO.lift(() =>
+    public static IO<Unit> Shortcuts(Canvas canvas, Seq<Command> commands)
+        => Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => when(args is { Handled: false, KeyData: not Keys.None }, IO.lift(() =>
             commands.Find(command => command.Shortcut == args.KeyData && (command.DelegatedCommand ?? command).CanExecute(canvas)).Iter(command => {
                 Execute(command, canvas);
                 args.Handled = true;

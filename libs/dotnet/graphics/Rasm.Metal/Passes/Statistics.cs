@@ -53,8 +53,8 @@ internal static class Statistics {
 
     // --- [EXTENT]
 
-    internal static PixelExtent Extent(Measurement measurement, PixelExtent source) =>
-        measurement.Switch(source,
+    internal static PixelExtent Extent(Measurement measurement, PixelExtent source)
+        => measurement.Switch(source,
             luminance: static (_, _) => Texel,
             percentiles: static (_, _) => Bounds,
             metering: static (_, _) => Texel,
@@ -66,8 +66,8 @@ internal static class Statistics {
             comparison: static (extent, _) => Strip(extent.Width, extent.Height + 1),
             temperature: static (_, _) => Texel);
 
-    private static PixelExtent Plot(Scope kind, PixelExtent source) =>
-        kind.Switch(source,
+    private static PixelExtent Plot(Scope kind, PixelExtent source)
+        => kind.Switch(source,
             histogram: static (_, histogram) => Strip(histogram.Bins, 1),
             waveform: static (extent, waveform) => Strip(int.Min(waveform.Plot.Width, extent.Width), waveform.Plot.Height),
             vectorscope: static (_, vectorscope) => vectorscope.Plot,
@@ -79,8 +79,8 @@ internal static class Statistics {
 
     internal static Sample_region Region(PixelExtent extent, Option<Rectangle> region = default) => Region(Rectangle.Intersect(region.IfNone(Whole(extent)), Whole(extent)));
 
-    internal static Luminance_samples Luminance(Sample_region region, Option<Gamut> working) =>
-        new() { weights = working.Map(static gamut => gamut.Luminance).IfNone(Vector3.Zero), region = region, floor = FrameStatistic.Floor, greatest = working.IsNone.Flag };
+    internal static Luminance_samples Luminance(Sample_region region, Option<Gamut> working)
+        => new() { weights = working.Map(static gamut => gamut.Luminance).IfNone(Vector3.Zero), region = region, floor = FrameStatistic.Floor, greatest = working.IsNone.Flag };
 
     private static Rectangle Whole(PixelExtent extent) => new(0, 0, extent.Width, extent.Height);
 
@@ -90,8 +90,8 @@ internal static class Statistics {
 
     // --- [ENCODING]
 
-    internal static IO<Unit> Encode(CommandScope scope, Measurement measurement, MPSImage source, MPSImage destination) =>
-        from extent in source.Colored
+    internal static IO<Unit> Encode(CommandScope scope, Measurement measurement, MPSImage source, MPSImage destination)
+        => from extent in source.Colored
         from written in destination.Colored
         from encoded in measurement.Switch(new Target(scope, source, destination, extent),
             luminance: static (target, luminance) => Summarize(target, luminance.Statistic, luminance.Working),
@@ -119,8 +119,8 @@ internal static class Statistics {
 
     // --- [REDUCTIONS]
 
-    private static IO<MPSTemporaryImage> Totaled(CommandScope scope, MPSImage values, Rectangle region) =>
-        from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.NoSamples, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
+    private static IO<MPSTemporaryImage> Totaled(CommandScope scope, MPSImage values, Rectangle region)
+        => from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.NoSamples, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
         from column in scope.Scratch(rows)
         from total in scope.Scratch(Bounds)
         from rowSum in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) })
@@ -129,8 +129,8 @@ internal static class Statistics {
         from down in scope.Encode(columnSum, column, total)
         select total;
 
-    private static IO<Unit> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts, MPSImage destination) =>
-        parts.Map(static (part, index) => (part.Values, part.Region, Index: index))
+    private static IO<Unit> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts, MPSImage destination)
+        => parts.Map(static (part, index) => (part.Values, part.Region, Index: index))
             .TraverseM(part =>
                 from total in Totaled(scope, part.Values, part.Region)
                 from placed in scope.Copy(total, destination, new Rectangle(0, 0, 1, 1), new Point(part.Index, 0))
@@ -138,15 +138,15 @@ internal static class Statistics {
             .As()
             .Map(static _ => unit);
 
-    private static IO<Unit> Averaged<T>(Target target, T samples) where T : unmanaged =>
-        (from values in target.Scratch
+    private static IO<Unit> Averaged<T>(Target target, T samples) where T : unmanaged
+        => (from values in target.Scratch
          from sampled in target.Scope.Dispatch(samples, values, [target.Source])
          from total in Totaled(target.Scope, values, Whole(target.Extent))
          from written in target.Scope.Dispatch(new Statistic_texel { reduced = Reduction.mean }, target.Destination, [total])
          select written).Bracket();
 
-    private static IO<Unit> Extreme(Target target, Luminance_samples samples, Reduction reduction) =>
-        (from values in target.Scratch
+    private static IO<Unit> Extreme(Target target, Luminance_samples samples, Reduction reduction)
+        => (from values in target.Scratch
          from pair in target.Scope.Scratch(Bounds)
          from sampled in target.Scope.Dispatch(samples, values, [target.Source])
          from bounded in target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d)), values, pair)
@@ -155,8 +155,8 @@ internal static class Statistics {
 
     // --- [LEVELS]
 
-    private static IO<Unit> Summarize(Target target, FrameStatistic statistic, Gamut working) =>
-        (Luminance(Region(target.Extent), working) with { logarithmic = statistic.Logarithmic.Flag }) switch {
+    private static IO<Unit> Summarize(Target target, FrameStatistic statistic, Gamut working)
+        => (Luminance(Region(target.Extent), working) with { logarithmic = statistic.Logarithmic.Flag }) switch {
             var samples => statistic.Quantile.Match(
                 Some: rank => rank switch {
                     0f => Extreme(target, samples with { uncovered = float.PositiveInfinity }, Reduction.minimum),
@@ -166,8 +166,8 @@ internal static class Statistics {
                 None: () => statistic.PerChannel ? Averaged(target, new Color_samples { region = Region(target.Extent) }) : Averaged(target, samples)),
         };
 
-    private static IO<Unit> Rank(Target target, Luminance_samples samples, Seq<float> ranks) =>
-        (from levels in target.Scratch
+    private static IO<Unit> Rank(Target target, Luminance_samples samples, Seq<float> ranks)
+        => (from levels in target.Scratch
          from sampled in target.Scope.Dispatch(samples, levels, [target.Source])
          from ranked in Sorting.Ranked(target.Scope, ranks, target.Extent, levels, target.Destination)
          select ranked).Bracket();
@@ -188,8 +188,8 @@ internal static class Statistics {
             select written).Bracket();
     }
 
-    private static IO<Unit> Clip(Target target, Measurement.Clipping clipping) =>
-        (from below in target.Scratch
+    private static IO<Unit> Clip(Target target, Measurement.Clipping clipping)
+        => (from below in target.Scratch
          from above in target.Scratch
          from lowered in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.Low, above = false.Flag }, below, [target.Source])
          from raised in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.High, above = true.Flag }, above, [target.Source])
@@ -198,8 +198,8 @@ internal static class Statistics {
 
     // --- [SCOPES]
 
-    private static IO<Unit> Scoped(Target target, Scope kind) =>
-        kind.Switch(target,
+    private static IO<Unit> Scoped(Target target, Scope kind)
+        => kind.Switch(target,
             histogram: Binned,
             waveform: static (held, waveform) => Tallied(held, waveform,
                 plot => Parameters.Of(new Waveform_parameters { width = plot.Width, height = plot.Height, luminance = waveform.Working.Luminance }).Called(ShaderCalls.Named(waveform))),
@@ -236,6 +236,7 @@ internal static class Statistics {
                         blit.FillBuffer(counts, new NSRange(0, (nint)length), 0);
                         blit.EndEncoding();
                     }
+
                     return unit;
                 });
             })
@@ -249,8 +250,8 @@ internal static class Statistics {
 
     // --- [CLUSTERS]
 
-    private static IO<Unit> Cluster(Target target, Sample_region region, int count) =>
-        (from clustered in CoreImagePasses.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
+    private static IO<Unit> Cluster(Target target, Sample_region region, int count)
+        => (from clustered in CoreImagePasses.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
          from labels in target.Scratch
          from labelled in target.Scope.Dispatch("palette_labels", labels, [clustered.Colors, clustered.Means], count)
          from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [clustered.Colors, labels], [target.Destination])
@@ -307,8 +308,8 @@ internal static class Statistics {
             select unit).Bracket();
     }
 
-    private static IO<MPSTemporaryImage> Banded(Target whole, LuminanceBand band, MPSImage levels) =>
-        from banded in whole.Scratch
+    private static IO<MPSTemporaryImage> Banded(Target whole, LuminanceBand band, MPSImage levels)
+        => from banded in whole.Scratch
         from written in whole.Scope.Dispatch(
             new Lighting_band {
                 floor = FrameStatistic.Floor, low = LuminanceBand.Places[band.Low], high = LuminanceBand.Places[band.High], placed = band.Placed.Flag, lifted = band.Lifted.Flag,
@@ -351,8 +352,8 @@ internal static class Statistics {
 
     // --- [READ_BACK]
 
-    internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels) =>
-        measurement.Switch(texels,
+    internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels)
+        => measurement.Switch(texels,
             luminance: static (texels, luminance) => Counted(texels.Span[0, 0], luminance.Statistic).Map(static MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
             percentiles: static (texels, percentiles) => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High)).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X)),
             metering: static (texels, metering) => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
@@ -376,19 +377,19 @@ internal static class Statistics {
 
     private static ImmutableArray<int> Channels(Vector4 counts) => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
 
-    private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) =>
-        toSeq(Range(0, planes)).Map(plane => {
+    private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes)
+        => toSeq(Range(0, planes)).Map(plane => {
             Memory2D<float> counts = new(GC.AllocateUninitializedArray<float>(texels.Height * texels.Width), texels.Height, texels.Width);
             for (int row = 0; row < counts.Height; row++)
                 MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).CopyTo(counts.Span.GetRowSpan(row));
             return (ReadOnlyMemory2D<float>)counts;
         }).Strict();
 
-    private static Seq<PaletteEntry> Entries(ReadOnlyMemory2D<Vector4> texels, int top) =>
-        toSeq(Range(0, texels.Width)).Map(at => new PaletteEntry(texels.Span[top, at].AsVector3(), texels.Span[top + 1, at].AsVector2(), texels.Span[top, at].W)).Filter(static entry => entry.Share > 0f);
+    private static Seq<PaletteEntry> Entries(ReadOnlyMemory2D<Vector4> texels, int top)
+        => toSeq(Range(0, texels.Width)).Map(at => new PaletteEntry(texels.Span[top, at].AsVector3(), texels.Span[top + 1, at].AsVector2(), texels.Span[top, at].W)).Filter(static entry => entry.Share > 0f);
 
-    private static Fin<MeasuredValue> Compared(ReadOnlyMemory2D<Vector4> texels) =>
-        PixelExtent.Validated(texels.Width, texels.Height - 1).Map(MeasuredValue (extent) => {
+    private static Fin<MeasuredValue> Compared(ReadOnlyMemory2D<Vector4> texels)
+        => PixelExtent.Validated(texels.Width, texels.Height - 1).Map(MeasuredValue (extent) => {
             Vector4 totals = texels.Span[extent.Height, 0];
             double peak = double.Max(1d, totals.Z);
             return new MeasuredValue.Comparison(
@@ -397,8 +398,8 @@ internal static class Statistics {
                 new PixelFrame(Point.Empty, extent, extent, block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
         });
 
-    private static Fin<MeasuredValue> Lit(ReadOnlyMemory2D<Vector4> texels, Gamut working, int clusters) =>
-        Counted(texels.Span[0, s_steepest + 1], working).Map(MeasuredValue (_) => {
+    private static Fin<MeasuredValue> Lit(ReadOnlyMemory2D<Vector4> texels, Gamut working, int clusters)
+        => Counted(texels.Span[0, s_steepest + 1], working).Map(MeasuredValue (_) => {
             Seq<Vector4> sums = toSeq(texels.Span.GetRowSpan(0)[..s_steepest].ToArray());
             Seq<Vector4> regions = sums.Skip(1).Take(RegionCount);
             HashMap<LuminanceBand, Vector4> bands = toHashMap(LuminanceBand.Items.Zip(sums.Skip(1 + RegionCount).Take(LuminanceBand.Items.Count)).Map(static entry => (entry.First, Centered(entry.Second))));
@@ -426,8 +427,8 @@ internal static class Statistics {
 
     private static Option<double> Mean(Vector4 sums) => sums.W > 0f ? (double)sums.X / sums.W : None;
 
-    private static float Asymmetry(Vector4 positive, Vector4 negative) =>
-        (from above in Mean(positive) from below in Mean(negative) select (float)((above - below) / (above + below))).IfNone(0f);
+    private static float Asymmetry(Vector4 positive, Vector4 negative)
+        => (from above in Mean(positive) from below in Mean(negative) select (float)((above - below) / (above + below))).IfNone(0f);
 
     private static Vector2 Saturated(Vector2 cue) => cue * float.Min(1f, 1f / cue.Length());
 }

@@ -64,6 +64,6 @@ public sealed class FoldersTests {
 
     // --- [CONFIGURATION]
 
-    internal static IConfiguration Configuration(Seq<(string Key, string? Value)> values) =>
-        new ConfigurationBuilder().AddInMemoryCollection(values.Map(static pair => new KeyValuePair<string, string?>(pair.Key, pair.Value))).Build();
+    internal static IConfiguration Configuration(Seq<(string Key, string? Value)> values)
+        => new ConfigurationBuilder().AddInMemoryCollection(values.Map(static pair => new KeyValuePair<string, string?>(pair.Key, pair.Value))).Build();
 }

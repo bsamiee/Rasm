@@ -53,8 +53,8 @@ public sealed class LayoutTests {
     }
 
     [Fact]
-    public void SizingSharedConservesSpaceAndRespectsLimitsAcrossGeneratedInputs() =>
-        Gen.Float[1f, 5f].Select(Gen.Float[1f, 5f], Gen.Float[10f, 80f], Gen.Float[10f, 80f], Gen.Float[0f, 200f]).Sample(static (w1, w2, cap1, cap2, space) => {
+    public void SizingSharedConservesSpaceAndRespectsLimitsAcrossGeneratedInputs()
+        => Gen.Float[1f, 5f].Select(Gen.Float[1f, 5f], Gen.Float[10f, 80f], Gen.Float[10f, 80f], Gen.Float[0f, 200f]).Sample(static (w1, w2, cap1, cap2, space) => {
             Limits lim1 = Limits.Validated(0f, cap1).ThrowIfFail();
             Limits lim2 = Limits.Validated(0f, cap2).ThrowIfFail();
             Seq<Sizing> sizes = [
@@ -297,6 +297,6 @@ public sealed class LayoutTests {
         Assert.True(popup.Exists(static hosted => hosted is Hosted.Popup));
     }
 
-    private static T Require<T>(Option<T> value, string label) =>
-        value.IfNone(() => throw FailException.ForFailure($"expected {label}"));
+    private static T Require<T>(Option<T> value, string label)
+        => value.IfNone(() => throw FailException.ForFailure($"expected {label}"));
 }

@@ -37,8 +37,8 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     [RegularUnion]
     private abstract partial record SkinLoad {
-        public Option<int> Percent =>
-            Switch(
+        public Option<int> Percent
+            => Switch(
                 starting: static _ => Option<int>.None,
                 loading: static loading => Some(Math.Min(loading.Ended * 100 / loading.Expected, 100)),
                 ready: static _ => Option<int>.None);
@@ -70,24 +70,24 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     // --- [MEMBERS]
 
-    public SkinMembers Members =>
-        (ApplicationName, MainRhinoIcon, OnBeginLoadAtStartPlugIns, OnBeginLoadPlugIn, OnEndLoadPlugIn, OnEndLoadAtStartPlugIns, OnMainFrameWindowCreated,
+    public SkinMembers Members
+        => (ApplicationName, MainRhinoIcon, OnBeginLoadAtStartPlugIns, OnBeginLoadPlugIn, OnEndLoadPlugIn, OnEndLoadAtStartPlugIns, OnMainFrameWindowCreated,
             OnLicenseCheckCompleted, OnBuiltInCommandsRegistered, ShowSplash, HideSplash, ShowHelp, ShowChooseTemplate, ShowChooseRecent);
 
     // --- [IDENTITY]
 
-    private static string ApplicationName =>
-        TDefinition.Definition.ApplicationName.IfNone(static () => typeof(TDefinition).Assembly switch {
+    private static string ApplicationName
+        => TDefinition.Definition.ApplicationName.IfNone(static () => typeof(TDefinition).Assembly switch {
             var assembly => Optional(assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Map(static title => title.Title).IfNone(() => assembly.GetName().Name ?? typeof(TDefinition).Name),
         });
 
-    private static System.Drawing.Bitmap? MainRhinoIcon =>
-        Session.Run(
+    private static System.Drawing.Bitmap? MainRhinoIcon
+        => Session.Run(
             IconResource.PlugIn(typeof(TDefinition).Assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As(),
             Option<System.Drawing.Bitmap>.None).ValueUnsafe();
 
-    private static IO<Option<Control>> Mark =>
-        TDefinition.Definition.Splash.Match(
+    private static IO<Option<Control>> Mark
+        => TDefinition.Definition.Splash.Match(
             Some: static content => content.Map(static control => Some(control)),
             None: static () =>
                 IconResource.PlugIn(typeof(TDefinition).Assembly).TraverseM(static art => Icons.Frames(art, IconSlot.Splash).Bind(static icon => use(() => new ImageView { Image = icon })))
@@ -95,20 +95,20 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     // --- [LOADS]
 
-    private void OnBeginLoadAtStartPlugIns(int expectedCount) =>
-        Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(TDefinition.Definition.PlugIns));
+    private void OnBeginLoadAtStartPlugIns(int expectedCount)
+        => Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(TDefinition.Definition.PlugIns));
 
-    private void OnBeginLoadPlugIn(string description) =>
-        Session.Run(Advanced(current => current is SkinLoad.Loading loading ? loading with { Current = Some(description) } : current));
+    private void OnBeginLoadPlugIn(string description)
+        => Session.Run(Advanced(current => current is SkinLoad.Loading loading ? loading with { Current = Some(description) } : current));
 
-    private void OnEndLoadPlugIn() =>
-        Session.Run(Advanced(static current => current is SkinLoad.Loading loading ? loading with { Ended = loading.Ended + 1 } : current)
+    private void OnEndLoadPlugIn()
+        => Session.Run(Advanced(static current => current is SkinLoad.Loading loading ? loading with { Ended = loading.Ended + 1 } : current)
             .Bind(next => IO.lift(() => next.Percent.Iter(_setBootSplashProgress))));
 
     private void OnEndLoadAtStartPlugIns() => Session.Run(Advanced(static _ => new SkinLoad.Ready()).Bind(_ => IO.lift(_dismissBootSplash)));
 
-    private IO<SkinLoad> Advanced(Func<SkinLoad, SkinLoad> transition) =>
-        from next in _load.SwapIO(transition)
+    private IO<SkinLoad> Advanced(Func<SkinLoad, SkinLoad> transition)
+        => from next in _load.SwapIO(transition)
         from shown in IO.lift(() => {
             _splash.Value.Iter(owned => {
                 Refresh(next, owned.Value.Status, owned.Value.Bar);
@@ -128,13 +128,13 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     // --- [SPLASH]
 
-    private void ShowSplash() =>
-        Session.Run(unless(_hasBootSplash(), Products.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As());
+    private void ShowSplash()
+        => Session.Run(unless(_hasBootSplash(), Products.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As());
 
     private void HideSplash() => Session.Run(Products.Clear(_splash).Scoped());
 
-    private IO<Splash> Splashed =>
-        from mark in Mark
+    private IO<Splash> Splashed
+        => from mark in Mark
         from status in use(static () => new Label { Font = EtoFonts.NormalFont, TextAlignment = TextAlignment.Center })
         from bar in use(static () => new ProgressBar())
         from detail in use(() => new StackLayout(status, bar) {
@@ -160,8 +160,8 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     // --- [HELP]
 
-    private void ShowHelp() =>
-        Session.Run(
+    private void ShowHelp()
+        => Session.Run(
             from mark in Mark
             from detail in TDefinition.Definition.About.IfNone(static () =>
                 use(static () => new Label { Text = LocalText.Of("Rhino {0}", arguments: [RhinoApp.Version]).Local, Font = EtoFonts.NormalFont, TextAlignment = TextAlignment.Center })
@@ -179,8 +179,8 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     // --- [DOCUMENTS]
 
-    private void ShowChooseTemplate() =>
-        Session.Run(
+    private void ShowChooseTemplate()
+        => Session.Run(
             Chosen(
                 from paths in HostDialogs.ShowOpenFileDialog(static () => new() {
                     Title = LocalText.Of("New from Template").Local,
@@ -190,8 +190,8 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
                 from opened in paths.TraverseM(path => IO.lift(() => Conversions.Required(_openNewDocument(path)))).As()
                 select unit));
 
-    private void ShowChooseRecent() =>
-        Session.Start(
+    private void ShowChooseRecent()
+        => Session.Start(
             Chosen(
                 from recent in TDefinition.Definition.Recent
                 from opened in recent.Map(static path => new ChoiceItem<string>(path, path)).AsIterableNE().TraverseM(Reopened).As()
@@ -199,8 +199,8 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     private static IO<Unit> Chosen(IO<Unit> choice) => choice | @catch(Errors.Cancelled, IO.pure(unit));
 
-    private static IO<Unit> Reopened(IterableNE<ChoiceItem<string>> items) =>
-        from path in HostDialogs.ShowListBox(LocalText.Of("Open Recent"), LocalText.Of("Choose a file to open"), items, None)
+    private static IO<Unit> Reopened(IterableNE<ChoiceItem<string>> items)
+        => from path in HostDialogs.ShowListBox(LocalText.Of("Open Recent"), LocalText.Of("Choose a file to open"), items, None)
         from existing in IO.lift(InputPath.Of(path))
         from document in Documents.With(new DocumentSource.Opened(existing), static _ => IO.pure(unit))
         select document;
@@ -222,8 +222,8 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
             None: () => bar.Indeterminate = true);
     }
 
-    private static IO<StackLayout> Layout(Option<Control> mark, Control detail) =>
-        from heading in use(static () => new Label { Text = ApplicationName, Font = EtoFonts.HeadingFont })
+    private static IO<StackLayout> Layout(Option<Control> mark, Control detail)
+        => from heading in use(static () => new Label { Text = ApplicationName, Font = EtoFonts.HeadingFont })
         from layout in use(() => new StackLayout([.. mark.ToSeq().Map<StackLayoutItem>(static control => control), heading, new StackLayoutItem(detail, HorizontalAlignment.Stretch)]) {
             Padding = RhinoLayout.Padding(RhinoLayout.PaddingType.Dialog),
             Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Dialog),
@@ -242,6 +242,6 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 public static partial class PlugInShell {
 
     public static SkinMembers Skin<TDefinition>(Skin host, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument)
-        where TDefinition : IDefined<SkinDefinition> =>
-        new SkinBody<TDefinition>(host, hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument).Members;
+        where TDefinition : IDefined<SkinDefinition>
+        => new SkinBody<TDefinition>(host, hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument).Members;
 }

@@ -19,8 +19,8 @@ public sealed partial class Progress {
 
     public double Fraction => (double)Done / Total;
 
-    public (int Value, int MaxValue) Positions =>
-        Total <= int.MaxValue ? ((int)Done, (int)Total) : ((int)((decimal)Done * int.MaxValue / Total), int.MaxValue);
+    public (int Value, int MaxValue) Positions
+        => Total <= int.MaxValue ? ((int)Done, (int)Total) : ((int)((decimal)Done * int.MaxValue / Total), int.MaxValue);
 
     public static Option<Progress> Of(long done, long total) => total > 0 && done >= 0 && done <= total ? Some(new Progress(done, total)) : None;
 }
@@ -52,8 +52,8 @@ public static class Notices {
 
     // --- [PROGRESS]
 
-    public static IO<T> Paced<T>(RhinoDoc doc, string label, int total, Func<WorkProgress<T>, IO<T>> work) where T : notnull =>
-        (from reading in atomIO<Loading<T>>(new Loading<T>.Pending(None))
+    public static IO<T> Paced<T>(RhinoDoc doc, string label, int total, Func<WorkProgress<T>, IO<T>> work) where T : notnull
+        => (from reading in atomIO<Loading<T>>(new Loading<T>.Pending(None))
          from metered in Metered(doc, label, total, reading).OnUiThread()
          from taskbar in use(reading.ValueIO.Bind(Taskbar), static _ => IO.lift(static () => Eto.Forms.Taskbar.SetProgress(Eto.Forms.TaskbarProgressState.None, 0f)).OnUiThread())
          from progress in Subscriptions.Changed(reading).Attach(Taskbar).OnUiThread()
@@ -62,8 +62,8 @@ public static class Notices {
          from value in forked.Await
          select value).Bracket();
 
-    private static IO<Unit> Metered<T>(RhinoDoc doc, string label, int total, Atom<Loading<T>> reading) where T : notnull =>
-        from serial in IO.lift(() => doc.RuntimeSerialNumber)
+    private static IO<Unit> Metered<T>(RhinoDoc doc, string label, int total, Atom<Loading<T>> reading) where T : notnull
+        => from serial in IO.lift(() => doc.RuntimeSerialNumber)
         from shown in IO.lift(Fin<Unit> () => StatusBar.ShowProgressMeter(serial, 0, total, LocalText.Of(label).Local, embedLabel: true, showPercentComplete: true) switch {
             1 => unit,
             -1 => Fault.Of(RhinoReason.Taken, label),
@@ -74,8 +74,8 @@ public static class Notices {
             serial, LocalText.Of(pending.Stage.IfNone(label)).Local, pending.Work.Map(static progress => progress.Positions.Value).IfNone(RhinoMath.UnsetIntIndex), absolute: true))).OnUiThread())
         select unit;
 
-    private static IO<Unit> Taskbar<T>(Loading<T> work) where T : notnull =>
-        work.Switch(
+    private static IO<Unit> Taskbar<T>(Loading<T> work) where T : notnull
+        => work.Switch(
             pending: static pending => pending.Work.Match(
                 Some: static progress => (State: Eto.Forms.TaskbarProgressState.Progress, Progress: (float)progress.Fraction),
                 None: static () => (State: Eto.Forms.TaskbarProgressState.Indeterminate, Progress: 0f)),
@@ -86,19 +86,19 @@ public static class Notices {
 
     // --- [PANES]
 
-    public static IO<Unit> Message(string text) =>
-        use(IO.lift(() => StatusBar.SetMessagePane(LocalText.Of(text).Local)), static _ => IO.lift(StatusBar.ClearMessagePane)).Map(unit);
+    public static IO<Unit> Message(string text)
+        => use(IO.lift(() => StatusBar.SetMessagePane(LocalText.Of(text).Local)), static _ => IO.lift(StatusBar.ClearMessagePane)).Map(unit);
 
-    public static IO<Unit> Distance(RhinoDoc doc, Length distance) =>
-        IO.lift(() => StatusBar.SetDistancePane(Quantities.As(distance, doc.ModelUnits)));
+    public static IO<Unit> Distance(RhinoDoc doc, Length distance)
+        => IO.lift(() => StatusBar.SetDistancePane(Quantities.As(distance, doc.ModelUnits)));
 
-    public static IO<Unit> Badge(string label) =>
-        use(IO.lift(() => { Eto.Forms.Application.Instance.BadgeLabel = label; }), static _ => IO.lift(static () => { Eto.Forms.Application.Instance.BadgeLabel = ""; }).OnUiThread()).OnUiThread().Map(unit);
+    public static IO<Unit> Badge(string label)
+        => use(IO.lift(() => { Eto.Forms.Application.Instance.BadgeLabel = label; }), static _ => IO.lift(static () => { Eto.Forms.Application.Instance.BadgeLabel = ""; }).OnUiThread()).OnUiThread().Map(unit);
 
     // --- [TOASTS]
 
-    public static IO<Seq<uint>> Toast(RhinoDoc doc, ViewportSet views, string message, Option<int> textHeight = default) =>
-        Viewports.Resolve(doc, views)
+    public static IO<Seq<uint>> Toast(RhinoDoc doc, ViewportSet views, string message, Option<int> textHeight = default)
+        => Viewports.Resolve(doc, views)
             .Bind(rows => IO.lift(() => LocalText.Of(message).Local switch {
                 var local => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber))
                     .Map(view => textHeight.Match(Some: height => view.ShowToast(local, height), None: () => view.ShowToast(local)))
@@ -108,8 +108,8 @@ public static class Notices {
 
     // --- [NOTICES]
 
-    public static IO<Notification> Post(Action<Notification> write, Option<IconResource> icon = default, Option<View.Panel> reveal = default) =>
-        from raised in use(
+    public static IO<Notification> Post(Action<Notification> write, Option<IconResource> icon = default, Option<View.Panel> reveal = default)
+        => from raised in use(
             IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => {
                 Notification created = new([typeof(Notices).Assembly]);
                 write(created);
@@ -120,11 +120,11 @@ public static class Notices {
         from banner in IO.lift(static () => Eto.Forms.Application.Instance.IsActive).Bind(active => unless(active, Banner(raised, icon, reveal)).As())
         select raised;
 
-    public static IO<Unit> Revise(Notification raised, Action<Notification> write) =>
-        IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => write(raised)));
+    public static IO<Unit> Revise(Notification raised, Action<Notification> write)
+        => IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => write(raised)));
 
-    private static IO<Unit> Banner(Notification raised, Option<IconResource> icon, Option<View.Panel> reveal) =>
-        icon.Traverse(static art => Icons.Frames(art, IconSlot.Banner)).As().Bind(image => use(static () => new Eto.Forms.Notification()).Bind(banner => IO.lift(() => {
+    private static IO<Unit> Banner(Notification raised, Option<IconResource> icon, Option<View.Panel> reveal)
+        => icon.Traverse(static art => Icons.Frames(art, IconSlot.Banner)).As().Bind(image => use(static () => new Eto.Forms.Notification()).Bind(banner => IO.lift(() => {
             (banner.Title, banner.Message, banner.UserData) = (raised.Title, raised.Description, Conversions.Unset(reveal.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))));
             banner.ContentImage = image.ValueUnsafe();
             banner.Show();
@@ -132,8 +132,8 @@ public static class Notices {
 
     // --- [TRAY]
 
-    public static IO<Unit> Tray(Command<Invoke>.Menu menu, RowScope scope) =>
-        from tray in use(() => new Eto.Forms.TrayIndicator { Title = menu.Appearance.Text })
+    public static IO<Unit> Tray(Command<Invoke>.Menu menu, RowScope scope)
+        => from tray in use(() => new Eto.Forms.TrayIndicator { Title = menu.Appearance.Text })
         from themed in menu.Appearance.Icon.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => tray.Image = frames)).As()
         from popup in CommandRows.Menu(menu.Groups, scope)
         from assigned in IO.lift(() => { tray.Menu = popup; })

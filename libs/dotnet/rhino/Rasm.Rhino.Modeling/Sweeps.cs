@@ -80,8 +80,8 @@ public abstract partial record SweepDefinition {
 
     // --- [BREPS]
 
-    public IO<Seq<Brep>> ToBreps(Tolerances tolerances) =>
-        Switch(
+    public IO<Seq<Brep>> ToBreps(Tolerances tolerances)
+        => Switch(
             (Sweep: this, Tolerances: tolerances),
             unplaced: static (at, sweep) => Hosted(at, sweep.Rail, sweep.Shapes, sweep.Start, sweep.End, sweep.Blend, sweep.Miter, sweep.RefitRail),
             placed: static (at, sweep) => OneRail(at, sweep.Rail, sweep.Blend, sweep.Miter, sweep.Shapes),
@@ -117,8 +117,8 @@ public abstract partial record SweepDefinition {
 
     // --- [SUBDS]
 
-    public IO<SubD> ToSubD(Tolerances tolerances, bool corners) =>
-        Switch(
+    public IO<SubD> ToSubD(Tolerances tolerances, bool corners)
+        => Switch(
             (Sweep: this, Tolerances: tolerances, Corners: corners),
             unplaced: static (at, sweep) => Railed(sweep.Rail, sweep.Shapes, at.Sweep.Closed, at.Corners),
             placed: static (at, sweep) => Railed(sweep.Rail, sweep.Shapes.Map(static row => row.Shape), at.Sweep.Closed, at.Corners),
@@ -129,21 +129,21 @@ public abstract partial record SweepDefinition {
 
     // --- [LOWERING]
 
-    private static IO<Seq<Brep>> Hosted((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, Seq<Curve> shapes, Option<Point3d> start, Option<Point3d> end, SweepBlend blend, SweepMiter miter, bool refitRail) =>
-        from host in IO.lift(() => rail.Alignment.Host.ToFin(Fault.Of(RhinoReason.Unsupported, rail.Alignment)))
+    private static IO<Seq<Brep>> Hosted((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, Seq<Curve> shapes, Option<Point3d> start, Option<Point3d> end, SweepBlend blend, SweepMiter miter, bool refitRail)
+        => from host in IO.lift(() => rail.Alignment.Host.ToFin(Fault.Of(RhinoReason.Unsupported, rail.Alignment)))
         let fit = at.Sweep.Fit.Parameters
         from swept in Products.Many(() => Brep.CreateFromSweep(
             rail.Alignment is Alignment.Surface surface ? surface.Trim : rail.Path, shapes, Conversions.Unset(start), Conversions.Unset(end),
             host.Frame, host.Normal, at.Sweep.Closed, blend, miter, at.Tolerances.Absolute, fit.RebuildType, fit.RebuildPointCount, fit.RefitTolerance, refitRail))
         select swept;
 
-    private static IO<Seq<Brep>> OneRail((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations) =>
-        rail.Alignment is Alignment.Surface
+    private static IO<Seq<Brep>> OneRail((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations)
+        => rail.Alignment is Alignment.Surface
             ? Hosted(at, rail, toSeq(stations.OrderBy(static row => row.At)).Map(static row => row.Shape), None, None, blend, miter, refitRail: true)
             : Swept(at, rail, blend, miter, stations);
 
-    private static IO<Seq<Brep>> Swept((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations) =>
-        from host in IO.lift(() => Framed(rail))
+    private static IO<Seq<Brep>> Swept((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations)
+        => from host in IO.lift(() => Framed(rail))
         from sweeper in IO.lift(() => {
             SweepOneRail made = new() {
                 SweepTolerance = at.Tolerances.Absolute, AngleToleranceRadians = at.Tolerances.Angle, ClosedSweep = at.Sweep.Closed, GlobalShapeBlending = blend is SweepBlend.Global, MiterType = (int)miter,
@@ -162,23 +162,23 @@ public abstract partial record SweepDefinition {
             refit: static (run, refit) => Products.Many(() => run.Sweeper.PerformSweepRefit(run.Path, run.Shapes, run.At, refit.Tolerance)))
         select swept;
 
-    private static IO<Seq<(Curve Shape, double At)>> Positioned(Tolerances tolerances, Driven sweep) =>
-        new Frames.Along(sweep.Rail, sweep.Spacing).Arrayed(tolerances, sweep.Shape, sweep.Basis, sweep.Placement)
+    private static IO<Seq<(Curve Shape, double At)>> Positioned(Tolerances tolerances, Driven sweep)
+        => new Frames.Along(sweep.Rail, sweep.Spacing).Arrayed(tolerances, sweep.Shape, sweep.Basis, sweep.Placement)
             .Map(static placed => placed.Map(static row => (Shape: row.Copy, At: row.Station.Parameter)).Strict());
 
-    private static IO<SubD> Railed(SweepRail rail, Seq<Curve> shapes, bool closed, bool corners) =>
-        from host in IO.lift(() => Framed(rail))
+    private static IO<SubD> Railed(SweepRail rail, Seq<Curve> shapes, bool closed, bool corners)
+        => from host in IO.lift(() => Framed(rail))
         from path in Products.Of(rail.Path.ToNurbsCurve)
         from sections in CurveLowerings.Nurbs(shapes)
         from made in Products.Of(() => SubD.CreateFromSweep(path, sections, closed, corners, host.Frame is SweepFrame.Roadlike, host.Normal))
         select made;
 
-    private static IO<SubD> Paired(Curve first, Curve second, Seq<Curve> shapes, bool closed, bool corners) =>
-        from rails in CurveLowerings.Nurbs([first, second])
+    private static IO<SubD> Paired(Curve first, Curve second, Seq<Curve> shapes, bool closed, bool corners)
+        => from rails in CurveLowerings.Nurbs([first, second])
         from sections in CurveLowerings.Nurbs(shapes)
         from made in Products.Of(() => SubD.CreateFromSweep(rails[0], rails[1], sections, closed, corners))
         select made;
 
-    private static Fin<(SweepFrame Frame, Vector3d Normal)> Framed(SweepRail rail) =>
-        rail.Alignment.Host.Filter(static held => held.Frame is not SweepFrame.AlignWithSurface).ToFin(Fault.Of(RhinoReason.Unsupported, rail.Alignment));
+    private static Fin<(SweepFrame Frame, Vector3d Normal)> Framed(SweepRail rail)
+        => rail.Alignment.Host.Filter(static held => held.Frame is not SweepFrame.AlignWithSurface).ToFin(Fault.Of(RhinoReason.Unsupported, rail.Alignment));
 }

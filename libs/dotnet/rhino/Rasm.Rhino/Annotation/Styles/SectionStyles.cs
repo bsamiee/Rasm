@@ -33,8 +33,8 @@ public static class SectionStyles {
     /// <summary>Section style table that deletes rows while releasing only the hatch pattern and linetype links this plan prunes, as Rhino checks table links on deleted section styles too.</summary>
     /// <param name="plan">Style plan whose hatch pattern and linetype removals the deletes release.</param>
     internal static TableKind<SectionStyle> Pruning(StylePlan plan) {
-        static HashSet<int> Removed<T>(Seq<RowPlan<T, RowSpec<T>>> steps) where T : ModelComponent =>
-            toHashSet(steps.Choose(static step => step is RowPlan<T, RowSpec<T>>.Remove remove ? Some(remove.Row.Index) : None));
+        static HashSet<int> Removed<T>(Seq<RowPlan<T, RowSpec<T>>> steps) where T : ModelComponent
+            => toHashSet(steps.Choose(static step => step is RowPlan<T, RowSpec<T>>.Remove remove ? Some(remove.Row.Index) : None));
 
         HashSet<int> hatches = Removed(plan.HatchPatterns);
         HashSet<int> lines = Removed(plan.Linetypes);
@@ -58,14 +58,14 @@ public static class SectionStyles {
 
     // --- [EDITS]
 
-    public static RowEdit<SectionStyle> SetHatch(RhinoDoc doc, ComponentRef<HatchPattern> pattern) =>
-        Rows.Write<SectionStyle>(style => Rows.Find(doc.HatchPatterns, pattern).Bind(row => IO.lift(() => { style.HatchIndex = row.Index; })));
+    public static RowEdit<SectionStyle> SetHatch(RhinoDoc doc, ComponentRef<HatchPattern> pattern)
+        => Rows.Write<SectionStyle>(style => Rows.Find(doc.HatchPatterns, pattern).Bind(row => IO.lift(() => { style.HatchIndex = row.Index; })));
 
-    public static RowEdit<SectionStyle> SetBoundary(RhinoDoc doc, LinetypeRef linetype) =>
-        Rows.Write<SectionStyle>(style => linetype.Resolve(doc).Bind(index => IO.lift(() => { style.BoundaryLinetypeIndex = index; })));
+    public static RowEdit<SectionStyle> SetBoundary(RhinoDoc doc, LinetypeRef linetype)
+        => Rows.Write<SectionStyle>(style => linetype.Resolve(doc).Bind(index => IO.lift(() => { style.BoundaryLinetypeIndex = index; })));
 
-    public static RowEdit<SectionStyle> SetBoundary(Seq<RowEdit<Linetype>> linetype) =>
-        Rows.Write<SectionStyle>(style =>
+    public static RowEdit<SectionStyle> SetBoundary(Seq<RowEdit<Linetype>> linetype)
+        => Rows.Write<SectionStyle>(style =>
             (from fresh in use(static () => new Linetype())
              from written in Edits.Apply(Stage.InPlace<Linetype>(), fresh, linetype.Map(static edit => edit.Write))
              from held in IO.lift(() => style.SetBoundaryLinetype(written))
@@ -73,8 +73,8 @@ public static class SectionStyles {
 
     // --- [STANDARD]
 
-    public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines) =>
-        new(StyleTables.Sized("ISO 128 section", lines.Width(LineRole.Cut.Weight)), [
+    public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines)
+        => new(StyleTables.Sized("ISO 128 section", lines.Width(LineRole.Cut.Weight)), [
             Rows.Write<SectionStyle>(style => IO.lift(() => {
                 (double cut, double hatching) = (PlotWeight.Of(lines.Width(LineRole.Cut.Weight)).ToHost(), PlotWeight.Of(lines.Width(LineRole.Hatching.Weight)).ToHost());
                 style.RemoveBoundaryLinetype();
@@ -90,8 +90,8 @@ public static class SectionStyles {
 
     // --- [FILES]
 
-    public static IO<StyleSpec> ReadFile(RhinoDoc doc, InputPath path) =>
-        from native in IO.lift(() => (Read: SectionStyle.ReadFromFile(path, out SectionStyle[] styles, out HatchPattern[] patterns), Styles: styles, Patterns: patterns))
+    public static IO<StyleSpec> ReadFile(RhinoDoc doc, InputPath path)
+        => from native in IO.lift(() => (Read: SectionStyle.ReadFromFile(path, out SectionStyle[] styles, out HatchPattern[] patterns), Styles: styles, Patterns: patterns))
         from read in IO.lift(Fault.Unless(native.Read, RhinoReason.Unreadable, path))
         from styles in Products.Acquired(Products.Many(() => native.Styles, required: false))
         from patterns in Products.Acquired(Products.Many(() => native.Patterns, required: false))
@@ -104,14 +104,14 @@ public static class SectionStyles {
             SectionStyles = rows,
         };
 
-    private static Fin<RowSpec<SectionStyle>> Row(RhinoDoc doc, SectionStyle style, Seq<HatchPattern> patterns, Seq<Linetype> linetypes) =>
-        (Conversions.Present(style.HatchIndex).Traverse(index => Conversions.Within(index, patterns.Count).Map(_ => SetHatch(doc, patterns[index].Name))).As(),
+    private static Fin<RowSpec<SectionStyle>> Row(RhinoDoc doc, SectionStyle style, Seq<HatchPattern> patterns, Seq<Linetype> linetypes)
+        => (Conversions.Present(style.HatchIndex).Traverse(index => Conversions.Within(index, patterns.Count).Map(_ => SetHatch(doc, patterns[index].Name))).As(),
             Conversions.Present(style.BoundaryLinetypeIndex).Traverse(index =>
                 linetypes.Find(row => row.Index == index).Map(row => SetBoundary(doc, new LinetypeRef.Row(row.Name))).ToFin(Fault.Of(RhinoReason.Missing, (style.Name, nameof(Linetype), index)))).As())
             .Apply((hatch, boundary) => StyleTables.Copied(Kind, style) switch {
                 var row => row with { Edits = row.Edits + hatch.ToSeq() + boundary.ToSeq() },
             }).As();
 
-    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
-        ReadFile(doc, path).Bind(spec => StyleTables.Reconcile(doc, spec, name, redraw)).Bracket();
+    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw)
+        => ReadFile(doc, path).Bind(spec => StyleTables.Reconcile(doc, spec, name, redraw)).Bracket();
 }

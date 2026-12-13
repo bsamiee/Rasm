@@ -59,8 +59,8 @@ public sealed class WireGraph {
             toHashMap(nodes));
     }
 
-    public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair) =>
-        (from target in Optional(document.Objects.Find(pair.Target)).ToSeq()
+    public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair)
+        => (from target in Optional(document.Objects.Find(pair.Target)).ToSeq()
          from parameter in toSeq(target.EntireFamily).Choose(static member => Optional(member as IParameter))
              + (target is IPinCushion cushion ? toSeq(cushion.Pins.AboveAndBelow).Choose(static pin => Optional(pin as IParameter)) : Seq<IParameter>())
          from source in toSeq(parameter.Inputs.Forwards)
@@ -69,18 +69,18 @@ public sealed class WireGraph {
 
     // --- [QUERIES]
 
-    public Seq<SEquatableEdge<Guid>> Redundant() =>
-        toSeq(Components.Edges.Except(Components.ComputeTransitiveReduction().Edges))
+    public Seq<SEquatableEdge<Guid>> Redundant()
+        => toSeq(Components.Edges.Except(Components.ComputeTransitiveReduction().Edges))
             .Bind(static edge => toSeq(edge.Edges))
             .Strict();
 
-    public Option<Seq<SEquatableEdge<Guid>>> Path(Guid upstream, Guid downstream) =>
-        Some(upstream)
+    public Option<Seq<SEquatableEdge<Guid>>> Path(Guid upstream, Guid downstream)
+        => Some(upstream)
             .Filter(Graph.ContainsVertex)
             .Bind(root => Graph.TreeBreadthFirstSearch(root)(downstream, out IEnumerable<SEquatableEdge<Guid>> path) ? Some(toSeq(path).Strict()) : None);
 
-    public string Dot() =>
-        Graph.ToGraphviz(algorithm => {
+    public string Dot()
+        => Graph.ToGraphviz(algorithm => {
             algorithm.GraphFormat.RankDirection = GraphvizRankDirection.LR;
             algorithm.FormatVertex += (_, args) => args.VertexFormat.Label = _labels[args.Vertex];
         });
@@ -135,8 +135,8 @@ public sealed partial class Relationship {
             .Choose(id => Optional(document.Objects.Find(id))).Strict();
     }
 
-    private static Seq<Guid> Kin<TKey>(Document document, Guid id, Func<IDocumentObject, Option<TKey>> key) =>
-        from held in Optional(document.Objects.Find(id)).ToSeq()
+    private static Seq<Guid> Kin<TKey>(Document document, Guid id, Func<IDocumentObject, Option<TKey>> key)
+        => from held in Optional(document.Objects.Find(id)).ToSeq()
         from shared in key(held).ToSeq()
         from member in toSeq(document.Objects.Forwards)
         where key(member).Exists(owned => EqualityComparer<TKey>.Default.Equals(owned, shared))
@@ -146,8 +146,8 @@ public sealed partial class Relationship {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Traversals {
-    public static Seq<T> Reached<T>(Seq<T> roots, Func<T, Seq<T>> next, int depth = int.MaxValue) where T : notnull =>
-        toSeq(LanguageExt.List.unfold((roots, toHashSet(roots)), (frontier, seen) => {
+    public static Seq<T> Reached<T>(Seq<T> roots, Func<T, Seq<T>> next, int depth = int.MaxValue) where T : notnull
+        => toSeq(LanguageExt.List.unfold((roots, toHashSet(roots)), (frontier, seen) => {
             Seq<T> found = frontier.Bind(next).Filter(node => !seen.Contains(node)).Distinct().Strict();
             return Conversions.Present(!found.IsEmpty, (found, found, seen.AddRange(found)));
         }).Take(depth)).Flatten();
@@ -157,8 +157,8 @@ public static class ObjectSelections {
 
     // --- [SELECTION]
 
-    public static IO<int> Select(Document document, Relationship relation, int depth, SelectionMode mode) =>
-        IO.lift(() => (
+    public static IO<int> Select(Document document, Relationship relation, int depth, SelectionMode mode)
+        => IO.lift(() => (
             Prior: toHashSet(toSeq(document.Objects.PrimaryAndSecondary).Filter(static member => member.Selected).Map(static member => member.InstanceId)),
             Reached: toHashSet(relation.Reach(document, toSeq(document.Objects.SelectedObjects).Map(static member => Connectivity.GetConnectiveId(member)).Distinct(), depth, static _ => true)
                 .Map(static member => member.InstanceId))) switch {
@@ -170,16 +170,16 @@ public static class ObjectSelections {
                     }),
                 });
 
-    public static Seq<IDocumentObject> Find(Document document, string pattern) =>
-        (pattern.AsSpan().ContainsAny('*', '?') ? pattern : $"*{pattern}*") switch {
+    public static Seq<IDocumentObject> Find(Document document, string pattern)
+        => (pattern.AsSpan().ContainsAny('*', '?') ? pattern : $"*{pattern}*") switch {
             var wildcard => toSeq(document.Objects.Forwards)
                 .Filter(member => Seq(member.Nomen.Name, member.UserName, member.DisplayName, member.GetType().Name)
                     .Exists(text => !string.IsNullOrEmpty(text) && text.WildcardMatch(wildcard, StringComparison.OrdinalIgnoreCase)))
                 .Strict(),
         };
 
-    public static IO<Unit> Search(Canvas canvas) =>
-        from document in IO.lift(() => canvas.Document)
+    public static IO<Unit> Search(Canvas canvas)
+        => from document in IO.lift(() => canvas.Document)
         from prior in IO.lift(() => toHashSet(toSeq(document.Objects.SelectedObjects).Map(static member => member.InstanceId)))
         from anchor in IO.lift(() => (Frame: canvas.VisibleFrame, Size: new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight)) switch {
             var (frame, size) => new RectangleF(new PointF(frame.MiddleX - (size.Width / 2f), frame.Top + size.Height), size),
@@ -206,8 +206,8 @@ public static class ObjectSelections {
 
     // --- [COMMANDS]
 
-    public static Seq<Command> Commands =>
-        (from relation in toSeq(Relationship.Items)
+    public static Seq<Command> Commands
+        => (from relation in toSeq(Relationship.Items)
          from mode in toSeq(Enum.GetValues<SelectionMode>())
          let phrase = mode switch {
              SelectionMode.Promote => (Verb: "Select", Info: "Replaces the selection with"),

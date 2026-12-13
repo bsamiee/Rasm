@@ -20,8 +20,8 @@ public static class DocumentEdits {
 
     // --- [HISTORY]
 
-    public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body) =>
-        from actions in IO.lift(static () => ActionList.Empty)
+    public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body)
+        => from actions in IO.lift(static () => ActionList.Empty)
         let closed = fun((Action<Record> close) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
             close(record);
             document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | action switch {
@@ -43,38 +43,45 @@ public static class DocumentEdits {
             document.Undo.Do(record);
             toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
                 .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
-                    if (entry.Value.HasFlag(Effects.ExpireSolution)) target.Expire();
+                    if (entry.Value.HasFlag(Effects.ExpireSolution))
+                        target.Expire();
                     if (entry.Value.HasFlag(Effects.ExpireLayout)) {
                         target.OnLayoutChanged();
                         target.Attributes?.InvalidateLayout();
                     }
-                    if (entry.Value.HasFlag(Effects.ExpireDisplay)) target.OnDisplayChanged();
-                    if (entry.Value is not Effects.ExpireLayout) target.SetModificationInfo();
+
+                    if (entry.Value.HasFlag(Effects.ExpireDisplay))
+                        target.OnDisplayChanged();
+                    if (entry.Value is not Effects.ExpireLayout)
+                        target.SetModificationInfo();
                 }));
         })
         select value;
 
-    public static IO<Unit> Assign<T>(Parameter<T> parameter, Tree<T> data, VerbNoun name) =>
-        Located(parameter).Bind(document => Commit(document, name, actions => IO.lift(() => {
+    public static IO<Unit> Assign<T>(Parameter<T> parameter, Tree<T> data, VerbNoun name)
+        => Located(parameter).Bind(document => Commit(document, name, actions => IO.lift(() => {
             actions.Add(new PersistentDataAction(parameter, Guid.Empty));
             parameter.Set(data);
         })));
 
-    public static IO<IO<Unit>> Recorded(IDocumentObject owner, Record record) =>
-        IO.lift(() => Optional(owner.Document).Bind(document => {
+    public static IO<IO<Unit>> Recorded(IDocumentObject owner, Record record)
+        => IO.lift(() => Optional(owner.Document).Bind(document => {
             document.Undo.Do(record);
-            if (record.Response is not Effects.ExpireLayout) owner.SetModificationInfo();
+            if (record.Response is not Effects.ExpireLayout)
+                owner.SetModificationInfo();
             return Optional(document.Undo.FirstUndo).Filter(node => ReferenceEquals(node.Record, record)).Map(node => IO.lift(() => document.Undo.Remove(node)));
         }).IfNone(unitIO));
 
-    public static IO<Unit> Restore(History history, Node node) =>
-        IO.lift(() => {
-            if (node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo) history.Undo(node);
-            else history.Redo(node);
+    public static IO<Unit> Restore(History history, Node node)
+        => IO.lift(() => {
+            if (node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo)
+                history.Undo(node);
+            else
+                history.Redo(node);
         });
 
-    public static IO<Seq<(Node Node, Grasshopper2.Undo.Action Action)>> Actions(History history) =>
-        IO.lift(() => (toSeq(history.CentralUndoSequence) + toSeq(history.CentralRedoSequence))
+    public static IO<Seq<(Node Node, Grasshopper2.Undo.Action Action)>> Actions(History history)
+        => IO.lift(() => (toSeq(history.CentralUndoSequence) + toSeq(history.CentralRedoSequence))
             .Bind(static node => LanguageExt.Seq.repeat(node, node.Record.Count))
             .Zip(toSeq(history.UndoActions) + toSeq(history.RedoActions), static (node, action) => (Node: node, Action: action))
             .Strict());
@@ -84,21 +91,22 @@ public static class DocumentEdits {
 
     // --- [OBJECTS]
 
-    public static IO<T> Add<T>(Document document, T target) where T : IDocumentObject =>
-        IO.lift(() => Fault.Unless(document.Objects.Add(target), RhinoReason.Declined, target.Nomen.Name).Map(_ => target))
+    public static IO<T> Add<T>(Document document, T target) where T : IDocumentObject
+        => IO.lift(() => Fault.Unless(document.Objects.Add(target), RhinoReason.Declined, target.Nomen.Name).Map(_ => target))
         | @catch(static error => error.HasException<LoggedException>(), error => IO.fail<T>(Fault.Of(RhinoReason.Declined, target.Nomen.Name, inner: error)));
 
     // --- [GRAPHS]
 
-    public static IO<Unit> Connect(IParameter source, IParameter target, ActionList actions, int atSource = int.MaxValue, int atTarget = int.MaxValue) =>
-        from shared in IO.lift(() => Fault.Unless(source.Document is not null && source.Document == target.Document, RhinoReason.Invalid, (source.Nomen.Name, target.Nomen.Name)))
+    public static IO<Unit> Connect(IParameter source, IParameter target, ActionList actions, int atSource = int.MaxValue, int atTarget = int.MaxValue)
+        => from shared in IO.lift(() => Fault.Unless(source.Document is not null && source.Document == target.Document, RhinoReason.Invalid, (source.Nomen.Name, target.Nomen.Name)))
         from wired in IO.lift(() => {
-            if (target.Inputs.IndexOf(source.InstanceId) < 0 || source.Outputs.IndexOf(target.InstanceId) < 0) Connections.Connect(source, target, atSource, atTarget, actions);
+            if (target.Inputs.IndexOf(source.InstanceId) < 0 || source.Outputs.IndexOf(target.InstanceId) < 0)
+                Connections.Connect(source, target, atSource, atTarget, actions);
         })
         select unit;
 
-    public static IO<IParameter> Intercept(IParameter parameter, Side side, IParameter inserted, ActionList actions) =>
-        from document in Located(parameter)
+    public static IO<IParameter> Intercept(IParameter parameter, Side side, IParameter inserted, ActionList actions)
+        => from document in Located(parameter)
         from ends in IO.lift(Conversions.Required(parameter.Attributes as IParameterAttributes, subject: parameter.Nomen.Name))
         from offset in IO.lift(() => {
             inserted.Attributes.Layout(Shape.Default);
@@ -112,8 +120,8 @@ public static class DocumentEdits {
         from wired in placed.Wired
         select inserted;
 
-    public static IO<Unit> Splice(IParameter middle, ActionList actions) =>
-        from document in Floating(middle)
+    public static IO<Unit> Splice(IParameter middle, ActionList actions)
+        => from document in Floating(middle)
         from ends in IO.lift(() => (Sources: Ends(document, middle.Inputs), Targets: Ends(document, middle.Outputs)))
         from paired in IO.lift(Fault.Unless(!ends.Sources.IsEmpty && !ends.Targets.IsEmpty, RhinoReason.Invalid, middle.Nomen.Name))
         from wired in (from right in ends.Targets from left in ends.Sources select (Left: left, Right: right))
@@ -121,8 +129,8 @@ public static class DocumentEdits {
         from deleted in IO.lift(() => ignore(document.Methods.DeleteObjects([middle], wires: null, actions)))
         select unit;
 
-    public static IO<IParameter> Retype(IParameter relay, ActionList actions) =>
-        from document in Floating(relay)
+    public static IO<IParameter> Retype(IParameter relay, ActionList actions)
+        => from document in Floating(relay)
         from typed in IO.lift(() => ObjectProxies.CreateOverlappingParameter(Ends(document, relay.Inputs) is { IsEmpty: false } sources ? sources : Ends(document, relay.Outputs)))
         from copied in IO.lift(() => {
             typed.UserName = relay.UserName;
@@ -133,8 +141,8 @@ public static class DocumentEdits {
         from deleted in IO.lift(() => ignore(document.Methods.DeleteObjects([relay], wires: null, actions)))
         select typed;
 
-    public static IO<Unit> Rename(IParameter start, Side side, string userName, ActionList actions) =>
-        from document in Located(start)
+    public static IO<Unit> Rename(IParameter start, Side side, string userName, ActionList actions)
+        => from document in Located(start)
         from members in IO.lift(() => start.Cons(Traversals.Reached(Seq(start), member =>
             member == start || member.Kind is Kind.Floating ? Ends(document, side switch { Side.Input => member.Inputs, Side.Output => member.Outputs }) : [])).Strict())
         from renamed in IO.lift(() => members.Iter(member => {
@@ -143,17 +151,17 @@ public static class DocumentEdits {
         }))
         select unit;
 
-    private static IO<Document> Located(IDocumentObject target) =>
-        IO.lift(() => Conversions.Required(target.Document, subject: target.Nomen.Name));
+    private static IO<Document> Located(IDocumentObject target)
+        => IO.lift(() => Conversions.Required(target.Document, subject: target.Nomen.Name));
 
-    private static IO<Document> Floating(IParameter parameter) =>
-        from document in Located(parameter)
+    private static IO<Document> Floating(IParameter parameter)
+        => from document in Located(parameter)
         from floating in IO.lift(Fault.Unless(parameter.Kind is Kind.Floating, RhinoReason.Invalid, parameter.Kind))
         select document;
 
-    private static IO<Unit> Replaced(Document document, IParameter source, IParameter replacement, ActionList actions) =>
-        IO.lift(() => Ends(document, source.Outputs).Iter(target => ignore(Connections.ReplaceSource(source, replacement, target, actions))));
+    private static IO<Unit> Replaced(Document document, IParameter source, IParameter replacement, ActionList actions)
+        => IO.lift(() => Ends(document, source.Outputs).Iter(target => ignore(Connections.ReplaceSource(source, replacement, target, actions))));
 
-    private static Seq<IParameter> Ends(Document document, Connections connections) =>
-        Conversions.Rows(connections.Forwards.Select(document.Objects.FindParameter));
+    private static Seq<IParameter> Ends(Document document, Connections connections)
+        => Conversions.Rows(connections.Forwards.Select(document.Objects.FindParameter));
 }

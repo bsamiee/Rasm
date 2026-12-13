@@ -22,8 +22,8 @@ public sealed partial class PointGroup {
 
     public Seq<Transform> Elements { get; }
 
-    private static Seq<Transform> Rotations(Seq<Seq<double>> seeds, Seq<Seq<int>> orders) =>
-        (from seed in seeds
+    private static Seq<Transform> Rotations(Seq<Seq<double>> seeds, Seq<Seq<int>> orders)
+        => (from seed in seeds
          from signs in seed.Traverse(static value => Seq(-value, value)).As()
          from order in orders
          let components = order.Map(index => signs[index]).Strict()
@@ -35,8 +35,8 @@ public sealed partial class PointGroup {
             return rotation;
         }).Strict();
 
-    private static Seq<Transform> Reflected(Seq<Transform> rotations, Vector3d normal) =>
-        Transform.Mirror(Point3d.Origin, normal) switch {
+    private static Seq<Transform> Reflected(Seq<Transform> rotations, Vector3d normal)
+        => Transform.Mirror(Point3d.Origin, normal) switch {
             var reflection => rotations + rotations.Map(rotation => reflection * rotation).Strict(),
         };
 }
@@ -48,12 +48,12 @@ public sealed record Hull {
 
     public Seq<Seq<int>> Facets { get; }
 
-    public static Fin<Hull> Validated(Seq<Point3d> points, Seq<Seq<int>> facets) =>
-        Products.Each(facets, (facet, index) => Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < points.Count), RhinoReason.OutOfRange, facet.Count, index))
+    public static Fin<Hull> Validated(Seq<Point3d> points, Seq<Seq<int>> facets)
+        => Products.Each(facets, (facet, index) => Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < points.Count), RhinoReason.OutOfRange, facet.Count, index))
             .Map(_ => new Hull(points, facets));
 
-    public Fin<Seq<Point3d>> Poles(Point3d centre, double tolerance) =>
-        (Points.Fold(Point3d.Origin, static (sum, point) => sum + point) / Points.Count) switch {
+    public Fin<Seq<Point3d>> Poles(Point3d centre, double tolerance)
+        => (Points.Fold(Point3d.Origin, static (sum, point) => sum + point) / Points.Count) switch {
             var inside => Products.Each(Facets, (facet, index) => facet.Map(at => Points[at]).Strict() switch {
                 var corners =>
                     from fitted in FacetPlane(corners, index)
@@ -77,14 +77,14 @@ public sealed record Hull {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Polyhedra {
-    public static IO<(Mesh Mesh, Hull Hull)> Orbit(Tolerances tolerances, PointGroup symmetry, Seq<Point3d> seeds) =>
-        Hulled(tolerances, IO.lift(() => Conversions.Rows(Point3d.CullDuplicates(from map in symmetry.Elements from seed in seeds select map * seed, tolerances.Absolute))));
+    public static IO<(Mesh Mesh, Hull Hull)> Orbit(Tolerances tolerances, PointGroup symmetry, Seq<Point3d> seeds)
+        => Hulled(tolerances, IO.lift(() => Conversions.Rows(Point3d.CullDuplicates(from map in symmetry.Elements from seed in seeds select map * seed, tolerances.Absolute))));
 
-    public static IO<(Mesh Mesh, Hull Hull)> Polar(Tolerances tolerances, Hull hull, Point3d centre) =>
-        Hulled(tolerances, IO.lift(() => hull.Poles(centre, tolerances.Absolute)));
+    public static IO<(Mesh Mesh, Hull Hull)> Polar(Tolerances tolerances, Hull hull, Point3d centre)
+        => Hulled(tolerances, IO.lift(() => hull.Poles(centre, tolerances.Absolute)));
 
-    private static IO<(Mesh Mesh, Hull Hull)> Hulled(Tolerances tolerances, IO<Seq<Point3d>> read) =>
-        from points in read
+    private static IO<(Mesh Mesh, Hull Hull)> Hulled(Tolerances tolerances, IO<Seq<Point3d>> read)
+        => from points in read
         from made in MeshConstruction.Hull(tolerances, points, HullMethod.Quick)
         from hull in IO.lift(Hull.Validated(points, made.Facets))
         select (made.Hull, hull);

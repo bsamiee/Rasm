@@ -10,8 +10,8 @@ public sealed class EditsTests {
     // --- [STEPS]
 
     [Fact]
-    public Task StepsRunInOrderAndTheFirstDeclinedStepStopsAtItsPosition() =>
-        Gen.Bool.Array[1, 8].SampleAsync(static async outcomes => {
+    public Task StepsRunInOrderAndTheFirstDeclinedStepStopsAtItsPosition()
+        => Gen.Bool.Array[1, 8].SampleAsync(static async outcomes => {
             Atom<Seq<int>> ran = Atom(Seq<int>());
             using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
             Seq<bool> accepted = toSeq(outcomes);
@@ -59,8 +59,8 @@ public sealed class EditsTests {
     // --- [COMPONENTS]
 
     [Fact]
-    public void ComponentsOutsideTheGeometryOrOfAnotherKindFailAtEachPosition() =>
-        Gen.Bool.Select(Gen.OneOf(s_kinds).Select(Gen.Int[-3, 15], static (kind, index) => new ComponentIndex(kind, index)).Array[1, 8]).Sample(static (solid, components) => {
+    public void ComponentsOutsideTheGeometryOrOfAnotherKindFailAtEachPosition()
+        => Gen.Bool.Select(Gen.OneOf(s_kinds).Select(Gen.Int[-3, 15], static (kind, index) => new ComponentIndex(kind, index)).Array[1, 8]).Sample(static (solid, components) => {
             using Brep brep = new Box(new BoundingBox(0, 0, 0, 1, 1, 1)).ToBrep();
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 1, 1, 1);
             GeometryBase geometry = solid ? brep : mesh;

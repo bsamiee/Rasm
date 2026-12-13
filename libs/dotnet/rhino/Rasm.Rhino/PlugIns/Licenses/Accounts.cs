@@ -26,44 +26,44 @@ public static class Accounts {
 
     // --- [ACCOUNT]
 
-    public static IO<Option<T>> LoggedInUser<T>(Func<string, Image, T> read) =>
-        IO.lift(static () => Conversions.Present(RhinoApp.LoggedInUserName))
+    public static IO<Option<T>> LoggedInUser<T>(Func<string, Image, T> read)
+        => IO.lift(static () => Conversions.Present(RhinoApp.LoggedInUserName))
             .Bind(name => name.TraverseM(present => use(Products.Of(static () => RhinoApp.LoggedInUserAvatar)).Map(avatar => read(present, avatar)).Bracket()).As());
 
     // --- [TOKENS]
 
-    public static IO<Option<AuthTokens>> TryGetAuthTokens(string clientId, Option<Seq<string>> scope = default) =>
-        Protected(key => Optional(scope.Match(
+    public static IO<Option<AuthTokens>> TryGetAuthTokens(string clientId, Option<Seq<string>> scope = default)
+        => Protected(key => Optional(scope.Match(
             Some: requested => RhinoAccountsManager.TryGetAuthTokens(clientId, requested, key),
             None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(AuthTokens.Of));
 
-    public static IO<AuthTokens> GetAuthTokens(string clientId, string clientSecret) =>
-        Protected((key, token) => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, key, token)).Map(AuthTokens.Of);
+    public static IO<AuthTokens> GetAuthTokens(string clientId, string clientSecret)
+        => Protected((key, token) => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, key, token)).Map(AuthTokens.Of);
 
     public static IO<AuthTokens> GetAuthTokens(
-        string clientId, string clientSecret, Seq<string> scope, Option<string> prompt, Option<Duration> maxAge, bool showUI, Option<IProgress<RhinoAccoountsProgressInfo>> progress) =>
-        IO.lift(maxAge.Traverse(static age => Conversions.Whole(age, Duration.FromSeconds(1))).As())
+        string clientId, string clientSecret, Seq<string> scope, Option<string> prompt, Option<Duration> maxAge, bool showUI, Option<IProgress<RhinoAccoountsProgressInfo>> progress)
+        => IO.lift(maxAge.Traverse(static age => Conversions.Whole(age, Duration.FromSeconds(1))).As())
             .Bind(seconds => Protected((key, token) => RhinoAccountsManager.GetAuthTokensAsync(
                 clientId, clientSecret, scope, prompt.ValueUnsafe(), seconds.ToNullable(), showUI, progress.ValueUnsafe(), key, token)))
             .Map(AuthTokens.Of);
 
-    public static IO<AuthTokens> UpdateOpenIDConnectToken(AuthTokens held) =>
-        Protected((key, token) => RhinoAccountsManager.UpdateOpenIDConnectTokenAsync(held.OpenId, held.OAuth, key, token)).Map(updated => held with { OpenId = updated });
+    public static IO<AuthTokens> UpdateOpenIDConnectToken(AuthTokens held)
+        => Protected((key, token) => RhinoAccountsManager.UpdateOpenIDConnectTokenAsync(held.OpenId, held.OAuth, key, token)).Map(updated => held with { OpenId = updated });
 
-    public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth) =>
-        Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
+    public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth)
+        => Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
 
-    private static IO<T> Protected<T>(Func<SecretKey, T> call) =>
-        Products.Captured<SecretKey, T>(RhinoAccountsManager.ExecuteProtectedCode, key => IO.lift(() => call(key)));
+    private static IO<T> Protected<T>(Func<SecretKey, T> call)
+        => Products.Captured<SecretKey, T>(RhinoAccountsManager.ExecuteProtectedCode, key => IO.lift(() => call(key)));
 
-    private static IO<T> Protected<T>(Func<SecretKey, CancellationToken, Task<T>> call) =>
-        cancelToken.Bind(token => Products.Captured<T>(
+    private static IO<T> Protected<T>(Func<SecretKey, CancellationToken, Task<T>> call)
+        => cancelToken.Bind(token => Products.Captured<T>(
             answer => IO.liftAsync(() => RhinoAccountsManager.ExecuteProtectedCodeAsync(async key => answer(await call(key, token).ConfigureAwait(false))).ToUnit())));
 
     // --- [ENTITLEMENT]
 
-    public static IO<Entitlement> CheckEntitlement =>
-        IO.lift(static Entitlement () => {
+    public static IO<Entitlement> CheckEntitlement
+        => IO.lift(static Entitlement () => {
             CloudHostUtils.CheckEntitlement();
             return (CloudHostUtils.AppliesToThisInstance, CloudHostUtils.IsEntitled) switch {
                 (false, _) => new Entitlement.NotApplicable(),

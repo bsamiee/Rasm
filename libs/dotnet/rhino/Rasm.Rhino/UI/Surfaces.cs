@@ -28,8 +28,8 @@ public sealed class Surface<TState> : Drawable where TState : notnull {
 
     public IO<Unit> Show(TState next) => _state.SwapIO(_ => next).Bind(_ => IO.lift(() => Invalidate()));
 
-    internal bool Stepped(Duration now, Func<Duration, TState, Option<TState>> step) =>
-        step(now, _state.Value).Match(
+    internal bool Stepped(Duration now, Func<Duration, TState, Option<TState>> step)
+        => step(now, _state.Value).Match(
             Some: next => {
                 _state.Swap(_ => next);
                 Invalidate();
@@ -49,16 +49,19 @@ public static class Surfaces {
 
     // --- [SURFACES]
 
-    public static IO<Surface<TState>> Of<TState>(TState initial, Action<Graphics, RectangleF, TState, ThemeZone> paint) where TState : notnull =>
-        from surface in use(() => new Surface<TState>(initial, paint))
+    public static IO<Surface<TState>> Of<TState>(TState initial, Action<Graphics, RectangleF, TState, ThemeZone> paint) where TState : notnull
+        => from surface in use(() => new Surface<TState>(initial, paint))
         from themed in HostTheme.Applied(surface, IO.lift(surface.Invalidate))
         select surface;
 
     // --- [DRAGS]
 
-    public static IO<Unit> Dragged<T>(Control surface, Func<PointF, T> at, Func<Edit<T>, IO<Unit>> edited) where T : notnull =>
-        from drag in IO.lift(static () => Ref(Option<Drag>.None))
-        from loaded in ViewOps.Loaded(surface, Products.Released(() => { if (surface.IsMouseCaptured) surface.ReleaseMouseCapture(); }))
+    public static IO<Unit> Dragged<T>(Control surface, Func<PointF, T> at, Func<Edit<T>, IO<Unit>> edited) where T : notnull
+        => from drag in IO.lift(static () => Ref(Option<Drag>.None))
+        from loaded in ViewOps.Loaded(surface, Products.Released(() => {
+            if (surface.IsMouseCaptured)
+                surface.ReleaseMouseCapture();
+        }))
         from pressed in Subscriptions.On<MouseEventArgs>(h => surface.MouseDown += h, h => surface.MouseDown -= h).Attach(args =>
             from focused in IO.lift(surface.Focus)
             from captured in IO.lift(() => args.Buttons is MouseButtons.Primary && surface.CaptureMouse())
@@ -80,8 +83,8 @@ public static class Surfaces {
 
     // --- [FRAMES]
 
-    public static IO<IO<Unit>> Animated<TState>(Surface<TState> surface, Func<Duration, TState, Option<TState>> step) where TState : notnull =>
-        from running in IO.lift(static () => Ref(Option<Func<bool, IO<Unit>>>.None))
+    public static IO<IO<Unit>> Animated<TState>(Surface<TState> surface, Func<Duration, TState, Option<TState>> step) where TState : notnull
+        => from running in IO.lift(static () => Ref(Option<Func<bool, IO<Unit>>>.None))
         from linked in ViewOps.Loaded(surface,
             from link in IHostPlatform.Current.FrameLink(surface, now => surface.Stepped(now, step))
             from held in Products.Changed(() => running.Value, next => atomic(() => running.Value = next), Some(link))

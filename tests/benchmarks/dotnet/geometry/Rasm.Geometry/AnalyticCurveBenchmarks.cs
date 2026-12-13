@@ -48,13 +48,14 @@ public class AnalyticCurveBenchmarks {
             Vector3D<double> point = curve.At(t);
             total += point.X + point.Y + point.Z;
         }
+
         return total;
     }
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(Case.Name, _expected, GeometryFixtures.Digest(Case.Name, At()));
 
-    private static Fin<AnalyticCurve> Harmonic(int terms) =>
-        AnalyticCurve.Harmonic.Validated(toSeq(Range(1, terms)).Map(static k => new HarmonicTerm(k, new(1d / k, 0.5d / k, 0.25d / k), new(0.4d / k, -0.8d / k, 0.15d / k))))
+    private static Fin<AnalyticCurve> Harmonic(int terms)
+        => AnalyticCurve.Harmonic.Validated(toSeq(Range(1, terms)).Map(static k => new HarmonicTerm(k, new(1d / k, 0.5d / k, 0.25d / k), new(0.4d / k, -0.8d / k, 0.15d / k))))
             .Map(static AnalyticCurve (curve) => curve);
 }

@@ -40,13 +40,13 @@ public sealed record NumberRange(double Low, double High) {
 
     public double Clamped(double value) => double.Clamp(value, Low, High);
 
-    public double Stepped(double value, double steps) =>
-        Clamped(Step.Match(
+    public double Stepped(double value, double steps)
+        => Clamped(Step.Match(
             Some: step => value + (steps * step),
             None: () => Scale.Value(this, Scale.Fraction(this, value) + (steps / Divisions))));
 
-    public double Snapped(double value) =>
-        Clamped(Step.Match(
+    public double Snapped(double value)
+        => Clamped(Step.Match(
             Some: step => Origin.IfNone(Low) switch {
                 var origin => origin + (Math.Round((value - origin) / step, MidpointRounding.ToEven) * step),
             },
@@ -69,8 +69,8 @@ internal sealed class ScaledField : NumericUpDownWithUnitParsing {
         range.Applied(this);
     }
 
-    protected override double UpdateValueForStepWheelOrDrag(double current, bool up, int dragDistance = -1) =>
-        (Keyboard.Modifiers & (Keys.Shift | Application.Instance.CommonModifier)) switch {
+    protected override double UpdateValueForStepWheelOrDrag(double current, bool up, int dragDistance = -1)
+        => (Keyboard.Modifiers & (Keys.Shift | Application.Instance.CommonModifier)) switch {
             Keys.None when _range.Step.IsSome => base.UpdateValueForStepWheelOrDrag(current, up, dragDistance),
             var modifiers => _range.Stepped(current, (dragDistance < 0 ? 1d : dragDistance) * (up ? 1d : -1d) * (modifiers.HasFlag(Application.Instance.CommonModifier) ? 0.1d : 1d)) switch {
                 var stepped => modifiers.HasFlag(Keys.Shift) ? _range.Snapped(stepped) : stepped,
@@ -86,16 +86,16 @@ internal static class NumberFields {
 
     // --- [SCALARS]
 
-    public static IO<(NumericUpDownWithUnitParsing Control, Func<Option<double>, IO<Unit>> Show)> Scalar(NumberRange range, Func<Edit<double>, IO<Unit>> edited) =>
-        from field in use(() => Values.Fielded(new ScaledField(range)))
+    public static IO<(NumericUpDownWithUnitParsing Control, Func<Option<double>, IO<Unit>> Show)> Scalar(NumberRange range, Func<Edit<double>, IO<Unit>> edited)
+        => from field in use(() => Values.Fielded(new ScaledField(range)))
         from digits in Values.Digits(field)
         from show in Values.Bound(field, Values.Numeric(field), Values.Stepping, None, None, edited)
         select (Control: (NumericUpDownWithUnitParsing)field, Show: show);
 
     // --- [DISTANCES]
 
-    public static IO<Unit> Measured(NumericUpDownWithUnitParsing field, RhinoDoc doc, Space space) =>
-        from units in IO.lift(static () => new DocumentUnits())
+    public static IO<Unit> Measured(NumericUpDownWithUnitParsing field, RhinoDoc doc, Space space)
+        => from units in IO.lift(static () => new DocumentUnits())
         from bound in IO.lift(() => {
             field.DataContext = units;
             space.Switch((Field: field, Units: units), model: static held => held.Field.UseViewModelUnits(held.Units), page: static held => held.Field.UseViewPageUnits(held.Units));

@@ -60,8 +60,8 @@ public static class FieldFormulas {
 
     public static FieldRun Field(string function, params Seq<Option<string>> arguments) => new FieldRun.Evaluator(function, arguments);
 
-    public static Option<FieldRun> Title(TitleSource source, Option<Sheet> sheet) =>
-        source.Switch(
+    public static Option<FieldRun> Title(TitleSource source, Option<Sheet> sheet)
+        => source.Switch(
             sheet,
             documentText: static (_, document) => Some(Field(nameof(TextFields.DocumentText), document.Stored)),
             layoutText: static (_, layout) => Some(Field(nameof(TextFields.LayoutUserText), layout.Stored)),
@@ -70,23 +70,23 @@ public static class FieldFormulas {
 
     // --- [RENDERING]
 
-    public static string Text(Seq<FieldRun> runs) =>
-        string.Concat(runs.Map(static run => run.Switch(
+    public static string Text(Seq<FieldRun> runs)
+        => string.Concat(runs.Map(static run => run.Switch(
             literal: static literal => literal.Text.Replace("%", $"%<{Quoted("%")}>%", StringComparison.Ordinal),
             evaluator: static evaluator => $"%<{evaluator.Function}({string.Join(',', evaluator.Arguments.Map(static argument => argument.Match(Quoted, "None")))})>%")));
 
-    private static string Quoted(string text) =>
-        $"""
+    private static string Quoted(string text)
+        => $"""
         u"{(Enum.TryParse(text, ignoreCase: true, out UnitSystem system) && string.Equals(Enum.GetName(system), text, StringComparison.OrdinalIgnoreCase) ? text : string.Concat(text.Select(static codeUnit => char.IsAsciiHexDigit(codeUnit) || codeUnit is '-' ? codeUnit.ToString() : $"\\u{(int)codeUnit:x4}")))}"
         """;
 
     // --- [EVALUATION]
 
-    public static IO<string> Format(RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default) =>
-        Products.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result));
+    public static IO<string> Format(RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
+        => Products.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result));
 
-    public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, Seq<FieldRun> runs) =>
-        runs.Filter(static run => run is FieldRun.Evaluator)
+    public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, Seq<FieldRun> runs)
+        => runs.Filter(static run => run is FieldRun.Evaluator)
             .Map(run => Products.Accepted(() => (TextFields.TryParse(Text([run]), doc, out List<string> values), values))
                 .Map(static values => Optional(values[0]).Filter(static text => text is not "####")))
             .TraverseM(static parsed => parsed)

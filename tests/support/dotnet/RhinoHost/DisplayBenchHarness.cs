@@ -46,13 +46,13 @@ public static class DisplayBenchHarness {
 
     // --- [VIEWPORTS]
 
-    public static DisplayModeDescription ResolveDisplayMode(ViewportDisplayMode mode) =>
-        DisplayModeDescription.GetDisplayMode(DisplayModeId(mode))
+    public static DisplayModeDescription ResolveDisplayMode(ViewportDisplayMode mode)
+        => DisplayModeDescription.GetDisplayMode(DisplayModeId(mode))
         ?? (mode is ViewportDisplayMode.Arctic ? DisplayModeDescription.FindByName("Arctic") : null)
         ?? throw new InvalidOperationException($"Rhino display mode '{mode}' could not be resolved.");
 
-    private static Guid DisplayModeId(ViewportDisplayMode mode) =>
-        mode switch {
+    private static Guid DisplayModeId(ViewportDisplayMode mode)
+        => mode switch {
             ViewportDisplayMode.Wireframe => DisplayModeDescription.WireframeId,
             ViewportDisplayMode.Shaded => DisplayModeDescription.ShadedId,
             ViewportDisplayMode.Rendered => DisplayModeDescription.RenderedId,
@@ -98,8 +98,8 @@ public static class DisplayBenchHarness {
 
     // --- [AUDIT]
 
-    public static AuditReport Audit(RhinoDoc doc) =>
-        RhinoBenchHost.OnUiThread(() => {
+    public static AuditReport Audit(RhinoDoc doc)
+        => RhinoBenchHost.OnUiThread(() => {
             using TextLog log = new();
             return new AuditReport(doc.Audit(log, attemptRepair: false), log.ToString());
         });

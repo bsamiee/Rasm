@@ -28,8 +28,8 @@ public static class Bakes {
     // --- [RECONCILIATION]
 
     public static IO<Seq<Guid>> Reconcile(
-        RhinoDoc target, string process, Guid id, ITree desired, StashOverwriteMode expired, UserPattern user = default, MetaPattern meta = default, Option<ObjectAttributes> attributes = default) =>
-        Commits.Commit(target, $"Bake {process}", new RedrawPolicy.AllViews(Deferred: true),
+        RhinoDoc target, string process, Guid id, ITree desired, StashOverwriteMode expired, UserPattern user = default, MetaPattern meta = default, Option<ObjectAttributes> attributes = default)
+        => Commits.Commit(target, $"Bake {process}", new RedrawPolicy.AllViews(Deferred: true),
             from layers in IO.lift(() => BakeContext.EnsureLayers(desired, target, attributes.ValueUnsafe(), user, meta))
             from context in IO.lift(() => new BakeContext(process, id, target, attributes.ValueUnsafe(), user, meta))
             from ids in IO.lift(Written(context, desired, expired, new Store(
@@ -47,8 +47,8 @@ public static class Bakes {
             select ids).Map(static committed => committed.Value);
 
     public static IO<Seq<Guid>> Reconcile(
-        File3dm target, string process, Guid id, ITree desired, StashOverwriteMode expired, UserPattern user = default, MetaPattern meta = default, Option<ObjectAttributes> attributes = default) =>
-        from layers in IO.lift(() => BakeContext.EnsureLayers(desired, target, attributes.ValueUnsafe(), user, meta))
+        File3dm target, string process, Guid id, ITree desired, StashOverwriteMode expired, UserPattern user = default, MetaPattern meta = default, Option<ObjectAttributes> attributes = default)
+        => from layers in IO.lift(() => BakeContext.EnsureLayers(desired, target, attributes.ValueUnsafe(), user, meta))
         from context in IO.lift(() => new BakeContext(process, id, target, attributes.ValueUnsafe(), user, meta))
         from ids in IO.lift(Written(context, desired, expired, new Store(
             toSeq(BakeContext.FindBakedObjects(target, BakeDataState.Valid | BakeDataState.Expired)).Map(static found => new Baked(found.key, BakeKey.HarvestFromObject(found.obj, out _), found.obj.Id)).Strict(),

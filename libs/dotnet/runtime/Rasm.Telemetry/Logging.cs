@@ -39,8 +39,8 @@ public sealed record LogFile(LogTarget Target, string Directory, long Size, File
 public sealed record SettingRejection(string Setting, string Value, string Accepted);
 
 public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<SettingRejection> Rejected) {
-    public static LogSettings Read(IConfiguration settings, string name, Seq<string> roots) =>
-        LogSetting.Items.Aggregate(
+    public static LogSettings Read(IConfiguration settings, string name, Seq<string> roots)
+        => LogSetting.Items.Aggregate(
             new LogSettings(LogFile.Default(UserFolder.Log.Of(settings, name)), roots.Map(static root => new LoggerFilterRule(providerName: null, root, LogLevel.Information, filter: null)), UserFolder.Rejected(settings)),
             (read, setting) => setting.Applied(settings, roots, read),
             read => read with { Rejected = read.Rejected.Map(rejection => rejection with { Setting = ProcessEnvironment.Key(Some(name), rejection.Setting) }) });
@@ -89,8 +89,8 @@ internal sealed partial class LogSetting {
     [UseDelegateFromConstructor]
     private partial Option<LogSettings> Parsed(LogSettings read, string text, Seq<string> roots);
 
-    internal LogSettings Applied(IConfiguration settings, Seq<string> roots, LogSettings read) =>
-        Optional(settings[Key]).ToSeq()
+    internal LogSettings Applied(IConfiguration settings, Seq<string> roots, LogSettings read)
+        => Optional(settings[Key]).ToSeq()
             .Bind(text => _separator.Map(separator => toSeq(text.Split(separator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))).IfNone(() => [text]))
             .Fold(read, (held, piece) => Parsed(held, piece, roots).IfNone(() => held with { Rejected = held.Rejected.Add(new SettingRejection(Key, piece, Accepted)) }));
 }
@@ -146,11 +146,11 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
 
     // --- [RECORDS]
 
-    private static (int Number, string Text) Severity(NLog.LogLevel level) =>
-        s_severities.TryGetValue(level, out (int Number, string Text) mapped) ? mapped : (0, "UNSPECIFIED");
+    private static (int Number, string Text) Severity(NLog.LogLevel level)
+        => s_severities.TryGetValue(level, out (int Number, string Text) mapped) ? mapped : (0, "UNSPECIFIED");
 
-    private static Activity? ActiveSpan() =>
-        Activity.Current is { TraceId: var traceId } activity && traceId != default ? activity : null;
+    private static Activity? ActiveSpan()
+        => Activity.Current is { TraceId: var traceId } activity && traceId != default ? activity : null;
 
     private static JsonLayout Record(string name, Option<string> version) => new() {
         Attributes = {
@@ -194,11 +194,11 @@ internal sealed class LogSettingsFactory(IConfiguration settings, string program
 }
 
 internal sealed class PlatformAtomicFileTarget : AtomicFileTarget {
-    protected override Stream CreateFileStream(string filePath, int bufferSize) =>
-        when(OperatingSystem.IsMacOS() && !File.Exists(filePath), Created(filePath)).As().Map(_ => base.CreateFileStream(filePath, bufferSize)).Run();
+    protected override Stream CreateFileStream(string filePath, int bufferSize)
+        => when(OperatingSystem.IsMacOS() && !File.Exists(filePath), Created(filePath)).As().Map(_ => base.CreateFileStream(filePath, bufferSize)).Run();
 
-    private static IO<Unit> Created(string filePath) =>
-        (from folder in IO.lift(() => Optional(Path.GetDirectoryName(filePath)).Filter(static dir => dir.Length > 0).Iter(static dir => ignore(Directory.CreateDirectory(dir))))
+    private static IO<Unit> Created(string filePath)
+        => (from folder in IO.lift(() => Optional(Path.GetDirectoryName(filePath)).Filter(static dir => dir.Length > 0).Iter(static dir => ignore(Directory.CreateDirectory(dir))))
          from created in use(() => new FileStream(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
          select unit).Bracket();
 }
@@ -213,19 +213,22 @@ internal sealed class LogFilterReloader : IOptionsChangeTokenSource<LoggerFilter
     public string? Name => Options.DefaultName;
 
     public IChangeToken GetChangeToken() {
-        lock (_gate) return new CancellationChangeToken(_source.Map(static held => held.Token).IfNone(CancellationToken.None));
+        lock (_gate)
+            return new CancellationChangeToken(_source.Map(static held => held.Token).IfNone(CancellationToken.None));
     }
 
     public void Dispose() {
         _subscription.Iter(static held => held.Dispose());
         Option<CancellationTokenSource> released;
-        lock (_gate) (released, _source) = (_source, None);
+        lock (_gate)
+            (released, _source) = (_source, None);
         released.Iter(static held => held.Dispose());
     }
 
     private void Reload() {
         Option<CancellationTokenSource> previous;
-        lock (_gate) (previous, _source) = (_source, _source.Map(static _ => new CancellationTokenSource()));
+        lock (_gate)
+            (previous, _source) = (_source, _source.Map(static _ => new CancellationTokenSource()));
         previous.Iter(static held => {
             held.Cancel();
             held.Dispose();

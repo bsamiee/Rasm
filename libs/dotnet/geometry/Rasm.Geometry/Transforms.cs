@@ -20,24 +20,24 @@ public sealed record AffineMap {
 
     public Fin<AffineMap> Then(AffineMap next) => Of(next.Linear * Linear, next.Apply(Translation)) switch { var composed => Validated(composed.X, composed.Y, composed.Z, composed.Translation) };
 
-    public Option<double> UniformScale(double tolerance) =>
-        Some(tolerance)
+    public Option<double> UniformScale(double tolerance)
+        => Some(tolerance)
             .Filter(static amount => amount is >= 0d and < double.PositiveInfinity)
             .Map(_ => Linear.Svd(computeVectors: false))
             .Filter(svd => svd.ConditionNumber - 1d <= tolerance)
             .Map(static svd => svd.S.GeometricMean())
             .Filter(static scale => scale is > 0d and < double.PositiveInfinity);
 
-    public static Fin<AffineMap> Validated(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z, Vector3D<double> translation) =>
-        new AffineMap(x, y, z, translation) switch {
+    public static Fin<AffineMap> Validated(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z, Vector3D<double> translation)
+        => new AffineMap(x, y, z, translation) switch {
             var map => from finite in Fault.Unless(x.IsFinite && y.IsFinite && z.IsFinite && translation.IsFinite, GeometryRule.Range, map)
                        from regular in Fault.Unless(map.Linear.LU().U.Diagonal().All(static pivot => double.IsFinite(pivot) && pivot is not 0d)
                            && map.Inverse() is { X.IsFinite: true, Y.IsFinite: true, Z.IsFinite: true, Translation.IsFinite: true }, GeometryRule.Singular, map)
                        select map,
         };
 
-    private static AffineMap Of(Matrix<double> linear, Vector3D<double> translation) =>
-        new(new(linear[0, 0], linear[1, 0], linear[2, 0]), new(linear[0, 1], linear[1, 1], linear[2, 1]), new(linear[0, 2], linear[1, 2], linear[2, 2]), translation);
+    private static AffineMap Of(Matrix<double> linear, Vector3D<double> translation)
+        => new(new(linear[0, 0], linear[1, 0], linear[2, 0]), new(linear[0, 1], linear[1, 1], linear[2, 1]), new(linear[0, 2], linear[1, 2], linear[2, 2]), translation);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,16 +48,16 @@ internal static class Vectors {
 
         internal bool IsNonZero => vector.X is not 0d || vector.Y is not 0d || vector.Z is not 0d;
 
-        internal double Norm =>
-            vector.IsFinite
+        internal double Norm
+            => vector.IsFinite
                 ? double.Max(double.Abs(vector.X), double.Max(double.Abs(vector.Y), double.Abs(vector.Z))) switch {
                     var scale when scale > 0d => scale * (vector / scale).Length(),
                     var scale => scale,
                 }
                 : vector.Length();
 
-        internal Option<Vector3D<double>> Normalized() =>
-            double.Max(double.Abs(vector.X), double.Max(double.Abs(vector.Y), double.Abs(vector.Z))) switch {
+        internal Option<Vector3D<double>> Normalized()
+            => double.Max(double.Abs(vector.X), double.Max(double.Abs(vector.Y), double.Abs(vector.Z))) switch {
                 var scale when vector.IsFinite && scale > 0d => (vector / scale) switch { var scaled => Some(scaled / scaled.Length()) },
                 _ => None,
             };

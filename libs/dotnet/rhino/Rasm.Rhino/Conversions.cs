@@ -60,12 +60,12 @@ public static class Conversions {
 
     // --- [SEQUENCES]
 
-    public static Seq<T> Rows<T>(IEnumerable<T?>? rows) =>
-        rows is null ? [] : LanguageExt.Seq.createRange(rows).Choose(static row => Optional(row)).Strict();
+    public static Seq<T> Rows<T>(IEnumerable<T?>? rows)
+        => rows is null ? [] : LanguageExt.Seq.createRange(rows).Choose(static row => Optional(row)).Strict();
 
     public static Fin<Seq<TRow>> Unique<TRow, TKey>(Seq<TRow> rows, Func<TRow, TKey> key, IEqualityComparer<TKey>? comparer = null)
-        where TKey : notnull =>
-        toSeq(rows.CountBy(key, comparer))
+        where TKey : notnull
+        => toSeq(rows.CountBy(key, comparer))
             .Filter(static counted => counted.Value > 1)
             .Traverse(static counted => Fin.Fail<Unit>(Fault.Of(RhinoReason.Repeated, counted.Key)))
             .As()
@@ -77,8 +77,8 @@ public static class Conversions {
 
     public static Option<LocalDateTime> Present(DateTime? value) => Optional(value).Bind(Present);
 
-    public static Fin<int> Whole(Duration span, Duration step) =>
-        step > Duration.Zero && Int128.DivRem(span.ToInt128Nanoseconds(), step.ToInt128Nanoseconds()) is var (count, remainder) && remainder == 0 && count >= 0 && count <= int.MaxValue
+    public static Fin<int> Whole(Duration span, Duration step)
+        => step > Duration.Zero && Int128.DivRem(span.ToInt128Nanoseconds(), step.ToInt128Nanoseconds()) is var (count, remainder) && remainder == 0 && count >= 0 && count <= int.MaxValue
             ? (int)count
             : Fault.Of(RhinoReason.OutOfRange, (span, step));
 
@@ -86,30 +86,30 @@ public static class Conversions {
 
     public static Fin<Unit> Within(int index, int itemCount) => Fault.Unless(index >= 0 && index < itemCount, RhinoReason.OutOfRange, itemCount, index);
 
-    public static Fin<double> Within(Interval domain, double parameter) =>
-        domain.IncludesParameter(parameter) ? parameter : Fault.Of(RhinoReason.OutOfRange, (domain, parameter));
+    public static Fin<double> Within(Interval domain, double parameter)
+        => domain.IncludesParameter(parameter) ? parameter : Fault.Of(RhinoReason.OutOfRange, (domain, parameter));
 
     // --- [TYPES]
 
-    public static Fin<T> Cast<T>(object? value, object? subject = null) where T : notnull =>
-        value is T typed ? typed : Fault.Of(RhinoReason.Mismatched, subject is null ? (value?.GetType(), typeof(T)) : (subject, value?.GetType(), typeof(T)));
+    public static Fin<T> Cast<T>(object? value, object? subject = null) where T : notnull
+        => value is T typed ? typed : Fault.Of(RhinoReason.Mismatched, subject is null ? (value?.GetType(), typeof(T)) : (subject, value?.GetType(), typeof(T)));
 
     public static Fin<Type> Identified(Type type) => Attribute.IsDefined(type, typeof(GuidAttribute)) ? type : Fault.Of(RhinoReason.Unqualified, type);
 
     // --- [VALUES]
 
-    public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        value is { } held ? held : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
+    public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => value is { } held ? held : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
 
-    public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : struct =>
-        value is { } held ? held : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
+    public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : struct
+        => value is { } held ? held : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
 
-    public static Fin<T> Required<T>(Option<T> value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        value.ToFin(Fault.Of(RhinoReason.Missing, subject ?? (member, line), index));
+    public static Fin<T> Required<T>(Option<T> value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => value.ToFin(Fault.Of(RhinoReason.Missing, subject ?? (member, line), index));
 
-    public static Fin<Unit> Unreported(string? report, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, (member, line), inner: Error.New(report));
+    public static Fin<Unit> Unreported(string? report, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, (member, line), inner: Error.New(report));
 
-    public static bool Same<T>(T held, T wanted) =>
-        (held, wanted) switch { (Color left, Color right) => left.ToArgb() == right.ToArgb(), _ => EqualityComparer<T>.Default.Equals(held, wanted) };
+    public static bool Same<T>(T held, T wanted)
+        => (held, wanted) switch { (Color left, Color right) => left.ToArgb() == right.ToArgb(), _ => EqualityComparer<T>.Default.Equals(held, wanted) };
 }

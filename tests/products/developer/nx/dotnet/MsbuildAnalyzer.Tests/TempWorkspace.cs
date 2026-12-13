@@ -14,8 +14,8 @@ public sealed class TempWorkspace : IDisposable {
 
     // --- [FILES]
 
-    public static string Project(params ReadOnlySpan<string> elements) =>
-        $"""
+    public static string Project(params ReadOnlySpan<string> elements)
+        => $"""
         <Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
             <TargetFramework>net10.0</TargetFramework>
@@ -39,8 +39,8 @@ public sealed class TempWorkspace : IDisposable {
 
     internal Report Analyze(params ReadOnlySpan<string> files) => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(Run(string.Join('\n', files), _root.FullName), Program.s_json));
 
-    public static string Run(string input, params ReadOnlySpan<string> arguments) =>
-        Launched(Path.GetTempPath(), input, [Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll"), .. arguments]);
+    public static string Run(string input, params ReadOnlySpan<string> arguments)
+        => Launched(Path.GetTempPath(), input, [Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll"), .. arguments]);
 
     public ImmutableArray<string> Written(params ReadOnlySpan<string> arguments) {
         FrozenSet<string> before = Files().ToFrozenSet(StringComparer.Ordinal);
@@ -48,8 +48,8 @@ public sealed class TempWorkspace : IDisposable {
         return [.. Files().Where(file => !before.Contains(file))];
     }
 
-    private string[] Files() =>
-        [.. _root.EnumerateFiles("*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(_root.FullName, file.FullName).Replace('\\', '/'))];
+    private string[] Files()
+        => [.. _root.EnumerateFiles("*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(_root.FullName, file.FullName).Replace('\\', '/'))];
 
     private static string Launched(string folder, string input, ReadOnlySpan<string> arguments) {
         using Process process = new() { StartInfo = new ProcessStartInfo("dotnet", arguments.ToArray()) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true } };
@@ -87,8 +87,8 @@ public abstract class Analyzed : IDisposable {
 
     internal Report Report => _report.Value;
 
-    internal Node Node(string file) =>
-        Report.Nodes.Where(node => node.File.Equals(file, StringComparison.Ordinal)).ToArray() is [var node]
+    internal Node Node(string file)
+        => Report.Nodes.Where(node => node.File.Equals(file, StringComparison.Ordinal)).ToArray() is [var node]
             ? node
             : throw FailException.ForFailure($"{file} is not one node of the report, whose failures are {string.Join('\n', Report.Failures)}");
 

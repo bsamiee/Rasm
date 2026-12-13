@@ -12,8 +12,8 @@ public sealed record SliderRow(Option<double> Value, NumberRange Range, Func<Edi
 
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<SliderRow> latest, LocalizeStringPair label, RowScope scope) =>
-        from first in latest
+    public static IO<RowCells> Realize(IO<SliderRow> latest, LocalizeStringPair label, RowScope scope)
+        => from first in latest
         from following in IO.lift(static () => Ref(Option<Func<Option<double>, IO<Unit>>>.None))
         from field in NumberFields.Scalar(first.Range, edit =>
             from sent in latest.Bind(current => current.Edited(edit))
@@ -33,15 +33,15 @@ public sealed record SliderRow(Option<double> Value, NumberRange Range, Func<Edi
             from placed in moved(current.Value)
             select unit);
 
-    private static BindableBinding<Slider, Option<double>> Ticked(Slider track, NumberRange range) =>
-        new(track,
+    private static BindableBinding<Slider, Option<double>> Ticked(Slider track, NumberRange range)
+        => new(track,
             held => Some(range.Scale.Value(range, (double)held.Value / Ticks) switch { var raw => range.Step.IsSome ? range.Snapped(raw) : range.Clamped(raw) }),
             (held, value) => value.Iter(number => held.Value = (int)double.Round(range.Scale.Fraction(range, range.Clamped(number)) * Ticks, MidpointRounding.AwayFromZero)),
             static (held, handler) => held.ValueChanged += handler,
             static (held, handler) => held.ValueChanged -= handler);
 
-    private static HostEvent<Unit> Released(Slider track) =>
-        Subscriptions.Merged(
+    private static HostEvent<Unit> Released(Slider track)
+        => Subscriptions.Merged(
             Subscriptions.Inline<MouseEventArgs>(h => track.MouseUp += h, h => track.MouseUp -= h).Signal,
             Subscriptions.Inline<KeyEventArgs>(h => track.KeyUp += h, h => track.KeyUp -= h).Signal);
 }

@@ -20,8 +20,8 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
 
     // --- [CAPTURE]
 
-    public static IO<ChainFrame> Captured(RhinoDoc doc, ChainState state, PixelExtent extent, Option<Duration> time) =>
-        from scene in ChainScene.Sourced(doc, extent, time)
+    public static IO<ChainFrame> Captured(RhinoDoc doc, ChainState state, PixelExtent extent, Option<Duration> time)
+        => from scene in ChainScene.Sourced(doc, extent, time)
         from guides in GuideRoles.Filled(doc, state.Needs)
         from gamma in Lights.PostProcessGamma(doc).Bind(static exponent => IO.lift(exponent.Traverse(static held => Transfer.Gamma.Of(held)).As()))
         select new ChainFrame(state, scene, guides, gamma);
@@ -30,12 +30,12 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
 
     private static readonly AtomHashMap<Guid, ChainFrame> s_frames = AtomHashMap<Guid, ChainFrame>();
 
-    public IO<T> Within<T>(RhinoDoc doc, Func<Guid, IO<T>> body) =>
-        Scoped(key => (EffectList.Tune<DarkroomEffect, ChainState>(doc, State with { Frame = Some(key) }).OnUiThread() >> body(key))
+    public IO<T> Within<T>(RhinoDoc doc, Func<Guid, IO<T>> body)
+        => Scoped(key => (EffectList.Tune<DarkroomEffect, ChainState>(doc, State with { Frame = Some(key) }).OnUiThread() >> body(key))
             .Finally(EffectList.Tune<DarkroomEffect, ChainState>(doc, State).OnUiThread().Uninterruptible()));
 
-    internal IO<T> Scoped<T>(Func<Guid, IO<T>> body) =>
-        (from key in use(IO.lift(() => {
+    internal IO<T> Scoped<T>(Func<Guid, IO<T>> body)
+        => (from key in use(IO.lift(() => {
             Guid id = Guid.NewGuid();
             s_frames.Add(id, this);
             return id;
@@ -43,13 +43,13 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
          from value in body(key)
          select value).Bracket();
 
-    public static IO<ChainFrame> Bound(ChainState state, PixelExtent extent) =>
-        state.Frame.Match(
+    public static IO<ChainFrame> Bound(ChainState state, PixelExtent extent)
+        => state.Frame.Match(
             Some: id => IO.lift(() => s_frames.Find(id).IfNone(() => Standalone(state))),
             None: () => Unbound(state, extent));
 
-    private static IO<ChainFrame> Unbound(ChainState state, PixelExtent extent) =>
-        from documents in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()).Take(2).Strict())
+    private static IO<ChainFrame> Unbound(ChainState state, PixelExtent extent)
+        => from documents in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()).Take(2).Strict())
         from matched in documents is [var document]
             ? ChainState.Read(document).Map(current => Conversions.Present(current == state, document))
             : IO.pure(Option<RhinoDoc>.None)
@@ -73,8 +73,8 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
         Runs = static state => state.Entries.Exists(static entry => entry.On),
     };
 
-    private static IO<IMTLCommandBuffer> Encoded(ChainState state, EffectFrame frame) =>
-        from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
+    private static IO<IMTLCommandBuffer> Encoded(ChainState state, EffectFrame frame)
+        => from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
         from captured in ChainFrame.Bound(state, extent)
         from integration in DarkroomPlugIn.Integration
         let guides = captured.Guides.Filter(role => frame.Guides.ContainsKey(RenderWindow.ChannelId(role.Channel)))

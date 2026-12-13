@@ -86,19 +86,19 @@ public sealed class FourierTests {
         return [.. Enumerable.Range(0, width * height).Select(i => ConvolvePixel(image, width, height, norm, kw, kh, border, i % width, i / width))];
     }
 
-    private static Vector4 ConvolvePixel(Vector4[] image, int width, int height, Vector4[] norm, int kw, int kh, WrapMode border, int x, int y) =>
-        (from ky in Enumerable.Range(0, kh)
+    private static Vector4 ConvolvePixel(Vector4[] image, int width, int height, Vector4[] norm, int kw, int kh, WrapMode border, int x, int y)
+        => (from ky in Enumerable.Range(0, kh)
          from kx in Enumerable.Range(0, kw)
          select SampleBorder(image, width, height, x + (kw / 2) - kx, y + (kh / 2) - ky, border) * norm[(ky * kw) + kx])
         .Aggregate(Vector4.Zero, static (acc, term) => acc + term);
 
-    private static Vector4 SampleBorder(Vector4[] image, int width, int height, int x, int y, WrapMode border) =>
-        border == WrapMode.Black
+    private static Vector4 SampleBorder(Vector4[] image, int width, int height, int x, int y, WrapMode border)
+        => border == WrapMode.Black
             ? x >= 0 && x < width && y >= 0 && y < height ? image[(y * width) + x] : Vector4.Zero
             : image[(WrapCoord(y, height, border) * width) + WrapCoord(x, width, border)];
 
-    private static int WrapCoord(int coord, int size, WrapMode border) =>
-        border.Map(
+    private static int WrapCoord(int coord, int size, WrapMode border)
+        => border.Map(
             black: coord,
             clamp: int.Clamp(coord, 0, size - 1),
             periodic: ((coord % size) + size) % size,

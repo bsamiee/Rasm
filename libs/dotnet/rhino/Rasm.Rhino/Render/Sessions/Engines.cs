@@ -39,14 +39,14 @@ public sealed record RenderEngine(
 
     internal Seq<RenderChannel> RenderChannels => toSeq((Channels + InitialChannel.ToSeq()).DistinctBy(static channel => channel.Id));
 
-    internal Seq<Guid> SupportedChannels =>
-        RenderChannels.Bind(static channel => channel.Switch(
+    internal Seq<Guid> SupportedChannels
+        => RenderChannels.Bind(static channel => channel.Switch(
             standard: static value => Effects.Channels.Components(value.Channel).Map(RenderWindow.ChannelId),
             custom: static value => Seq(value.Id))).Distinct();
 
     // --- [MATERIALS]
 
-    internal static (bool Pressed, Material Material) Pressed(Option<Func<RhinoDoc, Material, IO<Material>>> button, RhinoDoc doc, Material material) =>
-        Session.Run(button.Traverse(press => press(doc, material)).As(), Option<Material>.None)
+    internal static (bool Pressed, Material Material) Pressed(Option<Func<RhinoDoc, Material, IO<Material>>> button, RhinoDoc doc, Material material)
+        => Session.Run(button.Traverse(press => press(doc, material)).As(), Option<Material>.None)
             .Match(Some: static held => (true, held), None: () => (false, material));
 }

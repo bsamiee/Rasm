@@ -47,8 +47,8 @@ internal sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSec
     public override int SectionHeight => _hosted.Height;
     public override bool Hidden => Excluded || _hosted.Hidden;
 
-    private bool Excluded =>
-        !toSeq(GetPostEffects(_stage)).Exists(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
+    private bool Excluded
+        => !toSeq(GetPostEffects(_stage)).Exists(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
 
     // --- [HEADER]
 
@@ -71,7 +71,8 @@ internal sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSec
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        if (disposing) _hosted.Dispose();
+        if (disposing)
+            _hosted.Dispose();
         base.Dispose(disposing);
     }
 }

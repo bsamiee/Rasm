@@ -13,8 +13,8 @@ public sealed class CurvesTests {
     // --- [PARAMETERS]
 
     [Fact]
-    public void AscendingParametersPreserveDistinctOrderedStations() =>
-        ModelGrid.Coordinate.Select(ModelGrid.NearTolerance(ModelGrid.Model.Absolute), ModelGrid.Size).Sample(static (start, gap, tail) => {
+    public void AscendingParametersPreserveDistinctOrderedStations()
+        => ModelGrid.Coordinate.Select(ModelGrid.NearTolerance(ModelGrid.Model.Absolute), ModelGrid.Size).Sample(static (start, gap, tail) => {
             Seq<double> stations = [start, start + gap, start + gap + tail];
             Assert.Equal(stations, AscendingParameters.Validated(stations).ThrowIfFail().Values);
         });
@@ -22,8 +22,8 @@ public sealed class CurvesTests {
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
-    public void FewerThanTwoParametersFailsAsOutOfRange(int count) =>
-        Assert.Equal(RhinoReason.OutOfRange, AscendingParameters.Validated(toSeq(Enumerable.Repeat(2d, count))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+    public void FewerThanTwoParametersFailsAsOutOfRange(int count)
+        => Assert.Equal(RhinoReason.OutOfRange, AscendingParameters.Validated(toSeq(Enumerable.Repeat(2d, count))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     [Theory]
     [InlineData(2d)]
@@ -43,8 +43,8 @@ public sealed class CurvesTests {
     // --- [EVALUATION]
 
     [Fact]
-    public void JetAndLengthResolveDifferentAddressesToTheSamePhysicalStation() =>
-        ModelGrid.Size.Select(ModelGrid.Fraction.Where(static fraction => fraction is > 0d and < 1d), ModelGrid.Turn, ModelGrid.Offset).Sample(static (length, fraction, turn, offset) => {
+    public void JetAndLengthResolveDifferentAddressesToTheSamePhysicalStation()
+        => ModelGrid.Size.Select(ModelGrid.Fraction.Where(static fraction => fraction is > 0d and < 1d), ModelGrid.Turn, ModelGrid.Offset).Sample(static (length, fraction, turn, offset) => {
             Transform rigid = Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
             Point3d start = rigid * Point3d.Origin;
             Vector3d tangent = rigid * Vector3d.XAxis;

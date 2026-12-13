@@ -137,8 +137,8 @@ public sealed class InputAndDispatchTests {
 
     [Fact]
     public void RoutingTraversedCyclesRespectsCompositeSelectionAndTowardNavigatesSpatially() {
-        static AutomationElement Leaf(string name, bool selected = false) =>
-            new([new Key.Named(name)], AccessRole.Button, Accessible.Empty, [Act.Press], selected ? [StyleState.Selected] : [], SKRect.Create(0f, 0f, 20f, 20f), []);
+        static AutomationElement Leaf(string name, bool selected = false)
+            => new([new Key.Named(name)], AccessRole.Button, Accessible.Empty, [Act.Press], selected ? [StyleState.Selected] : [], SKRect.Create(0f, 0f, 20f, 20f), []);
 
         Seq<Seq<AutomationElement>> stops = [
             [Leaf("first")],
@@ -167,8 +167,8 @@ public sealed class InputAndDispatchTests {
     }
 
     [Fact]
-    public void PlacementAtSplitsUnitIntervalIntoTwoOrThreeBands() =>
-        Assert.All(Seq<(float Value, bool Nests, Placement Expected)>(
+    public void PlacementAtSplitsUnitIntervalIntoTwoOrThreeBands()
+        => Assert.All(Seq<(float Value, bool Nests, Placement Expected)>(
             (0.0f, false, Placement.Before),
             (0.49f, false, Placement.Before),
             (0.50f, false, Placement.After),
@@ -189,7 +189,10 @@ public sealed class InputAndDispatchTests {
         Atom<Option<(string Text, Placement Where)>> dropped = Atom(Option<(string Text, Placement Where)>.None);
         Atom<int> dismissed = Atom(0);
 
-        View button = new Part.Press(_ => IO.lift(() => { clicks.Swap(static n => n + 1); return unit; })).Drawn(new View.Box {
+        View button = new Part.Press(_ => IO.lift(() => {
+            clicks.Swap(static n => n + 1);
+            return unit;
+        })).Drawn(new View.Box {
             Key = new Key.Named("btn"),
             Role = StyleRole.Button,
             Width = new Sizing.Fixed(80f),
@@ -199,7 +202,10 @@ public sealed class InputAndDispatchTests {
             new View.Box { Key = new Key.Named("row"), Width = new Sizing.Fixed(100f), Height = new Sizing.Fixed(40f) },
         ]) {
             Key = new Key.Named("zone"),
-            Drop = Drop.Of<Transfer.Text>((text, _, where) => IO.lift(() => { dropped.Swap(_ => Some((text.Value, where))); return unit; })) with { Nests = true },
+            Drop = Drop.Of<Transfer.Text>((text, _, where) => IO.lift(() => {
+                dropped.Swap(_ => Some((text.Value, where)));
+                return unit;
+            })) with { Nests = true },
         };
         View plot = new View.Plot(PlotPlane.Cartesian.Unit, [
             new View.Mark(new Figure.Path([new Vector2(0f, 0f), new Vector2(0.5f, 0.5f), new Vector2(1f, 1f)])) {
@@ -250,6 +256,6 @@ public sealed class InputAndDispatchTests {
         Assert.Equal(1, dismissed.Value);
     }
 
-    private static async Task RunEffectsAsync(Seq<IO<Unit>> effects) =>
-        _ = await effects.TraverseM(identity).As().RunAsync(TestContext.Current.CancellationToken);
+    private static async Task RunEffectsAsync(Seq<IO<Unit>> effects)
+        => _ = await effects.TraverseM(identity).As().RunAsync(TestContext.Current.CancellationToken);
 }

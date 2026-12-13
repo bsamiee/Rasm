@@ -12,8 +12,8 @@ public readonly record struct WidgetKey {
 
     public ModifierKey Modifiers { get; }
 
-    public WidgetKey(char character, ModifierKey modifiers = ModifierKey.None) =>
-        (Character, Modifiers) = character switch {
+    public WidgetKey(char character, ModifierKey modifiers = ModifierKey.None)
+        => (Character, Modifiers) = character switch {
             '\n' or '\u0003' => ('\r', modifiers),
             '\b' => ('\u007f', modifiers),
             '\u0019' => ('\t', modifiers | ModifierKey.Shift),
@@ -48,8 +48,8 @@ public readonly record struct WidgetKey {
         return character.Map(value => new WidgetKey(value, modifiers));
     }
 
-    internal bool IsSupported =>
-        (Modifiers & ~SupportedModifiers) is ModifierKey.None
+    internal bool IsSupported
+        => (Modifiers & ~SupportedModifiers) is ModifierKey.None
         && (Character is '\t' or '\r' or '\e' or '\u007f' || (!char.IsControl(Character) && !char.IsSurrogate(Character)));
 }
 
@@ -57,8 +57,8 @@ public readonly record struct WidgetKey {
 
 internal static class ModifierMasks {
     extension(ModifierKey modifiers) {
-        internal NSEventModifierMask AppKitMask =>
-            (modifiers.HasFlag(ModifierKey.MacCommand) ? NSEventModifierMask.CommandKeyMask : default)
+        internal NSEventModifierMask AppKitMask
+            => (modifiers.HasFlag(ModifierKey.MacCommand) ? NSEventModifierMask.CommandKeyMask : default)
             | (modifiers.HasFlag(ModifierKey.MacControl) ? NSEventModifierMask.ControlKeyMask : default)
             | (modifiers.HasFlag(ModifierKey.Shift) ? NSEventModifierMask.ShiftKeyMask : default)
             | (modifiers.HasFlag(ModifierKey.Alt) ? NSEventModifierMask.AlternateKeyMask : default);

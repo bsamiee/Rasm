@@ -10,8 +10,8 @@ public sealed class SheetsTests {
     // --- [STANDARD_SIZES]
 
     [Fact]
-    public void AllStandardSizesHaveNonInvertedFieldsZonesAndFramesInBothOrientations() =>
-        Assert.All(
+    public void AllStandardSizesHaveNonInvertedFieldsZonesAndFramesInBothOrientations()
+        => Assert.All(
             from size in toSeq(SheetSize.Standard.Items)
             from orientation in toSeq(SheetOrientation.Items)
             select new Sheet(size, orientation, size.Convention),

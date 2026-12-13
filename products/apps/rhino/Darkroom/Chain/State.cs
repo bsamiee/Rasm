@@ -42,8 +42,8 @@ internal sealed record EffectKind(
     Func<ValueSet, float, PixelPass, PassContext, Fin<Option<ChainStep>>> Step,
     Func<ValueSet, Fin<Seq<GuideRole>>> Guides,
     Func<ValueSet, Fin<StageFiles>> Files) {
-    public static EffectKind Of<TState>(Guid id, PostEffectType stage, EffectRow<TState> row) =>
-        EntryKey.TypeOwner(id) switch {
+    public static EffectKind Of<TState>(Guid id, PostEffectType stage, EffectRow<TState> row)
+        => EntryKey.TypeOwner(id) switch {
             var owner => new(
                 id, row.Name, stage, row.Listed, row.Mix,
                 row.Looks.Map(look => (look.Name, (Func<ValueSet, Fin<ValueSet>>)(values => values.State(owner, row.Default, row.StatePath).Map(state => ValueSet.Fields(owner, look.Look(state), row.StatePath))))),
@@ -75,19 +75,19 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
     // --- [CHAINS]
 
-    private Fin<Seq<(EffectKind Kind, float Mix)>> Running =>
-        Entries.Filter(static entry => entry.On).Traverse(static entry =>
+    private Fin<Seq<(EffectKind Kind, float Mix)>> Running
+        => Entries.Filter(static entry => entry.On).Traverse(static entry =>
                 s_declared.Value.Kinds.Find(entry.Kind).ToFin(Fault.Of(DarkroomReason.Unlisted, entry.Kind)).Map(kind => (Kind: kind, entry.Mix))).As()
             .Map(static runs => toSeq(runs.OrderBy(static run => run.Kind.Stage)));
 
-    internal Seq<GuideRole> Needs =>
-        Running.Bind(runs => runs.Traverse(run => run.Kind.Guides(Values)).As()).Map(static needs => needs.Flatten().Distinct()).IfFail(static _ => Seq<GuideRole>());
+    internal Seq<GuideRole> Needs
+        => Running.Bind(runs => runs.Traverse(run => run.Kind.Guides(Values)).As()).Map(static needs => needs.Flatten().Distinct()).IfFail(static _ => Seq<GuideRole>());
 
     private static readonly AtomHashMap<string, (DateTime Written, PixelFrame Value)> s_images = AtomHashMap<string, (DateTime Written, PixelFrame Value)>();
     private static readonly AtomHashMap<string, (DateTime Written, ColorTransform Value)> s_luts = AtomHashMap<string, (DateTime Written, ColorTransform Value)>();
 
-    internal IO<ChainGraph> Graph(PixelPass input, PassContext context) =>
-        from runs in IO.lift(Running)
+    internal IO<ChainGraph> Graph(PixelPass input, PassContext context)
+        => from runs in IO.lift(Running)
         from files in IO.lift(runs.Traverse(run => run.Kind.Files(Values)).As())
         from images in Cached(s_images, files.Bind(static held => held.Images).Distinct(), static path => ImageDecoding.Read(path))
         from luts in Cached(s_luts, files.Bind(static held => held.Luts).Distinct(), LutFormat.Read)
@@ -96,13 +96,13 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
                 .Map(found => found.Map(step => new ChainGraph(graph.Steps.Add(step), step.Mixed, step.Context)).IfNone(graph))).As())
         select graph;
 
-    private static IO<HashMap<string, T>> Cached<T>(AtomHashMap<string, (DateTime Written, T Value)> cache, Seq<string> paths, Func<string, IO<T>> read) where T : notnull =>
-        from values in paths.TraverseM(path => Lookup(cache, path, read).Map(value => (path, value))).As()
+    private static IO<HashMap<string, T>> Cached<T>(AtomHashMap<string, (DateTime Written, T Value)> cache, Seq<string> paths, Func<string, IO<T>> read) where T : notnull
+        => from values in paths.TraverseM(path => Lookup(cache, path, read).Map(value => (path, value))).As()
         from evicted in IO.lift(() => cache.FilterInPlace((path, _) => paths.Exists(requested => string.Equals(requested, path, StringComparison.Ordinal))))
         select toHashMap(values);
 
-    private static IO<T> Lookup<T>(AtomHashMap<string, (DateTime Written, T Value)> cache, string path, Func<string, IO<T>> read) where T : notnull =>
-        from written in IO.lift(() => File.GetLastWriteTimeUtc(path))
+    private static IO<T> Lookup<T>(AtomHashMap<string, (DateTime Written, T Value)> cache, string path, Func<string, IO<T>> read) where T : notnull
+        => from written in IO.lift(() => File.GetLastWriteTimeUtc(path))
         from value in cache.Find(path).Filter(kept => kept.Written == written).Match(
             Some: static kept => IO.pure(kept.Value),
             None: () => read(path).Map(fresh => {
@@ -113,11 +113,11 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
     // --- [DOCUMENTS]
 
-    internal static IO<ChainState> Read(RhinoDoc doc) =>
-        EffectList.State<DarkroomEffect, ChainState>(doc).Map(static state => state with { Frame = None });
+    internal static IO<ChainState> Read(RhinoDoc doc)
+        => EffectList.State<DarkroomEffect, ChainState>(doc).Map(static state => state with { Frame = None });
 
-    internal IO<ChainState> Restored(RhinoDoc doc) =>
-        from prior in Read(doc)
+    internal IO<ChainState> Restored(RhinoDoc doc)
+        => from prior in Read(doc)
         from committed in when(this != prior, Commits.Commit(doc, nameof(Restored), new RedrawPolicy.AllViews(Deferred: true),
             EffectList.Tune<DarkroomEffect, ChainState>(doc, this)).Map(static _ => unit)).As()
         select this;
@@ -126,8 +126,8 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectRow {
-    public static EffectRow<TState> Of<TState>() where TState : IPixelStage<TState> =>
-        new(TState.Default, TState.Pass) { Looks = TState.Looks, Guides = TState.Guides, Files = TState.Files, Continued = TState.Continued };
+    public static EffectRow<TState> Of<TState>() where TState : IPixelStage<TState>
+        => new(TState.Default, TState.Pass) { Looks = TState.Looks, Guides = TState.Guides, Files = TState.Files, Continued = TState.Continued };
 }
 
 internal static class StoredStates {
@@ -147,8 +147,8 @@ internal static class StoredStates {
     }.ToFrozenDictionary();
 
     extension(ValueSet values) {
-        public Fin<TState> State<TState>(string owner, TState @default, Seq<string> prefix = default) =>
-            toHashMap(values.Entries.AsIterable().Filter(entry => string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal))) switch {
+        public Fin<TState> State<TState>(string owner, TState @default, Seq<string> prefix = default)
+            => toHashMap(values.Entries.AsIterable().Filter(entry => string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal))) switch {
                 { IsEmpty: true } => @default,
                 var stored => ValueSet.Fields(owner, @default, prefix).Entries.AddOrUpdateRange(stored.AsIterable()) switch {
                     var leaves => new ValueSet(toHashMap(
@@ -163,15 +163,15 @@ internal static class StoredStates {
             };
     }
 
-    private static EntryKey Placed(EntryKey key, HashMap<EntryKey, string> leaves) =>
-        toSeq(Range(0, key.Path.Count))
+    private static EntryKey Placed(EntryKey key, HashMap<EntryKey, string> leaves)
+        => toSeq(Range(0, key.Path.Count))
             .Find(depth => key.Path[depth] is not (Discriminator or nameof(NoiseBasis.Voronoi.Noise))
                 && leaves.Find(new EntryKey(key.Owner, key.Path.Take(depth).Add(Discriminator))).Exists(static type => s_wrapped.Exists(wrapped => string.Equals(type, wrapped, StringComparison.Ordinal))))
             .Map(depth => key with { Path = key.Path.Take(depth) + nameof(NoiseBasis.Voronoi.Noise).Cons(key.Path.Skip(depth)) })
             .IfNone(key);
 
-    private static Func<string, Option<string>> Renamed<T>(Seq<(T Stored, string Key)> keys) =>
-        toHashMap(keys.Map(static key => (Text(key.Stored), Text(key.Key)))) switch {
+    private static Func<string, Option<string>> Renamed<T>(Seq<(T Stored, string Key)> keys)
+        => toHashMap(keys.Map(static key => (Text(key.Stored), Text(key.Key)))) switch {
             var texts => text => texts.Find(text) | Some(text),
         };
 

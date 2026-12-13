@@ -36,13 +36,13 @@ public class DenoiserBenchmarks : FramePassBenchmarks {
             Denoised);
     }
 
-    private static bool Denoised(FrameTextures frame, Vector4[] denoised) =>
-        MetalFixtures.Pixels(frame.Read) switch {
+    private static bool Denoised(FrameTextures frame, Vector4[] denoised)
+        => MetalFixtures.Pixels(frame.Read) switch {
             var noisy => denoised[0].X > 0.5f && denoised[^1].X > 1f && Variance(denoised, (int)frame.Read.Width, (int)frame.Read.Height) < Variance(noisy, (int)frame.Read.Width, (int)frame.Read.Height),
         };
 
-    private static double Variance(Vector4[] pixels, int width, int height) =>
-        (from y in Enumerable.Range((height / 2) - (Window / 2), Window)
+    private static double Variance(Vector4[] pixels, int width, int height)
+        => (from y in Enumerable.Range((height / 2) - (Window / 2), Window)
          from x in Enumerable.Range((width / 4) - (Window / 2), Window)
          select (double)pixels[(y * width) + x].X).Aggregate((Sum: 0d, Squares: 0d), static (totals, value) => (totals.Sum + value, totals.Squares + (value * value))) switch {
             var (sum, squares) => (squares / (Window * Window)) - (sum / (Window * Window) * (sum / (Window * Window))),

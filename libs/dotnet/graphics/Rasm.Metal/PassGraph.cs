@@ -55,8 +55,8 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
     private readonly Dictionary<PixelPass, UInt128> _digests = [];
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
 
-    internal UInt128 Digest(PixelPass pass) =>
-        _digests.TryGetValue(pass, out UInt128 known) ? known : _digests[pass] = Lowering(pass).Match(Left: Digest, Right: work => Lower(pass, work));
+    internal UInt128 Digest(PixelPass pass)
+        => _digests.TryGetValue(pass, out UInt128 known) ? known : _digests[pass] = Lowering(pass).Match(Left: Digest, Right: work => Lower(pass, work));
 
     private UInt128 Lower(PixelPass pass, Work work) {
         (XxHash128 digest, Seq<UInt128> edges) = HashWork(pass, work);
@@ -66,15 +66,15 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
         return key;
     }
 
-    private (XxHash128 Digest, Seq<UInt128> Edges) HashWork(PixelPass self, Work work) =>
-        work.SwitchPartially(
+    private (XxHash128 Digest, Seq<UInt128> Edges) HashWork(PixelPass self, Work work)
+        => work.SwitchPartially(
             (Graph: this, Self: self, Content: content),
             @default: static (state, other) => new StructuralHash(state.Self, state.Graph.Digest, state.Content).Appended((new XxHash128(), []), other),
             fusedChain: static (state, chain) => state.Graph.HashChain(chain),
             kernel: static (state, kernel) => state.Graph.HashKernel(kernel));
 
-    private (XxHash128 Digest, Seq<UInt128> Edges) HashChain(Work.FusedChain chain) =>
-        Digest(chain.Source) switch {
+    private (XxHash128 Digest, Seq<UInt128> Edges) HashChain(Work.FusedChain chain)
+        => Digest(chain.Source) switch {
             var source => chain.Steps.Fold((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count), Edges: Seq(source)), HashDispatch),
         };
 
@@ -88,8 +88,8 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
             (held, steps) => (steps.Into + steps.Back).Fold((held.Digest.Integer(steps.Into.Count).Integer(steps.Back.Count), held.Edges), HashDispatch));
     }
 
-    private (XxHash128 Digest, Seq<UInt128> Edges) HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch) =>
-        dispatch.Parameters.Bindings.Fold(
+    private (XxHash128 Digest, Seq<UInt128> Edges) HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
+        => dispatch.Parameters.Bindings.Fold(
             (Digest: held.Digest.Text(dispatch.Library.GetName().FullName).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.AsSpan())
                 .Integer(dispatch.WorkUnits).Flag(dispatch.Wavefront.IsSome).Integer(dispatch.Wavefront.IfNone(0)).Integer(dispatch.Parameters.Bindings.Count), held.Edges),
             (written, binding) => binding.Source.Switch(
@@ -106,8 +106,8 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
         return toSeq(_lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict();
     }
 
-    private Option<Seq<UInt128>> Bound(UInt128 digest, Work work, Seq<UInt128> inputs) =>
-        work.SwitchPartially(
+    private Option<Seq<UInt128>> Bound(UInt128 digest, Work work, Seq<UInt128> inputs)
+        => work.SwitchPartially(
             (Graph: this, Digest: digest, Inputs: inputs),
             @default: static (state, _) => state.Inputs.Traverse(input => state.Graph._lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict()),
             frame: static (state, _) => Some(Seq(state.Digest)),
@@ -116,8 +116,8 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
                 ? state.Inputs.Traverse(input => state.Graph._lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict())
                 : None);
 
-    private static Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents) =>
-        node.Bound.Filter(bound => bound.IsEmpty || node.Retained)
+    private static Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents)
+        => node.Bound.Filter(bound => bound.IsEmpty || node.Retained)
             .Bind(bound => bound.Traverse(digest => contents.Find(digest)).As())
             .Map(held => TextureKey.Pass(node.Digest) with { Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, content) => digest.Integer(content)).GetCurrentHashAsUInt128() });
 
@@ -139,8 +139,8 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     // --- [FUSION]
 
-    private Option<Node> Fuse(Node inner, Seq<UInt128> readers, HashMap<UInt128, Node> kept) =>
-        (inner.Work, readers) is (Work.FusedChain before, [var single])
+    private Option<Node> Fuse(Node inner, Seq<UInt128> readers, HashMap<UInt128, Node> kept)
+        => (inner.Work, readers) is (Work.FusedChain before, [var single])
         && kept[single] is { Work: Work.FusedChain after } outer
         && outer.Constant == inner.Constant
         && Digest(after.Source) == inner.Digest
@@ -148,22 +148,22 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
             ? Some(outer with { Work = new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)), Inputs = (inner.Inputs + outer.Inputs.Filter(input => input != inner.Digest)).Distinct() })
             : None;
 
-    private static Seq<KernelDispatch> Joined(Seq<KernelDispatch> inner, Seq<KernelDispatch> outer) =>
-        inner.Last == ShaderCalls.Premultiply && outer.Head == ShaderCalls.Unpremultiply ? inner.Init + outer.Tail : inner + outer;
+    private static Seq<KernelDispatch> Joined(Seq<KernelDispatch> inner, Seq<KernelDispatch> outer)
+        => inner.Last == ShaderCalls.Premultiply && outer.Head == ShaderCalls.Unpremultiply ? inner.Init + outer.Tail : inner + outer;
 
     // --- [LOWERING]
 
     private static Seq<KernelDispatch> Straight(Seq<KernelDispatch> steps) => ShaderCalls.Unpremultiply.Cons(steps).Add(ShaderCalls.Premultiply);
 
-    private static Seq<KernelDispatch> ColorSteps(ColorTransform transform, PixelPass input) =>
-        transform.Steps.Bind(step => ShaderCalls.Color(step, input)) switch { [] => [], var steps => Straight(steps) };
+    private static Seq<KernelDispatch> ColorSteps(ColorTransform transform, PixelPass input)
+        => transform.Steps.Bind(step => ShaderCalls.Color(step, input)) switch { [] => [], var steps => Straight(steps) };
 
     private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
 
     private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
 
-    private Either<PixelPass, Work> Lowering(PixelPass pass) =>
-        pass.Switch(this,
+    private Either<PixelPass, Work> Lowering(PixelPass pass)
+        => pass.Switch(this,
             frame: static (_, _) => new Work.Frame(),
             guide: static (_, guide) => new Work.Guide(guide.Role),
             image: static (_, image) => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
@@ -222,13 +222,13 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, UInt128> P
     private static readonly Func<Type, Shape> s_shapes = memoUnsafe<Type, Shape>(static type => new Shape(type));
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_settled = [];
 
-    internal (XxHash128 Digest, Seq<UInt128> Edges) Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value) =>
-        value is null
+    internal (XxHash128 Digest, Seq<UInt128> Edges) Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value)
+        => value is null
             ? (held.Digest.Integer((byte)0), held.Edges)
             : s_shapes(value.GetType()) switch { var shape => Typed(held.Digest.Integer(shape.Key), held.Edges, value, shape) };
 
-    private (XxHash128 Digest, Seq<UInt128> Edges) Typed(XxHash128 digest, Seq<UInt128> edges, object value, Shape shape) =>
-        value switch {
+    private (XxHash128 Digest, Seq<UInt128> Edges) Typed(XxHash128 digest, Seq<UInt128> edges, object value, Shape shape)
+        => value switch {
             PixelPass pass when !ReferenceEquals(pass, Self) => Pass(pass) switch { var edge => (digest.Integer(edge), edges.Add(edge)) },
             PixelPass => Fields((digest, edges), value, shape),
             ImageSource source => (digest.Integer(Content(source)), edges),
@@ -258,11 +258,11 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, UInt128> P
             },
         };
 
-    private (XxHash128 Digest, Seq<UInt128> Edges) Fields((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape) =>
-        shape.Fields.Fold(held, (written, field) => Appended(written, field.GetValue(value)));
+    private (XxHash128 Digest, Seq<UInt128> Edges) Fields((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape)
+        => shape.Fields.Fold(held, (written, field) => Appended(written, field.GetValue(value)));
 
-    private (XxHash128 Digest, Seq<UInt128> Edges) Ordered((XxHash128 Digest, Seq<UInt128> Edges) held, IEnumerable items) =>
-        toSeq(items.Cast<object?>()
+    private (XxHash128 Digest, Seq<UInt128> Edges) Ordered((XxHash128 Digest, Seq<UInt128> Edges) held, IEnumerable items)
+        => toSeq(items.Cast<object?>()
             .Select(item => Appended((new XxHash128(), []), item) switch { var (own, read) => (Digest: own.GetCurrentHashAsUInt128(), Edges: read) })
             .OrderBy(static entry => entry.Digest)).Strict() switch {
                 var entries => entries.Fold((Digest: held.Digest.Integer(entries.Count), held.Edges), static (written, entry) => (written.Digest.Integer(entry.Digest), written.Edges + entry.Edges)),

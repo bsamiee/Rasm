@@ -89,8 +89,8 @@ internal sealed class PlugInBody {
 
     // --- [MEMBERS]
 
-    public PlugInMembers Members =>
-        (_definition.LocalName.Map(static english => LocalText.Of(english).Local).ValueUnsafe(), LoadTime, Load, () => Commands(), static () => Session.Run(Session.Close), static () => Session.Run(HostDialogs.ResetMessageBoxes(ViewCatalog.Current)),
+    public PlugInMembers Members
+        => (_definition.LocalName.Map(static english => LocalText.Of(english).Local).ValueUnsafe(), LoadTime, Load, () => Commands(), static () => Session.Run(Session.Close), static () => Session.Run(HostDialogs.ResetMessageBoxes(ViewCatalog.Current)),
             _definition.Published.ValueUnsafe(), _definition.Help.IsSome, DisplayHelp,
             static pages => Session.Run(ViewRegistration.Pages(PageDialog.Options, None, pages)),
             static (doc, pages) => Session.Run(ViewRegistration.Pages(PageDialog.DocumentProperties, Some(doc), pages)),
@@ -106,8 +106,8 @@ internal sealed class PlugInBody {
                 IO.lift(() => options.OpenMode || options.NewMode).Bind(opened => when(opened, _definition.Frames.TraverseM(frame => frame.Read(doc, archive)).As().Map(unit)).As()),
                 unit));
 
-    private PlugInLoadTime LoadTime =>
-        _definition.LoadTime.IfNone(() =>
+    private PlugInLoadTime LoadTime
+        => _definition.LoadTime.IfNone(() =>
             _definition.Modes.IsSome || !_definition.Themes.IsEmpty ? PlugInLoadTime.AtStartup
             : _catalog.Rows.Exists(static view => view is View.Panel) ? PlugInLoadTime.WhenNeededOrTabbedDockBar
             : _catalog.Rows.Exists(static view => view is View.Page) ? PlugInLoadTime.WhenNeededOrOptionsDialog
@@ -115,8 +115,8 @@ internal sealed class PlugInBody {
 
     // --- [LIFECYCLE]
 
-    private (LoadReturnCode Code, string Message) Load() =>
-        Session.RunSafe(
+    private (LoadReturnCode Code, string Message) Load()
+        => Session.RunSafe(
                 Session.Activities.Span($"{nameof(PlugIn)}.{nameof(Load)}", Loading.Scoped().Map(static _ => (LoadReturnCode.Success, ""))
                     .Catch(static error => IO.lift(() => Session.Failed(error)) >> Session.Close
                         >> IO.pure(error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, "") : (LoadReturnCode.ErrorShowDialog, error.Messages())))
@@ -124,8 +124,8 @@ internal sealed class PlugInBody {
                 CancellationToken.None)
             .IfFail(static error => (LoadReturnCode.ErrorShowDialog, error.Messages()));
 
-    private IO<Unit> Loading =>
-        from composed in IO.lift(static () => Session.Logger)
+    private IO<Unit> Loading
+        => from composed in IO.lift(static () => Session.Logger)
         from licensed in _definition.License.TraverseM(held => Licensing.Request(held, _license)).As()
         from dependencies in PlugInRegistry.LoadPlugIns(_definition.Dependencies)
         from views in ViewCatalog.Load(_catalog)
@@ -145,8 +145,8 @@ internal sealed class PlugInBody {
         from loaded in _definition.Load.TraverseM(identity).As()
         select unit;
 
-    private IO<Unit> Rendering =>
-        IO.lift(() => new ScannedAssembly(_assembly)).Bind(scanned => Products.Each(Seq(
+    private IO<Unit> Rendering
+        => IO.lift(() => new ScannedAssembly(_assembly)).Bind(scanned => Products.Each(Seq(
             IO.lift(() => RenderContent.RegisterContent(scanned, _host.Id)).Map(unit),
             IO.lift(() => PostEffect.RegisterPostEffect(scanned, _host.Id)).Map(unit),
             IO.lift(() => RenderMeshProvider.RegisterProviders(scanned, _host)),
@@ -155,14 +155,14 @@ internal sealed class PlugInBody {
 
     private static readonly Seq<Type> s_customObjectBases = [typeof(CustomCurveObject), typeof(CustomMeshObject), typeof(CustomBrepObject), typeof(CustomPointObject)];
 
-    private IO<Unit> CustomObjectRegistration =>
-        Products.Each(PlugInRegistry.Types(_assembly)
+    private IO<Unit> CustomObjectRegistration
+        => Products.Each(PlugInRegistry.Types(_assembly)
                 .Filter(static type => type is { IsAbstract: false, ContainsGenericParameters: false } && s_customObjectBases.Exists(type.IsSubclassOf))
                 .Map(static type => use(IO.lift(() => Conversions.Required(Activator.CreateInstance(type) as RhinoObject, subject: type))).Bracket()))
             .Map(unit);
 
-    private Unit Commands() =>
-        Session.Run(Products.Each(_definition.Commands.Map((row, index) =>
+    private Unit Commands()
+        => Session.Run(Products.Each(_definition.Commands.Map((row, index) =>
             from command in IO.lift(row.Realized)
             from registered in IO.lift(Fault.Unless(_register(command), RhinoReason.Declined, row.EnglishName, index))
             from configured in IO.lift(() => row.Configure(command))
@@ -184,16 +184,16 @@ internal static class FileFormat {
     // --- [MEMBERS]
 
     public static (Func<TOptions, FileTypeList> AddFileTypes, Func<string, int, RhinoDoc, TOptions, TResult> File, Action<string, string> DisplayOptionsDialog) Members<TOptions, TResult>(
-        IterableNE<FileFormat<TOptions>> formats, TResult done, TResult cancelled, TResult failed) where TOptions : class =>
-        (_ => AddFileTypes(formats), (path, index, doc, options) => Run(formats, index, path, doc, options, done, cancelled, failed), (description, extension) => DisplayOptionsDialog(formats, description, extension));
+        IterableNE<FileFormat<TOptions>> formats, TResult done, TResult cancelled, TResult failed) where TOptions : class
+        => (_ => AddFileTypes(formats), (path, index, doc, options) => Run(formats, index, path, doc, options, done, cancelled, failed), (description, extension) => DisplayOptionsDialog(formats, description, extension));
 
-    public static Seq<View> Dialogs<TOptions>(IterableNE<FileFormat<TOptions>> formats) where TOptions : class =>
-        toSeq(formats).Choose(static format => format.Options.Map<View>(static dialog => dialog));
+    public static Seq<View> Dialogs<TOptions>(IterableNE<FileFormat<TOptions>> formats) where TOptions : class
+        => toSeq(formats).Choose(static format => format.Options.Map<View>(static dialog => dialog));
 
     // --- [FILES]
 
-    private static FileTypeList AddFileTypes<TOptions>(IterableNE<FileFormat<TOptions>> formats) where TOptions : class =>
-        Session.Run(
+    private static FileTypeList AddFileTypes<TOptions>(IterableNE<FileFormat<TOptions>> formats) where TOptions : class
+        => Session.Run(
             from list in IO.lift(static () => new FileTypeList())
             from added in Products.Each(toSeq(formats).Map((format, index) => IO.lift(() => Fault.Unless(
                 list.AddFileType(LocalText.Of(format.Description).Local, format.Extensions.Map(static extension => (string)extension), format.Options.IsSome) >= 0,
@@ -203,8 +203,8 @@ internal static class FileFormat {
             select list,
             new FileTypeList());
 
-    private static T Run<TOptions, T>(IterableNE<FileFormat<TOptions>> formats, int index, string path, RhinoDoc doc, TOptions options, T done, T cancelled, T failed) where TOptions : class =>
-        Session.Operation(
+    private static T Run<TOptions, T>(IterableNE<FileFormat<TOptions>> formats, int index, string path, RhinoDoc doc, TOptions options, T done, T cancelled, T failed) where TOptions : class
+        => Session.Operation(
             $"{nameof(FileFormat)}.{nameof(Run)}",
             (from format in IO.lift(() => Conversions.Required(toSeq(formats).At(index), index))
              from ran in format.Run(path, doc, options)
@@ -212,8 +212,8 @@ internal static class FileFormat {
                 | @catch(static error => error.Is(Errors.Cancelled), _ => IO.pure(cancelled)),
             failed);
 
-    private static Unit DisplayOptionsDialog<TOptions>(IterableNE<FileFormat<TOptions>> formats, string description, string extension) where TOptions : class =>
-        Session.Run(
+    private static Unit DisplayOptionsDialog<TOptions>(IterableNE<FileFormat<TOptions>> formats, string description, string extension) where TOptions : class
+        => Session.Run(
             (from dialog in IO.lift(() => FileExtension.Validated($"{FileExtension.Mark}{extension}").Bind(wanted => toSeq(formats)
                  .Find(format =>
                      string.Equals(LocalText.Of(format.Description).Local, description, StringComparison.Ordinal)
@@ -231,30 +231,30 @@ public static partial class PlugInShell {
 
     // --- [PLUG_INS]
 
-    public static PlugInMembers PlugIn<TDefinition>(PlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<PlugInDefinition> =>
-        new PlugInBody(host, typeof(TDefinition), TDefinition.Definition, [], registerCommand, getLicense).Members;
+    public static PlugInMembers PlugIn<TDefinition>(PlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<PlugInDefinition>
+        => new PlugInBody(host, typeof(TDefinition), TDefinition.Definition, [], registerCommand, getLicense).Members;
 
     public static (PlugInMembers PlugIn, (Func<FileReadOptions, FileTypeList> AddFileTypes, Func<string, int, RhinoDoc, FileReadOptions, bool> ReadFile, Action<string, string> DisplayOptionsDialog) Formats) Import<TDefinition>(
-        FileImportPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<FileDefinition<FileReadOptions>> =>
-        (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn, FileFormat.Dialogs(TDefinition.Definition.Formats), registerCommand, getLicense).Members,
+        FileImportPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<FileDefinition<FileReadOptions>>
+        => (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn, FileFormat.Dialogs(TDefinition.Definition.Formats), registerCommand, getLicense).Members,
             FileFormat.Members(TDefinition.Definition.Formats, done: true, cancelled: false, failed: false));
 
     public static (PlugInMembers PlugIn, (Func<FileWriteOptions, FileTypeList> AddFileTypes, Func<string, int, RhinoDoc, FileWriteOptions, WriteFileResult> WriteFile, Action<string, string> DisplayOptionsDialog) Formats, bool ShouldDisplayOptionsDialog) Export<TDefinition>(
-        FileExportPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> =>
-        (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn, FileFormat.Dialogs(TDefinition.Definition.Formats), registerCommand, getLicense).Members,
+        FileExportPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<FileDefinition<FileWriteOptions>>
+        => (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn, FileFormat.Dialogs(TDefinition.Definition.Formats), registerCommand, getLicense).Members,
             FileFormat.Members(TDefinition.Definition.Formats, WriteFileResult.Success, WriteFileResult.Cancel, WriteFileResult.Failure),
             TDefinition.Definition.Formats.Exists(static format => format.Options.IsSome));
 
     // --- [RENDERERS]
 
     public static (PlugInMembers PlugIn, RenderMembers Render) Render<TDefinition>(
-        RenderPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<RendererDefinition> =>
-        (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn,
+        RenderPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<RendererDefinition>
+        => (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn,
                 [.. TDefinition.Definition.Tabs, .. TDefinition.Definition.Panes, .. TDefinition.Definition.SettingsSections, .. TDefinition.Definition.SunSections], registerCommand, getLicense).Members,
             Rendered(host, TDefinition.Definition));
 
-    private static RenderMembers Rendered(RenderPlugIn host, RendererDefinition definition) =>
-        (doc => Session.Run(definition.RenderPage.Map(row => ViewRegistration.Tree(row, Some(doc))).IfNone(IO.pure(Option<OptionsDialogPage>.None)), Option<OptionsDialogPage>.None).ValueUnsafe(),
+    private static RenderMembers Rendered(RenderPlugIn host, RendererDefinition definition)
+        => (doc => Session.Run(definition.RenderPage.Map(row => ViewRegistration.Tree(row, Some(doc))).IfNone(IO.pure(Option<OptionsDialogPage>.None)), Option<OptionsDialogPage>.None).ValueUnsafe(),
             (doc, mode, fastPreview) => Session.Run(Batches.Render(doc, mode, definition.Engine, new RenderStart.Full(fastPreview)), Result.Failure),
             (doc, mode, fastPreview, view, rect, inWindow) => Session.Run(Batches.Render(doc, mode, definition.Engine, new RenderStart.Region(fastPreview, view, rect, inWindow)), Result.Failure),
             definition.Features.Contains,

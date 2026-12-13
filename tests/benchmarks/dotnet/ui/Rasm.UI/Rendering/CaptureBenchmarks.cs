@@ -46,8 +46,8 @@ public class CaptureBenchmarks {
         DigestValidator.RequireEqual(nameof(CaptureBenchmarks), _expected, Digests());
     }
 
-    private SKImage Captured() =>
-        Capture.Image(ProceduralFixtures.Required(_host), StyleSheet.Base, ProceduralFixtures.Required(_view), scale: 1f, MountFixtures.Shaping, MountFixtures.Format).ThrowIfFail();
+    private SKImage Captured()
+        => Capture.Image(ProceduralFixtures.Required(_host), StyleSheet.Base, ProceduralFixtures.Required(_view), scale: 1f, MountFixtures.Shaping, MountFixtures.Format).ThrowIfFail();
 
     private (ulong Image, ulong Pdf, ulong Svg) Digests() {
         using SKImage image = Captured();

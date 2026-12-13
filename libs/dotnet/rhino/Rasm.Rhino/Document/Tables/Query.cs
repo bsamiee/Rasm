@@ -10,15 +10,15 @@ namespace Rasm.Rhino.Document.Tables;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record GeometryPair(GeometryBase Geometry, Option<ObjectAttributes> Attributes) {
-    public IO<Guid> Add(RhinoDoc doc, Option<HistoryRecord> history, bool reference) =>
-        WithAttributes(doc.CreateDefaultAttributes, Attributes, attributes =>
+    public IO<Guid> Add(RhinoDoc doc, Option<HistoryRecord> history, bool reference)
+        => WithAttributes(doc.CreateDefaultAttributes, Attributes, attributes =>
             IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(Geometry, attributes, history.ValueUnsafe(), reference)))));
 
-    public static IO<T> WithAttributes<T>(Func<ObjectAttributes> defaults, Option<ObjectAttributes> attributes, Func<ObjectAttributes, IO<T>> body) =>
-        attributes.Match(Some: body, None: () => use(defaults).Bind(body).Bracket());
+    public static IO<T> WithAttributes<T>(Func<ObjectAttributes> defaults, Option<ObjectAttributes> attributes, Func<ObjectAttributes, IO<T>> body)
+        => attributes.Match(Some: body, None: () => use(defaults).Bind(body).Bracket());
 
-    public static IO<T> WithAttributes<T>(Func<ObjectAttributes> defaults, Seq<GeometryPair> members, Func<Seq<GeometryBase>, Seq<ObjectAttributes>, IO<T>> body) =>
-        members.TraverseM(member => member.Attributes.Match(Some: IO.pure, None: () => use(defaults))).As()
+    public static IO<T> WithAttributes<T>(Func<ObjectAttributes> defaults, Seq<GeometryPair> members, Func<Seq<GeometryBase>, Seq<ObjectAttributes>, IO<T>> body)
+        => members.TraverseM(member => member.Attributes.Match(Some: IO.pure, None: () => use(defaults))).As()
             .Bind(rows => body(members.Map(static member => member.Geometry), rows)).Bracket();
 }
 
@@ -30,8 +30,8 @@ public sealed record PickCapture(
     Option<double> CurveParameter,
     Option<(double U, double V)> SurfaceParameter,
     Option<Guid> Viewport) {
-    public static IO<PickCapture> Of(ObjRef reference) =>
-        IO.lift(reference.SelectionMethod).Map(method => new PickCapture(
+    public static IO<PickCapture> Of(ObjRef reference)
+        => IO.lift(reference.SelectionMethod).Map(method => new PickCapture(
             reference.ObjectId,
             Conversions.Present(reference.GeometryComponentIndex),
             method,
@@ -72,8 +72,8 @@ public abstract partial record ObjectTarget {
         return Conversions.Rows(Members(definition: false).Concat(Members(definition: true)));
     }
 
-    public IO<Seq<RhinoObject>> Objects(RhinoDoc document) =>
-        Switch(
+    public IO<Seq<RhinoObject>> Objects(RhinoDoc document)
+        => Switch(
             document,
             ids: static (doc, ids) => IO.lift(() => Located(ids.Values, doc.Objects.FindId)),
             serials: static (doc, serials) => IO.lift(() => Located(serials.Values, doc.Objects.Find)),
@@ -92,8 +92,8 @@ public abstract partial record ObjectTarget {
                 from found in IO.lift(Located(ids, doc.Objects.FindId))
                 select found);
 
-    public static IO<(TObject Object, TGeometry Geometry)> Resolve<TObject, TGeometry>(RhinoDoc document, Guid id) where TObject : RhinoObject where TGeometry : GeometryBase =>
-        IO.lift(() =>
+    public static IO<(TObject Object, TGeometry Geometry)> Resolve<TObject, TGeometry>(RhinoDoc document, Guid id) where TObject : RhinoObject where TGeometry : GeometryBase
+        => IO.lift(() =>
             from found in Conversions.Required(document.Objects.FindId(id))
             from typed in Conversions.Cast<TObject>(found)
             from geometry in Conversions.Required(typed.Geometry)
@@ -102,19 +102,19 @@ public abstract partial record ObjectTarget {
 
     // --- [WRITES]
 
-    public IO<Seq<Guid>> Each(RhinoDoc document, Func<RhinoObject, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        Objects(document).Bind(found => IO.lift(Products.Each(found, (target, index) => call(target) ? Fin.Succ(target.Id) : Fault.Of(RhinoReason.Declined, (member, line), index))));
+    public IO<Seq<Guid>> Each(RhinoDoc document, Func<RhinoObject, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => Objects(document).Bind(found => IO.lift(Products.Each(found, (target, index) => call(target) ? Fin.Succ(target.Id) : Fault.Of(RhinoReason.Declined, (member, line), index))));
 
     // --- [SELECTION]
 
-    internal static IO<Seq<(RhinoObject Object, bool Persistent)>> Selection(RhinoDoc document) =>
-        IO.lift(() => Conversions.Rows(document.Objects.GetSelectedObjects(includeLights: true, includeGrips: false))
+    internal static IO<Seq<(RhinoObject Object, bool Persistent)>> Selection(RhinoDoc document)
+        => IO.lift(() => Conversions.Rows(document.Objects.GetSelectedObjects(includeLights: true, includeGrips: false))
             .Map(static found => (Object: found, Persistent: found.IsSelected(checkSubObjects: false) is 2)).Strict());
 
-    internal static IO<Unit> Reselected(Seq<(RhinoObject Object, bool Persistent)> selected) =>
-        IO.lift(() => selected.Iter(static held =>
+    internal static IO<Unit> Reselected(Seq<(RhinoObject Object, bool Persistent)> selected)
+        => IO.lift(() => selected.Iter(static held =>
             held.Object.Select(on: true, syncHighlight: true, persistentSelect: held.Persistent, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)));
 
-    private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        Products.Each(keys, (key, index) => Conversions.Required(find(key), index, member: member, line: line));
+    private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => Products.Each(keys, (key, index) => Conversions.Required(find(key), index, member: member, line: line));
 }

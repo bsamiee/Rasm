@@ -31,8 +31,8 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
     public RenderContentMenu.SeparatorStyle Separator { get; init; }
     public bool TopLevel { get; init; }
 
-    public static IO<Unit> Register(Seq<ContentMenuRow> rows) =>
-        Products.Each(rows.Map(static (row, order) =>
+    public static IO<Unit> Register(Seq<ContentMenuRow> rows)
+        => Products.Each(rows.Map(static (row, order) =>
                 from icon in Icons.DrawingIcon(row.Icon, IconSlot.Small)
                 from added in IO.lift(() => RenderContentMenu.AddMenuItem(
                     Session.PlugIn.Id,
@@ -46,6 +46,6 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
                 select added))
             .Map(unit);
 
-    private bool Enabled(Seq<RenderContent> selected, RenderContentMenu.Context context) =>
-        (Contexts.IsEmpty || Contexts.Contains(context)) && !selected.IsEmpty && selected.ForAll(Scope.Covers);
+    private bool Enabled(Seq<RenderContent> selected, RenderContentMenu.Context context)
+        => (Contexts.IsEmpty || Contexts.Contains(context)) && !selected.IsEmpty && selected.ForAll(Scope.Covers);
 }

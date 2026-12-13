@@ -43,11 +43,13 @@ file sealed class PipelineProgress(PostEffectPipeline pipeline) : IProgress<int>
     private Option<IProgress<int>> _open = Some<IProgress<int>>(pipeline);
 
     public void Report(int value) {
-        lock (_gate) _open.Iter(host => host.Report(value));
+        lock (_gate)
+            _open.Iter(host => host.Report(value));
     }
 
     public void Dispose() {
-        lock (_gate) _open = None;
+        lock (_gate)
+            _open = None;
     }
 }
 
@@ -58,8 +60,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     private readonly Atom<TState> _held = Atom(TSelf.Definition.Default);
 
-    protected DefinedEffect() =>
-        EffectList.Held(this,
+    protected DefinedEffect()
+        => EffectList.Held(this,
             text => EffectList.Decoded<TState>(text).Exists(state => EqualityComparer<TState>.Default.Equals(state, _held.Value)),
             text => TSelf.Definition.CanSynchronize(_held.Value) && EffectList.Decoded<TState>(text).Exists(TSelf.Definition.CanSynchronize));
 
@@ -74,18 +76,18 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
         }
     }
 
-    public sealed override bool CanExecute(PostEffectPipeline pipeline) =>
-        base.CanExecute(pipeline) && TSelf.Definition.Runs(_held.Value)
+    public sealed override bool CanExecute(PostEffectPipeline pipeline)
+        => base.CanExecute(pipeline) && TSelf.Definition.Runs(_held.Value)
         && ((pipeline.GPUAllowed && OperatingSystem.IsMacOSVersionAtLeast(27))
             || (s_refusals.TryAdd(pipeline.RenderingId, unit)
                 && Session.Run(IO.fail<bool>(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed, pipeline.RenderingId))), failed: false)));
 
-    public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect) =>
-        Session.Run(EncodeFrame(pipeline, rect, _held.Value).Map(static _ => true), failed: false);
+    public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect)
+        => Session.Run(EncodeFrame(pipeline, rect, _held.Value).Map(static _ => true), failed: false);
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> EncodeFrame(PostEffectPipeline pipeline, Rectangle rect, TState state) =>
-        (from rgba in IO.lift(static () => RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA))
+    private static IO<Unit> EncodeFrame(PostEffectPipeline pipeline, Rectangle rect, TState state)
+        => (from rgba in IO.lift(static () => RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA))
          from read in use(Products.Of(() => pipeline.GetChannelForRead(rgba)))
          from write in use(Products.Of(() => pipeline.GetChannelForWrite(rgba)))
          from source in use(IO.lift(() => Channels.Texture(read)))
@@ -104,14 +106,14 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
          select unit).Bracket();
 
     [SupportedOSPlatform("macos")]
-    private static IO<Option<(Guid Channel, IMTLTexture Texture)>> OpenGuide(PostEffectPipeline pipeline, Guid channel) =>
-        from guide in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel)))
+    private static IO<Option<(Guid Channel, IMTLTexture Texture)>> OpenGuide(PostEffectPipeline pipeline, Guid channel)
+        => from guide in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel)))
         from texture in guide.Traverse(static opened => use(IO.lift(() => Channels.Texture(opened)))).As()
         select texture.Map(bound => (channel, bound));
 
     [SupportedOSPlatform("macos")]
-    private static IO<Option<(Guid Channel, Memory2D<byte> Pixels)>> ReadGuide(PostEffectPipeline pipeline, RenderChannel.Custom channel, Rectangle rect) =>
-        IO.lift(() => {
+    private static IO<Option<(Guid Channel, Memory2D<byte> Pixels)>> ReadGuide(PostEffectPipeline pipeline, RenderChannel.Custom channel, Rectangle rect)
+        => IO.lift(() => {
             using PostEffectChannel? opened = pipeline.GetChannelForRead(channel.Id);
             return Optional(opened).Traverse(held => Channels.Read(held, channel, rect)).As().Map(pixels => pixels.Map(data => (channel.Id, data)));
         });
@@ -133,8 +135,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
         return found;
     }
 
-    public sealed override bool SetParam(string param, object v) =>
-        Session.Run(
+    public sealed override bool SetParam(string param, object v)
+        => Session.Run(
             Optional(v as string).Filter(_ => string.Equals(param, EffectList.StateKey, StringComparison.Ordinal))
                 .Map(text => Changing(IO.lift(EffectList.Decoded<TState>(text))).Map(static _ => true))
                 .IfNone(IO.pure(value: false)),
@@ -142,8 +144,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     // --- [PERSISTENCE]
 
-    public sealed override bool ReadState(PostEffectState state) =>
-        Session.Run(
+    public sealed override bool ReadState(PostEffectState state)
+        => Session.Run(
             Conversions.Present(state.TryGetValue(EffectList.StateKey, out string text), text)
                 .Traverse(stored => IO.lift(EffectList.Decoded<TState>(stored)).Bind(read => writeIO(_held, read))).As().Map(static _ => true),
             failed: false);
@@ -155,17 +157,17 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     public sealed override void ResetToFactoryDefaults() => Session.Run(Changing(IO.pure(TSelf.Definition.Default)));
 
-    private IO<Unit> Changing(IO<TState> next) =>
-        IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program))
+    private IO<Unit> Changing(IO<TState> next)
+        => IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program))
         >> next.Bind(state => writeIO(_held, state)).Bind(_ => IO.lift(Changed)).Finally(IO.lift(EndChange));
 
     // --- [UI]
 
-    public sealed override void AddUISections(PostEffectUI ui) =>
-        Session.Run(Products.Each(TSelf.Definition.Sections.Map(build => IO.lift(() => ui.AddSection(new DefinedEffectSection<TState>(this, TSelf.Definition.Default, build))))));
+    public sealed override void AddUISections(PostEffectUI ui)
+        => Session.Run(Products.Each(TSelf.Definition.Sections.Map(build => IO.lift(() => ui.AddSection(new DefinedEffectSection<TState>(this, TSelf.Definition.Default, build))))));
 
-    public sealed override bool DisplayHelp() =>
-        Session.Run(TSelf.Definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false)), failed: false);
+    public sealed override bool DisplayHelp()
+        => Session.Run(TSelf.Definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false)), failed: false);
 
     // --- [RELEASE]
 

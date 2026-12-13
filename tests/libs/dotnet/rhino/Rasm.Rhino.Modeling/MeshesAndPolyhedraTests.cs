@@ -14,8 +14,8 @@ public sealed class MeshesAndPolyhedraTests {
     // --- [GROUPS]
 
     [Fact]
-    public void PointGroupContainsExactlyItsDistinctOrthogonalSymmetriesAndIsClosed() =>
-        Assert.All(Seq<(PointGroup Group, int Order, int Reflections, bool Inversion)>(
+    public void PointGroupContainsExactlyItsDistinctOrthogonalSymmetriesAndIsClosed()
+        => Assert.All(Seq<(PointGroup Group, int Order, int Reflections, bool Inversion)>(
             (PointGroup.T, 12, 0, false),
             (PointGroup.Td, 24, 12, false),
             (PointGroup.Th, 24, 12, true),
@@ -62,8 +62,8 @@ public sealed class MeshesAndPolyhedraTests {
     // --- [POLAR]
 
     [Fact]
-    public void CubePolesAreTranslatedDualOctahedronWithReciprocalRadius() =>
-        ModelGrid.Size.Select(ModelGrid.Point).Sample(static (radius, centre) => {
+    public void CubePolesAreTranslatedDualOctahedronWithReciprocalRadius()
+        => ModelGrid.Size.Select(ModelGrid.Point).Sample(static (radius, centre) => {
             Hull cube = CubeHull(radius, centre);
             Seq<Point3d> poles = cube.Poles(centre, ModelGrid.Model.Absolute).ThrowIfFail();
             Point3d[] expected = [
@@ -120,8 +120,8 @@ public sealed class MeshesAndPolyhedraTests {
     [Theory]
     [InlineData(-1)]
     [InlineData(3)]
-    public void HullRejectsFacetNamingAVertexOutsidePointTable(int index) =>
-        Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)),
+    public void HullRejectsFacetNamingAVertexOutsidePointTable(int index)
+        => Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)),
             Hull.Validated([new(0, 0, 0), new(2, 0, 0), new(0, 3, 0)], [Seq(0, 1, 2), Seq(0, 1, index)]).RequireFailure().Single<Fault<RhinoReason>>() switch {
                 var fault => (fault.Reason, fault.Index),
             });
@@ -225,7 +225,10 @@ public sealed class MeshesAndPolyhedraTests {
         (Seq<Mesh> pieces, _) = await RhinoHost.RunAsync(MeshTopology.Split(ModelGrid.Model, joined, new MeshSplit.Disjoint(), None));
         Assert.Equal(2, pieces.Count);
         Assert.Equal([0d, 10d], pieces.Map(static mesh => mesh.GetBoundingBox(accurate: true).Min.X).Order());
-        Assert.Equal([3d, 12d], pieces.Map(static mesh => { using AreaMassProperties area = AreaMassProperties.Compute(mesh); return area.Area; }).Order());
+        Assert.Equal([3d, 12d], pieces.Map(static mesh => {
+            using AreaMassProperties area = AreaMassProperties.Compute(mesh);
+            return area.Area;
+        }).Order());
         pieces.Iter(static mesh => mesh.Dispose());
     }
 
@@ -325,13 +328,13 @@ public sealed class MeshesAndPolyhedraTests {
 
     // --- [GEOMETRY]
 
-    private static bool Close(Transform first, Transform second) =>
-        ((first * Vector3d.XAxis) - (second * Vector3d.XAxis)).Length <= RhinoMath.SqrtEpsilon
+    private static bool Close(Transform first, Transform second)
+        => ((first * Vector3d.XAxis) - (second * Vector3d.XAxis)).Length <= RhinoMath.SqrtEpsilon
         && ((first * Vector3d.YAxis) - (second * Vector3d.YAxis)).Length <= RhinoMath.SqrtEpsilon
         && ((first * Vector3d.ZAxis) - (second * Vector3d.ZAxis)).Length <= RhinoMath.SqrtEpsilon;
 
-    private static Hull CubeHull(double radius, Point3d centre) =>
-        Hull.Validated(
+    private static Hull CubeHull(double radius, Point3d centre)
+        => Hull.Validated(
             Seq(
                 new Point3d(-radius, -radius, -radius), new Point3d(radius, -radius, -radius),
                 new Point3d(radius, radius, -radius), new Point3d(-radius, radius, -radius),

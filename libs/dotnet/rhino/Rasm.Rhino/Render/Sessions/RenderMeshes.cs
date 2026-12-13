@@ -14,12 +14,15 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
     public Option<PlugIn> Requester { get; init; }
     public Option<DisplayPipelineAttributes> Display { get; init; }
 
-    public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default) =>
-        IO.lift(() => Read(rhinoObject, ancestry)).Bind(read => read.Out switch {
+    public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default)
+        => IO.lift(() => Read(rhinoObject, ancestry)).Bind(read => read.Out switch {
             var flags when flags.HasFlag(RenderMeshProvider.Flags.Canceled) =>
                 IO.lift(() => read.Value?.Dispose()) >> IO.fail<Option<RenderMeshes>>(Errors.Cancelled),
             var flags when flags.HasFlag(RenderMeshProvider.Flags.Incomplete) =>
-                IO.lift(() => read.Value?.Dispose()) >> IO.lift(static () => { RhinoApp.Wait(); return Option<RenderMeshes>.None; }),
+                IO.lift(() => read.Value?.Dispose()) >> IO.lift(static () => {
+                    RhinoApp.Wait();
+                    return Option<RenderMeshes>.None;
+                }),
             _ => IO.lift(Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
         }).Uninterruptible().OnUiThread()
         .RepeatUntil(static mesh => mesh.IsSome)
@@ -66,8 +69,8 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
         return answer.Meshes.ValueUnsafe();
     }
 
-    public sealed override RenderMeshProviderProgress? Progress(RhinoDoc doc, Guid[] optional_objectIds) =>
-        Session.Run(
+    public sealed override RenderMeshProviderProgress? Progress(RhinoDoc doc, Guid[] optional_objectIds)
+        => Session.Run(
             Progressing(doc, Conversions.Rows(optional_objectIds)).Map(found => found.Map(progress => {
                 progress.Text = LocalText.Of(progress.Text).Local;
                 progress.ProviderId = ProviderId;
@@ -75,11 +78,11 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
             })),
             failed: Option<RenderMeshProviderProgress>.None).ValueUnsafe();
 
-    public sealed override object? GetParameter(RhinoDoc doc, Guid objectId, string parameterName) =>
-        Session.Run(Parameter(doc, objectId, parameterName), failed: Option<object>.None).ValueUnsafe();
+    public sealed override object? GetParameter(RhinoDoc doc, Guid objectId, string parameterName)
+        => Session.Run(Parameter(doc, objectId, parameterName), failed: Option<object>.None).ValueUnsafe();
 
-    public sealed override void SetParameter(RhinoDoc doc, Guid objectId, string parameterName, object value) =>
-        Session.Run(Parametrized(doc, objectId, parameterName, value));
+    public sealed override void SetParameter(RhinoDoc doc, Guid objectId, string parameterName, object value)
+        => Session.Run(Parametrized(doc, objectId, parameterName, value));
 
     // --- [HOOKS]
 
@@ -97,8 +100,8 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
 
     // --- [REGISTRATION]
 
-    public static IO<Unit> Register(Func<DefinedMeshProvider> create) =>
-        from provider in use(create)
+    public static IO<Unit> Register(Func<DefinedMeshProvider> create)
+        => from provider in use(create)
         from accepted in Products.Accepted(() => RegisterProvider(provider, Session.PlugIn))
         select accepted;
 }

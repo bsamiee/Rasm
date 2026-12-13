@@ -42,15 +42,15 @@ public abstract partial record LinetypeRef {
 
     public sealed record Row(ComponentRef<Linetype> Address) : LinetypeRef;
 
-    public static Option<LinetypeRef> FromHost(int index) =>
-        index switch {
+    public static Option<LinetypeRef> FromHost(int index)
+        => index switch {
             -1 => Some<LinetypeRef>(new Continuous()),
             >= 0 => Some<LinetypeRef>(new Row(new ComponentRef<Linetype>.ByIndex(index))),
             _ => Option<LinetypeRef>.None,
         };
 
-    public IO<int> Resolve(RhinoDoc doc) =>
-        Switch(
+    public IO<int> Resolve(RhinoDoc doc)
+        => Switch(
             doc,
             continuous: static (_, _) => IO.pure(-1),
             row: static (document, row) => Rows.Find(document.Linetypes, row.Address).Map(static found => found.Index));
@@ -83,18 +83,18 @@ public static class Layers {
         Sort = Some<Action<RhinoDoc, Seq<int>>>(static (doc, indices) => doc.Layers.Sort(indices)),
     };
 
-    private static Fin<Seq<string>> Preorder(Seq<string> keys) =>
-        Products.Each(toSeq((keys.Bind(Lineage) + keys).Distinct(StringComparer.OrdinalIgnoreCase)), static (key, index) =>
+    private static Fin<Seq<string>> Preorder(Seq<string> keys)
+        => Products.Each(toSeq((keys.Bind(Lineage) + keys).Distinct(StringComparer.OrdinalIgnoreCase)), static (key, index) =>
                 Fault.Unless(ModelComponent.IsValidComponentName(Layer.GetLeafName(key)), RhinoReason.Unqualified, key, index).Map(_ => key))
             .Map(static names => names.Choose(Conversions.Present).ToLookup(Layer.GetParentName, StringComparer.OrdinalIgnoreCase))
             .Map(static children => toSeq(SuperEnumerable.TraverseDepthFirst("", parent => children[parent]).Skip(1)));
 
-    private static Seq<string> Lineage(string key) =>
-        LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))
+    private static Seq<string> Lineage(string key)
+        => LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))
             .Aggregate(Seq<string>(), static (parents, path) => path.Cons(parents));
 
-    private static Fin<Seq<RowEdit<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key) =>
-        (Layer.GetLeafName(key), Layer.GetParentName(key)) switch {
+    private static Fin<Seq<RowEdit<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key)
+        => (Layer.GetLeafName(key), Layer.GetParentName(key)) switch {
             var (leaf, parent) =>
                 from named in Fault.Unless(ModelComponent.IsValidComponentName(leaf), RhinoReason.Unqualified, leaf)
                 from above in Conversions.Present(parent).Traverse(path => Found(doc, path)).As()
@@ -108,23 +108,23 @@ public static class Layers {
 
     // --- [RESOLUTION]
 
-    public static IO<Layer> Resolve(RhinoDoc doc, LayerRef address) =>
-        address.Switch(
+    public static IO<Layer> Resolve(RhinoDoc doc, LayerRef address)
+        => address.Switch(
             doc,
             row: static (document, row) => Rows.Find(document.Layers, row.Address),
             path: static (document, path) => IO.lift(() => Found(document, path.FullPath)),
             current: static (document, _) => IO.lift(() => document.Layers.CurrentLayer));
 
-    private static Fin<Layer> Found(RhinoDoc doc, string path) =>
-        Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index))).ToFin(Fault.Of(RhinoReason.Missing, path));
+    private static Fin<Layer> Found(RhinoDoc doc, string path)
+        => Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index))).ToFin(Fault.Of(RhinoReason.Missing, path));
 
-    public static IO<Option<Seq<Guid>>> Selected(RhinoDoc doc) =>
-        IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), toSeq(indices).Map(index => doc.Layers[index].Id).Strict()));
+    public static IO<Option<Seq<Guid>>> Selected(RhinoDoc doc)
+        => IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), toSeq(indices).Map(index => doc.Layers[index].Id).Strict()));
 
     // --- [MERGE]
 
-    public static IO<Committed<Unit>> Merge(RhinoDoc doc, LayerRef source, LayerRef target, string name, RedrawPolicy redraw) =>
-        Commits.Commit(doc, name, redraw,
+    public static IO<Committed<Unit>> Merge(RhinoDoc doc, LayerRef source, LayerRef target, string name, RedrawPolicy redraw)
+        => Commits.Commit(doc, name, redraw,
         from merged in Resolve(doc, source)
         from kept in Resolve(doc, target)
         from acyclic in IO.lift(Fault.Unless(!Holds(merged, kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))

@@ -19,16 +19,16 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
     // --- [RENDERING]
 
     [SupportedOSPlatform("macos")]
-    public static IO<DepthImage> Render(DepthScene scene, Size extent, int? workers = null) =>
-        (from valid in IO.lift(() => Fault.Unless(extent is { Width: > 0, Height: > 0 }
+    public static IO<DepthImage> Render(DepthScene scene, Size extent, int? workers = null)
+        => (from valid in IO.lift(() => Fault.Unless(extent is { Width: > 0, Height: > 0 }
              && (long)extent.Width * extent.Height <= System.Array.MaxLength && workers is null or > 0, RhinoReason.OutOfRange, (extent, workers)))
          from snapshot in Products.Acquired(IO.lift(() => Capture(scene)).OnUiThread(), static held => IO.lift(() => Release(held)))
          from rendered in Rasterize(snapshot, extent, int.Min(workers ?? System.Environment.ProcessorCount, extent.Height))
          select rendered).Bracket();
 
     [SupportedOSPlatform("macos")]
-    private static IO<DepthImage> Rasterize(nint scene, Size extent, int bands) =>
-        IO.liftVAsync(async environment => {
+    private static IO<DepthImage> Rasterize(nint scene, Size extent, int bands)
+        => IO.liftVAsync(async environment => {
             double[] depths = GC.AllocateUninitializedArray<double>(extent.Width * extent.Height);
             uint[] ids = GC.AllocateUninitializedArray<uint>(depths.Length);
             await Parallel.ForEachAsync(Enumerable.Range(0, bands), new ParallelOptions { CancellationToken = environment.Token, MaxDegreeOfParallelism = bands }, (band, token) => {

@@ -16,8 +16,8 @@ public sealed class GraphTests {
     // --- [WIRES]
 
     [Fact]
-    public Task WireGraphMatchesReachabilityForRanksCyclesShortcutsAndLayers() =>
-        s_wiring.SampleAsync(static async wiring => {
+    public Task WireGraphMatchesReachabilityForRanksCyclesShortcutsAndLayers()
+        => s_wiring.SampleAsync(static async wiring => {
             Seq<(int From, int To)> wires = toSeq(
                 from source in Enumerable.Range(0, wiring.Count)
                 from target in Enumerable.Range(0, wiring.Count)

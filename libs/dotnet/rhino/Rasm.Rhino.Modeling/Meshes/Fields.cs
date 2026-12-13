@@ -23,12 +23,12 @@ public sealed partial class MeshFieldKind {
     public MeshVertexSpace Space { get; }
 
     [SupportedOSPlatform("macos")]
-    public unsafe IO<MeshVertexValues> Read(Mesh mesh) =>
-        Read(mesh, Space, this == Gaussian, (source, values, total) => NativeMethods.rasm_rhino_modeling_mesh_field_read(source, (rasm_rhino_mesh_field)Key, values, total));
+    public unsafe IO<MeshVertexValues> Read(Mesh mesh)
+        => Read(mesh, Space, this == Gaussian, (source, values, total) => NativeMethods.rasm_rhino_modeling_mesh_field_read(source, (rasm_rhino_mesh_field)Key, values, total));
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<MeshVertexValues> Laplacian(Mesh mesh, Seq<double> topologyValues) =>
-        Read(mesh, MeshVertexSpace.TopologyVertex, hasTotalAngleDefect: false, (source, values, _) => {
+    public static unsafe IO<MeshVertexValues> Laplacian(Mesh mesh, Seq<double> topologyValues)
+        => Read(mesh, MeshVertexSpace.TopologyVertex, hasTotalAngleDefect: false, (source, values, _) => {
             fixed (double* input = topologyValues.AsSpan())
                 return NativeMethods.rasm_rhino_modeling_mesh_field_laplacian(source, input, (nuint)topologyValues.Count, values);
         });
@@ -36,8 +36,8 @@ public sealed partial class MeshFieldKind {
     private delegate rasm_rhino_status Calculate(void* mesh, void* output, double* total);
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<MeshVertexValues> Read(Mesh mesh, MeshVertexSpace space, bool hasTotalAngleDefect, Calculate compute) =>
-        Native.WithGeometry([mesh], () => {
+    private static unsafe IO<MeshVertexValues> Read(Mesh mesh, MeshVertexSpace space, bool hasTotalAngleDefect, Calculate compute)
+        => Native.WithGeometry([mesh], () => {
             using SimpleArrayDouble values = new();
             double total = default;
             rasm_rhino_status status = compute((void*)Interop.NativeGeometryConstPointer(mesh), (void*)values.NonConstPointer(), &total);

@@ -22,8 +22,8 @@ internal static class Program {
     private const int UninitializedPropertyRead = 1 << 3;
     internal static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
 
-    public static int Main(string[] args) =>
-        (args switch {
+    public static int Main(string[] args)
+        => (args switch {
             ["upgrade", var solution, .. ([] or ["--dry-run"]) and var options] =>
                 from path in IO.lift(() => Path.GetFullPath(solution))
                 from root in IO.lift(Optional(Path.GetDirectoryName(path)).ToFin(Error.New($"{solution} names no folder")))
@@ -40,8 +40,8 @@ internal static class Program {
             return 1;
         });
 
-    private static IO<Unit> Registered(string root) =>
-        IO.lift(() => toSeq(MSBuildLocator.QueryVisualStudioInstances(new VisualStudioInstanceQueryOptions { DiscoveryTypes = DiscoveryType.DotNetSdk, WorkingDirectory = root })).Head.ToFin(Error.New($"No .NET SDK resolves from {root}")))
+    private static IO<Unit> Registered(string root)
+        => IO.lift(() => toSeq(MSBuildLocator.QueryVisualStudioInstances(new VisualStudioInstanceQueryOptions { DiscoveryTypes = DiscoveryType.DotNetSdk, WorkingDirectory = root })).Head.ToFin(Error.New($"No .NET SDK resolves from {root}")))
             .Bind(static sdk => IO.lift(() => MSBuildLocator.RegisterInstance(sdk)));
 
     private static int Write<T>(T report) {
@@ -110,8 +110,8 @@ internal static class Program {
             string.Join('\n', lines[None].Where(static line => line.Error).Select(static line => line.Text).Distinct(StringComparer.Ordinal)));
     }
 
-    private static Seq<int> Owners(Option<BuildScope> said, ILookup<BuildScope, BuildScope> links, FrozenSet<int> requested) =>
-        toSeq(LanguageExt.List.unfold((toHashSet(said.ToSeq()), said.ToSeq()), (seen, pending) =>
+    private static Seq<int> Owners(Option<BuildScope> said, ILookup<BuildScope, BuildScope> links, FrozenSet<int> requested)
+        => toSeq(LanguageExt.List.unfold((toHashSet(said.ToSeq()), said.ToSeq()), (seen, pending) =>
                 from scope in pending.Head
                 let callers = toSeq(links[scope].Append(ProjectScope(scope.Project)).Where(caller => !seen.Contains(caller)).Distinct()).Strict()
                 select (scope.Project, seen.TryAddRange(callers), pending.Tail + callers))

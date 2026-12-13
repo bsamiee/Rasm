@@ -90,12 +90,21 @@ public sealed class HostingAndAutomationTests {
         SceneBackend backend = new(
             Format: new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, srgb),
             Allocated: static info => Optional(SKSurface.Create(info)).ToFin(Fault.Of(UIReason.Refused, info)),
-            Invalidated: _ => IO.lift(() => { invalidations.Swap(static n => n + 1); return unit; }),
+            Invalidated: _ => IO.lift(() => {
+                invalidations.Swap(static n => n + 1);
+                return unit;
+            }),
             DisplayLinked: tick => IO.lift(() => {
                 tickCallback.Swap(_ => Some(tick));
-                return (Func<bool, IO<Unit>>)(on => IO.lift(() => { displayLinkRunning.Swap(_ => on); return unit; }));
+                return (Func<bool, IO<Unit>>)(on => IO.lift(() => {
+                    displayLinkRunning.Swap(_ => on);
+                    return unit;
+                }));
             })) {
-            Applied = _ => IO.lift(() => { applied.Swap(static n => n + 1); return unit; }),
+            Applied = _ => IO.lift(() => {
+                applied.Swap(static n => n + 1);
+                return unit;
+            }),
         };
 
         using SceneHost sceneHost = new(backend, clock);
@@ -105,7 +114,10 @@ public sealed class HostingAndAutomationTests {
             Role = StyleRole.Card,
             Width = new Sizing.Fixed(120f),
             Height = new Sizing.Fixed(40f),
-            Expires = new Expiry(Duration.FromMilliseconds(200), IO.lift(() => { expired.Swap(static n => n + 1); return unit; })),
+            Expires = new Expiry(Duration.FromMilliseconds(200), IO.lift(() => {
+                expired.Swap(static n => n + 1);
+                return unit;
+            })),
         };
 
         StyleSheet sheet = new(HashMap((StyleRole.Card, new ViewStyle { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))) })));
@@ -124,6 +136,7 @@ public sealed class HostingAndAutomationTests {
             using SKPixmap pixels = image.PeekPixels();
             Assert.Equal(SKColors.Red, pixels.GetPixelColor(60, 20));
         }
+
         SKSize preferred = sceneHost.Preferred(new SKSize(300f, 300f)).IfNone(static () => throw FailException.ForFailure("expected preferred size"));
         Assert.Equal(new SKSize(120f, 40f), preferred);
 

@@ -12,8 +12,8 @@ internal sealed record QueueSettings(int Retries, Duration Delay, bool SampleEst
 
     // --- [SETTINGS]
 
-    public static IO<QueueSettings> Read =>
-        IO.lift(static () => SettingsNode.Current.Child("Queue")).Bind(static node =>
+    public static IO<QueueSettings> Read
+        => IO.lift(static () => SettingsNode.Current.Child("Queue")).Bind(static node =>
             (Preference.Setting(node, "Retries", 3, Some<Func<int, bool>>(static count => count >= 0)).Read,
              Preference.Setting(node, "DelaySeconds", 1d, Some<Func<double, bool>>(static seconds => seconds >= 0d)).Read,
              Preference.Setting(node, "SampleEstimate", fallback: true).Read,
@@ -26,8 +26,8 @@ internal sealed record QueueSettings(int Retries, Duration Delay, bool SampleEst
                 retries, Duration.FromSeconds(delay), sample, awake, shutDown, new QueueHeartbeat(Duration.FromSeconds(beat), misses), notices))
             .As());
 
-    private static IO<NoticeSettings> Notified(SettingsNode node) =>
-        (Preference.Setting(node, "NoticeServer", "https://ntfy.sh").Read, Preference.Setting(node, "NoticeTopic").Read)
+    private static IO<NoticeSettings> Notified(SettingsNode node)
+        => (Preference.Setting(node, "NoticeServer", "https://ntfy.sh").Read, Preference.Setting(node, "NoticeTopic").Read)
             .Apply(static (server, topic) => Uri.TryCreate(server, UriKind.Absolute, out Uri? uri)
                 ? Fin.Succ(new NoticeSettings(uri, topic))
                 : Fault.Of(DarkroomReason.Address, server))

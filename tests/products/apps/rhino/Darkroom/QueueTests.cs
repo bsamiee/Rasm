@@ -383,6 +383,7 @@ public sealed class QueueTests {
             } finally {
                 File.SetUnixFileMode(linear.FullName, mode);
             }
+
             File.WriteAllText(destination, "modified pixels");
             File.SetLastWriteTimeUtc(destination, written);
 

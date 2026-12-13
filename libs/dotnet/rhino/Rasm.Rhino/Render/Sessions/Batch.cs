@@ -36,8 +36,8 @@ file sealed class AsyncContext : AsyncRenderContext {
 
     public Option<RenderWork> Work => _works.Value.Map(static owned => owned.Value);
 
-    public IO<bool> Start(RenderWindow window, IO<RenderWork> open, LocalizeStringPair caption) =>
-        (from work in Products.Replace(_works, open).Scoped()
+    public IO<bool> Start(RenderWindow window, IO<RenderWork> open, LocalizeStringPair caption)
+        => (from work in Products.Replace(_works, open).Scoped()
          from control in work.Ready.Traverse(ready => IO.lift(() => {
              ExecutionControl registered = new(ready);
              window.RegisterPostEffectExecutionControl(registered);
@@ -47,14 +47,15 @@ file sealed class AsyncContext : AsyncRenderContext {
          select started)
         .Catch(error => Products.Each(Seq(IO.lift(StopRendering), Products.Clear(_works).Scoped())).Map(static _ => unit) >> IO.fail<bool>(error)).As();
 
-    public override void StopRendering() =>
-        Session.Run(Products.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering))));
+    public override void StopRendering()
+        => Session.Run(Products.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering))));
 
     protected override void Dispose(bool isDisposing) {
         if (isDisposing) {
             Session.Run(Products.Clear(_works).Scoped());
             _cancellation.Dispose();
         }
+
         base.Dispose(isDisposing);
     }
 
@@ -90,8 +91,8 @@ file sealed class BatchPipeline : RenderPipeline {
             engine.RenderChannels.Choose(static channel => Optional(channel as RenderChannel.Standard)).Fold(StandardChannels.None, static (channels, channel) => channels | channel.Channel),
             reuseRenderWindow: false,
             clearLastRendering: false,
-            ref handed) =>
-        (_document, _mode, _engine, _start, _context) = (doc, mode, engine, start, context);
+            ref handed)
+        => (_document, _mode, _engine, _start, _context) = (doc, mode, engine, start, context);
 
     protected override bool OnRenderBegin() => Begin(None);
 
@@ -109,15 +110,15 @@ file sealed class BatchPipeline : RenderPipeline {
 
     public override void ResumeRendering() => Paused(paused: false);
 
-    protected override void Dispose(bool isDisposing) =>
-        Session.Run(Products.Each(isDisposing && _mode is RunMode.Scripted
+    protected override void Dispose(bool isDisposing)
+        => Session.Run(Products.Each(isDisposing && _mode is RunMode.Scripted
             ? Seq(IO.lift(_context.Dispose), IO.lift(() => base.Dispose(isDisposing)))
             : Seq(IO.lift(() => base.Dispose(isDisposing)))));
 
     private void Paused(bool paused) => Session.Run(_context.Work.Bind(static work => work.Pause).Traverse(pause => pause(paused)).As());
 
-    private bool Begin(Option<Size> quiet, [CallerMemberName] string member = "") =>
-        Session.Run(
+    private bool Begin(Option<Size> quiet, [CallerMemberName] string member = "")
+        => Session.Run(
             from window in IO.lift(() => Conversions.Required(FromSessionId(RenderSessionId)))
             from started in _context.Start(
                 window,
@@ -133,8 +134,8 @@ file sealed class BatchPipeline : RenderPipeline {
             failed: false,
             member);
 
-    private IO<DefinedChangeFeed> Scene(RenderWindow window, ViewInfo view) =>
-        from size in IO.lift(window.Size)
+    private IO<DefinedChangeFeed> Scene(RenderWindow window, ViewInfo view)
+        => from size in IO.lift(window.Size)
         from wired in when(_engine.HostWireframe, Products.Accepted(() => window.AddWireframeChannel(
             _document, view.Viewport, size, _start.Switch(size, full: static (whole, _) => new Rectangle(default, whole), region: static (_, region) => region.Rectangle)))).As()
         from added in RenderWindowScope.Borrow(window).AddRequested(_engine.RenderChannels, _engine.InitialChannel)
@@ -146,8 +147,8 @@ file sealed class BatchPipeline : RenderPipeline {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Batches {
-    public static IO<Result> Render(RhinoDoc doc, RunMode mode, RenderEngine engine, RenderStart start) =>
-        (from pipeline in Products.Transfer(static () => new AsyncContext(), context => use(() => new BatchPipeline(doc, mode, engine, start, context)))
+    public static IO<Result> Render(RhinoDoc doc, RunMode mode, RenderEngine engine, RenderStart start)
+        => (from pipeline in Products.Transfer(static () => new AsyncContext(), context => use(() => new BatchPipeline(doc, mode, engine, start, context)))
          from code in IO.lift(() => start.Switch(
              pipeline,
              full: static (session, _) => session.Render(),

@@ -27,8 +27,8 @@ internal sealed record Posterize(int Levels, float RetainHue, float DitherStreng
 
     public Option<ShortSideLength> DitherCell { get; init; }
 
-    public static Fin<Option<PixelPass>> Pass(Posterize state, PixelPass input, PassContext context) =>
-        from levels in Quantizer.Validated(state.Levels)
+    public static Fin<Option<PixelPass>> Pass(Posterize state, PixelPass input, PassContext context)
+        => from levels in Quantizer.Validated(state.Levels)
         from scheme in QuantizationScheme.Posterized.Validated(levels, state.DitherStrength, state.RetainHue, state.DitherCell.Map(cell => (float)cell.Pixels(context.Extent)).IfNone(1f))
         select Some<PixelPass>(new PixelPass.Quantized(input, scheme));
 }
@@ -36,8 +36,8 @@ internal sealed record Posterize(int Levels, float RetainHue, float DitherStreng
 internal sealed record PaletteReduction(Option<int> Colors, [property: JsonPropertyName("Dithering")] Dither Method, float DitherStrength) : IPixelStage<PaletteReduction> {
     public static PaletteReduction Default { get; } = new(None, Dither.FloydSteinberg, 1f);
 
-    public static Fin<Option<PixelPass>> Pass(PaletteReduction state, PixelPass input, PassContext context) =>
-        Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Reduced(state.Colors), state.Method, state.DitherStrength)));
+    public static Fin<Option<PixelPass>> Pass(PaletteReduction state, PixelPass input, PassContext context)
+        => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Reduced(state.Colors), state.Method, state.DitherStrength)));
 }
 
 internal sealed record PaletteMapping(Seq<Unicolour> Palette, [property: JsonPropertyName("Dithering")] Dither Method, float DitherStrength) : IPixelStage<PaletteMapping> {
@@ -45,16 +45,16 @@ internal sealed record PaletteMapping(Seq<Unicolour> Palette, [property: JsonPro
         [.. Seq((0d, 0d, 0d), (1d, 0d, 0d), (0d, 1d, 0d), (0d, 0d, 1d), (1d, 1d, 0d), (1d, 0d, 1d), (0d, 1d, 1d), (1d, 1d, 1d)).Map(static corner => new Unicolour(ColourSpace.Rgb, corner))],
         Dither.FloydSteinberg, 1f);
 
-    public static Fin<Option<PixelPass>> Pass(PaletteMapping state, PixelPass input, PassContext context) =>
-        RampTables.Table(RampTables.Lights(state.Palette, context.Working), context)
+    public static Fin<Option<PixelPass>> Pass(PaletteMapping state, PixelPass input, PassContext context)
+        => RampTables.Table(RampTables.Lights(state.Palette, context.Working), context)
             .Map(lights => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Mapped(lights), state.Method, state.DitherStrength))));
 }
 
 internal sealed record Painterly(KuwaharaKind Kind, ShortSideLength Size, ShortSideLength Uniformity, float Sharpness, float Eccentricity) : IPixelStage<Painterly> {
     public static Painterly Default { get; } = new(KuwaharaKind.Anisotropic, ShortSideLength.Create(6f / ReferenceFrame.Height), ShortSideLength.Create(4f / ReferenceFrame.Height), 1f, 1f);
 
-    public static Fin<Option<PixelPass>> Pass(Painterly state, PixelPass input, PassContext context) =>
-        state.Kind.Radius(state.Size.Pixels(context.Extent)) switch {
+    public static Fin<Option<PixelPass>> Pass(Painterly state, PixelPass input, PassContext context)
+        => state.Kind.Radius(state.Size.Pixels(context.Extent)) switch {
             0d => Option<PixelPass>.None,
             var radius => state.Kind.Filtered(state, input, context.Extent, radius).Map(static pass => Some(pass)),
         };

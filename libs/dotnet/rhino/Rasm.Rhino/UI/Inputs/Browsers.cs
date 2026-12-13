@@ -20,8 +20,8 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
 
     public RowShape Shape { get; init; } = RowShape.Filled;
 
-    public static IO<RowCells> Realize(IO<BrowserRow<TItem, TKey>> latest, LocalizeStringPair label, RowScope scope) =>
-        Products.Serialized(run =>
+    public static IO<RowCells> Realize(IO<BrowserRow<TItem, TKey>> latest, LocalizeStringPair label, RowScope scope)
+        => Products.Serialized(run =>
         from owned in IO.env
         from first in latest
         from tiles in IO.lift(static () => Ref(HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>()))
@@ -52,8 +52,8 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
 
     private static IO<Unit> Arranged(
         ControlGridLayout grid, BrowserRow<TItem, TKey> current, IO<BrowserRow<TItem, TKey>> latest, Ref<HashMap<TKey, Owned<ImageButton>>> buttons, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles,
-        Seq<TItem> listed, Seq<Seq<Command<Invoke>>> menu, RowScope scope, EnvIO owned) =>
-        from wanted in IO.pure(listed.Map(current.Key))
+        Seq<TItem> listed, Seq<Seq<Command<Invoke>>> menu, RowScope scope, EnvIO owned)
+        => from wanted in IO.pure(listed.Map(current.Key))
         let chosen = toHashSet(wanted)
         let requests = toHashSet(listed.Map(item => (Key: current.Key(item), Item: item, Size: current.TileSize)))
         from prior in atomicIO(() => buttons.Value)
@@ -73,14 +73,14 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
         from pruned in toSeq(images.Keys).Filter(request => !requests.Contains(request)).TraverseM(request => Products.Clear(tiles, request).Scoped(owned)).As()
         select unit;
 
-    private static IO<ImageButton> Tiled(IO<BrowserRow<TItem, TKey>> latest, TKey key, Seq<Seq<Command<Invoke>>> menu, RowScope scope) =>
-        from made in use(static () => new ImageButton())
+    private static IO<ImageButton> Tiled(IO<BrowserRow<TItem, TKey>> latest, TKey key, Seq<Seq<Command<Invoke>>> menu, RowScope scope)
+        => from made in use(static () => new ImageButton())
         from pressed in Subscriptions.On<EventArgs>(h => made.Click += h, h => made.Click -= h).Attach(_ => latest.Bind(last => last.Chosen(new Edit<TKey>.Changed(Applies: true, key))))
         from popup in unless(menu.IsEmpty, CommandRows.Menu(menu, scope).Bind(held => IO.lift(() => { made.ContextMenu = held; }))).As()
         select made;
 
-    private static IO<Unit> Loaded(BrowserRow<TItem, TKey> current, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles, Seq<TItem> listed, RowScope scope, EnvIO owned, IO<Unit> refreshed) =>
-        from prior in atomicIO(() => tiles.Value)
+    private static IO<Unit> Loaded(BrowserRow<TItem, TKey> current, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles, Seq<TItem> listed, RowScope scope, EnvIO owned, IO<Unit> refreshed)
+        => from prior in atomicIO(() => tiles.Value)
         from forked in listed.Filter(item => !prior.ContainsKey((current.Key(item), item, current.TileSize))).TraverseM(item =>
             Products.Forked((from cached in Products.Replace(tiles, (current.Key(item), item, current.TileSize), Products.Acquired(current.Tile(scope, item, current.TileSize))).Scoped(owned.Resources)
                              from posted in refreshed

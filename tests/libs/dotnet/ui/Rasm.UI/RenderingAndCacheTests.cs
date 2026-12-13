@@ -148,8 +148,8 @@ public sealed class RenderingAndCacheTests {
         zeroLottie.Seek(Duration.FromMilliseconds(100));
     }
 
-    private static SKData JsonData([StringSyntax(StringSyntaxAttribute.Json)] string json) =>
-        SKData.CreateCopy(Encoding.UTF8.GetBytes(json));
+    private static SKData JsonData([StringSyntax(StringSyntaxAttribute.Json)] string json)
+        => SKData.CreateCopy(Encoding.UTF8.GetBytes(json));
 
     // --- [OUTLINES_SCENE_AND_PAINTER]
 

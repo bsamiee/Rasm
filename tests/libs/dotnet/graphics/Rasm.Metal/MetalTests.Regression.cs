@@ -101,9 +101,11 @@ public sealed partial class MetalTests {
                     Assert.AreEqual(MTLCommandBufferStatus.NotEnqueued, command.Status);
                     Assert.AreSequenceEqual(sentinel, Read(output, extent));
                 }
+
                 Assert.AreSequenceEqual(sentinel, Read(output, extent));
             }
         }
+
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();

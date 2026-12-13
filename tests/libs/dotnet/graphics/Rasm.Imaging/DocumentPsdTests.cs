@@ -109,8 +109,8 @@ public sealed class DocumentPsdTests : IDisposable {
 
     public void Dispose() => _folder.Delete(recursive: true);
 
-    private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color) =>
-        new(Point.Empty, extent, extent, block => MemoryMarshal.Cast<float, Vector4>(block).Fill(color));
+    private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color)
+        => new(Point.Empty, extent, extent, block => MemoryMarshal.Cast<float, Vector4>(block).Fill(color));
 
     private static byte[] ReadTag37724(string path) {
         using Tiff tiff = Tiff.Open(path, "r");
@@ -159,8 +159,8 @@ public sealed class DocumentPsdTests : IDisposable {
         return output.ToArray();
     }
 
-    private static float DecodeFirstBigEndian(ReadOnlySpan<byte> raw, OutputDepth depth) =>
-        depth.Bits switch {
+    private static float DecodeFirstBigEndian(ReadOnlySpan<byte> raw, OutputDepth depth)
+        => depth.Bits switch {
             8 => raw[0] / 255f,
             16 => BinaryPrimitives.ReadUInt16BigEndian(raw) / 65535f,
             _ => BinaryPrimitives.ReadSingleBigEndian(raw),

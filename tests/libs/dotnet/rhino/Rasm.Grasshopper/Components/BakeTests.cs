@@ -21,8 +21,8 @@ public sealed class BakeTests {
     // --- [LIVE_DOCUMENTS]
 
     [Fact]
-    public async Task RhinoBakeReusesMatchingObjectIdsPrunesMissingSlotsAndDoesNotTouchAnotherProcess() =>
-        await RhinoHost.RunAsync(RhinoHost.Headless(static target =>
+    public async Task RhinoBakeReusesMatchingObjectIdsPrunesMissingSlotsAndDoesNotTouchAnotherProcess()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static target =>
             from process in IO.lift(Guid.NewGuid)
             from other in IO.lift(Guid.NewGuid)
             from first in Bakes.Reconcile(target, "span", process, Points(3, 7), StashOverwriteMode.Overwrite)

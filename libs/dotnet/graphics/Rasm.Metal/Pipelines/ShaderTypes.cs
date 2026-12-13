@@ -210,8 +210,8 @@ public static class ShaderTypes {
     }
 
     extension(NoiseBasis basis) {
-        public rasm_metal_noise_source_parameters Parameters =>
-            basis.Switch(
+        public rasm_metal_noise_source_parameters Parameters
+            => basis.Switch(
                 new rasm_metal_noise_source_parameters { scale_x = 1f, scale_y = 1f, basis = basis.Code },
                 perlin: static (parameters, perlin) => parameters with {
                     octaves = perlin.Noise.Octaves.Parameters,
@@ -249,8 +249,8 @@ public static class ShaderTypes {
     }
 
     extension(LogCurve curve) {
-        internal Log_curve_parameters Parameters =>
-            ParameterMaps.Map(curve) with {
+        internal Log_curve_parameters Parameters
+            => ParameterMaps.Map(curve) with {
                 has_camera = curve.Camera.IsSome.Flag,
                 lin_side_break = curve.Camera.Map(static camera => camera.LinSideBreak).IfNone(Vector3.Zero),
                 linear_slope = curve.Camera.Map(static camera => camera.LinearSlope).IfNone(Vector3.Zero),
@@ -263,22 +263,22 @@ public static class ShaderTypes {
     }
 
     extension(GamutCompression compression) {
-        internal Vector3 Scale =>
-            (Vector3.One - compression.Threshold) switch {
+        internal Vector3 Scale
+            => (Vector3.One - compression.Threshold) switch {
                 var headroom => headroom / Vector3.Exp(Vector3.Log(Vector3.One - Vector3.Exp(Vector3.Log(headroom / (compression.Limit - compression.Threshold)) * compression.Power)) / compression.Power),
             };
     }
 
     extension(GradingStyle style) {
-        internal Grading_style_parameters Parameters =>
-            new() {
+        internal Grading_style_parameters Parameters
+            => new() {
                 saturation_scale = style.SaturationScale, style = style.Code, encoding = style.Encoding.Map(static encoding => encoding.Parameters).IfNone(new Log_curve_parameters()),
             };
     }
 
     extension(Projection lens) {
-        public rasm_metal_projection_parameters Parameters =>
-            lens.Switch(
+        public rasm_metal_projection_parameters Parameters
+            => lens.Switch(
                 new rasm_metal_projection_parameters {
                     kind = lens.Code, upright = lens.Upright.Flag, width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height, across = lens.Wrap.Across.Code, down = lens.Wrap.Down.Code,
                     alpha = 1f,
@@ -298,8 +298,8 @@ public static class ShaderTypes {
         public rasm_metal_camera_parameters Parameters => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters };
     }
 
-    private static rasm_metal_projection_parameters Windowed(rasm_metal_projection_parameters parameters, ViewWindow window, Option<LensDistortion> distortion) =>
-        parameters with {
+    private static rasm_metal_projection_parameters Windowed(rasm_metal_projection_parameters parameters, ViewWindow window, Option<LensDistortion> distortion)
+        => parameters with {
             center = window.Center,
             size = window.Size,
             has_distortion = distortion.IsSome.Flag,

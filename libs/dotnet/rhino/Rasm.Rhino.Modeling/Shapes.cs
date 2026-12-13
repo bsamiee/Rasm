@@ -22,8 +22,8 @@ public abstract partial record CurveShape {
 
     public sealed record Planar(Plane Value) : CurveShape;
 
-    public static Option<CurveShape> Recognize(Tolerances tolerances, Curve curve) =>
-        curve.IsLinear(tolerances.Absolute) ? new Linear(new Line(curve.PointAtStart, curve.PointAtEnd))
+    public static Option<CurveShape> Recognize(Tolerances tolerances, Curve curve)
+        => curve.IsLinear(tolerances.Absolute) ? new Linear(new Line(curve.PointAtStart, curve.PointAtEnd))
         : curve.TryGetPolyline(out Polyline polyline) ? new Polygonal(polyline)
         : curve.TryGetCircle(out Circle circle, tolerances.Absolute) ? new Circular(circle)
         : curve.TryGetArc(out Arc arc, tolerances.Absolute) ? new Arcuate(arc)
@@ -35,8 +35,8 @@ public abstract partial record CurveShape {
                 curve.TryGetPlane(out Plane plane, tolerances.Absolute) ? new Planar(plane) : Option<CurveShape>.None,
         };
 
-    public Option<IO<Curve>> ToCurve() =>
-        Switch(
+    public Option<IO<Curve>> ToCurve()
+        => Switch(
             linear: static linear => Some(Products.Of<Curve>(() => new LineCurve(linear.Value))),
             polygonal: static polygonal => Some(Products.Of<Curve>(() => new PolylineCurve(polygonal.Value))),
             circular: static circular => Some(Products.Of<Curve>(() => new ArcCurve(circular.Value))),
@@ -49,15 +49,15 @@ public abstract partial record CurveShape {
 
 [AdHocUnion<Cone, Cylinder, Sphere, Torus>(SkipEqualityComparison = true, SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class AnalyticShape {
-    public static Option<AnalyticShape> Recognize(Tolerances tolerances, Surface surface) =>
-        surface.TryGetSphere(out Sphere sphere, tolerances.Absolute) ? Some<AnalyticShape>(sphere)
+    public static Option<AnalyticShape> Recognize(Tolerances tolerances, Surface surface)
+        => surface.TryGetSphere(out Sphere sphere, tolerances.Absolute) ? Some<AnalyticShape>(sphere)
         : surface.TryGetFiniteCylinder(out Cylinder cylinder, tolerances.Absolute) ? Some<AnalyticShape>(cylinder)
         : surface.TryGetCone(out Cone cone, tolerances.Absolute) ? Some<AnalyticShape>(cone)
         : surface.TryGetTorus(out Torus torus, tolerances.Absolute) ? Some<AnalyticShape>(torus)
         : Option<AnalyticShape>.None;
 
-    public IO<Surface> ToSurface(bool revolved) =>
-        Switch<(Func<Surface?> Nurbs, Func<Surface?> Revolved)>(
+    public IO<Surface> ToSurface(bool revolved)
+        => Switch<(Func<Surface?> Nurbs, Func<Surface?> Revolved)>(
             cone: static cone => (cone.ToNurbsSurface, cone.ToRevSurface),
             cylinder: static cylinder => (cylinder.ToNurbsSurface, cylinder.ToRevSurface),
             sphere: static sphere => (sphere.ToNurbsSurface, sphere.ToRevSurface),
@@ -74,8 +74,8 @@ public abstract partial record SurfaceShape {
 
     public sealed record Extruded(Extrusion Value) : SurfaceShape;
 
-    public static IO<Option<SurfaceShape>> Recognize(Tolerances tolerances, Surface surface) =>
-        (surface.TryGetPlane(out Plane plane, tolerances.Absolute)
+    public static IO<Option<SurfaceShape>> Recognize(Tolerances tolerances, Surface surface)
+        => (surface.TryGetPlane(out Plane plane, tolerances.Absolute)
             ? new Planar(plane)
             : AnalyticShape.Recognize(tolerances, surface).Map(static analytic => (SurfaceShape)new Analytic(analytic))).Match(
             Some: static shape => IO.pure(Some(shape)),

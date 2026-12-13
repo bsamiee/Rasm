@@ -50,8 +50,8 @@ public class StandardNameBenchmarks {
 
     private string Label => $"StandardName.From {Regime}";
 
-    private ulong Digest() =>
-        DraftingFixtures.Digest(Label,
+    private ulong Digest()
+        => DraftingFixtures.Digest(Label,
             from text in _texts
             let standard = ProceduralFixtures.Required(_standard)
             let name = StandardName.From(standard, text).ThrowIfFail()

@@ -15,8 +15,8 @@ namespace Rasm.Rhino.Viewport;
 public sealed record ConstructionPlaneState(StateName Name, Option<ViewportTarget> Source) : NamedState(ConstructionPlanes.Table, Name) {
     public Func<ConstructionPlane, IO<Unit>> Stage { get; init; } = static _ => IO.pure(unit);
 
-    internal override IO<NamedWrite> Save(RhinoDoc doc) =>
-        from source in Source.Match(
+    internal override IO<NamedWrite> Save(RhinoDoc doc)
+        => from source in Source.Match(
             Some: target => Viewports.With(doc, target, static row => ConstructionPlanes.Read(row.Viewport)),
             None: static () => IO.lift(static () => new ConstructionPlane()))
         from staged in Stage(source)
@@ -26,8 +26,8 @@ public sealed record ConstructionPlaneState(StateName Name, Option<ViewportTarge
 }
 
 public sealed record ConstructionPlaneRestore(StateName Name, ViewportSet Viewports) : NamedRestore(ConstructionPlanes.Table, Name) {
-    internal override IO<NamedWrite> Restore(RhinoDoc doc) =>
-        ConstructionPlanes.Found(doc, Name).Bind(plane => Viewport.Viewports.Restored(doc, Viewports, ConstructionPlanes.Held(doc, Viewports), viewport => IO.lift(() => viewport.PushConstructionPlane(plane))));
+    internal override IO<NamedWrite> Restore(RhinoDoc doc)
+        => ConstructionPlanes.Found(doc, Name).Bind(plane => Viewport.Viewports.Restored(doc, Viewports, ConstructionPlanes.Held(doc, Viewports), viewport => IO.lift(() => viewport.PushConstructionPlane(plane))));
 }
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -50,76 +50,76 @@ public static class ConstructionPlanes {
 
     private static NamedEntry Entry(ConstructionPlane plane) => new(Table, plane.Name, None);
 
-    private static IO<Option<NamedEntry>> Current(RhinoDoc doc, Guid viewport) =>
-        from plane in Viewports.With(doc, new ViewportTarget.Id(viewport), static row => IO.lift(() => row.Viewport.ConstructionPlane()))
+    private static IO<Option<NamedEntry>> Current(RhinoDoc doc, Guid viewport)
+        => from plane in Viewports.With(doc, new ViewportTarget.Id(viewport), static row => IO.lift(() => row.Viewport.ConstructionPlane()))
         from tolerances in Tolerances.Read(doc, Space.Model)
         select Conversions.Rows(doc.NamedConstructionPlanes).Find(stored => tolerances.Matches(stored.Plane, plane)).Map(Entry);
 
     // --- [WRITES]
 
-    internal static IO<ConstructionPlane> Found(RhinoDoc doc, string name) =>
-        Stored(doc, name).Bind(found => IO.lift(found.ToFin(Table.Missing(name))));
+    internal static IO<ConstructionPlane> Found(RhinoDoc doc, string name)
+        => Stored(doc, name).Bind(found => IO.lift(found.ToFin(Table.Missing(name))));
 
-    internal static IO<NamedWrite> Written(RhinoDoc doc, string name, Option<ConstructionPlane> next, [CallerMemberName] string action = "") =>
-        from prior in Stored(doc, name)
+    internal static IO<NamedWrite> Written(RhinoDoc doc, string name, Option<ConstructionPlane> next, [CallerMemberName] string action = "")
+        => from prior in Stored(doc, name)
         from written in unless(prior.Map(Stated) == next.Map(Stated), Commits.Undoable(doc, $"{action} {name}", IO.pure(prior), row => Put(doc, name, row), next)).As()
         select NamedWrite.Undoable;
 
-    private static IO<Option<ConstructionPlane>> Stored(RhinoDoc doc, string name) =>
-        IO.lift(() => Conversions.Present(doc.NamedConstructionPlanes.Find(name)).Map(index => doc.NamedConstructionPlanes[index]));
+    private static IO<Option<ConstructionPlane>> Stored(RhinoDoc doc, string name)
+        => IO.lift(() => Conversions.Present(doc.NamedConstructionPlanes.Find(name)).Map(index => doc.NamedConstructionPlanes[index]));
 
-    private static IO<Unit> Renamed(RhinoDoc doc, string from, string to) =>
-        Found(doc, from).Bind(plane => IO.lift(() => { plane.Name = to; }) >> Put(doc, to, plane) >> unless(Table.Comparer.Equals(from, to), Put(doc, from, None)).As());
+    private static IO<Unit> Renamed(RhinoDoc doc, string from, string to)
+        => Found(doc, from).Bind(plane => IO.lift(() => { plane.Name = to; }) >> Put(doc, to, plane) >> unless(Table.Comparer.Equals(from, to), Put(doc, from, None)).As());
 
-    private static IO<Unit> Put(RhinoDoc doc, string name, Option<ConstructionPlane> row) =>
-        row.Match(
+    private static IO<Unit> Put(RhinoDoc doc, string name, Option<ConstructionPlane> row)
+        => row.Match(
             Some: plane => IO.lift(() => Conversions.Required(Conversions.Present(doc.NamedConstructionPlanes.Add(plane)))).Map(unit),
             None: () => Products.Accepted(() => doc.NamedConstructionPlanes.Delete(name)));
 
-    private static (string Name, Plane Plane, double GridSpacing, double SnapSpacing, int GridLineCount, int ThickLineFrequency, bool DepthBuffered) Stated(ConstructionPlane plane) =>
-        (plane.Name, plane.Plane, plane.GridSpacing, plane.SnapSpacing, plane.GridLineCount, plane.ThickLineFrequency, plane.DepthBuffered);
+    private static (string Name, Plane Plane, double GridSpacing, double SnapSpacing, int GridLineCount, int ThickLineFrequency, bool DepthBuffered) Stated(ConstructionPlane plane)
+        => (plane.Name, plane.Plane, plane.GridSpacing, plane.SnapSpacing, plane.GridLineCount, plane.ThickLineFrequency, plane.DepthBuffered);
 
     // --- [VIEWS]
 
-    public static IO<ConstructionPlane> Read(ViewInfo view) =>
-        IO.lift(() => {
+    public static IO<ConstructionPlane> Read(ViewInfo view)
+        => IO.lift(() => {
             ConstructionPlane plane = view.GetConstructionPlane();
             plane.ShowZAxis = view.ShowConstructionZAxis;
             return plane;
         });
 
-    public static IO<Unit> Write(ViewInfo view, ConstructionPlane plane) =>
-        IO.lift(() => {
+    public static IO<Unit> Write(ViewInfo view, ConstructionPlane plane)
+        => IO.lift(() => {
             view.SetConstructionPlane(plane);
             view.ShowConstructionZAxis = plane.ShowZAxis;
         });
 
     // --- [VIEWPORTS]
 
-    public static IO<ConstructionPlane> Read(RhinoViewport viewport) =>
-        use(() => new ViewInfo(viewport)).Bind(static view => Read(view)).Bracket();
+    public static IO<ConstructionPlane> Read(RhinoViewport viewport)
+        => use(() => new ViewInfo(viewport)).Bind(static view => Read(view)).Bracket();
 
-    public static IO<Unit> Write(RhinoViewport viewport, ConstructionPlane plane) =>
-        IO.lift(() => {
+    public static IO<Unit> Write(RhinoViewport viewport, ConstructionPlane plane)
+        => IO.lift(() => {
             viewport.PushConstructionPlane(plane);
             (viewport.ConstructionGridVisible, viewport.ConstructionAxesVisible) = (plane.ShowGrid, plane.ShowAxes);
         })
         >> use(() => new ViewInfo(viewport)).Bind(view => IO.lift(() => { view.ShowConstructionZAxis = plane.ShowZAxis; })).Bracket();
 
-    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set) =>
-        Viewports.Held(doc, set, static viewport => viewport.GetConstructionPlane(), static (viewport, plane) => IO.lift(() => viewport.PushConstructionPlane(plane)), static _ => { });
+    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set)
+        => Viewports.Held(doc, set, static viewport => viewport.GetConstructionPlane(), static (viewport, plane) => IO.lift(() => viewport.PushConstructionPlane(plane)), static _ => { });
 
     // --- [EXCHANGE]
 
-    private static IO<NamedWrite> Transform(RhinoDoc doc, NamedEntry entry, Transform xform) =>
-        Found(doc, entry.Name).Bind(stored => Moved(stored, xform)).Bind(moved => Written(doc, moved.Name, moved));
+    private static IO<NamedWrite> Transform(RhinoDoc doc, NamedEntry entry, Transform xform)
+        => Found(doc, entry.Name).Bind(stored => Moved(stored, xform)).Bind(moved => Written(doc, moved.Name, moved));
 
-    private static IO<NamedWrite> Import(RhinoDoc doc, InputPath path, Option<Seq<StateName>> names) =>
-        Table.Imported(doc, path, names, static archive => archive.AllNamedConstructionPlanes, static plane => plane.Name,
+    private static IO<NamedWrite> Import(RhinoDoc doc, InputPath path, Option<Seq<StateName>> names)
+        => Table.Imported(doc, path, names, static archive => archive.AllNamedConstructionPlanes, static plane => plane.Name,
             (plane, scaling) => Moved(plane, scaling).Bind(moved => Written(doc, moved.Name, moved)));
 
-    internal static IO<ConstructionPlane> Moved(ConstructionPlane plane, Transform xform) =>
-        from dilation in IO.lift(() => NamedTable.Dilation(xform))
+    internal static IO<ConstructionPlane> Moved(ConstructionPlane plane, Transform xform)
+        => from dilation in IO.lift(() => NamedTable.Dilation(xform))
         from moved in IO.lift(() => {
             Plane staged = plane.Plane;
             return Fault.Unless(staged.Transform(xform), RhinoReason.Declined, xform).Map(_ => staged);

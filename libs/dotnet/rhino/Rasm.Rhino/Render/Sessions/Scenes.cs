@@ -25,8 +25,8 @@ public sealed record SceneBatch {
     public HashMap<Guid, Option<SceneClip>> ClippingPlanes { get; init; }
     public Option<SceneDisplay> Display { get; init; }
 
-    public SceneBatch Combine(SceneBatch later) =>
-        new() {
+    public SceneBatch Combine(SceneBatch later)
+        => new() {
             View = later.View | View,
             Workflow = later.Workflow | Workflow,
             Transforms = Transforms.AddOrUpdateRange(later.Transforms.AsIterable()),

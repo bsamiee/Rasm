@@ -15,8 +15,8 @@ public sealed class DocumentWorkspace() : Analyzed(
         ("docs/Output/Output.csproj", Documents("bin/$(Configuration)/$(TargetFramework)/openapi")),
         ("docs/Plain/Plain.csproj", TempWorkspace.Project())
 ) {
-    private static string Documents(string directory, params ReadOnlySpan<string> options) =>
-        TempWorkspace.Project($"<PropertyGroup><OpenApiDocumentsDirectory>{directory}</OpenApiDocumentsDirectory><OpenApiGenerateDocumentsOptions>{string.Join(' ', options)}</OpenApiGenerateDocumentsOptions></PropertyGroup>");
+    private static string Documents(string directory, params ReadOnlySpan<string> options)
+        => TempWorkspace.Project($"<PropertyGroup><OpenApiDocumentsDirectory>{directory}</OpenApiDocumentsDirectory><OpenApiGenerateDocumentsOptions>{string.Join(' ', options)}</OpenApiGenerateDocumentsOptions></PropertyGroup>");
 }
 
 public sealed class DocumentTests(DocumentWorkspace analyzed) : IClassFixture<DocumentWorkspace> {

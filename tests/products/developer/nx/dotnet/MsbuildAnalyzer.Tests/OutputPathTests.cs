@@ -54,8 +54,8 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     [Theory]
     [InlineData("apps/Lib/Lib.csproj", "apps/Lib/")]
     [InlineData("central/src/Core/Core.csproj", "central/")]
-    public void RestoredFilesAreTheImportsRestoreWrote(string project, string area) =>
-        Assert.Equal(
+    public void RestoredFilesAreTheImportsRestoreWrote(string project, string area)
+        => Assert.Equal(
             analyzed.Restored.Where(file => file.StartsWith(area, StringComparison.Ordinal) && file.Contains(".nuget.g.", StringComparison.Ordinal)).Order(StringComparer.Ordinal),
             analyzed.Node(project).Restored,
             StringComparer.Ordinal);
@@ -63,12 +63,12 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     // --- [EVALUATION]
 
     [Fact]
-    public void EveryTargetFrameworkAddsItsOwnFolders() =>
-        Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
+    public void EveryTargetFrameworkAddsItsOwnFolders()
+        => Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
 
     [Fact]
-    public void UnpublishableProjectReportsNoPublishFolder() =>
-        Assert.Empty(Assert.Single(analyzed.Node("apps/Private/Private.csproj").Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).Published);
+    public void UnpublishableProjectReportsNoPublishFolder()
+        => Assert.Empty(Assert.Single(analyzed.Node("apps/Private/Private.csproj").Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).Published);
 
     [Fact]
     public void TestResultsSitUnderAProjectSpecificTestFolderOutsideTheBuildOutputs() {

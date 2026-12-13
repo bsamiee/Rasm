@@ -35,16 +35,16 @@ public abstract partial record Alignment {
 
     public sealed record Surface(BrepTrim Trim) : Alignment;
 
-    private static Fin<Seq<Plane>> Minimized(Curve path, Seq<double> at) =>
-        at switch {
+    private static Fin<Seq<Plane>> Minimized(Curve path, Seq<double> at)
+        => at switch {
             [] => Seq<Plane>(),
             _ when path.IsClosed && at[^1] < path.Domain.T1 => Looped(path, at, at[0] > path.Domain.T0 ? path.Domain.T0.Cons(at) : at),
             [var only] => Fault.Unless(path.PerpendicularFrameAt(only, out Plane frame), RhinoReason.Declined, only).Map(_ => Seq(frame)),
             _ => Whole(path.GetPerpendicularFrames(at), at.Count),
         };
 
-    private static Fin<Seq<Plane>> Looped(Curve path, Seq<double> at, Seq<double> loop) =>
-        from frames in Whole(path.GetPerpendicularFrames(loop.Add(path.Domain.T1)), loop.Count + 1)
+    private static Fin<Seq<Plane>> Looped(Curve path, Seq<double> at, Seq<double> loop)
+        => from frames in Whole(path.GetPerpendicularFrames(loop.Add(path.Domain.T1)), loop.Count + 1)
         let residual = Vector3d.VectorAngle(frames[^1].XAxis, frames[0].XAxis, new Plane(frames[0].Origin, frames[0].ZAxis))
         select frames.Init.Skip(loop.Count - at.Count).Map((frame, index) => Transform.Rotation(residual * path.Domain.NormalizedParameterAt(at[index]), frame.ZAxis, frame.Origin) switch {
             var turn => new Plane(frame.Origin, turn * frame.XAxis, turn * frame.YAxis),
@@ -58,8 +58,8 @@ public abstract partial record Alignment {
                select frames;
     }
 
-    private static Fin<Seq<Plane>> Whole(Plane[]? frames, int count) =>
-        frames?.Length == count ? toSeq(frames) : Fault.Of(RhinoReason.Declined, (Frames: frames?.Length, Stations: count));
+    private static Fin<Seq<Plane>> Whole(Plane[]? frames, int count)
+        => frames?.Length == count ? toSeq(frames) : Fault.Of(RhinoReason.Declined, (Frames: frames?.Length, Stations: count));
 }
 
 public sealed record SweepRail(Curve Path) {
@@ -67,8 +67,8 @@ public sealed record SweepRail(Curve Path) {
 
     public static SweepRail Along(BrepTrim trim) => new(trim.Edge) { Alignment = new Alignment.Surface(trim) };
 
-    public static Fin<SweepRail> Along(BrepEdge edge) =>
-        Conversions.Required(toSeq(edge.TrimIndices()).Head, edge.EdgeIndex).Map(trim => Along(edge.Brep.Trims[trim]));
+    public static Fin<SweepRail> Along(BrepEdge edge)
+        => Conversions.Required(toSeq(edge.TrimIndices()).Head, edge.EdgeIndex).Map(trim => Along(edge.Brep.Trims[trim]));
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -93,8 +93,8 @@ public abstract partial record Spacing {
 
     public sealed record Discontinuities(Continuity Kind) : Spacing;
 
-    internal Fin<Seq<(double Parameter, double Normalized)>> Along(Tolerances tolerances, Curve path) =>
-        Switch(
+    internal Fin<Seq<(double Parameter, double Normalized)>> Along(Tolerances tolerances, Curve path)
+        => Switch(
             (Path: path, Tolerances: tolerances),
             count: static (at, count) => Conversions.Required(at.Path.DivideByCount(at.Path.IsClosed ? count.Stations : count.Stations - 1, includeEnds: true)).Map(static found => toSeq(found)),
             distance: static (at, distance) => Conversions.Required(at.Path.DivideByLength(distance.Step, includeEnds: true, distance.FromEnd)).Map(static found => toSeq(found)),
@@ -143,8 +143,8 @@ public abstract partial record Law {
 
         internal override Spacing Sampling(Spacing sampling) => new Spacing.Lengths(Keys.Map(static key => key.At));
 
-        public static Fin<Through> Validated(Seq<(double At, double Value)> keys) =>
-            toSeq(keys.DistinctBy(static key => key.At).OrderBy(static key => key.At)) switch {
+        public static Fin<Through> Validated(Seq<(double At, double Value)> keys)
+            => toSeq(keys.DistinctBy(static key => key.At).OrderBy(static key => key.At)) switch {
                 var sorted =>
                     from valid in Fault.Unless(sorted.Count >= 2 && keys.ForAll(static key => double.IsFinite(key.At) && double.IsFinite(key.Value)), RhinoReason.OutOfRange, sorted.Count)
                     let x = sorted.Map(static key => key.At).ToArray()
@@ -163,8 +163,8 @@ public sealed record LawPlacement {
 
     public Law OffsetY { get; init; } = new Law.Constant(0d);
 
-    public Transform At(Plane basis, Plane frame, double t) =>
-        Scale.At(t) switch {
+    public Transform At(Plane basis, Plane frame, double t)
+        => Scale.At(t) switch {
             var scale => Transform.PlaneToPlane(basis, new Plane(frame.Origin + (frame.XAxis * OffsetX.At(t)) + (frame.YAxis * OffsetY.At(t)), frame.XAxis, frame.YAxis))
                 * Transform.Rotation(Twist.At(t), basis.ZAxis, basis.Origin)
                 * Transform.Scale(basis, scale, scale, 1d),
@@ -192,8 +192,8 @@ public abstract partial record Frames {
 
     // --- [STATIONS]
 
-    public Fin<Seq<Station>> Stations(Tolerances tolerances) =>
-        Switch(
+    public Fin<Seq<Station>> Stations(Tolerances tolerances)
+        => Switch(
             tolerances,
             through: static (_, through) => Indexed(through.At),
             linear: static (_, linear) => Fault.Unless(linear.Count >= 1, RhinoReason.OutOfRange, linear.Count)
@@ -212,12 +212,12 @@ public abstract partial record Frames {
 
     // --- [PLACEMENT]
 
-    public Fin<Seq<(Station Station, Transform Xform)>> Placements(Tolerances tolerances, Plane basis, LawPlacement placement) =>
-        Stations(tolerances).Map(stations => stations.Map(station => (Station: station, Xform: placement.At(basis, station.Frame, station.Normalized))).Strict());
+    public Fin<Seq<(Station Station, Transform Xform)>> Placements(Tolerances tolerances, Plane basis, LawPlacement placement)
+        => Stations(tolerances).Map(stations => stations.Map(station => (Station: station, Xform: placement.At(basis, station.Frame, station.Normalized))).Strict());
 
-    public IO<Seq<(Station Station, T Copy)>> Arrayed<T>(Tolerances tolerances, T geometry, Plane basis, LawPlacement placement) where T : GeometryBase =>
-        IO.lift(() => Placements(tolerances, basis, placement)).Bind(placed => Products.Each(placed.Map(row => Transformations.Transformed(geometry, row.Xform).Map(moved => (row.Station, Copy: moved)))));
+    public IO<Seq<(Station Station, T Copy)>> Arrayed<T>(Tolerances tolerances, T geometry, Plane basis, LawPlacement placement) where T : GeometryBase
+        => IO.lift(() => Placements(tolerances, basis, placement)).Bind(placed => Products.Each(placed.Map(row => Transformations.Transformed(geometry, row.Xform).Map(moved => (row.Station, Copy: moved)))));
 
-    private static Seq<Station> Indexed(Seq<Plane> planes) =>
-        planes.Map((plane, index) => new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane)).Strict();
+    private static Seq<Station> Indexed(Seq<Plane> planes)
+        => planes.Map((plane, index) => new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane)).Strict();
 }

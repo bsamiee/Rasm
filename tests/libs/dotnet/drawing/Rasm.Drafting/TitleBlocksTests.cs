@@ -33,8 +33,8 @@ public sealed class TitleBlocksTests {
     }
 
     [Fact]
-    public void RevisionIndexFromLettersRejectsExcludedLettersAndInvalidLengths() =>
-        Assert.All(Seq<(RevisionAlphabet Alphabet, string Letters)>(
+    public void RevisionIndexFromLettersRejectsExcludedLettersAndInvalidLengths()
+        => Assert.All(Seq<(RevisionAlphabet Alphabet, string Letters)>(
             (RevisionAlphabet.Iso, ""),
             (RevisionAlphabet.Iso, "AAAA"),
             (RevisionAlphabet.Iso, "I"),
@@ -56,8 +56,8 @@ public sealed class TitleBlocksTests {
     // --- [PROPERTIES]
 
     [Fact]
-    public void RevisionIndexFormsBijectionBetweenOrdinalsAndLettersAcrossBothAlphabets() =>
-        Assert.All(Seq(RevisionAlphabet.Iso, RevisionAlphabet.Asme), static alphabet =>
+    public void RevisionIndexFormsBijectionBetweenOrdinalsAndLettersAcrossBothAlphabets()
+        => Assert.All(Seq(RevisionAlphabet.Iso, RevisionAlphabet.Asme), static alphabet =>
             Gen.Int[1, alphabet.Count - 1].Sample(ordinal => {
                 RevisionIndex index = RevisionIndex.Validated(alphabet, ordinal).ThrowIfFail();
                 Assert.Equal(index, RevisionIndex.FromLetters(alphabet, index.ToString()).ThrowIfFail());

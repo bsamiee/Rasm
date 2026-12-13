@@ -114,16 +114,16 @@ public sealed class LutFormatTests : IDisposable {
         return stream.ToArray();
     }
 
-    private static float[] SampleCube(int edge) =>
-        [.. Enumerable.Range(0, edge * edge * edge).SelectMany(i => {
+    private static float[] SampleCube(int edge)
+        => [.. Enumerable.Range(0, edge * edge * edge).SelectMany(i => {
             float r = i % edge / (float)(edge - 1);
             float g = i / edge % edge / (float)(edge - 1);
             float b = i / (edge * edge) / (float)(edge - 1);
             return new[] { (r * 0.8f) + (g * 0.1f), (g * 0.9f) + (b * 0.05f), (b * 0.85f) + (r * 0.05f) };
         })];
 
-    private static float[] IdentityCube(int edge) =>
-        [.. Enumerable.Range(0, edge * edge * edge).SelectMany(i => new[] { i % edge / (float)(edge - 1), i / edge % edge / (float)(edge - 1), i / (edge * edge) / (float)(edge - 1) })];
+    private static float[] IdentityCube(int edge)
+        => [.. Enumerable.Range(0, edge * edge * edge).SelectMany(i => new[] { i % edge / (float)(edge - 1), i / edge % edge / (float)(edge - 1), i / (edge * edge) / (float)(edge - 1) })];
 
     private static byte[] BuildRgb9E5Dds(int edge, ReadOnlySpan<Vector3> voxels) {
         byte[] buffer = new byte[148 + (4 * voxels.Length)];
@@ -141,6 +141,7 @@ public sealed class LutFormatTests : IDisposable {
             uint b = (uint)float.Clamp(v.Z * 256f, 0f, 511f);
             BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(148 + (4 * index)), r | (g << 9) | (b << 18) | (Exponent << 27));
         }
+
         return buffer;
     }
 

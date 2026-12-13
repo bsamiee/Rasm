@@ -14,8 +14,8 @@ public sealed record GeoCoordinate {
 
     public Angle Longitude { get; }
 
-    public static Fin<GeoCoordinate> Validated(Angle latitude, Angle longitude) =>
-        (Fault.Unless(Math.Abs(latitude.Degrees.ToDouble()) <= 90d, RhinoReason.OutOfRange, latitude),
+    public static Fin<GeoCoordinate> Validated(Angle latitude, Angle longitude)
+        => (Fault.Unless(Math.Abs(latitude.Degrees.ToDouble()) <= 90d, RhinoReason.OutOfRange, latitude),
          Fault.Unless(Math.Abs(longitude.Degrees.ToDouble()) <= 180d, RhinoReason.OutOfRange, longitude))
             .Apply((_, _) => new GeoCoordinate(latitude, longitude))
             .As();
@@ -33,26 +33,26 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
 
     public string Description { get; init; } = "";
 
-    public static Plane Toward(Angle north, Point3d modelPoint) =>
-        Math.SinCos(north.Radians.ToDouble()) switch {
+    public static Plane Toward(Angle north, Point3d modelPoint)
+        => Math.SinCos(north.Radians.ToDouble()) switch {
             var (sin, cos) => new Plane(modelPoint, new Vector3d(cos, sin, 0d), new Vector3d(-sin, cos, 0d)),
         };
 
     // --- [DOCUMENT]
 
-    public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) =>
-        use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor).Traverse(Of).As())).Bracket();
+    public static IO<Option<EarthAnchor>> Read(RhinoDoc doc)
+        => use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor).Traverse(Of).As())).Bracket();
 
-    public IO<Unit> Write(RhinoDoc doc) =>
-        from held in Read(doc)
+    public IO<Unit> Write(RhinoDoc doc)
+        => from held in Read(doc)
         from written in unless(held == Some(this),
             from next in IO.lift(() => Assigned(doc.EarthAnchorPoint))
             from placed in Commits.Undoable(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.lift(() => doc.EarthAnchorPoint), anchor => IO.lift(() => { doc.EarthAnchorPoint = anchor; }), next)
             select placed).As()
         select written;
 
-    private static Fin<EarthAnchor> Of(EarthAnchorPoint anchor) =>
-        GeoCoordinate.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude).Map(place => new EarthAnchor(
+    private static Fin<EarthAnchor> Of(EarthAnchorPoint anchor)
+        => GeoCoordinate.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude).Map(place => new EarthAnchor(
             new EarthLocation(place, Length.FromMeters(Quantities.Exact(anchor.EarthBasepointElevation))), anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
             Name = anchor.Name, Description = anchor.Description,
         });
@@ -73,8 +73,8 @@ public sealed record Georeference {
 
     public Transform EarthToModel { get; }
 
-    public static IO<Georeference> Read(RhinoDoc doc) =>
-        (from scratch in use(() => doc.EarthAnchorPoint)
+    public static IO<Georeference> Read(RhinoDoc doc)
+        => (from scratch in use(() => doc.EarthAnchorPoint)
          from located in IO.lift(Fault.Unless(scratch.EarthLocationIsSet() && scratch.ModelLocationIsSet(), RhinoReason.Missing, scratch.Name))
          let elevation = scratch.EarthBasepointElevation
          from projective in IO.lift(() => { scratch.EarthBasepointElevation = 0d; })
@@ -82,11 +82,11 @@ public sealed record Georeference {
          from earthToModel in Products.Accepted(() => (modelToEarth.TryGetInverse(out Transform inverse), inverse))
          select new Georeference(modelToEarth, earthToModel)).Bracket();
 
-    public Fin<EarthLocation> ToEarth(Point3d point) =>
-        (ModelToEarth * point) switch {
+    public Fin<EarthLocation> ToEarth(Point3d point)
+        => (ModelToEarth * point) switch {
             var earth => GeoCoordinate.From(earth.Y, earth.X).Map(place => new EarthLocation(place, Length.FromMeters(Quantities.Exact(earth.Z)))),
         };
 
-    public Point3d ToModel(EarthLocation location) =>
-        EarthToModel * new Point3d(location.Place.Longitude.Degrees.ToDouble(), location.Place.Latitude.Degrees.ToDouble(), location.Elevation.Meters.ToDouble());
+    public Point3d ToModel(EarthLocation location)
+        => EarthToModel * new Point3d(location.Place.Longitude.Degrees.ToDouble(), location.Place.Latitude.Degrees.ToDouble(), location.Elevation.Meters.ToDouble());
 }

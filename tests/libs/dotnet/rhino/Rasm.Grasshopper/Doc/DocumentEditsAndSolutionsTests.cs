@@ -18,8 +18,8 @@ public sealed class DocumentEditsAndSolutionsTests {
     // --- [HISTORY]
 
     [Fact]
-    public async Task FailedCommitRestoresBothRenamedObjectsWithoutPublishingAnUndoRecord() =>
-        await RhinoHost.RunAsync((
+    public async Task FailedCommitRestoresBothRenamedObjectsWithoutPublishingAnUndoRecord()
+        => await RhinoHost.RunAsync((
             from document in Inert
             from a in DocumentEdits.Add(document, new Relay { UserName = "source" })
             from b in DocumentEdits.Add(document, new Relay { UserName = "target" })
@@ -46,8 +46,8 @@ public sealed class DocumentEditsAndSolutionsTests {
     }
 
     [Fact]
-    public async Task CrossDocumentConnectionFailsWithoutMutatingEitherEndpoint() =>
-        await RhinoHost.RunAsync((
+    public async Task CrossDocumentConnectionFailsWithoutMutatingEitherEndpoint()
+        => await RhinoHost.RunAsync((
             from left in Inert
             from right in Inert
             from a in DocumentEdits.Add(left, new Relay())
@@ -58,8 +58,8 @@ public sealed class DocumentEditsAndSolutionsTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SpliceAndRetypeRefuseComponentParametersRatherThanRemovingThem(bool splice) =>
-        await RhinoHost.RunAsync((
+    public async Task SpliceAndRetypeRefuseComponentParametersRatherThanRemovingThem(bool splice)
+        => await RhinoHost.RunAsync((
             from document in Inert
             from component in DocumentEdits.Add(document, new Subtraction())
             let input = component.Parameters.Input(0)

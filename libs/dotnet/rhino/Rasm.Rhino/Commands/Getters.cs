@@ -78,44 +78,44 @@ internal enum PointHandlerFlags {
 public sealed class PointHandler {
     private readonly Func<GetPoint, PromptWake, IO<Unit>> _attach;
 
-    private PointHandler(Func<GetPoint, PromptWake, IO<Unit>> attach, PointHandlerFlags flags) =>
-        (_attach, Flags) = (attach, flags);
+    private PointHandler(Func<GetPoint, PromptWake, IO<Unit>> attach, PointHandlerFlags flags)
+        => (_attach, Flags) = (attach, flags);
 
     internal PointHandlerFlags Flags { get; }
 
     internal IO<Unit> Attach(GetPoint getter, PromptWake wake) => _attach(getter, wake);
 
-    public static PointHandler MouseMove(Func<GetPointMouseEventArgs, Option<PointSnap>, IO<Unit>> handle) =>
-        Moving((getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap)));
+    public static PointHandler MouseMove(Func<GetPointMouseEventArgs, Option<PointSnap>, IO<Unit>> handle)
+        => Moving((getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap)));
 
-    public static PointHandler MouseMove(Func<GetPointMouseEventArgs, IO<Unit>> handle) =>
-        Moving((_, args) => handle(args));
+    public static PointHandler MouseMove(Func<GetPointMouseEventArgs, IO<Unit>> handle)
+        => Moving((_, args) => handle(args));
 
-    private static PointHandler Moving(Func<GetPoint, GetPointMouseEventArgs, IO<Unit>> handle) =>
-        On<GetPointMouseEventArgs>(static (getter, handler) => getter.MouseMove += handler, static (getter, handler) => getter.MouseMove -= handler,
+    private static PointHandler Moving(Func<GetPoint, GetPointMouseEventArgs, IO<Unit>> handle)
+        => On<GetPointMouseEventArgs>(static (getter, handler) => getter.MouseMove += handler, static (getter, handler) => getter.MouseMove -= handler,
             (getter, args) => getter.InterruptMouseMove() ? IO.pure(unit) : handle(getter, args));
 
-    public static PointHandler MouseDown(Func<GetPointMouseEventArgs, Option<PointSnap>, IO<Unit>> handle) =>
-        On<GetPointMouseEventArgs>(static (getter, handler) => getter.MouseDown += handler, static (getter, handler) => getter.MouseDown -= handler,
+    public static PointHandler MouseDown(Func<GetPointMouseEventArgs, Option<PointSnap>, IO<Unit>> handle)
+        => On<GetPointMouseEventArgs>(static (getter, handler) => getter.MouseDown += handler, static (getter, handler) => getter.MouseDown -= handler,
             (getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap)), PointHandlerFlags.OnMouseUp);
 
-    public static PointHandler DynamicDraw(Func<GetPointDrawEventArgs, Option<PointSnap>, IO<Unit>> handle) =>
-        Drawing((getter, args) => PointSnap.Read(getter, args.CurrentPoint).Bind(snap => handle(args, snap)));
+    public static PointHandler DynamicDraw(Func<GetPointDrawEventArgs, Option<PointSnap>, IO<Unit>> handle)
+        => Drawing((getter, args) => PointSnap.Read(getter, args.CurrentPoint).Bind(snap => handle(args, snap)));
 
-    public static PointHandler DynamicDraw(Func<GetPointDrawEventArgs, IO<Unit>> handle) =>
-        Drawing((_, args) => handle(args));
+    public static PointHandler DynamicDraw(Func<GetPointDrawEventArgs, IO<Unit>> handle)
+        => Drawing((_, args) => handle(args));
 
-    private static PointHandler Drawing(Func<GetPoint, GetPointDrawEventArgs, IO<Unit>> handle) =>
-        On(static (getter, handler) => getter.DynamicDraw += handler, static (getter, handler) => getter.DynamicDraw -= handler, handle);
+    private static PointHandler Drawing(Func<GetPoint, GetPointDrawEventArgs, IO<Unit>> handle)
+        => On(static (getter, handler) => getter.DynamicDraw += handler, static (getter, handler) => getter.DynamicDraw -= handler, handle);
 
-    public static PointHandler PostDraw(Func<DrawEventArgs, IO<Unit>> handle) =>
-        On<DrawEventArgs>(static (getter, handler) => getter.PostDrawObjects += handler, static (getter, handler) => getter.PostDrawObjects -= handler,
+    public static PointHandler PostDraw(Func<DrawEventArgs, IO<Unit>> handle)
+        => On<DrawEventArgs>(static (getter, handler) => getter.PostDrawObjects += handler, static (getter, handler) => getter.PostDrawObjects -= handler,
             (_, args) => handle(args), PointHandlerFlags.FullFrame);
 
     private static PointHandler On<TArgs>(
         Action<GetPoint, EventHandler<TArgs>> add, Action<GetPoint, EventHandler<TArgs>> remove, Func<GetPoint, TArgs, IO<Unit>> handle, PointHandlerFlags flags = PointHandlerFlags.None,
-        [CallerArgumentExpression(nameof(add))] string label = "") =>
-        new((getter, wake) => Subscriptions.Inline<TArgs>(handler => add(getter, handler), handler => remove(getter, handler), label)
+        [CallerArgumentExpression(nameof(add))] string label = "")
+        => new((getter, wake) => Subscriptions.Inline<TArgs>(handler => add(getter, handler), handler => remove(getter, handler), label)
             .Attach(args => IO.lift(() => handle(getter, args)).Bind(identity).Catch(wake.Fail).As()), flags);
 }
 
@@ -158,8 +158,8 @@ public sealed record StageTransitions<TStage, TValue>(
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record StageStep<TStage, TValue> {
     internal static IO<Next<(TStage Current, Seq<TStage> Earlier), TValue>> Transition(
-        (TStage Current, Seq<TStage> Earlier) trail, Func<TStage, StageTransitions<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt) =>
-        prompt(trail.Current, Transitions(trail)).Bind(step => step.Switch(
+        (TStage Current, Seq<TStage> Earlier) trail, Func<TStage, StageTransitions<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt)
+        => prompt(trail.Current, Transitions(trail)).Bind(step => step.Switch(
             trail,
             advance: static (at, advance) => IO.pure(Next.Loop<(TStage Current, Seq<TStage> Earlier), TValue>((advance.Stage, advance.Undoable ? at.Current.Cons(at.Earlier) : at.Earlier))),
             back: static (_, back) => IO.pure(Next.Loop<(TStage Current, Seq<TStage> Earlier), TValue>((back.Stage, back.Earlier))),
@@ -168,8 +168,8 @@ public abstract partial record StageStep<TStage, TValue> {
 
     private static readonly Func<Error, IO<StageStep<TStage, TValue>>> s_retried = static error => IO.pure<StageStep<TStage, TValue>>(new Retry(error));
 
-    private static StageTransitions<TStage, TValue> Transitions((TStage Current, Seq<TStage> Earlier) trail) =>
-        new(
+    private static StageTransitions<TStage, TValue> Transitions((TStage Current, Seq<TStage> Earlier) trail)
+        => new(
             static stage => IO.pure<StageStep<TStage, TValue>>(new Advance(stage, Undoable: true)),
             static stage => IO.pure<StageStep<TStage, TValue>>(new Advance(stage, Undoable: false)),
             s_retried,
@@ -197,8 +197,8 @@ public abstract partial record StageStep<TStage, TValue> {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class CallbackGetTransform(RhinoDoc document, Func<RhinoViewport, PointPick, Transform> calculate) : GetTransform {
-    public override Transform CalculateTransform(RhinoViewport viewport, Point3d point) =>
-        calculate(viewport, new PointPick(point, Viewports.Units(document, Some(viewport)), Some(Getters.Located(viewport))));
+    public override Transform CalculateTransform(RhinoViewport viewport, Point3d point)
+        => calculate(viewport, new PointPick(point, Viewports.Units(document, Some(viewport)), Some(Getters.Located(viewport))));
 }
 
 internal sealed class PromptWake {
@@ -206,18 +206,18 @@ internal sealed class PromptWake {
 
     public Option<Error> Failure => Optional(Volatile.Read(ref _failure));
 
-    public IO<Unit> Fail(Error error) =>
-        IO.lift(() => Interlocked.CompareExchange(ref _failure, error, comparand: null) is null)
+    public IO<Unit> Fail(Error error)
+        => IO.lift(() => Interlocked.CompareExchange(ref _failure, error, comparand: null) is null)
             .Bind(first => first ? Changed : IO.pure(unit));
 
     public IO<Unit> Changed => IO.lift(() => GetBaseClass.PostCustomMessage(this)).OnUiThread();
 
-    public IO<T> Answer<T>(GetBaseClass getter, Accepts<T> accept) =>
-        Products.Of(getter.CustomMessage).Bind(message =>
+    public IO<T> Answer<T>(GetBaseClass getter, Accepts<T> accept)
+        => Products.Of(getter.CustomMessage).Bind(message =>
             ReferenceEquals(message, this) && accept.Changed.Case is ChangedEntry<T> changed ? changed.Then : Respond(message, accept.Message));
 
-    private static IO<T> Respond<T>(object message, Option<Func<object, IO<T>>> respond) =>
-        message switch {
+    private static IO<T> Respond<T>(object message, Option<Func<object, IO<T>>> respond)
+        => message switch {
             Error error => IO.fail<T>(error),
             _ => respond.Map(then => then(message)).IfNone(() => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, message.GetType()))),
         };
@@ -232,8 +232,8 @@ public static partial class Getters {
     private static IO<T> Run<TBase, TGetter, T>(
         Func<TGetter> create, GetterRequest<TBase, T> request, RhinoDoc doc, Func<TGetter, PromptWake, IO<GetResult>> get, Func<TGetter, Seq<Route<T>>> own, bool observes = false)
         where TBase : GetBaseClass
-        where TGetter : TBase =>
-        (from getter in use(IO.lift(create), held => IO.lift(() => {
+        where TGetter : TBase
+        => (from getter in use(IO.lift(create), held => IO.lift(() => {
             held.Dispose();
             GC.KeepAlive(request);
         }))
@@ -250,8 +250,8 @@ public static partial class Getters {
                  request.Prompt, request.Accept.Refused, wake))
          select result).Bracket();
 
-    private static IO<T> Routed<T>(Seq<Route<T>> routes, IO<GetResult> get, string prompt, Option<Func<Error, IO<T>>> refused, PromptWake wake) =>
-        from result in get
+    private static IO<T> Routed<T>(Seq<Route<T>> routes, IO<GetResult> get, string prompt, Option<Func<Error, IO<T>>> refused, PromptWake wake)
+        => from result in get
         from answer in wake.Failure.Match(
             Some: IO.fail<T>,
             None: () => routes.Find(route => route.Result == result).Match(
@@ -264,11 +264,11 @@ public static partial class Getters {
                 })))
         select answer;
 
-    private static bool Refuses(Error error) =>
-        error.IsExpected && !error.IsCancellation && !Results.Ends(error);
+    private static bool Refuses(Error error)
+        => error.IsExpected && !error.IsCancellation && !Results.Ends(error);
 
-    private static Seq<Route<T>> Accepted<TBase, T>(GetBaseClass getter, GetterRequest<TBase, T> request, RhinoDoc doc, PromptWake wake, bool observes) where TBase : GetBaseClass =>
-        Seq(
+    private static Seq<Route<T>> Accepted<TBase, T>(GetBaseClass getter, GetterRequest<TBase, T> request, RhinoDoc doc, PromptWake wake, bool observes) where TBase : GetBaseClass
+        => Seq(
             request.Accept.Nothing.Map(nothing => new Route<T>(GetResult.Nothing, nothing.Then) {
                 Enable = IO.lift(() => {
                     getter.AcceptNothing(enable: true);
@@ -292,19 +292,19 @@ public static partial class Getters {
                 new Route<T>(GetResult.CustomMessage, wake.Answer(getter, request.Accept)) { Enable = IO.lift(() => getter.AcceptCustomMessage(enable: true)) }))
             .Somes();
 
-    private static IO<T> Numbered<T>(GetBaseClass getter, NumberEntry<T> number, RhinoDoc doc) =>
-        number.Switch(
+    private static IO<T> Numbered<T>(GetBaseClass getter, NumberEntry<T> number, RhinoDoc doc)
+        => number.Switch(
             (Getter: getter, Doc: doc),
             plain: static (at, plain) => IO.lift(at.Getter.Number).Bind(plain.Then),
             distance: static (at, distance) => IO.lift(() => Quantities.From(at.Getter.Number(), Viewports.Units(at.Doc, Optional(at.Getter.View()).Map(static view => view.ActiveViewport)))).Bind(distance.Then));
 
     // --- [POINTS]
 
-    public static IO<T> Point<T>(RhinoDoc doc, PointRequest<T> request, Func<WorldPick, IO<T>> picked) =>
-        Pointed(static () => new GetPoint(), doc, request, getter => getter.Get(request.Flags.HasFlag(PointHandlerFlags.OnMouseUp)), getter => new Route<T>(GetResult.Point, World(getter, doc, picked)));
+    public static IO<T> Point<T>(RhinoDoc doc, PointRequest<T> request, Func<WorldPick, IO<T>> picked)
+        => Pointed(static () => new GetPoint(), doc, request, getter => getter.Get(request.Flags.HasFlag(PointHandlerFlags.OnMouseUp)), getter => new Route<T>(GetResult.Point, World(getter, doc, picked)));
 
-    public static IO<T> WindowPoint<T>(RhinoDoc doc, PointRequest<T> request, Func<WindowPick, IO<T>> picked) =>
-        Pointed(
+    public static IO<T> WindowPoint<T>(RhinoDoc doc, PointRequest<T> request, Func<WindowPick, IO<T>> picked)
+        => Pointed(
             static () => new GetPoint(),
             doc,
             request,
@@ -312,8 +312,8 @@ public static partial class Getters {
             getter => new Route<T>(GetResult.Point2d, IO.lift(() => new WindowPick(getter.Point2d(), Optional(getter.View()).Map(static view => Located(view.ActiveViewport)))).Bind(picked)));
 
     public static IO<T> Transformed<T>(
-        RhinoDoc doc, PointRequest<T> request, TransformObjectList objects, Func<RhinoViewport, PointPick, Transform> calculate, Func<TransformPick, IO<T>> picked) =>
-        Pointed(
+        RhinoDoc doc, PointRequest<T> request, TransformObjectList objects, Func<RhinoViewport, PointPick, Transform> calculate, Func<TransformPick, IO<T>> picked)
+        => Pointed(
             () => new CallbackGetTransform(doc, calculate),
             doc,
             request,
@@ -324,8 +324,8 @@ public static partial class Getters {
             getter => new Route<T>(GetResult.Point, World(getter, doc, pick => picked(new TransformPick(pick, Conversions.Present(getter.HaveTransform, getter.Transform))))));
 
     private static IO<T> Pointed<TGetter, T>(Func<TGetter> create, RhinoDoc doc, PointRequest<T> request, Func<TGetter, GetResult> get, Func<TGetter, Route<T>> answered)
-        where TGetter : GetPoint =>
-        Run(
+        where TGetter : GetPoint
+        => Run(
             create,
             request,
             doc,
@@ -351,30 +351,30 @@ public static partial class Getters {
             getter => Seq(answered(getter)),
             observes: !request.Handlers.IsEmpty);
 
-    private static IO<T> World<T>(GetPoint getter, RhinoDoc doc, Func<WorldPick, IO<T>> picked) =>
-        from reference in Products.Acquired(Products.Maybe(() => getter.PointOnObject()))
+    private static IO<T> World<T>(GetPoint getter, RhinoDoc doc, Func<WorldPick, IO<T>> picked)
+        => from reference in Products.Acquired(Products.Maybe(() => getter.PointOnObject()))
         from pick in Pick(getter, doc)
         from snap in PointSnap.Read(getter, pick.Point)
         from value in picked(new WorldPick(pick, getter.GotDefault(), Conversions.Present(getter.TryGetBasePoint(out Point3d start), start), reference, snap))
         select value;
 
-    private static IO<PointPick> Pick(GetBaseClass getter, RhinoDoc doc) =>
-        IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport)).Map(viewport => new PointPick(getter.Point(), Viewports.Units(doc, viewport), viewport.Map(Located)));
+    private static IO<PointPick> Pick(GetBaseClass getter, RhinoDoc doc)
+        => IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport)).Map(viewport => new PointPick(getter.Point(), Viewports.Units(doc, viewport), viewport.Map(Located)));
 
     internal static ViewFrame Located(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane());
 
     // --- [OBJECTS]
 
-    public static IO<T> Objects<T>(RhinoDoc doc, ObjectRequest<T> request, Func<Seq<ObjRef>, IO<T>> selected) =>
-        Run(
+    public static IO<T> Objects<T>(RhinoDoc doc, ObjectRequest<T> request, Func<Seq<ObjRef>, IO<T>> selected)
+        => Run(
             static () => new GetObject(),
             request,
             doc,
             (getter, _) => Selected(getter, request),
             getter => Seq(new Route<T>(GetResult.Object, Products.Acquired(Products.Many(() => getter.Objects())).Bind(selected))));
 
-    private static IO<GetResult> Selected<T>(GetObject getter, ObjectRequest<T> request) =>
-        IO.lift(() => {
+    private static IO<GetResult> Selected<T>(GetObject getter, ObjectRequest<T> request)
+        => IO.lift(() => {
             request.Attributes.Iter(attributes => getter.GeometryAttributeFilter = attributes);
             getter.AcceptEnterWhenDone(request.End.Map(onEnter: true, atMinimum: false, atCount: false));
             return getter.GetMultiple(
@@ -384,28 +384,28 @@ public static partial class Getters {
 
     // --- [ENTRIES]
 
-    public static IO<T> Number<T>(RhinoDoc doc, EntryRequest<GetNumber, double, T> request, Func<Entered<double>, IO<T>> entered) =>
-        Entry(static () => new GetNumber(), doc, request, static (getter, value) => getter.SetDefaultNumber(value), static getter => getter.Get(), GetResult.Number, static getter => getter.Number(), entered);
+    public static IO<T> Number<T>(RhinoDoc doc, EntryRequest<GetNumber, double, T> request, Func<Entered<double>, IO<T>> entered)
+        => Entry(static () => new GetNumber(), doc, request, static (getter, value) => getter.SetDefaultNumber(value), static getter => getter.Get(), GetResult.Number, static getter => getter.Number(), entered);
 
-    public static IO<T> Integer<T>(RhinoDoc doc, EntryRequest<GetInteger, int, T> request, Func<Entered<int>, IO<T>> entered) =>
-        Entry(static () => new GetInteger(), doc, request, static (getter, value) => getter.SetDefaultInteger(value), static getter => getter.Get(), GetResult.Number, static getter => getter.Number(), entered);
+    public static IO<T> Integer<T>(RhinoDoc doc, EntryRequest<GetInteger, int, T> request, Func<Entered<int>, IO<T>> entered)
+        => Entry(static () => new GetInteger(), doc, request, static (getter, value) => getter.SetDefaultInteger(value), static getter => getter.Get(), GetResult.Number, static getter => getter.Number(), entered);
 
-    public static IO<T> Distance<T>(RhinoDoc doc, EntryRequest<GetNumber, Length, T> request, Func<Entered<Length>, IO<T>> entered) =>
-        IO.lift(() => Viewports.Units(doc, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))).Bind(space => Entry(
+    public static IO<T> Distance<T>(RhinoDoc doc, EntryRequest<GetNumber, Length, T> request, Func<Entered<Length>, IO<T>> entered)
+        => IO.lift(() => Viewports.Units(doc, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))).Bind(space => Entry(
             static () => new GetNumber(), doc, request, (getter, value) => getter.SetDefaultNumber(Quantities.As(value, space)), static getter => getter.Get(), GetResult.Number,
             getter => Quantities.From(getter.Number(), space), entered));
 
-    public static IO<T> Text<T>(RhinoDoc doc, EntryRequest<GetString, string, T> request, bool literal, Func<Entered<string>, IO<T>> entered) =>
-        Entry(static () => new GetString(), doc, request, static (getter, value) => getter.SetDefaultString(value), getter => literal ? getter.GetLiteralString() : getter.Get(), GetResult.String,
+    public static IO<T> Text<T>(RhinoDoc doc, EntryRequest<GetString, string, T> request, bool literal, Func<Entered<string>, IO<T>> entered)
+        => Entry(static () => new GetString(), doc, request, static (getter, value) => getter.SetDefaultString(value), getter => literal ? getter.GetLiteralString() : getter.Get(), GetResult.String,
             static getter => getter.StringResult(), entered);
 
-    public static IO<T> Choice<T>(RhinoDoc doc, GetterRequest<GetOption, T> request) =>
-        Run(static () => new GetOption(), request, doc, static (getter, _) => IO.lift(getter.Get), static _ => Seq<Route<T>>());
+    public static IO<T> Choice<T>(RhinoDoc doc, GetterRequest<GetOption, T> request)
+        => Run(static () => new GetOption(), request, doc, static (getter, _) => IO.lift(getter.Get), static _ => Seq<Route<T>>());
 
     private static IO<T> Entry<TGetter, TValue, T>(
         Func<TGetter> create, RhinoDoc doc, EntryRequest<TGetter, TValue, T> request, Action<TGetter, TValue> seed, Func<TGetter, GetResult> get, GetResult answered,
-        Func<TGetter, TValue> read, Func<Entered<TValue>, IO<T>> entered) where TGetter : GetBaseClass =>
-        Run(
+        Func<TGetter, TValue> read, Func<Entered<TValue>, IO<T>> entered) where TGetter : GetBaseClass
+        => Run(
             create,
             request,
             doc,
@@ -417,32 +417,32 @@ public static partial class Getters {
 
     // --- [DRAGS]
 
-    public static IO<T> DragList<T>(Seq<ObjRef> references, bool feedback, Func<TransformObjectList, IO<T>> body) =>
-        Listed(list => IO.lift(() => references.Iter(list.Add)), feedback, body);
+    public static IO<T> DragList<T>(Seq<ObjRef> references, bool feedback, Func<TransformObjectList, IO<T>> body)
+        => Listed(list => IO.lift(() => references.Iter(list.Add)), feedback, body);
 
-    public static IO<T> DragList<T>(RhinoDoc doc, ObjectRequest<T> request, bool allowGrips, bool feedback, Func<TransformObjectList, IO<T>> body) =>
-        Run(
+    public static IO<T> DragList<T>(RhinoDoc doc, ObjectRequest<T> request, bool allowGrips, bool feedback, Func<TransformObjectList, IO<T>> body)
+        => Run(
             static () => new GetObject(),
             request,
             doc,
             (getter, _) => Selected(getter, request),
             getter => Seq(new Route<T>(GetResult.Object, Listed(list => Products.Accepted(() => list.AddObjects(getter, allowGrips) > 0), feedback, body))));
 
-    private static IO<T> Listed<T>(Func<TransformObjectList, IO<Unit>> fill, bool feedback, Func<TransformObjectList, IO<T>> body) =>
-        (from list in use(() => new TransformObjectList { DisplayFeedbackEnabled = feedback })
+    private static IO<T> Listed<T>(Func<TransformObjectList, IO<Unit>> fill, bool feedback, Func<TransformObjectList, IO<T>> body)
+        => (from list in use(() => new TransformObjectList { DisplayFeedbackEnabled = feedback })
          from filled in fill(list)
          from value in body(list)
          select value).Bracket();
 
     // --- [STAGES]
 
-    public static IO<TValue> Stages<TStage, TValue>(TStage entry, Func<TStage, StageTransitions<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt) =>
-        Monad.recur((Current: entry, Earlier: Seq<TStage>()), trail => StageStep<TStage, TValue>.Transition(trail, prompt)).As();
+    public static IO<TValue> Stages<TStage, TValue>(TStage entry, Func<TStage, StageTransitions<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt)
+        => Monad.recur((Current: entry, Earlier: Seq<TStage>()), trail => StageStep<TStage, TValue>.Transition(trail, prompt)).As();
 
     // --- [WAITING]
 
-    public static IO<T> Await<T>(RhinoDoc doc, string prompt, Option<string> progress, Func<IProgress<double>, IO<T>> work) =>
-        (from getter in use(() => new GetCancel { ProgressReporting = progress.IsSome, ProgressMessage = Conversions.Unset(progress) })
+    public static IO<T> Await<T>(RhinoDoc doc, string prompt, Option<string> progress, Func<IProgress<double>, IO<T>> work)
+        => (from getter in use(() => new GetCancel { ProgressReporting = progress.IsSome, ProgressMessage = Conversions.Unset(progress) })
          from answer in IO.liftAsync(async () => {
              getter.SetCommandPrompt(LocalText.Of(prompt).Local);
              Task<Fin<T>> running = Task.Run(() => Session.RunSafe(work(getter.Progress), getter.Token), getter.Token);

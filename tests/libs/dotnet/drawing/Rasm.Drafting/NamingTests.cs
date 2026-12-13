@@ -27,8 +27,8 @@ public sealed class NamingTests {
     // --- [ROUNDTRIP_AND_PARSING]
 
     [Fact]
-    public void FromRoundTripsExactlyAcrossAllFiveStandards() =>
-        Assert.All(Seq<(NamingStandard Standard, string Text)>(
+    public void FromRoundTripsExactlyAcrossAllFiveStandards()
+        => Assert.All(Seq<(NamingStandard Standard, string Text)>(
             (NamingStandard.Uds, "A-101"),
             (NamingStandard.Uds, "AD101"),
             (NamingStandard.Uds, "A-101-R1"),
@@ -42,8 +42,8 @@ public sealed class NamingTests {
             static row => Assert.Equal(row.Text, StandardName.From(row.Standard, row.Text).ThrowIfFail().Text));
 
     [Fact]
-    public void FromRejectsMalformedAndTrailingPadNames() =>
-        Assert.All(Seq<(NamingStandard Standard, string Text)>(
+    public void FromRejectsMalformedAndTrailingPadNames()
+        => Assert.All(Seq<(NamingStandard Standard, string Text)>(
             (NamingStandard.Uds, "A-101-"),
             (NamingStandard.Uds, "A-101--"),
             (NamingStandard.Uds, "1-101"),

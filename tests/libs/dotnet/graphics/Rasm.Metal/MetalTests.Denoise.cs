@@ -44,8 +44,8 @@ public sealed partial class MetalTests {
         Assert.AreSequenceEqual(color.Select(static pixel => pixel.W), pixels.Select(static pixel => pixel.W));
     }
 
-    private static float Difference(Vector3[] expected, IEnumerable<Vector3> actual) =>
-        expected.Zip(actual, RelativeError).Max();
+    private static float Difference(Vector3[] expected, IEnumerable<Vector3> actual)
+        => expected.Zip(actual, RelativeError).Max();
 
     private static float RelativeError(Vector3 expected, Vector3 actual) {
         Vector3 channels = Vector3.Abs(actual - expected) / Vector3.Max(Vector3.One, Vector3.Abs(expected));

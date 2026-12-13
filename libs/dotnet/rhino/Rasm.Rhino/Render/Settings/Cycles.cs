@@ -11,8 +11,8 @@ public record CyclesSetting<T>([CallerMemberName] string Key = "") where T : not
 
     public IO<Option<T>> Default => Stated.Match(Some: static stated => stated.Map(static value => Some(value)), None: () => Cycles.Node.Bind(node => node.Default<T>(Key)));
 
-    public IO<Option<T>> Applied =>
-        from node in Cycles.Node
+    public IO<Option<T>> Applied
+        => from node in Cycles.Node
         from settings in node.Existing
         from value in settings.Bind(held => SettingOverloads<T>.Read(held, Key)).Match(Some: static held => IO.pure(Some(held)), None: () => Default)
         select value;
@@ -21,8 +21,8 @@ public record CyclesSetting<T>([CallerMemberName] string Key = "") where T : not
 }
 
 public sealed record CyclesDocumentSetting<T>([CallerMemberName] string Key = "") : CyclesSetting<T>(Key) where T : notnull {
-    public IO<Option<T>> Effective(RenderSettingsSource source) =>
-        RenderSettingsSource.Read(source, scope => IO.lift(() => ArchivableDictionaries.Find<T>(scope.Settings.UserDictionary, Key)))
+    public IO<Option<T>> Effective(RenderSettingsSource source)
+        => RenderSettingsSource.Read(source, scope => IO.lift(() => ArchivableDictionaries.Find<T>(scope.Settings.UserDictionary, Key)))
             .Bind(stored => stored.Match(Some: static held => IO.pure(Some(held)), None: () => Applied));
 
     public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Dictionary(RenderSettingsSource.Dictionary(source), Key, fallback);

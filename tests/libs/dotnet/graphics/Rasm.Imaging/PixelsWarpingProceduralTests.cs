@@ -49,8 +49,8 @@ public sealed class PixelsWarpingProceduralTests {
     // --- [CAMERAS_AND_PROJECTIONS]
 
     [Fact]
-    public void LensDistortionFoldChoosesTheEarliestPositiveRootOfFactoredRadialPolynomials() =>
-        Gen.Int[1, 8].Select(Gen.Int[1, 8], Gen.Int[1, 8]).Sample(static sample => {
+    public void LensDistortionFoldChoosesTheEarliestPositiveRootOfFactoredRadialPolynomials()
+        => Gen.Int[1, 8].Select(Gen.Int[1, 8], Gen.Int[1, 8]).Sample(static sample => {
             (int first, int separation, int negative) = sample;
             double a = 1d / first;
             double b = 1d / (first + separation);
@@ -63,14 +63,14 @@ public sealed class PixelsWarpingProceduralTests {
     [Theory]
     [InlineData(-0.2d, 0d, 0d, 1d / 0.6d)]
     [InlineData(-2d / 9d, -1d / 60d, 1d / 84d, 2d)]
-    public void LensDistortionFoldDetectsLinearAndRepeatedPositiveRoots(double k1, double k2, double k3, double expected) =>
-        Assert.Equal(expected, LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold, 1e-6d);
+    public void LensDistortionFoldDetectsLinearAndRepeatedPositiveRoots(double k1, double k2, double k3, double expected)
+        => Assert.Equal(expected, LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold, 1e-6d);
 
     [Theory]
     [InlineData(0d, 0d, 0d)]
     [InlineData(1d / 3d, 1d / 5d, 1d / 7d)]
-    public void LensDistortionWithNoPositiveRealRootDoesNotFold(double k1, double k2, double k3) =>
-        Assert.True(double.IsPositiveInfinity(LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold));
+    public void LensDistortionWithNoPositiveRealRootDoesNotFold(double k1, double k2, double k3)
+        => Assert.True(double.IsPositiveInfinity(LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold));
 
     [Fact]
     public void CameraFrameQuadAndProjectionsValidateGeometryAndInverses() {

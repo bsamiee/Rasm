@@ -33,8 +33,8 @@ public static class SolidTopology {
 
     // --- [JOINS]
 
-    public static IO<(Brep Face0, Brep Face1)> ExtendBrepFacesToConnect(Tolerances tolerances, BrepFace face0, BrepFace face1, ConnectAt at) =>
-        from answered in IO.lift(() => at.Switch(
+    public static IO<(Brep Face0, Brep Face1)> ExtendBrepFacesToConnect(Tolerances tolerances, BrepFace face0, BrepFace face1, ConnectAt at)
+        => from answered in IO.lift(() => at.Switch(
             (Face0: face0, Face1: face1, Tolerances: tolerances),
             edges: static (state, edges) =>
                 (state.Face0.Brep.Within(ComponentIndexType.BrepEdge, Seq(edges.Edge0)), state.Face1.Brep.Within(ComponentIndexType.BrepEdge, Seq(edges.Edge1)))
@@ -51,15 +51,15 @@ public static class SolidTopology {
 
     // --- [SPLITS]
 
-    public static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitDisjointPieces(Brep brep) =>
-        IO.pure(brep).Bind(static held => NativeAvailable ? SplitNative(held) : SplitManaged(held));
+    public static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitDisjointPieces(Brep brep)
+        => IO.pure(brep).Bind(static held => NativeAvailable ? SplitNative(held) : SplitManaged(held));
 
     [SupportedOSPlatformGuard("macos")]
     private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
 
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Seq<Grouped<Brep, ComponentIndex>>> SplitNative(Brep brep) =>
-        Native.WithGeometry([brep], () => {
+    private static unsafe IO<Seq<Grouped<Brep, ComponentIndex>>> SplitNative(Brep brep)
+        => Native.WithGeometry([brep], () => {
             using SimpleArrayGeometryPointer pieces = new();
             using SimpleArrayInt origins = new();
             rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_brep_split_disjoint((void*)Interop.NativeGeometryConstPointer(brep),
@@ -73,23 +73,23 @@ public static class SolidTopology {
             });
         });
 
-    private static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitManaged(Brep brep) =>
-        Products.OnGeometry([brep], IO.lift(() => Adjacency.Dual.OfBrep(brep).ConnectedComponents()).Bind(components => components.Count < 2
+    private static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitManaged(Brep brep)
+        => Products.OnGeometry([brep], IO.lift(() => Adjacency.Dual.OfBrep(brep).ConnectedComponents()).Bind(components => components.Count < 2
             ? IO.pure(Seq<Grouped<Brep, ComponentIndex>>())
             : Products.Each(components.Map(faces =>
                 Products.Acquired(Products.Of(() => brep.DuplicateSubBrep(faces))).Map(piece => new Grouped<Brep, ComponentIndex>(piece,
                     faces.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())))))).BracketFail();
 
-    public static IO<(Seq<Brep> Pieces, Option<bool> ToleranceWasRaised)> Split(Tolerances tolerances, Brep brep, BrepCut cut) =>
-        cut.Switch(
+    public static IO<(Seq<Brep> Pieces, Option<bool> ToleranceWasRaised)> Split(Tolerances tolerances, Brep brep, BrepCut cut)
+        => cut.Switch(
             (Brep: brep, Tolerance: tolerances.Absolute),
             byBrep: static (at, cutter) => Products.Many(() => (at.Brep.Split(cutter.Cutter, at.Tolerance, out bool raised), Some(raised)), required: false),
             byBreps: static (at, cutters) => Products.Many(() => (at.Brep.Split(cutters.Cutters, at.Tolerance), Option<bool>.None), required: false),
             byCurves: static (at, cutters) => Products.Many(() => (at.Brep.Split(cutters.Cutters, at.Tolerance), Option<bool>.None), required: false),
             byProjection: static (at, cutters) => Products.Many(() => (at.Brep.Split(cutters.Cutters, cutters.Normal, cutters.PlanView, at.Tolerance), Option<bool>.None), required: false));
 
-    public static IO<(Seq<Brep> Kept, Seq<Brep> CutAway)> WireCut(Tolerances tolerances, Brep brep, WireCutter cutter, Vector3d direction, bool splitKinkyFaces) =>
-        from cut in Products.Accepted(() => cutter.Switch(
+    public static IO<(Seq<Brep> Kept, Seq<Brep> CutAway)> WireCut(Tolerances tolerances, Brep brep, WireCutter cutter, Vector3d direction, bool splitKinkyFaces)
+        => from cut in Products.Accepted(() => cutter.Switch(
             (Brep: brep, Direction: direction, Tolerance: tolerances.Absolute, SplitKinkyFaces: splitKinkyFaces),
             closed: static (at, closed) => (
                 at.Brep.WireCut(

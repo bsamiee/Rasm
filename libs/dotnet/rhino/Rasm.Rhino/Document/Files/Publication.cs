@@ -11,14 +11,14 @@ public static class FilePublication {
 
     // --- [WRITES]
 
-    public static IO<Unit> Write(OutputPath path, bool overwrite, Func<FileStream, IO<Unit>> encode) =>
-        Faulted(path, RhinoReason.Unwritable,
+    public static IO<Unit> Write(OutputPath path, bool overwrite, Func<FileStream, IO<Unit>> encode)
+        => Faulted(path, RhinoReason.Unwritable,
             from staged in IO.lift(() => Path.Join(Directory.CreateDirectory(path.Folder).FullName, $"{Path.GetRandomFileName()}.tmp"))
             from published in (Encoded(staged, encode) >> Publish(staged, path, overwrite)).Finally(IO.lift(() => File.Delete(staged)))
             select published).Uninterruptible();
 
-    public static IO<Unit> Publish(string staged, OutputPath path, bool overwrite) =>
-        Faulted(path, RhinoReason.Unwritable, cancelToken.Bind(token => IO.lift(() => {
+    public static IO<Unit> Publish(string staged, OutputPath path, bool overwrite)
+        => Faulted(path, RhinoReason.Unwritable, cancelToken.Bind(token => IO.lift(() => {
             token.ThrowIfCancellationRequested();
             if (overwrite || OperatingSystem.IsWindows())
                 File.Move(staged, path, overwrite);
@@ -26,22 +26,23 @@ public static class FilePublication {
                 UnixMarshal.ThrowExceptionForLastErrorIf(Syscall.link(staged, path));
                 File.Delete(staged);
             }
+
             return unit;
         })).MapFail(error => !overwrite && error.Exception.Case is UnixIOException { ErrorCode: Errno.EEXIST } or IOException { HResult: unchecked((int)0x80070050) or unchecked((int)0x800700B7) }
             ? Fault.Of(RhinoReason.Taken, path, inner: error)
             : error));
 
-    internal static IO<T> Faulted<T>(string path, RhinoReason reason, IO<T> access) =>
-        access.MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>() ? Fault.Of(reason, path, inner: error) : error);
+    internal static IO<T> Faulted<T>(string path, RhinoReason reason, IO<T> access)
+        => access.MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>() ? Fault.Of(reason, path, inner: error) : error);
 
-    private static IO<Unit> Encoded(string staged, Func<FileStream, IO<Unit>> encode) =>
-        IO.lift(() => new FileStream(staged, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None, Options = FileOptions.Asynchronous }))
+    private static IO<Unit> Encoded(string staged, Func<FileStream, IO<Unit>> encode)
+        => IO.lift(() => new FileStream(staged, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None, Options = FileOptions.Asynchronous }))
             .Bracket(Use: stream => encode(stream).Bracket(), Fin: static stream => IO.liftVAsync(() => stream.DisposeAsync().ToUnit()));
 
     // --- [JSON]
 
-    public static IO<Option<TValue>> Read<TRecord, TValue>(string path, JsonTypeInfo<TRecord> info, Func<TRecord, Fin<TValue>> decode) where TRecord : class =>
-        IO.lift(() => {
+    public static IO<Option<TValue>> Read<TRecord, TValue>(string path, JsonTypeInfo<TRecord> info, Func<TRecord, Fin<TValue>> decode) where TRecord : class
+        => IO.lift(() => {
             using FileStream stream = File.OpenRead(path);
             return Conversions.Required(JsonSerializer.Deserialize(stream, info)).Map(Some);
         })
@@ -50,8 +51,8 @@ public static class FilePublication {
             .Catch(static error => error.IsExpected || error.HasException<JsonException>(),
                 error => IO.fail<Option<TValue>>(Fault.Of(RhinoReason.Unreadable, path, inner: error)));
 
-    public static IO<Unit> Write<TRecord>(OutputPath path, TRecord value, JsonTypeInfo<TRecord> info, bool overwrite = true) =>
-        Write(path, overwrite, stream => IO.liftAsync(async environment => {
+    public static IO<Unit> Write<TRecord>(OutputPath path, TRecord value, JsonTypeInfo<TRecord> info, bool overwrite = true)
+        => Write(path, overwrite, stream => IO.liftAsync(async environment => {
             await JsonSerializer.SerializeAsync(stream, value, info, environment.Token).ConfigureAwait(false);
             return unit;
         }));

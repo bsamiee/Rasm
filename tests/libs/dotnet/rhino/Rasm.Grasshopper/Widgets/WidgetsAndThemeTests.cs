@@ -97,8 +97,8 @@ public sealed class WidgetsAndThemeTests {
     // --- [THEMES]
 
     [Fact]
-    public async Task TintLeavesStatusIconsTentativeAndInheritedBindingsUntouched() =>
-        await RhinoHost.RunAsync(IO.lift(static () => {
+    public async Task TintLeavesStatusIconsTentativeAndInheritedBindingsUntouched()
+        => await RhinoHost.RunAsync(IO.lift(static () => {
             Func<PropertyId, Option<Binding>> tint = GrasshopperTheme.Tinted(OpenColor.Family.Gray, OpenColor.Family.Blue);
             SkinDefinition baseline = SkinDefinition.Default;
             Seq<PropertyId> excluded = toSeq(SkinProperties.All).Filter(id =>

@@ -33,8 +33,8 @@ public sealed partial class PointGrid {
 
     public int VCount => Points.Count / UCount;
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref Seq<Point3d> points, ref int uCount) =>
-        validationError = uCount >= 2 && points.Count / uCount >= 2 && points.Count % uCount is 0
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref Seq<Point3d> points, ref int uCount)
+        => validationError = uCount >= 2 && points.Count / uCount >= 2 && points.Count % uCount is 0
             ? null
             : Fault.Of(RhinoReason.OutOfRange, (Points: points.Count, UCount: uCount));
 }
@@ -56,8 +56,8 @@ public sealed partial class HermiteGrid {
     public Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> Stations { get; }
 
     static partial void ValidateFactoryArguments(
-        ref Fault<RhinoReason>? validationError, ref AscendingParameters u, ref AscendingParameters v, ref Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations) =>
-        validationError = stations.Count == (long)u.Values.Count * v.Values.Count
+        ref Fault<RhinoReason>? validationError, ref AscendingParameters u, ref AscendingParameters v, ref Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations)
+        => validationError = stations.Count == (long)u.Values.Count * v.Values.Count
             ? null
             : Fault.Of(RhinoReason.OutOfRange, (Stations: stations.Count, UCount: u.Values.Count, VCount: v.Values.Count));
 }
@@ -68,16 +68,16 @@ public static class SurfaceConstruction {
 
     // --- [FROM_POINTS]
 
-    public static IO<NurbsSurface> FromPoints(PointGrid grid, int uDegree, int vDegree, PointSurface method) =>
-        method.Switch(
+    public static IO<NurbsSurface> FromPoints(PointGrid grid, int uDegree, int vDegree, PointSurface method)
+        => method.Switch(
             (Grid: grid, U: uDegree, V: vDegree),
             through: static (at, through) => Products.Of(() => NurbsSurface.CreateThroughPoints(at.Grid.Points, at.Grid.UCount, at.Grid.VCount, at.U, at.V, through.UClosed, through.VClosed)),
             controlPoints: static (at, _) => Products.Of(() => NurbsSurface.CreateFromPoints(at.Grid.Points, at.Grid.UCount, at.Grid.VCount, at.U, at.V)));
 
     // --- [HERMITE]
 
-    public static IO<NurbsSurface> Hermite(HermiteGrid grid) =>
-        (from hermite in use(() => new HermiteSurface(grid.U.Values.Count, grid.V.Values.Count))
+    public static IO<NurbsSurface> Hermite(HermiteGrid grid)
+        => (from hermite in use(() => new HermiteSurface(grid.U.Values.Count, grid.V.Values.Count))
          from filled in IO.lift(() => {
              grid.U.Values.ForEach((parameter, index) => hermite.SetUParameterAt(index, parameter));
              grid.V.Values.ForEach((parameter, index) => hermite.SetVParameterAt(index, parameter));
@@ -94,16 +94,16 @@ public static class SurfaceConstruction {
 
     // --- [REFITTING]
 
-    public static IO<(NurbsSurface A, NurbsSurface B)> MakeCompatible(Surface a, Surface b) =>
-        from answered in Products.Accepted(() => (NurbsSurface.MakeCompatible(a, b, out NurbsSurface first, out NurbsSurface second), (First: first, Second: second)), nameof(NurbsSurface.MakeCompatible))
+    public static IO<(NurbsSurface A, NurbsSurface B)> MakeCompatible(Surface a, Surface b)
+        => from answered in Products.Accepted(() => (NurbsSurface.MakeCompatible(a, b, out NurbsSurface first, out NurbsSurface second), (First: first, Second: second)), nameof(NurbsSurface.MakeCompatible))
         from first in Products.Of(() => answered.First, nameof(NurbsSurface.MakeCompatible))
         from second in Products.Of(() => answered.Second, nameof(NurbsSurface.MakeCompatible))
         select (first, second);
 
     // --- [REVOLUTION]
 
-    public static IO<RevSurface> Hyperboloid(Plane frame, double waist, double axial, Interval span) =>
-        Products.Of(() => RevSurface.Create(
+    public static IO<RevSurface> Hyperboloid(Plane frame, double waist, double axial, Interval span)
+        => Products.Of(() => RevSurface.Create(
             new Line(frame.PointAt(waist, waist * span.T0, axial * span.T0), frame.PointAt(waist, waist * span.T1, axial * span.T1)),
             new Line(frame.Origin, frame.ZAxis, 1d)));
 }

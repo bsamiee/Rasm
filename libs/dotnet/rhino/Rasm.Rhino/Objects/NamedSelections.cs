@@ -59,11 +59,11 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
 
     // --- [SCRIPTS]
 
-    internal static IO<Unit> Scripted(RhinoDoc doc, SelectionOperation option, params Seq<string> names) =>
-        Documents.RunScript(doc, $"-_{Command} _{option} {string.Join(' ', names.Map(static name => $"{Quote}{name}{Quote}"))}", echo: false, display: None);
+    internal static IO<Unit> Scripted(RhinoDoc doc, SelectionOperation option, params Seq<string> names)
+        => Documents.RunScript(doc, $"-_{Command} _{option} {string.Join(' ', names.Map(static name => $"{Quote}{name}{Quote}"))}", echo: false, display: None);
 
-    internal static IO<Unit> Saved(RhinoDoc doc, string name, Seq<Guid> objects, Seq<(Guid ObjectId, ComponentIndex Component)> parts) =>
-        from created in ObjectTarget.Selection(doc).Bind(held =>
+    internal static IO<Unit> Saved(RhinoDoc doc, string name, Seq<Guid> objects, Seq<(Guid ObjectId, ComponentIndex Component)> parts)
+        => from created in ObjectTarget.Selection(doc).Bind(held =>
             (from picked in IO.lift(() => doc.Objects.SetSelectedObjects(objects, syncHighlight: true, persistentSelect: true, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true))
              from parted in toSeq(parts.GroupBy(static part => part.ObjectId)).TraverseM(owned =>
                  from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(owned.Key)))
@@ -73,8 +73,8 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
              select unit).Finally(Reverted(doc, held)))
         select created;
 
-    internal static IO<Unit> Reverted(RhinoDoc doc, Seq<(RhinoObject Object, bool Persistent)> held) =>
-        IO.lift(doc.Objects.UnselectAll).Bind(_ => ObjectTarget.Reselected(held));
+    internal static IO<Unit> Reverted(RhinoDoc doc, Seq<(RhinoObject Object, bool Persistent)> held)
+        => IO.lift(doc.Objects.UnselectAll).Bind(_ => ObjectTarget.Reselected(held));
 
     // --- [SELECTION_MODEL]
 
@@ -90,14 +90,14 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
     private const string ChildList = "System.Collections.Generic.List`1[[" + ChildType + "]]";
     private const string Collection = "TreeGridCollection";
 
-    internal static IO<object> SelectionModel(RhinoDoc doc) =>
-        from type in IO.lift(static () => Conversions.Required(Type.GetType(ModelType)))
+    internal static IO<object> SelectionModel(RhinoDoc doc)
+        => from type in IO.lift(static () => Conversions.Required(Type.GetType(ModelType)))
         from model in IO.lift(() => doc.RuntimeData.GetValue(type, static owner => Created(owner.RuntimeSerialNumber)))
         from read in unless(IsDocumentEventWatchingEnabled(model), IO.lift(() => ReadSavedNamedSelectionArray(model))).As()
         select model;
 
-    internal static Seq<NamedSelection> Selections(object model) =>
-        Items(TreeGridCollection(model)).Map(static item => NamedSelectionOf(item)).Map(static selection => new NamedSelection(
+    internal static Seq<NamedSelection> Selections(object model)
+        => Items(TreeGridCollection(model)).Map(static item => NamedSelectionOf(item)).Map(static selection => new NamedSelection(
             SelectionId(selection),
             SelectionName(selection),
             Items(StandardObjectTypes(selection)).Bind(static standard => Live(Items(StandardObjects(standard)))).Map(ChildId).Distinct().Strict(),
@@ -158,14 +158,14 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
 
     // --- [HOSTS]
 
-    internal static IO<Seq<NamedSelection>> Found(RhinoDoc doc, string name) =>
-        Named(doc, name).Bind(rows => IO.lift(rows.IsEmpty ? Table.Missing(name) : Fin.Succ(rows)));
+    internal static IO<Seq<NamedSelection>> Found(RhinoDoc doc, string name)
+        => Named(doc, name).Bind(rows => IO.lift(rows.IsEmpty ? Table.Missing(name) : Fin.Succ(rows)));
 
-    internal static IO<Seq<NamedSelection>> Named(RhinoDoc doc, string name) =>
-        Read(doc).Map(rows => rows.Filter(row => Table.Comparer.Equals(row.Name, name)).Strict());
+    internal static IO<Seq<NamedSelection>> Named(RhinoDoc doc, string name)
+        => Read(doc).Map(rows => rows.Filter(row => Table.Comparer.Equals(row.Name, name)).Strict());
 
-    private static IO<Unit> Watched(RhinoDoc doc, Func<Option<uint>, IO<Unit>> deliver) =>
-        from model in SelectionModel(doc)
+    private static IO<Unit> Watched(RhinoDoc doc, Func<Option<uint>, IO<Unit>> deliver)
+        => from model in SelectionModel(doc)
         from notifier in IO.lift(Conversions.Cast<INotifyPropertyChanged>(model))
         from observed in Subscriptions.On<PropertyChangedEventHandler, PropertyChangedEventArgs>(
                 handler => notifier.PropertyChanged += handler, handler => notifier.PropertyChanged -= handler, static handler => handler.Invoke)
@@ -175,8 +175,8 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
 }
 
 public sealed record NamedSelectionState(StateName Name, ObjectTarget Objects) : NamedState(NamedSelection.Table, Name) {
-    internal override IO<NamedWrite> Save(RhinoDoc doc) =>
-        from objects in Objects.Objects(doc)
+    internal override IO<NamedWrite> Save(RhinoDoc doc)
+        => from objects in Objects.Objects(doc)
         from prior in NamedSelection.Named(doc, Name)
         from saved in NamedSelection.Saved(doc, Name, objects.Map(static found => found.Id).Distinct().Strict(), [])
         select new NamedWrite(
@@ -185,8 +185,8 @@ public sealed record NamedSelectionState(StateName Name, ObjectTarget Objects) :
 }
 
 public sealed record NamedSelectionRestore(StateName Name, SelectionChange Change) : NamedRestore(NamedSelection.Table, Name) {
-    internal override IO<NamedWrite> Restore(RhinoDoc doc) =>
-        from found in NamedSelection.Found(doc, Name)
+    internal override IO<NamedWrite> Restore(RhinoDoc doc)
+        => from found in NamedSelection.Found(doc, Name)
         from held in ObjectTarget.Selection(doc)
         from restored in (from cleared in when(Change.Clears, IO.lift(doc.Objects.UnselectAll).Map(unit)).As()
                           from changed in Change.Selects

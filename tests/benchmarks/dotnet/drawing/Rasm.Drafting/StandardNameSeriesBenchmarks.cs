@@ -23,8 +23,8 @@ public class StandardNameSeriesBenchmarks {
     [ParamsSource(nameof(Cases))]
     public StandardNameSeriesCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<StandardNameSeriesCase> Cases() =>
-        from sheets in Seq(256, 16_384)
+    public static IEnumerable<StandardNameSeriesCase> Cases()
+        => from sheets in Seq(256, 16_384)
         from series in Seq(1, 12)
         select new StandardNameSeriesCase(sheets, series);
 

@@ -15,20 +15,20 @@ namespace Rasm.Grasshopper;
 
 public static class PluginShell {
 
-    public static (Action OnLoaded, IIcon Icon) Plugin<TDefinition>(Plugin host) where TDefinition : IDefined<PlugInDefinition> =>
-        Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition);
+    public static (Action OnLoaded, IIcon Icon) Plugin<TDefinition>(Plugin host) where TDefinition : IDefined<PlugInDefinition>
+        => Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition);
 
-    public static (Action OnLoaded, IIcon Icon) Import<TDefinition>(Plugin host) where TDefinition : IDefined<FileDefinition<FileReadOptions>> =>
-        Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition.PlugIn);
+    public static (Action OnLoaded, IIcon Icon) Import<TDefinition>(Plugin host) where TDefinition : IDefined<FileDefinition<FileReadOptions>>
+        => Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition.PlugIn);
 
-    public static (Action OnLoaded, IIcon Icon) Export<TDefinition>(Plugin host) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> =>
-        Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition.PlugIn);
+    public static (Action OnLoaded, IIcon Icon) Export<TDefinition>(Plugin host) where TDefinition : IDefined<FileDefinition<FileWriteOptions>>
+        => Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition.PlugIn);
 
-    public static (Action OnLoaded, IIcon Icon) Render<TDefinition>(Plugin host) where TDefinition : IDefined<RendererDefinition> =>
-        Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition.PlugIn);
+    public static (Action OnLoaded, IIcon Icon) Render<TDefinition>(Plugin host) where TDefinition : IDefined<RendererDefinition>
+        => Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition.PlugIn);
 
-    private static (Action OnLoaded, IIcon Icon) Hosted(Plugin host, Assembly assembly, PlugInDefinition definition) =>
-        (() => PlugInRegistry.Identity(assembly)
+    private static (Action OnLoaded, IIcon Icon) Hosted(Plugin host, Assembly assembly, PlugInDefinition definition)
+        => (() => PlugInRegistry.Identity(assembly)
                 .Bind(static id => InputPath.Of(PlugIn.PathFromId(id)))
                 .Bind(static path => PlugInRegistry.LoadPlugIn(path).RunSafe())
                 .Bind(_ => Session.RunSafe(

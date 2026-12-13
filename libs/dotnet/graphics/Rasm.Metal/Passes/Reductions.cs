@@ -85,8 +85,8 @@ internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices) : 
             .Add(graph.Pad(graph.Sum(lattice, 0), MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, 0, 0, 2], 0d, name: null));
     }
 
-    private MPSGraphTensor Cells(MPSGraph graph, int axis) =>
-        graph.Shape(graph.Expand(graph.Shape(
+    private MPSGraphTensor Cells(MPSGraph graph, int axis)
+        => graph.Shape(graph.Expand(graph.Shape(
             graph.Values([.. Enumerable.Range(0, axis is 0 ? Extent.Height : Extent.Width).Select(at => at / Pitch)], MPSDataType.Int32),
             [axis is 0 ? Extent.Height : 1, axis is 0 ? 1 : Extent.Width]), [Extent.Height, Extent.Width]), [Extent.Width * Extent.Height]);
 }
@@ -95,7 +95,7 @@ internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices) : 
 
 internal static class Tallies {
     extension(MPSGraph graph) {
-        internal MPSGraphTensor Binned(MPSGraphTensor index, int sentinel) =>
-            graph.As(graph.If(graph.LessThan(index, graph.Scalar(0d), name: null), graph.Scalar(sentinel), index), MPSDataType.Int32);
+        internal MPSGraphTensor Binned(MPSGraphTensor index, int sentinel)
+            => graph.As(graph.If(graph.LessThan(index, graph.Scalar(0d), name: null), graph.Scalar(sentinel), index), MPSDataType.Int32);
     }
 }

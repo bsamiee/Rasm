@@ -15,20 +15,20 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
     [InlineData("  Shot 01  ", "Shot 01")]
     [InlineData("a/b:c*d", "a_b_c_d")]
     [InlineData("..keep..", "..keep..")]
-    public void NamePartSanitizesReservedCharactersAndPreservesValidText(string raw, string expected) =>
-        Assert.Equal(expected, (string)NamePart.Validated(raw).ThrowIfFail());
+    public void NamePartSanitizesReservedCharactersAndPreservesValidText(string raw, string expected)
+        => Assert.Equal(expected, (string)NamePart.Validated(raw).ThrowIfFail());
 
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
     [InlineData(".")]
     [InlineData("...")]
-    public void NamePartRejectsBlankAndAllDotsNames(string raw) =>
-        _ = Expect.FailedReason(NamePart.Validated(raw), RhinoReason.Unqualified);
+    public void NamePartRejectsBlankAndAllDotsNames(string raw)
+        => _ = Expect.FailedReason(NamePart.Validated(raw), RhinoReason.Unqualified);
 
     [Fact]
-    public void FileExtensionAcceptsLeadingDotSingleExtension() =>
-        Assert.Equal(".png", (string)FileExtension.Validated(".png").ThrowIfFail());
+    public void FileExtensionAcceptsLeadingDotSingleExtension()
+        => Assert.Equal(".png", (string)FileExtension.Validated(".png").ThrowIfFail());
 
     [Theory]
     [InlineData("")]
@@ -36,8 +36,8 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
     [InlineData("png")]
     [InlineData(".tar.gz")]
     [InlineData(".a/b")]
-    public void FileExtensionRejectsMissingDotNestedDotsAndReservedChars(string raw) =>
-        _ = Expect.FailedReason(FileExtension.Validated(raw), RhinoReason.Unqualified);
+    public void FileExtensionRejectsMissingDotNestedDotsAndReservedChars(string raw)
+        => _ = Expect.FailedReason(FileExtension.Validated(raw), RhinoReason.Unqualified);
 
     // --- [VERSIONS_AND_CONVENTIONS]
 

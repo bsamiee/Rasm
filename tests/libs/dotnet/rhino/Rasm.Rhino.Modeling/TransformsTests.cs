@@ -11,23 +11,23 @@ public sealed class TransformsTests {
     // --- [DECOMPOSITION]
 
     [Fact]
-    public void DecompositionClassifiesEachAffineKindAndComposesBack() =>
-        s_classified.Sample(static (xform, kind) => {
+    public void DecompositionClassifiesEachAffineKindAndComposesBack()
+        => s_classified.Sample(static (xform, kind) => {
             Decomposition parts = Decomposition.Of(xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Assert.IsType(kind, parts);
             Assert.InRange(Deviation(parts.Composed, xform), 0d, RhinoMath.SqrtEpsilon);
         });
 
     [Fact]
-    public void ProjectiveTransformFailsAsUnsupported() =>
-        Gen.Int[0, 2].Select(Gen.OneOf(Gen.Double[0.01, 1d], Gen.Const(double.NaN), Gen.Const(double.PositiveInfinity), Gen.Const(double.Epsilon))).Sample(static (column, weight) =>
+    public void ProjectiveTransformFailsAsUnsupported()
+        => Gen.Int[0, 2].Select(Gen.OneOf(Gen.Double[0.01, 1d], Gen.Const(double.NaN), Gen.Const(double.PositiveInfinity), Gen.Const(double.Epsilon))).Sample(static (column, weight) =>
             Assert.Equal(RhinoReason.Unsupported, Decomposition.Of(new Transform(1d) { [3, column] = weight }, RhinoMath.ZeroTolerance).RequireFailure().Single<Fault<RhinoReason>>().Reason));
 
     // --- [INTERPOLATION]
 
     [Fact]
-    public void InterpolationReproducesBothEndsOfOneOrientation() =>
-        s_classified.Select(s_classified).Sample(static (start, end) => {
+    public void InterpolationReproducesBothEndsOfOneOrientation()
+        => s_classified.Select(s_classified).Sample(static (start, end) => {
             Decomposition first = Decomposition.Of(start.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Assert.InRange(Deviation(first.Interpolate(last, 0d).ThrowIfFail(), start.Xform), 0d, RhinoMath.SqrtEpsilon);
@@ -35,8 +35,8 @@ public sealed class TransformsTests {
         });
 
     [Fact]
-    public void MirrorPairsInterpolateWithinTheMirroredOrientation() =>
-        s_mirror.Select(s_mirror).Sample(static (start, end) => {
+    public void MirrorPairsInterpolateWithinTheMirroredOrientation()
+        => s_mirror.Select(s_mirror).Sample(static (start, end) => {
             Decomposition first = Decomposition.Of(start, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end, RhinoMath.ZeroTolerance).ThrowIfFail();
             Assert.InRange(Deviation(first.Interpolate(last, 0d).ThrowIfFail(), start), 0d, RhinoMath.SqrtEpsilon);
@@ -45,8 +45,8 @@ public sealed class TransformsTests {
         });
 
     [Fact]
-    public void InterpolatingFromIdentityTowardsATurnTurnsByTheSameFraction() =>
-        ModelGrid.Turn.Select(ModelGrid.Fraction).Sample(static (turn, t) =>
+    public void InterpolatingFromIdentityTowardsATurnTurnsByTheSameFraction()
+        => ModelGrid.Turn.Select(ModelGrid.Fraction).Sample(static (turn, t) =>
             Assert.InRange(
                 Deviation(
                     Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail()
@@ -65,16 +65,16 @@ public sealed class TransformsTests {
     }
 
     [Fact]
-    public void InterpolationFromEitherEndMeetsAtComplementaryParameters() =>
-        s_classified.Select(s_classified, ModelGrid.Fraction).Sample(static (start, end, t) => {
+    public void InterpolationFromEitherEndMeetsAtComplementaryParameters()
+        => s_classified.Select(s_classified, ModelGrid.Fraction).Sample(static (start, end, t) => {
             Decomposition first = Decomposition.Of(start.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Assert.InRange(Deviation(first.Interpolate(last, t).ThrowIfFail(), last.Interpolate(first, 1d - t).ThrowIfFail()), 0d, RhinoMath.SqrtEpsilon);
         });
 
     [Fact]
-    public void InterpolatedTranslationIsTheLinearBlendOfItsEnds() =>
-        ModelGrid.Offset.Select(ModelGrid.Offset, ModelGrid.Fraction).Sample(static (start, end, t) =>
+    public void InterpolatedTranslationIsTheLinearBlendOfItsEnds()
+        => ModelGrid.Offset.Select(ModelGrid.Offset, ModelGrid.Fraction).Sample(static (start, end, t) =>
             Assert.InRange(
                 Deviation(
                     Decomposition.Of(Transform.Translation(start), RhinoMath.ZeroTolerance).ThrowIfFail()
@@ -84,8 +84,8 @@ public sealed class TransformsTests {
                 RhinoMath.SqrtEpsilon));
 
     [Fact]
-    public void ParameterBeyondEitherEndFailsAsOutOfRange() =>
-        Gen.OneOf(
+    public void ParameterBeyondEitherEndFailsAsOutOfRange()
+        => Gen.OneOf(
                 Gen.Double[-10d, -1e-6],
                 Gen.Double[1d + 1e-6, 10d],
                 Gen.OneOf(Gen.Const(double.NaN), Gen.Const(double.PositiveInfinity), Gen.Const(double.NegativeInfinity), Gen.Const(double.BitDecrement(0d)), Gen.Const(double.BitIncrement(1d))))
@@ -93,15 +93,15 @@ public sealed class TransformsTests {
                 Assert.Equal(RhinoReason.OutOfRange, Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail().Interpolate(Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail(), t).RequireFailure().Single<Fault<RhinoReason>>().Reason));
 
     [Fact]
-    public void InterpolatingAMirrorTowardsARotationFailsAsMismatched() =>
-        s_mirror.Select(s_classified).Sample(static (mirror, rotated) =>
+    public void InterpolatingAMirrorTowardsARotationFailsAsMismatched()
+        => s_mirror.Select(s_classified).Sample(static (mirror, rotated) =>
             Assert.Equal(RhinoReason.Mismatched, Decomposition.Of(mirror, RhinoMath.ZeroTolerance).ThrowIfFail().Interpolate(Decomposition.Of(rotated.Xform, RhinoMath.ZeroTolerance).ThrowIfFail(), 0.5).RequireFailure().Single<Fault<RhinoReason>>().Reason));
 
     // --- [ORIENTATION]
 
     [Fact]
-    public Task MirroredSolidStaysOutwardWithItsVolume() =>
-        s_mirror.SampleAsync(static async mirror => {
+    public Task MirroredSolidStaysOutwardWithItsVolume()
+        => s_mirror.SampleAsync(static async mirror => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, 10, 10, 10)).ToBrep();
             using Brep mirrored = await RhinoHost.RunAsync(Transformations.Transformed(box, mirror));
             Assert.Equal(BrepSolidOrientation.Outward, mirrored.SolidOrientation);
@@ -109,8 +109,8 @@ public sealed class TransformsTests {
         });
 
     [Fact]
-    public Task MirroredMeshStaysOutwardWithEveryFacePointingAway() =>
-        s_mirror.SampleAsync(static async mirror => {
+    public Task MirroredMeshStaysOutwardWithEveryFacePointingAway()
+        => s_mirror.SampleAsync(static async mirror => {
             using Mesh box = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1);
             Assert.Equal(1, box.SolidOrientation());
             using Mesh mirrored = await RhinoHost.RunAsync(Transformations.Transformed(box, mirror));
@@ -142,6 +142,6 @@ public sealed class TransformsTests {
     private static readonly Gen<Transform> s_mirror =
         ModelGrid.Point.Select(ModelGrid.Offset.Where(static normal => normal.Length > 1d), static (origin, normal) => Transform.Mirror(new Plane(origin, normal)));
 
-    private static double Deviation(Transform left, Transform right) =>
-        Range(0, 16).Fold(0d, (held, cell) => Math.Max(held, Math.Abs(left[cell / 4, cell % 4] - right[cell / 4, cell % 4]) / (1d + Math.Abs(right[cell / 4, cell % 4]))));
+    private static double Deviation(Transform left, Transform right)
+        => Range(0, 16).Fold(0d, (held, cell) => Math.Max(held, Math.Abs(left[cell / 4, cell % 4] - right[cell / 4, cell % 4]) / (1d + Math.Abs(right[cell / 4, cell % 4]))));
 }

@@ -31,31 +31,31 @@ public sealed record SunSite {
 
     private int Minutes => Saving.Map(static saving => (int)saving.TotalMinutes).IfNone(0);
 
-    public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<Duration> saving) =>
-        Clock(standard, saving).Map(clock => new SunSite(place, north, clock.Standard, clock.Saving));
+    public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<Duration> saving)
+        => Clock(standard, saving).Map(clock => new SunSite(place, north, clock.Standard, clock.Saving));
 
-    public static Fin<SunSite> Read(Sun sun) =>
-        (GeoCoordinate.From(sun.Latitude, sun.Longitude),
+    public static Fin<SunSite> Read(Sun sun)
+        => (GeoCoordinate.From(sun.Latitude, sun.Longitude),
          Clock(
              Offset.FromSeconds((int)Math.Round(sun.TimeZone * NodaConstants.SecondsPerHour, MidpointRounding.ToEven)),
              Conversions.Present(sun.DaylightSavingOn, Duration.FromMinutes(sun.DaylightSavingMinutes))))
             .Apply((place, clock) => new SunSite(place, Angle.FromDegrees(Quantities.Exact(sun.North)), clock.Standard, clock.Saving))
             .As();
 
-    public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment) =>
-        moment.GetZoneInterval() switch {
+    public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment)
+        => moment.GetZoneInterval() switch {
             var interval => Validated(place, north, interval.StandardOffset,
                 Conversions.Present(interval.Savings > Offset.Zero, Duration.FromSeconds(interval.Savings.Seconds))),
         };
 
-    public static IO<SunSite> Here(Angle north, LocalDateTime moment) =>
-        from located in Products.Accepted(static () => (Sun.Here(out double latitude, out double longitude), (Latitude: latitude, Longitude: longitude)))
+    public static IO<SunSite> Here(Angle north, LocalDateTime moment)
+        => from located in Products.Accepted(static () => (Sun.Here(out double latitude, out double longitude), (Latitude: latitude, Longitude: longitude)))
         from zone in IO.lift(DateTimeZoneProviders.Tzdb.GetSystemDefault)
         from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
         select site;
 
-    private static Fin<(Offset Standard, Option<Duration> Saving)> Clock(Offset standard, Option<Duration> saving) =>
-        (Fault.Unless(standard >= s_minStandard && standard <= s_maxStandard, RhinoReason.OutOfRange, standard),
+    private static Fin<(Offset Standard, Option<Duration> Saving)> Clock(Offset standard, Option<Duration> saving)
+        => (Fault.Unless(standard >= s_minStandard && standard <= s_maxStandard, RhinoReason.OutOfRange, standard),
          Fault.Unless(saving.ForAll(static held => held >= Duration.Zero && held <= s_maxSaving), RhinoReason.OutOfRange, saving))
             .Apply((_, _) => (Standard: standard, Saving: saving))
             .As();
@@ -64,39 +64,39 @@ public sealed record SunSite {
 
     public static LocalDateTime Moment(Sun sun) => LocalDateTime.FromDateTime(sun.GetDateTime(DateTimeKind.Local)).With(TimeAdjusters.TruncateToSecond);
 
-    public IO<Unit> Write(Sun sun) =>
-        IO.lift(() => {
+    public IO<Unit> Write(Sun sun)
+        => IO.lift(() => {
             (sun.Latitude, sun.Longitude, sun.North) = (Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), North.Degrees.ToDouble());
             (sun.TimeZone, sun.DaylightSavingOn) = (Hours, Saving.IsSome);
             Saving.Iter(_ => sun.DaylightSavingMinutes = Minutes);
         });
 
-    public IO<Unit> SetDateTime(Sun sun, LocalDateTime local) =>
-        IO.lift(() => Universal(InstantOf(local))).Bind(utc => IO.lift(() => sun.SetDateTime(utc, DateTimeKind.Utc)));
+    public IO<Unit> SetDateTime(Sun sun, LocalDateTime local)
+        => IO.lift(() => Universal(InstantOf(local))).Bind(utc => IO.lift(() => sun.SetDateTime(utc, DateTimeKind.Utc)));
 
-    public IO<LocalDateTime> Now(TimeProvider clock) =>
-        IO.lift(() => clock.GetCurrentInstant().WithOffset(Wall).LocalDateTime.With(TimeAdjusters.TruncateToSecond));
+    public IO<LocalDateTime> Now(TimeProvider clock)
+        => IO.lift(() => clock.GetCurrentInstant().WithOffset(Wall).LocalDateTime.With(TimeAdjusters.TruncateToSecond));
 
     public Instant InstantOf(LocalDateTime local) => local.WithOffset(Wall).ToInstant();
 
     // --- [SAMPLING]
 
-    public IO<SunSample> Sample(LocalDateTime local) =>
-        Observed(sun => Universal(InstantOf(local)).Map(utc => {
+    public IO<SunSample> Sample(LocalDateTime local)
+        => Observed(sun => Universal(InstantOf(local)).Map(utc => {
             sun.SetDateTime(utc, DateTimeKind.Utc);
             return new SunSample(
                             sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(sun.Altitude)), Sun.ColorFromAltitude(sun.Altitude),
                             Sun.JulianDay(Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour));
         }));
 
-    internal IO<T> Observed<T>(Func<Sun, Fin<T>> read) =>
-        (from sun in use(static () => new Sun { Accuracy = Sun.Accuracies.Maximum })
+    internal IO<T> Observed<T>(Func<Sun, Fin<T>> read)
+        => (from sun in use(static () => new Sun { Accuracy = Sun.Accuracies.Maximum })
          from placed in Write(sun)
          from value in IO.lift(read(sun))
          select value).Bracket();
 
-    internal static Fin<DateTime> Universal(Instant at) =>
-        Fault.Unless(s_dated.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => DateTime.SpecifyKind(at.ToDateTimeUtc(), DateTimeKind.Unspecified));
+    internal static Fin<DateTime> Universal(Instant at)
+        => Fault.Unless(s_dated.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => DateTime.SpecifyKind(at.ToDateTimeUtc(), DateTimeKind.Unspecified));
 
     // --- [DAYS]
 
@@ -106,8 +106,8 @@ public sealed record SunSite {
 
     private static readonly DateInterval s_dated = new(new LocalDate(1971, 1, 1), new LocalDate(2105, 12, 31));
 
-    public Fin<SunDay> Day(LocalDate date) =>
-        from dated in Fault.Unless(s_dated.Contains(date), RhinoReason.OutOfRange, date)
+    public Fin<SunDay> Day(LocalDate date)
+        => from dated in Fault.Unless(s_dated.Contains(date), RhinoReason.OutOfRange, date)
         let altitude = fun((double hour) => Sun.AltitudeFromValues(
             Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), Hours, Minutes, date.ToDateTimeUnspecified(), hour))
         let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
@@ -116,19 +116,19 @@ public sealed record SunSite {
         from twilight in Lit(altitude, noon, Sun.TwilightZone())
         select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)), new NodaTime.Interval(At(date, twilight.Rise), At(date, twilight.Set)));
 
-    private Instant At(LocalDate date, double hour) =>
-        date.AtMidnight().WithOffset(Wall).ToInstant() + Duration.FromHours(hour);
+    private Instant At(LocalDate date, double hour)
+        => date.AtMidnight().WithOffset(Wall).ToInstant() + Duration.FromHours(hour);
 
-    private static Fin<(double Rise, double Set)> Lit(Func<double, double> altitude, double noon, double threshold) =>
-        altitude(noon) <= threshold
+    private static Fin<(double Rise, double Set)> Lit(Func<double, double> altitude, double noon, double threshold)
+        => altitude(noon) <= threshold
             ? (noon, noon)
             : (Edge(altitude, threshold, 0d, noon), Edge(altitude, threshold, NodaConstants.HoursPerDay, noon)).Apply(static (rise, set) => (rise, set)).As();
 
-    private static Fin<double> Edge(Func<double, double> altitude, double threshold, double outer, double noon) =>
-        altitude(outer) >= threshold ? outer : Root(hour => altitude(hour) - threshold, Math.Min(outer, noon), Math.Max(outer, noon));
+    private static Fin<double> Edge(Func<double, double> altitude, double threshold, double outer, double noon)
+        => altitude(outer) >= threshold ? outer : Root(hour => altitude(hour) - threshold, Math.Min(outer, noon), Math.Max(outer, noon));
 
-    private static Fin<double> Root(Func<double, double> function, double lower, double upper) =>
-        Brent.TryFindRoot(function, lower, upper, HourAccuracy, RootIterations, out double root)
+    private static Fin<double> Root(Func<double, double> function, double lower, double upper)
+        => Brent.TryFindRoot(function, lower, upper, HourAccuracy, RootIterations, out double root)
             ? root
             : Fault.Of(RhinoReason.Missing, (lower, upper));
 }
@@ -161,20 +161,20 @@ public sealed partial class SunWindow {
 
     // --- [WINDOWS]
 
-    public static Fin<SunWindow> Day(LocalDate date, LocalTime from, LocalTime until, Period step) =>
-        Validated(date.At(from), date.At(until), step);
+    public static Fin<SunWindow> Day(LocalDate date, LocalTime from, LocalTime until, Period step)
+        => Validated(date.At(from), date.At(until), step);
 
-    public static Fin<SunWindow> Season(LocalDate from, LocalDate until, LocalTime at, Period step) =>
-        Validated(from.At(at), until.At(at), step);
+    public static Fin<SunWindow> Season(LocalDate from, LocalDate until, LocalTime at, Period step)
+        => Validated(from.At(at), until.At(at), step);
 
-    public static Fin<SunWindow> Validated(LocalDateTime start, LocalDateTime end, Period step) =>
-        TryCreate(start, end, step, out SunWindow? window, out Fault<RhinoReason>? fault) ? window : fault;
+    public static Fin<SunWindow> Validated(LocalDateTime start, LocalDateTime end, Period step)
+        => TryCreate(start, end, step, out SunWindow? window, out Fault<RhinoReason>? fault) ? window : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref LocalDateTime start, ref LocalDateTime end, ref Period step) =>
-        validationError = Fault.Rejection(Rule(start, end, step), RhinoReason.Invalid);
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref LocalDateTime start, ref LocalDateTime end, ref Period step)
+        => validationError = Fault.Rejection(Rule(start, end, step), RhinoReason.Invalid);
 
-    private static Fin<Unit> Rule(LocalDateTime start, LocalDateTime end, Period step) =>
-        (Fault.Unless(start <= end, RhinoReason.Invalid, (start, end)),
+    private static Fin<Unit> Rule(LocalDateTime start, LocalDateTime end, Period step)
+        => (Fault.Unless(start <= end, RhinoReason.Invalid, (start, end)),
          Fault.Unless(step.Years is 0 && step.Months is 0 && (step.HasTimeComponent ? !step.HasDateComponent && start.Date == end.Date : start.TimeOfDay == end.TimeOfDay), RhinoReason.Invalid, step)
              .Bind(_ => Conversions.Whole(step.ToDuration(), step.HasTimeComponent ? Duration.FromMinutes(1) : Duration.FromDays(1)))
              .Bind(static count => Fault.Unless(count > 0, RhinoReason.OutOfRange, count)))
@@ -183,8 +183,8 @@ public sealed partial class SunWindow {
 
     // --- [ANIMATION]
 
-    public static Fin<Option<SunWindow>> Read(AnimationProperties properties) =>
-        (properties.CaptureType, Start: new LocalDateTime(properties.StartYear, properties.StartMonth, properties.StartDay, properties.StartHour, properties.StartMinutes, properties.StartSeconds),
+    public static Fin<Option<SunWindow>> Read(AnimationProperties properties)
+        => (properties.CaptureType, Start: new LocalDateTime(properties.StartYear, properties.StartMonth, properties.StartDay, properties.StartHour, properties.StartMinutes, properties.StartSeconds),
             End: new LocalDateTime(properties.EndYear, properties.EndMonth, properties.EndDay, properties.EndHour, properties.EndMinutes, properties.EndSeconds)) switch {
                 (AnimationProperties.CaptureTypes.DaySunStudy, var start, var end) => Validated(start, end, Period.FromMinutes(properties.MinutesBetweenFrames)).Map(Some),
                 (AnimationProperties.CaptureTypes.SeasonalSunStudy, var start, var end) => Validated(start, end, Period.FromDays(properties.DaysBetweenFrames)).Map(Some),

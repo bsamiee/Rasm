@@ -14,16 +14,16 @@ public static class HostPanels {
 
     // --- [PLACEMENT]
 
-    public static IO<Unit> Show(View.Panel row, Panels.FloatPanelMode mode) =>
-        row.Placement.Switch(
+    public static IO<Unit> Show(View.Panel row, Panels.FloatPanelMode mode)
+        => row.Placement.Switch(
             (Panel: row.Identity.GUID, Mode: mode),
             last: static (at, _) => Docked(at.Panel, at.Mode, IO.pure(Option<Guid>.None)),
             into: static (at, into) => Docked(at.Panel, at.Mode, IO.pure(Some(into.DockBar))),
             beside: static (at, beside) => Docked(at.Panel, at.Mode, IO.lift(() => Conversions.Present(Panels.PanelDockBar(beside.Panel)))),
             floating: static (at, _) => Products.Accepted(() => Panels.FloatPanel(at.Panel, at.Mode)));
 
-    private static IO<Unit> Docked(Guid panel, Panels.FloatPanelMode mode, IO<Option<Guid>> dockBar) =>
-        mode switch {
+    private static IO<Unit> Docked(Guid panel, Panels.FloatPanelMode mode, IO<Option<Guid>> dockBar)
+        => mode switch {
             Panels.FloatPanelMode.Show => dockBar.Bind(found => IO.lift(() => found.Match(
                 Some: bar => { Panels.OpenPanel(bar, panel, makeSelectedPanel: true); },
                 None: () => Panels.OpenPanel(panel, makeSelectedPanel: true)))),
@@ -32,18 +32,18 @@ public static class HostPanels {
                 .Bind(shown => Docked(panel, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show, dockBar)),
         };
 
-    public static IO<Unit> Layout(RhinoDoc doc, string name, bool save) =>
-        new Macro(save ? "SaveWindowLayout" : "WindowLayout", [new ScriptStep.Literal(new ScriptValue.Quoted(name)), ScriptStep.Enter]) { Entry = MacroEntry.Input, Scripted = true }.Run(doc);
+    public static IO<Unit> Layout(RhinoDoc doc, string name, bool save)
+        => new Macro(save ? "SaveWindowLayout" : "WindowLayout", [new ScriptStep.Literal(new ScriptValue.Quoted(name)), ScriptStep.Enter]) { Entry = MacroEntry.Input, Scripted = true }.Run(doc);
 
     // --- [ICONS]
 
-    public static IO<Unit> Icon(View.Panel row, IconResource icon) =>
-        Icons.DrawingIcon(icon, IconSlot.PanelTab).Bind(drawn => IO.lift(() => Panels.ChangePanelIcon(row.Identity, drawn)));
+    public static IO<Unit> Icon(View.Panel row, IconResource icon)
+        => Icons.DrawingIcon(icon, IconSlot.PanelTab).Bind(drawn => IO.lift(() => Panels.ChangePanelIcon(row.Identity, drawn)));
 
     // --- [EVENTS]
 
-    public static DocumentEvent<PanelEventArgs> Changed(View.Panel row) =>
-        Subscriptions.Merged(
+    public static DocumentEvent<PanelEventArgs> Changed(View.Panel row)
+        => Subscriptions.Merged(
                 Subscriptions.On<ShowPanelEventArgs>(static h => Panels.Show += h, static h => Panels.Show -= h).Choose(static args => Some<PanelEventArgs>(args)),
                 Subscriptions.On<PanelEventArgs>(static h => Panels.Closed += h, static h => Panels.Closed -= h))
             .Choose(args => Conversions.Present(args.PanelId == row.Identity.GUID, args))
@@ -51,8 +51,8 @@ public static class HostPanels {
 
     // --- [COMMANDS]
 
-    public static CommandDefinition<CommandInput.Run> Command(View.Panel row) =>
-        new(RhinoGet.StringToCommandOptionName(row.Caption), new CommandInput.Run((doc, mode, _) =>
+    public static CommandDefinition<CommandInput.Run> Command(View.Panel row)
+        => new(RhinoGet.StringToCommandOptionName(row.Caption), new CommandInput.Run((doc, mode, _) =>
             (mode is RunMode.Scripted
                 ? Getters.Choice(doc, new GetterRequest<GetOption, Panels.FloatPanelMode>(row.Caption) {
                     Options = toSeq(Enum.GetValues<Panels.FloatPanelMode>()).Map(static action => OptionSpec.Plain(action.ToString(), None, hidden: false, _ => IO.pure(action))),

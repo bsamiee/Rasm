@@ -17,8 +17,8 @@ public static class Solutions {
 
     // --- [EXECUTION]
 
-    public static IO<Solution> Run(Document document, SolutionMode mode) =>
-        (from source in use(static env => CancellationTokenSource.CreateLinkedTokenSource(env.Token))
+    public static IO<Solution> Run(Document document, SolutionMode mode)
+        => (from source in use(static env => CancellationTokenSource.CreateLinkedTokenSource(env.Token))
          from token in cancelToken
          from faults in atomIO(HashMap<SolutionId, Error>())
          from watched in Subscriptions.Inline<SolutionExceptionEventArgs>(h => document.Solution.SolutionFaulted += h, h => document.Solution.SolutionFaulted -= h).Attach(
@@ -40,10 +40,11 @@ public static class Solutions {
                 }))
          select finished).Bracket();
 
-    public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body) =>
-        (from prior in use(static () => SolutionServer.EnableSolutions, prior => {
+    public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
+        => (from prior in use(static () => SolutionServer.EnableSolutions, prior => {
             SolutionServer.EnableSolutions = prior;
-            if (prior) documents.Iter(static document => _ = document.Solution.Start());
+            if (prior)
+                documents.Iter(static document => _ = document.Solution.Start());
         })
          from paused in IO.lift(() => {
              SolutionServer.EnableSolutions = false;
@@ -52,16 +53,16 @@ public static class Solutions {
          from value in body
          select value).Bracket();
 
-    private static Error Cancellation(string subject, CancellationToken token) =>
-        token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(SolutionServer.EnableSolutions ? RhinoReason.Taken : RhinoReason.Declined, subject);
+    private static Error Cancellation(string subject, CancellationToken token)
+        => token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(SolutionServer.EnableSolutions ? RhinoReason.Taken : RhinoReason.Declined, subject);
 }
 
 public static class DocumentFiles {
 
     // --- [FILES]
 
-    public static IO<Document> Load(string path, bool resolvePlugins = true, bool trackFiles = false, Seq<Document> blocking = default) =>
-        (from held in atomIO(Option<Document>.None)
+    public static IO<Document> Load(string path, bool resolvePlugins = true, bool trackFiles = false, Seq<Document> blocking = default)
+        => (from held in atomIO(Option<Document>.None)
          from opened in IO.lift(() => {
              DocumentIO io = new(document: null, trackFiles, reportErrors: false, retainRoot: false, resolvePlugins);
              return io.Open(path, blocking, found => held.Swap(_ => Some(found))) ? Optional(io.Document) : None;
@@ -73,20 +74,20 @@ public static class DocumentFiles {
             static error => error.HasException<UnauthorizedAccessException>() || error.HasException<SecurityException>() || error.HasException<IOException>() || error.HasException<InvalidDataException>(),
             error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, path, inner: error)));
 
-    public static IO<Document> Open(DocumentBag bag, string path) =>
-        from roots in IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Strict())
+    public static IO<Document> Open(DocumentBag bag, string path)
+        => from roots in IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Strict())
         from document in Load(path, trackFiles: true, blocking: roots)
         from pushed in IO.lift(() => ignore(bag.Push(document)))
         select document;
 
-    public static IO<Seq<SessionEntry>> Recoverable =>
-        IO.lift(static () => Optional(SessionFile.TryLoad()).ToSeq()
+    public static IO<Seq<SessionEntry>> Recoverable
+        => IO.lift(static () => Optional(SessionFile.TryLoad()).ToSeq()
             .Bind(static record => toSeq(record.Entries))
             .Filter(static entry => entry is { WasModified: true } and not { Kind: SessionEntryKind.Unnamed, ParentEntryIndex: >= 0 } && File.Exists(entry.AutoSavePath))
             .Strict());
 
-    public static IO<Document> Recover(DocumentBag bag, SessionEntry entry) =>
-        from roots in IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Strict())
+    public static IO<Document> Recover(DocumentBag bag, SessionEntry entry)
+        => from roots in IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Strict())
         from document in roots.Find(root => entry.Kind is SessionEntryKind.Named && string.Equals(root.File.Path, entry.OriginalPath, StringComparison.OrdinalIgnoreCase)).Match(
             Some: static open => IO.pure(open),
             None:
@@ -106,27 +107,27 @@ public static class DocumentFiles {
 
     // --- [NODES]
 
-    public static IO<byte[]> Store(Document document, FileContents contents) =>
-        from node in IO.lift(static () => GrasshopperIO.DataBase.Node.Create("Document"))
+    public static IO<byte[]> Store(Document document, FileContents contents)
+        => from node in IO.lift(static () => GrasshopperIO.DataBase.Node.Create("Document"))
         from stored in IO.lift(() => document.Store(node, contents))
         from bytes in IO.lift(() => GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint: null))
         select bytes;
 
-    public static IO<Document> Read(byte[] bytes) =>
-        IO.lift(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(bytes, pathHint: null)));
+    public static IO<Document> Read(byte[] bytes)
+        => IO.lift(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(bytes, pathHint: null)));
 
     // --- [RELEASE]
 
-    public static IO<Unit> Pop(DocumentBag bag, Document document, bool accept) =>
-        from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document))
+    public static IO<Unit> Pop(DocumentBag bag, Document document, bool accept)
+        => from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document))
         from hidden in IO.lift(() => { document.Display.Enabled = false; })
         from popped in IO.lift(() => ignore(bag.Pop(document, accept)))
         select unit;
 
     // --- [PROGRAMS]
 
-    public static IO<Map<string, ITree>> Evaluate(Document document, Map<string, ITree> inputs) =>
-        (from inner in use(() => GrasshopperIO.IO.Duplicate(document), static held => held.Close())
+    public static IO<Map<string, ITree>> Evaluate(Document document, Map<string, ITree> inputs)
+        => (from inner in use(() => GrasshopperIO.IO.Duplicate(document), static held => held.Close())
          from host in use(static () => Document.NewInertDocument(), static held => held.Close())
          from cluster in DocumentEdits.Add(host, new Cluster { InnerDocument = inner, RelayMessages = true })
          from boundary in IO.lift(() => {
@@ -135,8 +136,8 @@ public static class DocumentFiles {
                      Conversions.Unique(Paired(shouts, cluster.Parameters.Output), static port => port.Name, StringComparer.Ordinal))
                  .Apply(static (inputs, outputs) => (Inputs: toHashMap(inputs), Outputs: outputs)).As();
 
-             static Seq<(string Name, IParameter Parameter)> Paired(IEnumerable<IDocumentObject?> members, Func<int, IParameter> parameter) =>
-                 toSeq(members).Map(static (member, index) => (Member: Optional(member), Index: index)).Choose(slot => slot.Member.Map(found => (found.UserName, parameter(slot.Index)))).Strict();
+             static Seq<(string Name, IParameter Parameter)> Paired(IEnumerable<IDocumentObject?> members, Func<int, IParameter> parameter)
+                 => toSeq(members).Map(static (member, index) => (Member: Optional(member), Index: index)).Choose(slot => slot.Member.Map(found => (found.UserName, parameter(slot.Index)))).Strict();
          })
          from fed in IO.lift(inputs.ToSeq()
              .Traverse(input => boundary.Inputs.Find(input.Key).ToFin(Fault.Of(RhinoReason.Missing, input.Key)).Map(parameter => (Parameter: parameter, Tree: input.Value)))

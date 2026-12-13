@@ -15,8 +15,8 @@ namespace Rasm.Metal.Passes;
 internal sealed record TensorImage(PixelExtent Extent, int Channels) {
     internal int[] Shape => [1, Extent.Height, Extent.Width, Channels];
 
-    internal bool Holds(MPSImage image) =>
-        ((int)image.Width, (int)image.Height, (int)image.FeatureChannels, image.PixelFormat) == (Extent.Width, Extent.Height, Channels, Channels is 1 ? MTLPixelFormat.R32Float : MTLPixelFormat.RGBA32Float);
+    internal bool Holds(MPSImage image)
+        => ((int)image.Width, (int)image.Height, (int)image.FeatureChannels, image.PixelFormat) == (Extent.Width, Extent.Height, Channels, Channels is 1 ? MTLPixelFormat.R32Float : MTLPixelFormat.RGBA32Float);
 }
 
 internal abstract record GraphPass {
@@ -69,6 +69,7 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
             foreach (MPSGraphShapedType? type in types)
                 type?.Dispose();
         }
+
         return Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
             .Apply((feedOrder, targetOrder) => new Executable(compiled, feedOrder, targetOrder)).As()
             .ToFin(Fault.Of(MetalReason.Refused, pass))).Run().MapFail(error => {
@@ -77,8 +78,8 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
             });
     }
 
-    private static Option<Seq<int>> Ordered(MPSGraphTensor[]? ordered, Seq<MPSGraphTensor> stated) =>
-        Optional(ordered)
+    private static Option<Seq<int>> Ordered(MPSGraphTensor[]? ordered, Seq<MPSGraphTensor> stated)
+        => Optional(ordered)
             .Filter(tensors => tensors.Length == stated.Count)
             .Bind(tensors => toSeq(tensors).Traverse(tensor => toSeq(stated.Index()).Filter(entry => entry.Item.Handle == tensor.Handle) switch {
                 [var only] => Some(only.Index),
@@ -101,8 +102,8 @@ internal static class Tensors {
 
         // --- [ENCODING]
 
-        internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets) =>
-            (from counted in IO.lift(Fault.Unless(
+        internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
+            => (from counted in IO.lift(Fault.Unless(
                  (pass.Feeds.Count, pass.Targets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch, (pass.Feeds.Count, feeds.Count, pass.Targets.Count, targets.Count)))
              from _ in IO.lift((pass.Feeds.Zip(feeds) + pass.Targets.Zip(targets))
                  .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
@@ -123,8 +124,8 @@ internal static class Tensors {
              select unit).Bracket();
     }
 
-    private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images) =>
-        images.TraverseM(static image =>
+    private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images)
+        => images.TraverseM(static image =>
             from view in image.Texture.Wrap()
             from batch in use(() => NSArray<MPSImage>.FromNSObjects(view))
             from data in use(() => new MPSGraphTensorData(batch))
@@ -193,18 +194,18 @@ internal static class Tensors {
 
         // --- [BORDERS]
 
-        internal MPSGraphTensor Pad(MPSGraphTensor image, PixelExtent extent, Margins margins, WrapMode border) =>
-            border.Switch((Graph: graph, Image: image, Extent: extent, Margins: margins),
+        internal MPSGraphTensor Pad(MPSGraphTensor image, PixelExtent extent, Margins margins, WrapMode border)
+            => border.Switch((Graph: graph, Image: image, Extent: extent, Margins: margins),
                 black: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.Constant, state.Margins.Before, state.Margins.After, 0d, name: null),
                 clamp: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.ClampToEdge, state.Margins.Before, state.Margins.After, 0d, name: null),
                 periodic: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, static (at, size) => Cycled(at, size)),
                 mirror: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, static (at, size) => Cycled(at, 2 * size) switch { var turn => int.Min(turn, (2 * size) - 1 - turn) }));
 
-        private MPSGraphTensor Gather(MPSGraphTensor image, PixelExtent extent, Margins margins, Func<int, int, int> wrap) =>
-            graph.Pick(graph.Pick(image, graph.Positions(margins.Left, extent.Width, margins.Right, wrap), 2), graph.Positions(margins.Top, extent.Height, margins.Bottom, wrap), 1);
+        private MPSGraphTensor Gather(MPSGraphTensor image, PixelExtent extent, Margins margins, Func<int, int, int> wrap)
+            => graph.Pick(graph.Pick(image, graph.Positions(margins.Left, extent.Width, margins.Right, wrap), 2), graph.Positions(margins.Top, extent.Height, margins.Bottom, wrap), 1);
 
-        private MPSGraphTensor Positions(int before, int size, int after, Func<int, int, int> wrap) =>
-            graph.Values([.. Enumerable.Range(-before, before + size + after).Select(at => wrap(at, size))], MPSDataType.Int32);
+        private MPSGraphTensor Positions(int before, int size, int after, Func<int, int, int> wrap)
+            => graph.Values([.. Enumerable.Range(-before, before + size + after).Select(at => wrap(at, size))], MPSDataType.Int32);
     }
 
     private static int Cycled(int at, int period) => ((at % period) + period) % period;

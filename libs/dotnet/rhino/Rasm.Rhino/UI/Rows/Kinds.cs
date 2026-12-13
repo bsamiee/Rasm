@@ -39,8 +39,8 @@ public sealed record RowCells(Control Value, IO<Unit> Show) {
 internal sealed record RealizedRow(RowCells Cells, Func<Row, IO<Unit>> Restate);
 
 public sealed record Row {
-    private Row(string label, RowShape shape, object kind, Func<LocalizeStringPair, RowScope, IO<RealizedRow>> realize) =>
-        (Label, Shape, Kind, Realize) = (label, shape, kind, realize);
+    private Row(string label, RowShape shape, object kind, Func<LocalizeStringPair, RowScope, IO<RealizedRow>> realize)
+        => (Label, Shape, Kind, Realize) = (label, shape, kind, realize);
 
     public string Label { get; }
     public RowShape Shape { get; }
@@ -52,8 +52,8 @@ public sealed record Row {
     internal object Kind { get; }
     internal Func<LocalizeStringPair, RowScope, IO<RealizedRow>> Realize { get; }
 
-    public static Row Of<TKind>(string label, TKind kind) where TKind : IRow<TKind> =>
-        new(label, kind.Shape, kind, (caption, scope) =>
+    public static Row Of<TKind>(string label, TKind kind) where TKind : IRow<TKind>
+        => new(label, kind.Shape, kind, (caption, scope) =>
             from latest in atomIO(kind)
             from cells in TKind.Realize(latest.ValueIO, caption, scope)
             from shown in cells.Show
@@ -69,8 +69,8 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
 
     public RowShape Shape { get; init; } = RowShape.Nested;
 
-    public static IO<RowCells> Realize(IO<GroupRow> latest, LocalizeStringPair label, RowScope scope) =>
-        from first in latest
+    public static IO<RowCells> Realize(IO<GroupRow> latest, LocalizeStringPair label, RowScope scope)
+        => from first in latest
         let stored = scope.Settings.Map(node => Preference.Setting(node.Child("Groups"), label.English, first.Expanded, hidden: true))
         from expanded in stored.Map(static held => held.Read).IfNone(IO.pure(first.Expanded))
         from table in RowTable.Made(scope)
@@ -89,8 +89,8 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
 public sealed record CommandRow(Command<Invoke> Command) : IRow<CommandRow> {
     public RowShape Shape { get; init; } = RowShape.Unlabeled;
 
-    public static IO<RowCells> Realize(IO<CommandRow> latest, LocalizeStringPair label, RowScope scope) =>
-        from first in latest
+    public static IO<RowCells> Realize(IO<CommandRow> latest, LocalizeStringPair label, RowScope scope)
+        => from first in latest
         from button in CommandControl.Button(first.Command, IconSlot.PanelButton, scope)
         select new RowCells(button.Control, button.Refresh);
 }

@@ -13,8 +13,8 @@ public sealed class WidgetInput<TState> {
     // --- [STATE]
 
     private WidgetInput(
-        AbstractParameter parameter, Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> read, Func<TState, TState, bool> same, Action<HashMap<WidgetAddress, TState>> write) =>
-        (Parameter, Read, Same, Write) = (parameter, read, same, write);
+        AbstractParameter parameter, Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> read, Func<TState, TState, bool> same, Action<HashMap<WidgetAddress, TState>> write)
+        => (Parameter, Read, Same, Write) = (parameter, read, same, write);
 
     internal AbstractParameter Parameter { get; }
 
@@ -28,15 +28,15 @@ public sealed class WidgetInput<TState> {
 
     // --- [CONSTRUCTION]
 
-    internal static WidgetInput<TState> Of<T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
-        new(
+    internal static WidgetInput<TState> Of<T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull
+        => new(
             parameter,
             (access, index, at, state) => (access.GetTree(index, out Tree<T> tree) ? At(tree, at) : None).Match(Some: value => set(state, value), None: () => state),
             (left, right) => EqualityComparer<T>.Default.Equals(get(left), get(right)),
             states => parameter.PersistentData = Stored(parameter.PersistentData, states.Map(get)));
 
-    private static Option<T> At<T>(Tree<T> tree, WidgetAddress at) where T : notnull =>
-        tree.PathCount is 0 ? None : tree.Twigs[int.Min(at.Twig, tree.PathCount - 1)] switch {
+    private static Option<T> At<T>(Tree<T> tree, WidgetAddress at) where T : notnull
+        => tree.PathCount is 0 ? None : tree.Twigs[int.Min(at.Twig, tree.PathCount - 1)] switch {
             { LeafCount: 0 } => None,
             var twig => int.Min(at.Item, twig.LeafCount - 1) switch {
                 var item => twig.NullAt(item) ? None : Some(twig.ItemAt(item)),

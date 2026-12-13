@@ -12,8 +12,8 @@ public abstract partial record ProjectionTargets {
     public sealed record OnBreps(Seq<Brep> Breps, Vector3d Direction) : ProjectionTargets;
 
     public sealed record OnPlane(Plane Plane, Option<Vector3d> Along) : ProjectionTargets {
-        internal Fin<Transform> Projection =>
-            Along.Match(Some: along => Transform.ProjectAlong(Plane, along), None: () => Transform.PlanarProjection(Plane)) switch {
+        internal Fin<Transform> Projection
+            => Along.Match(Some: along => Transform.ProjectAlong(Plane, along), None: () => Transform.PlanarProjection(Plane)) switch {
                 var xform => Fault.Unless(!xform.IsIdentity, RhinoReason.Invalid, Along).Map(_ => xform),
             };
     }
@@ -25,8 +25,8 @@ public static class TargetProjections {
 
     // --- [POINTS]
 
-    public static IO<Seq<(Point3d Point, int Index)>> Points(Tolerances tolerances, ProjectionTargets targets, Seq<Point3d> points) =>
-        targets.Switch(
+    public static IO<Seq<(Point3d Point, int Index)>> Points(Tolerances tolerances, ProjectionTargets targets, Seq<Point3d> points)
+        => targets.Switch(
             (Points: points, tolerances.Absolute),
             onMeshes: static (at, target) => MeshIntersections.Points(() => (Intersection.ProjectPointsToMeshesEx(target.Meshes, at.Points, target.Direction, at.Absolute, out int[] sources), sources)),
             onBreps: static (at, target) => MeshIntersections.Points(() => (Intersection.ProjectPointsToBrepsEx(target.Breps, at.Points, target.Direction, at.Absolute, out int[] sources), sources)),
@@ -34,8 +34,8 @@ public static class TargetProjections {
 
     // --- [CURVES]
 
-    public static IO<Seq<(Curve Curve, Option<int> Source, Option<int> Target)>> Curves(Tolerances tolerances, ProjectionTargets targets, Seq<Curve> curves, bool loose) =>
-        targets.Switch(
+    public static IO<Seq<(Curve Curve, Option<int> Source, Option<int> Target)>> Curves(Tolerances tolerances, ProjectionTargets targets, Seq<Curve> curves, bool loose)
+        => targets.Switch(
             (Curves: curves, tolerances.Absolute, Loose: loose),
             onMeshes: static (at, target) => Products.Many(() => Curve.ProjectToMesh(at.Curves, target.Meshes, target.Direction, at.Absolute, at.Loose))
                 .Map(static projected => projected.Map(static curve => (Curve: curve, Source: Option<int>.None, Target: Option<int>.None)).Strict()),

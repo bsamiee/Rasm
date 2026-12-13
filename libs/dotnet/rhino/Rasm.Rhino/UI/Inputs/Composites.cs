@@ -14,8 +14,8 @@ public sealed record PointRow(Option<Point3d> Value, Func<Edit<Point3d>, IO<Unit
 
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<PointRow> latest, LocalizeStringPair label, RowScope scope) =>
-        from first in latest
+    public static IO<RowCells> Realize(IO<PointRow> latest, LocalizeStringPair label, RowScope scope)
+        => from first in latest
         from doc in scope.DocumentIO
         from fields in Seq(0, 1, 2).TraverseM(_ =>
             from field in use(static () => Values.Fielded(new NumericUpDownWithUnitParsing()))
@@ -36,8 +36,8 @@ public sealed record PointRow(Option<Point3d> Value, Func<Edit<Point3d>, IO<Unit
 public sealed record DateSpanRow(Option<DateInterval> Value, DateInterval Limits, Func<Edit<DateInterval>, IO<Unit>> Edited) : IRow<DateSpanRow> {
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<DateSpanRow> latest, LocalizeStringPair label, RowScope scope) =>
-        from first in latest
+    public static IO<RowCells> Realize(IO<DateSpanRow> latest, LocalizeStringPair label, RowScope scope)
+        => from first in latest
         from start in use(static () => new DateTimePicker { Mode = DateTimePickerMode.Date })
         from end in use(static () => new DateTimePicker { Mode = DateTimePickerMode.Date })
         from showStart in Values.Bound(start, Dated(start), static _ => false, None, first.Value.Map(static span => span.Start), edit =>
@@ -55,6 +55,6 @@ public sealed record DateSpanRow(Option<DateInterval> Value, DateInterval Limits
             from endShown in showEnd(row.Value.Map(static span => span.End))
             select unit);
 
-    private static BindableBinding<DateTimePicker, Option<LocalDate>> Dated(DateTimePicker picker) =>
-        picker.ValueBinding.Convert(static held => Optional(held).Map(LocalDate.FromDateTime), static held => held.Map(static day => day.ToDateTimeUnspecified()).ToNullable());
+    private static BindableBinding<DateTimePicker, Option<LocalDate>> Dated(DateTimePicker picker)
+        => picker.ValueBinding.Convert(static held => Optional(held).Map(LocalDate.FromDateTime), static held => held.Map(static day => day.ToDateTimeUnspecified()).ToNullable());
 }

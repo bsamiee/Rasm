@@ -38,22 +38,22 @@ public sealed record DefinitionLink : IEdge<LinkedModel> {
 
     // --- [CONSTRUCTION]
 
-    internal DefinitionLink(LinkedModel source, LinkedModel.Stored target, InstanceDefinitionGeometry definition) =>
-        (Source, Target, Definition, Name, Units, Status) = (source, target, definition.Id, definition.Name, definition.UnitSystem,
+    internal DefinitionLink(LinkedModel source, LinkedModel.Stored target, InstanceDefinitionGeometry definition)
+        => (Source, Target, Definition, Name, Units, Status) = (source, target, definition.Id, definition.Name, definition.UnitSystem,
             Optional(definition as InstanceDefinition).Map(static row => row.ArchiveFileStatus));
 }
 
 public sealed record LinkReading(UnitSystem Units, Option<string> Log, Seq<DefinitionLink> Links);
 
 public sealed record LinkClosure(LinkedModel Root, ArrayBidirectionalGraph<LinkedModel, DefinitionLink> Graph, HashMap<LinkedModel, Fin<LinkReading>> Readings) {
-    public Seq<(DefinitionLink Link, Error Error)> Broken =>
-        toSeq(Graph.Edges).Choose(edge => Readings[edge.Target].Match(
+    public Seq<(DefinitionLink Link, Error Error)> Broken
+        => toSeq(Graph.Edges).Choose(edge => Readings[edge.Target].Match(
             Succ: static _ => Option<(DefinitionLink Link, Error Error)>.None, Fail: error => Some((Link: edge, Error: error))));
 
     public Seq<DefinitionLink> Stale => toSeq(Graph.Edges).Filter(static edge => edge.Outdated);
 
-    public Seq<(DefinitionLink Link, UnitSystem FileUnits)> Mismatched =>
-        from edge in toSeq(Graph.Edges)
+    public Seq<(DefinitionLink Link, UnitSystem FileUnits)> Mismatched
+        => from edge in toSeq(Graph.Edges)
         from reading in Readings[edge.Target].ToSeq()
         where reading.Units != edge.Units
         select (Link: edge, FileUnits: reading.Units);
@@ -70,8 +70,8 @@ public static class Links {
     // --- [LAYERS]
 
     [SupportedOSPlatform("macos")]
-    public static IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default) =>
-        IO.lift(() => DocumentRows.Read<Seq<LinkedLayer>>(definition, context => ReadLayers(doc, definition, nested, context))).OnUiThread();
+    public static IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
+        => IO.lift(() => DocumentRows.Read<Seq<LinkedLayer>>(definition, context => ReadLayers(doc, definition, nested, context))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status ReadLayers(RhinoDoc doc, Guid definition, Seq<Guid> nested, nint context) {
@@ -81,16 +81,16 @@ public static class Links {
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveLayers(void* context, rasm_rhino_linked_layer* rows, nuint count) =>
-        DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_linked_layer>(rows, checked((int)count)).ToArray())
+    private static unsafe void ReceiveLayers(void* context, rasm_rhino_linked_layer* rows, nuint count)
+        => DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_linked_layer>(rows, checked((int)count)).ToArray())
             .Map(static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current))).Strict());
 
-    private static LayerLook Look(rasm_rhino_layer_look row) =>
-        new(Color.FromArgb(unchecked((int)row.color.argb)), row.visible is not 0, row.linetype_index);
+    private static LayerLook Look(rasm_rhino_layer_look row)
+        => new(Color.FromArgb(unchecked((int)row.color.argb)), row.visible is not 0, row.linetype_index);
 
     [SupportedOSPlatform("macos")]
-    public static IO<Unit> Reset(RhinoDoc doc, Guid definition, Seq<Guid> nested = default, Option<Seq<Guid>> layers = default) =>
-        (from owner in use(Products.Of(() => doc.InstanceDefinitions.Find(definition, ignoreDeletedInstanceDefinitions: true)))
+    public static IO<Unit> Reset(RhinoDoc doc, Guid definition, Seq<Guid> nested = default, Option<Seq<Guid>> layers = default)
+        => (from owner in use(Products.Of(() => doc.InstanceDefinitions.Find(definition, ignoreDeletedInstanceDefinitions: true)))
          from linked in IO.lift(Fault.Unless(owner.IsLinkedType, RhinoReason.Unsupported, definition))
          from current in Layers(doc, definition, nested)
          let byId = toHashMap(current.Map(static layer => (layer.Id, layer)))
@@ -113,31 +113,31 @@ public static class Links {
          select unit).Bracket().OnUiThread();
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default) =>
-        IO.lift(() => {
+    public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
+        => IO.lift(() => {
             using StringWrapper? text = name.Map(static held => new StringWrapper(held)).ValueUnsafe();
             return NativeMethods.rasm_rhino_document_block_keep(doc.RuntimeSerialNumber, definition, (void*)(text?.ConstPointer ?? 0)).ToFin(definition, unit);
         }).OnUiThread();
 
     // --- [CLOSURE]
 
-    public static IO<LinkClosure> Closure(LinkedModel root) =>
-        Graphs.Reached(root, Read, static reading => reading.Links).Map(reached => new LinkClosure(root, reached.Graph, reached.Readings));
+    public static IO<LinkClosure> Closure(LinkedModel root)
+        => Graphs.Reached(root, Read, static reading => reading.Links).Map(reached => new LinkClosure(root, reached.Graph, reached.Readings));
 
-    private static IO<LinkReading> Read(LinkedModel model) =>
-        model.Switch(
+    private static IO<LinkReading> Read(LinkedModel model)
+        => model.Switch(
             opened: static opened => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(opened.Document)))
                 .Map(doc => new LinkReading(doc.ModelUnitSystem, None, Linked(opened, Conversions.Present(doc.Path), doc.InstanceDefinitions.GetList(ignoreDeleted: true)))),
             stored: static stored => IO.lift(() => InputPath.Of(stored.Path)).Bind(path => Archives.Read(
                 new ArchiveSource.Located(path, File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, File3dm.ObjectTypeFilter.InstanceReference),
                 read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnitSystem, read.Log, Linked(stored, Some(stored.Path), read.Model.AllInstanceDefinitions))))));
 
-    private static Seq<DefinitionLink> Linked(LinkedModel source, Option<string> holder, IEnumerable<InstanceDefinitionGeometry> definitions) =>
-        Conversions.Rows(definitions).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
+    private static Seq<DefinitionLink> Linked(LinkedModel source, Option<string> holder, IEnumerable<InstanceDefinitionGeometry> definitions)
+        => Conversions.Rows(definitions).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
             .Map(definition => new DefinitionLink(source, new LinkedModel.Stored(Resolved(holder, definition).IfNone(definition.SourceArchive)), definition)).Strict();
 
-    private static Option<string> Resolved(Option<string> holder, InstanceDefinitionGeometry definition) =>
-        Conversions.Present(definition.SourceArchive).Filter(File.Exists)
+    private static Option<string> Resolved(Option<string> holder, InstanceDefinitionGeometry definition)
+        => Conversions.Present(definition.SourceArchive).Filter(File.Exists)
         || (from relative in Conversions.Present(definition.SourceArchiveRelativePath)
             from folder in holder.Bind(static path => Optional(Path.GetDirectoryName(path)))
             select Path.GetFullPath(relative.Replace('\\', Path.DirectorySeparatorChar), folder)).Filter(File.Exists)
@@ -145,22 +145,22 @@ public static class Links {
 
     // --- [UPDATES]
 
-    public static IO<Committed<Seq<Guid>>> Update(RhinoDoc doc, bool repair, Option<bool> relative, bool reload, string name, RedrawPolicy redraw) =>
-        from pending in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
+    public static IO<Committed<Seq<Guid>>> Update(RhinoDoc doc, bool repair, Option<bool> relative, bool reload, string name, RedrawPolicy redraw)
+        => from pending in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
             .Map(definition => (definition.Id, Writes: Pending(doc, definition, repair, relative, reload))).Filter(static row => !row.Writes.IsEmpty).Strict())
         from committed in Commits.Commit(doc, name, redraw, pending.TraverseM(static row => row.Writes.TraverseM(static write => write).As().Map(_ => row.Id)).As())
         select committed;
 
-    internal static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, InputPath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, bool relative) =>
-        (from folder in IO.lift(() => relative
+    internal static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, InputPath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, bool relative)
+        => (from folder in IO.lift(() => relative
              ? Conversions.Present(doc.Path).Bind(static held => Optional(Path.GetDirectoryName(held))).ToFin(Fault.Of(RhinoReason.Unqualified, doc.Name)).Map(Some)
              : Option<string>.None)
          from reference in use(Products.Of(() => FileReference.CreateFromFullAndRelativePaths(path, folder.Map(held => Path.GetRelativePath(held, path)).ValueUnsafe())))
          from modified in Products.Accepted(() => doc.InstanceDefinitions.ModifySourceArchive(definition.Index, reference, type, style, quiet: true))
          select modified).Bracket();
 
-    private static Seq<IO<Unit>> Pending(RhinoDoc doc, InstanceDefinition definition, bool repair, Option<bool> relative, bool reload) =>
-        (Found: File.Exists(definition.SourceArchive), Relative: Conversions.Present(definition.SourceArchiveRelativePath).IsSome) switch {
+    private static Seq<IO<Unit>> Pending(RhinoDoc doc, InstanceDefinition definition, bool repair, Option<bool> relative, bool reload)
+        => (Found: File.Exists(definition.SourceArchive), Relative: Conversions.Present(definition.SourceArchiveRelativePath).IsSome) switch {
             var held => [
                 .. (held.Found ? Conversions.Present(relative.Exists(wanted => wanted != held.Relative), definition.SourceArchive)
                     : repair ? Resolved(Conversions.Present(doc.Path), definition)

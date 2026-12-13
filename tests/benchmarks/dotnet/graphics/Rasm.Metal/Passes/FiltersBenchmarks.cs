@@ -37,6 +37,6 @@ public class FiltersBenchmarks : FramePassBenchmarks {
     [GlobalSetup]
     public void Prepare() => Start(new PixelPass.Filtered(new PixelPass.Frame(), Case.Filter), MetalFixtures.Plates(Size.Extent, [221u, 222u]));
 
-    private static ImageFilter.BokehGather Bokeh(double radius) =>
-        new(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d, new PixelPass.Point(new PixelPass.Frame(), new ColorTransform.Affine(Matrix4x4.CreateScale((float)radius / 6f))), 1d, radius);
+    private static ImageFilter.BokehGather Bokeh(double radius)
+        => new(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d, new PixelPass.Point(new PixelPass.Frame(), new ColorTransform.Affine(Matrix4x4.CreateScale((float)radius / 6f))), 1d, radius);
 }

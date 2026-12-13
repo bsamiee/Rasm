@@ -77,8 +77,8 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
     [InlineData("10,20,30.5")]
     [InlineData("NaN,20,30")]
     [InlineData("10,Infinity,30")]
-    public void ModeValueColourRejectsNonByteChannelsWithoutThrowing(string host) =>
-        Assert.False(new ModeValue.Colour(Color.FromArgb(10, 20, 30)).Holds(host, None));
+    public void ModeValueColourRejectsNonByteChannelsWithoutThrowing(string host)
+        => Assert.False(new ModeValue.Colour(Color.FromArgb(10, 20, 30)).Holds(host, None));
 
     // --- [MODE_TABLE_INI]
 

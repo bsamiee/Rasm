@@ -26,11 +26,11 @@ public static class Framing {
 
     // --- [SIZES]
 
-    public static Seq<RenderSize> Sizes(RhinoSettings settings, Size screenPort) =>
-        [new(Some(screenPort), Viewport: true), new(None, Viewport: false), .. toSeq(settings.GetCustomRenderSizes()).Map(static size => new RenderSize(Some(size), Viewport: false))];
+    public static Seq<RenderSize> Sizes(RhinoSettings settings, Size screenPort)
+        => [new(Some(screenPort), Viewport: true), new(None, Viewport: false), .. toSeq(settings.GetCustomRenderSizes()).Map(static size => new RenderSize(Some(size), Viewport: false))];
 
-    public static IO<Unit> Choose(RenderSettingsSource.Section section, RenderSize size) =>
-        from sized in RenderSettingsSource.Edit(section, scope => IO.lift(() => {
+    public static IO<Unit> Choose(RenderSettingsSource.Section section, RenderSize size)
+        => from sized in RenderSettingsSource.Edit(section, scope => IO.lift(() => {
             scope.Settings.UseViewportSize = size.Viewport;
             size.Size.Iter(pixels => scope.Settings.ImageSize = pixels);
         }))
@@ -39,14 +39,14 @@ public static class Framing {
 
     // --- [GUIDES]
 
-    public static Option<Rectangle> Action(SafeFrame frame, Size size) =>
-        Guide(size, frame.Enabled && frame.ActionFrameOn, frame.ActionFrameXScale, frame.ActionFrameLinked ? frame.ActionFrameXScale : frame.ActionFrameYScale);
+    public static Option<Rectangle> Action(SafeFrame frame, Size size)
+        => Guide(size, frame.Enabled && frame.ActionFrameOn, frame.ActionFrameXScale, frame.ActionFrameLinked ? frame.ActionFrameXScale : frame.ActionFrameYScale);
 
-    public static Option<Rectangle> Title(SafeFrame frame, Size size) =>
-        Guide(size, frame.Enabled && frame.TitleFrameOn, frame.TitleFrameXScale, frame.TitleFrameLinked ? frame.TitleFrameXScale : frame.TitleFrameYScale);
+    public static Option<Rectangle> Title(SafeFrame frame, Size size)
+        => Guide(size, frame.Enabled && frame.TitleFrameOn, frame.TitleFrameXScale, frame.TitleFrameLinked ? frame.TitleFrameXScale : frame.TitleFrameYScale);
 
-    private static Option<Rectangle> Guide(Size size, bool on, double x, double y) =>
-        Conversions.Present(on, Rectangle.FromLTRB(Edge(size.Width, (1d - x) / 2d), Edge(size.Height, (1d - y) / 2d), Edge(size.Width, (1d + x) / 2d), Edge(size.Height, (1d + y) / 2d)));
+    private static Option<Rectangle> Guide(Size size, bool on, double x, double y)
+        => Conversions.Present(on, Rectangle.FromLTRB(Edge(size.Width, (1d - x) / 2d), Edge(size.Height, (1d - y) / 2d), Edge(size.Width, (1d + x) / 2d), Edge(size.Height, (1d + y) / 2d)));
 
     private static int Edge(int side, double fraction) => (int)((float)fraction * side);
 }

@@ -25,44 +25,44 @@ public static class Products {
 
     // --- [PRODUCTS]
 
-    public static IO<T> Of<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(() => Checked(call(), (member, line), None));
+    public static IO<T> Of<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => IO.lift(() => Checked(call(), (member, line), None));
 
-    public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(() => call() switch { var (product, answer) => Checked(product, (member, line), None).Map(held => (held, answer)) });
+    public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => IO.lift(() => call() switch { var (product, answer) => Checked(product, (member, line), None).Map(held => (held, answer)) });
 
-    public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(() => Optional(call()).Traverse(held => Checked(held, (member, line), None)).As());
+    public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => IO.lift(() => Optional(call()).Traverse(held => Checked(held, (member, line), None)).As());
 
-    public static IO<Seq<T>> Many<T>(Func<IEnumerable<T?>?> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(() => Listed(call(), (member, line), required));
+    public static IO<Seq<T>> Many<T>(Func<IEnumerable<T?>?> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => IO.lift(() => Listed(call(), (member, line), required));
 
-    public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(Func<(IEnumerable<T?>? Values, TOut Out)> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(() => call() switch { var (products, answer) => Listed(products, (member, line), required).Map(rows => (rows, answer)) });
+    public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(Func<(IEnumerable<T?>? Values, TOut Out)> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => IO.lift(() => call() switch { var (products, answer) => Listed(products, (member, line), required).Map(rows => (rows, answer)) });
 
-    public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        IO.lift(() => call() switch { var (accepted, answer) => Fault.Unless(accepted, RhinoReason.Declined, (member, line)).Map(_ => answer) });
+    public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => IO.lift(() => call() switch { var (accepted, answer) => Fault.Unless(accepted, RhinoReason.Declined, (member, line)).Map(_ => answer) });
 
-    public static IO<Unit> Accepted(Func<bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, (member, line)));
+    public static IO<Unit> Accepted(Func<bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, (member, line)));
 
-    public static IO<T> Copied<T>(T source, Action<T>? prepare = null) where T : GeometryBase =>
-        OnGeometry([source],
+    public static IO<T> Copied<T>(T source, Action<T>? prepare = null) where T : GeometryBase
+        => OnGeometry([source],
             (from copy in Acquired(IO.lift(() => Conversions.Required(source.Duplicate(), subject: source.ObjectType)))
              from typed in IO.lift(Conversions.Cast<T>(copy, source.ObjectType))
              from prepared in IO.lift(() => prepare?.Invoke(typed))
              select typed).BracketFail());
 
-    internal static IO<T> OnGeometry<T>(Seq<GeometryBase> sources, IO<T> work) =>
-        IO.lift(() => sources.Exists(static geometry => geometry.IsDocumentControlled)).Bind(held => held ? work.OnUiThread() : work);
+    internal static IO<T> OnGeometry<T>(Seq<GeometryBase> sources, IO<T> work)
+        => IO.lift(() => sources.Exists(static geometry => geometry.IsDocumentControlled)).Bind(held => held ? work.OnUiThread() : work);
 
-    private static Fin<Seq<T>> Listed<T>(IEnumerable<T?>? products, (string Member, int Line) caller, bool required) where T : class =>
-        Optional(products).Map(static rows => toSeq(rows).Strict()).Filter(rows => !required || !rows.IsEmpty)
+    private static Fin<Seq<T>> Listed<T>(IEnumerable<T?>? products, (string Member, int Line) caller, bool required) where T : class
+        => Optional(products).Map(static rows => toSeq(rows).Strict()).Filter(rows => !required || !rows.IsEmpty)
             .ToFin(Fault.Of(RhinoReason.Missing, caller))
             .Bind(rows => Each(rows, (row, index) => Checked(row, caller, index)));
 
-    private static Fin<T> Checked<T>(T? product, (string Member, int Line) caller, Option<int> index) where T : class =>
-        product switch {
+    private static Fin<T> Checked<T>(T? product, (string Member, int Line) caller, Option<int> index) where T : class
+        => product switch {
             null => Fault.Of(RhinoReason.Missing, caller, index),
             CommonObject geometry when !geometry.IsValidWithLog(out string log) => Fault.Of(RhinoReason.Invalid, caller, index, Error.New(log)),
             var held => held,
@@ -71,33 +71,33 @@ public static class Products {
     // --- [SCOPES]
 
     internal static IO<T> Scoped<T>(
-        Func<T> call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0) =>
-        (from risky in use(() => new RiskyAction(member, file, caller, line))
+        Func<T> call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0)
+        => (from risky in use(() => new RiskyAction(member, file, caller, line))
          from value in IO.lift(call)
          select value).Bracket();
 
     internal static IO<Unit> Scoped(
-        Action call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0) =>
-        Scoped(fun(call), member, file, caller, line);
+        Action call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0)
+        => Scoped(fun(call), member, file, caller, line);
 
     // --- [CALLBACKS]
 
-    public static IO<T> Captured<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        from answer in atomIO(Option<Fin<T>>.None)
+    public static IO<T> Captured<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => from answer in atomIO(Option<Fin<T>>.None)
         from hosted in host(value => answer.Swap(_ => Some(value)))
         from value in IO.lift(answer.Value.ToFin(Fault.Of(RhinoReason.Missing, (member, line))).Bind(static result => result))
         select value;
 
-    public static IO<T> Captured<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        Captured<T>(answer => IO.lift(() => host(args => answer(Session.RunSafe(body(args), CancellationToken.None)))), member, line);
+    public static IO<T> Captured<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => Captured<T>(answer => IO.lift(() => host(args => answer(Session.RunSafe(body(args), CancellationToken.None)))), member, line);
 
     // --- [TRAVERSALS]
 
-    public static Fin<Seq<T>> Each<TItem, T>(Seq<TItem> items, Func<TItem, int, Fin<T>> element) =>
-        items.Map(element).Strict().Traverse(static answer => answer).As();
+    public static Fin<Seq<T>> Each<TItem, T>(Seq<TItem> items, Func<TItem, int, Fin<T>> element)
+        => items.Map(element).Strict().Traverse(static answer => answer).As();
 
-    public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects) =>
-        effects.Map<K<IO, T>>(static effect => effect).PartitionFallible<Error, IO, T>().As()
+    public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects)
+        => effects.Map<K<IO, T>>(static effect => effect).PartitionFallible<Error, IO, T>().As()
             .Bind(static outcome => outcome.Fails.IsEmpty ? IO.pure(outcome.Succs) : IO.fail<Seq<T>>(Error.Many(outcome.Fails)));
 
     // --- [RELEASES]
@@ -106,14 +106,14 @@ public static class Products {
 
     public static IO<Unit> Released(IO<Unit> release) => Acquired(IO.lift(static () => new object()), _ => release).Map(unit);
 
-    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value) =>
-        IO.lift(read).Bind(prior => Released(() => write(prior)) >> IO.lift(() => write(value)));
+    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value)
+        => IO.lift(read).Bind(prior => Released(() => write(prior)) >> IO.lift(() => write(value)));
 
     // --- [CELLS]
 
     extension<T>(Ref<T> cell) {
-        public IO<T> Exchange(Func<T, T> next) =>
-            atomicIO(() => {
+        public IO<T> Exchange(Func<T, T> next)
+            => atomicIO(() => {
                 T held = cell.Value;
                 cell.Value = next(held);
                 return held;
@@ -124,8 +124,8 @@ public static class Products {
 
     public static IO<T> Acquired<T>(IO<T> acquire) where T : IDisposable => Acquired(acquire, static held => IO.lift(held.Dispose));
 
-    public static IO<T> Acquired<T>(IO<T> acquire, Func<T, IO<Unit>> release) =>
-        IO.env.Bind(environment => {
+    public static IO<T> Acquired<T>(IO<T> acquire, Func<T, IO<Unit>> release)
+        => IO.env.Bind(environment => {
             Func<T, IO<Unit>>? remaining = release;
             return use(acquire.Scoped(environment), value => IO.lift(() => Interlocked.Exchange(ref remaining, value: null))
                 .Bind(close => close is null ? unitIO : close(value))).Uninterruptible();
@@ -133,22 +133,22 @@ public static class Products {
 
     public static IO<Option<T>> Acquired<T>(IO<Option<T>> acquire) where T : IDisposable => Acquired(acquire.Map(static found => found.ToSeq())).Map(static held => held.Head);
 
-    public static IO<Seq<T>> Acquired<T>(IO<Seq<T>> acquire) where T : IDisposable =>
-        IO.env.Bind(environment =>
+    public static IO<Seq<T>> Acquired<T>(IO<Seq<T>> acquire) where T : IDisposable
+        => IO.env.Bind(environment =>
             (from rows in acquire.Scoped(environment)
              from registered in Released(Each(toSeq(rows.DistinctBy(static row => row, ReferenceEqualityComparer.Instance))
                  .Map(static row => IO.lift(row.Dispose))).Map(unit))
              select rows).Uninterruptible());
 
-    public static IO<Owned<T>> Owned<T>(IO<T> body) =>
-        IO.env.Bind(parent => Acquired(
+    public static IO<Owned<T>> Owned<T>(IO<T> body)
+        => IO.env.Bind(parent => Acquired(
             (from scope in IO.env
              from value in body
              select new Owned<T>(value, scope, parent.Resources)).BracketFail(),
             static held => IO.lift(held.Scope.Dispose)));
 
-    public static IO<ForkIO<T>> Forked<T>(IO<T> body) =>
-        IO.env.Bind(parent => Owned(use(Transfer(
+    public static IO<ForkIO<T>> Forked<T>(IO<T> body)
+        => IO.env.Bind(parent => Owned(use(Transfer(
                 () => EnvIO.New(token: parent.Token),
                 scope => body.Scoped(scope).Fork().Map(worker => (Scope: scope, Worker: worker))), static run =>
                     Each(Seq(
@@ -157,8 +157,8 @@ public static class Products {
                         .Map(unit).Finally(IO.lift(run.Scope.Dispose)).Uninterruptible()))
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterruptible())).Uninterruptible());
 
-    public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open) =>
-        use(Transfer(static () => new AsyncSemaphore(1), gate =>
+    public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open)
+        => use(Transfer(static () => new AsyncSemaphore(1), gate =>
                 Transfer(static () => new CancellationTokenSource(), closing =>
                     Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
                         from token in IO.lift(() => closing.Token)
@@ -173,21 +173,21 @@ public static class Products {
                         .Finally(IO.lift(held.Closing.Dispose))).Uninterruptible())
             .Map(static held => held.Value).Uninterruptible();
 
-    public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable =>
-        Acquired(IO.lift(() => Conversions.Required(make(), member: member, line: line))).Bind(to).BracketFail();
+    public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
+        => Acquired(IO.lift(() => Conversions.Required(make(), member: member, line: line))).Bind(to).BracketFail();
 
     public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));
 
-    public static IO<T> Replace<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key, IO<T> body) =>
-        Replaced(body, owned => slots.Exchange(held => held.AddOrUpdate(key, owned)).Map(held => held.Find(key)));
+    public static IO<T> Replace<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key, IO<T> body)
+        => Replaced(body, owned => slots.Exchange(held => held.AddOrUpdate(key, owned)).Map(held => held.Find(key)));
 
     public static IO<Unit> Clear<T>(Ref<Option<Owned<T>>> slot) => slot.Exchange(static _ => None).Bind(Release).Uninterruptible();
 
-    public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key) =>
-        slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release).Uninterruptible();
+    public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key)
+        => slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release).Uninterruptible();
 
-    private static IO<T> Replaced<T>(IO<T> body, Func<Owned<T>, IO<Option<Owned<T>>>> exchange) =>
-        IO.env.Bind(environment =>
+    private static IO<T> Replaced<T>(IO<T> body, Func<Owned<T>, IO<Option<Owned<T>>>> exchange)
+        => IO.env.Bind(environment =>
             (from fresh in Owned(body).Scoped(environment)
              from prior in exchange(fresh)
              from released in Release(prior)

@@ -39,8 +39,8 @@ public sealed record ModeKey(Option<string> Section, string Name) {
 
     // --- [TECHNICAL]
 
-    public static HashMap<ModeKey, ModeValue> Technical(Seq<TechnicalStyle> styles) =>
-        HashMap<ModeKey, ModeValue>(
+    public static HashMap<ModeKey, ModeValue> Technical(Seq<TechnicalStyle> styles)
+        => HashMap<ModeKey, ModeValue>(
                 (Drawn("TechnicalMask"), new ModeValue.Whole(Mask(styles))),
                 (Drawn("TechnicalUsageMask"), new ModeValue.Whole(Mask(styles.Filter(static style => style.Fixed.IsSome)))))
             .AddOrUpdateRange(styles.Bind(static style => style.Fixed.Map(color => (Drawn($"{style.Line.Prefix}Color"), (ModeValue)new ModeValue.Colour(color))).ToSeq()
@@ -80,8 +80,8 @@ public abstract partial record ModeValue {
     private const string No = "n";
     private const string NoColor = "-1";
 
-    internal Fin<string> Formatted(Option<FolderPath> package) =>
-        Switch(
+    internal Fin<string> Formatted(Option<FolderPath> package)
+        => Switch(
             package,
             flag: static (_, flag) => flag.Value ? Yes : No,
             whole: static (_, whole) => whole.Value.ToString(CultureInfo.InvariantCulture),
@@ -92,13 +92,13 @@ public abstract partial record ModeValue {
             text: static (_, text) => text.Value,
             packaged: static (folder, packaged) => InputPath.Of(folder.Match(Some: held => Path.GetFullPath(packaged.Path, held), None: () => packaged.Path)).Map(static path => (string)path));
 
-    internal bool Holds(string host, Option<FolderPath> package) =>
-        this is Packaged
+    internal bool Holds(string host, Option<FolderPath> package)
+        => this is Packaged
             ? Formatted(package).Exists(path => string.Equals(host, path, StringComparison.Ordinal))
             : Parsed(host).Exists(value => value == this);
 
-    private Option<ModeValue> Parsed(string host) =>
-        Switch(
+    private Option<ModeValue> Parsed(string host)
+        => Switch(
             host,
             flag: static (text, _) => string.Equals(text, Yes, StringComparison.OrdinalIgnoreCase) ? new Flag(Value: true)
                 : string.Equals(text, No, StringComparison.OrdinalIgnoreCase) ? new Flag(Value: false) : None,
@@ -115,14 +115,14 @@ public abstract partial record ModeValue {
             text: static (text, _) => new Text(text),
             packaged: static (text, _) => new Packaged(text));
 
-    internal static Option<int> Integral(string text) =>
-        Number(text).Filter(static value => double.IsInteger(value) && value is >= int.MinValue and <= int.MaxValue).Map(static value => (int)value);
+    internal static Option<int> Integral(string text)
+        => Number(text).Filter(static value => double.IsInteger(value) && value is >= int.MinValue and <= int.MaxValue).Map(static value => (int)value);
 
-    private static Option<double> Number(string text) =>
-        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : None;
+    private static Option<double> Number(string text)
+        => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : None;
 
-    private static Option<Vector3d> Triple(string text) =>
-        text.Split(',') is [var first, var second, var third]
+    private static Option<Vector3d> Triple(string text)
+        => text.Split(',') is [var first, var second, var third]
             ? (from x in Number(first) from y in Number(second) from z in Number(third) select new Vector3d(x, y, z))
             : None;
 }
@@ -147,8 +147,8 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     [GeneratedRegex("^=$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex EmptyTextures { get; }
 
-    internal static ModeTable Parse(string text) =>
-        new IniDataParser(s_configuration).Parse(text) switch {
+    internal static ModeTable Parse(string text)
+        => new IniDataParser(s_configuration).Parse(text) switch {
             var data => new(HashMap<ModeKey, string>().AddOrUpdateRange(
                 data.Global.Select(static row => (new ModeKey(None, row.KeyName), row.Value))
                     .Concat(from section in data.Sections
@@ -188,8 +188,8 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal static ModeTable Empty { get; } = new(HashMap<ModeKey, string>());
 
-    internal static Fin<ModeTable> Of(HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package) =>
-        toSeq<(ModeKey Key, ModeValue Value)>(keys).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
+    internal static Fin<ModeTable> Of(HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package)
+        => toSeq<(ModeKey Key, ModeValue Value)>(keys).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
             .Map(static rows => new ModeTable(toHashMap(rows)));
 
     internal ModeTable With(ModeTable over) => new(Rows.AddOrUpdateRange(over.Rows.AsIterable()));
@@ -204,8 +204,8 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal bool Covers(ModeTable recorded) => !recorded.Rows.IsEmpty && recorded.Rows.ForAll((key, text) => Rows.Find(key) == Some(text));
 
-    internal bool Holds(ModeTable owned, HashMap<ModeKey, ModeValue> declared, FolderPath package) =>
-        owned.Rows.ForAll((key, text) => Rows.Find(key).Exists(held => declared.Find(key).Match(
+    internal bool Holds(ModeTable owned, HashMap<ModeKey, ModeValue> declared, FolderPath package)
+        => owned.Rows.ForAll((key, text) => Rows.Find(key).Exists(held => declared.Find(key).Match(
             Some: value => value.Holds(held, package),
             None: () => string.Equals(held, text, StringComparison.Ordinal))));
 

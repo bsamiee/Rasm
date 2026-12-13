@@ -42,8 +42,8 @@ internal sealed record Halftone(
         SpotFunction.Round, ShortSideLength.Create(1f / (2f * 2f * 4f) * ReferenceFrame.GreaterSide), Separation.Mono, HalftoneScreen.Cyan, HalftoneScreen.Magenta, HalftoneScreen.Yellow,
         HalftoneScreen.Key, 1f, new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), BlendingMode.Normal);
 
-    public static Fin<Option<PixelPass>> Pass(Halftone state, PixelPass input, PassContext context) =>
-        state.Mode.Mixed(input, new PixelPass.Generated(context.Extent, new ProceduralField.Halftone(
+    public static Fin<Option<PixelPass>> Pass(Halftone state, PixelPass input, PassContext context)
+        => state.Mode.Mixed(input, new PixelPass.Generated(context.Extent, new ProceduralField.Halftone(
             input, state.Cyan, state.Magenta, state.Yellow, state.Key, state.Size.Pixels(context.Extent), state.CrossOnset, state.Shape, state.Separation, state.KeyColor, state.Paper,
             context.Encoding)), 1f, []);
 }
@@ -73,8 +73,8 @@ internal sealed record GlyphCells(
     public static Seq<(string Name, Func<GlyphCells, GlyphCells> Look)> Looks { get; } = [
         (nameof(Binary), static _ => Binary), (nameof(Numbers), static _ => Numbers), (nameof(Arithmetic), static _ => Arithmetic), (nameof(Latin), static _ => Latin), (nameof(Mixed), static _ => Mixed)];
 
-    public static Fin<Option<PixelPass>> Pass(GlyphCells state, PixelPass input, PassContext context) =>
-        ProceduralField.Glyphs.Validated(state.Characters, state.Font.Key, state.Size.Pixels(context.Extent)).Map(glyphs => state.Mode.Mixed(
+    public static Fin<Option<PixelPass>> Pass(GlyphCells state, PixelPass input, PassContext context)
+        => ProceduralField.Glyphs.Validated(state.Characters, state.Font.Key, state.Size.Pixels(context.Extent)).Map(glyphs => state.Mode.Mixed(
             input, new PixelPass.Generated(context.Extent, new ProceduralField.GlyphTiles(
                 input, glyphs, state.Coloring, state.Saturation, state.Jitter, state.Text, state.Background, context.Encoding,
                 NoiseStream.GlyphCells.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))))),

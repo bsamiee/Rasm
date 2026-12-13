@@ -44,6 +44,7 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
                     (kernel.ClipRect, kernel.Offset) = (priorClip, priorOffset);
             }
         }
+
         return unit;
     }
 
@@ -60,8 +61,8 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
 
 internal static class Images {
     extension(IMTLTexture texture) {
-        internal bool Supports(IMTLDevice device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D) =>
-            texture.Device.Handle == device.Handle && texture.TextureType == type && !texture.FramebufferOnly
+        internal bool Supports(IMTLDevice device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
+            => texture.Device.Handle == device.Handle && texture.TextureType == type && !texture.FramebufferOnly
             && texture.StorageMode is MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private
             && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(required));
 
@@ -76,18 +77,18 @@ internal static class Images {
                 || (read.Heap is { } heap && write.Heap?.Handle == heap.Handle && (heap.Type is MTLHeapType.Placement || read.IsAliasable || write.IsAliasable));
         }
 
-        internal IO<MPSImage> Wrap() =>
-            IO.lift(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength)).Owned(static image => image.Dispose());
+        internal IO<MPSImage> Wrap()
+            => IO.lift(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength)).Owned(static image => image.Dispose());
     }
 
     extension<TImage>(IO<TImage> acquired) where TImage : MPSImage {
-        internal IO<TImage> Owned(Action<TImage> release) =>
-            use(acquired.Map(image => new Lifetime<TImage>(new ReferenceCount<TImage>(image), () => release(image)))).Map(static held => held.Value);
+        internal IO<TImage> Owned(Action<TImage> release)
+            => use(acquired.Map(image => new Lifetime<TImage>(new ReferenceCount<TImage>(image), () => release(image)))).Map(static held => held.Value);
     }
 
     extension(MPSImage image) {
-        internal IO<PixelExtent> Colored =>
-            IO.lift(Fault.Unless(image.PixelFormat is MTLPixelFormat.RGBA32Float, ImagingReason.Unsupported, image.PixelFormat).Bind(_ => PixelExtent.Validated((int)image.Width, (int)image.Height)));
+        internal IO<PixelExtent> Colored
+            => IO.lift(Fault.Unless(image.PixelFormat is MTLPixelFormat.RGBA32Float, ImagingReason.Unsupported, image.PixelFormat).Bind(_ => PixelExtent.Validated((int)image.Width, (int)image.Height)));
     }
 
     extension(MPSTemporaryImage image) {
@@ -104,29 +105,29 @@ internal static class Images {
 
         internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4) => scope.Temporary(extent, int.MaxValue, channels);
 
-        internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step) =>
-            from next in scope.Scratch(extent)
+        internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step)
+            => from next in scope.Scratch(extent)
             from encoded in step(prior, next)
             from freed in IO.lift(prior.Free)
             select next;
 
         // --- [ENCODING]
 
-        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L) where T : unmanaged =>
-            scope.Dispatch(ShaderCalls.Kernel(new PixelKernel<T>(values) { Taps = workUnits }), destination, inputs);
+        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L) where T : unmanaged
+            => scope.Dispatch(ShaderCalls.Kernel(new PixelKernel<T>(values) { Taps = workUnits }), destination, inputs);
 
-        internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L) =>
-            scope.Dispatch(new KernelDispatch(typeof(Images).Assembly, entry, Parameters.Empty) { WorkUnits = workUnits }, destination, inputs);
+        internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L)
+            => scope.Dispatch(new KernelDispatch(typeof(Images).Assembly, entry, Parameters.Empty) { WorkUnits = workUnits }, destination, inputs);
 
-        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long workUnits = 1L) =>
-            from regions in IO.lift(CommandStream.Regions(destination.Width, destination.Height, workUnits, new MTLSize(1, 1, 1)))
+        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long workUnits = 1L)
+            => from regions in IO.lift(CommandStream.Regions(destination.Width, destination.Height, workUnits, new MTLSize(1, 1, 1)))
             from encoded in IO.lift(() => scope.Encoder.MpsKernels.Encode(kernel, scope.Buffer, source, destination, regions, workUnits, spent => ignore(scope.Buffer.Spent(spent))))
             select encoded;
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) => scope.Copy(source, destination, region, place, 0);
 
-        internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place, int slice) =>
-            IO.lift(() => {
+        internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place, int slice)
+            => IO.lift(() => {
                 using NSAutoreleasePool pool = new();
                 using IMTLCommandBuffer root = scope.Buffer.RootCommandBuffer;
                 return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Copy))).Map(blit => {
@@ -135,6 +136,7 @@ internal static class Images {
                             source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, (nuint)slice, 0, new MTLOrigin(place.X, place.Y, 0));
                         blit.EndEncoding();
                     }
+
                     return unit;
                 });
             });

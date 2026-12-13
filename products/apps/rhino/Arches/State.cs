@@ -24,11 +24,11 @@ internal sealed partial class Keystone {
     public double Width { get; }
     public double Projection { get; }
 
-    public static Fin<Keystone> Validated(double width, double projection) =>
-        TryCreate(width, projection, out Keystone? keystone, out Fault<ArchReason>? fault) ? keystone : fault;
+    public static Fin<Keystone> Validated(double width, double projection)
+        => TryCreate(width, projection, out Keystone? keystone, out Fault<ArchReason>? fault) ? keystone : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref double width, ref double projection) =>
-        validationError = (width, projection) is ( > 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
+    static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref double width, ref double projection)
+        => validationError = (width, projection) is ( > 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
             ? null
             : Fault.Of(ArchReason.KeystoneOutside, (width, projection));
 }
@@ -43,8 +43,8 @@ internal sealed partial class ArchBody {
 
     public static ArchBody Proportioned(double span) => new(span / 12d, span / 4d, 13, None);
 
-    public static Fin<ArchBody> Validated(double ring, double depth, int voussoirs, Option<Keystone> keystone) =>
-        TryCreate(ring, depth, voussoirs, keystone, out ArchBody? body, out Fault<ArchReason>? fault) ? body : fault;
+    public static Fin<ArchBody> Validated(double ring, double depth, int voussoirs, Option<Keystone> keystone)
+        => TryCreate(ring, depth, voussoirs, keystone, out ArchBody? body, out Fault<ArchReason>? fault) ? body : fault;
 
     public Seq<double> Rings => Seq(Ring, Ring + Keystone.Map(static keystone => keystone.Projection).IfNone(0d));
 
@@ -85,8 +85,8 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
 
     public double Rise { get => Nearest(field, 0d); init; } = Rise;
 
-    public Fin<ArchState> Risen(Tolerances tolerances, double rise) =>
-        Nearest(rise, tolerances.Absolute) is var nearest && nearest == rise ? this with { Rise = rise } : Fault.Of(ArchReason.RiseOutside, (rise, nearest));
+    public Fin<ArchState> Risen(Tolerances tolerances, double rise)
+        => Nearest(rise, tolerances.Absolute) is var nearest && nearest == rise ? this with { Rise = rise } : Fault.Of(ArchReason.RiseOutside, (rise, nearest));
 
     public Interval Rises(double margin) {
         double length = Span.Baseline.Length;
@@ -103,6 +103,6 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
         var frame => new(new Plane(frame.Origin, frame.XAxis, double.CopySign(1d, Rise) * frame.YAxis), Span.Baseline.Length),
     };
 
-    public Intrados Intrados(Tolerances tolerances) =>
-        Choice.Construction.Drawn(double.Abs(Nearest(Rise, tolerances.Absolute)) / Span.Baseline.Length);
+    public Intrados Intrados(Tolerances tolerances)
+        => Choice.Construction.Drawn(double.Abs(Nearest(Rise, tolerances.Absolute)) / Span.Baseline.Length);
 }

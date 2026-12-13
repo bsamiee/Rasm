@@ -58,13 +58,13 @@ internal sealed partial class Hold {
 
     public Duration Held(Duration clock) => Duration.FromNanoseconds(_value.ToInt128Nanoseconds() * Periods(clock));
 
-    private Int128 Periods(Duration clock) =>
-        Int128.DivRem(clock.ToInt128Nanoseconds(), _value.ToInt128Nanoseconds()) switch {
+    private Int128 Periods(Duration clock)
+        => Int128.DivRem(clock.ToInt128Nanoseconds(), _value.ToInt128Nanoseconds()) switch {
             var (period, remainder) => remainder < 0 ? period - 1 : period,
         };
 
-    static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref Duration value) =>
-        validationError = value >= s_shortest && value <= s_longest ? null
+    static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref Duration value)
+        => validationError = value >= s_shortest && value <= s_longest ? null
             : Fault.Of(DarkroomReason.HoldRange, value);
 }
 
@@ -73,8 +73,8 @@ internal sealed record Timing(Duration Clock, float Pace) {
 
     public static Timing Default { get; } = new(Duration.Zero, 1f);
 
-    public Duration At(PassContext context) =>
-        Duration.FromNanoseconds((Clock + context.Time.Map(time => time * Pace).IfNone(Duration.Zero)).ToInt128Nanoseconds() % Wrap);
+    public Duration At(PassContext context)
+        => Duration.FromNanoseconds((Clock + context.Time.Map(time => time * Pace).IfNone(Duration.Zero)).ToInt128Nanoseconds() % Wrap);
 }
 
 internal sealed record FieldPlacement(Vector2 Center, Angle Rotation) {
@@ -87,8 +87,8 @@ internal sealed record GeneratedLayer(BlendingMode Mode, float Exposure) {
     public static GeneratedLayer Default { get; } = new(BlendingMode.Normal, 0f);
     public static GeneratedLayer Added { get; } = Default with { Mode = BlendingMode.Add };
 
-    public PixelPass Over(PixelPass input, PixelPass layer, float opacity = 1f) =>
-        (Exposure is 0f ? layer : new PixelPass.Point(layer, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(float.Exp2(Exposure)))))) switch {
+    public PixelPass Over(PixelPass input, PixelPass layer, float opacity = 1f)
+        => (Exposure is 0f ? layer : new PixelPass.Point(layer, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(float.Exp2(Exposure)))))) switch {
             var gained when Mode == BlendingMode.Normal => Mode.Composite(input, gained, opacity, []),
             var gained => Mode.Mixed(input, gained, opacity, [new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(gained), Inverted: false)]).IfNone(input),
         };

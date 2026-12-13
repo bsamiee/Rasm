@@ -47,8 +47,8 @@ internal sealed partial class ShapeOperation {
 internal sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, float Roundness, float Exponent, int Sides, float Inset, float Apex, ShapeFit Fit) {
     public static ShapePrimitive Default { get; } = new(ShapeKind.Ellipse, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f), 0f, 2f, 5, 0f, 0f, ShapeFit.ShortSide);
 
-    public Fin<DistanceField> Field(PixelExtent extent) =>
-        Kind.Field(this, new Vector2(Width, Height) * Fit.Scale(extent)).Map(DistanceField (field) => new DistanceField.Placed(
+    public Fin<DistanceField> Field(PixelExtent extent)
+        => Kind.Field(this, new Vector2(Width, Height) * Fit.Scale(extent)).Map(DistanceField (field) => new DistanceField.Placed(
             field, (extent.Point(Placement.Center) - extent.Point(FieldPlacement.Default.Center)) * new Vector2(1f, -1f) / extent.ShortSide, Placement.Rotation));
 }
 
@@ -61,13 +61,13 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public static ShapeStyle Default { get; } = new(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted: false) { Fill = new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d) };
 
-    public PixelPass Layer(DistanceField field, PassContext context, int seed) =>
-        FieldPlacement.Default.Frame(context.Extent) switch {
+    public PixelPass Layer(DistanceField field, PassContext context, int seed)
+        => FieldPlacement.Default.Frame(context.Extent) switch {
             var frame => Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, NoiseStream.Shapes.Seed(seed)),
         };
 
-    public PixelPass Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed) =>
-        new PixelPass.Generated(context.Extent, new ProceduralField.ShapeLayer(
+    public PixelPass Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed)
+        => new PixelPass.Generated(context.Extent, new ProceduralField.ShapeLayer(
             distances, frame, Outline, Fill, context.Encoding, Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
             OutlineOffset.Share, OutlineWidth.Share, Roughness.Share, Inverted, seed));
 }
@@ -79,8 +79,8 @@ internal sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, float
     public static Shapes Default { get; } = new(
         ShapePrimitive.Default, ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = 0.3f }, 0f, ShapeStyle.Default, GeneratedLayer.Default, 0);
 
-    public static Fin<Option<PixelPass>> Pass(Shapes state, PixelPass input, PassContext context) =>
-        from first in state.First.Field(context.Extent)
+    public static Fin<Option<PixelPass>> Pass(Shapes state, PixelPass input, PassContext context)
+        => from first in state.First.Field(context.Extent)
         from field in state.Operation.Match(
             Some: operation => state.Second.Field(context.Extent).Map(second => operation.Join(first, second, state.Smoothing.Share, state.Progress)),
             None: () => first)
@@ -94,8 +94,8 @@ internal sealed record Lightning(
         FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), ProceduralField.Bolt.Levels, 0.5f, 3, 0.4f,
         Angle.FromRadians(0.5d), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(Duration.FromMilliseconds(50)));
 
-    public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context) =>
-        (Frame: state.Placement.Frame(context.Extent), Seed: NoiseStream.Lightning.Seed(state.Seed)) switch {
+    public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context)
+        => (Frame: state.Placement.Frame(context.Extent), Seed: NoiseStream.Lightning.Seed(state.Seed)) switch {
             var (frame, seed) => Some(state.Layer.Over(input, state.Style.Layer(
                 new PixelPass.Generated(context.Extent, new ProceduralField.Bolt(
                     frame, state.Length, state.Thickness, state.Displacement, state.Reach, state.Spread, state.Taper,

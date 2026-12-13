@@ -26,8 +26,8 @@ public sealed class FramesAndMorphsTests {
     }
 
     [Fact]
-    public void ThroughLawWithTwoKeysInterpolatesLinearlyBetweenThem() =>
-        ModelGrid.Fraction.Sample(static t => {
+    public void ThroughLawWithTwoKeysInterpolatesLinearlyBetweenThem()
+        => ModelGrid.Fraction.Sample(static t => {
             Law law = Law.Through.Validated([(1d, 7d), (0d, -3d)]).ThrowIfFail();
             Assert.Equal((10d * t) - 3d, law.At(t), RhinoMath.SqrtEpsilon);
         });
@@ -43,8 +43,8 @@ public sealed class FramesAndMorphsTests {
     [InlineData(double.PositiveInfinity, 3d)]
     [InlineData(1d, double.NaN)]
     [InlineData(1d, double.NegativeInfinity)]
-    public void ThroughLawRejectsNonFiniteKeyCoordinates(double at, double value) =>
-        Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([(0d, 1d), (1d, 2d), (at, value)]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+    public void ThroughLawRejectsNonFiniteKeyCoordinates(double at, double value)
+        => Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([(0d, 1d), (1d, 2d), (at, value)]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     // --- [STATIONS]
 
@@ -79,8 +79,8 @@ public sealed class FramesAndMorphsTests {
     [InlineData(-1, Math.PI)]
     [InlineData(3, double.NaN)]
     [InlineData(3, double.PositiveInfinity)]
-    public void PolarCountOrSweepOutsideItsDomainIsOutOfRange(int count, double sweep) =>
-        Assert.Equal(RhinoReason.OutOfRange, new Frames.Polar(Plane.WorldXY, new Line(Point3d.Origin, new Point3d(0, 0, 1)), count, sweep).Stations(ModelGrid.Model).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+    public void PolarCountOrSweepOutsideItsDomainIsOutOfRange(int count, double sweep)
+        => Assert.Equal(RhinoReason.OutOfRange, new Frames.Polar(Plane.WorldXY, new Line(Point3d.Origin, new Point3d(0, 0, 1)), count, sweep).Stations(ModelGrid.Model).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     [Fact]
     public void LinearStationsTranslateWithoutRotatingAndNormalizeTheirIndices() {
@@ -158,8 +158,8 @@ public sealed class FramesAndMorphsTests {
     // --- [POINT_MORPHS]
 
     [Fact]
-    public Task PointMorphSequenceComposesInOrderIncludingNestedAndEmptyParts() =>
-        ModelGrid.Point.Select(ModelGrid.Point).SampleAsync(static async (first, second) => {
+    public Task PointMorphSequenceComposesInOrderIncludingNestedAndEmptyParts()
+        => ModelGrid.Point.Select(ModelGrid.Point).SampleAsync(static async (first, second) => {
             MorphKind kind = new MorphKind.Sequence([
                 new MorphKind.Point(static p => new Point3d(p.X + 3d, p.Y - 7d, p.Z)),
                 new MorphKind.Sequence([]),
@@ -172,8 +172,8 @@ public sealed class FramesAndMorphsTests {
         });
 
     [Fact]
-    public Task LatticeMorphMapsTheOrientedReferenceBoxThroughAnAffineControlNet() =>
-        ModelGrid.Fraction.Select(ModelGrid.Fraction, ModelGrid.Fraction).SampleAsync(static async (u, v, w) => {
+    public Task LatticeMorphMapsTheOrientedReferenceBoxThroughAnAffineControlNet()
+        => ModelGrid.Fraction.Select(ModelGrid.Fraction, ModelGrid.Fraction).SampleAsync(static async (u, v, w) => {
             Plane plane = new(new Point3d(4, -3, 7), Vector3d.ZAxis, Vector3d.XAxis);
             Box reference = new(plane, new Interval(-2, 6), new Interval(3, 7), new Interval(-5, 5));
             BezierVolume volume = BezierVolume.Validated(1, 1, 1, [new(11, -3, 5), new(18, -1, 4), new(9, 6, 9), new(16, 8, 8), new(14, -4, 17), new(21, -2, 16), new(12, 5, 21), new(19, 7, 20)]).ThrowIfFail();

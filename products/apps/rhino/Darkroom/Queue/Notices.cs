@@ -64,16 +64,16 @@ internal sealed partial class NoticeSender : IDisposable {
 
     // --- [DELIVERY]
 
-    public IO<Unit> Notify(QueueEvent queued) =>
-        (from description in IO.lift(() => queued.Description(_clock.ToZonedClock().Zone))
+    public IO<Unit> Notify(QueueEvent queued)
+        => (from description in IO.lift(() => queued.Description(_clock.ToZonedClock().Zone))
          from logged in IO.lift(() => Noticed(Session.Logger, queued.Title, description))
          from held in _settings
          from sent in held.Topic.Traverse(topic => Sent(held.Server, topic, queued, description)).As()
          select unit)
             | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)));
 
-    private IO<Unit> Sent(Uri server, string topic, QueueEvent queued, string description) =>
-        IO.liftAsync(async environment => {
+    private IO<Unit> Sent(Uri server, string topic, QueueEvent queued, string description)
+        => IO.liftAsync(async environment => {
             using JsonContent content = JsonContent.Create(new NtfyMessage { Topic = topic, Title = queued.Title, Body = description, Priority = queued.Priority, Tags = [.. queued.Tag.ToSeq()] });
             using HttpResponseMessage response = await _client.PostAsync(server, content, environment.Token).ConfigureAwait(false);
             return response.StatusCode is HttpStatusCode.OK ? Fin.Succ(unit) : Fault.Of(DarkroomReason.Refused, (server, response.StatusCode));

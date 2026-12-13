@@ -28,8 +28,8 @@ internal sealed partial class AgXLook {
 
     public Seq<ColorTransform> Steps { get; }
 
-    private static Seq<ColorTransform> Contrasted(float contrast, float saturation) =>
-        [new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new Vector3(contrast), new Vector3(0.4f * (1f - contrast)), Vector3.One, saturation)];
+    private static Seq<ColorTransform> Contrasted(float contrast, float saturation)
+        => [new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new Vector3(contrast), new Vector3(0.4f * (1f - contrast)), Vector3.One, saturation)];
 }
 
 [SmartEnum<string>]
@@ -81,11 +81,11 @@ internal sealed partial class Display {
 internal sealed record SceneExposure(float Stops) : IPixelStage<SceneExposure> {
     public static SceneExposure Default { get; } = new(0f);
 
-    public static Fin<Option<PixelPass>> Pass(SceneExposure state, PixelPass input, PassContext context) =>
-        state.Stops is 0f ? None : Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(state.Stops)))));
+    public static Fin<Option<PixelPass>> Pass(SceneExposure state, PixelPass input, PassContext context)
+        => state.Stops is 0f ? None : Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(state.Stops)))));
 
-    public static PassContext Continued(SceneExposure state, float mix, PassContext context) =>
-        context with { Exposure = context.Exposure + double.Log2(double.Lerp(1d, double.Exp2(state.Stops), mix)) };
+    public static PassContext Continued(SceneExposure state, float mix, PassContext context)
+        => context with { Exposure = context.Exposure + double.Log2(double.Lerp(1d, double.Exp2(state.Stops), mix)) };
 }
 
 internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gamut> Basis, Vector3 Inset, Vector3 Rotation) {
@@ -110,8 +110,8 @@ internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gam
 [JsonDerivedType(typeof(Hable), nameof(Hable))]
 [JsonDerivedType(typeof(PbrNeutral), nameof(PbrNeutral))]
 internal abstract partial record ToneMapping {
-    public Fin<ViewTransform> Transform(PassContext context, Display display) =>
-        Switch<(Gamut Working, Display Display), Fin<ViewTransform>>(
+    public Fin<ViewTransform> Transform(PassContext context, Display display)
+        => Switch<(Gamut Working, Display Display), Fin<ViewTransform>>(
             (context.Working, display),
             agXView: static (state, view) =>
                 ViewTransform.AgX(FormationTables.AgXLog, view.Look.ToSeq().Bind(static look => look.Steps), state.Display.AgX.Table, state.Display.AgX.Signal),
@@ -136,8 +136,8 @@ internal abstract partial record ToneMapping {
                 state.Working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White, state.Working))),
             pbrNeutral: static (_, _) => ViewTransform.PbrNeutral);
 
-    private static WhiteLevel Whitened(Option<float> stops, Gamut working) =>
-        stops.Match<WhiteLevel>(Some: static chosen => new WhiteLevel.Fixed(float.Exp2(chosen)), None: () => new WhiteLevel.Measured(FrameStatistic.White, working));
+    private static WhiteLevel Whitened(Option<float> stops, Gamut working)
+        => stops.Match<WhiteLevel>(Some: static chosen => new WhiteLevel.Fixed(float.Exp2(chosen)), None: () => new WhiteLevel.Measured(FrameStatistic.White, working));
 
     public sealed record AgXView(Option<AgXLook> Look) : ToneMapping {
         public static AgXView Default { get; } = new(None);
@@ -199,12 +199,12 @@ internal sealed record ImageFormation(ToneMapping View, Display Device) : IPixel
             (nameof(FilmStock.Silver), new ToneMapping.FilmPrint(FilmStock.Silver)),
         ]).Map(static row => ($"{row.View.GetType().Name} {row.Name}", fun((ImageFormation formation) => formation with { View = row.View })));
 
-    public static Fin<Option<PixelPass>> Pass(ImageFormation state, PixelPass input, PassContext context) =>
-        state.View.Transform(context, state.Device)
+    public static Fin<Option<PixelPass>> Pass(ImageFormation state, PixelPass input, PassContext context)
+        => state.View.Transform(context, state.Device)
             .Map(view => Some<PixelPass>(new PixelPass.Point(input, view.Formed(context.Encoding, state.Device.Device.Encoding))));
 
-    public static PassContext Continued(ImageFormation state, float mix, PassContext context) =>
-        context with { Display = state.Device.Device, Working = state.Device.Device.Encoding.Gamut, Signal = state.Device.Device.Encoding.Transfer };
+    public static PassContext Continued(ImageFormation state, float mix, PassContext context)
+        => context with { Display = state.Device.Device, Working = state.Device.Device.Encoding.Gamut, Signal = state.Device.Device.Encoding.Transfer };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -218,8 +218,8 @@ internal static class FormationTables {
 
     public static LutSpace AgXLog { get; } = LutSpace.AgX(Only<ColorTransform.Cube>("luminance_compensation_bt2020.cube", LutFormat.Cube).Lattice);
 
-    public static T Only<T>(string resource, LutFormat format) where T : ColorTransform =>
-        Table((resource, format)).Steps switch {
+    public static T Only<T>(string resource, LutFormat format) where T : ColorTransform
+        => Table((resource, format)).Steps switch {
             [T table] => table,
             _ => Fault.Of(DarkroomReason.TableShape, resource).Throw<T>(),
         };

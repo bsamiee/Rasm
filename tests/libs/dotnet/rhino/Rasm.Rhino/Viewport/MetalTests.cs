@@ -50,6 +50,7 @@ public sealed class MetalTests(Fixtures fixtures) {
                     args.Display.PopDepthWriting();
                     args.Display.PopDepthTesting();
                 }
+
                 using RhinoViewport viewport = args.Viewport;
                 drawn = Samples(viewport);
             };

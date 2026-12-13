@@ -6,8 +6,8 @@ namespace Rasm.Rhino.Modeling.Surfaces;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SurfaceJet(Point3d Point, Vector3d Normal, Seq<Seq<Vector3d>> Orders) {
-    public Option<Vector3d> Partial(int du, int dv) =>
-        du >= 0 && dv >= 0 && du <= Orders.Count - dv && du + dv is > 0 and var order ? Orders[order - 1].At(dv) : None;
+    public Option<Vector3d> Partial(int du, int dv)
+        => du >= 0 && dv >= 0 && du <= Orders.Count - dv && du + dv is > 0 and var order ? Orders[order - 1].At(dv) : None;
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -18,8 +18,8 @@ public abstract partial record CurvatureSource {
 
     public sealed record OnMesh(Mesh Mesh) : CurvatureSource;
 
-    public IO<Seq<Option<SurfaceCurvature>>> Sample(Tolerances tolerances) =>
-        Switch(
+    public IO<Seq<Option<SurfaceCurvature>>> Sample(Tolerances tolerances)
+        => Switch(
             tolerances,
             onSurface: static (at, of) =>
                 from points in of.Surface is BrepFace ? IO.pure(of.At) : IO.lift(() => of.At.Traverse(uv => SurfaceEvaluation.InDomain(of.Surface, uv)).As())
@@ -34,14 +34,14 @@ public abstract partial record CurvatureSource {
                 from sampled in Sampled(() => toSeq(approximated.Gaussian.Zip(approximated.Mean, static (k, h) => double.IsNaN(k) || double.IsNaN(h) ? null : SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(k, -h))))
                 select sampled).As());
 
-    private static IO<double[]> Approximated(Mesh mesh, CurvatureStyle style) =>
-        IO.lift(() => Fault.Unless(mesh.ComputeCurvatureApproximation((int)style, out double[] values), RhinoReason.Declined, style).Map(_ => values));
+    private static IO<double[]> Approximated(Mesh mesh, CurvatureStyle style)
+        => IO.lift(() => Fault.Unless(mesh.ComputeCurvatureApproximation((int)style, out double[] values), RhinoReason.Declined, style).Map(_ => values));
 
-    private static IO<Seq<Option<SurfaceCurvature>>> Sampled(Func<Seq<SurfaceCurvature?>> samples) =>
-        IO.lift(() => samples().Map(static sample => Optional(sample)).Strict());
+    private static IO<Seq<Option<SurfaceCurvature>>> Sampled(Func<Seq<SurfaceCurvature?>> samples)
+        => IO.lift(() => samples().Map(static sample => Optional(sample)).Strict());
 
-    private static SurfaceCurvature? Regular(Surface surface, Point2d uv, double tolerance) =>
-        (surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, tolerance) is PointFaceRelation.Exterior) || surface.IsAtSingularity(uv.X, uv.Y, exact: false)
+    private static SurfaceCurvature? Regular(Surface surface, Point2d uv, double tolerance)
+        => (surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, tolerance) is PointFaceRelation.Exterior) || surface.IsAtSingularity(uv.X, uv.Y, exact: false)
             ? null
             : surface.CurvatureAt(uv.X, uv.Y);
 }
@@ -52,8 +52,8 @@ public static class SurfaceEvaluation {
 
     // --- [SAMPLING]
 
-    public static IO<SurfaceJet> Jet(Surface surface, Point2d uv, int order) =>
-        from at in IO.lift(() => InDomain(surface, uv))
+    public static IO<SurfaceJet> Jet(Surface surface, Point2d uv, int order)
+        => from at in IO.lift(() => InDomain(surface, uv))
         from jet in IO.lift((
                 Fault.Unless(surface.Evaluate(at.X, at.Y, order, out Point3d point, out Vector3d[] derivatives), RhinoReason.Declined, at).Map(_ => (Point: point, Partials: derivatives)),
                 surface.NormalAt(at.X, at.Y) switch { var normal => Fault.Unless(normal != Vector3d.Zero, RhinoReason.Invalid, normal).Map(_ => normal) })
@@ -66,8 +66,8 @@ public static class SurfaceEvaluation {
 
     // --- [CURVES]
 
-    public static IO<Seq<Curve>> IsoCurves(Surface surface, SurfaceDirection constant, double parameter) =>
-        from t in IO.lift(() => Conversions.Within(constant.Domain(surface), parameter))
+    public static IO<Seq<Curve>> IsoCurves(Surface surface, SurfaceDirection constant, double parameter)
+        => from t in IO.lift(() => Conversions.Within(constant.Domain(surface), parameter))
         from curves in surface is BrepFace face
             ? Products.Many(() => face.TrimAwareIsoCurve(constant.Across.Index, t), required: false)
             : Products.Of(() => surface.IsoCurve(constant.Across.Index, t)).Map(static curve => Seq(curve))
@@ -75,15 +75,15 @@ public static class SurfaceEvaluation {
 
     // --- [SCANS]
 
-    public static Seq<double> Discontinuities(Tolerances tolerances, Surface surface, SurfaceDirection direction, Continuity kind) =>
-        CurveEvaluation.Breaks(tolerances, kind, surface.IsClosed(direction.Index), direction.Domain(surface),
+    public static Seq<double> Discontinuities(Tolerances tolerances, Surface surface, SurfaceDirection direction, Continuity kind)
+        => CurveEvaluation.Breaks(tolerances, kind, surface.IsClosed(direction.Index), direction.Domain(surface),
             (read, t0, t1, cosAngleTolerance, curvatureTolerance) =>
                 Conversions.Present(surface.GetNextDiscontinuity(direction.Index, read, t0, t1, cosAngleTolerance, curvatureTolerance, out double t), t));
 
     // --- [DOMAIN]
 
-    internal static Fin<Point2d> InDomain(Surface surface, Point2d uv) =>
-        (Conversions.Within(SurfaceDirection.U.Domain(surface), uv.X), Conversions.Within(SurfaceDirection.V.Domain(surface), uv.Y))
+    internal static Fin<Point2d> InDomain(Surface surface, Point2d uv)
+        => (Conversions.Within(SurfaceDirection.U.Domain(surface), uv.X), Conversions.Within(SurfaceDirection.V.Domain(surface), uv.Y))
             .Apply(static (u, v) => new Point2d(u, v))
             .As();
 }

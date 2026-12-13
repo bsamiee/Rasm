@@ -56,8 +56,8 @@ public sealed record Loft(Seq<Curve> Sections) {
 
     // --- [BREPS]
 
-    public IO<Seq<Brep>> ToBreps(Tolerances tolerances) =>
-        Ends.Switch(
+    public IO<Seq<Brep>> ToBreps(Tolerances tolerances)
+        => Ends.Switch(
             (Loft: this, tolerances.Angle),
             fitted: static (at, ends) => ends.Fit.Switch(
                 (at.Loft, at.Angle, Start: Conversions.Unset(ends.Start), End: Conversions.Unset(ends.End)),
@@ -71,15 +71,15 @@ public sealed record Loft(Seq<Curve> Sections) {
 
     // --- [SUBDS]
 
-    public IO<SubD> ToSubD(int divisions, bool corners, bool creases) =>
-        Ends is LoftEnds.Fitted { Start.IsNone: true, End.IsNone: true, Fit: CurveFit.AsIs }
+    public IO<SubD> ToSubD(int divisions, bool corners, bool creases)
+        => Ends is LoftEnds.Fitted { Start.IsNone: true, End.IsNone: true, Fit: CurveFit.AsIs }
             ? from sections in CurveLowerings.Nurbs(Sections)
               from made in Products.Of(() => SubD.CreateFromLoft(sections, Closed, corners, creases, divisions))
               select made
             : IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, Ends));
 
-    private static (Point3d Apex, Option<BrepTrim> Trim) Placed(Option<LoftEnd> end) =>
-        end.Match(
+    private static (Point3d Apex, Option<BrepTrim> Trim) Placed(Option<LoftEnd> end)
+        => end.Match(
             Some: static held => held.Switch(apex: static apex => (apex, Option<BrepTrim>.None), tangent: static trim => (Point3d.Unset, Some(trim))),
             None: static () => (Point3d.Unset, Option<BrepTrim>.None));
 }
@@ -106,8 +106,8 @@ public static class Lofts {
 
     // --- [DEVELOPABLE]
 
-    public static IO<Seq<Brep>> Developable(Curve first, Curve second, DevelopableLoft loft) =>
-        loft.Switch(
+    public static IO<Seq<Brep>> Developable(Curve first, Curve second, DevelopableLoft loft)
+        => loft.Switch(
             (First: first, Second: second),
             density: static (rails, density) => Products.Many(() => Brep.CreateDevelopableLoft(rails.First, rails.Second, density.Reverse0, density.Reverse1, density.Count)),
             rulings: static (rails, rulings) =>
@@ -117,16 +117,16 @@ public static class Lofts {
 
     // --- [NETWORKS]
 
-    public static IO<NurbsSurface> Network(Tolerances tolerances, NetworkMethod method, double interiorTolerance) =>
-        method.Switch(
+    public static IO<NurbsSurface> Network(Tolerances tolerances, NetworkMethod method, double interiorTolerance)
+        => method.Switch(
             (Interior: interiorTolerance, Tolerances: tolerances),
             autoSorted: static (at, sorted) => Networked(() =>
                 (NurbsSurface.CreateNetworkSurface(sorted.Curves, sorted.Continuity, at.Tolerances.Absolute, at.Interior, at.Tolerances.Angle, out int error), error)),
             ordered: static (at, ordered) => Networked(() => (NurbsSurface.CreateNetworkSurface(
                 ordered.U.Curves, ordered.U.Start, ordered.U.End, ordered.V.Curves, ordered.V.Start, ordered.V.End, at.Tolerances.Absolute, at.Interior, at.Tolerances.Angle, out int error), error)));
 
-    private static IO<NurbsSurface> Networked(Func<(NurbsSurface? Surface, int Error)> network, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        from made in IO.lift(network)
+    private static IO<NurbsSurface> Networked(Func<(NurbsSurface? Surface, int Error)> network, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => from made in IO.lift(network)
         from held in Products.Maybe(() => made.Surface, member, line)
         let failure = (NetworkFailure)made.Error
         from surface in IO.lift(failure is NetworkFailure.None
@@ -138,8 +138,8 @@ public static class Lofts {
 
     public static IO<(Brep Patch, Brep.VariationalPatchResult Result)> VariationalPatch(
         Seq<Brep.CurveConstraint> edges, Seq<Brep.CurveConstraint> internalCurves, Seq<Brep.PointConstraint> points, Brep.VariationalPatchSettings settings,
-        bool multiThreading, Option<IProgress<double>> progress) =>
-        from patched in IO.lift(env => (Patch: Brep.CreateVariationalPatch(edges, internalCurves, points, settings, multiThreading, env.Token, progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result))
+        bool multiThreading, Option<IProgress<double>> progress)
+        => from patched in IO.lift(env => (Patch: Brep.CreateVariationalPatch(edges, internalCurves, points, settings, multiThreading, env.Token, progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result))
         from held in Products.Maybe(() => patched.Patch)
         from patch in IO.lift(Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
         select (patch, patched.Result);

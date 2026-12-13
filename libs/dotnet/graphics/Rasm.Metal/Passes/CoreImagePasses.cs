@@ -25,8 +25,8 @@ internal static class CoreImagePasses {
 
     // --- [PALETTES]
 
-    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<KernelDispatch> dither, MPSImage input, MPSImage destination) =>
-        (from extent in input.Colored
+    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<KernelDispatch> dither, MPSImage input, MPSImage destination)
+        => (from extent in input.Colored
          from entries in palette.Source.Switch((Scope: scope, Input: input, Extent: extent),
              reduced: static (state, reduced) => Reduce(state.Scope, state.Input, state.Extent, reduced.Count),
              mapped: static (state, mapped) => state.Scope.Image(mapped.Lights))
@@ -35,8 +35,8 @@ internal static class CoreImagePasses {
              None: () => Nearest(scope, input, entries, destination))
          select written).Bracket();
 
-    internal static IO<(MPSImage Colors, MPSImage Means)> ClusterMeans(CommandScope scope, MPSImage input, PixelExtent extent, Sample_region region, int count, bool stored) =>
-        from strip in IO.lift(PixelExtent.Validated(count, 1))
+    internal static IO<(MPSImage Colors, MPSImage Means)> ClusterMeans(CommandScope scope, MPSImage input, PixelExtent extent, Sample_region region, int count, bool stored)
+        => from strip in IO.lift(PixelExtent.Validated(count, 1))
         from colors in scope.Scratch(extent)
         from levels in scope.Scratch(extent)
         from seeds in scope.Scratch(strip)
@@ -47,28 +47,28 @@ internal static class CoreImagePasses {
         from clustered in Cluster(scope, colors, extent, seeds, count, means)
         select ((MPSImage)colors, (MPSImage)means);
 
-    private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) =>
-        from strip in IO.lift(PixelExtent.Validated(count, 1))
+    private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count)
+        => from strip in IO.lift(PixelExtent.Validated(count, 1))
         from clustered in ClusterMeans(scope, input, extent, Statistics.Region(extent), count, stored: true)
         from entries in scope.Scratch(strip)
         from occupied in scope.Execute(new OccupiedMeans(count), [clustered.Means], [entries])
         select (MPSImage)entries;
 
-    private static IO<Unit> Nearest(CommandScope scope, MPSImage input, MPSImage entries, MPSImage destination) =>
-        from image in Textured(input)
+    private static IO<Unit> Nearest(CommandScope scope, MPSImage input, MPSImage entries, MPSImage destination)
+        => from image in Textured(input)
         from palette in Textured(entries)
         from filter in use(() => new CIPalettize { InputImage = image, PaletteImage = palette, Perceptual = false })
         from output in Output(filter, filter.Name)
         from written in Render(scope, output, destination, flipped: false)
         select written;
 
-    internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
-        from most in IO.lift(s_clusters)
+    internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
+        => from most in IO.lift(s_clusters)
         from clustered in count <= most ? Clustered(scope, colors, extent, seeds, count, means) : Iterated(scope, colors, extent, seeds, count, means)
         select clustered;
 
-    private static IO<Unit> Clustered(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
-        from image in Textured(colors)
+    private static IO<Unit> Clustered(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
+        => from image in Textured(colors)
         from centers in Textured(seeds)
         from filter in use(() => new CIKMeans {
             InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count, InputPasses = ClusterPasses, Perceptual = false, Means = centers,
@@ -77,8 +77,8 @@ internal static class CoreImagePasses {
         from clustered in Render(scope, output, means, flipped: false)
         select clustered;
 
-    private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
-        from moments in IO.lift(PixelExtent.Validated(count, 2))
+    private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
+        => from moments in IO.lift(PixelExtent.Validated(count, 2))
         from labels in scope.Scratch(extent)
         from settled in toSeq(Enumerable.Range(0, ClusterPasses)).Fold(IO.pure(seeds), (prior, _) =>
             from current in prior
@@ -91,8 +91,8 @@ internal static class CoreImagePasses {
 
     // --- [GLYPHS]
 
-    internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination) =>
-        (from extent in destination.Colored
+    internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination)
+        => (from extent in destination.Colored
          let rows = (field.Elements.Count + field.Columns - 1) / field.Columns
          from tiled in IO.lift(Fault.Unless(
              (extent.Width, extent.Height) == (field.Columns * field.Side, rows * field.Side), MetalReason.Mismatch, (extent.Width, extent.Height, field.Columns, rows, field.Side)))
@@ -102,8 +102,8 @@ internal static class CoreImagePasses {
          from written in Render(scope, atlas, destination, flipped: true)
          select written).Bracket();
 
-    private static IO<NSFont> Fitted(string font, Seq<string> elements, int side) =>
-        from nominal in IO.lift(Sized(font, side))
+    private static IO<NSFont> Fitted(string font, Seq<string> elements, int side)
+        => from nominal in IO.lift(Sized(font, side))
         from sizes in elements.TraverseM(element => use(() => new NSAttributedString(element, new NSStringAttributes { Font = nominal })).Map(static text => text.GetSize())).As()
         let most = sizes.Fold((Width: 1d, Height: 1d), static (held, size) => (double.Max(held.Width, size.Width), double.Max(held.Height, size.Height)))
         from fitted in IO.lift(Sized(font, side * double.Min(side / most.Width, side / most.Height)))
@@ -111,8 +111,8 @@ internal static class CoreImagePasses {
 
     private static Fin<NSFont> Sized(string font, double size) => Optional(NSFont.FromFontName(font, (NFloat)size)).ToFin(Fault.Of(MetalReason.Missing, font));
 
-    private static IO<CIImage> Tile(string element, NSFont font, Point cell, int side) =>
-        from text in use(() => new NSAttributedString(element, new NSStringAttributes { Font = font, ForegroundColor = NSColor.White }))
+    private static IO<CIImage> Tile(string element, NSFont font, Point cell, int side)
+        => from text in use(() => new NSAttributedString(element, new NSStringAttributes { Font = font, ForegroundColor = NSColor.White }))
         from generator in use(() => new CIAttributedTextImageGenerator { Text = text, ScaleFactor = 1f, Padding = 0f })
         from image in Output(generator, element)
         from placed in use(() => image.ImageByApplyingTransform(CGAffineTransform.MakeTranslation(
@@ -129,8 +129,8 @@ internal static class CoreImagePasses {
         s_working.Map(static space => new CIImageInitializationOptions { ColorSpace = space }.Dictionary)
             .Map(static tags => NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count));
 
-    internal static Fin<CIContext> Context(IMTLCommandQueue queue) =>
-        s_working.Map(space => {
+    internal static Fin<CIContext> Context(IMTLCommandQueue queue)
+        => s_working.Map(space => {
             using NSAutoreleasePool pool = new();
             using NSDictionary options = new CIContextOptions {
                 WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,
@@ -139,13 +139,13 @@ internal static class CoreImagePasses {
             return CIContext.Create(queue, settings);
         });
 
-    private static IO<CIImage> Textured(MPSImage image) =>
-        use(IO.lift(() => s_tags.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));
+    private static IO<CIImage> Textured(MPSImage image)
+        => use(IO.lift(() => s_tags.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));
 
     private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
 
-    private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped) =>
-        from extent in destination.Colored
+    private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped)
+        => from extent in destination.Colored
         from context in IO.lift(scope.Encoder.Context.Value)
         from root in use(IO.lift(() => scope.Buffer.RootCommandBuffer))
         from target in use(() => new CIRenderDestination(destination.Texture, root) {

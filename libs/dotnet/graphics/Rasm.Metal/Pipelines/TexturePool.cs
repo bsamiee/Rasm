@@ -37,8 +37,8 @@ internal sealed class TextureLease(TexturePool textures) {
 
     // --- [TEXTURES]
 
-    internal Option<IMTLTexture> Found(TextureKey key) =>
-        _made.Find(key) || _held.Find(key) || textures.Held(key).Do(texture => _held = _held.AddOrUpdate(key, texture));
+    internal Option<IMTLTexture> Found(TextureKey key)
+        => _made.Find(key) || _held.Find(key) || textures.Held(key).Do(texture => _held = _held.AddOrUpdate(key, texture));
 
     internal IMTLTexture Made(Option<TextureKey> key, IMTLTexture texture) {
         key.Match(
@@ -51,15 +51,15 @@ internal sealed class TextureLease(TexturePool textures) {
 
     internal Unit Began() => ignore(Interlocked.CompareExchange(ref _state, LeaseState.Committed, LeaseState.Open));
 
-    internal Unit Completed(bool succeeded) =>
-        (Interlocked.Exchange(ref _state, LeaseState.Released), succeeded) switch {
+    internal Unit Completed(bool succeeded)
+        => (Interlocked.Exchange(ref _state, LeaseState.Released), succeeded) switch {
             (LeaseState.Released, _) => unit,
             (_, true) => textures.Released(toSeq(_held.Keys), kept: _made, dropped: _transient.ToSeq()),
             (_, false) => textures.Released(toSeq(_held.Keys), kept: [], dropped: _transient.ToSeq() + toSeq(_made.Values)),
         };
 
-    internal bool Dropped(bool joined) =>
-        Some(Interlocked.CompareExchange(ref _state, LeaseState.Released, LeaseState.Open)).Filter(static prior => prior is LeaseState.Open)
+    internal bool Dropped(bool joined)
+        => Some(Interlocked.CompareExchange(ref _state, LeaseState.Released, LeaseState.Open)).Filter(static prior => prior is LeaseState.Open)
             .Do(_ => textures.Released(toSeq(_held.Keys), kept: [], dropped: joined ? _transient.ToSeq() + toSeq(_made.Values) : [])).IsSome;
 }
 
@@ -101,8 +101,8 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
         return kept.Map(static held => held.Texture);
     }
 
-    private Unit Trimmed(long use) =>
-        ((long)device.CurrentAllocatedSize - (long)device.RecommendedMaxWorkingSetSize) switch {
+    private Unit Trimmed(long use)
+        => ((long)device.CurrentAllocatedSize - (long)device.RecommendedMaxWorkingSetSize) switch {
             <= 0L => unit,
             var excess => toSeq(_entries.AsIterable().Filter(idle => idle.Value.Holds is 0 && idle.Value.Use < use).OrderBy(static idle => idle.Value.Use))
                 .FoldWhile((Excess: excess, Idle: Seq<(TextureKey Key, CacheEntry Value)>()), static (trimmed, idle) => (trimmed.Excess - (long)idle.Value.Texture.AllocatedSize, trimmed.Idle.Add(idle)), static step => step.State.Excess > 0L)
@@ -128,12 +128,12 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     // --- [ALLOCATION]
 
-    internal static Fin<PixelExtent> Folded(int count) =>
-        Fault.Unless(count <= (long)MaximumExtent * MaximumExtent, MetalReason.Oversize, count)
+    internal static Fin<PixelExtent> Folded(int count)
+        => Fault.Unless(count <= (long)MaximumExtent * MaximumExtent, MetalReason.Oversize, count)
             .Bind(_ => PixelExtent.Validated(int.Min(count, MaximumExtent), (int)((count + (long)MaximumExtent - 1) / MaximumExtent)));
 
-    internal static Fin<PixelExtent> Bounded(PixelExtent extent) =>
-        Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
+    internal static Fin<PixelExtent> Bounded(PixelExtent extent)
+        => Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
 
     internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels) {
         using MPSImageDescriptor descriptor = MPSImageDescriptor.GetImageDescriptor(MPSImageFeatureChannelFormat.Float32, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1, Usage);
@@ -144,8 +144,8 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     internal Fin<IMTLTexture> Persistent(PixelExtent extent, int channels) => Created(extent, MTLStorageMode.Private, channels / 4);
 
-    private Fin<IMTLTexture> Created(PixelExtent extent, MTLStorageMode storage, int layers) =>
-        Bounded(extent).Bind(bounded => {
+    private Fin<IMTLTexture> Created(PixelExtent extent, MTLStorageMode storage, int layers)
+        => Bounded(extent).Bind(bounded => {
             using MTLTextureDescriptor descriptor = new() {
                 TextureType = layers switch { > 1 => MTLTextureType.k2DArray, _ => MTLTextureType.k2D }, PixelFormat = MTLPixelFormat.RGBA32Float,
                 Width = (nuint)bounded.Width, Height = (nuint)bounded.Height, ArrayLength = (nuint)layers, Usage = Usage, StorageMode = storage,
@@ -155,8 +155,8 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     // --- [UPLOADS]
 
-    internal Fin<IMTLTexture> Uploaded(PixelFrame frame) =>
-        frame.Origin == Point.Empty && frame.Size == frame.Extent
+    internal Fin<IMTLTexture> Uploaded(PixelFrame frame)
+        => frame.Origin == Point.Empty && frame.Size == frame.Extent
             ? Written(MemoryMarshal.Cast<float, Vector4>(frame.Block), frame.Extent)
             : Bounded(frame.Extent).Bind(extent => {
                 using SpanOwner<Vector4> canvas = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
@@ -169,15 +169,15 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     internal Fin<IMTLTexture> Uploaded(TextureBinding.Texels table) => PixelTable.Validated(table.Values, table.Width).Bind(Uploaded);
 
-    internal Fin<IMTLTexture> Uploaded(PixelTable table) =>
-        PixelExtent.Validated(table.Width, table.Texels.Length / table.Width).Bind(extent => Written(table.Texels.AsSpan(), extent));
+    internal Fin<IMTLTexture> Uploaded(PixelTable table)
+        => PixelExtent.Validated(table.Width, table.Texels.Length / table.Width).Bind(extent => Written(table.Texels.AsSpan(), extent));
 
     internal Fin<IMTLTexture> Uploaded(TextureBinding.Lattice table) => Uploaded(table.Values, static lattice => lattice.Data);
 
     internal Fin<IMTLTexture> Uploaded(TextureBinding.Curve table) => Uploaded(table.Values, static curve => curve.Data);
 
-    private Fin<IMTLTexture> Uploaded<T>(T table, Func<T, ReadOnlySpan<float>> colors) =>
-        Folded(colors(table).Length / 3).Bind(extent => {
+    private Fin<IMTLTexture> Uploaded<T>(T table, Func<T, ReadOnlySpan<float>> colors)
+        => Folded(colors(table).Length / 3).Bind(extent => {
             using SpanOwner<Vector4> texels = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
             ReadOnlySpan2D<float> rows = colors(table).AsSpan2D(colors(table).Length / 3, 3);
             rows.CopyTo(MemoryMarshal.Cast<Vector4, float>(texels.Span[..rows.Height]).AsSpan2D(rows.Height, 4)[.., ..3]);
@@ -190,18 +190,19 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
             nint pixels = (nint)start;
             created.IfSucc(texture => texture.ReplaceRegion(MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0, pixels, (nuint)(extent.Width * sizeof(Vector4))));
         }
+
         return created;
     }
 
     // --- [DIGESTS]
 
-    internal static UInt128 Digest(PixelFrame frame) =>
-        Memoized(frame, static held => Range(0, held.Size.Height).Fold(
+    internal static UInt128 Digest(PixelFrame frame)
+        => Memoized(frame, static held => Range(0, held.Size.Height).Fold(
             new XxHash128().Integer(held.Origin.X).Integer(held.Origin.Y).Integer(held.Size.Width).Integer(held.Size.Height).Integer(held.Extent.Width).Integer(held.Extent.Height),
             (digest, row) => digest.Bytes(MemoryMarshal.AsBytes(held.View.Span.GetRowSpan(row)))));
 
-    internal static UInt128 Digest(ImageSource.File file, FileInfo stamp) =>
-        Some(stamp).Filter(static found => found.Exists).Fold(
+    internal static UInt128 Digest(ImageSource.File file, FileInfo stamp)
+        => Some(stamp).Filter(static found => found.Exists).Fold(
             file.Layer.Fold(new XxHash128().Text(file.Path).Flag(file.Layer.IsSome), static (digest, layer) => digest.Text(layer)),
             static (digest, found) => digest.Integer(found.LastWriteTimeUtc.Ticks).Integer(found.Length)).GetCurrentHashAsUInt128();
 
@@ -209,16 +210,16 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     internal static UInt128 Digest(PixelTable table) => new XxHash128().Integer(table.Width).Bytes(MemoryMarshal.AsBytes(table.Texels.AsSpan())).GetCurrentHashAsUInt128();
 
-    internal static UInt128 Digest(TextureBinding.Lattice table) =>
-        Memoized(table.Values, static held => new XxHash128().Integer(held.Size).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
+    internal static UInt128 Digest(TextureBinding.Lattice table)
+        => Memoized(table.Values, static held => new XxHash128().Integer(held.Size).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
 
-    internal static UInt128 Digest(TextureBinding.Curve table) =>
-        Memoized(table.Values, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
+    internal static UInt128 Digest(TextureBinding.Curve table)
+        => Memoized(table.Values, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
 
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_memo = [];
 
-    private static UInt128 Memoized<T>(T value, Func<T, XxHash128> fields) where T : class =>
-        s_memo.GetOrAdd(value, static (held, fields) => new StrongBox<UInt128>(fields((T)held).GetCurrentHashAsUInt128()), fields).Value;
+    private static UInt128 Memoized<T>(T value, Func<T, XxHash128> fields) where T : class
+        => s_memo.GetOrAdd(value, static (held, fields) => new StrongBox<UInt128>(fields((T)held).GetCurrentHashAsUInt128()), fields).Value;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

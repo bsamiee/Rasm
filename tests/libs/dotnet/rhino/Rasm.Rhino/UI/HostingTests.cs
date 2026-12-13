@@ -46,18 +46,19 @@ public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(doc
 public sealed class HostingTests {
 
     [Fact]
-    public Task ReleasingANeverShownViewBuildsNothing() =>
-        RhinoHost.RunAsync(RhinoHost.Headless(static doc => IO.lift(() => {
+    public Task ReleasingANeverShownViewBuildsNothing()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static doc => IO.lift(() => {
             using (ProbePanel panel = new(doc)) {
                 Assert.Null(Assert.IsType<Panel>(panel.Content, exactMatch: false).Content);
                 panel.PanelHidden(doc.RuntimeSerialNumber, ShowPanelReason.Hide);
             }
+
             Assert.Empty(ProbePanel.Trace(doc));
         })));
 
     [Fact]
-    public Task PanelRealizesOnceSubscribesOnlyWhileShownAndReleasesOnDispose() =>
-        RhinoHost.RunAsync(RhinoHost.Headless(static doc => WithCatalog(IO.lift(() => {
+    public Task PanelRealizesOnceSubscribesOnlyWhileShownAndReleasesOnDispose()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static doc => WithCatalog(IO.lift(() => {
             using (ProbePanel panel = new(doc)) {
                 Panel frame = Assert.IsType<Panel>(panel.Content, exactMatch: false);
                 Assert.Null(frame.Content);
@@ -79,12 +80,13 @@ public sealed class HostingTests {
                 Assert.Same(realized, frame.Content);
                 Assert.Equal("built;listening;released;listening;", ProbePanel.Trace(doc));
             }
+
             Assert.Equal("built;listening;released;listening;released;", ProbePanel.Trace(doc));
         }))));
 
     [Fact]
-    public Task OptionsPageBuildsOnActivationAndAppliesOnlyUncancelledDrafts() =>
-        RhinoHost.RunAsync(RhinoHost.Headless(static doc => WithCatalog(
+    public Task OptionsPageBuildsOnActivationAndAppliesOnlyUncancelledDrafts()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static doc => WithCatalog(
             from value in atomIO(23)
             let preference = Preference.Property(() => value.Value, next => value.Swap(_ => next))
             let definition = new View.Page {
@@ -123,8 +125,8 @@ public sealed class HostingTests {
             })
             select unit)));
 
-    private static IO<T> WithCatalog<T>(IO<T> body) =>
-        (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
+    private static IO<T> WithCatalog<T>(IO<T> body)
+        => (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
          from loaded in PlugInRegistry.LoadPlugIns([id])
          from plugin in Products.Of(() => PlugIn.Find(id))
          from session in use(Session.Bind(plugin, typeof(HostingTests)), static _ => Session.Close)

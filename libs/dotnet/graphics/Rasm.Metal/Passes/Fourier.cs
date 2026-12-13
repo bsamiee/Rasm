@@ -74,8 +74,8 @@ internal static class Fourier {
 
     // --- [LAYOUT]
 
-    internal static TensorImage Layout(PixelExtent spread) =>
-        ((spread.Width + TexturePool.MaximumExtent - 1) / TexturePool.MaximumExtent, (spread.Height + TexturePool.MaximumExtent - 1) / TexturePool.MaximumExtent) switch {
+    internal static TensorImage Layout(PixelExtent spread)
+        => ((spread.Width + TexturePool.MaximumExtent - 1) / TexturePool.MaximumExtent, (spread.Height + TexturePool.MaximumExtent - 1) / TexturePool.MaximumExtent) switch {
             var (across, down) => new TensorImage(
                 PixelExtent.Validated((spread.Width + across - 1) / across, (spread.Height + down - 1) / down).ThrowIfFail(), 4 * across * down),
         };
@@ -86,8 +86,8 @@ internal static class Fourier {
 
     // --- [CONVOLUTION]
 
-    internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, PixelPass.Convolved pass, MPSImage destination) =>
-        (from extent in input.Colored
+    internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, PixelPass.Convolved pass, MPSImage destination)
+        => (from extent in input.Colored
          from blocks in spread.Colored
          let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
          from layers in spread.FeatureChannels is 4
@@ -102,8 +102,8 @@ internal static class Fourier {
 
     // --- [SPECTRA]
 
-    internal static IO<Unit> Generated(CommandScope scope, PixelPass.Generated pass, MPSImage destination) =>
-        pass.Field.Switch((Scope: scope, pass.Extent, Destination: destination),
+    internal static IO<Unit> Generated(CommandScope scope, PixelPass.Generated pass, MPSImage destination)
+        => pass.Field.Switch((Scope: scope, pass.Extent, Destination: destination),
             fog: static (_, fog) => Unsupported(fog),
             starfield: static (_, starfield) => Unsupported(starfield),
             cellMeans: static (_, means) => Unsupported(means),
@@ -147,8 +147,8 @@ internal static class Fourier {
 
     private static IO<Unit> Unsupported(ProceduralField field) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(field)));
 
-    private static IO<Unit> Speckled(CommandScope scope, ProceduralField.Spectral spectral, PixelExtent extent, MPSImage destination) =>
-        (from grid in IO.lift(PixelExtent.Validated(Length(int.Max(2, extent.Width)), Length(int.Max(2, extent.Height))))
+    private static IO<Unit> Speckled(CommandScope scope, ProceduralField.Spectral spectral, PixelExtent extent, MPSImage destination)
+        => (from grid in IO.lift(PixelExtent.Validated(Length(int.Max(2, extent.Width)), Length(int.Max(2, extent.Height))))
          from half in IO.lift(PixelExtent.Validated((grid.Width / 2) + 1, grid.Height))
          from draws in scope.Scratch(grid)
          from gains in scope.Scratch(half)
@@ -168,8 +168,8 @@ internal static class Fourier {
             var framed when framed <= TexturePool.MaximumExtent => framed,
             _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
         };
-        Parameters Lines(Spread_block block) =>
-            Parameters.Of(bind => new Diffraction_lines {
+        Parameters Lines(Spread_block block)
+            => Parameters.Of(bind => new Diffraction_lines {
                 block = block,
                 matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, (float)scale / row.Wavelength))], rows.Count)),
             });
@@ -202,8 +202,8 @@ internal static class Fourier {
         TensorImage layout = Layout(spread);
         int layers = layout.Channels / 4;
         int across = (spread.Width + layout.Extent.Width - 1) / layout.Extent.Width;
-        Spread_block Placed(int index) =>
-            new() { width = spread.Width, height = spread.Height, left = index % across * layout.Extent.Width, top = index / across * layout.Extent.Height };
+        Spread_block Placed(int index)
+            => new() { width = spread.Width, height = spread.Height, left = index % across * layout.Extent.Width, top = index / across * layout.Extent.Height };
         return ((int)destination.Texture.ArrayLength >= layers, layers) switch {
             (false, _) => IO.fail<Unit>(Fault.Of(MetalReason.Mismatch, (destination.Texture.ArrayLength, layers))),
             (true, 1) => scope.Dispatch(dispatch(Placed(0)), destination, inputs),
@@ -238,11 +238,11 @@ internal static class Fourier {
             return graph.HermiteanToRealFft(spectrum, [1, 2], descriptor, name: null);
         }
 
-        internal MPSGraphTensor Filled(MPSGraphTensor image, int rows, int columns, int height, int width) =>
-            graph.Pad(image, MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, height - rows, width - columns, 0], 0d, name: null);
+        internal MPSGraphTensor Filled(MPSGraphTensor image, int rows, int columns, int height, int width)
+            => graph.Pad(image, MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, height - rows, width - columns, 0], 0d, name: null);
 
-        internal MPSGraphTensor Unfolded(Seq<MPSGraphTensor> blocks, TensorImage layout, PixelExtent spread) =>
-            ((spread.Width + layout.Extent.Width - 1) / layout.Extent.Width) switch {
+        internal MPSGraphTensor Unfolded(Seq<MPSGraphTensor> blocks, TensorImage layout, PixelExtent spread)
+            => ((spread.Width + layout.Extent.Width - 1) / layout.Extent.Width) switch {
                 var across => graph.Cut(
                     graph.Cut(graph.Join([.. toSeq(blocks.Chunk(across)).Map(row => graph.Join(row, 2))], 1), 1, 0, spread.Height),
                     2, 0, spread.Width),

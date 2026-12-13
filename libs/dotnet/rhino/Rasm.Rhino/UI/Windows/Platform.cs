@@ -27,8 +27,8 @@ internal sealed class WpfPlatform : IHostPlatform {
 
     // --- [ACCESSIBILITY]
 
-    public IO<AccessibilityDisplay> Accessibility =>
-        IO.lift(static () => new AccessibilityDisplay(
+    public IO<AccessibilityDisplay> Accessibility
+        => IO.lift(static () => new AccessibilityDisplay(
             IncreaseContrast: System.Windows.SystemParameters.HighContrast,
             DifferentiateWithoutColor: System.Windows.SystemParameters.HighContrast,
             ReduceTransparency: Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0,
@@ -36,14 +36,14 @@ internal sealed class WpfPlatform : IHostPlatform {
 
     // --- [FONTS]
 
-    public IO<Unit> Digits(Control control) =>
-        IO.lift(() => Optional(control.ControlObject as System.Windows.DependencyObject)
+    public IO<Unit> Digits(Control control)
+        => IO.lift(() => Optional(control.ControlObject as System.Windows.DependencyObject)
             .Iter(static native => System.Windows.Documents.Typography.SetNumeralAlignment(native, System.Windows.FontNumeralAlignment.Tabular)));
 
     // --- [FRAMES]
 
-    public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<Duration, bool> tick) =>
-        from scope in IO.env
+    public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<Duration, bool> tick)
+        => from scope in IO.env
         from frames in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
         let rendered = Subscriptions.Inline<EventHandler, EventArgs>(static handler => CompositionTarget.Rendering += handler, static handler => CompositionTarget.Rendering -= handler, static handler => handler.Invoke)
             .Attach(args => unless(tick(Duration.FromTimeSpan(((RenderingEventArgs)args).RenderingTime)), Products.Clear(frames)).As())

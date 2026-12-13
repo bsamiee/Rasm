@@ -36,13 +36,13 @@ internal static class Containers {
 
     public static IO<T> Frame<T>(Func<T> create) where T : Container => use(IO.lift(create), Emptied);
 
-    private static IO<Unit> Emptied(Container frame) =>
-        Products.Each(Seq(IO.lift(frame is StackLayout stack ? stack.Items.Clear : frame.RemoveAll), IO.lift(frame.Dispose))).Map(unit);
+    private static IO<Unit> Emptied(Container frame)
+        => Products.Each(Seq(IO.lift(frame is StackLayout stack ? stack.Items.Clear : frame.RemoveAll), IO.lift(frame.Dispose))).Map(unit);
 
     // --- [REALIZATION]
 
-    public static IO<Control> Realize(ContainerRow row, RowScope scope) =>
-        row.Switch(
+    public static IO<Control> Realize(ContainerRow row, RowScope scope)
+        => row.Switch(
             scope,
             split: static (held, split) => Split(split, held),
             tabs: static (held, tabs) => Tabs(tabs, held),
@@ -51,8 +51,8 @@ internal static class Containers {
 
     // --- [SPLITS]
 
-    private static IO<Control> Split(ContainerRow.Split split, RowScope scope) =>
-        from splitter in use(() => new Splitter { ID = split.Name, FixedPanel = SplitterFixedPanel.None, SplitterWidth = RhinoLayout.SplitterWidth })
+    private static IO<Control> Split(ContainerRow.Split split, RowScope scope)
+        => from splitter in use(() => new Splitter { ID = split.Name, FixedPanel = SplitterFixedPanel.None, SplitterWidth = RhinoLayout.SplitterWidth })
         let stored = Preference.Setting(SettingsNode.Current.Child("splitter-positions"), split.Name, split.Position, hidden: true)
         from position in stored.Read
         from first in ViewOps.Realize(toSeq(split.First), scope)
@@ -67,8 +67,8 @@ internal static class Containers {
 
     // --- [TABS]
 
-    private static IO<Control> Tabs(ContainerRow.Tabs tabs, RowScope scope) =>
-        from control in use(static () => new TabControl())
+    private static IO<Control> Tabs(ContainerRow.Tabs tabs, RowScope scope)
+        => from control in use(static () => new TabControl())
         from pages in toSeq(tabs.Pages).TraverseM(page =>
             from tab in use(static () => new TabPage())
             let paged = scope.Separated(visible: false)
@@ -87,8 +87,8 @@ internal static class Containers {
 
     // --- [TILES]
 
-    private static IO<Control> Tiles(ContainerRow.Tiles tiles, RowScope scope) =>
-        from row in use(static () => new TopRowButtonLayout { ItemPadding = RhinoLayout.Padding(RhinoLayout.PaddingType.ButtonRow) })
+    private static IO<Control> Tiles(ContainerRow.Tiles tiles, RowScope scope)
+        => from row in use(static () => new TopRowButtonLayout { ItemPadding = RhinoLayout.Padding(RhinoLayout.PaddingType.ButtonRow) })
         from cells in toSeq(tiles.Cells).TraverseM(command => CommandControl.Button(command, IconSlot.PanelButton, scope)).As()
         from configured in IO.lift(() => cells.Iter(cell => row.Items.Add(cell.Control)))
         select (Control)row;

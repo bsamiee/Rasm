@@ -18,8 +18,8 @@ public sealed record DefinitionGraph {
 
     // --- [STATE]
 
-    private DefinitionGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> nesting, HashMap<Guid, Seq<Guid>> placements, HashMap<Guid, string> emptyLinked, Seq<MemberReference> dangling) =>
-        (Nesting, Placements, EmptyLinked, Dangling) = (nesting, placements, emptyLinked, dangling);
+    private DefinitionGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> nesting, HashMap<Guid, Seq<Guid>> placements, HashMap<Guid, string> emptyLinked, Seq<MemberReference> dangling)
+        => (Nesting, Placements, EmptyLinked, Dangling) = (nesting, placements, emptyLinked, dangling);
 
     public ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Nesting { get; }
 
@@ -33,8 +33,8 @@ public sealed record DefinitionGraph {
 
     // --- [ORDER]
 
-    public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten) =>
-        Components switch {
+    public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten)
+        => Components switch {
             var components => toSeq(components.SourceFirstBidirectionalTopologicalSort(TopologicalSortDirection.Backward)).Fold(
                 (Components: HashSet<AdjacencyGraph<Guid, SEquatableEdge<Guid>>>(), Vertices: Seq<Guid>()), (removable, component) =>
                     component.Vertices.All(id => stale.Contains(id) && !Placements.ContainsKey(id))
@@ -45,8 +45,8 @@ public sealed record DefinitionGraph {
 
     // --- [SOURCES]
 
-    public static IO<DefinitionGraph> Read(RhinoDoc doc) =>
-        from definitions in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))
+    public static IO<DefinitionGraph> Read(RhinoDoc doc)
+        => from definitions in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))
         let known = toHashSet(definitions.Map(static definition => definition.Id))
         let members = (from definition in definitions
                        from member in Conversions.Rows(definition.GetObjects())
@@ -61,8 +61,8 @@ public sealed record DefinitionGraph {
                 .Choose(static definition => Conversions.Present(definition.SourceArchive).Map(path => (definition.Id, path)))),
             toSeq(members[false]));
 
-    public static DefinitionGraph Of(ArchiveGraph archive) =>
-        (Instances: archive.Components.Edges.Where(static edge => edge.Kind == RelationKind.InstanceOf),
+    public static DefinitionGraph Of(ArchiveGraph archive)
+        => (Instances: archive.Components.Edges.Where(static edge => edge.Kind == RelationKind.InstanceOf),
          Containers: archive.Components.Edges.Where(static edge => edge.Kind == RelationKind.MemberOf).ToLookup(static edge => edge.Source.Id, static edge => edge.Target.Id)) switch {
              var relations => Of(
                  toSeq(archive.Components.Vertices).Filter(static vertex => vertex.Type is ModelComponentType.InstanceDefinition).Map(static vertex => vertex.Id).Strict(),
@@ -79,8 +79,8 @@ public sealed record DefinitionGraph {
                  select new MemberReference(container, link.Source, definition)),
          };
 
-    private static DefinitionGraph Of(Seq<Guid> definitions, Seq<MemberReference> nested, HashMap<Guid, Seq<Guid>> placements, HashMap<Guid, string> emptyLinked, Seq<MemberReference> dangling) =>
-        nested.ToLookup(static member => member.Definition, static member => new SEquatableEdge<Guid>(member.Definition, member.Container)) switch {
+    private static DefinitionGraph Of(Seq<Guid> definitions, Seq<MemberReference> nested, HashMap<Guid, Seq<Guid>> placements, HashMap<Guid, string> emptyLinked, Seq<MemberReference> dangling)
+        => nested.ToLookup(static member => member.Definition, static member => new SEquatableEdge<Guid>(member.Definition, member.Container)) switch {
             var outEdges => new(definitions.ToBidirectionalGraph(vertex => outEdges[vertex], allowParallelEdges: false).ToArrayBidirectionalGraph(), placements, emptyLinked, dangling.Strict()),
         };
 }
@@ -92,18 +92,18 @@ public static class Graphs {
     // --- [CONDENSATION]
 
     extension<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph) where TEdge : IEdge<TVertex> {
-        public IMutableBidirectionalGraph<AdjacencyGraph<TVertex, TEdge>, CondensedEdge<TVertex, TEdge, AdjacencyGraph<TVertex, TEdge>>> Condensed =>
-            graph.CondensateStronglyConnected<TVertex, TEdge, AdjacencyGraph<TVertex, TEdge>>();
+        public IMutableBidirectionalGraph<AdjacencyGraph<TVertex, TEdge>, CondensedEdge<TVertex, TEdge, AdjacencyGraph<TVertex, TEdge>>> Condensed
+            => graph.CondensateStronglyConnected<TVertex, TEdge, AdjacencyGraph<TVertex, TEdge>>();
     }
 
     // --- [ORDER]
 
     extension<TVertex, TEdge>(IBidirectionalGraph<AdjacencyGraph<TVertex, TEdge>, CondensedEdge<TVertex, TEdge, AdjacencyGraph<TVertex, TEdge>>> components) where TEdge : IEdge<TVertex> {
-        public Seq<Seq<TVertex>> Cycles =>
-            toSeq(components.Vertices).Filter(static component => component.EdgeCount > 0).Map(static component => toSeq(component.Vertices).Strict()).Strict();
+        public Seq<Seq<TVertex>> Cycles
+            => toSeq(components.Vertices).Filter(static component => component.EdgeCount > 0).Map(static component => toSeq(component.Vertices).Strict()).Strict();
 
-        public Fin<Seq<TVertex>> SourceFirst =>
-            components.Cycles switch {
+        public Fin<Seq<TVertex>> SourceFirst
+            => components.Cycles switch {
                 { IsEmpty: true } => toSeq(components.SourceFirstBidirectionalTopologicalSort()).Bind(static component => toSeq(component.Vertices)).Strict(),
                 var cycles => Error.Many(cycles.Map(static cycle => (Error)Fault.Of(RhinoReason.Repeated, cycle))),
             };
@@ -112,8 +112,8 @@ public static class Graphs {
     // --- [REACH]
 
     public static IO<(ArrayBidirectionalGraph<TVertex, TEdge> Graph, HashMap<TVertex, Fin<TRead>> Readings)> Reached<TVertex, TRead, TEdge>(
-        TVertex root, Func<TVertex, IO<TRead>> read, Func<TRead, Seq<TEdge>> edges) where TVertex : notnull where TEdge : IEdge<TVertex> =>
-        from first in read(root)
+        TVertex root, Func<TVertex, IO<TRead>> read, Func<TRead, Seq<TEdge>> edges) where TVertex : notnull where TEdge : IEdge<TVertex>
+        => from first in read(root)
         from walked in Monad.recur<IO, Reach<TVertex, TRead>, Reach<TVertex, TRead>>(
             new(new Que<TVertex>(Across(root, edges(first))), Seq(root), HashMap((root, Fin.Succ(first)))),
             state => state.Pending.TryDequeue() switch {
@@ -130,8 +130,8 @@ public static class Graphs {
                 vertex => walked.Readings[vertex].ToSeq().Bind(edges).Filter(edge => System.Collections.Generic.EqualityComparer<TVertex>.Default.Equals(edge.Source, vertex) || walked.Readings[edge.Source].IsFail), allowParallelEdges: true)
             .ToArrayBidirectionalGraph(), walked.Readings);
 
-    private static Seq<TVertex> Across<TVertex, TEdge>(TVertex vertex, Seq<TEdge> edges) where TVertex : notnull where TEdge : IEdge<TVertex> =>
-        edges.Map(edge => System.Collections.Generic.EqualityComparer<TVertex>.Default.Equals(edge.Source, vertex) ? edge.Target : edge.Source);
+    private static Seq<TVertex> Across<TVertex, TEdge>(TVertex vertex, Seq<TEdge> edges) where TVertex : notnull where TEdge : IEdge<TVertex>
+        => edges.Map(edge => System.Collections.Generic.EqualityComparer<TVertex>.Default.Equals(edge.Source, vertex) ? edge.Target : edge.Source);
 
     private sealed record Reach<TVertex, TRead>(Que<TVertex> Pending, Seq<TVertex> Order, HashMap<TVertex, Fin<TRead>> Readings) where TVertex : notnull;
 }

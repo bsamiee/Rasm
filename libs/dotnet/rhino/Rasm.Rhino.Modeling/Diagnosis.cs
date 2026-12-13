@@ -42,8 +42,8 @@ public static class Diagnostics {
     // --- [DIAGNOSIS]
 
     extension<T>(T geometry) where T : GeometryBase {
-        public IO<Diagnosis<T>> Diagnose(Tolerances tolerances) =>
-            from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
+        public IO<Diagnosis<T>> Diagnose(Tolerances tolerances)
+            => from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
             let invalid = validity.Valid ? 0 : 1
             from found in geometry switch {
                 Mesh mesh => MeshDefects<T>(tolerances, mesh, invalid),
@@ -56,8 +56,8 @@ public static class Diagnostics {
 
     // --- [MESHES]
 
-    private static IO<(Seq<string> Logs, Seq<Defect<T>> Defects)> MeshDefects<T>(Tolerances tolerances, Mesh mesh, int invalid) where T : GeometryBase =>
-        from checkedMesh in IO.lift(() => {
+    private static IO<(Seq<string> Logs, Seq<Defect<T>> Defects)> MeshDefects<T>(Tolerances tolerances, Mesh mesh, int invalid) where T : GeometryBase
+        => from checkedMesh in IO.lift(() => {
             using TextLog log = new();
             MeshCheckParameters counts = MeshCheckParameters.Defaults();
             mesh.Check(log, ref counts);
@@ -98,8 +98,8 @@ public static class Diagnostics {
             })]),
         ]));
 
-    private static Seq<ComponentIndex> Edges(Mesh mesh, Func<int, bool> faces) =>
-        Components(ComponentIndexType.MeshTopologyEdge, toSeq(Range(0, mesh.TopologyEdges.Count)).Filter(edge => faces(mesh.TopologyEdges.GetConnectedFaces(edge).Length)));
+    private static Seq<ComponentIndex> Edges(Mesh mesh, Func<int, bool> faces)
+        => Components(ComponentIndexType.MeshTopologyEdge, toSeq(Range(0, mesh.TopologyEdges.Count)).Filter(edge => faces(mesh.TopologyEdges.GetConnectedFaces(edge).Length)));
 
     private static Seq<int> Ngons(Mesh mesh) => toSeq(Range(0, mesh.Ngons.Count)).Filter(ngon => mesh.Ngons.IsValid(ngon) is 0u).Strict();
 
@@ -123,8 +123,8 @@ public static class Diagnostics {
 
     // --- [CURVES]
 
-    private static Seq<Defect<T>> CurveDefects<T>(Tolerances tolerances, Curve curve, int invalid) where T : GeometryBase =>
-        Located<T, Curve>([
+    private static Seq<Defect<T>> CurveDefects<T>(Tolerances tolerances, Curve curve, int invalid) where T : GeometryBase
+        => Located<T, Curve>([
             (DefectKind.Invalid, invalid, static () => [], [Step.Of<Curve>(held => held.Repair(tolerances.Absolute))]),
             (DefectKind.ShortCurve, curve.IsShort(tolerances.Absolute) ? 1 : 0, static () => [], []),
             (DefectKind.OpenCurve, !curve.IsClosed && curve.IsClosable(tolerances.Absolute) ? 1 : 0, static () => [], [Step.Of<Curve>(held => held.MakeClosed(tolerances.Absolute))]),
@@ -133,11 +133,11 @@ public static class Diagnostics {
 
     // --- [STEPS]
 
-    private static Seq<Defect<T>> Located<T, TKind>(Seq<(DefectKind Kind, int Count, Func<Seq<ComponentIndex>> At, Seq<Step<TKind>> Repair)> rows) where T : GeometryBase where TKind : GeometryBase =>
-        rows.Filter(static row => row.Count > 0).Map(static row => new Defect<T>(row.Kind, row.Count, row.At(), row.Repair.Map(Lifted<T, TKind>))).Strict();
+    private static Seq<Defect<T>> Located<T, TKind>(Seq<(DefectKind Kind, int Count, Func<Seq<ComponentIndex>> At, Seq<Step<TKind>> Repair)> rows) where T : GeometryBase where TKind : GeometryBase
+        => rows.Filter(static row => row.Count > 0).Map(static row => new Defect<T>(row.Kind, row.Count, row.At(), row.Repair.Map(Lifted<T, TKind>))).Strict();
 
-    private static Step<T> Lifted<T, TKind>(Step<TKind> step) where T : GeometryBase where TKind : GeometryBase =>
-        new(target => step.Run((TKind)(GeometryBase)target).Map(static result => (T)(GeometryBase)result), step.Subject);
+    private static Step<T> Lifted<T, TKind>(Step<TKind> step) where T : GeometryBase where TKind : GeometryBase
+        => new(target => step.Run((TKind)(GeometryBase)target).Map(static result => (T)(GeometryBase)result), step.Subject);
 
     private static Seq<ComponentIndex> Components(ComponentIndexType kind, Seq<int> indices) => indices.Map(index => new ComponentIndex(kind, index)).Strict();
 }

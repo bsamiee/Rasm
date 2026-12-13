@@ -10,8 +10,8 @@ public sealed class MeasurementsTests {
     // --- [VOLUMES]
 
     [Fact]
-    public Task WeightedVolumeIsDensityTimesPlacementsTimesVolumeAroundTheMeanPlacement() =>
-        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, Gen.Int[1, 100], Gen.Int[1, 4], ModelGrid.Size).SampleAsync(static async (x, y, z, density, count, spacing) => {
+    public Task WeightedVolumeIsDensityTimesPlacementsTimesVolumeAroundTheMeanPlacement()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, Gen.Int[1, 100], Gen.Int[1, 4], ModelGrid.Size).SampleAsync(static async (x, y, z, density, count, spacing) => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
             Seq<Transform> placements = toSeq(Enumerable.Range(0, count)).Map(at => Transform.Translation(at * spacing, 0, 0)).Strict();
             (Seq<Seq<VolumeMassProperties>> parts, VolumeMassProperties total) = await RhinoHost.RunAsync(
@@ -25,8 +25,8 @@ public sealed class MeasurementsTests {
         });
 
     [Fact]
-    public Task StretchedPlacementScalesTheVolumeByItsFactors() =>
-        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, s_factor.Array[3]).SampleAsync(static async (x, y, z, factors) => {
+    public Task StretchedPlacementScalesTheVolumeByItsFactors()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, s_factor.Array[3]).SampleAsync(static async (x, y, z, factors) => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
             (Seq<Seq<VolumeMassProperties>> parts, VolumeMassProperties total) = await RhinoHost.RunAsync(
                 IO.lift(MassSubject.Validated(new MassSource.Shape(box), 1d, [Transform.Scale(Plane.WorldXY, factors[0], factors[1], factors[2])]))

@@ -28,8 +28,8 @@ public static class HatchPatterns {
             (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description, UserStrings.Of(pattern.GetUserStrings()), Lines(pattern)))),
     };
 
-    private static Seq<(double Angle, Point2d BasePoint, Vector2d Offset, Seq<double> Dashes)> Lines(HatchPattern pattern) =>
-        toSeq(pattern.HatchLines).Map(static row => {
+    private static Seq<(double Angle, Point2d BasePoint, Vector2d Offset, Seq<double> Dashes)> Lines(HatchPattern pattern)
+        => toSeq(pattern.HatchLines).Map(static row => {
             using HatchLine line = row;
             return (line.Angle, line.BasePoint, line.Offset, toSeq(line.GetDashes).Strict());
         }).Strict();
@@ -38,8 +38,8 @@ public static class HatchPatterns {
 
     public static string Name(LineGroup lines) => StyleTables.Sized("ISO 128-50", lines.Width(LineRole.Hatching.Weight));
 
-    public static RowSpec<HatchPattern> Standard(LineGroup lines) =>
-        new(Name(lines), [Rows.Write<HatchPattern>(pattern =>
+    public static RowSpec<HatchPattern> Standard(LineGroup lines)
+        => new(Name(lines), [Rows.Write<HatchPattern>(pattern =>
             (from line in use(() => new HatchLine { Angle = lines.Hatching.Angle.Radians.ToDouble(), Offset = new Vector2d(0d, lines.Hatching.Spacing.Millimeters.ToDouble()) })
              from stated in IO.lift(() => {
                  (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description) = (HatchPatternFillType.Lines, UnitSystem.Millimeters, false, "");
@@ -51,15 +51,15 @@ public static class HatchPatterns {
 
     // --- [PREVIEW]
 
-    public static IO<Seq<(Vector2 From, Vector2 To)>> Preview(HatchPattern pattern, UnitsNet.Angle angle, Size pixels) =>
-        IO.lift(() => toSeq(pattern.CreatePreviewGeometry(pixels.Width, pixels.Height, angle.Radians.ToDouble()))
+    public static IO<Seq<(Vector2 From, Vector2 To)>> Preview(HatchPattern pattern, UnitsNet.Angle angle, Size pixels)
+        => IO.lift(() => toSeq(pattern.CreatePreviewGeometry(pixels.Width, pixels.Height, angle.Radians.ToDouble()))
             .Map(static line => (From: new Vector2((float)line.FromX, (float)-line.FromY), To: new Vector2((float)line.ToX, (float)-line.ToY)))
             .Strict());
 
     // --- [DEFAULTS]
 
-    public static IO<int> FromDefaults(RhinoDoc doc, string name) =>
-        Rows.Find(doc.HatchPatterns, name)
+    public static IO<int> FromDefaults(RhinoDoc doc, string name)
+        => Rows.Find(doc.HatchPatterns, name)
             .Map(static live => live.Index)
             | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Missing, error =>
                 (from defaults in Products.Acquired(Products.Many(HatchPattern.GetDefaultHatchPatterns))
@@ -69,16 +69,16 @@ public static class HatchPatterns {
 
     // --- [FILES]
 
-    public static IO<Seq<RowSpec<HatchPattern>>> ReadFile(InputPath path) =>
-        Products.Acquired(Products.Many(() => HatchPattern.ReadFromFile(path, quiet: true))).Map(static rows => rows.Map(static row => StyleTables.Copied(Kind, row)).Strict());
+    public static IO<Seq<RowSpec<HatchPattern>>> ReadFile(InputPath path)
+        => Products.Acquired(Products.Many(() => HatchPattern.ReadFromFile(path, quiet: true))).Map(static rows => rows.Map(static row => StyleTables.Copied(Kind, row)).Strict());
 
-    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
-        ReadFile(path).Bind(rows => StyleTables.Reconcile(doc, new StyleSpec { HatchPatterns = rows }, name, redraw)).Bracket();
+    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw)
+        => ReadFile(path).Bind(rows => StyleTables.Reconcile(doc, new StyleSpec { HatchPatterns = rows }, name, redraw)).Bracket();
 
     // --- [CURRENT]
 
-    public static IO<Unit> SetCurrent(RhinoDoc doc, ComponentRef<HatchPattern> address) =>
-        from live in Rows.Find(doc.HatchPatterns, address)
+    public static IO<Unit> SetCurrent(RhinoDoc doc, ComponentRef<HatchPattern> address)
+        => from live in Rows.Find(doc.HatchPatterns, address)
         from changed in unless(doc.HatchPatterns.CurrentHatchPatternIndex == live.Index, IO.lift(() => { doc.HatchPatterns.CurrentHatchPatternIndex = live.Index; })).As()
         select changed;
 }

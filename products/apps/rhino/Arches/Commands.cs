@@ -16,8 +16,8 @@ internal abstract partial record ArchStage {
     public sealed record Ending(ArchChoice Choice, bool BothSides, Point3d Start, Vector3d Normal, bool Flip) : ArchStage {
         public Line Baseline(Point3d end) => new(BothSides ? Start + (Start - end) : Start, end);
 
-        public Fin<ArchState> Spanned(Point3d end) =>
-            Baseline(end) switch {
+        public Fin<ArchState> Spanned(Point3d end)
+            => Baseline(end) switch {
                 var line => ArchSpan.Validated(line.From, line.To, Flip ? -Normal : Normal)
                     .Map(span => new ArchState(Choice, span, line.Length / 2d, ArchForm.Profile, ArchBody.Proportioned(line.Length))),
             };
@@ -37,8 +37,8 @@ internal static class ArchCommand {
 
     // --- [STAGES]
 
-    private static IO<StageStep<ArchStage, Unit>> Prompt(RhinoDoc doc, Tolerances tolerances, ArchStage stage, StageTransitions<ArchStage, Unit> transitions) =>
-        stage.Switch((Doc: doc, Tolerances: tolerances, Transitions: transitions),
+    private static IO<StageStep<ArchStage, Unit>> Prompt(RhinoDoc doc, Tolerances tolerances, ArchStage stage, StageTransitions<ArchStage, Unit> transitions)
+        => stage.Switch((Doc: doc, Tolerances: tolerances, Transitions: transitions),
             starting: static (at, start) => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>(start.BothSides ? "Middle of span" : "Start of span") {
                 Accept = at.Transitions.Accept,
                 Options = Seq(
@@ -80,23 +80,23 @@ internal static class ArchCommand {
 
     // --- [TRANSITIONS]
 
-    private static OptionSpec<StageStep<ArchStage, Unit>> Toggle(StageTransitions<ArchStage, Unit> transitions, string caption, bool initial, Func<bool, ArchStage> next) =>
-        OptionSpec.Of(caption, OptionType.Toggle(LabelPair.NoYes), initial, value => transitions.Replace(next(value)));
+    private static OptionSpec<StageStep<ArchStage, Unit>> Toggle(StageTransitions<ArchStage, Unit> transitions, string caption, bool initial, Func<bool, ArchStage> next)
+        => OptionSpec.Of(caption, OptionType.Toggle(LabelPair.NoYes), initial, value => transitions.Replace(next(value)));
 
     private static Seq<OptionSpec<StageStep<ArchStage, Unit>>> Varied<T>(
-        StageTransitions<ArchStage, Unit> transitions, ArchStage.Ending end, string caption, IterableNE<T> values, Func<Seq<T>, OptionType<T>> type, Func<ArchChoice, T> held, Func<ArchChoice, T, Fin<ArchChoice>> chosen) =>
-        toSeq(values) switch {
+        StageTransitions<ArchStage, Unit> transitions, ArchStage.Ending end, string caption, IterableNE<T> values, Func<Seq<T>, OptionType<T>> type, Func<ArchChoice, T> held, Func<ArchChoice, T, Fin<ArchChoice>> chosen)
+        => toSeq(values) switch {
             { Tail.IsEmpty: true } => [],
             var several => [OptionSpec.Of(caption, type(several), held(end.Choice), value => chosen(end.Choice, value).Match(Succ: choice => transitions.Replace(end with { Choice = choice }), Fail: transitions.Retry))],
         };
 
-    private static IO<StageStep<ArchStage, Unit>> Finished(RhinoDoc doc, StageTransitions<ArchStage, Unit> transitions, ArchState arch) =>
-        Commits.WithinRedraw(doc, new RedrawPolicy.AllViews(Deferred: true), ArchState.Definition.Add(doc, arch, None, None))
+    private static IO<StageStep<ArchStage, Unit>> Finished(RhinoDoc doc, StageTransitions<ArchStage, Unit> transitions, ArchState arch)
+        => Commits.WithinRedraw(doc, new RedrawPolicy.AllViews(Deferred: true), ArchState.Definition.Add(doc, arch, None, None))
             .Bracket()
             .Bind(_ => transitions.Done(unit));
 
     // --- [PREVIEWS]
 
-    private static Widget Preview(Tolerances tolerances, Line baseline, Option<ArchState> arch) =>
-        new Part(new Primitive.Path(baseline.From, baseline.To)) { Role = WidgetRole.Guide } + arch.Map(held => (Widget)ArchHandles.Built(tolerances, held)).IfNone(Widget.Empty);
+    private static Widget Preview(Tolerances tolerances, Line baseline, Option<ArchState> arch)
+        => new Part(new Primitive.Path(baseline.From, baseline.To)) { Role = WidgetRole.Guide } + arch.Map(held => (Widget)ArchHandles.Built(tolerances, held)).IfNone(Widget.Empty);
 }

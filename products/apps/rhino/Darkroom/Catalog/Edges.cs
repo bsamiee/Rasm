@@ -73,12 +73,12 @@ internal sealed record EdgeDetect(
     public Option<ShortSideLength> Softening { get; init; }
     public Option<ShortSideLength> Width { get; init; }
 
-    public static Fin<Option<PixelPass>> Pass(EdgeDetect state, PixelPass input, PassContext context) =>
-        state.Rendering == EdgeRendering.Lines && state.Width.IsNone ? None
+    public static Fin<Option<PixelPass>> Pass(EdgeDetect state, PixelPass input, PassContext context)
+        => state.Rendering == EdgeRendering.Lines && state.Width.IsNone ? None
             : Some(state.Rendering.Render(state, context, input, state.Operator.Detected(input, state.Source.Plane(context.Working), state.Softening.Pixels(context.Extent))));
 
-    public PixelPass Stroked(PassContext context, PixelPass input, PixelPass edges, Unicolour ground, float floor) =>
-        Contours.Lines(input, edges, Threshold, (float)Width.Pixels(context.Extent), RampTables.Light(Line, context), RampTables.Light(ground, context), floor, Mode);
+    public PixelPass Stroked(PassContext context, PixelPass input, PixelPass edges, Unicolour ground, float floor)
+        => Contours.Lines(input, edges, Threshold, (float)Width.Pixels(context.Extent), RampTables.Light(Line, context), RampTables.Light(ground, context), floor, Mode);
 }
 
 internal sealed record ContourStroke(ShortSideLength Width, Unicolour Color) {
@@ -105,11 +105,11 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
 
     public Option<Unicolour> Paper { get; init; }
 
-    public static Seq<GuideRole> Guides(GeometryOutline state) =>
-        GuideRole.Depth.Cons(toSeq(OutlineSource.Items).Filter(source => source.Route(state).IsSome).Map(static source => source.Role)).Distinct();
+    public static Seq<GuideRole> Guides(GeometryOutline state)
+        => GuideRole.Depth.Cons(toSeq(OutlineSource.Items).Filter(source => source.Route(state).IsSome).Map(static source => source.Role)).Distinct();
 
-    public static Fin<Option<PixelPass>> Pass(GeometryOutline state, PixelPass input, PassContext context) =>
-        (from depth in context.Guide(GuideRole.Depth)
+    public static Fin<Option<PixelPass>> Pass(GeometryOutline state, PixelPass input, PassContext context)
+        => (from depth in context.Guide(GuideRole.Depth)
          let sources = toSeq(OutlineSource.Items).Choose(source =>
              from line in source.Route(state)
              from guide in context.Guide(source.Role)

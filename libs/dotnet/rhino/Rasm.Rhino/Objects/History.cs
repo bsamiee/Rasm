@@ -25,8 +25,8 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 
     // --- [EXECUTION]
 
-    public IO<Seq<Guid>> Run(RhinoDoc doc, Command command, T inputs, Option<ObjectAttributes> attributes) =>
-        (from built in Products.Acquired(Build(inputs))
+    public IO<Seq<Guid>> Run(RhinoDoc doc, Command command, T inputs, Option<ObjectAttributes> attributes)
+        => (from built in Products.Acquired(Build(inputs))
          from supported in IO.lift(Products.Each(built, static (geometry, index) =>
              Fault.Unless(Represented(geometry, index).Recordable, RhinoReason.Unsupported, geometry.ObjectType, index)
                  .Bind(_ => Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index))))
@@ -35,8 +35,8 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
          from placed in built.IsEmpty ? IO.pure(Seq<Guid>()) : Placed(doc, command, record, attributes.ValueUnsafe(), built)
          select placed).Bracket().OnUiThread();
 
-    private static IO<Seq<Guid>> Placed(RhinoDoc doc, Command command, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built) =>
-        IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive && !Command.InCommand())
+    private static IO<Seq<Guid>> Placed(RhinoDoc doc, Command command, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built)
+        => IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive && !Command.InCommand())
             .Bind(ownsUndo => {
                 Stack<Guid> placed = new(built.Count);
                 IO<Seq<Guid>> place = built.Map((geometry, index) => IO.lift(() => {
@@ -57,8 +57,8 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 
     // --- [REPLAY]
 
-    public override IO<Unit> Replay(ReplayHistoryData data) =>
-        (from version in IO.lift(() => Fault.Unless(data.HistoryVersion == Version, RhinoReason.Mismatched, data.HistoryVersion))
+    public override IO<Unit> Replay(ReplayHistoryData data)
+        => (from version in IO.lift(() => Fault.Unless(data.HistoryVersion == Version, RhinoReason.Mismatched, data.HistoryVersion))
          from inputs in Inputs.Read(data)
          from built in Products.Acquired(Build(inputs))
          let held = data.Results
@@ -70,8 +70,8 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
          from updated in prepared.Map((replace, index) => IO.lift(() => replace(targets[index]))).TraverseM(static update => update).As()
          select unit).Bracket().OnUiThread();
 
-    private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Prepared(ReplayHistoryData data, ReplayHistoryResult? result, GeometryBase geometry, int index) =>
-        from valid in Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index)
+    private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Prepared(ReplayHistoryData data, ReplayHistoryResult? result, GeometryBase geometry, int index)
+        => from valid in Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index)
         from represented in (result?.ExistingObject is not { } existing || existing.GetType().Assembly == typeof(RhinoObject).Assembly || existing.ObjectType == geometry.ObjectType)
             && Represented(geometry, index, data).Replace is { } replace
                 ? Fin.Succ(replace)
@@ -116,8 +116,8 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     }
 
     [SupportedOSPlatform("macos")]
-    private static unsafe Func<ReplayHistoryResult, Fin<Unit>> NativeReplacement(ReplayHistoryData data, int index, GeometryBase geometry) =>
-        _ => {
+    private static unsafe Func<ReplayHistoryResult, Fin<Unit>> NativeReplacement(ReplayHistoryData data, int index, GeometryBase geometry)
+        => _ => {
             rasm_rhino_status status = NativeMethods.rasm_rhino_document_history_result_update(
                 (void*)ObjectPairs(data), index, (void*)Interop.NativeGeometryConstPointer(geometry));
             GC.KeepAlive(geometry);
@@ -135,21 +135,21 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 public static class Histories {
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body) =>
-        Native.Acquire(doc.RuntimeSerialNumber, (session, handle) => NativeMethods.rasm_rhino_document_history_pause_add(session, doc.RuntimeSerialNumber, handle))
+    public static unsafe IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body)
+        => Native.Acquire(doc.RuntimeSerialNumber, (session, handle) => NativeMethods.rasm_rhino_document_history_pause_add(session, doc.RuntimeSerialNumber, handle))
             .Bind(_ => body).Bracket();
 
     [SupportedOSPlatform("macos")]
-    public static IO<Unit> Update(RhinoDoc doc) =>
-        Native.Call<Unit>(doc.RuntimeSerialNumber, (_, _) => NativeMethods.rasm_rhino_document_history_replay(doc.RuntimeSerialNumber));
+    public static IO<Unit> Update(RhinoDoc doc)
+        => Native.Call<Unit>(doc.RuntimeSerialNumber, (_, _) => NativeMethods.rasm_rhino_document_history_replay(doc.RuntimeSerialNumber));
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<bool> MissingAntecedents(RhinoDoc doc, Guid objectId) =>
-        Native.Call<byte>(objectId, (_, missing) => NativeMethods.rasm_rhino_document_history_missing(
+    public static unsafe IO<bool> MissingAntecedents(RhinoDoc doc, Guid objectId)
+        => Native.Call<byte>(objectId, (_, missing) => NativeMethods.rasm_rhino_document_history_missing(
             new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = objectId }, missing)).Map(static found => found is not 0);
 
-    public static IO<ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>>> Graph(RhinoDoc doc, Guid id) =>
-        Graphs.Reached(
+    public static IO<ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>>> Graph(RhinoDoc doc, Guid id)
+        => Graphs.Reached(
                 id,
                 vertex => IO.lift(() => Conversions.Required(doc.Objects.FindId(vertex)).Map(found =>
                     toSeq(found.HistoryParents()).Map(parent => new SEquatableEdge<Guid>(parent, vertex)) + toSeq(found.HistoryChildren()).Map(child => new SEquatableEdge<Guid>(vertex, child)))),

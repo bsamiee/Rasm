@@ -23,8 +23,8 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
 
     // --- [LIFECYCLE]
 
-    public static Fin<NativeSession> Open(Either<Skin, PlugIn> host) =>
-        host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly switch {
+    public static Fin<NativeSession> Open(Either<Skin, PlugIn> host)
+        => host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly switch {
             var product when OperatingSystem.IsMacOSVersionAtLeast(27) =>
                 from id in PlugInRegistry.Identity(product)
                 from session in Try.lift(() => {
@@ -54,12 +54,13 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
         } catch (ObjectDisposedException) when (!referenced) {
             return answer(rasm_rhino_status.missing, value);
         } finally {
-            if (referenced) DangerousRelease();
+            if (referenced)
+                DangerousRelease();
         }
     }
 
-    public IO<TResult> Call<T, TResult>(Entry<T> entry, Func<rasm_rhino_status, T, Fin<TResult>> answer) where T : unmanaged =>
-        IO.lift(() => Invoke(entry, answer)).OnUiThread();
+    public IO<TResult> Call<T, TResult>(Entry<T> entry, Func<rasm_rhino_status, T, Fin<TResult>> answer) where T : unmanaged
+        => IO.lift(() => Invoke(entry, answer)).OnUiThread();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -69,8 +70,8 @@ internal static unsafe class Native {
     // --- [STATUS]
 
     extension(rasm_rhino_status status) {
-        public Fin<T> ToFin<T>(object subject, T value, Option<int> index = default) =>
-            status switch {
+        public Fin<T> ToFin<T>(object subject, T value, Option<int> index = default)
+            => status switch {
                 rasm_rhino_status.done => value,
                 rasm_rhino_status.declined => Fault.Of(RhinoReason.Declined, subject, index),
                 rasm_rhino_status.missing => Fault.Of(RhinoReason.Missing, subject, index),
@@ -86,28 +87,28 @@ internal static unsafe class Native {
     // --- [CALLS]
 
     [SupportedOSPlatform("macos")]
-    public static IO<T> Call<T>(object subject, Entry<T> entry) where T : unmanaged =>
-        IO.lift(static () => Session.Native).Bind(session => session.Call(entry, (status, value) => status.ToFin(subject, value)));
+    public static IO<T> Call<T>(object subject, Entry<T> entry) where T : unmanaged
+        => IO.lift(static () => Session.Native).Bind(session => session.Call(entry, (status, value) => status.ToFin(subject, value)));
 
     [SupportedOSPlatform("macos")]
-    public static Fin<T> Invoke<T>(object subject, Entry<T> entry) where T : unmanaged =>
-        Session.Native.Bind(session => session.Invoke(entry, (status, value) => status.ToFin(subject, value)));
+    public static Fin<T> Invoke<T>(object subject, Entry<T> entry) where T : unmanaged
+        => Session.Native.Bind(session => session.Invoke(entry, (status, value) => status.ToFin(subject, value)));
 
     [SupportedOSPlatform("macos")]
-    public static IO<Option<T>> Find<T>(object subject, Entry<T> entry) where T : unmanaged =>
-        IO.lift(static () => Session.Native).Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status is rasm_rhino_status.declined ? Option<T>.None : status.ToFin(subject, Some(value))));
+    public static IO<Option<T>> Find<T>(object subject, Entry<T> entry) where T : unmanaged
+        => IO.lift(static () => Session.Native).Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status is rasm_rhino_status.declined ? Option<T>.None : status.ToFin(subject, Some(value))));
 
     [SupportedOSPlatform("macos")]
-    public static IO<T> Made<T>(object subject, Entry<nint> entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
-        Made<T>(subject, entry, None, member, line);
+    public static IO<T> Made<T>(object subject, Entry<nint> entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase
+        => Made<T>(subject, entry, None, member, line);
 
     [SupportedOSPlatform("macos")]
-    public static IO<T> Made<T>(GeometryBase source, GeometryEntry entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
-        Made<T>((member, line), Seq(source), (_, made) => entry((void*)Interop.NativeGeometryConstPointer(source), (void**)made), member, line);
+    public static IO<T> Made<T>(GeometryBase source, GeometryEntry entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase
+        => Made<T>((member, line), Seq(source), (_, made) => entry((void*)Interop.NativeGeometryConstPointer(source), (void**)made), member, line);
 
     [SupportedOSPlatform("macos")]
-    public static IO<T> Made<T>(object subject, Seq<GeometryBase> sources, Entry<nint> entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
-        Made<T>(subject, entry, Some(sources), member, line);
+    public static IO<T> Made<T>(object subject, Seq<GeometryBase> sources, Entry<nint> entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase
+        => Made<T>(subject, entry, Some(sources), member, line);
 
     [SupportedOSPlatform("macos")]
     private static IO<T> Made<T>(object subject, Entry<nint> entry, Option<Seq<GeometryBase>> sources, string member, int line) where T : GeometryBase {
@@ -133,8 +134,8 @@ internal static unsafe class Native {
     }
 
     [SupportedOSPlatform("macos")]
-    public static IO<rasm_rhino_handle> Acquire(object subject, Entry<rasm_rhino_handle> add) =>
-        IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
+    public static IO<rasm_rhino_handle> Acquire(object subject, Entry<rasm_rhino_handle> add)
+        => IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
             session.Call<rasm_rhino_handle, rasm_rhino_handle>((native, handle) => {
                 rasm_rhino_status status = rasm_rhino_status.failed;
                 try {
@@ -148,8 +149,8 @@ internal static unsafe class Native {
             handle => session.Call<Unit, Unit>((native, _) => NativeMethods.rasm_rhino_release(native, handle), (status, _) => status is rasm_rhino_status.missing ? unit : status.ToFin(subject, unit))));
 
     [SupportedOSPlatform("macos")]
-    public static IO<rasm_rhino_handle> Register<TContext>(object subject, TContext context, Registration register) where TContext : class =>
-        Acquire(subject, (session, handle) => {
+    public static IO<rasm_rhino_handle> Register<TContext>(object subject, TContext context, Registration register) where TContext : class
+        => Acquire(subject, (session, handle) => {
             GCHandle<object> held = new(context);
             try {
                 return register(session, (void*)GCHandle<object>.ToIntPtr(held), handle);
@@ -161,8 +162,8 @@ internal static unsafe class Native {
 
     // --- [MORPHS]
 
-    internal static nint SpaceMorphPointer(SpaceMorph morph) =>
-        morph switch {
+    internal static nint SpaceMorphPointer(SpaceMorph morph)
+        => morph switch {
             BendSpaceMorph bend when bend.GetType() == typeof(BendSpaceMorph) => m_space_morph(bend),
             FlowSpaceMorph flow when flow.GetType() == typeof(FlowSpaceMorph) => m_space_morph(flow),
             MaelstromSpaceMorph maelstrom when maelstrom.GetType() == typeof(MaelstromSpaceMorph) => m_space_morph(maelstrom),
@@ -205,8 +206,8 @@ internal static unsafe class Native {
     // --- [CALLBACKS]
 
     [SupportedOSPlatform("macos")]
-    public static rasm_rhino_status Dispatch<TContext>(void* context, Func<TContext, Fin<rasm_rhino_status>> on, [CallerMemberName] string member = "") where TContext : class =>
-        Try.lift(() => Session.Run(
+    public static rasm_rhino_status Dispatch<TContext>(void* context, Func<TContext, Fin<rasm_rhino_status>> on, [CallerMemberName] string member = "") where TContext : class
+        => Try.lift(() => Session.Run(
             Fin<rasm_rhino_status> () => GCHandle<object>.FromIntPtr((nint)context).Target switch {
                 TContext held => on(held),
                 _ => Fault.Of(RhinoReason.Mismatched, typeof(TContext)),
@@ -216,8 +217,8 @@ internal static unsafe class Native {
 
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    public static void Released(void* context) =>
-        ignore(Try.lift(() => Session.Run(Fin<Unit> () => {
+    public static void Released(void* context)
+        => ignore(Try.lift(() => Session.Run(Fin<Unit> () => {
             Free(GCHandle<object>.FromIntPtr((nint)context));
             return unit;
         }, unit)).Run());

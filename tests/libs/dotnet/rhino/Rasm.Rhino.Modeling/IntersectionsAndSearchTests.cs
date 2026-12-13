@@ -27,12 +27,12 @@ public sealed class IntersectionsAndSearchTests {
     }
 
     [Fact]
-    public async Task AbsentHostIntersectionCollectionBecomesAnEmptySequence() =>
-        Assert.Empty(await RhinoHost.RunAsync(CurveCrossings.Of(static () => null)));
+    public async Task AbsentHostIntersectionCollectionBecomesAnEmptySequence()
+        => Assert.Empty(await RhinoHost.RunAsync(CurveCrossings.Of(static () => null)));
 
     [Fact]
-    public Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter() =>
-        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
+    public Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
             using LineCurve through = new(new Point3d(-x, y / 3d, z / 4d), new Point3d(2d * x, y / 3d, z / 4d)) { Domain = new Interval(-7, 5) };
             (Seq<Curve> overlaps, Seq<(double Parameter, Point3d Point)> hits) = await RhinoHost.RunAsync(CurveCrossings.CurveBrep(ModelGrid.Model, through, box));
@@ -94,8 +94,8 @@ public sealed class IntersectionsAndSearchTests {
     // --- [PROJECTIONS]
 
     [Fact]
-    public Task OrthogonalProjectionDropsOnlyTheCoordinateNormalToThePlane() =>
-        ModelGrid.Point.Select(ModelGrid.Coordinate).SampleAsync(static async (point, height) => {
+    public Task OrthogonalProjectionDropsOnlyTheCoordinateNormalToThePlane()
+        => ModelGrid.Point.Select(ModelGrid.Coordinate).SampleAsync(static async (point, height) => {
             Plane plane = new(new Point3d(0, 0, height), Vector3d.ZAxis);
             (Point3d projected, int index) = Assert.Single(await RhinoHost.RunAsync(TargetProjections.Points(ModelGrid.Model, new ProjectionTargets.OnPlane(plane, None), [point])));
             Assert.Equal(0, index);
@@ -103,8 +103,8 @@ public sealed class IntersectionsAndSearchTests {
         });
 
     [Fact]
-    public Task ObliquePlaneProjectionPreservesOrderAndMovesAlongTheSpecifiedDirection() =>
-        ModelGrid.Point.Select(ModelGrid.Coordinate, ModelGrid.Size).SampleAsync(static async (origin, height, step) => {
+    public Task ObliquePlaneProjectionPreservesOrderAndMovesAlongTheSpecifiedDirection()
+        => ModelGrid.Point.Select(ModelGrid.Coordinate, ModelGrid.Size).SampleAsync(static async (origin, height, step) => {
             Seq<Point3d> points = [new(origin.X, origin.Y, height + step), new(origin.X + step, origin.Y - step, height - (2 * step))];
             Plane plane = new(new Point3d(0, 0, height), Vector3d.ZAxis);
             Seq<(Point3d Point, int Index)> projected = await RhinoHost.RunAsync(TargetProjections.Points(ModelGrid.Model, new ProjectionTargets.OnPlane(plane, Some(new Vector3d(3, -2, -1))), points));
@@ -197,8 +197,8 @@ public sealed class IntersectionsAndSearchTests {
     }
 
     [Fact]
-    public Task BoxAndSphereQueriesKeepTheirOwnRowsIncludingAnEmptyRegion() =>
-        ModelGrid.Size.SampleAsync(static async size => {
+    public Task BoxAndSphereQueriesKeepTheirOwnRowsIncludingAnEmptyRegion()
+        => ModelGrid.Size.SampleAsync(static async size => {
             Seq<BoundingBox> boxes = [
                 new BoundingBox(0, 0, 0, size, size, size),
                 new BoundingBox(2 * size, 2 * size, 0, 3 * size, 3 * size, size),

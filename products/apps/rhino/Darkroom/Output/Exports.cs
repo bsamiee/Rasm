@@ -26,8 +26,8 @@ internal sealed record ExportFile(FileExtension Extension, Func<Stream, IO<Unit>
 internal sealed record LutChoice(int Size, float Low, float Span, Gamut Gamut, Transfer Transfer, LutFormat Format) {
     public static LutChoice Default { get; } = new(Size: 33, Low: -10f, Span: 20f, Gamut.StandardRgb, new Transfer.Linear(), LutFormat.Cube);
 
-    public IO<ColorTransform> Bake(Seq<(ColorTransform Color, float Mix)> steps, Gamut working) =>
-        PassEncoder.Bake(
+    public IO<ColorTransform> Bake(Seq<(ColorTransform Color, float Mix)> steps, Gamut working)
+        => PassEncoder.Bake(
             LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low))), Size,
             lattice => steps.Fold(lattice, static (input, step) => BlendingMode.Normal.Mixed(input, new PixelPass.Point(input, step.Color), step.Mix, []).IfNone(input)),
             working, new ColorEncoding(Gamut, Transfer));
@@ -40,8 +40,8 @@ internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceD
 internal sealed record OutputEdit(OutputCapture Capture, int Current) {
     private Option<OutputTarget> Target => toSeq(Capture.Targets).At(Current);
 
-    public Seq<OptionSpec<StageStep<OutputEdit, OutputCapture>>> Options(RhinoDoc doc, StageTransitions<OutputEdit, OutputCapture> transitions) =>
-        [
+    public Seq<OptionSpec<StageStep<OutputEdit, OutputCapture>>> Options(RhinoDoc doc, StageTransitions<OutputEdit, OutputCapture> transitions)
+        => [
             OptionSpec.Of("Add", OptionType.List(toSeq(TargetFile.Items), static file => file.Key), TargetFile.Png, file =>
                 transitions.Advance(new OutputEdit(Capture with { Targets = Capture.Targets.Add(OutputTarget.Default.Retyped(file)) }, Capture.Targets.Count))),
             Exports.Literal(doc, "Folder", Capture.Folder.ToValue(), text => OutputFolder.Validated(text).Map(held => this with { Capture = Capture with { Folder = held } }), transitions),
@@ -51,8 +51,8 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             .. Target.ToSeq().Bind(target => Targeted(target, transitions)),
         ];
 
-    private Seq<OptionSpec<StageStep<OutputEdit, OutputCapture>>> Targeted(OutputTarget target, StageTransitions<OutputEdit, OutputCapture> transitions) =>
-        [
+    private Seq<OptionSpec<StageStep<OutputEdit, OutputCapture>>> Targeted(OutputTarget target, StageTransitions<OutputEdit, OutputCapture> transitions)
+        => [
             OptionSpec.Plain("Remove", None, hidden: false, _ => transitions.Advance(new OutputEdit(Capture with { Targets = Capture.Targets.RemoveAt(Current) }, int.Max(Current - 1, 0)))),
             OptionSpec.Of(nameof(target.FileFormat), OptionType.List(toSeq(TargetFile.Items), static file => file.Key), target.FileFormat, file => Edited(transitions, target.Retyped(file))),
             OptionSpec.Of(nameof(target.Alpha), OptionType.Toggle(LabelPair.NoYes), target.Alpha, alpha => Edited(transitions, target with { Alpha = alpha })),
@@ -66,8 +66,8 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             OptionSpec.Of(nameof(target.Quality), OptionType.Integer(1, 100), target.Quality, quality => Edited(transitions, target with { Quality = quality })),
         ];
 
-    private IO<StageStep<OutputEdit, OutputCapture>> Edited(StageTransitions<OutputEdit, OutputCapture> transitions, OutputTarget target) =>
-        transitions.Advance(this with { Capture = Capture with { Targets = Capture.Targets.SetItem(Current, target) } });
+    private IO<StageStep<OutputEdit, OutputCapture>> Edited(StageTransitions<OutputEdit, OutputCapture> transitions, OutputTarget target)
+        => transitions.Advance(this with { Capture = Capture with { Targets = Capture.Targets.SetItem(Current, target) } });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -86,8 +86,8 @@ internal static class Exports {
 
     // --- [EXPORTS]
 
-    private static IO<Unit> Exported(RhinoDoc doc, Func<RhinoDoc, PixelExtent, FileMetadata, IO<ExportFile>> export) =>
-        from extent in SaveSource.Extent(doc)
+    private static IO<Unit> Exported(RhinoDoc doc, Func<RhinoDoc, PixelExtent, FileMetadata, IO<ExportFile>> export)
+        => from extent in SaveSource.Extent(doc)
         from metadata in SaveSource.Metadata(doc, DarkroomPlugIn.Clock)
         from file in export(doc, extent, metadata)
         from saved in IO.lift(() => Conversions.Present(doc.Path))
@@ -97,8 +97,8 @@ internal static class Exports {
         from written in FilePublication.Write(path, overwrite: true, stream => file.Encode(stream))
         select written;
 
-    private static IO<ExportFile> Lut(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
-        from state in ChainState.Read(doc)
+    private static IO<ExportFile> Lut(RhinoDoc doc, PixelExtent extent, FileMetadata metadata)
+        => from state in ChainState.Read(doc)
         from integration in DarkroomPlugIn.Integration
         let context = ChainScene.Empty.Context(extent, [], None, integration) with { Lights = Some(new SceneLights(None, [], [])) }
         from graph in state.Graph(new PixelPass.Frame(), context)
@@ -120,8 +120,8 @@ internal static class Exports {
         from extension in IO.lift(FileExtension.Validated(chosen.Format.Extension))
         select new ExportFile(extension, encode);
 
-    private static IO<ExportFile> StMap(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
-        from state in ChainState.Read(doc)
+    private static IO<ExportFile> StMap(RhinoDoc doc, PixelExtent extent, FileMetadata metadata)
+        => from state in ChainState.Read(doc)
         from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.s_lens.Id), LensProfile.Default))
         from scene in ChainScene.Sourced(doc, extent, None)
         from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Rectilinear).ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
@@ -129,8 +129,8 @@ internal static class Exports {
         let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Coordinates)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
-    private static IO<ExportFile> Reference(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
-        from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference image to export") {
+    private static IO<ExportFile> Reference(RhinoDoc doc, PixelExtent extent, FileMetadata metadata)
+        => from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference image to export") {
             Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<ReferenceChoice, ReferenceChoice>>(None, transitions.Done(choice))) },
             Options = [
                 OptionSpec.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => transitions.Advance(choice with { Preset = preset, Distribution = None })),
@@ -146,8 +146,8 @@ internal static class Exports {
 
     // --- [LEGEND]
 
-    private static IO<Unit> Legend(RhinoDoc doc) =>
-        from extent in SaveSource.Extent(doc)
+    private static IO<Unit> Legend(RhinoDoc doc)
+        => from extent in SaveSource.Extent(doc)
         from state in ChainState.Read(doc)
         from integration in DarkroomPlugIn.Integration
         from formation in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.s_imageFormation.Id), ImageFormation.Default))
@@ -162,8 +162,8 @@ internal static class Exports {
 
     // --- [CAPTURE]
 
-    private static IO<Unit> Captured(RhinoDoc doc) =>
-        from capture in OutputCapture.Read(doc)
+    private static IO<Unit> Captured(RhinoDoc doc)
+        => from capture in OutputCapture.Read(doc)
         from edited in Getters.Stages<OutputEdit, OutputCapture>(new OutputEdit(capture, 0), (edit, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<OutputEdit, OutputCapture>>("Output targets") {
             Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<OutputEdit, OutputCapture>>(None, transitions.Done(edit.Capture))) },
             Options = edit.Options(doc, transitions),
@@ -174,8 +174,8 @@ internal static class Exports {
     // --- [ENTRIES]
 
     internal static OptionSpec<StageStep<TStage, TValue>> Literal<TStage, TValue>(
-        RhinoDoc doc, string caption, string current, Func<string, Fin<TStage>> parsed, StageTransitions<TStage, TValue> transitions) =>
-        OptionSpec.Plain(caption, Conversions.Present(current), hidden: false, _ => Getters.Text(
+        RhinoDoc doc, string caption, string current, Func<string, Fin<TStage>> parsed, StageTransitions<TStage, TValue> transitions)
+        => OptionSpec.Plain(caption, Conversions.Present(current), hidden: false, _ => Getters.Text(
             doc,
             new EntryRequest<GetString, string, StageStep<TStage, TValue>>(caption) {
                 Accept = new() { Nothing = Some(new NothingEntry<StageStep<TStage, TValue>>(Conversions.Present(current), parsed(current).Match(Succ: transitions.Replace, Fail: transitions.Retry))) },

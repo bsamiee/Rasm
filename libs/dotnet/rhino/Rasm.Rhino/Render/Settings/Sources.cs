@@ -29,16 +29,16 @@ public abstract partial record RenderSettingsSource {
 
     // --- [SCOPES]
 
-    public static IO<T> Read<T>(RenderSettingsSource source, Func<RenderSettingsScope, IO<T>> read) =>
-        source.Switch(
+    public static IO<T> Read<T>(RenderSettingsSource source, Func<RenderSettingsScope, IO<T>> read)
+        => source.Switch(
             read,
             live: static (body, held) => Opened(held.Doc, body),
             section: static (body, held) => Opened(held.Doc, body),
             archive: static (body, held) => IO.lift(() => new RenderSettingsScope(held.File.Settings.RenderSettings, held.File.Settings.ModelUnits)).Bind(body),
             detached: static (body, held) => body(held.Scope));
 
-    public static IO<T> Edit<T>(RenderSettingsSource source, Func<RenderSettingsScope, IO<T>> edit) =>
-        source.Switch(
+    public static IO<T> Edit<T>(RenderSettingsSource source, Func<RenderSettingsScope, IO<T>> edit)
+        => source.Switch(
             edit,
             live: static (body, held) => Opened(held.Doc, live =>
                 (from staged in use(live.Settings.Duplicate)
@@ -53,31 +53,31 @@ public abstract partial record RenderSettingsSource {
             archive: static (body, held) => Read(held, body),
             detached: static (body, held) => Read(held, body));
 
-    private static IO<Unit> Replace(RhinoDoc doc, RenderSettings replacement) =>
-        Commits.Commit(doc, nameof(RhinoDoc.RenderSettings), new RedrawPolicy.Silent(), Committed(doc, replacement)).Map(static _ => unit);
+    private static IO<Unit> Replace(RhinoDoc doc, RenderSettings replacement)
+        => Commits.Commit(doc, nameof(RhinoDoc.RenderSettings), new RedrawPolicy.Silent(), Committed(doc, replacement)).Map(static _ => unit);
 
     public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Opened(doc, static scope => IO.lift(scope.Settings.Duplicate));
 
-    public static IO<T> Within<T>(RhinoDoc doc, RenderSettings replacement, IO<T> body) =>
-        (from prior in use(
+    public static IO<T> Within<T>(RhinoDoc doc, RenderSettings replacement, IO<T> body)
+        => (from prior in use(
              Snapshot(doc),
              snapshot => Replace(doc, snapshot).Finally(IO.lift(snapshot.Dispose)))
          from replaced in Replace(doc, replacement)
          from value in body
          select value).Bracket();
 
-    private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettingsScope, IO<T>> body) =>
-        use(() => doc.RenderSettings).Bind(settings => body(new RenderSettingsScope(settings, doc.ModelUnits))).Bracket();
+    private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettingsScope, IO<T>> body)
+        => use(() => doc.RenderSettings).Bind(settings => body(new RenderSettingsScope(settings, doc.ModelUnits))).Bracket();
 
-    private static IO<Unit> Committed(RhinoDoc doc, RenderSettings next) =>
-        IO.lift(() => doc.UndoRecordingIsActive).Bind(open => open
+    private static IO<Unit> Committed(RhinoDoc doc, RenderSettings next)
+        => IO.lift(() => doc.UndoRecordingIsActive).Bind(open => open
             ? Commits.Undoable(doc, nameof(RhinoDoc.RenderSettings), IO.lift(() => doc.RenderSettings.Duplicate()), settings => IO.lift(() => doc.RenderSettings = settings).Map(static _ => unit), next.Duplicate())
             : IO.lift(() => doc.RenderSettings = next).Map(static _ => unit));
 
     // --- [DICTIONARY]
 
-    public static DictionaryOwner Dictionary(RenderSettingsSource source) =>
-        new(Read(source, static scope => IO.lift(() => scope.Settings.UserDictionary.Clone())),
+    public static DictionaryOwner Dictionary(RenderSettingsSource source)
+        => new(Read(source, static scope => IO.lift(() => scope.Settings.UserDictionary.Clone())),
             edit => Edit(source, scope => IO.lift(() => edit(scope.Settings.UserDictionary)))) {
             Document = source.Document,
         };

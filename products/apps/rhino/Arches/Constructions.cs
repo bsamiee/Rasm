@@ -26,11 +26,11 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     // --- [LINES]
 
-    public static Seq<ArchArc> Struck(Complex start, Seq<Stroke> strokes) =>
-        Merged(strokes.Zip(start.Cons(strokes.Map(static stroke => stroke.End)), static (stroke, point) => new ArchArc(stroke.Center, point, ((stroke.End - stroke.Center) / (point - stroke.Center)).Phase)));
+    public static Seq<ArchArc> Struck(Complex start, Seq<Stroke> strokes)
+        => Merged(strokes.Zip(start.Cons(strokes.Map(static stroke => stroke.End)), static (stroke, point) => new ArchArc(stroke.Center, point, ((stroke.End - stroke.Center) / (point - stroke.Center)).Phase)));
 
-    public static Seq<ArchArc> Merged(Seq<ArchArc> line) =>
-        line.Tail.Fold(Seq(line[0]), static (merged, arc) => Complex.Abs(merged[^1].Center - arc.Center) <= RhinoMath.ZeroTolerance
+    public static Seq<ArchArc> Merged(Seq<ArchArc> line)
+        => line.Tail.Fold(Seq(line[0]), static (merged, arc) => Complex.Abs(merged[^1].Center - arc.Center) <= RhinoMath.ZeroTolerance
             ? merged.Init.Add(merged[^1] with { Sweep = merged[^1].Sweep + arc.Sweep })
             : merged.Add(arc));
 
@@ -38,8 +38,8 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     private Circle Circle => new(new Point3d(Center.Real, Center.Imaginary, 0d), Radius);
 
-    public static Fin<Seq<ArchArc>> Offset(Seq<ArchArc> line, double distance) =>
-        from springing in Fault.Unless(line[0].Clears(distance), ArchReason.RingThick, (line[0].Radius, distance))
+    public static Fin<Seq<ArchArc>> Offset(Seq<ArchArc> line, double distance)
+        => from springing in Fault.Unless(line[0].Clears(distance), ArchReason.RingThick, (line[0].Radius, distance))
         let arcs = (line.Filter(arc => arc.Clears(distance)).Map(arc => arc.Moved(distance)) + line[^1].RoundJoin(distance)).Strict()
         from joints in Products.Each(arcs.Zip(arcs.Tail), static (pair, at) => Joint(pair.First, pair.Second, at))
         select Struck(arcs[0].Start, arcs.Zip(joints.Add(Crown(arcs[^1].Center, arcs[^1].Radius)), static (arc, end) => new Stroke(arc.Center, end)));
@@ -48,11 +48,11 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     private ArchArc Moved(double distance) => this with { Start = Center + ((Start - Center) * (1d - (double.CopySign(distance, Sweep) / Radius))) };
 
-    private Seq<ArchArc> RoundJoin(double distance) =>
-        Sweep < 0d ? [] : Struck(End + ((Center - End) * (distance / Radius)), [new(End, End + new Complex(0d, distance))]);
+    private Seq<ArchArc> RoundJoin(double distance)
+        => Sweep < 0d ? [] : Struck(End + ((Center - End) * (distance / Radius)), [new(End, End + new Complex(0d, distance))]);
 
-    private static Fin<Complex> Joint(ArchArc arc, ArchArc next, int at) =>
-        Complex.Abs(arc.End - next.Start) <= RhinoMath.ZeroTolerance
+    private static Fin<Complex> Joint(ArchArc arc, ArchArc next, int at)
+        => Complex.Abs(arc.End - next.Start) <= RhinoMath.ZeroTolerance
             ? arc.End
             : toSeq((Intersection.CircleCircle(arc.Circle, next.Circle, out Point3d first, out Point3d second) switch {
                 CircleCircleIntersection.Multiple => Seq(first, second),
@@ -202,8 +202,8 @@ internal sealed partial class Arch {
         return Foiled(lobes.Add(new(crown, ArchArc.Crown(crown, Complex.Abs(cusp - crown)))), double.Sqrt(0.25 + center.Real));
     }
 
-    private static ArchConstruction Foiled(Seq<Stroke> strokes, double enclosure) =>
-        Fixed(Drawn(strokes) with { Enclosure = ArchArc.Struck(ArchArc.Springing, [Gothic(enclosure)]) });
+    private static ArchConstruction Foiled(Seq<Stroke> strokes, double enclosure)
+        => Fixed(Drawn(strokes) with { Enclosure = ArchArc.Struck(ArchArc.Springing, [Gothic(enclosure)]) });
 }
 
 [SmartEnum]
@@ -231,8 +231,8 @@ internal sealed partial class ArchChoice {
 
     public static ArchChoice First(Arch type) => new(type, type.Crowns.Head, type.Lobes.Head);
 
-    public static Fin<ArchChoice> Validated(Arch type, ArchCrown crown, int lobes) =>
-        TryCreate(type, crown, lobes, out ArchChoice? choice, out Fault<ArchReason>? fault) ? choice : fault;
+    public static Fin<ArchChoice> Validated(Arch type, ArchCrown crown, int lobes)
+        => TryCreate(type, crown, lobes, out ArchChoice? choice, out Fault<ArchReason>? fault) ? choice : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Arch type, ref ArchCrown crown, ref int lobes) {
         (ArchCrown shape, int count) = (crown, lobes);

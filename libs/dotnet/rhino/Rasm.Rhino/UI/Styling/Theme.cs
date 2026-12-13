@@ -13,8 +13,8 @@ public static class HostTheme {
 
     // --- [APPLICATION]
 
-    public static IO<Unit> Applied(Option<Control> owner, IO<Unit> apply) =>
-        (apply >> Changed.Attach(_ => apply)) switch {
+    public static IO<Unit> Applied(Option<Control> owner, IO<Unit> apply)
+        => (apply >> Changed.Attach(_ => apply)) switch {
             var themed => owner.Match(
                 Some: control => ViewOps.Loaded(control,
                     from held in themed

@@ -25,15 +25,15 @@ public static class Instances {
     // --- [FACTS]
 
     extension(InstanceObject instance) {
-        public IO<Seq<(TextFields.InstanceAttributeField Field, string Value)>> AttributeFields() =>
-            from definition in IO.lift(() => Conversions.Required(instance.InstanceDefinition))
+        public IO<Seq<(TextFields.InstanceAttributeField Field, string Value)>> AttributeFields()
+            => from definition in IO.lift(() => Conversions.Required(instance.InstanceDefinition))
             from fields in IO.lift(() => Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)))
             select fields.Map(field => (Field: field, Value: Conversions.Present(instance.Attributes.GetUserString(field.Key)).IfNone(field.DefaultValue))).Strict();
 
         // --- [EXPLODING]
 
-        public IO<TValue> Explode<TValue>(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, Func<Seq<ExplodedPiece>, IO<TValue>> body) =>
-            from shown in visibility.Switch(
+        public IO<TValue> Explode<TValue>(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, Func<Seq<ExplodedPiece>, IO<TValue>> body)
+            => from shown in visibility.Switch(
                 doc,
                 every: static (_, _) => IO.pure((SkipHidden: false, Viewport: Guid.Empty)),
                 shown: static (_, _) => IO.pure((SkipHidden: true, Viewport: Guid.Empty)),
@@ -50,16 +50,16 @@ public static class Instances {
                 select result).Bracket()
             select value;
 
-        public IO<Seq<Guid>> AddExplodedPieces(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, bool deleteInstance) =>
-            from ids in instance.Explode(doc, explodeNested, visibility, pieces => pieces.Map((piece, index) => Added(doc, piece, index)).TraverseM(static added => added).As())
+        public IO<Seq<Guid>> AddExplodedPieces(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, bool deleteInstance)
+            => from ids in instance.Explode(doc, explodeNested, visibility, pieces => pieces.Map((piece, index) => Added(doc, piece, index)).TraverseM(static added => added).As())
             from deleted in when(deleteInstance, Products.Accepted(() => doc.Objects.Delete(instance, quiet: true))).As()
             select ids;
     }
 
     // --- [ATTRIBUTES]
 
-    public static Fin<Seq<Step<ObjectAttributes>>> Filled(InstanceDefinition definition, HashMap<string, string> values) =>
-        toHashSet(Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)).Map(static field => field.Key)) switch {
+    public static Fin<Seq<Step<ObjectAttributes>>> Filled(InstanceDefinition definition, HashMap<string, string> values)
+        => toHashSet(Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)).Map(static field => field.Key)) switch {
             var keys => Products.Each(toSeq<(string Key, string Value)>(values), (entry, index) => Fault.Unless(keys.Contains(entry.Key), RhinoReason.Missing, entry.Key, index)
                 .Map(_ => Step.Of<ObjectAttributes>(staged => staged.SetUserString(entry.Key, entry.Value)))),
         };
@@ -67,16 +67,16 @@ public static class Instances {
     // --- [WRITES]
 
     public static IO<Seq<Guid>> Place(
-        RhinoDoc doc, InstanceDefinition definition, Seq<Transform> xforms, HashMap<string, string> fields, Option<ObjectAttributes> attributes, Option<HistoryRecord> history, bool reference) =>
-        (from steps in IO.lift(() => Filled(definition, fields))
+        RhinoDoc doc, InstanceDefinition definition, Seq<Transform> xforms, HashMap<string, string> fields, Option<ObjectAttributes> attributes, Option<HistoryRecord> history, bool reference)
+        => (from steps in IO.lift(() => Filled(definition, fields))
          from staged in use(() => attributes.Match(Some: static held => held.Duplicate(), None: doc.CreateDefaultAttributes))
          from filled in Edits.Apply(Stage.InPlace<ObjectAttributes>(), staged, steps)
          from placed in IO.lift(Products.Each(xforms, (xform, index) =>
              Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, xform, filled, history.ValueUnsafe(), reference)), index)))
          select placed).Bracket();
 
-    private static IO<Guid> Added(RhinoDoc doc, ExplodedPiece piece, int index) =>
-        piece.Piece is InstanceObject nested
+    private static IO<Guid> Added(RhinoDoc doc, ExplodedPiece piece, int index)
+        => piece.Piece is InstanceObject nested
             ? IO.lift(() =>
                 from definition in Conversions.Required(nested.InstanceDefinition, index)
                 from id in Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, piece.Xform * nested.InstanceXform, piece.Attributes)), index)

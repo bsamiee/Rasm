@@ -42,12 +42,12 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     // --- [EVALUATION]
 
     [Fact]
-    public void WorkspaceFilesOutsideTheProjectFolderTheEvaluationReadsAreInputs() =>
-        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/licenses/tool.lic", "shared/schema/api.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
+    public void WorkspaceFilesOutsideTheProjectFolderTheEvaluationReadsAreInputs()
+        => Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/licenses/tool.lic", "shared/schema/api.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
-    public void FilesUnderABuildFolderRedirectedOutsideTheProjectAreNoInputs() =>
-        Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Inputs);
+    public void FilesUnderABuildFolderRedirectedOutsideTheProjectAreNoInputs()
+        => Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void EvaluatedFilesAreTheProjectAndEveryImportInsideTheWorkspace() {
@@ -60,22 +60,22 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     // --- [ANCESTOR_FILES]
 
     [Fact]
-    public void TheNearestGlobalJsonIsAnInputAndTheProjectFolderIsLeftToItsDefaultInputs() =>
-        Assert.Equal(["nearest/apps/global.json"], analyzed.Node("nearest/apps/Lib/Lib.csproj").Inputs);
+    public void TheNearestGlobalJsonIsAnInputAndTheProjectFolderIsLeftToItsDefaultInputs()
+        => Assert.Equal(["nearest/apps/global.json"], analyzed.Node("nearest/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
-    public void EveryAncestorCodeStyleAndNuGetFileIsAnInputSpelledAsOnDisk() =>
-        Assert.Equal(["cascading/.editorconfig", "cascading/.globalconfig", "cascading/NuGet.Config", "cascading/apps/.editorconfig", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").Inputs);
+    public void EveryAncestorCodeStyleAndNuGetFileIsAnInputSpelledAsOnDisk()
+        => Assert.Equal(["cascading/.editorconfig", "cascading/.globalconfig", "cascading/NuGet.Config", "cascading/apps/.editorconfig", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").Inputs);
 
     // --- [LOADING]
 
     [Fact]
-    public void LoadedFilesAreTheImportsOutsideTheProjectFolderAndNoFileOnlyTheCompilerReads() =>
-        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props"], analyzed.Node("shared/apps/Lib/Lib.csproj").TestInputs);
+    public void LoadedFilesAreTheImportsOutsideTheProjectFolderAndNoFileOnlyTheCompilerReads()
+        => Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props"], analyzed.Node("shared/apps/Lib/Lib.csproj").TestInputs);
 
     [Fact]
-    public void LoadedAncestorFilesIncludeNuGetFilesButNotCodeStyleFiles() =>
-        Assert.Equal(["cascading/NuGet.Config", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").TestInputs);
+    public void LoadedAncestorFilesIncludeNuGetFilesButNotCodeStyleFiles()
+        => Assert.Equal(["cascading/NuGet.Config", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").TestInputs);
 
     // --- [CENTRAL_PACKAGES]
 

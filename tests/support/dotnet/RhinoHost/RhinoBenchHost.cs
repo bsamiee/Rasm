@@ -15,8 +15,8 @@ public static class RhinoBenchHost {
 
     // --- [TOOLCHAIN]
 
-    internal static IConfig CreateConfig(string launchDirectory) =>
-        BenchmarkEntry.Configured(BenchHost.Rhino, BenchmarkEntry.ResolveArtifactsPath(typeof(RhinoBenchHost).Assembly, launchDirectory))
+    internal static IConfig CreateConfig(string launchDirectory)
+        => BenchmarkEntry.Configured(BenchHost.Rhino, BenchmarkEntry.ResolveArtifactsPath(typeof(RhinoBenchHost).Assembly, launchDirectory))
             .AddFilter(new SimpleFilter(static benchmark =>
                 (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
                 (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS"))));
@@ -35,19 +35,19 @@ public static class RhinoBenchHost {
 
     public static RhinoDoc OpenDocument() => Run(RhinoProcess.Opened.OnUiThread());
 
-    public static RhinoDoc OpenHeadlessDocument() =>
-        Run(IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnUiThread());
+    public static RhinoDoc OpenHeadlessDocument()
+        => Run(IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnUiThread());
 
     public static Unit CloseDocument(RhinoDoc doc) => Run(RhinoProcess.Closed(doc).OnUiThread());
 
-    public static T WithDocument<T>(Func<RhinoDoc, T> body) =>
-        Run(use(RhinoProcess.Opened, static doc => RhinoProcess.Closed(doc))
+    public static T WithDocument<T>(Func<RhinoDoc, T> body)
+        => Run(use(RhinoProcess.Opened, static doc => RhinoProcess.Closed(doc))
             .Bind(doc => IO.lift(() => body(doc)))
             .Bracket()
             .OnUiThread());
 
-    public static T WithHeadlessDocument<T>(Func<RhinoDoc, T> body) =>
-        Run(Documents.With(new DocumentSource.Headless(None), doc => IO.lift(() => body(doc)).OnUiThread()));
+    public static T WithHeadlessDocument<T>(Func<RhinoDoc, T> body)
+        => Run(Documents.With(new DocumentSource.Headless(None), doc => IO.lift(() => body(doc)).OnUiThread()));
 
     // --- [CHECKS]
 

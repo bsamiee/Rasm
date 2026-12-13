@@ -160,6 +160,6 @@ public sealed class StylingTests {
         Assert.False(disabledButton.Shown.Contains(StyleState.Disabled));
     }
 
-    private static SKColorF RequireColor(Option<SKColorF> resolved) =>
-        resolved.IfNone(static () => throw FailException.ForFailure("expected resolved color"));
+    private static SKColorF RequireColor(Option<SKColorF> resolved)
+        => resolved.IfNone(static () => throw FailException.ForFailure("expected resolved color"));
 }

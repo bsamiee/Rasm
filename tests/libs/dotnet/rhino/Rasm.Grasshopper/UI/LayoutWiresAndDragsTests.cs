@@ -172,8 +172,8 @@ public sealed class LayoutWiresAndDragsTests {
 
     // --- [INPUTS]
 
-    private static IO<(Document Document, Seq<Relay> Rows)> Relays(params PointF[] pivots) =>
-        from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
+    private static IO<(Document Document, Seq<Relay> Rows)> Relays(params PointF[] pivots)
+        => from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
         from rows in toSeq(pivots).TraverseM(pivot => DocumentEdits.Add(document, new Relay()).Bind(relay => IO.lift(() => {
             relay.Attributes.Pivot = pivot;
             relay.Attributes.Layout(Shape.Default);
@@ -195,8 +195,8 @@ internal readonly struct RoundedRoute : IWireRoute {
 
 internal readonly struct InvisibleRoute : IWireRoute {
     public static Polyline Route(PointF source, PointF target) => StraightRoute.Route(source, target);
-    public static float Opacity(Func<Option<(IParameter Source, IParameter Target)>> ends, float length) =>
-        (ends().IsNone, length) switch {
+    public static float Opacity(Func<Option<(IParameter Source, IParameter Target)>> ends, float length)
+        => (ends().IsNone, length) switch {
             (true, > 0f) => 0f,
             _ => 1f,
         };

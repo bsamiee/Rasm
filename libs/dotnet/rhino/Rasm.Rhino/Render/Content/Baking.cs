@@ -48,13 +48,13 @@ public abstract partial record BakedTexture {
 [SupportedOSPlatform("macos")]
 public static class TextureBaking {
 
-    public static unsafe IO<BakeNeed> Needed(BakeSurface surface, ChangeQueue.BakingFunctions features, Guid renderer) =>
-        Native.Call<rasm_rhino_bake_need>(surface, (_, need) =>
+    public static unsafe IO<BakeNeed> Needed(BakeSurface surface, ChangeQueue.BakingFunctions features, Guid renderer)
+        => Native.Call<rasm_rhino_bake_need>(surface, (_, need) =>
             surface.WithNative(raw => NativeMethods.rasm_rhino_texture_bake_needed(&raw, (uint)features, renderer, need)))
         .Map(static need => new BakeNeed(need.needed, need.double_sided));
 
-    public static unsafe IO<BakedTexture> Bake(TextureBake bake, TextureType channel) =>
-        (from path in use(static () => new StringHolder())
+    public static unsafe IO<BakedTexture> Bake(TextureBake bake, TextureType channel)
+        => (from path in use(static () => new StringHolder())
          from outcome in Native.Call<rasm_rhino_bake_state>((bake, channel), (_, state) =>
              bake.Surface.WithNative(surface => {
                  rasm_rhino_bake_request request = new() {

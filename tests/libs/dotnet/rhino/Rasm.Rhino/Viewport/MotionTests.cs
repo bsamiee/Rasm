@@ -18,28 +18,28 @@ public sealed class MotionTests(Fixtures fixtures) {
     // --- [POSES]
 
     [Fact]
-    public void InterpolatingAPoseWithItselfHoldsItAtEveryProgress() =>
-        s_pose.Select(ModelGrid.Fraction).Sample(static (pose, t) =>
+    public void InterpolatingAPoseWithItselfHoldsItAtEveryProgress()
+        => s_pose.Select(ModelGrid.Fraction).Sample(static (pose, t) =>
             Assert.True(pose.Toward(pose, t).ThrowIfFail().Matches(pose, s_close)));
 
     [Fact]
-    public void PosesTurnedApartByLessThanRoundingInterpolateBetweenThem() =>
-        s_pose.Select(Gen.Int[1, 1000], ModelGrid.Fraction).Sample(static (pose, nudge, t) => {
+    public void PosesTurnedApartByLessThanRoundingInterpolateBetweenThem()
+        => s_pose.Select(Gen.Int[1, 1000], ModelGrid.Fraction).Sample(static (pose, nudge, t) => {
             Plane turned = pose.Frame;
             turned.Rotate(nudge * 1e-12, pose.Frame.YAxis);
             Assert.True(pose.Toward(pose with { Frame = turned }, t).ThrowIfFail().Matches(pose, s_close));
         });
 
     [Fact]
-    public void InterpolationStartsAtTheFirstPoseAndEndsAtTheSecond() =>
-        s_pose.Select(s_pose).Sample(static (start, end) => {
+    public void InterpolationStartsAtTheFirstPoseAndEndsAtTheSecond()
+        => s_pose.Select(s_pose).Sample(static (start, end) => {
             Assert.True(start.Toward(end, 0d).ThrowIfFail().Matches(start, s_close));
             Assert.True(start.Toward(end, 1d).ThrowIfFail().Matches(end, s_close));
         });
 
     [Fact]
-    public void InterpolatedTargetIsTheLinearBlendOfBothTargets() =>
-        s_pose.Select(s_pose, ModelGrid.Fraction).Sample(static (start, end, t) =>
+    public void InterpolatedTargetIsTheLinearBlendOfBothTargets()
+        => s_pose.Select(s_pose, ModelGrid.Fraction).Sample(static (start, end, t) =>
             Assert.InRange(start.Toward(end, t).ThrowIfFail().Target.DistanceTo(start.Target + (t * (end.Target - start.Target))), 0d, s_close.Absolute));
 
     // --- [DRIVING]
@@ -69,12 +69,12 @@ public sealed class MotionTests(Fixtures fixtures) {
         Assert.True(ended.Matches(Moved(opening, offset / 2d), s_close), $"{ended} against {Moved(opening, offset / 2d)}");
     }
 
-    private static IO<Unit> Ended(MotionHandle handle) =>
-        IO.liftAsync(environment => handle.Completed.RunAsync(environment).AsTask().WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System, environment.Token))
+    private static IO<Unit> Ended(MotionHandle handle)
+        => IO.liftAsync(environment => handle.Completed.RunAsync(environment).AsTask().WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System, environment.Token))
             .MapFail(static error => error.Is(Errors.TimedOut) ? Error.New("the move never ended", error) : error);
 
-    private static IO<double> Paced(ChannelReader<double> sampled, int tick) =>
-        IO.liftAsync(environment => sampled.ReadAsync(environment.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System, environment.Token))
+    private static IO<double> Paced(ChannelReader<double> sampled, int tick)
+        => IO.liftAsync(environment => sampled.ReadAsync(environment.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System, environment.Token))
             .MapFail(error => error.Is(Errors.TimedOut) ? Error.New(string.Create(CultureInfo.InvariantCulture, $"the move never sampled the tick at {tick} s"), error) : error);
 
     private static CameraPose Moved(CameraPose pose, Vector3d offset) {
@@ -86,24 +86,24 @@ public sealed class MotionTests(Fixtures fixtures) {
     // --- [LENSES]
 
     [Fact]
-    public void PerspectiveLensAngleBlendsLinearly() =>
-        s_pose.Select(s_pose, s_perspective, s_perspective, ModelGrid.Fraction).Sample(static (start, end, near, far, t) =>
+    public void PerspectiveLensAngleBlendsLinearly()
+        => s_pose.Select(s_pose, s_perspective, s_perspective, ModelGrid.Fraction).Sample(static (start, end, near, far, t) =>
             Assert.Equal(
                 double.Lerp(near.Angle.Radians.ToDouble(), far.Angle.Radians.ToDouble(), t),
                 Assert.IsType<CameraLens.Perspective>(LensAt(start, end, near, far, t)).Angle.Radians.ToDouble(),
                 s_close.Angle));
 
     [Fact]
-    public void LensOfTheSameKindMovesNoFurtherPerStepThanItsShareOfTheWholeChange() =>
-        s_pose.Select(s_pose, s_alike, s_step).Sample(static (start, end, lenses, step) =>
+    public void LensOfTheSameKindMovesNoFurtherPerStepThanItsShareOfTheWholeChange()
+        => s_pose.Select(s_pose, s_alike, s_step).Sample(static (start, end, lenses, step) =>
             Assert.InRange(
                 Apart(LensAt(start, end, lenses.Near, lenses.Far, step.Before), LensAt(start, end, lenses.Near, lenses.Far, step.After)),
                 0d,
                 ((step.After - step.Before) * Apart(lenses.Near, lenses.Far)) + s_close.Angle));
 
     [Fact]
-    public void TwoPointUpStaysUnitAndTurnsSteadilyTowardTheEndUp() =>
-        s_pose.Select(s_pose, s_twoPoint, s_twoPoint, s_step).Sample(static (start, end, near, far, step) => {
+    public void TwoPointUpStaysUnitAndTurnsSteadilyTowardTheEndUp()
+        => s_pose.Select(s_pose, s_twoPoint, s_twoPoint, s_step).Sample(static (start, end, near, far, step) => {
             CameraLens.TwoPoint before = Assert.IsType<CameraLens.TwoPoint>(LensAt(start, end, near, far, step.Before));
             CameraLens.TwoPoint after = Assert.IsType<CameraLens.TwoPoint>(LensAt(start, end, near, far, step.After));
             Assert.Equal(1d, after.Up.Length, s_close.Angle);
@@ -111,23 +111,23 @@ public sealed class MotionTests(Fixtures fixtures) {
         });
 
     [Fact]
-    public void TwoPointUpTurningToItsOppositeStaysUnitAndClosesTheHalfTurnEvenly() =>
-        s_pose.Select(s_pose, s_twoPoint, ModelGrid.Fraction).Sample(static (start, end, near, t) => {
+    public void TwoPointUpTurningToItsOppositeStaysUnitAndClosesTheHalfTurnEvenly()
+        => s_pose.Select(s_pose, s_twoPoint, ModelGrid.Fraction).Sample(static (start, end, near, t) => {
             CameraLens.TwoPoint shown = Assert.IsType<CameraLens.TwoPoint>(LensAt(start, end, near, near with { Up = -near.Up }, t));
             Assert.Equal(1d, shown.Up.Length, s_close.Angle);
             Assert.Equal((1d - t) * Math.PI, Vector3d.VectorAngle(shown.Up, -near.Up), s_close.Angle);
         });
 
     [Fact]
-    public void LensOfAnotherKindTakesOverOnceTheMoveLeavesItsStart() =>
-        s_pose.Select(s_pose, s_unlike, Gen.Int[1, 1000]).Sample(static (start, end, lenses, step) =>
+    public void LensOfAnotherKindTakesOverOnceTheMoveLeavesItsStart()
+        => s_pose.Select(s_pose, s_unlike, Gen.Int[1, 1000]).Sample(static (start, end, lenses, step) =>
             Assert.Equal(lenses.Far, LensAt(start, end, lenses.Near, lenses.Far, step / 1000d)));
 
-    private static CameraLens LensAt(CameraPose start, CameraPose end, CameraLens near, CameraLens far, double t) =>
-        (start with { Lens = near }).Toward(end with { Lens = far }, t).ThrowIfFail().Lens;
+    private static CameraLens LensAt(CameraPose start, CameraPose end, CameraLens near, CameraLens far, double t)
+        => (start with { Lens = near }).Toward(end with { Lens = far }, t).ThrowIfFail().Lens;
 
-    private static double Apart(CameraLens near, CameraLens far) =>
-        near.Switch(
+    private static double Apart(CameraLens near, CameraLens far)
+        => near.Switch(
             far,
             parallel: static (other, a) => Math.Abs(a.Extent - Assert.IsType<CameraLens.Parallel>(other).Extent),
             perspective: static (other, a) => Math.Abs((a.Angle - Assert.IsType<CameraLens.Perspective>(other).Angle).Radians.ToDouble()),

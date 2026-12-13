@@ -24,8 +24,8 @@ public abstract partial record SurfaceCrossing {
 }
 
 public sealed record SurfaceRegion(Option<Interval> U, Option<Interval> V) {
-    internal rasm_rhino_surface_limits Lowered =>
-        new() { u = U.IfNone(default(Interval)), v = V.IfNone(default(Interval)), restrict_u = U.IsSome, restrict_v = V.IsSome };
+    internal rasm_rhino_surface_limits Lowered
+        => new() { u = U.IfNone(default(Interval)), v = V.IfNone(default(Interval)), restrict_u = U.IsSome, restrict_v = V.IsSome };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,8 +33,8 @@ public sealed record SurfaceRegion(Option<Interval> U, Option<Interval> V) {
 public static class SurfaceIntersections {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<SurfaceCrossing>> Between(Tolerances tolerances, Surface a, Surface b, Option<SurfaceRegion> onA = default, Option<SurfaceRegion> onB = default,
-                                                           Option<double> overlapTolerance = default, Option<double> fittingTolerance = default) =>
-        Native.WithGeometry([a, b], () => {
+                                                           Option<double> overlapTolerance = default, Option<double> fittingTolerance = default)
+        => Native.WithGeometry([a, b], () => {
             using SimpleArrayCurvePointer curves = new();
             Fin<rasm_rhino_surface_crossing[]> reported = DocumentRows.Read<rasm_rhino_surface_crossing[]>(a.ObjectType, context => {
                 rasm_rhino_surface_intersection options = new() {
@@ -57,11 +57,11 @@ public static class SurfaceIntersections {
         });
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void Receive(void* context, rasm_rhino_surface_crossing* rows, nuint count) =>
-        DocumentRows.Receive(context, () => new ReadOnlySpan<rasm_rhino_surface_crossing>(rows, checked((int)count)).ToArray());
+    private static unsafe void Receive(void* context, rasm_rhino_surface_crossing* rows, nuint count)
+        => DocumentRows.Receive(context, () => new ReadOnlySpan<rasm_rhino_surface_crossing>(rows, checked((int)count)).ToArray());
 
-    private static SurfaceCrossing Raised(rasm_rhino_surface_crossing row, Curve[] curves) =>
-        row.kind switch {
+    private static SurfaceCrossing Raised(rasm_rhino_surface_crossing row, Curve[] curves)
+        => row.kind switch {
             rasm_rhino_surface_crossing_kind.transverse or rasm_rhino_surface_crossing_kind.tangent =>
                 new SurfaceCrossing.Crossing(row.kind is rasm_rhino_surface_crossing_kind.transverse ? SurfaceContact.Transverse : SurfaceContact.Tangent,
                     curves[row.curve_index], curves[row.curve_index + 1], curves[row.curve_index + 2]),

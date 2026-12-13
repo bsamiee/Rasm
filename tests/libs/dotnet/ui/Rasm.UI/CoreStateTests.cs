@@ -21,18 +21,18 @@ public sealed class CoreStateTests {
 
     // --- [FIXTURES]
 
-    internal static Theme DefaultTheme(HashSet<StyleState> states = default, float fontSize = 13f) =>
-        Theme.Validated(
+    internal static Theme DefaultTheme(HashSet<StyleState> states = default, float fontSize = 13f)
+        => Theme.Validated(
             new Seeds(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")),
             new TextFace { Family = "Helvetica" },
             fontSize,
             states: states).ThrowIfFail();
 
-    internal static Host DefaultHost(SKSize? size = null, Theme? theme = null, Visibility? visibility = null, StyleRole? root = null, CultureInfo? culture = null) =>
-        new(size ?? new SKSize(320f, 240f), theme ?? DefaultTheme(), visibility ?? Visibility.Active, root ?? StyleRole.Window, culture ?? CultureInfo.InvariantCulture);
+    internal static Host DefaultHost(SKSize? size = null, Theme? theme = null, Visibility? visibility = null, StyleRole? root = null, CultureInfo? culture = null)
+        => new(size ?? new SKSize(320f, 240f), theme ?? DefaultTheme(), visibility ?? Visibility.Active, root ?? StyleRole.Window, culture ?? CultureInfo.InvariantCulture);
 
-    private static Gen<Key> KeyGen =>
-        Gen.OneOf(
+    private static Gen<Key> KeyGen
+        => Gen.OneOf(
             Gen.OneOf("", "a", "#0", "##0", "#handle", "##handle", "#42", "row-1").Select(static name => (Key)new Key.Named(name)),
             Gen.UInt[0, 20].Select(static index => (Key)new Key.Ordinal(index)),
             Gen.Const((Key)new Key.Handle()));
@@ -43,8 +43,8 @@ public sealed class CoreStateTests {
     [InlineData(0f)]
     [InlineData(0.25f)]
     [InlineData(1f)]
-    public void FractionValidatedAcceptsUnitInterval(float value) =>
-        Assert.Equal(value, (float)Fraction.Validated(value).ThrowIfFail());
+    public void FractionValidatedAcceptsUnitInterval(float value)
+        => Assert.Equal(value, (float)Fraction.Validated(value).ThrowIfFail());
 
     [Theory]
     [InlineData(-0.0001f)]
@@ -52,8 +52,8 @@ public sealed class CoreStateTests {
     [InlineData(float.NaN)]
     [InlineData(float.PositiveInfinity)]
     [InlineData(float.NegativeInfinity)]
-    public void FractionValidatedRejectsOutsideUnitInterval(float value) =>
-        Expect.FailedReason(Fraction.Validated(value), UIReason.Range);
+    public void FractionValidatedRejectsOutsideUnitInterval(float value)
+        => Expect.FailedReason(Fraction.Validated(value), UIReason.Range);
 
     [Fact]
     public void FractionComplementMidpointAndTowardObeyUnitIntervalArithmetic() {
@@ -85,8 +85,8 @@ public sealed class CoreStateTests {
     [InlineData(float.NaN)]
     [InlineData(float.PositiveInfinity)]
     [InlineData(float.NegativeInfinity)]
-    public void FactorValidatedRejectsNonPositiveOrNonFinite(float value) =>
-        Expect.FailedReason(Factor.Validated(value), UIReason.Range);
+    public void FactorValidatedRejectsNonPositiveOrNonFinite(float value)
+        => Expect.FailedReason(Factor.Validated(value), UIReason.Range);
 
     [Fact]
     public void LimitsValidatedAndClampedEnforceOrdering() {
@@ -110,8 +110,8 @@ public sealed class CoreStateTests {
     // --- [EDITS]
 
     [Fact]
-    public void EditObeysFunctorAndTraversableLaws() =>
-        Gen.OneOf(EditPhase.Begin, EditPhase.Preview, EditPhase.Step, EditPhase.Commit, EditPhase.Cancel).Select(Gen.Bool, Gen.Int[-100, 100]).Sample(static (phase, present, n) => {
+    public void EditObeysFunctorAndTraversableLaws()
+        => Gen.OneOf(EditPhase.Begin, EditPhase.Preview, EditPhase.Step, EditPhase.Commit, EditPhase.Cancel).Select(Gen.Bool, Gen.Int[-100, 100]).Sample(static (phase, present, n) => {
             Option<int> value = present ? Some(n) : None;
             Edit<int> edit = new(phase, value);
 
@@ -134,7 +134,10 @@ public sealed class CoreStateTests {
     public async Task EditTypedCommitsErrorsOnlyOnCommitPhase() {
         Atom<Seq<Edit<int>>> seen = Atom(Seq<Edit<int>>());
         Func<string, Fin<int>> parse = static text => int.TryParse(text, CultureInfo.InvariantCulture, out int n) ? n : Fault.Of(UIReason.Unreadable, text);
-        Func<Edit<int>, IO<Unit>> record = edit => IO.lift(() => { seen.Swap(prior => prior.Add(edit)); return unit; });
+        Func<Edit<int>, IO<Unit>> record = edit => IO.lift(() => {
+            seen.Swap(prior => prior.Add(edit));
+            return unit;
+        });
 
         await Edit.Typed(Edit.Of(EditPhase.Preview, "not-a-number"), parse, record).RunAsync(TestContext.Current.CancellationToken);
         await Edit.Typed(Edit.Of(EditPhase.Step, "not-a-number"), parse, record).RunAsync(TestContext.Current.CancellationToken);
@@ -210,8 +213,8 @@ public sealed class CoreStateTests {
     // --- [VIEW_AND_OUTPUT]
 
     [Fact]
-    public void KeyIdentifierIsInjectiveAcrossNamedOrdinalAndHandle() =>
-        KeyGen.Select(KeyGen).Sample(static (left, right) =>
+    public void KeyIdentifierIsInjectiveAcrossNamedOrdinalAndHandle()
+        => KeyGen.Select(KeyGen).Sample(static (left, right) =>
             Assert.Equal(left == right, string.Equals(left.Identifier, right.Identifier, StringComparison.Ordinal)));
 
     [Fact]
@@ -288,7 +291,10 @@ public sealed class CoreStateTests {
             Key = new Key.Named("anchor"),
             Width = new Sizing.Fixed(80f),
             Height = new Sizing.Fixed(30f),
-            Expires = new Expiry(Duration.FromMilliseconds(200), IO.lift(() => { expiredCount.Swap(static n => n + 1); return unit; })),
+            Expires = new Expiry(Duration.FromMilliseconds(200), IO.lift(() => {
+                expiredCount.Swap(static n => n + 1);
+                return unit;
+            })),
         };
         View tip = new View.Layer(new View.Box {
             Key = new Key.Named("tip"),

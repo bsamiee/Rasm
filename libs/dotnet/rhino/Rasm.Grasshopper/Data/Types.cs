@@ -69,13 +69,13 @@ public sealed class ValueParameter<T> : Parameter<T>, GrasshopperIO.ICustomIoId 
         }
     }
 
-    public override Control CreateValueControl() =>
-        (Presets.Count is 0 && TypeAssistant is ValueAssistant<T> owner ? owner.CreateValueControl(this).ValueUnsafe() : null) ?? base.CreateValueControl();
+    public override Control CreateValueControl()
+        => (Presets.Count is 0 && TypeAssistant is ValueAssistant<T> owner ? owner.CreateValueControl(this).ValueUnsafe() : null) ?? base.CreateValueControl();
 
     protected override IIcon? IconInternal => TypeAssistant?.Icon;
 
-    protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token) =>
-        toSeq(tree.NonNullPears).TakeWhile(_ => !token.IsCancellationRequested).Iter(pear => TypeAssistant.Draw(pear, bag));
+    protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token)
+        => toSeq(tree.NonNullPears).TakeWhile(_ => !token.IsCancellationRequested).Iter(pear => TypeAssistant.Draw(pear, bag));
 }
 
 file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option<Func<ValueParameter<TValue>, Control>> control = default, Seq<Preset<TValue>> presets = default)
@@ -108,8 +108,8 @@ file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option
 
     public override string Format(TValue instance) => key.Format(instance.ToValue());
 
-    public override Result<TValue> Parse(string constructor, string text, Pear<TValue> existing) =>
-        key.Parse(constructor: null, text, existing: null) switch {
+    public override Result<TValue> Parse(string constructor, string text, Pear<TValue> existing)
+        => key.Parse(constructor: null, text, existing: null) switch {
             { Success: false } failed => Result<TValue>.Fail(failed.Error, text, failed.Start, failed.After),
             var parsed => KeyConversions<TValue, TKey, TError>.Validated(parsed.Value).Match(
                 Succ: value => parsed.WithValue(value),
@@ -125,6 +125,7 @@ file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option
             instance = read;
             return true;
         }
+
         return base.Read(reader, location, out instance);
     }
 
@@ -140,21 +141,21 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
 
     // --- [PREVIEW]
 
-    public override void Draw(Pear<TValue> pear, DisplayBag bag) =>
-        Shapes(pear.Item).Iter(part => part.Assistant.Draw(Garden.IPear(part.Shape, pear.Meta), bag));
+    public override void Draw(Pear<TValue> pear, DisplayBag bag)
+        => Shapes(pear.Item).Iter(part => part.Assistant.Draw(Garden.IPear(part.Shape, pear.Meta), bag));
 
     public override IEnumerable<GeometryBase> ToGeometry(Pear<TValue> pear) => TValue.Geometry(pear.Item);
 
-    private static Seq<(ITypeAssistant Assistant, GeometryBase Shape)> Shapes(TValue instance) =>
-        TValue.Geometry(instance).Choose(static shape => Optional(TypeAssistantServer.FindByValue(shape)).Map(assistant => (assistant, shape)));
+    private static Seq<(ITypeAssistant Assistant, GeometryBase Shape)> Shapes(TValue instance)
+        => TValue.Geometry(instance).Choose(static shape => Optional(TypeAssistantServer.FindByValue(shape)).Map(assistant => (assistant, shape)));
 
     // --- [SPACES]
 
-    public override BoundingBox BoundingBox(TValue instance) =>
-        TValue.Geometry(instance).Fold(Unset, static (box, shape) => Union(box, shape.GetBoundingBox(accurate: true)));
+    public override BoundingBox BoundingBox(TValue instance)
+        => TValue.Geometry(instance).Fold(Unset, static (box, shape) => Union(box, shape.GetBoundingBox(accurate: true)));
 
-    public override BoundingBox TransformBox(TValue instance, Transform transformation) =>
-        TValue.Geometry(instance).Fold(Unset, (box, shape) => Union(box, shape.GetBoundingBox(transformation)));
+    public override BoundingBox TransformBox(TValue instance, Transform transformation)
+        => TValue.Geometry(instance).Fold(Unset, (box, shape) => Union(box, shape.GetBoundingBox(transformation)));
 
     public override object Transform(TValue instance, Transform matrix) => TValue.Transform(instance, matrix);
 
@@ -162,11 +163,11 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
 
     // --- [POINTS]
 
-    public override bool ClosestPoint(TValue instance, Point3d locus, out Point3d site) =>
-        Reached(instance, locus, static (part, at) => Conversions.Present(part.Assistant.ClosestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach), out site);
+    public override bool ClosestPoint(TValue instance, Point3d locus, out Point3d site)
+        => Reached(instance, locus, static (part, at) => Conversions.Present(part.Assistant.ClosestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach), out site);
 
-    public override bool FurthestPoint(TValue instance, Point3d locus, out Point3d site) =>
-        Reached(instance, locus, static (part, at) => Conversions.Present(part.Assistant.FurthestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MaxBy(reach), out site);
+    public override bool FurthestPoint(TValue instance, Point3d locus, out Point3d site)
+        => Reached(instance, locus, static (part, at) => Conversions.Present(part.Assistant.FurthestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MaxBy(reach), out site);
 
     private static bool Reached(
         TValue instance, Point3d locus, Func<(ITypeAssistant Assistant, GeometryBase Shape), Point3d, Option<Point3d>> find, Func<Seq<Point3d>, Func<Point3d, double>, Point3d> pick, out Point3d site) {
@@ -177,20 +178,20 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
 
     // --- [MEASURES]
 
-    public override bool Length(TValue instance, out double length) =>
-        Measured(instance, static part => Conversions.Present(part.Assistant.Length(part.Shape, out double size), (size, Point3d.Origin)), out length, out _);
+    public override bool Length(TValue instance, out double length)
+        => Measured(instance, static part => Conversions.Present(part.Assistant.Length(part.Shape, out double size), (size, Point3d.Origin)), out length, out _);
 
-    public override bool Area(TValue instance, out double area) =>
-        Measured(instance, static part => Conversions.Present(part.Assistant.Area(part.Shape, out double size), (size, Point3d.Origin)), out area, out _);
+    public override bool Area(TValue instance, out double area)
+        => Measured(instance, static part => Conversions.Present(part.Assistant.Area(part.Shape, out double size), (size, Point3d.Origin)), out area, out _);
 
-    public override bool Volume(TValue instance, out double volume) =>
-        Measured(instance, static part => Conversions.Present(part.Assistant.Volume(part.Shape, out double size), (size, Point3d.Origin)), out volume, out _);
+    public override bool Volume(TValue instance, out double volume)
+        => Measured(instance, static part => Conversions.Present(part.Assistant.Volume(part.Shape, out double size), (size, Point3d.Origin)), out volume, out _);
 
-    public override bool AreaCentroid(TValue instance, out double area, out Point3d centroid) =>
-        Measured(instance, static part => Conversions.Present(part.Assistant.AreaCentroid(part.Shape, out double size, out Point3d center), (size, center)), out area, out centroid);
+    public override bool AreaCentroid(TValue instance, out double area, out Point3d centroid)
+        => Measured(instance, static part => Conversions.Present(part.Assistant.AreaCentroid(part.Shape, out double size, out Point3d center), (size, center)), out area, out centroid);
 
-    public override bool VolumeCentroid(TValue instance, out double volume, out Point3d centroid) =>
-        Measured(instance, static part => Conversions.Present(part.Assistant.VolumeCentroid(part.Shape, out double size, out Point3d center), (size, center)), out volume, out centroid);
+    public override bool VolumeCentroid(TValue instance, out double volume, out Point3d centroid)
+        => Measured(instance, static part => Conversions.Present(part.Assistant.VolumeCentroid(part.Shape, out double size, out Point3d center), (size, center)), out volume, out centroid);
 
     private static bool Measured(TValue instance, Func<(ITypeAssistant Assistant, GeometryBase Shape), Option<(double Size, Point3d Center)>> measure, out double size, out Point3d center) {
         Seq<(double Size, Point3d Center)> parts = Shapes(instance).Choose(measure).Strict();
@@ -210,8 +211,8 @@ file static class KeyConversions<TValue, TKey, TError>
 
     // --- [VALIDATION]
 
-    public static Fin<TValue> Validated(TKey key) =>
-        TValue.Validate(key, CultureInfo.InvariantCulture, out TValue? value) switch {
+    public static Fin<TValue> Validated(TKey key)
+        => TValue.Validate(key, CultureInfo.InvariantCulture, out TValue? value) switch {
             null => value!,
             Error fault => fault,
             var rejected => Error.New(string.Create(CultureInfo.InvariantCulture, $"{rejected}")),
@@ -221,8 +222,8 @@ file static class KeyConversions<TValue, TKey, TError>
 
     [Merit(Merit.Direct)]
     [Explanation("Validates key as value")]
-    public static void Inbound(TKey source, out TValue target) =>
-        target = Validated(source).IfFail(static TValue (error) => throw ConversionRepository.CustomError(typeof(TKey), typeof(TValue), error.Message));
+    public static void Inbound(TKey source, out TValue target)
+        => target = Validated(source).IfFail(static TValue (error) => throw ConversionRepository.CustomError(typeof(TKey), typeof(TValue), error.Message));
 
     // --- [OUTBOUND]
 
@@ -234,8 +235,8 @@ file static class KeyConversions<TValue, TKey, TError>
 
     public static IO<Unit> Registered { get; } = unless(typeof(TKey) == typeof(string), Register(typeof(KeyConversions<TValue, TKey, TError>))).As();
 
-    public static IO<Unit> Register(params Seq<Type> owners) =>
-        IO.lift(() => owners.Bind(static owner => toSeq(owner.GetMethods(BindingFlags.Public | BindingFlags.Static)))
+    public static IO<Unit> Register(params Seq<Type> owners)
+        => IO.lift(() => owners.Bind(static owner => toSeq(owner.GetMethods(BindingFlags.Public | BindingFlags.Static)))
             .Iter(static method => ignore(ConversionServer.TryAddConversion(method))));
 }
 
@@ -252,8 +253,8 @@ file static class NumberConversions<TValue, TKey, TError>
 
     [Merit(Merit.Direct)]
     [Explanation("Validates number as key, rounding integer keys")]
-    public static void Inbound(double source, out TValue target) =>
-        KeyConversions<TValue, TKey, TError>.Inbound(TKey.CreateChecked(Integral ? double.Round(source, MidpointRounding.AwayFromZero) : source), out target);
+    public static void Inbound(double source, out TValue target)
+        => KeyConversions<TValue, TKey, TError>.Inbound(TKey.CreateChecked(Integral ? double.Round(source, MidpointRounding.AwayFromZero) : source), out target);
 
     [Merit(Merit.Direct)]
     [Explanation("Validates integer as key")]
@@ -287,28 +288,28 @@ public static class DataTypes {
     public static IO<Unit> Value<TValue, TKey, TError>()
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
         where TKey : notnull
-        where TError : class, IValidationError<TError> =>
-        Keyed<TValue, TKey>(static key => new ValueAssistant<TValue, TKey, TError>(key), KeyConversions<TValue, TKey, TError>.Registered);
+        where TError : class, IValidationError<TError>
+        => Keyed<TValue, TKey>(static key => new ValueAssistant<TValue, TKey, TError>(key), KeyConversions<TValue, TKey, TError>.Registered);
 
     public static IO<Unit> Choice<TValue, TKey, TError>()
         where TValue : ISmartEnum<TKey, TValue, TError>
         where TKey : notnull
-        where TError : class, IValidationError<TError> =>
-        Keyed<TValue, TKey>(
+        where TError : class, IValidationError<TError>
+        => Keyed<TValue, TKey>(
             static key => new ValueAssistant<TValue, TKey, TError>(key, presets: toSeq(TValue.Items).Map(static item => new Preset<TValue>(string.Create(CultureInfo.InvariantCulture, $"{item.ToValue()}"), item))),
             KeyConversions<TValue, TKey, TError>.Registered);
 
     public static IO<Unit> Number<TValue, TKey, TError>()
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
         where TKey : struct, INumber<TKey>
-        where TError : class, IValidationError<TError> =>
-        Keyed<TValue, TKey>(static key => new ValueAssistant<TValue, TKey, TError>(key), NumberConversions<TValue, TKey, TError>.Registered);
+        where TError : class, IValidationError<TError>
+        => Keyed<TValue, TKey>(static key => new ValueAssistant<TValue, TKey, TError>(key), NumberConversions<TValue, TKey, TError>.Registered);
 
     public static IO<Unit> Bounded<TValue, TKey, TError>()
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>, IMinMaxValue<TValue>
         where TKey : struct, INumber<TKey>
-        where TError : class, IValidationError<TError> =>
-        Keyed<TValue, TKey>(
+        where TError : class, IValidationError<TError>
+        => Keyed<TValue, TKey>(
             static key => new ValueAssistant<TValue, TKey, TError>(key, Some(static Control (ValueParameter<TValue> parameter) => {
                 Guid runtime = Guid.NewGuid();
                 UiNumber standard = UiNumber.Standard(decimal.CreateSaturating(TValue.MinValue.ToValue()), decimal.CreateSaturating(TValue.MaxValue.ToValue()));
@@ -332,14 +333,14 @@ public static class DataTypes {
     public static IO<Unit> Geometric<TValue, TKey, TError>()
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>, IGeometric<TValue>
         where TKey : notnull
-        where TError : class, IValidationError<TError> =>
-        Keyed<TValue, TKey>(static key => new GeometricAssistant<TValue, TKey, TError>(key), KeyConversions<TValue, TKey, TError>.Registered);
+        where TError : class, IValidationError<TError>
+        => Keyed<TValue, TKey>(static key => new GeometricAssistant<TValue, TKey, TError>(key), KeyConversions<TValue, TKey, TError>.Registered);
 
-    public static IO<Unit> Assistant<T>() =>
-        IO.lift(static () => ignore(GrasshopperIO.IO.RegisterRestorableType(typeof(ValueParameter<T>))));
+    public static IO<Unit> Assistant<T>()
+        => IO.lift(static () => ignore(GrasshopperIO.IO.RegisterRestorableType(typeof(ValueParameter<T>))));
 
-    private static IO<Unit> Keyed<TValue, TKey>(Func<ITypeAssistant<TKey>, TypeAssistant<TValue>> assistant, IO<Unit> conversions) =>
-        from key in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<TKey>(), subject: typeof(TKey).ToString()))
+    private static IO<Unit> Keyed<TValue, TKey>(Func<ITypeAssistant<TKey>, TypeAssistant<TValue>> assistant, IO<Unit> conversions)
+        => from key in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<TKey>(), subject: typeof(TKey).ToString()))
         from registered in IO.lift(Fault.Unless(TypeAssistantServer.Register(assistant(key)), RhinoReason.Declined, typeof(TValue)))
         from converted in conversions
         from restorable in Assistant<TValue>()
@@ -347,8 +348,8 @@ public static class DataTypes {
 
     // --- [IDENTITY]
 
-    internal static Guid IoId(Type type) =>
-        Uuid.NewNameBased(
+    internal static Guid IoId(Type type)
+        => Uuid.NewNameBased(
             (PlugInRegistry.Identity(type.Assembly).ToOption()
                 | Optional(Grasshopper2.Framework.PluginServer.FindPluginForObject(type)).Map(static plugin => plugin.Id)
                 | Session.BoundPlugIn.Map(static plugIn => plugIn.Id))

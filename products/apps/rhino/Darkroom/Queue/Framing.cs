@@ -9,8 +9,8 @@ namespace Darkroom.Queue;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record RenderRegion(double Left, double Top, double Right, double Bottom) {
-    public Rectangle Pixels(PixelExtent frame) =>
-        Rectangle.FromLTRB((int)(Left * frame.Width), (int)(Top * frame.Height), (int)(Right * frame.Width), (int)(Bottom * frame.Height));
+    public Rectangle Pixels(PixelExtent frame)
+        => Rectangle.FromLTRB((int)(Left * frame.Width), (int)(Top * frame.Height), (int)(Right * frame.Width), (int)(Bottom * frame.Height));
 }
 
 [SmartEnum<string>]
@@ -31,11 +31,11 @@ internal sealed class OverscanFrame {
     public Size Pad => new((Padded.Width - Frame.Width) / 2, (Padded.Height - Frame.Height) / 2);
     public Rectangle DataWindow => new(-Pad.Width, -Pad.Height, Padded.Width, Padded.Height);
 
-    public static Fin<OverscanFrame> Around(PixelExtent frame, double overscan) =>
-        PixelExtent.Validated(Grown(frame.Width, overscan), Grown(frame.Height, overscan)).Map(padded => new OverscanFrame(frame, padded));
+    public static Fin<OverscanFrame> Around(PixelExtent frame, double overscan)
+        => PixelExtent.Validated(Grown(frame.Width, overscan), Grown(frame.Height, overscan)).Map(padded => new OverscanFrame(frame, padded));
 
-    public IO<Unit> Widen(ViewportInfo view) =>
-        IO.lift(() => {
+    public IO<Unit> Widen(ViewportInfo view)
+        => IO.lift(() => {
             view.FrustumAspect = (double)Frame.Width / Frame.Height;
             return Fault.Unless(view.GetFrustum(out double left, out double right, out double bottom, out double top, out double near, out double far), DarkroomReason.Frustum, view.Id)
                 .Bind(_ => ((right - left) * Pad.Width / Frame.Width, (top - bottom) * Pad.Height / Frame.Height) switch {

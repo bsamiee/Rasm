@@ -21,8 +21,8 @@ public enum BlendContinuity { Position = 0, Tangency = 1, Curvature = 2 }
 
 public static class Blends {
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Seq<NurbsSurface>> Multi(Tolerances tolerances, Seq<Curve> boundaries, int spans, BlendContinuity continuity, BlendCenter center) =>
-        Native.WithGeometry(boundaries.Map<GeometryBase>(static boundary => boundary), () => {
+    public static unsafe IO<Seq<NurbsSurface>> Multi(Tolerances tolerances, Seq<Curve> boundaries, int spans, BlendContinuity continuity, BlendCenter center)
+        => Native.WithGeometry(boundaries.Map<GeometryBase>(static boundary => boundary), () => {
             using SimpleArrayCurvePointer profile = new(boundaries);
             using SimpleArrayGeometryPointer surfaces = new();
             rasm_rhino_multiblend options = center.Switch(

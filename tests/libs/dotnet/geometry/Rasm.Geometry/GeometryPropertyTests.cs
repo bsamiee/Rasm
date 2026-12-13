@@ -30,8 +30,8 @@ public sealed class GeometryPropertyTests {
     // --- [AFFINE_GROUP]
 
     [Fact]
-    public void AffineMapSatisfiesGroupInverseAndAssociativityLaws() =>
-        s_rigidScaledMap.Select(s_rigidScaledMap, s_rigidScaledMap, s_point).Sample(static (a, b, c, p) => {
+    public void AffineMapSatisfiesGroupInverseAndAssociativityLaws()
+        => s_rigidScaledMap.Select(s_rigidScaledMap, s_rigidScaledMap, s_point).Sample(static (a, b, c, p) => {
             AffineMap aInv = a.Inverse();
             TransformsTests.Close(p, aInv.Apply(a.Apply(p)), 1e-8, "left inverse");
             TransformsTests.Close(p, a.Apply(aInv.Apply(p)), 1e-8, "right inverse");
@@ -47,8 +47,8 @@ public sealed class GeometryPropertyTests {
     // --- [BOUNDS_LATTICE]
 
     [Fact]
-    public void BoundsUnionAndIntersectionSatisfyCommutativeAssociativeIdempotentAndAbsorptionLaws() =>
-        s_randomBounds.Select(s_randomBounds, s_randomBounds).Sample(static (a, b, c) => {
+    public void BoundsUnionAndIntersectionSatisfyCommutativeAssociativeIdempotentAndAbsorptionLaws()
+        => s_randomBounds.Select(s_randomBounds, s_randomBounds).Sample(static (a, b, c) => {
             Assert.Equal(a, a.Union(a));
             Assert.Equal(a.Union(b), b.Union(a));
             Assert.Equal(a.Union(b).Union(c), a.Union(b.Union(c)));
@@ -60,8 +60,8 @@ public sealed class GeometryPropertyTests {
     // --- [SCALAR_FIELDS]
 
     [Fact]
-    public void ExactPrimitiveFieldsSatisfyOneLipschitzInequalityAndBlendEnvelope() =>
-        s_point.Select(s_point, Gen.Double[0.5d, 10d], Gen.Double[0.2d, 5d], s_randomBounds).Sample(static (p, q, radius, blendRadius, boxBounds) => {
+    public void ExactPrimitiveFieldsSatisfyOneLipschitzInequalityAndBlendEnvelope()
+        => s_point.Select(s_point, Gen.Double[0.5d, 10d], Gen.Double[0.2d, 5d], s_randomBounds).Sample(static (p, q, radius, blendRadius, boxBounds) => {
             ScalarField.Ball ball = ScalarField.Ball.Validated(new(1d, -2d, 3d), radius).ThrowIfFail();
             ScalarField.Box box = new(boxBounds);
             ScalarField.HalfSpace half = ScalarField.HalfSpace.Validated(new(0d, 1d, -1d), new(1d, 2d, -2d)).ThrowIfFail();
@@ -84,8 +84,8 @@ public sealed class GeometryPropertyTests {
     // --- [BEZIER_INVARIANTS]
 
     [Fact]
-    public void BezierVolumeIsAffineInvariantAndPartitionOfUnityHolds() =>
-        s_rigidScaledMap.Select(s_unitParam, s_unitParam, s_unitParam, s_point.Array[8, 8]).Sample(static (map, u, v, w, rawControls) => {
+    public void BezierVolumeIsAffineInvariantAndPartitionOfUnityHolds()
+        => s_rigidScaledMap.Select(s_unitParam, s_unitParam, s_unitParam, s_point.Array[8, 8]).Sample(static (map, u, v, w, rawControls) => {
             Seq<Vector3D<double>> controls = toSeq(rawControls);
             BezierVolume volume = BezierVolume.Validated(1, 1, 1, controls).ThrowIfFail();
             BezierVolume mappedVolume = BezierVolume.Validated(1, 1, 1, controls.Map(map.Apply)).ThrowIfFail();
@@ -99,8 +99,8 @@ public sealed class GeometryPropertyTests {
         });
 
     [Fact]
-    public void PolynomialPatchBernsteinNetMatchesPowerBasisForRandomQuadraticPatches() =>
-        Gen.Double[-5d, 5d].Array[9, 9].Select(Gen.Double[-2d, 1d], Gen.Double[0.2d, 3d], Gen.Double[-2d, 1d], Gen.Double[0.2d, 3d], s_unitParam, s_unitParam)
+    public void PolynomialPatchBernsteinNetMatchesPowerBasisForRandomQuadraticPatches()
+        => Gen.Double[-5d, 5d].Array[9, 9].Select(Gen.Double[-2d, 1d], Gen.Double[0.2d, 3d], Gen.Double[-2d, 1d], Gen.Double[0.2d, 3d], s_unitParam, s_unitParam)
             .Sample(static (coeffs, uStart, uLength, vStart, vLength, su, sv) => {
                 Matrix<double> m = Matrix<double>.Build.Dense(3, 3, (r, c) => coeffs[(r * 3) + c]);
                 Matrix<double> ones = Matrix<double>.Build.Dense(3, 3, 1d);

@@ -35,8 +35,8 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
 
     internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None };
 
-    internal RealtimeSession Resumed(Instant now) =>
-        PausedAt.Match(Some: at => this with { Started = Started + (now - at), PausedAt = None }, None: () => this);
+    internal RealtimeSession Resumed(Instant now)
+        => PausedAt.Match(Some: at => this with { Started = Started + (now - at), PausedAt = None }, None: () => this);
 }
 
 [SmartEnum]
@@ -103,8 +103,8 @@ public sealed partial class HudControl {
     [IgnoreMember]
     internal Func<RealtimeSession, Instant, RealtimeSession> Act { get; private init; } = static (session, _) => session;
 
-    private static HostEvent<EventArgs> Hud(Action<EventHandler> add, Action<EventHandler> remove, [CallerArgumentExpression(nameof(add))] string label = "") =>
-        Subscriptions.On<EventHandler, EventArgs>(add, remove, static handler => (sender, args) => handler(sender, args), label);
+    private static HostEvent<EventArgs> Hud(Action<EventHandler> add, Action<EventHandler> remove, [CallerArgumentExpression(nameof(add))] string label = "")
+        => Subscriptions.On<EventHandler, EventArgs>(add, remove, static handler => (sender, args) => handler(sender, args), label);
 }
 
 [RegularUnion]
@@ -150,14 +150,14 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     public sealed override bool UseFastDraw() => TSelf.Definition.FastDraw;
 
-    public sealed override void CreateWorld(RhinoDoc doc, ViewInfo viewInfo, DisplayPipelineAttributes displayPipelineAttributes) =>
-        _attributes.Swap(_ => Some(displayPipelineAttributes));
+    public sealed override void CreateWorld(RhinoDoc doc, ViewInfo viewInfo, DisplayPipelineAttributes displayPipelineAttributes)
+        => _attributes.Swap(_ => Some(displayPipelineAttributes));
 
-    public sealed override bool StartRenderer(int w, int h, RhinoDoc doc, ViewInfo view, ViewportInfo viewportInfo, bool forCapture, RenderWindow renderWindow) =>
-        Session.Run(Started(new RealtimeTarget(new Size(w, h), forCapture, renderWindow), doc, view, viewportInfo).Map(static _ => true), failed: false);
+    public sealed override bool StartRenderer(int w, int h, RhinoDoc doc, ViewInfo view, ViewportInfo viewportInfo, bool forCapture, RenderWindow renderWindow)
+        => Session.Run(Started(new RealtimeTarget(new Size(w, h), forCapture, renderWindow), doc, view, viewportInfo).Map(static _ => true), failed: false);
 
-    public sealed override bool OnRenderSizeChanged(int width, int height) =>
-        Session.Run(
+    public sealed override bool OnRenderSizeChanged(int width, int height)
+        => Session.Run(
             (from session in Running
              from resize in Resize
              select Resized(session.Target with { Size = new Size(width, height) }, resize).Map(static _ => true))
@@ -166,11 +166,11 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     public sealed override void ShutdownRenderer() => Session.Run(Stop().Finally(Closed));
 
-    public sealed override void GetRenderSize(out int width, out int height) =>
-        (width, height) = Running.Map(static session => (session.Target.Size.Width, session.Target.Size.Height)).IfNone((0, 0));
+    public sealed override void GetRenderSize(out int width, out int height)
+        => (width, height) = Running.Map(static session => (session.Target.Size.Width, session.Target.Size.Height)).IfNone((0, 0));
 
-    private IO<Unit> Started(RealtimeTarget target, RhinoDoc doc, ViewInfo view, ViewportInfo viewport) =>
-        (from opened in Products.Replace(_sessions,
+    private IO<Unit> Started(RealtimeTarget target, RhinoDoc doc, ViewInfo view, ViewportInfo viewport)
+        => (from opened in Products.Replace(_sessions,
              from sized in IO.lift(() => target.Window.SetSize(target.Size))
              from added in RenderWindowScope.Borrow(target.Window).AddRequested()
              from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
@@ -183,8 +183,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
          select unit)
         .Catch(error => Products.Each(Seq(IO.lift(Stop).Bind(static stop => stop), Closed)).Map(static _ => unit) >> IO.fail<Unit>(error)).As();
 
-    private IO<Unit> Attached =>
-        from hud in (from control in toSeq(HudControl.Items) from gesture in toSeq(HudGesture.Items) select (Control: control, Gesture: gesture))
+    private IO<Unit> Attached
+        => from hud in (from control in toSeq(HudControl.Items) from gesture in toSeq(HudGesture.Items) select (Control: control, Gesture: gesture))
             .TraverseM(pair => pair.Gesture.Of(pair.Control)(this).Attach(_ =>
                 when(pair.Gesture.Acts, Changed(pair.Control.Act)).As() >> Delivered(new HudEvent.Clicked(pair.Control, pair.Gesture)))).As()
         from passes in Subscriptions.On<HudMaxPassesChangedEventArgs>(handler => MaxPassesChanged += handler, handler => MaxPassesChanged -= handler).Attach(args => Edited(args.MaxPasses))
@@ -196,8 +196,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     private IO<Unit> Closed => Products.Clear(_sessions).Scoped();
 
-    private IO<Unit> Resized(RealtimeTarget target, Func<RealtimeTarget, IO<Unit>> resize) =>
-        from sized in IO.lift(() => target.Window.SetSize(target.Size))
+    private IO<Unit> Resized(RealtimeTarget target, Func<RealtimeTarget, IO<Unit>> resize)
+        => from sized in IO.lift(() => target.Window.SetSize(target.Size))
         from restarted in Changed((session, now) => (session with { Target = target }).Restarted(now))
         from resized in resize(target)
         select unit;
@@ -206,8 +206,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     public sealed override bool IsRendererStarted() => Running.IsSome;
 
-    public sealed override bool IsFrameBufferAvailable(ViewInfo view) =>
-        Running.Exists(session => session.Locked || session.Frame.Exists(frame => session.Target.ForCapture || frame == ComputeViewportCrc(view)));
+    public sealed override bool IsFrameBufferAvailable(ViewInfo view)
+        => Running.Exists(session => session.Locked || session.Frame.Exists(frame => session.Target.ForCapture || frame == ComputeViewportCrc(view)));
 
     public sealed override bool IsCompleted() => Running.Exists(static session => session.Completed);
 
@@ -245,8 +245,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     public sealed override DateTime HudStartTime() => Running.Map(static session => session.Started.ToDateTimeUtc()).IfNone(base.HudStartTime());
 
-    private IO<Unit> Edited(int maxPasses) =>
-        from limited in Changed((session, _) => session with { Limit = Some(maxPasses) })
+    private IO<Unit> Edited(int maxPasses)
+        => from limited in Changed((session, _) => session with { Limit = Some(maxPasses) })
         from delivered in Delivered(new HudEvent.MaxPassesEdited(maxPasses))
         select unit;
 
@@ -256,8 +256,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     protected Option<RealtimeSession> Running => _sessions.Value.Map(static owned => owned.Value.Session.Value);
 
-    protected IO<Unit> FrameRendered(int pass, ViewInfo view) =>
-        IO.lift(() => ComputeViewportCrc(view)).Bind(frame => Changed((session, _) => session.Locked ? session : session with { Pass = pass, Frame = Some(frame) }));
+    protected IO<Unit> FrameRendered(int pass, ViewInfo view)
+        => IO.lift(() => ComputeViewportCrc(view)).Bind(frame => Changed((session, _) => session.Locked ? session : session with { Pass = pass, Frame = Some(frame) }));
 
     protected IO<Unit> FrameReset() => Changed(static (session, now) => session.Locked ? session : session.Restarted(now));
 
@@ -265,8 +265,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     protected IO<Unit> LimitChanged(Option<int> limit) => Changed((session, _) => session with { Limit = limit });
 
-    private IO<Unit> Changed(Func<RealtimeSession, Instant, RealtimeSession> change) =>
-        from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
+    private IO<Unit> Changed(Func<RealtimeSession, Instant, RealtimeSession> change)
+        => from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
         from swapped in atomicIO(() => _sessions.Value.Iter(owned => owned.Value.Session.Value = change(owned.Value.Session.Value, now)))
         from redrawn in IO.lift(SignalRedraw)
         select unit;

@@ -11,15 +11,15 @@ public sealed record Bounds {
     public Option<Bounds> Intersection(Bounds other) => Validated(Min.Each(other.Min, double.Max), Max.Each(other.Max, double.Min)).ToOption();
     public Fin<Bounds> Inflated(double amount) => new Vector3D<double>(amount, amount, amount) switch { var margin => Validated(Min - margin, Max + margin) };
 
-    public Fin<Bounds> Transformed(AffineMap map) =>
-        (from x in Seq(Min.X, Max.X) from y in Seq(Min.Y, Max.Y) from z in Seq(Min.Z, Max.Z) select map.Apply(new Vector3D<double>(x, y, z))) switch {
+    public Fin<Bounds> Transformed(AffineMap map)
+        => (from x in Seq(Min.X, Max.X) from y in Seq(Min.Y, Max.Y) from z in Seq(Min.Z, Max.Z) select map.Apply(new Vector3D<double>(x, y, z))) switch {
             var corners => Validated(
                 corners.Fold(corners[0], static (low, corner) => low.Each(corner, double.Min)),
                 corners.Fold(corners[0], static (high, corner) => high.Each(corner, double.Max))),
         };
 
-    public static Fin<Bounds> Validated(Vector3D<double> min, Vector3D<double> max) =>
-        (Fault.Unless(min.IsFinite && max.IsFinite, GeometryRule.Range, (min, max)), Fault.Unless(min.X <= max.X && min.Y <= max.Y && min.Z <= max.Z, GeometryRule.Order, (min, max)))
+    public static Fin<Bounds> Validated(Vector3D<double> min, Vector3D<double> max)
+        => (Fault.Unless(min.IsFinite && max.IsFinite, GeometryRule.Range, (min, max)), Fault.Unless(min.X <= max.X && min.Y <= max.Y && min.Z <= max.Z, GeometryRule.Order, (min, max)))
             .Apply((_, _) => new Bounds(min, max)).As();
 }
 
@@ -57,8 +57,8 @@ public abstract partial record ScalarField {
     public virtual Option<double> Constant => None;
     public abstract double Distance(Vector3D<double> point);
 
-    private static Option<Bounds> Grown(Option<Bounds> bounds, Option<double> amount) =>
-        from held in bounds
+    private static Option<Bounds> Grown(Option<Bounds> bounds, Option<double> amount)
+        => from held in bounds
         from outward in amount
         from inflated in held.Inflated(double.Max(outward, 0d)).ToOption()
         select inflated;
@@ -71,8 +71,8 @@ public abstract partial record ScalarField {
         public Vector3D<double> Normal { get; }
         public override double Distance(Vector3D<double> point) => (point - Origin).Dot(Normal);
 
-        public static Fin<HalfSpace> Validated(Vector3D<double> origin, Vector3D<double> normal) =>
-            (Fault.Unless(origin.IsFinite, GeometryRule.Range, origin), normal.Normalized().ToFin(Fault.Of(GeometryRule.Degenerate, normal)))
+        public static Fin<HalfSpace> Validated(Vector3D<double> origin, Vector3D<double> normal)
+            => (Fault.Unless(origin.IsFinite, GeometryRule.Range, origin), normal.Normalized().ToFin(Fault.Of(GeometryRule.Degenerate, normal)))
                 .Apply((_, unitNormal) => new HalfSpace(origin, unitNormal)).As();
     }
 
@@ -83,15 +83,15 @@ public abstract partial record ScalarField {
         public override Option<Bounds> Bounds => Grown(Geometry.Bounds.Validated(Center, Center).ToOption(), Radius);
         public override double Distance(Vector3D<double> point) => (point - Center).Length() - Radius;
 
-        public static Fin<Ball> Validated(Vector3D<double> center, double radius) =>
-            (Fault.Unless(center.IsFinite, GeometryRule.Range, center), Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryRule.Range, radius))
+        public static Fin<Ball> Validated(Vector3D<double> center, double radius)
+            => (Fault.Unless(center.IsFinite, GeometryRule.Range, center), Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryRule.Range, radius))
                 .Apply((_, _) => new Ball(center, radius)).As();
     }
 
     public sealed record Box(Bounds Extent) : ScalarField {
         public override Option<Bounds> Bounds => Extent;
-        public override double Distance(Vector3D<double> point) =>
-            (Extent.Min - point).Each(point - Extent.Max, double.Max) switch {
+        public override double Distance(Vector3D<double> point)
+            => (Extent.Min - point).Each(point - Extent.Max, double.Max) switch {
                 var reach => reach.Each(default, double.Max).Length() + double.Min(double.Max(reach.X, double.Max(reach.Y, reach.Z)), 0d),
             };
     }
@@ -104,8 +104,8 @@ public abstract partial record ScalarField {
     }
 
     public sealed record Level(Func<Vector3D<DScalar3<double>>, DScalar3<double>> Field) : ScalarField {
-        public override double Distance(Vector3D<double> point) =>
-            DScalar3<double>.Variables(point.X, point.Y, point.Z) switch {
+        public override double Distance(Vector3D<double> point)
+            => DScalar3<double>.Variables(point.X, point.Y, point.Z) switch {
                 var (x, y, z) => Field(new(x, y, z)) switch {
                     var f => (f.Value, new Vector3D<double>(f.G(0), f.G(1), f.G(2)).Norm) switch {
                         (0d, _) => 0d,
@@ -143,8 +143,8 @@ public abstract partial record ScalarField {
         public ScalarField B { get; }
         public double Radius { get; }
         public override Option<Bounds> Bounds => Grown(Combination.Union.Bounded([A.Bounds, B.Bounds]), Radius / 4d);
-        public override double Distance(Vector3D<double> point) =>
-            (A.Distance(point), B.Distance(point)) switch {
+        public override double Distance(Vector3D<double> point)
+            => (A.Distance(point), B.Distance(point)) switch {
                 var (a, b) => double.Max(Radius - double.Abs(a - b), 0d) switch { var overlap => double.Min(a, b) - (overlap * overlap / (4d * Radius)) },
             };
 
@@ -170,7 +170,7 @@ public abstract partial record ScalarField {
         public override Option<Bounds> Bounds => Field.Bounds.Bind(bounds => bounds.Transformed(Map).ToOption());
         public override double Distance(Vector3D<double> point) => Scale * Field.Distance(Inverse.Apply(point));
 
-        public static Fin<Moved> Of(ScalarField field, AffineMap map, double tolerance) =>
-            map.UniformScale(tolerance).ToFin(Fault.Of(GeometryRule.Distortion, map)).Map(scale => new Moved(field, map, scale));
+        public static Fin<Moved> Of(ScalarField field, AffineMap map, double tolerance)
+            => map.UniformScale(tolerance).ToFin(Fault.Of(GeometryRule.Distortion, map)).Map(scale => new Moved(field, map, scale));
     }
 }

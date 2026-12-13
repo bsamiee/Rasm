@@ -31,8 +31,8 @@ public sealed partial class UserFolder {
 
     private static readonly Lazy<Seq<string>> s_settings = new(static () => toSeq(Items.Select(static folder => folder._setting).Distinct(StringComparer.Ordinal)));
 
-    public string Of(IConfiguration settings, string name) =>
-        Optional(settings[_setting]).Filter(Path.IsPathFullyQualified).Match(Some: Within, None: () => Fallback(name));
+    public string Of(IConfiguration settings, string name)
+        => Optional(settings[_setting]).Filter(Path.IsPathFullyQualified).Match(Some: Within, None: () => Fallback(name));
 
     [UseDelegateFromConstructor]
     private partial string Within(string root);
@@ -40,8 +40,8 @@ public sealed partial class UserFolder {
     [UseDelegateFromConstructor]
     private partial string Fallback(string name);
 
-    internal static Seq<SettingRejection> Rejected(IConfiguration settings) =>
-        s_settings.Value.Choose(variable =>
+    internal static Seq<SettingRejection> Rejected(IConfiguration settings)
+        => s_settings.Value.Choose(variable =>
             Optional(settings[variable]).Filter(static text => !Path.IsPathFullyQualified(text)).Map(text => new SettingRejection(variable, text, "a fully qualified folder path")));
 
     // --- [DEFAULTS]
@@ -50,13 +50,13 @@ public sealed partial class UserFolder {
 
     private static string LinuxState => Based("XDG_STATE_HOME", Home(".local", "state"));
 
-    private static string Cached(string name) =>
-        OperatingSystem.IsMacOS() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.InternetCache), name)
+    private static string Cached(string name)
+        => OperatingSystem.IsMacOS() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.InternetCache), name)
         : OperatingSystem.IsWindows() ? Path.Join(Local, name, "Cache")
         : Path.Join(Based("XDG_CACHE_HOME", Home(".cache")), name);
 
-    private static string Based(string variable, string fallback) =>
-        Optional(Environment.GetEnvironmentVariable(variable)).Filter(Path.IsPathFullyQualified).IfNone(fallback);
+    private static string Based(string variable, string fallback)
+        => Optional(Environment.GetEnvironmentVariable(variable)).Filter(Path.IsPathFullyQualified).IfNone(fallback);
 
     private static string Home(params ReadOnlySpan<string> segments) => Path.Join([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. segments]);
 }

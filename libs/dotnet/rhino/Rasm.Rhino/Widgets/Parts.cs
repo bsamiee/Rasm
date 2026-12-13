@@ -37,13 +37,13 @@ public sealed class Readout {
 
     public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
 
-    public void AppendFormatted<TProperty>(TProperty value) where TProperty : Property =>
-        Runs += value.Measure.Components.Map<ReadoutRun>((component, index) => new ReadoutRun.Value(value[index], component.Format)).Intersperse(new ReadoutRun.Text(", "));
+    public void AppendFormatted<TProperty>(TProperty value) where TProperty : Property
+        => Runs += value.Measure.Components.Map<ReadoutRun>((component, index) => new ReadoutRun.Value(value[index], component.Format)).Intersperse(new ReadoutRun.Text(", "));
 
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(s_plain)));
 
-    private static Option<ValueFormat> FormatOf(Scalar scalar) =>
-        scalar.Switch(
+    private static Option<ValueFormat> FormatOf(Scalar scalar)
+        => scalar.Switch(
             constant: static _ => None,
             read: static held => Some(held.Of.Measure.Components[held.At].Format),
             placed: static _ => None,
@@ -90,8 +90,8 @@ public abstract partial record Motion {
         public bool FollowsTangent { get; init; }
     }
 
-    public Motion Times(Scalar factor) =>
-        this with { Spans = By.Measure.Components.Map(component => (factor * component.Range.Low, factor * component.Range.High)) };
+    public Motion Times(Scalar factor)
+        => this with { Spans = By.Measure.Components.Map(component => (factor * component.Range.Low, factor * component.Range.High)) };
 }
 
 // --- [DRAGS]
@@ -135,8 +135,8 @@ public abstract partial record WidgetShape {
         public bool Capped { get; init; }
     }
 
-    internal rasm_rhino_shape Lowered =>
-        Switch(
+    internal rasm_rhino_shape Lowered
+        => Switch(
             box: static _ => new rasm_rhino_shape { kind = rasm_rhino_shape_kind.box },
             plane: static held => new rasm_rhino_shape {
                 kind = rasm_rhino_shape_kind.plane,
@@ -276,8 +276,8 @@ public sealed record Part(params Seq<Primitive> Primitives) {
 // --- [PANELS]
 
 public sealed record CellSize(Scalar Width, Scalar Height) {
-    public Primitive.Path Outline(Scalar from, Scalar to) =>
-        new(new Place(from, 0d, 0d), new Place(to, 0d, 0d), new Place(to, Height, 0d), new Place(from, Height, 0d)) { Closed = true };
+    public Primitive.Path Outline(Scalar from, Scalar to)
+        => new(new Place(from, 0d, 0d), new Place(to, 0d, 0d), new Place(to, Height, 0d), new Place(from, Height, 0d)) { Closed = true };
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -329,8 +329,8 @@ public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
 
     public static Widget operator +(Widget left, Widget right) => left.Combine(right);
 
-    public Widget Combine(Widget other) =>
-        new(Parts + other.Parts) {
+    public Widget Combine(Widget other)
+        => new(Parts + other.Parts) {
             Frame = Frame | other.Frame,
             Panels = Panels + other.Panels,
             Pressed = Pressed.Union(other.Pressed, Merge: static (_, _, over) => over),

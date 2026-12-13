@@ -21,8 +21,8 @@ internal sealed partial class ArchSpan {
 
     public Plane Frame => Framed(Start, End, Normal);
 
-    public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal) =>
-        TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
+    public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal)
+        => TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
 
     public double Rise(Point3d cursor) => Frame switch { var frame => (cursor - frame.Origin) * frame.YAxis };
 
@@ -32,8 +32,8 @@ internal sealed partial class ArchSpan {
         normal = frame.ZAxis;
     }
 
-    private static Plane Framed(Point3d start, Point3d end, Vector3d normal) =>
-        new(new Line(start, end).PointAt(0.5), end - start, Vector3d.CrossProduct(normal, end - start));
+    private static Plane Framed(Point3d start, Point3d end, Vector3d normal)
+        => new(new Line(start, end).PointAt(0.5), end - start, Vector3d.CrossProduct(normal, end - start));
 }
 
 internal sealed record ArchFrame(Plane Plane, double Length) {
@@ -51,11 +51,11 @@ internal abstract partial record Intrados {
     public abstract Fin<Unit> Fits(double length, Seq<double> rings);
 
     public sealed record Struck(Seq<ArchArc> Arcs, Seq<ArchArc> Enclosure) : Intrados {
-        public override IO<Curve> Whole(Tolerances tolerances, ArchFrame frame) =>
-            Line(tolerances, frame, ArchArc.Merged(Arcs + Arcs.Rev().Map(static arc => new ArchArc(ArchArc.Mirror(arc.Center), ArchArc.Mirror(arc.End), arc.Sweep))));
+        public override IO<Curve> Whole(Tolerances tolerances, ArchFrame frame)
+            => Line(tolerances, frame, ArchArc.Merged(Arcs + Arcs.Rev().Map(static arc => new ArchArc(ArchArc.Mirror(arc.Center), ArchArc.Mirror(arc.End), arc.Sweep))));
 
-        public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings) =>
-            from soffit in Line(tolerances, frame, Arcs)
+        public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings)
+            => from soffit in Line(tolerances, frame, Arcs)
             from enclosure in Line(tolerances, frame, Enclosure)
             from lines in IO.lift(Offsets(frame.Length, rings))
             from extrados in Products.Each(lines.Map(line => Line(tolerances, frame, line)))
@@ -65,8 +65,8 @@ internal abstract partial record Intrados {
 
         private Fin<Seq<Seq<ArchArc>>> Offsets(double length, Seq<double> rings) => Products.Each(rings, (ring, _) => ArchArc.Offset(Enclosure, ring / length));
 
-        private static IO<Curve> Line(Tolerances tolerances, ArchFrame frame, Seq<ArchArc> arcs) =>
-            from segments in Products.Many(() => arcs.Map(arc => double.Sign(arc.Sweep) switch {
+        private static IO<Curve> Line(Tolerances tolerances, ArchFrame frame, Seq<ArchArc> arcs)
+            => from segments in Products.Many(() => arcs.Map(arc => double.Sign(arc.Sweep) switch {
                 var turn => (turn * (arc.Start - arc.Center).Phase) switch {
                     var angle => (Curve)new ArcCurve(new Arc(
                         new Circle(new Plane(frame.At(arc.Center), frame.Plane.XAxis, turn * frame.Plane.YAxis), arc.Radius * frame.Length),
@@ -80,16 +80,16 @@ internal abstract partial record Intrados {
     public sealed record Conic(Func<ArchFrame, IO<NurbsCurve>> Drawn) : Intrados {
         public override IO<Curve> Whole(Tolerances tolerances, ArchFrame frame) => Drawn(frame).Map(static Curve (drawn) => drawn);
 
-        public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings) =>
-            from whole in Drawn(frame)
+        public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings)
+            => from whole in Drawn(frame)
             from half in Products.Of(() => whole.Trim(whole.Domain.T0, whole.Domain.Mid))
             from extrados in Products.Each(rings.Map(ring => Offset(tolerances, frame, half, ring)))
             select new Haunch(half, half, extrados);
 
         public override Fin<Unit> Fits(double length, Seq<double> rings) => unit;
 
-        private static IO<Curve> Offset(Tolerances tolerances, ArchFrame frame, Curve half, double ring) =>
-            from pieces in Products.Many(() => half.Offset(frame.At(new(-1d, 1d)), frame.Plane.Normal, ring, tolerances.Absolute, CurveOffsetCornerStyle.None))
+        private static IO<Curve> Offset(Tolerances tolerances, ArchFrame frame, Curve half, double ring)
+            => from pieces in Products.Many(() => half.Offset(frame.At(new(-1d, 1d)), frame.Plane.Normal, ring, tolerances.Absolute, CurveOffsetCornerStyle.None))
             from line in CurveConstruction.Joined(tolerances, pieces, preserveDirection: true)
             select line;
     }
@@ -119,8 +119,8 @@ internal static class ArchGeometry {
 
     // --- [FORMS]
 
-    public static IO<Brep> Body(Tolerances tolerances, ArchState arch) =>
-        from haunch in arch.Intrados(tolerances).Haunch(tolerances, arch.Frame, arch.Body.Rings)
+    public static IO<Brep> Body(Tolerances tolerances, ArchState arch)
+        => from haunch in arch.Intrados(tolerances).Haunch(tolerances, arch.Frame, arch.Body.Rings)
         from beds in IO.lift(Beds(arch, haunch.Enclosure))
         from soffits in Pieces(tolerances, haunch.Soffit, beds, 0d)
         from backs in Products.Each(haunch.Extrados.Zip(arch.Body.Rings).Map(line => Pieces(tolerances, line.First, beds, line.Second)))
@@ -150,27 +150,27 @@ internal static class ArchGeometry {
                 .Map(t => new Line(enclosure.PointAt(t), Vector3d.CrossProduct(arch.Frame.Plane.Normal, enclosure.TangentAt(t)), 1d)));
     }
 
-    private static IO<Seq<Curve>> Pieces(Tolerances tolerances, Curve curve, Seq<Line> beds, double distance) =>
-        from crossings in Products.Each(beds.Map((bed, at) => Crossing(tolerances, curve, bed, distance, at)))
+    private static IO<Seq<Curve>> Pieces(Tolerances tolerances, Curve curve, Seq<Line> beds, double distance)
+        => from crossings in Products.Each(beds.Map((bed, at) => Crossing(tolerances, curve, bed, distance, at)))
         let cuts = curve.Domain.T0.Cons(crossings).Add(curve.Domain.T1)
         from pieces in Products.Many(() => cuts.Zip(cuts.Tail, (start, end) => curve.Trim(new Interval(start, end))))
         select pieces;
 
-    private static IO<double> Crossing(Tolerances tolerances, Curve curve, Line bed, double distance, int at) =>
-        from events in CurveCrossings.Of(() => Intersection.CurveLine(curve, bed, tolerances.Absolute, tolerances.Absolute))
+    private static IO<double> Crossing(Tolerances tolerances, Curve curve, Line bed, double distance, int at)
+        => from events in CurveCrossings.Of(() => Intersection.CurveLine(curve, bed, tolerances.Absolute, tolerances.Absolute))
         from nearest in IO.lift(toSeq(events.OrderBy(crossing => crossing.PointA.DistanceTo(bed.PointAtLength(distance)))).Head.ToFin(Fault.Of(ArchReason.BedOutside, bed, at)))
         select nearest.ParameterA;
 
     // --- [STONES]
 
-    private static IO<Curve> Voussoir(Tolerances tolerances, Curve soffit, Curve back) =>
-        from lower in Bed(soffit.PointAtStart, back.PointAtStart)
+    private static IO<Curve> Voussoir(Tolerances tolerances, Curve soffit, Curve back)
+        => from lower in Bed(soffit.PointAtStart, back.PointAtStart)
         from upper in Bed(soffit.PointAtEnd, back.PointAtEnd)
         from outline in CurveConstruction.Joined(tolerances, Seq(soffit, back, lower, upper), preserveDirection: false)
         select outline;
 
-    private static IO<Curve> CrownVoussoir(Tolerances tolerances, Plane plane, Curve soffit, Curve back) =>
-        from bed in Bed(soffit.PointAtStart, back.PointAtStart)
+    private static IO<Curve> CrownVoussoir(Tolerances tolerances, Plane plane, Curve soffit, Curve back)
+        => from bed in Bed(soffit.PointAtStart, back.PointAtStart)
         from mirrored in Products.Each(Seq(soffit, back, bed).Map(curve => Mirrored(plane, curve)))
         from outline in CurveConstruction.Joined(tolerances, Seq(soffit, back, bed) + mirrored, preserveDirection: false)
         select outline;

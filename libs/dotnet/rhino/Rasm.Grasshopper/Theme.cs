@@ -42,8 +42,8 @@ public sealed record GrasshopperTheme(string Name) {
 
     // --- [INSTALLATION]
 
-    public IO<Unit> Install =>
-        from installed in unless(Settings.SandBox,
+    public IO<Unit> Install
+        => from installed in unless(Settings.SandBox,
             from plugIn in IO.lift(static () => Session.PlugIn)
             from definition in IO.lift(Definition)
             from described in IO.lift(() => {
@@ -72,8 +72,8 @@ public sealed record GrasshopperTheme(string Name) {
         from followed in GrasshopperPreferences.Setting(Settings.CanvasSkin).Changed(_ => synced)
         select unit;
 
-    private static IO<Unit> Refreshed(string path, byte[] content, Func<string, byte[]> read, IO<Unit> write) =>
-        from recorded in IO.lift(() => Preference.Setting(SettingsNode.Current.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
+    private static IO<Unit> Refreshed(string path, byte[] content, Func<string, byte[]> read, IO<Unit> write)
+        => from recorded in IO.lift(() => Preference.Setting(SettingsNode.Current.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
         from prior in recorded.Read
         from present in IO.lift(() => Some(read(path))).Catch(
             static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
@@ -88,8 +88,8 @@ public sealed record GrasshopperTheme(string Name) {
 
     private static readonly AtomHashMap<string, IO<Unit>> s_applied = AtomHashMap<string, IO<Unit>>();
 
-    public Preference<bool> Active =>
-        Preference.Of(
+    public Preference<bool> Active
+        => Preference.Of(
             IO.lift(() => s_applied.Find(Name).IsSome),
             active => active
                 ? IO.lift(() => s_applied.Add(Name, unitIO))
@@ -98,8 +98,8 @@ public sealed record GrasshopperTheme(string Name) {
                     >> IO.lift(() => SkinServer.IsCurrent(Name)).Bind(static current => when(current, GrasshopperPreferences.Setting(Settings.CanvasSkin).Write(Settings.CanvasSkin.Default)).As()),
             Some(GrasshopperPreferences.Changed(Settings.CanvasSkin)));
 
-    public IO<Unit> Scoped(Canvas canvas) =>
-        from definition in IO.lift(() => Definition)
+    public IO<Unit> Scoped(Canvas canvas)
+        => from definition in IO.lift(() => Definition)
         from skinned in Products.Changed<(Skin? Lit, Skin? Dim)>(
             () => (ReferenceEquals(canvas.SkinLit, SkinServer.Lit) ? null : canvas.SkinLit, ReferenceEquals(canvas.SkinDim, SkinServer.Dim) ? null : canvas.SkinDim),
             skins => {
@@ -110,8 +110,8 @@ public sealed record GrasshopperTheme(string Name) {
             (definition.ToSkin(PropertyId.Lit), definition.ToSkin(PropertyId.Dim)))
         select skinned;
 
-    private IO<IO<Unit>> Apply =>
-        from installed in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
+    private IO<IO<Unit>> Apply
+        => from installed in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
         from document in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
         from restore in Preference.Swap([
             GrasshopperPreferences.Setting(Settings.CanvasSkin).Swap(Name).Map(restore => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, restore).As())),
@@ -124,8 +124,8 @@ public sealed record GrasshopperTheme(string Name) {
 
     // --- [SIGNALS]
 
-    public static IO<Unit> Changed(Func<Skin, IO<Unit>> react) =>
-        from armed in IO.lift(static () => SkinServer.Lit)
+    public static IO<Unit> Changed(Func<Skin, IO<Unit>> react)
+        => from armed in IO.lift(static () => SkinServer.Lit)
         from followed in Subscriptions.Merged([
                 Subscriptions.Inline<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Signal,
                 Subscriptions.Inline<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Signal,
@@ -137,8 +137,8 @@ public sealed record GrasshopperTheme(string Name) {
 
     // --- [DERIVATION]
 
-    public static Func<PropertyId, Option<Binding>> Tinted(OpenColor.Family neutral, OpenColor.Family accent) =>
-        memo(static () => SkinDefinition.Default) switch {
+    public static Func<PropertyId, Option<Binding>> Tinted(OpenColor.Family neutral, OpenColor.Family accent)
+        => memo(static () => SkinDefinition.Default) switch {
             var host => id => SkinProperties.Family(id) is not (PropertyId.Messaging or PropertyId.Icons) && !SkinProperties.Variant(id).HasFlag(PropertyId.Tentative)
                 ? (SkinProperties.Variant(id).HasFlag(PropertyId.Selected) ? accent : neutral) switch {
                     var tint => Optional(host.Value[id])

@@ -51,8 +51,8 @@ public sealed class PlugInShells : IIncrementalGenerator {
             static (output, source) => output.AddSource($"{Entry}.g.cs", source));
     }
 
-    private static (string Name, string Source)? Entered(Compilation compilation, string id, ImmutableArray<(string Type, string? Exposed)> shells, CancellationToken token) =>
-        DocumentationCommentId.GetFirstSymbolForDeclarationId(id, compilation) is INamedTypeSymbol defined
+    private static (string Name, string Source)? Entered(Compilation compilation, string id, ImmutableArray<(string Type, string? Exposed)> shells, CancellationToken token)
+        => DocumentationCommentId.GetFirstSymbolForDeclarationId(id, compilation) is INamedTypeSymbol defined
         && (from shell in shells
             from type in DocumentationCommentId.GetSymbolsForDeclarationId(shell.Type, compilation).OfType<INamedTypeSymbol>()
             from method in type.GetMembers().OfType<IMethodSymbol>()
@@ -151,48 +151,48 @@ public sealed class PlugInShells : IIncrementalGenerator {
             .ToMinimalDisplayString(model, usings.Length, format));
     }
 
-    private static IEnumerable<INamespaceSymbol> Spaces(ITypeSymbol type) =>
-        type switch {
+    private static IEnumerable<INamespaceSymbol> Spaces(ITypeSymbol type)
+        => type switch {
             IArrayTypeSymbol array => Spaces(array.ElementType),
             IPointerTypeSymbol pointer => Spaces(pointer.PointedAtType),
             INamedTypeSymbol named => [named.ContainingNamespace, .. named.TypeArguments.SelectMany(Spaces), .. named.ContainingType is { } outer ? Spaces(outer) : []],
             _ => [],
         };
 
-    private static string Metadata(INamedTypeSymbol type) =>
-        type.ContainingType is { } outer ? $"{Metadata(outer)}+{type.MetadataName}"
+    private static string Metadata(INamedTypeSymbol type)
+        => type.ContainingType is { } outer ? $"{Metadata(outer)}+{type.MetadataName}"
         : type.ContainingNamespace is { IsGlobalNamespace: false } space ? $"{space.ToDisplayString()}.{type.MetadataName}"
         : type.MetadataName;
 
     private static IEnumerable<ITypeSymbol> Bases(ITypeSymbol? type) => type is null ? [] : [type, .. Bases(type.BaseType)];
 
-    private static INamedTypeSymbol Referenced(Compilation compilation, string metadata) =>
-        compilation.GetTypeByMetadataName(metadata) ?? throw new InvalidOperationException($"{metadata} is no type of the shell's references");
+    private static INamedTypeSymbol Referenced(Compilation compilation, string metadata)
+        => compilation.GetTypeByMetadataName(metadata) ?? throw new InvalidOperationException($"{metadata} is no type of the shell's references");
 
-    private static INamedTypeSymbol Delegated(Compilation compilation, ImmutableArray<ITypeSymbol> types) =>
-        Referenced(compilation, $"System.Func`{types.Length.ToString(CultureInfo.InvariantCulture)}").Construct([.. types]);
+    private static INamedTypeSymbol Delegated(Compilation compilation, ImmutableArray<ITypeSymbol> types)
+        => Referenced(compilation, $"System.Func`{types.Length.ToString(CultureInfo.InvariantCulture)}").Construct([.. types]);
 
     // --- [OVERRIDES]
 
-    private static IEnumerable<(string Name, string Path, ITypeSymbol Type)> Leaves(ITypeSymbol type, string name, string path) =>
-        type is INamedTypeSymbol { IsTupleType: true } tuple
+    private static IEnumerable<(string Name, string Path, ITypeSymbol Type)> Leaves(ITypeSymbol type, string name, string path)
+        => type is INamedTypeSymbol { IsTupleType: true } tuple
             ? tuple.TupleElements.SelectMany(element => Leaves(element.Type, element.Name, $"{path}.{element.Name}"))
             : [(name, path, type)];
 
-    private static string Argument(ILookup<string, ISymbol> hosted, IMethodSymbol method, IParameterSymbol parameter) =>
-        hosted[parameter.Name].FirstOrDefault() switch {
+    private static string Argument(ILookup<string, ISymbol> hosted, IMethodSymbol method, IParameterSymbol parameter)
+        => hosted[parameter.Name].FirstOrDefault() switch {
             IPropertySymbol property => $"() => {property.Name}",
             { } member => member.Name,
             null => throw new InvalidOperationException($"{method.Name} parameter {parameter.Name} names no host member"),
         };
 
-    private static ISymbol Chosen(IEnumerable<ISymbol> named, string path, ITypeSymbol type) =>
-        named.FirstOrDefault(member => member is not IMethodSymbol method
+    private static ISymbol Chosen(IEnumerable<ISymbol> named, string path, ITypeSymbol type)
+        => named.FirstOrDefault(member => member is not IMethodSymbol method
             || ((type as INamedTypeSymbol)?.DelegateInvokeMethod?.Parameters ?? []).All(wanted => method.Parameters.Select(static parameter => parameter.Type).Append(method.ReturnType).Contains(wanted.Type, SymbolEqualityComparer.Default)))
         ?? throw new InvalidOperationException($"{path} names no host member taking {type.ToDisplayString()}");
 
-    private static IEnumerable<ITypeSymbol> Signed(ISymbol member) =>
-        member switch {
+    private static IEnumerable<ITypeSymbol> Signed(ISymbol member)
+        => member switch {
             IMethodSymbol method => method.Parameters.Select(static parameter => parameter.Type).Append(method.ReturnType),
             IPropertySymbol property => property.Parameters.Select(static parameter => parameter.Type).Append(property.Type),
             IEventSymbol held => [held.Type],

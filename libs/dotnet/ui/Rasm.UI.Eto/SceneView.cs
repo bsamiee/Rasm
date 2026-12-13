@@ -19,8 +19,8 @@ public sealed class SceneView : Drawable {
     internal sealed class Backing(SKImageInfo format) : IDisposable {
         private Option<Bitmap> _held;
 
-        internal IO<Unit> Blit(Graphics graphics, SKSurface surface, Size logical, float scale) =>
-            Size.Ceiling(logical * scale) switch {
+        internal IO<Unit> Blit(Graphics graphics, SKSurface surface, Size logical, float scale)
+            => Size.Ceiling(logical * scale) switch {
                 { Width: > 0, Height: > 0 } pixels =>
                     from target in IO.lift(() => _held.Filter(bitmap => bitmap.Size == pixels).IfNone(() => Allocated(pixels)))
                     from _ in (from data in use(target.Lock)
@@ -104,34 +104,34 @@ public sealed class SceneView : Drawable {
 
     public IO<Unit> Show(View view) => _host.Show(view);
 
-    private IO<Unit> Rehosted =>
-        IO.lift(Projection.Themed).Bind(theme =>
+    private IO<Unit> Rehosted
+        => IO.lift(Projection.Themed).Bind(theme =>
             _host.Rehost(new Host(new SKSize(Width, Height), theme, Visibility.Of(Visible, HasFocus), Parent is Window ? StyleRole.Window : StyleRole.Panel, CultureInfo.CurrentUICulture), _sheet));
 
     private bool Received(InputEvent input) => Run(_host.Now.Bind(now => _host.Receive(input, now)));
 
-    private TValue Run<TValue>(IO<TValue> effect) where TValue : struct =>
-        effect.RunSafe().IfFail(error => {
+    private TValue Run<TValue>(IO<TValue> effect) where TValue : struct
+        => effect.RunSafe().IfFail(error => {
             _faulted(error);
             return default;
         });
 
     // --- [BACKEND]
 
-    private IO<Unit> Invalidated(Seq<SKRectI> damage) =>
-        IO.lift(() => {
+    private IO<Unit> Invalidated(Seq<SKRectI> damage)
+        => IO.lift(() => {
             damage.Iter(rect => Invalidate(new Rectangle(rect.Left, rect.Top, rect.Width, rect.Height), invalidateChildren: false));
             _popups.Iter(static (_, held) => held.Surface.Invalidate());
         });
 
-    private IO<Func<bool, IO<Unit>>> Linked(Func<Duration, IO<Unit>> tick) =>
-        IO.lift<Func<bool, IO<Unit>>>(() => {
+    private IO<Func<bool, IO<Unit>>> Linked(Func<Duration, IO<Unit>> tick)
+        => IO.lift<Func<bool, IO<Unit>>>(() => {
             _ticking = tick;
             return animating => when(IO.lift(() => _frames.Started != animating), iff(animating, IO.lift(_frames.Start), IO.lift(_frames.Stop))).As();
         });
 
-    private IO<Unit> Applied(Mount mount) =>
-        _controls.Reconciled(mount).Bind(next => IO.lift(() => {
+    private IO<Unit> Applied(Mount mount)
+        => _controls.Reconciled(mount).Bind(next => IO.lift(() => {
             _controls = next;
             Cursor = Projection.Pointer(mount.Cursor);
             ToolTip = mount.Help.ValueUnsafe();
@@ -140,8 +140,8 @@ public sealed class SceneView : Drawable {
 
     // --- [CONTROLS]
 
-    private IO<Placed> Added(Hosted.Slot slot, Option<AutomationElement> element) =>
-        slot.Entry.Match(Some: text => IO.lift<Control>(() => Entry(slot.Path, text)), None: () => Slotted(slot, element)).Bind(control => IO.lift(() => {
+    private IO<Placed> Added(Hosted.Slot slot, Option<AutomationElement> element)
+        => slot.Entry.Match(Some: text => IO.lift<Control>(() => Entry(slot.Path, text)), None: () => Slotted(slot, element)).Bind(control => IO.lift(() => {
             PixelLayout inner = new();
             inner.Add(control, slot.ControlRect.Left, slot.ControlRect.Top);
             Placed placed = new(new Panel { Content = inner }, inner, control);
@@ -149,16 +149,16 @@ public sealed class SceneView : Drawable {
             return Sized(placed, slot);
         }));
 
-    private IO<Placed> Moved(Placed placed, Hosted.Slot slot) =>
-        IO.lift(() => {
+    private IO<Placed> Moved(Placed placed, Hosted.Slot slot)
+        => IO.lift(() => {
             _layout.Move(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
             placed.Inner.Move(placed.Control, slot.ControlRect.Left, slot.ControlRect.Top);
             (from text in slot.Entry from box in Optional(placed.Control as TextBox) where !string.Equals(box.Text, text.Content, StringComparison.Ordinal) select (Box: box, text.Content)).Iter(static held => held.Box.Text = held.Content);
             return Sized(placed, slot);
         });
 
-    private IO<Unit> Removed(Placed placed) =>
-        IO.lift(() => {
+    private IO<Unit> Removed(Placed placed)
+        => IO.lift(() => {
             _layout.Remove(placed.Clip);
             placed.Clip.Dispose();
         });
@@ -180,8 +180,8 @@ public sealed class SceneView : Drawable {
         return box;
     }
 
-    private IO<Unit> Edited(Seq<Key> path, EditPhase phase, string value) =>
-        _controls.Controls.Find(path).Bind(static held => held.Slot.Entry).Bind(static text => text.Edited).Traverse(edited => edited(Edit.Of(phase, value))).IgnoreF().As();
+    private IO<Unit> Edited(Seq<Key> path, EditPhase phase, string value)
+        => _controls.Controls.Find(path).Bind(static held => held.Slot.Entry).Bind(static text => text.Edited).Traverse(edited => edited(Edit.Of(phase, value))).IgnoreF().As();
 
     // --- [POPUPS]
 
@@ -227,18 +227,19 @@ public sealed class SceneView : Drawable {
         return surface;
     }
 
-    private bool Pointed(Option<Seq<Key>> popup, EditPhase phase, int clicks, MouseEventArgs args) =>
-        Origin(popup).Bind(origin => InputEvent.Pointed(Edit.Of(phase, new PointerSample(Projection.At(args.Location, origin))),
+    private bool Pointed(Option<Seq<Key>> popup, EditPhase phase, int clicks, MouseEventArgs args)
+        => Origin(popup).Bind(origin => InputEvent.Pointed(Edit.Of(phase, new PointerSample(Projection.At(args.Location, origin))),
                 args.Buttons.HasFlag(MouseButtons.Primary), args.Buttons.HasFlag(MouseButtons.Alternate), clicks, Projection.Modifiers(args.Modifiers)))
             .Exists(Received);
 
-    private Option<SKPoint> Origin(Option<Seq<Key>> popup) =>
-        popup.Match(Some: path => _popups.Find(path).Map(static held => held.Popup.Frame.Location), None: static () => Some(SKPoint.Empty));
+    private Option<SKPoint> Origin(Option<Seq<Key>> popup)
+        => popup.Match(Some: path => _popups.Find(path).Map(static held => held.Popup.Frame.Location), None: static () => Some(SKPoint.Empty));
 
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        if (IsDisposed) return;
+        if (IsDisposed)
+            return;
         if (disposing) {
             _frames.Dispose();
             Run(_controls.Released);
@@ -247,6 +248,7 @@ public sealed class SceneView : Drawable {
             _layout.Dispose();
             _host.Dispose();
         }
+
         base.Dispose(disposing);
     }
 }

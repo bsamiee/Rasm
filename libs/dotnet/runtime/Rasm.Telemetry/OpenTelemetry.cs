@@ -113,8 +113,8 @@ public static class ConfiguredExporterExtensions {
         propagator.Iter(Sdk.SetDefaultTextMapPropagator);
     }
 
-    private static Seq<string> Tokens(string value) =>
-        toSeq(value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase));
+    private static Seq<string> Tokens(string value)
+        => toSeq(value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase));
 }
 
 public static class ProcessEnvironment {
@@ -133,8 +133,8 @@ public static class ProcessEnvironment {
         return parent.ActivityContext;
     }
 
-    public static string Key(Option<string> program, string name) =>
-        program.Match(Some: held => $"{held}_{name}", None: () => name) switch {
+    public static string Key(Option<string> program, string name)
+        => program.Match(Some: held => $"{held}_{name}", None: () => name) switch {
             "" => "_",
             var raw when !char.IsAsciiDigit(raw[0]) && !raw.AsSpan().ContainsAnyExcept(s_normalizedChars) => raw,
             var raw => string.Concat((char.IsAsciiDigit(raw[0]) ? $"_{raw}" : raw).Select(static letter => char.IsAsciiLetterOrDigit(letter) ? char.ToUpperInvariant(letter) : '_')),

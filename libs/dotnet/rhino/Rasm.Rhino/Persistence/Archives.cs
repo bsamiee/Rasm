@@ -12,15 +12,15 @@ namespace Rasm.Rhino.Persistence;
 [RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ArchiveSource {
     public sealed record Located(InputPath Path, File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects) : ArchiveSource {
-        internal override IO<ArchiveRead> Open() =>
-            IO.lift(Fin<ArchiveRead> () => File3dm.ReadWithLog(Path, Tables, Objects, out string log) is { } model
+        internal override IO<ArchiveRead> Open()
+            => IO.lift(Fin<ArchiveRead> () => File3dm.ReadWithLog(Path, Tables, Objects, out string log) is { } model
                 ? new ArchiveRead(model, Conversions.Present(log))
                 : Fault.Of(RhinoReason.Unreadable, Path, inner: Error.New(log)));
     }
 
     public sealed record Buffered(Arr<byte> Bytes) : ArchiveSource {
-        internal override IO<ArchiveRead> Open() =>
-            IO.lift(() => Conversions.Required(File3dm.FromByteArray([.. Bytes])).Map(static model => new ArchiveRead(model, None)));
+        internal override IO<ArchiveRead> Open()
+            => IO.lift(() => Conversions.Required(File3dm.FromByteArray([.. Bytes])).Map(static model => new ArchiveRead(model, None)));
     }
 
     internal abstract IO<ArchiveRead> Open();
@@ -53,11 +53,11 @@ public sealed partial class RelationKind {
 
     // --- [REFERENCES]
 
-    private static Func<File3dm, Seq<(Guid Source, Either<int, Guid> Reference)>> Objects(Func<File3dmObject, Seq<Either<int, Guid>>> references) =>
-        archive => Conversions.Rows(archive.Objects).SelectMany(references, static (item, reference) => (item.Id, reference));
+    private static Func<File3dm, Seq<(Guid Source, Either<int, Guid> Reference)>> Objects(Func<File3dmObject, Seq<Either<int, Guid>>> references)
+        => archive => Conversions.Rows(archive.Objects).SelectMany(references, static (item, reference) => (item.Id, reference));
 
-    private static Func<File3dm, Seq<(Guid Source, Either<int, Guid> Reference)>> Layers(Func<Layer, Seq<Either<int, Guid>>> references) =>
-        archive => Conversions.Rows(archive.AllLayers).SelectMany(references, static (layer, reference) => (layer.Id, reference));
+    private static Func<File3dm, Seq<(Guid Source, Either<int, Guid> Reference)>> Layers(Func<Layer, Seq<Either<int, Guid>>> references)
+        => archive => Conversions.Rows(archive.AllLayers).SelectMany(references, static (layer, reference) => (layer.Id, reference));
 
     private static Seq<Either<int, Guid>> At(int index) => Conversions.Present(index).Map(Left<int, Guid>).ToSeq();
 
@@ -69,13 +69,13 @@ public sealed record ComponentRelation(ComponentIdentity Source, ComponentIdenti
 public sealed record DanglingLink(Guid Source, RelationKind Kind, Either<int, Guid> Reference);
 
 public sealed record ArchiveGraph(ArrayBidirectionalGraph<ComponentIdentity, ComponentRelation> Components, Seq<DanglingLink> Dangling, HashMap<Guid, string> Sources) {
-    public Seq<ComponentIdentity> Unreferenced =>
-        toHashSet(toSeq(RelationKind.Items).Map(static kind => kind.Target)) switch {
+    public Seq<ComponentIdentity> Unreferenced
+        => toHashSet(toSeq(RelationKind.Items).Map(static kind => kind.Target)) switch {
             var targets => toSeq(Components.Vertices).Filter(vertex => Components.IsInEdgesEmpty(vertex) && targets.Contains(vertex.Type)).Strict(),
         };
 
-    public HashMap<RelationKind, int> Coverage =>
-        LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind));
+    public HashMap<RelationKind, int> Coverage
+        => LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind));
 }
 
 public sealed record ObjectFinding(Guid Id, Option<string> Log);
@@ -85,8 +85,8 @@ public sealed record ArchiveDiff(
     HashSet<ComponentIdentity> Removed,
     HashSet<ComponentRelation> Linked,
     HashSet<ComponentRelation> Unlinked) {
-    public static ArchiveDiff Of(ArchiveGraph before, ArchiveGraph after) =>
-        (toHashSet(before.Components.Vertices), toHashSet(after.Components.Vertices), toHashSet(before.Components.Edges), toHashSet(after.Components.Edges)) switch {
+    public static ArchiveDiff Of(ArchiveGraph before, ArchiveGraph after)
+        => (toHashSet(before.Components.Vertices), toHashSet(after.Components.Vertices), toHashSet(before.Components.Edges), toHashSet(after.Components.Edges)) switch {
             var (was, now, wasLinked, nowLinked) => new(now.Except(was), was.Except(now), nowLinked.Except(wasLinked), wasLinked.Except(nowLinked)),
         };
 }
@@ -97,15 +97,15 @@ public static class Archives {
 
     // --- [SCOPES]
 
-    public static IO<T> Read<T>(ArchiveSource source, Func<ArchiveRead, IO<T>> body) =>
-        (from read in use(source.Open(), static read => IO.lift(read.Model.Dispose))
+    public static IO<T> Read<T>(ArchiveSource source, Func<ArchiveRead, IO<T>> body)
+        => (from read in use(source.Open(), static read => IO.lift(read.Model.Dispose))
          from value in body(read)
          select value).Bracket();
 
     // --- [READS]
 
-    public static IO<ArchiveGraph> Graph(File3dm archive) =>
-        from read in IO.lift(() => (
+    public static IO<ArchiveGraph> Graph(File3dm archive)
+        => from read in IO.lift(() => (
             Vertices: Seq<System.Collections.Generic.IEnumerable<ModelComponent>>(
                     archive.AllLayers, archive.AllMaterials, archive.AllLinetypes, archive.AllHatchPatterns, archive.AllDimStyles, archive.AllGroups, archive.AllInstanceDefinitions, archive.Objects)
                 .Bind(static table => Conversions.Rows(table))
@@ -126,30 +126,30 @@ public static class Archives {
             read.Vertices.Map(static vertex => vertex.Identity).ToBidirectionalGraph(vertex => outEdges[vertex], allowParallelEdges: true).ToArrayBidirectionalGraph(),
             resolved.Lefts, read.Sources);
 
-    public static IO<Transform> Scaling(File3dm archive, RhinoDoc doc) =>
-        IO.lift(() => Conversions.Required(Conversions.Present(LengthUnit.Scale(archive.Settings.ModelUnits, doc.ModelUnits)).Filter(static scale => scale > 0d))
+    public static IO<Transform> Scaling(File3dm archive, RhinoDoc doc)
+        => IO.lift(() => Conversions.Required(Conversions.Present(LengthUnit.Scale(archive.Settings.ModelUnits, doc.ModelUnits)).Filter(static scale => scale > 0d))
             .Map(static scale => Transform.Scale(Point3d.Origin, scale)));
 
-    public static IO<Seq<ObjectFinding>> Verify(File3dm archive) =>
-        IO.lift(() => Conversions.Rows(archive.Objects).Choose(static item => item.Geometry switch {
+    public static IO<Seq<ObjectFinding>> Verify(File3dm archive)
+        => IO.lift(() => Conversions.Rows(archive.Objects).Choose(static item => item.Geometry switch {
             null => Some(new ObjectFinding(item.Id, None)),
             var geometry => geometry.IsValidWithLog(out string log) ? None : Some(new ObjectFinding(item.Id, Some(log))),
         }).Strict());
 
     // --- [WRITES]
 
-    public static IO<Unit> Embed(File3dm archive, InputPath path) =>
-        Products.Accepted(() => archive.EmbeddedFiles.Add(path));
+    public static IO<Unit> Embed(File3dm archive, InputPath path)
+        => Products.Accepted(() => archive.EmbeddedFiles.Add(path));
 
-    public static IO<Seq<OutputPath>> Extract(File3dm archive, string folder) =>
-        from candidates in IO.lift(() => Conversions.Rows(archive.EmbeddedFiles)
+    public static IO<Seq<OutputPath>> Extract(File3dm archive, string folder)
+        => from candidates in IO.lift(() => Conversions.Rows(archive.EmbeddedFiles)
             .Traverse(file => OutputPath.Of(Path.Join(folder, Path.GetFileName(file.Filename.Replace('\\', Path.AltDirectorySeparatorChar)))).Map(path => (File: file, Path: path)))
             .As())
         from rows in IO.lift(Conversions.Unique(candidates, static row => (string)row.Path, StringComparer.OrdinalIgnoreCase))
         from saved in IO.lift(Products.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, (string)row.Path, index)))
         select rows.Map(static row => row.Path);
 
-    public static IO<StepOutcome> Persist(File3dm archive, OutputPath path, File3dmWriteOptions options) =>
-        StepOutcome.Write(path, target => IO.lift(() =>
+    public static IO<StepOutcome> Persist(File3dm archive, OutputPath path, File3dmWriteOptions options)
+        => StepOutcome.Write(path, target => IO.lift(() =>
             archive.WriteWithLog(target, options, out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Unwritable, target, inner: Error.New(log))));
 }

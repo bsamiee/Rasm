@@ -26,27 +26,27 @@ internal sealed record Translations(HashMap<EqInt, int, HashMap<EqStringOrdinal,
 
     public static int English { get; } = CultureInfo.GetCultureInfo("en-US").LCID;
 
-    public XElement Of(string name, string english) =>
-        new(name, new XElement(Locale(English), english),
+    public XElement Of(string name, string english)
+        => new(name, new XElement(Locale(English), english),
             Tables.Remove(English).AsEnumerable().Choose(table => table.Value.Find(english).Map(local => new XElement(Locale(table.Key), local))));
 
     private static string Locale(int lcid) => string.Create(CultureInfo.InvariantCulture, $"locale_{lcid}");
 
     // --- [RESOURCES]
 
-    public static Translations Read(Assembly plugIn) =>
-        new([.. toSeq(plugIn.GetManifestResourceNames())
+    public static Translations Read(Assembly plugIn)
+        => new([.. toSeq(plugIn.GetManifestResourceNames())
             .Filter(static name => name.Contains(".Localization.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
             .Choose(name => from lcid in Culture(Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.')) from rows in Rows(plugIn, name) select (Lcid: lcid, Rows: rows))
             .GroupBy(static entry => entry.Lcid)
             .Select(static locale => (locale.Key, HashMap<EqStringOrdinal, string, string>().TryAddRange(locale.SelectMany(static entry => entry.Rows)
                 .OrderBy(static row => row.Contextual).Select(static row => (row.Key, row.Local)))))]);
 
-    private static Option<int> Culture(string segment) =>
-        parseInt(segment) || Try.lift(() => CultureInfo.GetCultureInfo(segment).LCID).Run().ToOption();
+    private static Option<int> Culture(string segment)
+        => parseInt(segment) || Try.lift(() => CultureInfo.GetCultureInfo(segment).LCID).Run().ToOption();
 
-    private static Option<Seq<(string Key, bool Contextual, string Local)>> Rows(Assembly plugIn, string resource) =>
-        Optional(plugIn.GetManifestResourceStream(resource)).Map(static stream => {
+    private static Option<Seq<(string Key, bool Contextual, string Local)>> Rows(Assembly plugIn, string resource)
+        => Optional(plugIn.GetManifestResourceStream(resource)).Map(static stream => {
             using Stream owned = stream;
             return toSeq(XDocument.Load(owned).Descendants("RMASTRING"))
                 .Choose(static row => from english in Optional(row.Attribute("English")?.Value)
@@ -82,19 +82,19 @@ internal sealed class PlugInContext(FrozenDictionary<string, string> located) : 
 
     private static readonly Func<string, string, (string Code, string Message)[]> s_run = RuiFiles.Run;
 
-    public static PlugInContext Of(Seq<string> references) =>
-        new((references + toSeq(Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll")))
+    public static PlugInContext Of(Seq<string> references)
+        => new((references + toSeq(Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll")))
             .DistinctBy(static path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(static path => Path.GetFileNameWithoutExtension(path), static path => path, StringComparer.OrdinalIgnoreCase));
 
-    public Seq<(string Code, string Message)> Run(string plugIn, string rui) =>
-        LoadFromAssemblyPath(s_run.Method.Module.Assembly.Location).ManifestModule.ResolveMethod(s_run.Method.MetadataToken) switch {
+    public Seq<(string Code, string Message)> Run(string plugIn, string rui)
+        => LoadFromAssemblyPath(s_run.Method.Module.Assembly.Location).ManifestModule.ResolveMethod(s_run.Method.MetadataToken) switch {
             MethodInfo run => toSeq(run.CreateDelegate<Func<string, string, (string Code, string Message)[]>>()(plugIn, rui)),
             _ => Seq(RuiFiles.Diagnostic(Fault.Of(RuiReason.Unloadable, s_run.Method.Name))),
         };
 
-    protected override Assembly? Load(AssemblyName assemblyName) =>
-        assemblyName.Name is { } name && !s_shared.Contains(name) && located.TryGetValue(name, out string? path) ? LoadFromAssemblyPath(path) : null;
+    protected override Assembly? Load(AssemblyName assemblyName)
+        => assemblyName.Name is { } name && !s_shared.Contains(name) && located.TryGetValue(name, out string? path) ? LoadFromAssemblyPath(path) : null;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -103,11 +103,11 @@ internal static class RuiFiles {
 
     // --- [FILES]
 
-    internal static (string Code, string Message)[] Run(string plugIn, string rui) =>
-        [.. Write(plugIn, rui).RunSafe().Match(Succ: static _ => Seq<(string Code, string Message)>(), Fail: static error => toSeq(error.AsIterable()).Map(Diagnostic))];
+    internal static (string Code, string Message)[] Run(string plugIn, string rui)
+        => [.. Write(plugIn, rui).RunSafe().Match(Succ: static _ => Seq<(string Code, string Message)>(), Fail: static error => toSeq(error.AsIterable()).Map(Diagnostic))];
 
-    internal static IO<Unit> Write(string plugIn, string rui) =>
-        from loaded in IO.lift(() => Loaded(plugIn))
+    internal static IO<Unit> Write(string plugIn, string rui)
+        => from loaded in IO.lift(() => Loaded(plugIn))
         from document in IO.lift(loaded.Definition.Bind(static definition => definition.Toolbars.Map(declared => (Declared: declared, definition.Commands)))
             .Traverse(held => Document(loaded.PlugIn, held.Declared, held.Commands)).As())
         from written in document.Match(
@@ -119,21 +119,21 @@ internal static class RuiFiles {
                 .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)))
         select written;
 
-    private static Fin<(Assembly PlugIn, Option<PlugInDefinition> Definition)> Loaded(string plugIn) =>
-        (from loaded in Try.lift(() => (AssemblyLoadContext.GetLoadContext(typeof(RuiFiles).Assembly) ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(Path.GetFullPath(plugIn))).Run()
+    private static Fin<(Assembly PlugIn, Option<PlugInDefinition> Definition)> Loaded(string plugIn)
+        => (from loaded in Try.lift(() => (AssemblyLoadContext.GetLoadContext(typeof(RuiFiles).Assembly) ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(Path.GetFullPath(plugIn))).Run()
          from definition in Try.lift(() => Declared(loaded)).Run()
          select (loaded, definition))
         .MapFail(error => Fault.Of(RuiReason.Unloadable, Path.GetFileName(plugIn), inner: error));
 
-    internal static (string Code, string Message) Diagnostic(Error leaf) =>
-        leaf.Filter<Fault<RuiReason>>().Head is Fault<RuiReason> fault
+    internal static (string Code, string Message) Diagnostic(Error leaf)
+        => leaf.Filter<Fault<RuiReason>>().Head is Fault<RuiReason> fault
             ? (fault.Reason.IfNone(RuiReason.Failed).Key, string.Join(": ", Seq(fault.Message) + fault.Inner.Map(static inner => inner.Message).ToSeq()))
             : (RuiReason.Failed.Key, leaf.Message);
 
     // --- [DOCUMENTS]
 
-    private static Option<PlugInDefinition> Declared(Assembly plugIn) =>
-        (from type in PlugInRegistry.Types(plugIn)
+    private static Option<PlugInDefinition> Declared(Assembly plugIn)
+        => (from type in PlugInRegistry.Types(plugIn)
          from contract in toSeq(type.GetInterfaces())
          where contract.IsConstructedGenericType && contract.GetGenericTypeDefinition() == typeof(IDefined<>)
          from reach in contract.GenericTypeArguments[0] switch {
@@ -144,8 +144,8 @@ internal static class RuiFiles {
          select reach(definition) as PlugInDefinition)
         .Choose(Optional).Head;
 
-    internal static Fin<XDocument> Document(Assembly plugIn, RuiFile declared, Seq<PlugInCommand> registered) =>
-        from file in PlugInRegistry.Identity(plugIn).MapFail(error => Fault.Of(RuiReason.Unidentified, plugIn.GetName().Name, inner: error))
+    internal static Fin<XDocument> Document(Assembly plugIn, RuiFile declared, Seq<PlugInCommand> registered)
+        => from file in PlugInRegistry.Identity(plugIn).MapFail(error => Fault.Of(RuiReason.Unidentified, plugIn.GetName().Name, inner: error))
         let text = Translations.Read(plugIn)
         let platform = Targeted(plugIn)
         let groups = declared.Groups + declared.Groups.Bind(static toolbarGroup => toSeq(toolbarGroup.Tabs)).Choose(static tab => tab.Sidebar)
@@ -170,19 +170,19 @@ internal static class RuiFiles {
             new XElement("icons", elements.Icons),
             new XElement("bitmaps")));
 
-    private static Fin<Seq<XElement>> Unique(Seq<XElement> elements) =>
-        toSeq(elements.GroupBy(static element => element.Attribute("guid")?.Value, StringComparer.Ordinal)).Traverse(static held => held.Distinct<XElement>(XNode.EqualityComparer).ToArray() switch {
+    private static Fin<Seq<XElement>> Unique(Seq<XElement> elements)
+        => toSeq(elements.GroupBy(static element => element.Attribute("guid")?.Value, StringComparer.Ordinal)).Traverse(static held => held.Distinct<XElement>(XNode.EqualityComparer).ToArray() switch {
             [var only] => (Fin<XElement>)only,
             var repeated => Fault.Of(RuiReason.Repeated, repeated[0].Elements("text").First().Value),
         }).As();
 
-    private static Fin<Unit> Commanded(Seq<PlugInCommand> registered, Seq<(Option<Macro> Macro, CommandAppearance Appearance)> macros) =>
-        toSeq(macros.Choose(static held => held.Macro.Bind(static macro => macro.Registered)).DistinctBy(static command => command.EnglishName, StringComparer.Ordinal))
+    private static Fin<Unit> Commanded(Seq<PlugInCommand> registered, Seq<(Option<Macro> Macro, CommandAppearance Appearance)> macros)
+        => toSeq(macros.Choose(static held => held.Macro.Bind(static macro => macro.Registered)).DistinctBy(static command => command.EnglishName, StringComparer.Ordinal))
             .Traverse(command => Fault.Unless(registered.Exists(own => string.Equals(own.EnglishName, command.EnglishName, StringComparison.Ordinal)), RuiReason.Unregistered, command.EnglishName))
             .As().Map(static _ => unit);
 
-    private static RuiPlatforms Targeted(Assembly plugIn) =>
-        toSeq(RuiPlatforms.Items).Filter(platform => platform != RuiPlatforms.Both && plugIn.GetCustomAttributes<SupportedOSPlatformAttribute>()
+    private static RuiPlatforms Targeted(Assembly plugIn)
+        => toSeq(RuiPlatforms.Items).Filter(platform => platform != RuiPlatforms.Both && plugIn.GetCustomAttributes<SupportedOSPlatformAttribute>()
             .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) switch {
             [var only] => only,
             _ => RuiPlatforms.Both,
@@ -190,23 +190,23 @@ internal static class RuiFiles {
 
     // --- [REACH]
 
-    private static Seq<ToolbarRow> Reached(Seq<ToolbarRow> toolbars) =>
-        toolbars.Bind(static toolbar => toSeq(SuperEnumerable.TraverseDepthFirst(toolbar, static held => held.Groups.Flatten().Choose(Linked))));
+    private static Seq<ToolbarRow> Reached(Seq<ToolbarRow> toolbars)
+        => toolbars.Bind(static toolbar => toSeq(SuperEnumerable.TraverseDepthFirst(toolbar, static held => held.Groups.Flatten().Choose(Linked))));
 
-    private static Option<ToolbarRow> Linked(Command<Macro> command) =>
-        command.Switch(
+    private static Option<ToolbarRow> Linked(Command<Macro> command)
+        => command.Switch(
             run: static _ => Option<ToolbarRow>.None,
             choice: static choice => Some(new ToolbarRow(choice.Appearance with { Display = None }, Seq(choice.Members.Map(static member => (Command<Macro>)member)))),
             menu: static menu => Some(new ToolbarRow(menu.Appearance with { Display = None }, menu.Groups)));
 
-    private static (CommandAppearance Appearance, Option<Command<Macro>.Run> Pressed) Press(Command<Macro> command) =>
-        command.Switch(
+    private static (CommandAppearance Appearance, Option<Command<Macro>.Run> Pressed) Press(Command<Macro> command)
+        => command.Switch(
             run: static run => (run.Appearance, Some(run)),
             choice: static choice => (choice.Appearance, choice.Members.Head),
             menu: static menu => (menu.Appearance, menu.Primary));
 
-    private static Seq<(Option<Macro> Macro, CommandAppearance Appearance)> Macros(Seq<Seq<Command<Macro>>> groups) =>
-        toSeq(groups.Flatten().SelectMany(static root => SuperEnumerable.TraverseDepthFirst(root, static command => command.Switch(
+    private static Seq<(Option<Macro> Macro, CommandAppearance Appearance)> Macros(Seq<Seq<Command<Macro>>> groups)
+        => toSeq(groups.Flatten().SelectMany(static root => SuperEnumerable.TraverseDepthFirst(root, static command => command.Switch(
             run: static _ => Seq<Command<Macro>>(),
             choice: static choice => choice.Members.Map<Command<Macro>>(static member => member),
             menu: static menu => menu.Groups.Flatten())))
@@ -224,13 +224,13 @@ internal static class RuiFiles {
 
     // --- [ELEMENTS]
 
-    private static Seq<XAttribute> Platforms(RuiPlatforms platforms) =>
-        platforms == RuiPlatforms.Both ? Seq<XAttribute>() : Seq(new XAttribute("platforms", platforms.Key));
+    private static Seq<XAttribute> Platforms(RuiPlatforms platforms)
+        => platforms == RuiPlatforms.Both ? Seq<XAttribute>() : Seq(new XAttribute("platforms", platforms.Key));
 
     private static RuiPlatforms Within(RuiPlatforms scope, RuiPlatforms own) => scope == RuiPlatforms.Both ? own : scope;
 
-    private static XElement Group(Guid file, Translations text, ToolbarGroupRow group) =>
-        (Id: Toolbars.GroupId(file, group), Tabs: toSeq(group.Tabs)) switch {
+    private static XElement Group(Guid file, Translations text, ToolbarGroupRow group)
+        => (Id: Toolbars.GroupId(file, group), Tabs: toSeq(group.Tabs)) switch {
             var (id, tabs) => new("tool_bar_group",
                 new XAttribute("guid", id),
                 new XAttribute("dock_bar_guid64", Uuid.NewNameBased(id, "dock_bar")),
@@ -255,8 +255,8 @@ internal static class RuiFiles {
                     new XElement("tool_bar_id", BarId(file, tab.Toolbar))))),
         };
 
-    private static Fin<XElement> Bar(Guid file, Translations text, ToolbarRow toolbar) =>
-        from groups in toolbar.Groups.Traverse(cluster => cluster.Traverse(command => Button(file, text, command)).As()).As()
+    private static Fin<XElement> Bar(Guid file, Translations text, ToolbarRow toolbar)
+        => from groups in toolbar.Groups.Traverse(cluster => cluster.Traverse(command => Button(file, text, command)).As()).As()
         let id = BarId(file, toolbar)
         select new XElement("tool_bar",
             new XAttribute("guid", id),
@@ -266,8 +266,8 @@ internal static class RuiFiles {
             text.Of("text", toolbar.Appearance.Caption),
             groups.Intersperse(Seq(Spacer)).Flatten().Map((item, index) => item(Toolbars.ItemId(id, "tool_bar_item", index))));
 
-    private static Fin<Func<Guid, XElement>> Button(Guid file, Translations text, Command<Macro> command) =>
-        Press(command) switch {
+    private static Fin<Func<Guid, XElement>> Button(Guid file, Translations text, Command<Macro> command)
+        => Press(command) switch {
             var (appearance, pressed) => Fault.Unless(command.Enabled.IsNone && (pressed.ToSeq() + pressed.Bind(static run => run.Alternate).ToSeq()).ForAll(static run => run.Enabled.IsNone && run.Marked.IsNone), RuiReason.Unsupported, appearance.Name)
                 .Map(_ => (Func<Guid, XElement>)(id => new XElement("tool_bar_item",
                     new XAttribute("guid", id),
@@ -281,8 +281,8 @@ internal static class RuiFiles {
 
     private static XElement Spacer(Guid id) => new("tool_bar_item", new XAttribute("guid", id), new XAttribute("button_style", "spacer"));
 
-    private static XElement MacroItem(Guid file, Translations text, Option<Macro> macro, CommandAppearance appearance) =>
-        new("macro_item",
+    private static XElement MacroItem(Guid file, Translations text, Option<Macro> macro, CommandAppearance appearance)
+        => new("macro_item",
             new XAttribute("guid", MacroId(file, macro, appearance)),
             Bitmap(file, appearance).ToSeq(),
             Platforms(appearance.Platforms),
@@ -296,11 +296,11 @@ internal static class RuiFiles {
 
     private const string DarkMode = "_darkmode";
 
-    private static Option<XAttribute> Bitmap(Guid file, CommandAppearance appearance) =>
-        appearance.Icon.Map(art => new XAttribute("bitmap_id", IconId(file, art)));
+    private static Option<XAttribute> Bitmap(Guid file, CommandAppearance appearance)
+        => appearance.Icon.Map(art => new XAttribute("bitmap_id", IconId(file, art)));
 
-    private static Fin<XElement> Icon(Guid file, RuiPlatforms platform, IconResource art) =>
-        from drawn in (Embedded(art.Assembly, Variant(art.Id, platform.ResourceSuffix)) | Embedded(art.Assembly, art.Id)).ToFin(Fault.Of(RuiReason.Missing, art.Id))
+    private static Fin<XElement> Icon(Guid file, RuiPlatforms platform, IconResource art)
+        => from drawn in (Embedded(art.Assembly, Variant(art.Id, platform.ResourceSuffix)) | Embedded(art.Assembly, art.Id)).ToFin(Fault.Of(RuiReason.Missing, art.Id))
         from light in Svg(art.Assembly, drawn).ToFin(Fault.Of(RuiReason.Missing, drawn))
         select new XElement("icon",
             new XAttribute("guid", IconId(file, art)),
@@ -319,18 +319,18 @@ internal static class RuiFiles {
 
     // --- [MENUS]
 
-    private static XElement Extended(Guid file, Translations text, Seq<MenuExtension> extensions) =>
-        new("menu", new XAttribute("guid", Toolbars.ExtensionsId(file)),
+    private static XElement Extended(Guid file, Translations text, Seq<MenuExtension> extensions)
+        => new("menu", new XAttribute("guid", Toolbars.ExtensionsId(file)),
             from extension in extensions
             from entry in Toolbars.Entries(file, extension)
             select Entry(file, text, entry, Some(extension.Text), extension.Platforms));
 
-    private static XElement Menu(Guid file, Translations text, Command<Macro>.Menu menu) =>
-        new("menu", new XAttribute("guid", Toolbars.MenuId(file, menu)), Platforms(menu.Appearance.Platforms), text.Of("text", menu.Appearance.Caption),
+    private static XElement Menu(Guid file, Translations text, Command<Macro>.Menu menu)
+        => new("menu", new XAttribute("guid", Toolbars.MenuId(file, menu)), Platforms(menu.Appearance.Platforms), text.Of("text", menu.Appearance.Caption),
             Toolbars.Entries(file, menu).Map(entry => Entry(file, text, entry, None, RuiPlatforms.Both)));
 
-    private static XElement Entry(Guid file, Translations text, MenuEntry entry, Option<string> path, RuiPlatforms scope) =>
-        entry.Switch(
+    private static XElement Entry(Guid file, Translations text, MenuEntry entry, Option<string> path, RuiPlatforms scope)
+        => entry.Switch(
             (File: file, Text: text, Placed: path.Map(static held => new XAttribute("ExtendRhinoMenu", held)).ToSeq(), Scope: scope),
             separator: static (at, separator) => new XElement("menu_item", new XAttribute("guid", separator.Id), at.Placed, Platforms(at.Scope), new XAttribute("item_type", "separator")),
             item: static (at, item) => new XElement("menu_item",
@@ -352,14 +352,14 @@ internal static class RuiFiles {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Program {
-    public static int Main(string[] args) =>
-        args is [var project, var plugIn, var rui, var references]
+    public static int Main(string[] args)
+        => args is [var project, var plugIn, var rui, var references]
             ? Reported(project, Try.lift(() => PlugInContext.Of(toSeq(File.ReadAllLines(references))).Run(plugIn, rui)).Run()
                 .IfFail(error => Seq(RuiFiles.Diagnostic(Fault.Of(RuiReason.Unloadable, Path.GetFileName(plugIn), inner: error)))))
             : Reported(AppDomain.CurrentDomain.FriendlyName, Seq(RuiFiles.Diagnostic(Fault.Of(RuiReason.Malformed, string.Join(' ', args)))));
 
-    private static int Reported(string origin, Seq<(string Code, string Message)> found) =>
-        found.Traverse(diagnostic => IO.lift(() => Console.Error.WriteLine($"{origin} : error {diagnostic.Code} : {diagnostic.Message}"))).As()
+    private static int Reported(string origin, Seq<(string Code, string Message)> found)
+        => found.Traverse(diagnostic => IO.lift(() => Console.Error.WriteLine($"{origin} : error {diagnostic.Code} : {diagnostic.Message}"))).As()
             .Map(_ => found.IsEmpty ? 0 : 1)
             .Run();
 }

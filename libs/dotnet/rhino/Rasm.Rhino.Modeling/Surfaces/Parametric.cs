@@ -13,8 +13,8 @@ public abstract partial record ParametricSurface {
 
     public sealed record Function(Func<Point2d, Point3d> Map, Interval U, Interval V) : ParametricSurface;
 
-    public IO<NurbsSurface> ToNurbs(Tolerances tolerances) =>
-        Switch(
+    public IO<NurbsSurface> ToNurbs(Tolerances tolerances)
+        => Switch(
             tolerances,
             ruled: static (held, ruled) =>
                 from edges in Products.Each(Seq(ruled.V.T0, ruled.V.T1).Map(v =>
@@ -37,8 +37,8 @@ public abstract partial record ParametricSurface {
 
 public static class SurfaceLowerings {
     extension(PolynomialPatch patch) {
-        public IO<NurbsSurface> ToNurbs(Plane frame) =>
-            from net in IO.lift(() => patch.Net switch { var grid => (grid.X, grid.Y, grid.Z, grid.W) })
+        public IO<NurbsSurface> ToNurbs(Plane frame)
+            => from net in IO.lift(() => patch.Net switch { var grid => (grid.X, grid.Y, grid.Z, grid.W) })
             let controls = Controls(net, frame)
             from surface in Products.Of(() => NurbsSurface.CreateFromPoints(controls.Map(static control => control.Place), net.X.RowCount, net.X.ColumnCount, net.X.RowCount - 1, net.X.ColumnCount - 1))
             from shaped in Edits.Apply(Stage.Geometry<NurbsSurface>(), surface, [
@@ -50,6 +50,6 @@ public static class SurfaceLowerings {
             select shaped;
     }
 
-    private static Seq<(int U, int V, double Weight, Point3d Place)> Controls((Matrix<double> X, Matrix<double> Y, Matrix<double> Z, Matrix<double> W) net, Plane frame) =>
-        (from u in toSeq(Range(0, net.X.RowCount)) from v in toSeq(Range(0, net.X.ColumnCount)) let weight = net.W[u, v] select (U: u, V: v, Weight: weight, Place: (new Vector3D<double>(net.X[u, v], net.Y[u, v], net.Z[u, v]) / weight).ToPoint3d(frame))).Strict();
+    private static Seq<(int U, int V, double Weight, Point3d Place)> Controls((Matrix<double> X, Matrix<double> Y, Matrix<double> Z, Matrix<double> W) net, Plane frame)
+        => (from u in toSeq(Range(0, net.X.RowCount)) from v in toSeq(Range(0, net.X.ColumnCount)) let weight = net.W[u, v] select (U: u, V: v, Weight: weight, Place: (new Vector3D<double>(net.X[u, v], net.Y[u, v], net.Z[u, v]) / weight).ToPoint3d(frame))).Strict();
 }

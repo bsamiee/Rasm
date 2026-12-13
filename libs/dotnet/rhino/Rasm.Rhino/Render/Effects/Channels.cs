@@ -17,11 +17,11 @@ public static class Channels {
 
     // --- [IDENTITY]
 
-    public static Guid[] Required(Seq<Guid> channels) =>
-        [.. RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA).Cons(channels).Distinct()];
+    public static Guid[] Required(Seq<Guid> channels)
+        => [.. RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA).Cons(channels).Distinct()];
 
-    public static Seq<RenderWindow.StandardChannels> Components(RenderWindow.StandardChannels channel) =>
-        channel switch {
+    public static Seq<RenderWindow.StandardChannels> Components(RenderWindow.StandardChannels channel)
+        => channel switch {
             RenderWindow.StandardChannels.None => [],
             RenderWindow.StandardChannels.RGBA => [RenderWindow.StandardChannels.Red, RenderWindow.StandardChannels.Green, RenderWindow.StandardChannels.Blue, RenderWindow.StandardChannels.Alpha],
             RenderWindow.StandardChannels.RGB => [RenderWindow.StandardChannels.Red, RenderWindow.StandardChannels.Green, RenderWindow.StandardChannels.Blue],
@@ -46,16 +46,16 @@ public static class Channels {
     internal delegate rasm_rhino_status PixelRead(rasm_rhino_pixel_buffer* buffer, byte* pixels);
 
     [SupportedOSPlatform("macos")]
-    internal static unsafe Fin<Memory2D<byte>> Read(PostEffectChannel channel, RenderChannel.Custom declared, Rectangle region) =>
-        ReadBytes(declared, region, declared.PixelSize, (buffer, pixels) => {
+    internal static unsafe Fin<Memory2D<byte>> Read(PostEffectChannel channel, RenderChannel.Custom declared, Rectangle region)
+        => ReadBytes(declared, region, declared.PixelSize, (buffer, pixels) => {
             rasm_rhino_status status = NativeMethods.rasm_rhino_post_effect_channel_read((void*)ChannelPointer(channel), buffer, pixels);
             GC.KeepAlive(channel);
             return status;
         });
 
     [SupportedOSPlatform("macos")]
-    internal static unsafe Fin<Memory2D<byte>> ReadBytes(object subject, Rectangle region, int pixelBytes, PixelRead read) =>
-        from valid in Fault.Unless(region is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } && pixelBytes > 0, RhinoReason.OutOfRange, (region, pixelBytes))
+    internal static unsafe Fin<Memory2D<byte>> ReadBytes(object subject, Rectangle region, int pixelBytes, PixelRead read)
+        => from valid in Fault.Unless(region is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } && pixelBytes > 0, RhinoReason.OutOfRange, (region, pixelBytes))
         let stride = (long)region.Width * pixelBytes
         from bounded in Fault.Unless(stride <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (region, pixelBytes))
         let bytes = GC.AllocateUninitializedArray<byte>((int)stride * region.Height)
@@ -97,8 +97,8 @@ public static class Channels {
                select copied;
     }
 
-    internal static Fin<Memory2D<float>> Widened(Seq<(Memory2D<float> Native, int Width)> parts) =>
-        from found in Fault.Unless(!parts.IsEmpty, RhinoReason.Missing, parts.Count)
+    internal static Fin<Memory2D<float>> Widened(Seq<(Memory2D<float> Native, int Width)> parts)
+        => from found in Fault.Unless(!parts.IsEmpty, RhinoReason.Missing, parts.Count)
         let first = parts[0]
         let height = first.Native.Height
         let width = first.Width
@@ -113,7 +113,9 @@ public static class Channels {
             pixels[.., ..1].CopyTo(pixels[.., 1..2]);
             pixels[.., ..1].CopyTo(pixels[.., 2..3]);
         }
-        if (components < 4) pixels[.., 3..].Fill(1f);
+
+        if (components < 4)
+            pixels[.., 3..].Fill(1f);
     }
 
     private static Memory2D<float> Joined(Seq<(Memory2D<float> Native, int Width)> parts, int width, int height) {
@@ -127,8 +129,10 @@ public static class Channels {
                 native.Span.GetRowSpan(y).AsSpan2D(width, components).CopyTo(pixels[.., offset..(offset + components)]);
                 offset += components;
             }
+
             Widen(pixels, offset);
         }
+
         return new Memory2D<float>(rgba, rows.Height, rows.Width);
     }
 
@@ -145,6 +149,7 @@ public static class Channels {
                 return status.ToFin(rect, new Memory2D<float>(block, rect.Height, width));
             }
         }
+
         float[] portable = new float[count];
         cpu.GetValues(rect, stride, order, ref portable);
         return new Memory2D<float>(portable, rect.Height, width);

@@ -15,11 +15,11 @@ public sealed record GeneratorRun(
     ImmutableArray<Diagnostic> Diagnostics) {
     public ImmutableArray<GeneratedSourceResult> Sources => Result.Results.Single().GeneratedSources;
 
-    public Option<string> SourceText(string hintName) =>
-        Optional(Sources.FirstOrDefault(source => string.Equals(source.HintName, hintName, StringComparison.Ordinal)).SourceText?.ToString());
+    public Option<string> SourceText(string hintName)
+        => Optional(Sources.FirstOrDefault(source => string.Equals(source.HintName, hintName, StringComparison.Ordinal)).SourceText?.ToString());
 
-    public ImmutableArray<IncrementalStepRunReason> OutputReasons =>
-        [.. Result.Results.Single().TrackedOutputSteps.Values.SelectMany(static steps => steps).SelectMany(static step => step.Outputs).Select(static output => output.Reason)];
+    public ImmutableArray<IncrementalStepRunReason> OutputReasons
+        => [.. Result.Results.Single().TrackedOutputSteps.Values.SelectMany(static steps => steps).SelectMany(static step => step.Outputs).Select(static output => output.Reason)];
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -74,8 +74,8 @@ internal static class CSharpGeneratorVerifier {
         return Execute(driver, compilation, cancellationToken);
     }
 
-    public static GeneratorRun Rerun(GeneratorDriver driver, Compilation compilation, CancellationToken cancellationToken = default) =>
-        Execute(driver, compilation, cancellationToken);
+    public static GeneratorRun Rerun(GeneratorDriver driver, Compilation compilation, CancellationToken cancellationToken = default)
+        => Execute(driver, compilation, cancellationToken);
 
     private static GeneratorRun Execute(GeneratorDriver driver, Compilation compilation, CancellationToken cancellationToken) {
         GeneratorDriver ran = driver.RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out ImmutableArray<Diagnostic> generatorDiagnostics, cancellationToken);

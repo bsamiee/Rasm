@@ -57,11 +57,11 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
 
     public override float DistanceTo(PointF point) => _opacity > 0f ? Project(point).Distance(point) : float.PositiveInfinity;
 
-    public override bool Intersects(RectangleF box) =>
-        _opacity > 0f && (box.Contains(Source) || toSeq(_line.GetSegments()).Exists(segment => ((LineF)segment).Intersect(box, out _, out _) > 0));
+    public override bool Intersects(RectangleF box)
+        => _opacity > 0f && (box.Contains(Source) || toSeq(_line.GetSegments()).Exists(segment => ((LineF)segment).Intersect(box, out _, out _) > 0));
 
-    private static Seq<PointF> Corner(PointF before, PointF at, PointF after, float radius) =>
-        float.Min(radius, float.Min(at.Distance(before), at.Distance(after)) / 2f) switch {
+    private static Seq<PointF> Corner(PointF before, PointF at, PointF after, float radius)
+        => float.Min(radius, float.Min(at.Distance(before), at.Distance(after)) / 2f) switch {
             > 0f and var reach => ArcF.CreateTangent(new LineF(at, before).PointAt(reach / at.Distance(before)), new LineF(at, after).PointAt(reach / at.Distance(after)), at) switch {
                 { IsUnset: true } => Seq(at),
                 var arc => toSeq(arc.Divide(deviation: 0.1)),
@@ -72,7 +72,8 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
     // --- [DRAWING]
 
     public override void Draw(Graphics graphics, Pen edge) {
-        if (_opacity <= 0f) return;
+        if (_opacity <= 0f)
+            return;
         using Pen? faded = _opacity < 1f && edge.Brush is SolidBrush solid
             ? new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) { DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit }
             : null;
@@ -93,8 +94,8 @@ public sealed class StraightRoute : IWireRoute {
 public sealed class OrthogonalRoute : IWireRoute {
     public static Polyline Route(PointF source, PointF target) => Route(source, target, stub: 60f, flat: 3f);
 
-    public static Polyline Route(PointF source, PointF target, float stub, float flat) =>
-        [.. ((target.X >= source.X, Math.Abs(target.Y - source.Y)) switch {
+    public static Polyline Route(PointF source, PointF target, float stub, float flat)
+        => [.. ((target.X >= source.X, Math.Abs(target.Y - source.Y)) switch {
             (true, var rise) when rise < flat || rise < 0.01f * (target.X - source.X) => Seq(source, target),
             (true, _) => ((source.X + target.X) / 2f) switch {
                 var middle => Seq(source, new PointF(middle, source.Y), new PointF(middle, target.Y), target),
@@ -111,18 +112,19 @@ public static class Wires {
 
     private static readonly IO<Unit> s_redrawn = IO.lift(static () => Optional(Editor.Instance).Iter(static editor => editor.Canvas.ScheduleRedraw()));
 
-    public static IO<Unit> Route<TRoute>() where TRoute : IWireRoute =>
-        from free in IO.lift(static () => Fault.Unless(WireShape.ShapeType is null, RhinoReason.Taken, WireShape.ShapeType))
+    public static IO<Unit> Route<TRoute>() where TRoute : IWireRoute
+        => from free in IO.lift(static () => Fault.Unless(WireShape.ShapeType is null, RhinoReason.Taken, WireShape.ShapeType))
         from routed in use(IO.lift(static () => WireShape.ShapeType = typeof(RoutedWire<TRoute>)), static held => IO.lift(() => {
-            if (WireShape.ShapeType == held) WireShape.ShapeType = null;
+            if (WireShape.ShapeType == held)
+                WireShape.ShapeType = null;
         }) >> s_redrawn)
         from redrawn in s_redrawn
         select unit;
 
     // --- [HIGHLIGHTS]
 
-    public static IO<Unit> Highlight(Canvas canvas, Func<Seq<WireEnds>> wires) =>
-        Canvases.Painted(Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h), (args, document) => wires()
+    public static IO<Unit> Highlight(Canvas canvas, Func<Seq<WireEnds>> wires)
+        => Canvases.Painted(Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h), (args, document) => wires()
             .Choose(ends =>
                 from source in Optional(document.Objects.FindParameter(ends.Source))
                 from target in Optional(document.Objects.FindParameter(ends.Target))

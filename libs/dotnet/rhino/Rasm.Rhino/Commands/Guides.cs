@@ -72,16 +72,16 @@ public sealed record PointGuide {
         (static held => held.OffObject, rasm_rhino_drag_flags.off_object),
     ];
 
-    internal rasm_rhino_drag_flags Flags =>
-        s_permissions.Fold(default(rasm_rhino_drag_flags), (flags, row) => row.Holds(Permits) ? flags | row.Flag : flags) |
+    internal rasm_rhino_drag_flags Flags
+        => s_permissions.Fold(default(rasm_rhino_drag_flags), (flags, row) => row.Holds(Permits) ? flags | row.Flag : flags) |
         (DrawBounds.IsSome ? rasm_rhino_drag_flags.draw_bounds : default) |
         (DrawsShadedMeshes ? rasm_rhino_drag_flags.shaded_meshes : default) |
         (Constraint.Case is DragConstraint.OnConstructionPlane plane
             ? (plane.ThroughBase ? rasm_rhino_drag_flags.through_base : default) | (plane.ProjectsSnaps ? rasm_rhino_drag_flags.projects_snaps : default)
             : default);
 
-    internal rasm_rhino_point_reference BaseReference =>
-        BaseObject.Map(static held => new rasm_rhino_point_reference {
+    internal rasm_rhino_point_reference BaseReference
+        => BaseObject.Map(static held => new rasm_rhino_point_reference {
             target = Target(held),
             component_kind = (int)held.GeometryComponentIndex.ComponentIndexType,
             component_index = held.GeometryComponentIndex.Index,
@@ -89,11 +89,11 @@ public sealed record PointGuide {
 
     internal rasm_rhino_object ExcludedObject => Excluded.Map(Target).IfNone(default(rasm_rhino_object));
 
-    private static rasm_rhino_object Target(ObjRef reference) =>
-        new() { document = Optional(reference.Document).Map(static doc => doc.RuntimeSerialNumber).IfNone(0u), id = reference.ObjectId };
+    private static rasm_rhino_object Target(ObjRef reference)
+        => new() { document = Optional(reference.Document).Map(static doc => doc.RuntimeSerialNumber).IfNone(0u), id = reference.ObjectId };
 
-    internal rasm_rhino_constraint LowerConstraint(Func<GeometryBase, uint> registerGeometry) =>
-        Constraint.Map(constraint => constraint.Switch(
+    internal rasm_rhino_constraint LowerConstraint(Func<GeometryBase, uint> registerGeometry)
+        => Constraint.Map(constraint => constraint.Switch(
             registerGeometry,
             onLine: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.line, data = new() { line = held.Line } },
             onArc: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.arc, data = new() { arc = held.Arc } },
@@ -114,8 +114,8 @@ public sealed record PointGuide {
             .IfNone(new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.none });
 
     [SupportedOSPlatform("macos27.0")]
-    internal unsafe IO<Unit> Configure(GetPoint getter, Option<Point3d> start, Option<double> distance) =>
-        Native.Call<Unit>(this, (_, _) => {
+    internal unsafe IO<Unit> Configure(GetPoint getter, Option<Point3d> start, Option<double> distance)
+        => Native.Call<Unit>(this, (_, _) => {
             Option<GeometryBase> geometry = Constraint.Bind(static value => Optional(value as DragConstraint.OnGeometry)).Map(static held => held.Geometry);
             rasm_rhino_point_guide guide = new() {
                 geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(0),
@@ -163,20 +163,20 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
     public Option<(int Index, SmartTrackKind Kind)> SmartTrack { get; init; }
     public bool ConstructionPoint { get; init; }
 
-    internal static IO<Option<PointSnap>> Read(GetPoint getter, Point3d point) =>
-        IO.lift(Fin<Option<PointSnap>> () => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native is Fin<NativeSession>.Succ { Value: var session }
+    internal static IO<Option<PointSnap>> Read(GetPoint getter, Point3d point)
+        => IO.lift(Fin<Option<PointSnap>> () => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native is Fin<NativeSession>.Succ { Value: var session }
             ? ReadNative(session, getter, point)
             : ReadManaged(getter, point));
 
-    private static Option<PointSnap> ReadManaged(GetPoint getter, Point3d point) =>
-        getter.OsnapEventType switch {
+    private static Option<PointSnap> ReadManaged(GetPoint getter, Point3d point)
+        => getter.OsnapEventType switch {
             OsnapModes.None => None,
             var mode => Some(new PointSnap(mode, OsnapModes.None) { At = Conversions.Present(point) }),
         };
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe Fin<Option<PointSnap>> ReadNative(NativeSession session, GetPoint getter, Point3d point) =>
-        session.Invoke<rasm_rhino_snap, Option<PointSnap>>((_, found) => {
+    private static unsafe Fin<Option<PointSnap>> ReadNative(NativeSession session, GetPoint getter, Point3d point)
+        => session.Invoke<rasm_rhino_snap, Option<PointSnap>>((_, found) => {
             try {
                 return NativeMethods.rasm_rhino_input_snap_read((void*)Interop.NativeNonConstPointer(getter), found);
             } finally {
@@ -198,8 +198,8 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
                 ConstructionPoint = seen.construction,
             })));
 
-    private static Option<SnapReference> Reference(rasm_rhino_point_reference value) =>
-        Conversions.Present(value.target.id)
+    private static Option<SnapReference> Reference(rasm_rhino_point_reference value)
+        => Conversions.Present(value.target.id)
             .Map(id => new SnapReference(value.target.document, id, new ComponentIndex((ComponentIndexType)value.component_kind, value.component_index)));
 }
 
@@ -214,8 +214,8 @@ public sealed class PointOption {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<TResult> Distance<TResult>(
-        RhinoDoc document, string caption, Length initial, Option<Length> lower, Option<Length> upper, Func<PointOption, IO<Length>, IO<TResult>> body) =>
-        IO.lift(() => Viewports.Units(document, Optional(document.Views.ActiveView).Map(static view => view.ActiveViewport)))
+        RhinoDoc document, string caption, Length initial, Option<Length> lower, Option<Length> upper, Func<PointOption, IO<Length>, IO<TResult>> body)
+        => IO.lift(() => Viewports.Units(document, Optional(document.Views.ActiveView).Map(static view => view.ActiveViewport)))
             .Bind(documentUnit => With(caption, Quantities.As(initial, documentUnit), lower.Map(value => Quantities.As(value, documentUnit)), upper.Map(value => Quantities.As(value, documentUnit)),
                 rasm_rhino_number_format.distance, (option, read) => body(option, read.Map(value => Quantities.From(value, documentUnit)))));
 
@@ -231,8 +231,8 @@ public sealed class PointOption {
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<TResult> With<TResult>(
-        string caption, double initial, Option<double> lower, Option<double> upper, rasm_rhino_number_format format, Func<PointOption, IO<double>, IO<TResult>> body) =>
-        from name in OptionType.Named(caption)
+        string caption, double initial, Option<double> lower, Option<double> upper, rasm_rhino_number_format format, Func<PointOption, IO<double>, IO<TResult>> body)
+        => from name in OptionType.Named(caption)
         from value in IO.lift(() => {
             double[] pinned = GC.AllocateArray<double>(1, pinned: true);
             pinned[0] = initial;

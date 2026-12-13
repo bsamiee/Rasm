@@ -65,8 +65,8 @@ public sealed class ValueSetsAndHistoryTests {
     // --- [VALUE_DIFF_GROUPOID]
 
     [Fact]
-    public void ValueDiffSatisfiesGroupoidInverseCompositionAndJsonRoundTripLaws() =>
-        s_valueSet.Select(s_valueSet, s_valueSet).Sample(static (first, second, third) => {
+    public void ValueDiffSatisfiesGroupoidInverseCompositionAndJsonRoundTripLaws()
+        => s_valueSet.Select(s_valueSet, s_valueSet).Sample(static (first, second, third) => {
             ValueDiff ab = first.Diff(second);
             ValueDiff bc = second.Diff(third);
             ValueDiff ac = first.Diff(third);

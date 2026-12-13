@@ -37,8 +37,8 @@ public static class Linetypes {
 
     public static TableKind<Linetype> References { get; } = Kind with { Add = static (doc, row) => doc.Linetypes.AddReferenceLinetype(row) };
 
-    internal static bool Unchanged(Linetype live, Linetype staged) =>
-        !live.HasShapes && !staged.HasShapes && StyleTables.Same(live, staged, static row => (
+    internal static bool Unchanged(Linetype live, Linetype staged)
+        => !live.HasShapes && !staged.HasShapes && StyleTables.Same(live, staged, static row => (
             Segments(row), row.Width, row.WidthUnits, Taper(row), row.LineCapStyle, row.LineJoinStyle, row.AlwaysModelDistances, UserStrings.Of(row.GetUserStrings())));
 
     // --- [PATTERN]
@@ -47,16 +47,16 @@ public static class Linetypes {
 
     public static RowEdit<Linetype> SetPattern(Seq<Length> pattern) => SetSegments(pattern.Map(static length => length.Millimeters.ToDouble()).Strict());
 
-    public static IO<Seq<Length>> Parse(string text, bool millimeters) =>
-        use(Products.Of(() => Linetype.CreateFromPatternString(text, millimeters))).Map(Pattern).Bracket();
+    public static IO<Seq<Length>> Parse(string text, bool millimeters)
+        => use(Products.Of(() => Linetype.CreateFromPatternString(text, millimeters))).Map(Pattern).Bracket();
 
-    public static IO<string> Text(Seq<Length> pattern, bool millimeters) =>
-        (from scratch in use(static () => new Linetype())
+    public static IO<string> Text(Seq<Length> pattern, bool millimeters)
+        => (from scratch in use(static () => new Linetype())
          from written in SetPattern(pattern).Write.Run(scratch)
          select written.PatternString(millimeters)).Bracket();
 
-    private static Seq<double> Segments(Linetype linetype) =>
-        toSeq(Range(0, linetype.SegmentCount)).Map(index => {
+    private static Seq<double> Segments(Linetype linetype)
+        => toSeq(Range(0, linetype.SegmentCount)).Map(index => {
             linetype.GetSegment(index, out double length, out bool solid);
             return solid ? length : -length;
         }).Strict();
@@ -85,11 +85,11 @@ public static class Linetypes {
 
     // --- [STANDARD]
 
-    public static string Name(LineType type, LineWidth width) =>
-        StyleTables.Sized($"ISO 128 {type.Key}", width);
+    public static string Name(LineType type, LineWidth width)
+        => StyleTables.Sized($"ISO 128 {type.Key}", width);
 
-    public static RowSpec<Linetype> Standard(LineType type, LineWidth width, LineCap cap) =>
-        new(Name(type, width), [SetPattern(toSeq(type.Pattern(width, cap))), Rows.Write<Linetype>(row => IO.lift(() => {
+    public static RowSpec<Linetype> Standard(LineType type, LineWidth width, LineCap cap)
+        => new(Name(type, width), [SetPattern(toSeq(type.Pattern(width, cap))), Rows.Write<Linetype>(row => IO.lift(() => {
             (row.Width, row.WidthUnits, row.LineCapStyle) = (width.Width.Millimeters.ToDouble(), UnitSystem.Millimeters, cap.Map(butt: LineCapStyle.Flat, round: LineCapStyle.Round));
             row.RemoveTaper();
             row.RemoveAllShapes();
@@ -98,43 +98,43 @@ public static class Linetypes {
 
     // --- [TABLES]
 
-    public static IO<LinetypeTableState> ReadTable(RhinoDoc doc) =>
-        IO.lift(() => Conversions.Required(LinetypeRef.FromHost(doc.Linetypes.CurrentLinetypeIndex))
+    public static IO<LinetypeTableState> ReadTable(RhinoDoc doc)
+        => IO.lift(() => Conversions.Required(LinetypeRef.FromHost(doc.Linetypes.CurrentLinetypeIndex))
             .Map(current => new LinetypeTableState(current, doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale)));
 
-    public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state) =>
-        from index in state.Current.Resolve(doc)
+    public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state)
+        => from index in state.Current.Resolve(doc)
         from current in unless(doc.Linetypes.CurrentLinetypeIndex == index, Products.Accepted(() => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true))).As()
         from source in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (state.CurrentLinetypeSource, state.LinetypeScale); })
         select source;
 
     // --- [FILES]
 
-    public static IO<Seq<RowSpec<Linetype>>> ReadFile(InputPath path) =>
-        Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path))).Map(static rows => rows.Map(static row => StyleTables.Copied(Kind, row)).Strict());
+    public static IO<Seq<RowSpec<Linetype>>> ReadFile(InputPath path)
+        => Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path))).Map(static rows => rows.Map(static row => StyleTables.Copied(Kind, row)).Strict());
 
-    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
-        ReadFile(path).Bind(rows => StyleTables.Reconcile(doc, new StyleSpec { Linetypes = rows }, name, redraw)).Bracket();
+    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw)
+        => ReadFile(path).Bind(rows => StyleTables.Reconcile(doc, new StyleSpec { Linetypes = rows }, name, redraw)).Bracket();
 
     // --- [PREVIEW]
 
     private const double Span = 50d;
 
-    public static IO<Seq<LinetypePreview>> Preview(Seq<Linetype> linetypes, Size pixels) =>
-        (from curve in use(static () => new LineCurve(Point3d.Origin, new Point3d(Span, 0d, 0d)))
+    public static IO<Seq<LinetypePreview>> Preview(Seq<Linetype> linetypes, Size pixels)
+        => (from curve in use(static () => new LineCurve(Point3d.Origin, new Point3d(Span, 0d, 0d)))
          from extent in IO.lift(() => linetypes.Choose(static linetype => Conversions.Present(linetype.ShapeBounds).Map(static bounds => bounds.Diagonal.Y)).Max(0d))
          from previews in linetypes.TraverseM(linetype => Previewed(curve, linetype, pixels, extent)).As()
          select previews).Bracket();
 
-    private static IO<LinetypePreview> Previewed(Curve curve, Linetype linetype, Size pixels, double extent) =>
-        (from copy in use(() => new Linetype(linetype) { WidthUnits = UnitSystem.None })
+    private static IO<LinetypePreview> Previewed(Curve curve, Linetype linetype, Size pixels, double extent)
+        => (from copy in use(() => new Linetype(linetype) { WidthUnits = UnitSystem.None })
          let factor = copy.SegmentCount > 1 && copy.PatternLength > 0d && (Span / copy.PatternLength is < 5d or > 50d) ? 10d / copy.PatternLength : 1d
          from rescaled in SetSegments(Segments(copy).Map(length => length * factor).Strict()).Write.Run(copy)
          let scale = extent > 0d ? 0.6d * Span * pixels.Height / pixels.Width / extent : factor
          select new LinetypePreview(Channel(curve, rescaled, pixels, scale, 0), Channel(curve, rescaled, pixels, scale, 1), Channel(curve, rescaled, pixels, scale, 2))).Bracket();
 
-    private static Seq<Seq<Vector2>> Channel(Curve curve, Linetype linetype, Size pixels, double scale, int kind) =>
-        toSeq(DrawingUtilities.CreateLinetypePreviewGeometryEx(curve, linetype, pixels.Width, pixels.Height, scale, kind))
+    private static Seq<Seq<Vector2>> Channel(Curve curve, Linetype linetype, Size pixels, double scale, int kind)
+        => toSeq(DrawingUtilities.CreateLinetypePreviewGeometryEx(curve, linetype, pixels.Width, pixels.Height, scale, kind))
             .Map(static run => toSeq(run).Map(static point => new Vector2(point.X, point.Y)).Strict())
             .Strict();
 }

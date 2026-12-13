@@ -14,14 +14,14 @@ public sealed class LengthsTests {
     // --- [DOCUMENT]
 
     [Fact]
-    public Task CommittedUnitsAndTolerancesReadBackAsWritten() =>
-        s_settings.Select(s_spaces).SampleAsync(static async (written, space) =>
+    public Task CommittedUnitsAndTolerancesReadBackAsWritten()
+        => s_settings.Select(s_spaces).SampleAsync(static async (written, space) =>
             Assert.Equal(written, await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 Commits.Commit(doc, nameof(UnitsAndTolerances), new RedrawPolicy.Silent(), written.Write(doc, space)) >> IO.lift(() => space.Read(doc))))));
 
     [Fact]
-    public Task UndoOfAUnitsWriteRestoresThePriorSettings() =>
-        s_settings.Select(s_spaces).SampleAsync(static async (written, space) => {
+    public Task UndoOfAUnitsWriteRestoresThePriorSettings()
+        => s_settings.Select(s_spaces).SampleAsync(static async (written, space) => {
             (UnitsAndTolerances prior, UnitsAndTolerances restored, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from before in IO.lift(() => space.Read(doc))
                 from committed in Commits.Commit(doc, nameof(UnitsAndTolerances), new RedrawPolicy.Silent(), written.Write(doc, space))
@@ -32,8 +32,8 @@ public sealed class LengthsTests {
         });
 
     [Fact]
-    public Task AdjustingUnitsWithoutScalingLeavesAnExistingPointInPlace() =>
-        s_units.Select(s_units, ModelGrid.Point).SampleAsync(static async (origin, target, point) => {
+    public Task AdjustingUnitsWithoutScalingLeavesAnExistingPointInPlace()
+        => s_units.Select(s_units, ModelGrid.Point).SampleAsync(static async (origin, target, point) => {
             (LengthUnit units, Point3d placed) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from start in UnitsAndTolerances.Adjust(doc, Space.Model, origin.Unit, scale: false)
                 let id = doc.Objects.AddPoint(point)
@@ -44,8 +44,8 @@ public sealed class LengthsTests {
         });
 
     [Fact]
-    public Task AdjustingUnitsWithScalingPreservesThePhysicalPointLocation() =>
-        s_units.Select(s_units, ModelGrid.Point).SampleAsync(static async (origin, target, point) => {
+    public Task AdjustingUnitsWithScalingPreservesThePhysicalPointLocation()
+        => s_units.Select(s_units, ModelGrid.Point).SampleAsync(static async (origin, target, point) => {
             (LengthUnit units, Point3d placed) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from start in UnitsAndTolerances.Adjust(doc, Space.Model, origin.Unit, scale: false)
                 let id = doc.Objects.AddPoint(point)
@@ -64,8 +64,8 @@ public sealed class LengthsTests {
     [InlineData(DistanceDisplayMode.Decimal, 3, 0.001d)]
     [InlineData(DistanceDisplayMode.Fractional, 0, 25.4d)]
     [InlineData(DistanceDisplayMode.Fractional, 3, 3.175d)]
-    public void ResolutionIsOneDisplayedIncrement(DistanceDisplayMode display, int precision, double millimeters) =>
-        Assert.Equal(Length.FromMillimeters((decimal)millimeters), Resolution.Of(display, precision, LengthUnit.Millimeters).Length);
+    public void ResolutionIsOneDisplayedIncrement(DistanceDisplayMode display, int precision, double millimeters)
+        => Assert.Equal(Length.FromMillimeters((decimal)millimeters), Resolution.Of(display, precision, LengthUnit.Millimeters).Length);
 
     [Theory]
     [InlineData(DistanceDisplayMode.Decimal, 1d, 0)]
@@ -75,14 +75,14 @@ public sealed class LengthsTests {
     [InlineData(DistanceDisplayMode.Fractional, 12.7d, 1)]
     [InlineData(DistanceDisplayMode.Fractional, 12d, 2)]
     [InlineData(DistanceDisplayMode.Fractional, 3.175d, 3)]
-    public void PrecisionChoosesTheCoarsestIncrementNotGreaterThanResolution(DistanceDisplayMode display, double millimeters, int precision) =>
-        Assert.Equal(precision, Resolution.Validated(Length.FromMillimeters((decimal)millimeters)).ThrowIfFail().Precision(display, LengthUnit.Millimeters));
+    public void PrecisionChoosesTheCoarsestIncrementNotGreaterThanResolution(DistanceDisplayMode display, double millimeters, int precision)
+        => Assert.Equal(precision, Resolution.Validated(Length.FromMillimeters((decimal)millimeters)).ThrowIfFail().Precision(display, LengthUnit.Millimeters));
 
     // --- [QUANTITIES]
 
     [Fact]
-    public void LengthConvertsBetweenUnitsByRhinoUnitScale() =>
-        s_units.Select(s_units, Gen.Int[-1_000_000, 1_000_000]).Sample(static (origin, target, steps) => {
+    public void LengthConvertsBetweenUnitsByRhinoUnitScale()
+        => s_units.Select(s_units, Gen.Int[-1_000_000, 1_000_000]).Sample(static (origin, target, steps) => {
             double value = steps * ModelGrid.Model.Absolute;
             double converted = value * RhinoMath.UnitScale(origin.System, target.System);
             Assert.Equal(converted, Quantities.As(Quantities.From(value, origin.Unit), target.Unit), RhinoMath.SqrtEpsilon * Math.Max(1d, Math.Abs(converted)));

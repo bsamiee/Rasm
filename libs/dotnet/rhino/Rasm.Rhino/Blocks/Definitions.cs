@@ -16,8 +16,8 @@ public sealed record DefinitionMetadata(string Name) {
 
     public Option<string> UrlDescription { get; init => field = value.Bind(Conversions.Present); }
 
-    public static DefinitionMetadata Of(InstanceDefinitionGeometry definition) =>
-        new(definition.Name) { Description = Optional(definition.Description), Url = Optional(definition.Url), UrlDescription = Optional(definition.UrlDescription) };
+    public static DefinitionMetadata Of(InstanceDefinitionGeometry definition)
+        => new(definition.Name) { Description = Optional(definition.Description), Url = Optional(definition.Url), UrlDescription = Optional(definition.UrlDescription) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,8 +43,8 @@ public static class Definitions {
 
         public bool ClippingDrawing => Conversions.Present(definition.GetUserString("SectionTools")).IsSome;
 
-        public IO<UInt128> Key() =>
-            from members in IO.lift(() => Conversions.Rows(definition.GetObjects()).Map(static member => member.Geometry).Strict())
+        public IO<UInt128> Key()
+            => from members in IO.lift(() => Conversions.Rows(definition.GetObjects()).Map(static member => member.Geometry).Strict())
             from archive in IO.lift(() => definition.IsLinkedType ? ContentHash.CreateFromFile(definition.SourceArchive).Sha1ContentHash : [])
             let metadata = DefinitionMetadata.Of(definition)
             select ContentKeys.Of<InstanceDefinition>(stream => stream
@@ -61,8 +61,8 @@ public static class Definitions {
 
         // --- [PREVIEW]
 
-        public IO<Bitmap> Preview(RhinoDoc doc, Guid displayMode, DefinedViewportProjection projection, IsometricCamera camera, bool decorations, Size pixels) =>
-            new PreviewKey(doc.RuntimeSerialNumber, definition.Index, displayMode, projection, camera, decorations, pixels) switch {
+        public IO<Bitmap> Preview(RhinoDoc doc, Guid displayMode, DefinedViewportProjection projection, IsometricCamera camera, bool decorations, Size pixels)
+            => new PreviewKey(doc.RuntimeSerialNumber, definition.Index, displayMode, projection, camera, decorations, pixels) switch {
                 var key =>
                     from watched in Watched
                     from cached in IO.lift(() => s_previews.Value.Find(key))
@@ -74,8 +74,8 @@ public static class Definitions {
             };
     }
 
-    private static IO<Unit> Watched =>
-        s_watching.Exchange(static _ => true).Bind(static watching => unless(watching,
+    private static IO<Unit> Watched
+        => s_watching.Exchange(static _ => true).Bind(static watching => unless(watching,
             (Products.Released(s_watching.Exchange(static _ => false).Bind(static _ => Evicted(static _ => true)))
              >> Subscriptions.Inline<DocumentEventArgs>(static h => RhinoDoc.CloseDocument += h, static h => RhinoDoc.CloseDocument -= h)
                  .Attach(static args => Evicted(key => key.Document == args.DocumentSerialNumber))
@@ -83,6 +83,6 @@ public static class Definitions {
                  .Attach(static args => Evicted(key => key.Document == args.Document.RuntimeSerialNumber && key.Definition == args.InstanceDefinitionIndex)))
             .Scoped()).As());
 
-    private static IO<Unit> Evicted(Func<PreviewKey, bool> stale) =>
-        IO.lift(() => toSeq(s_previews.Value.Keys).Filter(stale).Strict()).Bind(static keys => Products.Each(keys.Map(static key => Products.Clear(s_previews, key)))).Map(unit);
+    private static IO<Unit> Evicted(Func<PreviewKey, bool> stale)
+        => IO.lift(() => toSeq(s_previews.Value.Keys).Filter(stale).Strict()).Bind(static keys => Products.Each(keys.Map(static key => Products.Clear(s_previews, key)))).Map(unit);
 }

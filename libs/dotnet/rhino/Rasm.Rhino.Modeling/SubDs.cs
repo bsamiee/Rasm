@@ -92,8 +92,8 @@ public abstract partial record SubDEdit {
     public IO<(SubD Geometry, Seq<ComponentIndex> Added)> Run(SubD source) => Edits.Apply(source, RunStaged);
 
     [SupportedOSPlatform("macos")]
-    internal unsafe IO<Seq<ComponentIndex>> RunStaged(SubD staged) =>
-        Native.WithGeometry([staged], () => {
+    internal unsafe IO<Seq<ComponentIndex>> RunStaged(SubD staged)
+        => Native.WithGeometry([staged], () => {
             (rasm_rhino_subd_edit_kind kind, rasm_rhino_subd_edit_parameters options, Seq<rasm_rhino_subd_component> components) = Lowered;
             using SimpleArrayInt added = new();
             fixed (rasm_rhino_subd_component* first = components.AsSpan()) {
@@ -103,8 +103,8 @@ public abstract partial record SubDEdit {
             }
         });
 
-    private (rasm_rhino_subd_edit_kind Kind, rasm_rhino_subd_edit_parameters Options, Seq<rasm_rhino_subd_component> Components) Lowered =>
-        Switch(
+    private (rasm_rhino_subd_edit_kind Kind, rasm_rhino_subd_edit_parameters Options, Seq<rasm_rhino_subd_component> Components) Lowered
+        => Switch(
             patch: static p => (rasm_rhino_subd_edit_kind.patch, new() { patch = new() { style = (byte)p.Style, edge_tag = (byte)p.Tag } }, EdgeRows(p.Edges)),
             bridge: static b => (rasm_rhino_subd_edit_kind.bridge, Join(b.From, 0d, b.Tag), EdgeRows(b.From.Edges + b.To.Edges)),
             extrude: static e => (rasm_rhino_subd_edit_kind.extrude, new() {
@@ -140,16 +140,16 @@ public abstract partial record SubDEdit {
         }, EdgeRows(edges));
     }
 
-    private static rasm_rhino_subd_edit_parameters Join(SubDChain first, double position, SubDEdgeTag tag) =>
-        new() { join = new() { first_count = (nuint)first.Edges.Count, weld_location = position, edge_tag = (byte)tag } };
+    private static rasm_rhino_subd_edit_parameters Join(SubDChain first, double position, SubDEdgeTag tag)
+        => new() { join = new() { first_count = (nuint)first.Edges.Count, weld_location = position, edge_tag = (byte)tag } };
 
     private static Seq<rasm_rhino_subd_component> EdgeRows(Seq<uint> edges) => edges.Map(static edge => Component(ComponentIndexType.SubdEdge, edge));
 
-    private static Seq<rasm_rhino_subd_component> EdgeRows(Seq<(uint Edge, bool Reversed)> edges) =>
-        edges.Map(static edge => Component(ComponentIndexType.SubdEdge, edge.Edge, edge.Reversed));
+    private static Seq<rasm_rhino_subd_component> EdgeRows(Seq<(uint Edge, bool Reversed)> edges)
+        => edges.Map(static edge => Component(ComponentIndexType.SubdEdge, edge.Edge, edge.Reversed));
 
-    private static rasm_rhino_subd_component Component(ComponentIndexType type, uint id, bool reversed = false) =>
-        new() { type = (int)type, id = (int)id, reversed = reversed };
+    private static rasm_rhino_subd_component Component(ComponentIndexType type, uint id, bool reversed = false)
+        => new() { type = (int)type, id = (int)id, reversed = reversed };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -158,8 +158,8 @@ public static class SubDs {
 
     // --- [STEPS]
 
-    public static Step<SubD> FillHole(uint boundaryEdge) =>
-        Step.Derived<SubD>(subd =>
+    public static Step<SubD> FillHole(uint boundaryEdge)
+        => Step.Derived<SubD>(subd =>
             from boundary in IO.lift(() =>
                 from held in Held(subd, [boundaryEdge])
                 from found in Boundary(Boundaries(subd), boundaryEdge)
@@ -170,8 +170,8 @@ public static class SubDs {
                 : Products.Accepted(() => subd.Faces.Add(boundary.Edges) is not null)
             select subd);
 
-    public static Step<SubD> Bridge(uint edgeA, uint edgeB) =>
-        Step.Derived<SubD>(subd =>
+    public static Step<SubD> Bridge(uint edgeA, uint edgeB)
+        => Step.Derived<SubD>(subd =>
             from rails in IO.lift(() =>
                 from held in Held(subd, [edgeA, edgeB])
                 let boundaries = Boundaries(subd)
@@ -188,26 +188,26 @@ public static class SubDs {
     [SupportedOSPlatformGuard("macos")]
     private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
 
-    private static SubDChain Shaped(Seq<SubDEdge> rows) =>
-        new(rows.Map(static edge => (edge.Id, edge.ComponentDirection)), Closed: true, None, None);
+    private static SubDChain Shaped(Seq<SubDEdge> rows)
+        => new(rows.Map(static edge => (edge.Id, edge.ComponentDirection)), Closed: true, None, None);
 
     private static Fin<Seq<int>> Held(SubD subd, Seq<uint> edges) => subd.Within(ComponentIndexType.SubdEdge, edges.Map(static edge => (int)edge));
 
-    private static Seq<(Seq<SubDEdge> Edges, bool Closed)> Boundaries(SubD subd) =>
-        toSeq(from links in SubDEdgeChain.SortEdgesIntoEdgeChains(subd, subd.Edges.Where(static edge => edge.FaceCount is 1))
+    private static Seq<(Seq<SubDEdge> Edges, bool Closed)> Boundaries(SubD subd)
+        => toSeq(from links in SubDEdgeChain.SortEdgesIntoEdgeChains(subd, subd.Edges.Where(static edge => edge.FaceCount is 1))
               let edges = links[0].RelativeFaceLeft is null ? toSeq(links) : toSeq(links).Rev().Map(static edge => (SubDEdge)edge.ReverseComponentDirection()).Strict()
               select (Edges: edges, Closed: edges.Count > 2 && edges[0].RelativeVertexFrom.Id == edges[^1].RelativeVertexTo.Id)).Strict();
 
-    private static Fin<(Seq<SubDEdge> Edges, bool Closed)> Boundary(Seq<(Seq<SubDEdge> Edges, bool Closed)> boundaries, uint edge) =>
-        boundaries.Find(boundary => boundary.Edges.Exists(link => link.Id == edge)).ToFin(Fault.Of(RhinoReason.Missing, ComponentIndexType.SubdEdge, (int)edge));
+    private static Fin<(Seq<SubDEdge> Edges, bool Closed)> Boundary(Seq<(Seq<SubDEdge> Edges, bool Closed)> boundaries, uint edge)
+        => boundaries.Find(boundary => boundary.Edges.Exists(link => link.Id == edge)).ToFin(Fault.Of(RhinoReason.Missing, ComponentIndexType.SubdEdge, (int)edge));
 
     private static Seq<SubDEdge> Rotated((Seq<SubDEdge> Edges, bool Closed) boundary, uint edge) {
         (Seq<SubDEdge> lead, Seq<SubDEdge> rest) = boundary.Edges.Span(link => boundary.Closed && link.Id != edge);
         return rest + lead;
     }
 
-    private static Option<SubDFace> Quad(SubD subd, SubDEdge a, SubDEdge b) =>
-        from up in Optional(subd.Edges.FindOrAdd(a.RelativeVertexTo, b.RelativeVertexFrom))
+    private static Option<SubDFace> Quad(SubD subd, SubDEdge a, SubDEdge b)
+        => from up in Optional(subd.Edges.FindOrAdd(a.RelativeVertexTo, b.RelativeVertexFrom))
         from down in Optional(subd.Edges.FindOrAdd(b.RelativeVertexTo, a.RelativeVertexFrom))
         from face in Optional(subd.Faces.Add([a, up, b, down]))
         select face;
@@ -215,8 +215,8 @@ public static class SubDs {
     // --- [LIMIT_SURFACE]
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Seq<SubDLimitPatch>> LimitPatches(SubD subd, SubD.NurbsSurfaceType size) =>
-        Native.WithGeometry([subd], () => {
+    public static unsafe IO<Seq<SubDLimitPatch>> LimitPatches(SubD subd, SubD.NurbsSurfaceType size)
+        => Native.WithGeometry([subd], () => {
             using SimpleArrayInt regions = new();
             using SimpleArrayGeometryPointer surfaces = new();
             rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_subd_patches_read((void*)Interop.NativeGeometryConstPointer(subd), (byte)size,
@@ -224,8 +224,8 @@ public static class SubDs {
             return status.ToFin(size, unit).Map(_ => Raised(regions.ToArray(), surfaces.ToNonConstArray()));
         });
 
-    private static Seq<SubDLimitPatch> Raised(int[] regions, GeometryBase[] surfaces) =>
-        surfaces.Length is 0 ? [] : toSeq(surfaces.Select((surface, index) => {
+    private static Seq<SubDLimitPatch> Raised(int[] regions, GeometryBase[] surfaces)
+        => surfaces.Length is 0 ? [] : toSeq(surfaces.Select((surface, index) => {
             int start = index * (regions.Length / surfaces.Length);
             int count = regions[start + 1];
             return new SubDLimitPatch(unchecked((uint)regions[start]),
@@ -233,8 +233,8 @@ public static class SubDs {
         })).Strict();
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Unit> Show(RhinoDoc document, Guid subject, Option<SubD> preview) =>
-        Native.Call<Unit>(subject, (_, _) => {
+    public static unsafe IO<Unit> Show(RhinoDoc document, Guid subject, Option<SubD> preview)
+        => Native.Call<Unit>(subject, (_, _) => {
             SubD? geometry = preview.ValueUnsafe();
             try {
                 return NativeMethods.rasm_rhino_modeling_subd_shown_set(new() { document = document.RuntimeSerialNumber, id = subject },
@@ -246,8 +246,8 @@ public static class SubDs {
 
     // --- [CHAINS]
 
-    public static IO<Seq<SubDChain>> Chains(SubD subd, ChainSeed seed) =>
-        seed.Switch(
+    public static IO<Seq<SubDChain>> Chains(SubD subd, ChainSeed seed)
+        => seed.Switch(
             subd,
             sorted: static (at, of) => IO.lift(() => Held(at, of.Edges))
                 .Bind(held => Products.Each(toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(at, held.Map(edge => at.Edges.Find(edge))))
@@ -256,8 +256,8 @@ public static class SubDs {
                 .Bind(_ => Read(at, at.Edges.Find(of.Edge), chain => chain.AddAllNeighbors(of.Direction, of.Type)))
                 .Map(static chain => Seq(chain)));
 
-    private static IO<SubDChain> Read(SubD subd, SubDEdge start, Action<SubDEdgeChain> extend) =>
-        (from chain in use(() => new SubDEdgeChain(subd, start))
+    private static IO<SubDChain> Read(SubD subd, SubDEdge start, Action<SubDEdgeChain> extend)
+        => (from chain in use(() => new SubDEdgeChain(subd, start))
          from extended in IO.lift(() => extend(chain))
          from curve in Products.Maybe(chain.ToNurbsCurve)
          from loft in Products.Maybe(chain.ToLoftCurve)

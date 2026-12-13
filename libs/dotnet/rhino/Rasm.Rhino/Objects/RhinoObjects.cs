@@ -23,8 +23,8 @@ public sealed partial class ObjectSelection {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record TransformedObjects(Transform Transform, bool ObjectsWillBeCopied, Seq<Guid> ObjectIds, Seq<Guid> GripOwnerIds, int GripCount, Option<uint> Document) {
-    public static TransformedObjects Of(RhinoTransformObjectsEventArgs args) =>
-        (Conversions.Rows(args.Objects), Conversions.Rows(args.GripOwners)) switch {
+    public static TransformedObjects Of(RhinoTransformObjectsEventArgs args)
+        => (Conversions.Rows(args.Objects), Conversions.Rows(args.GripOwners)) switch {
             var (objects, owners) => new(
                 args.Transform,
                 args.ObjectsWillBeCopied,
@@ -72,8 +72,8 @@ public static class RhinoObjects {
             }
         }
 
-        public IO<string> Description() =>
-            (from log in use(static () => new TextLog())
+        public IO<string> Description()
+            => (from log in use(static () => new TextLog())
              from described in IO.lift(() => {
                  o.Description(log);
                  return log.ToString();
@@ -82,18 +82,18 @@ public static class RhinoObjects {
 
         // --- [SUBOBJECTS]
 
-        public IO<Unit> SelectSubObjects(Seq<ComponentIndex> components, ObjectSelection selection, bool syncHighlight) =>
-            IO.lift(() => Products.Each(components, (component, index) => ObjectSelection.Get(o.SelectSubObject(component, selection.On, syncHighlight, selection.PersistentSelect)) switch {
+        public IO<Unit> SelectSubObjects(Seq<ComponentIndex> components, ObjectSelection selection, bool syncHighlight)
+            => IO.lift(() => Products.Each(components, (component, index) => ObjectSelection.Get(o.SelectSubObject(component, selection.On, syncHighlight, selection.PersistentSelect)) switch {
                 var applied => Fault.Unless(applied == selection, RhinoReason.Declined, applied, index),
             })).Map(unit);
 
-        public IO<Unit> HighlightSubObjects(Seq<ComponentIndex> components, bool highlight) =>
-            IO.lift(() => Products.Each(components, (component, index) => Fault.Unless(o.HighlightSubObject(component, highlight) == highlight, RhinoReason.Declined, component, index))).Map(unit);
+        public IO<Unit> HighlightSubObjects(Seq<ComponentIndex> components, bool highlight)
+            => IO.lift(() => Products.Each(components, (component, index) => Fault.Unless(o.HighlightSubObject(component, highlight) == highlight, RhinoReason.Declined, component, index))).Map(unit);
 
         // --- [CUTS]
 
-        public IO<Seq<(GeometryBase Geometry, ObjectAttributes Attributes)>> Sections(Tolerances tolerances, Plane plane, string name, Option<double> thickness) =>
-            from cut in Products.Of(() => thickness.Match(
+        public IO<Seq<(GeometryBase Geometry, ObjectAttributes Attributes)>> Sections(Tolerances tolerances, Plane plane, string name, Option<double> thickness)
+            => from cut in Products.Of(() => thickness.Match(
                 Some: value => (o.CreateSlices(plane, name, value, tolerances.Absolute, out ObjectAttributes[] rows), rows),
                 None: () => (o.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
             select toSeq(cut.Value).Zip(toSeq(cut.Out)).Map(static pair => (Geometry: pair.First, Attributes: pair.Second)).Strict();
@@ -101,13 +101,13 @@ public static class RhinoObjects {
 
     // --- [INTERFERENCES]
 
-    public static IO<Seq<MeshInterference>> Interferences(Seq<RhinoObject> setA, Seq<RhinoObject> setB, double distance, MeshType meshType, MeshingParameters parameters) =>
-        IO.lift(() => toSeq(MeshClash.Search(setA, setB, distance, meshType, parameters)).Filter(static found => Conversions.Present(found.IndexA).IsSome).Strict());
+    public static IO<Seq<MeshInterference>> Interferences(Seq<RhinoObject> setA, Seq<RhinoObject> setB, double distance, MeshType meshType, MeshingParameters parameters)
+        => IO.lift(() => toSeq(MeshClash.Search(setA, setB, distance, meshType, parameters)).Filter(static found => Conversions.Present(found.IndexA).IsSome).Strict());
 
     // --- [REPLACEMENT]
 
-    public static Stage<T> Replacement<T>(Func<T, IO<Unit>> commit) where T : GeometryBase =>
-        Stage.Geometry<T>() switch {
+    public static Stage<T> Replacement<T>(Func<T, IO<Unit>> commit) where T : GeometryBase
+        => Stage.Geometry<T>() switch {
             var geometry => geometry with {
                 Commit = (live, staged) =>
                     from valid in geometry.Commit(live, staged)
@@ -116,8 +116,8 @@ public static class RhinoObjects {
             },
         };
 
-    public static IO<TResult> ReplaceGeometry<T, TResult>(RhinoDoc doc, Guid id, Func<T, IO<(T Geometry, TResult Result)>> edit) where T : GeometryBase =>
-        (from live in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)).Bind(static found => Conversions.Cast<T>(found.Geometry)))
+    public static IO<TResult> ReplaceGeometry<T, TResult>(RhinoDoc doc, Guid id, Func<T, IO<(T Geometry, TResult Result)>> edit) where T : GeometryBase
+        => (from live in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)).Bind(static found => Conversions.Cast<T>(found.Geometry)))
          let stage = Replacement<T>(valid => Products.Accepted(() => doc.Objects.Replace(id, valid, ignoreModes: false)))
          from staged in Edits.Retained(live, stage.Copy(live))
          from edited in IO.env.Bind(environment =>

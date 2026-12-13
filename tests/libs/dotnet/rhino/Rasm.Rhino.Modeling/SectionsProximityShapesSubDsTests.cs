@@ -120,8 +120,8 @@ public sealed class SectionsProximityShapesSubDsTests {
     // --- [PROXIMITY]
 
     [Fact]
-    public void LineNearestReturnsTheOrthogonalProjectionAndItsParameterUnderTranslation() =>
-        ModelGrid.Point.Select(ModelGrid.Size, ModelGrid.Fraction.Where(static fraction => fraction is >= 0.1 and <= 0.9), ModelGrid.Size)
+    public void LineNearestReturnsTheOrthogonalProjectionAndItsParameterUnderTranslation()
+        => ModelGrid.Point.Select(ModelGrid.Size, ModelGrid.Fraction.Where(static fraction => fraction is >= 0.1 and <= 0.9), ModelGrid.Size)
             .Sample(static (origin, width, fraction, height) => {
                 using LineCurve line = new(origin, origin + (width * Vector3d.XAxis));
                 Point3d projected = origin + (fraction * width * Vector3d.XAxis);
@@ -135,8 +135,8 @@ public sealed class SectionsProximityShapesSubDsTests {
             });
 
     [Fact]
-    public void PointCloudSearchIncludesTheLimitItselfAndExcludesPointsJustBeyondIt() =>
-        ModelGrid.NearTolerance(ModelGrid.Model.Absolute).Select(ModelGrid.Point).Sample(static (distance, origin) => {
+    public void PointCloudSearchIncludesTheLimitItselfAndExcludesPointsJustBeyondIt()
+        => ModelGrid.NearTolerance(ModelGrid.Model.Absolute).Select(ModelGrid.Point).Sample(static (distance, origin) => {
             using PointCloud cloud = new();
             cloud.Add(origin + new Vector3d(0, 0, 40), Vector3d.YAxis);
             cloud.Add(origin, Vector3d.XAxis);
@@ -219,8 +219,8 @@ public sealed class SectionsProximityShapesSubDsTests {
     // --- [SHAPES]
 
     [Fact]
-    public void LinearRecognitionPreservesBothEndpointsInTheirOriginalOrder() =>
-        ModelGrid.CollinearTriple.Sample(static points => {
+    public void LinearRecognitionPreservesBothEndpointsInTheirOriginalOrder()
+        => ModelGrid.CollinearTriple.Sample(static points => {
             using LineCurve line = new(points.First, points.Third);
             CurveShape.Linear shape = Assert.IsType<CurveShape.Linear>(Assert.Single(CurveShape.Recognize(ModelGrid.Model, line).ToSeq()));
 
@@ -239,8 +239,8 @@ public sealed class SectionsProximityShapesSubDsTests {
     }
 
     [Fact]
-    public void CircleRecognitionIsNotAnArcAndPreservesItsCenterAndRadius() =>
-        ModelGrid.Point.Select(ModelGrid.Size).Sample(static (center, radius) => {
+    public void CircleRecognitionIsNotAnArcAndPreservesItsCenterAndRadius()
+        => ModelGrid.Point.Select(ModelGrid.Size).Sample(static (center, radius) => {
             using ArcCurve curve = new(new Circle(center, radius));
 
             CurveShape.Circular shape = Assert.IsType<CurveShape.Circular>(Assert.Single(CurveShape.Recognize(ModelGrid.Model, curve).ToSeq()));

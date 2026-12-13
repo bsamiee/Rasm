@@ -78,8 +78,8 @@ internal static unsafe class DocumentRows {
         return entry(GCHandle<StrongBox<Fin<T>>>.ToIntPtr(retained)).ToFin(subject, unit).Bind(_ => result.Value ?? Fault.Of(RhinoReason.Missing, subject));
     }
 
-    internal static void Receive<T>(void* context, Func<T> decode) where T : notnull =>
-        GCHandle<StrongBox<Fin<T>>>.FromIntPtr((nint)context).Target.Value = Try.lift(decode).Run();
+    internal static void Receive<T>(void* context, Func<T> decode) where T : notnull
+        => GCHandle<StrongBox<Fin<T>>>.FromIntPtr((nint)context).Target.Value = Try.lift(decode).Run();
 
     internal static string Text(rasm_rhino_document_text value) => value.count is 0 ? "" : new((char*)value.units, 0, checked((int)value.count));
 }
@@ -90,8 +90,8 @@ public static class Documents {
 
     // --- [SOURCES]
 
-    public static IO<T> With<T>(DocumentSource source, Func<RhinoDoc, IO<T>> body) =>
-        (from doc in source.Switch(
+    public static IO<T> With<T>(DocumentSource source, Func<RhinoDoc, IO<T>> body)
+        => (from doc in source.Switch(
                  live: static live => IO.pure(live.Doc),
                  active: static _ => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)),
                  keyed: static keyed => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(keyed.Serial))),
@@ -108,23 +108,23 @@ public static class Documents {
          from value in body(doc)
          select value).Bracket();
 
-    private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) =>
-        use(open, static held => IO.lift(held.Dispose).OnUiThread()).Uninterruptible();
+    private static IO<RhinoDoc> Owned(IO<RhinoDoc> open)
+        => use(open, static held => IO.lift(held.Dispose).OnUiThread()).Uninterruptible();
 
-    private static IO<RhinoDoc> Opened(InputPath path) =>
-        string.Equals(Path.GetExtension(path), ".rws", StringComparison.OrdinalIgnoreCase)
+    private static IO<RhinoDoc> Opened(InputPath path)
+        => string.Equals(Path.GetExtension(path), ".rws", StringComparison.OrdinalIgnoreCase)
             ? IO.lift(() => Conversions.Required(Worksession.Open(path)))
             : OperatingSystem.IsMacOS()
                 ? OpenedModel(path)
                 : IO.lift(() => Conversions.Required(RhinoDoc.Open(path, out bool _)));
 
     [SupportedOSPlatform("macos")]
-    private static IO<RhinoDoc> OpenedModel(string path) =>
-        OpenWindow(path).Bind(model => Ready(model.Document, path).OnUiThread());
+    private static IO<RhinoDoc> OpenedModel(string path)
+        => OpenWindow(path).Bind(model => Ready(model.Document, path).OnUiThread());
 
     [SupportedOSPlatform("macos")]
-    private static IO<(NSDocument Document, bool Reused)> OpenWindow(string path) =>
-        from url in use(() => NSUrl.FromFilename(path))
+    private static IO<(NSDocument Document, bool Reused)> OpenWindow(string path)
+        => from url in use(() => NSUrl.FromFilename(path))
         let controller = NSDocumentController.SharedDocumentController
         from supported in IO.lift(() => {
             string type = controller.TypeForUrl(url, out NSError error);
@@ -144,8 +144,8 @@ public static class Documents {
         select result;
 
     [SupportedOSPlatform("macos")]
-    private static IO<RhinoDoc> WorkingCopy(string path) =>
-        from model in use(
+    private static IO<RhinoDoc> WorkingCopy(string path)
+        => from model in use(
             OpenWindow(path).Bind(opened => opened.Reused
                 ? IO.fail<NSDocument>(Fault.Of(RhinoReason.Taken, path))
                 : IO.pure(opened.Document)),
@@ -154,8 +154,8 @@ public static class Documents {
         select doc;
 
     [SupportedOSPlatform("macos")]
-    private static IO<RhinoDoc> Ready(NSDocument model, string path) =>
-        (from changes in IO.lift(static () => new AsyncAutoResetEvent())
+    private static IO<RhinoDoc> Ready(NSDocument model, string path)
+        => (from changes in IO.lift(static () => new AsyncAutoResetEvent())
          let changed = IO.lift(changes.Set)
          from updated in Subscriptions.Inline<DocumentOpenEventArgs>(
              static handler => RhinoDoc.EndOpenDocumentInitialViewUpdate += handler,
@@ -198,8 +198,8 @@ public static class Documents {
                     },
                 };
 
-    public static IO<Unit> Following(Func<RhinoDoc, IO<Unit>> follow) =>
-        from scope in IO.env
+    public static IO<Unit> Following(Func<RhinoDoc, IO<Unit>> follow)
+        => from scope in IO.env
         from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
         from arrived in Arrived.Attach(serial => Products.Replace(follows, serial, IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial))).Bind(follow)).Scoped(scope))
         from closed in Subscriptions.On<DocumentEventArgs>(static h => RhinoDoc.CloseDocument += h, static h => RhinoDoc.CloseDocument -= h)
@@ -221,13 +221,13 @@ public static class Documents {
         Subscriptions.Inline<DocumentSaveEventArgs>(static handler => RhinoDoc.EndSaveDocument += handler, static handler => RhinoDoc.EndSaveDocument -= handler)
             .Choose(Save);
 
-    private static Option<DocumentSave> Save(DocumentSaveEventArgs args) =>
-        Optional(args.Document).Map(doc => OperatingSystem.IsMacOSVersionAtLeast(27)
+    private static Option<DocumentSave> Save(DocumentSaveEventArgs args)
+        => Optional(args.Document).Map(doc => OperatingSystem.IsMacOSVersionAtLeast(27)
             ? NativeSave(doc, args.FileName).ToOption().IfNone(() => Reported(doc, args))
             : Reported(doc, args));
 
-    private static DocumentSave Reported(RhinoDoc doc, DocumentSaveEventArgs args) =>
-        new(doc, new SaveDestination.Reported(args.FileName), Automatic: false, args.ExportSelected, Batch: false, None, None);
+    private static DocumentSave Reported(RhinoDoc doc, DocumentSaveEventArgs args)
+        => new(doc, new SaveDestination.Reported(args.FileName), Automatic: false, args.ExportSelected, Batch: false, None, None);
 
     [SupportedOSPlatform("macos")]
     private static unsafe Fin<DocumentSave> NativeSave(RhinoDoc doc, string reported) {
@@ -239,8 +239,8 @@ public static class Documents {
     }
 
     [SupportedOSPlatform("macos")]
-    internal static unsafe IO<(bool Accepted, DocumentSave Facts)> RunWrite(RhinoDoc doc, string target, FileWriteOptions options) =>
-        IO.lift(() => {
+    internal static unsafe IO<(bool Accepted, DocumentSave Facts)> RunWrite(RhinoDoc doc, string target, FileWriteOptions options)
+        => IO.lift(() => {
             using StringWrapper requested = new(target);
             using StringWrapper path = new();
             using StringWrapper reason = new();
@@ -266,21 +266,21 @@ public static class Documents {
     }
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<(int RecordsRemoved, nuint RemainingBytes)> CullUndo(RhinoDoc doc, uint minimum, nuint memoryBudget) =>
-        Native.Call<rasm_rhino_undo_cull>(doc.RuntimeSerialNumber, (_, result) =>
+    public static unsafe IO<(int RecordsRemoved, nuint RemainingBytes)> CullUndo(RhinoDoc doc, uint minimum, nuint memoryBudget)
+        => Native.Call<rasm_rhino_undo_cull>(doc.RuntimeSerialNumber, (_, result) =>
             NativeMethods.rasm_rhino_document_undo_cull(doc.RuntimeSerialNumber, minimum, memoryBudget, result))
             .Map(static result => (result.records_removed, result.remaining_bytes));
 
     // --- [SCRIPTS]
 
-    public static Fin<RhinoDoc> Scripted(RhinoDoc doc) =>
-        Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber))
+    public static Fin<RhinoDoc> Scripted(RhinoDoc doc)
+        => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber))
             .Bind(static open => (
                     Fault.Unless(!Command.InCommand() || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, Command.InCommand()),
                     Fault.Unless(!open.IsHeadless, RhinoReason.Unsupported, open.IsHeadless))
                 .Apply((_, _) => open)
                 .As());
 
-    public static IO<Unit> RunScript(RhinoDoc doc, string script, bool echo, Option<string> display) =>
-        IO.lift(() => Scripted(doc)).Bind(open => Products.Accepted(() => RhinoApp.RunScript(open.RuntimeSerialNumber, script, Conversions.Unset(display), echo)));
+    public static IO<Unit> RunScript(RhinoDoc doc, string script, bool echo, Option<string> display)
+        => IO.lift(() => Scripted(doc)).Bind(open => Products.Accepted(() => RhinoApp.RunScript(open.RuntimeSerialNumber, script, Conversions.Unset(display), echo)));
 }

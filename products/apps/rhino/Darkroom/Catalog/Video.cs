@@ -30,8 +30,8 @@ internal sealed partial class VideoStandard {
     AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<DarkroomReason>>]
 internal sealed partial class ScanLines {
-    static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref int value) =>
-        validationError = value >= 1 ? null : Fault.Of(DarkroomReason.LineCount, value);
+    static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref int value)
+        => validationError = value >= 1 ? null : Fault.Of(DarkroomReason.LineCount, value);
 }
 
 internal sealed record CrtDisplay(
@@ -59,13 +59,13 @@ internal sealed record CrtDisplay(
 
     private bool Lit => MaskStrength is not 0f || ScanlineDepth is not 0f || Collapse is not 0f;
 
-    private Vector2 Scales =>
-        (2f * Collapse, 1f / Lines) switch {
+    private Vector2 Scales
+        => (2f * Collapse, 1f / Lines) switch {
             var (collapse, line) => new(float.Min(1f, float.Max(2f - collapse, line)), float.Max(1f - collapse, line)),
         };
 
-    public static Fin<Option<PixelPass>> Pass(CrtDisplay state, PixelPass input, PassContext context) =>
-        !state.Lit && state.Glow.IsNone && state.Curvature is 0f ? Option<PixelPass>.None
+    public static Fin<Option<PixelPass>> Pass(CrtDisplay state, PixelPass input, PassContext context)
+        => !state.Lit && state.Glow.IsNone && state.Curvature is 0f ? Option<PixelPass>.None
             : from glowed in state.Glow.Match(
                   Some: glow => Video.Halation(state.Collapsed(input, context), Lobes(glow.Pixels(context.Extent))),
                   None: () => state.Collapsed(input, context))
@@ -73,20 +73,20 @@ internal sealed record CrtDisplay(
               from glassed in state.Curvature is 0f ? rastered : state.Glass(context.Extent).Map(glass => rastered.Through(glass))
               select Some(glassed);
 
-    private static Seq<(Vector2 Sigma, float Weight)> Lobes(double sigma) =>
-        [(new Vector2((float)sigma), NearShare), (new Vector2(float.Sqrt(17f), float.Sqrt(2f)) * (float)sigma, 1f - NearShare)];
+    private static Seq<(Vector2 Sigma, float Weight)> Lobes(double sigma)
+        => [(new Vector2((float)sigma), NearShare), (new Vector2(float.Sqrt(17f), float.Sqrt(2f)) * (float)sigma, 1f - NearShare)];
 
-    private PixelPass Collapsed(PixelPass input, PassContext context) =>
-        Collapse is 0f ? input
+    private PixelPass Collapsed(PixelPass input, PassContext context)
+        => Collapse is 0f ? input
             : input.Through(new CoordinateMap.Planar(
                 Matrix3x2.CreateScale(Vector2.One / Scales, context.Extent.Point(new Vector2(0.5f))), Sampling.Linear, (WrapMode.Black, WrapMode.Black)));
 
-    private PixelPass.Positional Rastered(PixelPass input, PassContext context) =>
-        new(input, new PositionalOperation.Raster(
+    private PixelPass.Positional Rastered(PixelPass input, PassContext context)
+        => new(input, new PositionalOperation.Raster(
             Lines, Interlaced, TelevisionSystem.Ntsc.Frame((float)Timing.At(context).TotalSeconds), Scales, Mask, Pitch.Pixels(context.Extent), MaskStrength, ScanlineDepth));
 
-    private Fin<CoordinateMap> Glass(PixelExtent extent) =>
-        from window in ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent)
+    private Fin<CoordinateMap> Glass(PixelExtent extent)
+        => from window in ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent)
         from lens in LensDistortion.Validated(-Curvature, 0d, 0d, 0d, 0d)
         select new LensProfile(lens, 0d, LensDirection.Distort, Framing, new Resampling(Sampling.Linear, WrapMode.Black)).Map(new Projection.Rectilinear(extent, window));
 }
@@ -121,22 +121,22 @@ internal sealed record AnalogVideo(
 
     private bool Speckled => (Snow is not 0f && SnowDensity is not 0f) || Hum is not 0f;
 
-    private bool Filters(PixelExtent extent) =>
-        LumaBandwidth.IsSome || ChromaBandwidth.IsSome || ChromaVertical.IsSome || ChromaPitch.Exists(pitch => pitch.Pixels(extent) > 1d)
+    private bool Filters(PixelExtent extent)
+        => LumaBandwidth.IsSome || ChromaBandwidth.IsSome || ChromaVertical.IsSome || ChromaPitch.Exists(pitch => pitch.Pixels(extent) > 1d)
         || ChromaDelay is not 0f || (Smear.IsSome && SmearMix is not 0f) || Ghost is not 0f || CrossColor is not 0f || LumaNoise is not 0f || ChromaNoise is not 0f;
 
     // --- [PIPELINE]
 
-    public static Fin<Option<PixelPass>> Pass(AnalogVideo state, PixelPass input, PassContext context) =>
-        (state.Moves, state.Filters(context.Extent), state.Speckled) is (false, false, false) ? Option<PixelPass>.None
+    public static Fin<Option<PixelPass>> Pass(AnalogVideo state, PixelPass input, PassContext context)
+        => (state.Moves, state.Filters(context.Extent), state.Speckled) is (false, false, false) ? Option<PixelPass>.None
             : from synced in state.Moves ? state.Synced(input, context) : input
               from signaled in state.Filters(context.Extent) ? state.Matrix.Decomposed(synced, context, signal => state.Signal(signal, context)) : synced
               select Some(state.Speckled ? state.Snowed(signaled, context) : signaled);
 
     // --- [SYNC]
 
-    private Fin<PixelPass> Synced(PixelPass input, PassContext context) =>
-        from taps in Gaussian.Kernel(Jitter.IsSome ? JitterPeriod.Pixels(context.Extent) * Lines / context.Extent.Height : 0d, 2d)
+    private Fin<PixelPass> Synced(PixelPass input, PassContext context)
+        => from taps in Gaussian.Kernel(Jitter.IsSome ? JitterPeriod.Pixels(context.Extent) * Lines / context.Extent.Height : 0d, 2d)
         let height = context.Extent.Height
         let side = context.Extent.ShortSide
         from offsets in PixelExtent.Validated(1, height)
@@ -152,8 +152,8 @@ internal sealed record AnalogVideo(
 
     // --- [SIGNAL]
 
-    private Fin<PixelPass> Signal(PixelPass signal, PassContext context) =>
-        from crossed in CrossColor is 0f ? signal
+    private Fin<PixelPass> Signal(PixelPass signal, PassContext context)
+        => from crossed in CrossColor is 0f ? signal
             : TelevisionSystem.Ntsc.CrossColor(signal, context.Extent.Width, Lines, TelevisionSystem.Ntsc.Frame(Now(context)), CrossColor)
         from noised in this is { LumaNoise: 0f, ChromaNoise: 0f } ? crossed
             : Video.LineNoise(crossed, context.Extent, Lines, NoiseLength.Pixels(context.Extent), LumaNoise, ChromaNoise, NoiseStream.VideoNoise.Seed(Seed, Shot(context)))
@@ -162,8 +162,8 @@ internal sealed record AnalogVideo(
         select (PixelPass)new PixelPass.Positional(
             luma, new PositionalOperation.Channels(chroma, ChannelSource.InputRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha));
 
-    private Fin<PixelPass> Luma(PixelPass signal, PixelExtent extent) =>
-        LumaBandwidth.Pixels(extent) switch {
+    private Fin<PixelPass> Luma(PixelPass signal, PixelExtent extent)
+        => LumaBandwidth.Pixels(extent) switch {
             var sigma =>
                 from band in sigma > 0d ? Rows(signal, Gaussian.Kernel(sigma)) : signal
                 from ring in sigma > 0d && Ringing is not 0f
@@ -179,8 +179,8 @@ internal sealed record AnalogVideo(
                 select ghosted,
         };
 
-    private Fin<PixelPass> Chroma(PixelPass signal, PixelExtent extent) =>
-        from coarse in ChromaPitch.Map(pitch => pitch.Pixels(extent)).Filter(static pitch => pitch > 1d).Match(
+    private Fin<PixelPass> Chroma(PixelPass signal, PixelExtent extent)
+        => from coarse in ChromaPitch.Map(pitch => pitch.Pixels(extent)).Filter(static pitch => pitch > 1d).Match(
             Some: pitch => new CellGrid(long.Max(1L, (long)double.Round(extent.Width / pitch, MidpointRounding.ToEven)), extent.Height).Means(signal)
                 .Map(PixelPass (cells) => new PixelPass.Filtered(cells, new ImageFilter.Scale(extent, Sampling.Linear))),
             None: () => signal)
@@ -192,22 +192,22 @@ internal sealed record AnalogVideo(
         from ghosted in Ghosted(delayed, extent)
         select ghosted;
 
-    private Fin<PixelPass> Ghosted(PixelPass plane, PixelExtent extent) =>
-        Ghost is 0f ? plane : Rows(plane, Video.Echo(0d, (double)GhostDelay * extent.ShortSide, Ghost));
+    private Fin<PixelPass> Ghosted(PixelPass plane, PixelExtent extent)
+        => Ghost is 0f ? plane : Rows(plane, Video.Echo(0d, (double)GhostDelay * extent.ShortSide, Ghost));
 
-    private static Fin<PixelPass> Rows(PixelPass plane, Fin<ImmutableArray<double>> taps) =>
-        taps.Map(PixelPass (kernel) => new PixelPass.Filtered(plane, new ImageFilter.Separable(kernel, [1d], WrapMode.Clamp)));
+    private static Fin<PixelPass> Rows(PixelPass plane, Fin<ImmutableArray<double>> taps)
+        => taps.Map(PixelPass (kernel) => new PixelPass.Filtered(plane, new ImageFilter.Separable(kernel, [1d], WrapMode.Clamp)));
 
-    private static PixelPass.Filtered Derivative(PixelPass plane, ImmutableArray<float> weights) =>
-        new(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
+    private static PixelPass.Filtered Derivative(PixelPass plane, ImmutableArray<float> weights)
+        => new(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
 
-    private static PixelPass Added(PixelPass plane, PixelPass other, float weight) =>
-        BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))), 1f, []).WithAlpha(plane);
+    private static PixelPass Added(PixelPass plane, PixelPass other, float weight)
+        => BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))), 1f, []).WithAlpha(plane);
 
     // --- [SNOW]
 
-    private PixelPass.Positional Snowed(PixelPass input, PassContext context) =>
-        new(input, new PositionalOperation.Snow(
+    private PixelPass.Positional Snowed(PixelPass input, PassContext context)
+        => new(input, new PositionalOperation.Snow(
             Lines, SnowLength.Pixels(context.Extent), Snow, SnowDensity, Hum, Fraction((double)HumRate * Now(context)), Matrix.Luminance, NoiseStream.VideoSnow.Seed(Seed, Shot(context))));
 
     // --- [TIME]

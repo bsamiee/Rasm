@@ -12,8 +12,8 @@ namespace Darkroom.Catalog;
 internal sealed record GradientFill(GradientKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, Seq<RampStop> Colors, GeneratedLayer Layer) : IPixelStage<GradientFill> {
     public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(1f / 2f), Presets.Grayscale, GeneratedLayer.Default);
 
-    public static Fin<Option<PixelPass>> Pass(GradientFill state, PixelPass input, PassContext context) =>
-        RampTables.Integral(state.Colors, context.Working).Map(colors => Some(state.Layer.Over(input, new PixelPass.Generated(
+    public static Fin<Option<PixelPass>> Pass(GradientFill state, PixelPass input, PassContext context)
+        => RampTables.Integral(state.Colors, context.Working).Map(colors => Some(state.Layer.Over(input, new PixelPass.Generated(
             context.Extent, new ProceduralField.RampGradient(colors, context.Encoding, state.Kind, state.Placement.Frame(context.Extent), new Vector2(state.Width, state.Height))))));
 }
 
@@ -24,8 +24,8 @@ internal sealed record CornerGradient(
     public static CornerGradient Default { get; } = new(
         new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), GeneratedLayer.Default);
 
-    public static Fin<Option<PixelPass>> Pass(CornerGradient state, PixelPass input, PassContext context) =>
-        Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.CornerColors(state.TopLeft, state.TopRight, state.BottomRight, state.BottomLeft, context.Encoding))));
+    public static Fin<Option<PixelPass>> Pass(CornerGradient state, PixelPass input, PassContext context)
+        => Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.CornerColors(state.TopLeft, state.TopRight, state.BottomRight, state.BottomLeft, context.Encoding))));
 }
 
 internal sealed record Grid(
@@ -41,8 +41,8 @@ internal sealed record Grid(
         LineWidth = ShortSideLength.Create(2f * (0.02f + (0.18f * 0.2f)) * (0.1f + (0.4f * 0.1f)) / 3f),
     };
 
-    public static Fin<Option<PixelPass>> Pass(Grid state, PixelPass input, PassContext context) =>
-        state.Placement.Frame(context.Extent) switch {
+    public static Fin<Option<PixelPass>> Pass(Grid state, PixelPass input, PassContext context)
+        => state.Placement.Frame(context.Extent) switch {
             var frame => new BrickPattern(
                     state.Cell, state.Cell * state.Aspect, state.Offset, 2, 1f, 0, state.LineWidth.Share,
                     state.Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
@@ -57,8 +57,8 @@ internal sealed record Stripes(
     : IPixelStage<Stripes> {
     public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, Presets.Grayscale, GeneratedLayer.Default, Timing.Default);
 
-    public static Fin<Option<PixelPass>> Pass(Stripes state, PixelPass input, PassContext context) =>
-        from colors in RampTables.Levels(state.Colors, context.Working)
+    public static Fin<Option<PixelPass>> Pass(Stripes state, PixelPass input, PassContext context)
+        => from colors in RampTables.Levels(state.Colors, context.Working)
         let time = state.Timing.At(context).TotalSeconds
         let travel = state.Speed * time
         let start = (state.Phase % 1f) + (travel % 1d) + (double.FusedMultiplyAdd(state.Speed, time, -travel) % 1d)

@@ -38,8 +38,8 @@ internal sealed class FrameRing : IDisposable {
 
     // --- [SUBMISSION]
 
-    internal MTLCommandBufferStatus Submit() =>
-        _lookahead ? Rotated(next: Encoded(), retired: Retired()) : Rotated(retired: Retired(), next: Encoded());
+    internal MTLCommandBufferStatus Submit()
+        => _lookahead ? Rotated(next: Encoded(), retired: Retired()) : Rotated(retired: Retired(), next: Encoded());
 
     internal Unit Verify() {
         _ = Retired();
@@ -118,8 +118,8 @@ public abstract class FramePassBenchmarks : IDisposable {
         }
     }
 
-    private protected void Start(PixelPass pass, Seq<FrameTextures> frames, Func<FrameTextures, Vector4[], bool>? holds = null, [CallerArgumentExpression(nameof(holds))] string label = "") =>
-        _ring = new FrameRing(pass, frames, MetalFixtures.Oracle(label, holds ?? (static (_, _) => true)));
+    private protected void Start(PixelPass pass, Seq<FrameTextures> frames, Func<FrameTextures, Vector4[], bool>? holds = null, [CallerArgumentExpression(nameof(holds))] string label = "")
+        => _ring = new FrameRing(pass, frames, MetalFixtures.Oracle(label, holds ?? (static (_, _) => true)));
 
     private protected virtual Unit Verified() => unit;
 
@@ -186,8 +186,8 @@ public abstract class CacheBenchmarks : IDisposable {
 internal static class MetalFixtures {
     internal static PixelExtent Texel { get; } = PixelExtent.Validated(1, 1).ThrowIfFail();
 
-    internal static IMTLDevice Device =>
-        Optional(MTLDevice.SystemDefault).ToFin(Error.New("Metal cases need an Apple silicon Metal device.")).ThrowIfFail();
+    internal static IMTLDevice Device
+        => Optional(MTLDevice.SystemDefault).ToFin(Error.New("Metal cases need an Apple silicon Metal device.")).ThrowIfFail();
 
     extension(Resolution size) {
         internal PixelExtent Extent => PixelExtent.Validated(1_920 << (int)size, 1_080 << (int)size).ThrowIfFail();
@@ -197,14 +197,14 @@ internal static class MetalFixtures {
 
     internal static Vector4[] Plate(PixelExtent extent, uint seed) => ProceduralFixtures.CreateHdrPlate(extent.Width, extent.Height, seed);
 
-    internal static Seq<FrameTextures> Plates(PixelExtent extent, Seq<uint> seeds, Option<PixelExtent> output = default) =>
-        seeds.Map(seed => Frame(extent, Plate(extent, seed), output.IfNone(extent))).Strict();
+    internal static Seq<FrameTextures> Plates(PixelExtent extent, Seq<uint> seeds, Option<PixelExtent> output = default)
+        => seeds.Map(seed => Frame(extent, Plate(extent, seed), output.IfNone(extent))).Strict();
 
-    internal static FrameTextures Frame(PixelExtent extent, ReadOnlySpan<Vector4> pixels, PixelExtent output, FrozenDictionary<GuideRole, IMTLTexture>? guides = null) =>
-        new(Texture(extent, pixels), Texture(output), guides ?? FrozenDictionary<GuideRole, IMTLTexture>.Empty);
+    internal static FrameTextures Frame(PixelExtent extent, ReadOnlySpan<Vector4> pixels, PixelExtent output, FrozenDictionary<GuideRole, IMTLTexture>? guides = null)
+        => new(Texture(extent, pixels), Texture(output), guides ?? FrozenDictionary<GuideRole, IMTLTexture>.Empty);
 
-    internal static PixelPass Data(PixelExtent extent, Vector4[] pixels) =>
-        new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => pixels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))));
+    internal static PixelPass Data(PixelExtent extent, Vector4[] pixels)
+        => new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => pixels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))));
 
     // --- [TEXTURES]
 
@@ -237,8 +237,8 @@ internal static class MetalFixtures {
         return DigestValidator.HashSpan(pixels);
     }
 
-    internal static Func<FrameTextures, ulong> Oracle(string label, Func<FrameTextures, Vector4[], bool> holds) =>
-        frame => Pixels(frame.Write) switch {
+    internal static Func<FrameTextures, ulong> Oracle(string label, Func<FrameTextures, Vector4[], bool> holds)
+        => frame => Pixels(frame.Write) switch {
             var pixels when holds(frame, pixels) => Digest(pixels),
             _ => throw new InvalidDataException($"Anti-mirage invariant violated for '{label}'."),
         };

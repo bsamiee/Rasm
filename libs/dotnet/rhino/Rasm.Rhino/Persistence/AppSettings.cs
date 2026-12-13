@@ -16,8 +16,8 @@ namespace Rasm.Rhino.Persistence;
 public sealed partial class CommandName {
     public static Fin<CommandName> Validated(string value) => TryCreate(value, out CommandName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        (validationError, value) = value.TrimOrNullify() is { } name && Command.IsValidCommandName(name) ? (default(Fault<RhinoReason>?), name) : (Fault.Of(RhinoReason.Unqualified, value), value);
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
+        => (validationError, value) = value.TrimOrNullify() is { } name && Command.IsValidCommandName(name) ? (default(Fault<RhinoReason>?), name) : (Fault.Of(RhinoReason.Unqualified, value), value);
 }
 
 [ValueObject<string>]
@@ -29,8 +29,8 @@ public sealed partial class PackageSource {
 
     public static Fin<PackageSource> Validated(string value) => TryCreate(value, out PackageSource? source, out Fault<RhinoReason>? fault) ? source : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        (validationError, value) = value.TrimOrNullify() is { } source && !source.Contains(Separator, StringComparison.Ordinal) ? (default(Fault<RhinoReason>?), source) : (Fault.Of(RhinoReason.Unqualified, value), value);
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
+        => (validationError, value) = value.TrimOrNullify() is { } source && !source.Contains(Separator, StringComparison.Ordinal) ? (default(Fault<RhinoReason>?), source) : (Fault.Of(RhinoReason.Unqualified, value), value);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,8 +39,8 @@ public static class AppSettings {
 
     // --- [COMMANDS]
 
-    public static Preference<Option<(string Macro, bool Instant)>> Alias(string name) =>
-        Of(
+    public static Preference<Option<(string Macro, bool Instant)>> Alias(string name)
+        => Of(
             IO.lift(() => Optional(CommandAliasList.FindAlias(name)).Map(static alias => (alias.Macro, alias.Instant))),
             entry => entry.Match(
                 Some: row => IO.lift(() => CommandAliasList.Update([new CommandAlias(name, row.Macro, row.Instant)], replaceAll: false)),
@@ -51,8 +51,8 @@ public static class AppSettings {
             IO.lift(static () => Duration.FromMilliseconds(CommandAliasList.InstantAliasDelayMilliseconds)),
             static delay => IO.lift(Conversions.Whole(delay, Duration.FromMilliseconds(1))).Bind(static milliseconds => IO.lift(() => { CommandAliasList.InstantAliasDelayMilliseconds = milliseconds; })));
 
-    public static Preference<Option<string>> Shortcut(KeyboardKey key, ModifierKey modifier) =>
-        Of(
+    public static Preference<Option<string>> Shortcut(KeyboardKey key, ModifierKey modifier)
+        => Of(
             IO.lift(() => toSeq(ShortcutKeySettings.GetShortcuts()).Find(row => row.Key == key && row.Modifier == modifier).Bind(static row => Conversions.Present(row.Macro))),
             macro =>
                 from accepted in IO.lift(() => Fault.Unless(macro.IsNone || ShortcutKeySettings.IsAcceptableKeyCombo(key, modifier), RhinoReason.Unsupported, (key, modifier)))
@@ -63,8 +63,8 @@ public static class AppSettings {
 
     public static Preference<Seq<CommandName>> AutoSaveBeforeCommands { get; } = Commands(FileSettings.AutoSaveBeforeCommands, FileSettings.SetAutoSaveBeforeCommands);
 
-    private static Preference<Seq<CommandName>> Commands(Func<string[]?> read, Action<string[]> write) =>
-        Of(
+    private static Preference<Seq<CommandName>> Commands(Func<string[]?> read, Action<string[]> write)
+        => Of(
             IO.lift(() => Conversions.Rows(read()).Choose(static name => Conversions.Present(name)).Traverse(CommandName.Validated).As()),
             names => IO.lift(() => write([.. names])));
 
@@ -82,22 +82,22 @@ public static class AppSettings {
                 .Traverse(PackageSource.Validated).As()),
             static sources => IO.lift(() => { PackageManagerSettings.Sources = string.Join(PackageSource.Separator, sources.Map(static source => (string)source)); }));
 
-    public static Preference<bool> SearchPath(string folder) =>
-        Of(
+    public static Preference<bool> SearchPath(string folder)
+        => Of(
             IO.lift(() => toSeq(FileSettings.GetSearchPaths()).Exists(path => string.Equals(path, folder, StringComparison.OrdinalIgnoreCase))),
             listed => listed
                 ? IO.lift(() => FolderPath.Of(folder).Bind(static existing => Conversions.Required(Conversions.Present(FileSettings.AddSearchPath(existing, Conversions.Unset(Option<int>.None)))))).Map(static _ => unit)
                 : Products.Accepted(() => FileSettings.DeleteSearchPath(folder)));
 
-    private static Preference<Option<TPath>> Location<TPath>(Func<string?> read, Action<string> write, Func<string, Fin<TPath>> located) where TPath : IConvertible<string> =>
-        Of(
+    private static Preference<Option<TPath>> Location<TPath>(Func<string?> read, Action<string> write, Func<string, Fin<TPath>> located) where TPath : IConvertible<string>
+        => Of(
             IO.lift(() => Conversions.Present(read()).Traverse(located).As()),
             path => IO.lift(() => write(Conversions.Unset(path.Map(static held => held.ToValue())))).OnUiThread());
 
     // --- [NUDGES]
 
-    public static Preference<(Length Nudge, Length Ctrl, Length Shift)> NudgeSteps(RhinoDoc doc) =>
-        Of(
+    public static Preference<(Length Nudge, Length Ctrl, Length Shift)> NudgeSteps(RhinoDoc doc)
+        => Of(
                 IO.lift(static () => (Nudge: ModelAidSettings.NudgeKeyStep, Ctrl: ModelAidSettings.CtrlNudgeKeyStep, Shift: ModelAidSettings.ShiftNudgeKeyStep)),
                 static steps => IO.lift(() => { (ModelAidSettings.NudgeKeyStep, ModelAidSettings.CtrlNudgeKeyStep, ModelAidSettings.ShiftNudgeKeyStep) = steps; }))
             .Map(

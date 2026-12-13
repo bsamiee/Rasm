@@ -21,8 +21,8 @@ public class ArchivesBenchmarks {
     [ParamsSource(nameof(Cases))]
     public ArchivesCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<ArchivesCase> Cases() =>
-        from objects in new[] { 100, 10_000 }
+    public static IEnumerable<ArchivesCase> Cases()
+        => from objects in new[] { 100, 10_000 }
         from regime in new[] { ArchivesRegime.Resolved, ArchivesRegime.Dangling }
         select new ArchivesCase($"{objects}-{regime.ToString().ToLowerInvariant()}", objects, regime);
 

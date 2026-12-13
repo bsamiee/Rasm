@@ -21,8 +21,8 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
 
     // --- [CHECKS]
 
-    public static IO<Preflight> Check(QueueContext context, RhinoDoc doc, QueuePlan plan, QueueTarget target) =>
-        from statistics in DocumentStatistics.Read(doc)
+    public static IO<Preflight> Check(QueueContext context, RhinoDoc doc, QueuePlan plan, QueueTarget target)
+        => from statistics in DocumentStatistics.Read(doc)
         from links in Links.Closure(new LinkedModel.Opened(doc.RuntimeSerialNumber))
         let prompts = doc.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt
         from named in NamedTable.Read(doc, [NamedViews.Table, Snapshots.Table])
@@ -44,23 +44,23 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
 
     // --- [READS]
 
-    private static Seq<Error> Entered(RhinoDoc doc, Seq<NamedEntry> named, QueueEntry<Unit> entry, int index) =>
-        (Held(doc, named, entry.Queued) ? [] : Seq<Error>(Fault.Of(DarkroomReason.Unviewed, entry.Queued.Label, index)))
+    private static Seq<Error> Entered(RhinoDoc doc, Seq<NamedEntry> named, QueueEntry<Unit> entry, int index)
+        => (Held(doc, named, entry.Queued) ? [] : Seq<Error>(Fault.Of(DarkroomReason.Unviewed, entry.Queued.Label, index)))
         + (entry.Queued.Overscan is 0d || entry.Queued.Source is RenderSettings.RenderingSources.ActiveViewport
             ? []
             : Seq<Error>(Fault.Of(DarkroomReason.Overscan, entry.Queued.Label, index)))
         + entry.Rendered.Match(Succ: static _ => Seq<Error>(), Fail: error => Seq<Error>(Fault.Of(DarkroomReason.Unsized, entry.Queued.Label, index, error)));
 
-    private static bool Held(RhinoDoc doc, Seq<NamedEntry> named, QueuedEntry entry) =>
-        entry.Source switch {
+    private static bool Held(RhinoDoc doc, Seq<NamedEntry> named, QueuedEntry entry)
+        => entry.Source switch {
             RenderSettings.RenderingSources.ActiveViewport => doc.Views.ActiveView is not null,
             RenderSettings.RenderingSources.SpecificViewport => entry.View.Exists(name => doc.Views.Find(name, compareCase: false) is not null),
             RenderSettings.RenderingSources.NamedView => entry.View.Exists(name => NamedViews.Table.Find(named, name).IsSome),
             RenderSettings.RenderingSources.SnapShot => entry.View.Exists(name => Snapshots.Table.Find(named, name).IsSome),
         };
 
-    private static IO<Disk> Measured(RhinoDoc doc, QueuePlan plan, QueueTarget target) =>
-        from saved in IO.lift(() => Conversions.Present(doc.Path))
+    private static IO<Disk> Measured(RhinoDoc doc, QueuePlan plan, QueueTarget target)
+        => from saved in IO.lift(() => Conversions.Present(doc.Path))
         from output in plan.Capture.Folder.Of(saved)
             .Traverse(folder => target.RendersHere ? Volume.Of(folder).Map(static volume => Some(volume)) : IO.pure(Option<Volume>.None))
             .As()
@@ -69,22 +69,22 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
             : IO.pure(Option<Fin<Volume>>.None)
         select new Disk(output, package);
 
-    private static Textures Textured(RhinoDoc doc) =>
-        Conversions.Rows(doc.Materials).Filter(static material => !material.IsDeleted).Strict() switch {
+    private static Textures Textured(RhinoDoc doc)
+        => Conversions.Rows(doc.Materials).Filter(static material => !material.IsDeleted).Strict() switch {
             var materials => new Textures(
                 Paths(materials).Filter(path => Conversions.Present(Utilities.FindFile(doc, path)).IsNone),
                 Paths(materials.Filter(static material => Conversions.Present(material.RenderMaterialInstanceId).IsNone))),
         };
 
-    private static Seq<string> Paths(Seq<Material> materials) =>
-        materials.Bind(static material => Conversions.Rows(material.GetTextures())).Choose(static texture => Conversions.Present(texture.FileName)).Distinct().Strict();
+    private static Seq<string> Paths(Seq<Material> materials)
+        => materials.Bind(static material => Conversions.Rows(material.GetTextures())).Choose(static texture => Conversions.Present(texture.FileName)).Distinct().Strict();
 
     // --- [JUDGMENT]
 
     private static Preflight Judged(
         QueueTarget target, QueuePlan plan, RhinoDoc doc, Seq<NamedEntry> named, DocumentStatistics statistics, LinkClosure links, bool prompts,
-        Option<Seq<RenderWindow.StandardChannels>> channels, Option<RunState> run, Host host, Disk disk, Textures textures, MissingFontReading fonts) =>
-        new(
+        Option<Seq<RenderWindow.StandardChannels>> channels, Option<RunState> run, Host host, Disk disk, Textures textures, MissingFontReading fonts)
+        => new(
             (plan.Entries.IsEmpty ? Seq<Error>(Fault.Of(DarkroomReason.Empty, doc.Name)) : [])
             + plan.Entries.Map((entry, index) => Entered(doc, named, entry, index)).Flatten()
             + disk.Output.Match(Succ: static held => held.ToSeq().Bind(static volume => volume.Refusals(None)), Fail: static error => Seq(error))
@@ -113,8 +113,8 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
     private static Option<string> Stored(LinkedModel model) => model.Switch(opened: static _ => Option<string>.None, stored: static stored => Some(stored.Path));
 
     private sealed record Host(Guid Renderer, Guid RhinoRender, bool Installed, bool SafeMode, bool AutoSaved, Seq<uint> Untitled) {
-        public static IO<Host> Read =>
-            Cycles.PlugInId.Bind(static rhinoRender => IO.lift(() => Utilities.DefaultRenderPlugInId switch {
+        public static IO<Host> Read
+            => Cycles.PlugInId.Bind(static rhinoRender => IO.lift(() => Utilities.DefaultRenderPlugInId switch {
                 var renderer => new Host(
                     renderer,
                     rhinoRender,
@@ -130,13 +130,13 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
     private sealed record Volume(string Folder, bool Writable, Option<long> Free) {
         private const long Floor = 256L << 20;
 
-        public Seq<Error> Refusals(Option<long> copy) =>
-            (Writable ? [] : Seq<Error>(Fault.Of(RhinoReason.Unwritable, Folder)))
+        public Seq<Error> Refusals(Option<long> copy)
+            => (Writable ? [] : Seq<Error>(Fault.Of(RhinoReason.Unwritable, Folder)))
             + Free.Filter(static free => free < Floor).Map<Error>(free => Fault.Of(DarkroomReason.Reserve, (Folder, free, Floor))).ToSeq()
             + (from free in Free from size in copy where size > free select (Error)Fault.Of(DarkroomReason.Space, (Folder, free, size))).ToSeq();
 
-        public static IO<Volume> Of(string folder) =>
-            IO.lift(() => toSeq(LanguageExt.List.unfold(Some(new DirectoryInfo(folder)), static current =>
+        public static IO<Volume> Of(string folder)
+            => IO.lift(() => toSeq(LanguageExt.List.unfold(Some(new DirectoryInfo(folder)), static current =>
                 current.Map(static held => (held, Optional(held.Parent))))).Find(static parent => parent.Exists)).Bind(found => found.Match(
                 Some: existing => IO.lift(() => Some(new DriveInfo(existing.FullName).AvailableFreeSpace))
                     .Catch(static error => error.HasException<ArgumentException>(), static _ => IO.pure(Option<long>.None))

@@ -80,8 +80,8 @@ internal sealed record ParticleField(
     public static Seq<(string Name, Func<ParticleField, ParticleField> Look)> Looks { get; } = [
         (nameof(Rain), static _ => Rain), (nameof(Snow), static _ => Snow), (nameof(Sparks), static _ => Sparks), (nameof(CellRain), static _ => CellRain), (nameof(Starfield), static _ => Starfield)];
 
-    public static Fin<Option<PixelPass>> Pass(ParticleField state, PixelPass input, PassContext context) =>
-        state.Cells.IsEmpty || state.Layers < 1 || state.Aperture.Obstruction is 1d || (!state.Covering && state.Radiance.IsNone) ? Option<PixelPass>.None
+    public static Fin<Option<PixelPass>> Pass(ParticleField state, PixelPass input, PassContext context)
+        => state.Cells.IsEmpty || state.Layers < 1 || state.Aperture.Obstruction is 1d || (!state.Covering && state.Radiance.IsNone) ? Option<PixelPass>.None
             : from colors in RampTables.Of(state.Colors, context.Working)
               from coating in RampTables.Of(state.Coating, context.Working)
               select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Particles(

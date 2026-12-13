@@ -29,8 +29,8 @@ public sealed record DocumentStatistics(
 
     // --- [READS]
 
-    public static IO<DocumentStatistics> Read(RhinoDoc doc) =>
-        (IO.lift(() => ObjectTarget.All(doc.Objects, ObjectType.AnyObject)
+    public static IO<DocumentStatistics> Read(RhinoDoc doc)
+        => (IO.lift(() => ObjectTarget.All(doc.Objects, ObjectType.AnyObject)
              .Map(found => (
                  Kind: found.ObjectType, found.Attributes.Space, found.Attributes.Mode,
                  Layer: doc.Layers[found.Attributes.LayerIndex].Id,
