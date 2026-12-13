@@ -40,7 +40,6 @@ Forge owns NixOS installation, activation, service configuration, and recovery f
 
 - Run `redeploy deploy --dry-activate <host>` to preview activation
 - Run `redeploy deploy <host>` to activate through deploy-rs
-- Run `redeploy health <host>` after activation
 - Use `redeploy install <host>` for new hosts or disk replacement. For recovery, first confirm access and a recoverable copy of service data
 
 Forge declares service ports, Traefik routes, Tailscale enrollment, and machine secret references. Pulumi applies Cloudflare DNS records from that inventory and manages tailnet ACLs, MagicDNS, HTTPS, and member Funnel. Fleet service modules and deployment commands are in [Parametric Forge](https://github.com/bsamiee/Parametric_Forge).

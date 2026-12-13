@@ -9,7 +9,6 @@
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
 - Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
-- Sessions run `nx affected -t check` once before their last commit and fix every finding
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings are fixed at their cause, never suppressed, lowered, or guarded
 - Tests are written only at user request

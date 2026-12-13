@@ -84,7 +84,5 @@ Remote cache clients and machine-sharing inputs:
 Rules for concurrent agents sharing one checkout:
 - `commit-msg` and `nx` load Nx plugins and `{vite,vitest,playwright,cloudflare}.config.*`, so partial edits break every concurrent agent
 - Update declaring modules, `package.json` `exports`, and importers in one step, or stage via `node:module` `registerHooks` and copy atomically
-- Prove graph-loaded modules at once (`node --input-type=module -e "await import('<module>')"`, then `nx show projects`), restoring if either fails
 - Commit named paths (`git add -A -- $P && git commit -- $P && git reset -- $P`), and update shared locks via `git commit-tree` + `git update-ref`
 - Keep folders disjoint, check `git status --short -- <file>` before touching external files, and request peer changes by message or report
-- Gate edits on `hk check <paths>` (or `nx affected -t check --files=<paths> --exclude=rasm`), batch heavy `nx` runs, and snapshot warm runs

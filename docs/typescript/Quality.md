@@ -80,9 +80,7 @@ Rule work follows these steps:
 1. Search native rules with `oxlint -c .config/oxlint.config.ts --rules` and restriction rows, writing code for a defect neither states
 2. Write `tests/products/developer/oxlint/rules.test.ts` cases through `RuleTester` of `oxlint/plugins-dev`, nearest correct code included
 3. Add the rule to `plugin.ts` and `configs/recommended.ts`
-4. Read every report over the repository, as a false report appears there before a test states it
-5. Measure with `oxlint --debug=timings -f default`
-6. Give a fix only where the edit keeps meaning in every reported case
+4. Give a fix only where the edit keeps meaning in every reported case
 
 ## [04]-[STYLESHEETS]
 

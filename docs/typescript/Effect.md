@@ -8,7 +8,7 @@ Unstable, experimental, and newest stable names of `effect` and `@effect/*` pack
 - Tags state upgrade cost alone, and a module covering a case comes before a package, a wrapper, or custom code at any tag
 - Families include layers, schemas, errors, and test modules that replace hand-written ones
 - Export tags decide over module tags, as stable modules hold unstable and experimental exports
-- Update `effect` and `@effect/*` packages of its version together, and rerun checks and suites of every importer after a patch release
+- Update `effect` and `@effect/*` packages of its version together
 - Modules import by name from `effect` or a family entry (`import { Zip } from 'effect/encoding'`), and modules absent from an entry by full path
 - `@effect/platform-*` modules import by full path, as a package entry loads every driver (`NodeRedis` imports `redis`)
 

@@ -52,15 +52,15 @@ Settings with an owner outside their linter:
 
 `hk` and Nx run the same tools over different input:
 
-| [INDEX] | [FACT]    | [HK]                                                | [NX]                                                  |
-| :-----: | :-------- | :-------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Unit      | Changed file                                        | Project target                                        |
-|  [02]   | Selection | Step `glob` over files Git reports                  | Declared inputs and project graph                     |
-|  [03]   | Order     | Step `depends`                                      | Target `dependsOn`, builds of dependencies first      |
-|  [04]   | Cache     | None                                                | Local and remote, by input hash                       |
-|  [05]   | Writes    | Fixes and formatting                                | Declared outputs                                      |
-|  [06]   | Finds     | Defects visible in one file and its type program    | Consumers a change breaks, unused code, bad packages  |
-|  [07]   | Run       | `hk fix <paths>` while editing, hook at each commit | `nx affected -t check` before a session's last commit |
+| [INDEX] | [FACT]    | [HK]                                                | [NX]                                                 |
+| :-----: | :-------- | :-------------------------------------------------- | :--------------------------------------------------- |
+|  [01]   | Unit      | Changed file                                        | Project target                                       |
+|  [02]   | Selection | Step `glob` over files Git reports                  | Declared inputs and project graph                    |
+|  [03]   | Order     | Step `depends`                                      | Target `dependsOn`, builds of dependencies first     |
+|  [04]   | Cache     | None                                                | Local and remote, by input hash                      |
+|  [05]   | Writes    | Fixes and formatting                                | Declared outputs                                     |
+|  [06]   | Finds     | Defects visible in one file and its type program    | Consumers a change breaks, unused code, bad packages |
+|  [07]   | Run       | `hk fix <paths>` while editing, hook at each commit | CI rows over affected projects                       |
 
 Placement rules:
 - Formatters and checkers reading one file are `hk` steps alone, and CI runs each step over files changed since its base
