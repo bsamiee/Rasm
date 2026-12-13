@@ -264,10 +264,10 @@ it.effect(
 );
 
 it.effect.each([
-    { label: 'open window', local: true, inbound: true, fault: undefined, fallback: template, status: 'message', templates: [], writes: ['ok'], open: true },
-    { label: 'locally closed window', local: true, inbound: false, fault: undefined, fallback: template, status: 'template', templates: [template], writes: [], open: false },
-    { label: 'provider reports expiry', local: false, inbound: true, fault: new ChatError.Forbidden({ detail: WhatsAppChat.outsideWindow }), fallback: template, status: 'template', templates: [template], writes: ['Forbidden'], open: false },
-    { label: 'closed without an approved template', local: true, inbound: false, fault: undefined, fallback: undefined, status: 'WindowExpired', templates: [], writes: [], open: false },
+    { label: 'open window', local: true, inbound: 1, fault: undefined, fallback: template, status: 'message', templates: [], writes: ['ok'], open: true },
+    { label: 'locally closed window', local: true, inbound: 0, fault: undefined, fallback: template, status: 'template', templates: [template], writes: [], open: false },
+    { label: 'provider reports expiry', local: false, inbound: 1, fault: new ChatError.Forbidden({ detail: WhatsAppChat.outsideWindow }), fallback: template, status: 'template', templates: [template], writes: ['Forbidden'], open: false },
+    { label: 'closed without an approved template', local: true, inbound: 0, fault: undefined, fallback: undefined, status: 'WindowExpired', templates: [], writes: [], open: false },
 ])(
     'chooses WhatsApp transport for $label',
     Effect.fnUntraced(
@@ -286,9 +286,7 @@ it.effect.each([
                     ),
             });
             const store = yield* WhatsApp.CustomerWindow.make({ storeId: 'send', enforceLocalWindow: local });
-            if (inbound) {
-                yield* store.recordInbound(thread);
-            }
+            yield* Effect.replicateEffect(store.recordInbound(thread), inbound, { discard: true });
             yield* Option.fromUndefinedOr(fault).pipe(
                 Option.map((reason) => fake.failNext('post', reason)),
                 Effect.transposeOption,
