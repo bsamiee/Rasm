@@ -192,6 +192,22 @@
           cache = "@root@/.cache";
           artifacts = "@root@/.artifacts";
           colimaHome = "${cache}/colima";
+          colimaTemplate =
+            pkgs.runCommand "colima.yaml" { nativeBuildInputs = [ pkgs.yq-go ]; }
+              ''yq '. * load("${
+                (pkgs.formats.yaml { }).generate "colima-departures.yaml" {
+                  cpu = 8;
+                  memory = 8;
+                  disk = 20;
+                  vmType = "vz";
+                  rosetta = true;
+                  portForwarder = "grpc";
+                  autoActivate = false;
+                  sshConfig = false;
+                  mounts = null;
+                  docker.log-driver = "local";
+                }
+              }")' ${pkgs.local.colima.src}/embedded/defaults/colima.yaml >"$out"'';
 
           # --- [GRAMMARS] -------------------------------------------------------------------
 
@@ -546,8 +562,6 @@
                 pkgs.local.jscpd
                 pkgs.claude-code
                 pkgs.local.docker-client
-                pkgs.coreutils
-                pkgs.flock
                 pkgs.regctl
                 pkgs.openssh
                 pkgs.zsh
@@ -581,9 +595,12 @@
                   COLIMA_HOME = colimaHome;
                   COLIMA_CACHE_HOME = "${colimaHome}/downloads";
                   COLIMA_PROFILE = projectName;
+                  COLIMA_SAVE_CONFIG = "false";
+                  LIMA_HOME = null;
                   DOCKER_HOST = "unix://${colimaHome}/${projectName}/docker.sock";
                   TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "/var/run/docker.sock";
                 };
+                setup.colima = ''${lib.getExe' pkgs.coreutils "ln"} -sfn ${colimaTemplate} "$(colima template --print)"'';
               };
 
               swift.setup = {

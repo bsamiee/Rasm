@@ -10,9 +10,6 @@
         },
         {
             "path": "../../../../../products/developer/nx/docker"
-        },
-        {
-            "path": "../../../../../libs/typescript/developer/nx"
         }
     ]
 }

@@ -1,6 +1,5 @@
 import { join, posix, resolve } from 'node:path';
 import { env } from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { detectPackageManager, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
@@ -33,18 +32,18 @@ const engineTarget = ({
     command,
     description,
     help,
-    readyWhen,
+    dependsOn,
 }: {
     readonly verb: 'serve' | 'upgrade';
     readonly command: readonly string[];
     readonly description: string;
     readonly help: NonNullable<NonNullable<TargetConfiguration['metadata']>['help']>;
-    readonly readyWhen?: NonNullable<TargetConfiguration['readyWhen']>;
+    readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>;
 }) => ({
     verb,
     ...(verb === 'upgrade' && { tool: 'colima' }),
     technology: 'docker',
-    target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(readyWhen && { continuous: true, readyWhen }), metadata: { description, help } } satisfies TargetConfiguration,
+    target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(dependsOn && { dependsOn }), metadata: { description, help } } satisfies TargetConfiguration,
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -54,8 +53,6 @@ const plugin = Plugin({
     glob: '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
     options: Schema.Struct({
         clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['testcontainers', '@pulumi/docker']))),
-        memory: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-        disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         tag: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('docker'))),
     }),
     nodes: (_missed, context) => {
@@ -64,32 +61,30 @@ const plugin = Plugin({
         return (file) =>
             Match.value(file).pipe(
                 Match.when('nx.json', () => {
-                    const script = fileURLToPath(import.meta.resolve('@rasm/nx-docker/colima.bash'));
-                    const resources = (['memory', 'disk'] as const).flatMap((flag) => Array.fromNullishOr(context.options[flag]).map((value) => `--${flag}=${value}`));
-                    const colima = (action: 'serve' | 'upgrade' | 'clean' | 'reset') => ['bash', script, action, ...(action === 'reset' ? [] : resources)] as const;
+                    const start = ['colima', 'start'];
                     const base = { name: 'docker', metadata: { technologies: ['docker'] } };
                     const colimaProject = {
                         ...base,
                         targets: [
                             engineTarget({
                                 verb: 'serve',
-                                command: colima('serve'),
-                                description: 'Shares the workspace Colima VM across Nx runs and releases it after the last dependent task',
+                                command: start,
+                                description: 'Starts the workspace Colima VM from its template, or leaves the running VM in place',
                                 help: { command: 'colima start --help', example: { args: ['--verbose'] } },
-                                readyWhen: { logMatches: 'Docker Engine ready' },
                             }),
                             engineTarget({
                                 verb: 'upgrade',
-                                command: colima('upgrade'),
-                                description: 'Updates the container runtime in the idle workspace Colima VM',
+                                command: ['colima', 'update'],
+                                dependsOn: [context.targetName('serve')],
+                                description: 'Updates the container runtime in the workspace Colima VM',
                                 help: { command: 'colima update --help', example: { args: [] } },
                             }),
                         ],
                         clean: {
-                            commands: [{ command: colima('clean'), forwardAllArgs: false }],
-                            configurations: { cache: { commands: [{ command: colima('reset'), forwardAllArgs: false }] } },
+                            commands: [start, ['docker', 'system', 'prune', '--all', '--force']],
+                            configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'], ...Option.toArray(readEnv('COLIMA_CACHE_HOME')).map(() => ['colima', 'prune', '--force'])] } },
                             metadata: {
-                                description: 'Prunes unused images and build cache, or deletes the idle workspace VM and its data under the cache configuration',
+                                description: 'Prunes unused images, build cache, stopped containers, and networks, or under the cache configuration deletes the workspace VM with its data and prunes the downloads COLIMA_CACHE_HOME names',
                                 help: { command: 'colima delete --help', example: { args: [] } },
                             },
                         },
@@ -108,7 +103,7 @@ const plugin = Plugin({
                     const engine = [...Option.toArray(readEnv('COLIMA_HOME')).map((at) => [at, colimaProject] as const), ...Option.toArray(readEnv('CACHE_DIR')).map((at) => [join(at, 'docker'), serviceProject] as const)]
                         .map(([at, project]) => [context.relativize(resolve(context.workspaceRoot, at)), project] as const)
                         .find(([root]) => NxWorkspace.isContained(root) && root !== '.');
-                    return { ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }), sources: ['nx.json'], environment: ['COLIMA_HOME', 'CACHE_DIR'] };
+                    return { ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }), sources: ['nx.json'], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] };
                 }),
                 Match.when(
                     (at) => !context.isProject(posix.dirname(at)),
