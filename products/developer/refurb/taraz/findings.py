@@ -5,7 +5,6 @@ from typing import override, Protocol
 
 from mypy.nodes import Context, Expression, MemberExpr, MypyFile, RefExpr
 from mypy.types import get_proper_type, Type
-
 from refurb.checks.common import extract_typeinfo, get_mypy_type
 from refurb.error import Error
 
@@ -60,4 +59,4 @@ def spelled(file: MypyFile, node: Context) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("Declared", "Finding", "called", "fullname", "spelled")
+__all__ = ("Finding", "called", "fullname", "spelled")

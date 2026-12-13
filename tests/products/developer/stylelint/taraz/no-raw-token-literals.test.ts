@@ -101,12 +101,22 @@ testRule({
             endLine: 1,
             endColumn: 80,
         },
+        {
+            description: 'typed attribute fallback containing a raw color',
+            code: '.card{--tint:attr(data-tint type(<color>),oklch(50% 0.1 200deg));}',
+            message: `Unexpected raw token literal "oklch(50% 0.1 200deg)" in custom property "--tint" outside token layers (${RULE_NAME})`,
+            line: 1,
+            column: 43,
+            endLine: 1,
+            endColumn: 64,
+        },
     ],
 });
 
 testRule({
     description: 'respects allowRelativeColors: false',
     config: [true, { allowRelativeColors: false }],
+    accept: [{ description: 'custom function with an argument named from', code: '.card{--v:--custom(from var(--v));}' }],
     reject: [
         {
             description: 'rejects relative color over var() when allowRelativeColors is false',
@@ -126,6 +136,7 @@ testRule({
     accept: [
         { description: 'hex ignored when delegated to color-no-hex', code: '@layer components { .card { --tint: #ffffff; } }' },
         { description: 'named color ignored when delegated to color-named', code: '@layer components { .card { --tint: rebeccapurple; } }' },
+        { description: 'environment names are not color values', code: '.card { --tint: env(red, var(--accent)); }' },
     ],
     reject: [
         {

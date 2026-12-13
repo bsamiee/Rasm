@@ -13,7 +13,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal;
 using Rasm.Rhino;
-using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Render.Sessions;
 using Rasm.Rhino.Render.Settings;
 using Rhino;

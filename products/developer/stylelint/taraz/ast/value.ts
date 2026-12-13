@@ -4,7 +4,7 @@ import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isFunctionN
 import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, isTokenWhitespace, type TokenIdent, tokenize, TokenType } from '@csstools/css-tokenizer';
 import { type CustomMedia, isCustomMedia, isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
-import { Array, Data, Filter, Number, Option, Predicate, pipe, Record, Result } from 'effect';
+import { Array, Data, Filter, Option, Predicate, pipe, Record, Result } from 'effect';
 import { type AtRule, Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 
@@ -254,20 +254,18 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     // --- [FIXES]
 
-    readonly #shifts = new Map<number, number>();
+    #shifts?: Map<number, number>;
 
     fix(...edits: readonly (ReturnType<typeof Value.span> & { readonly text: string })[]): () => void {
         return () => {
+            const shifts = (this.#shifts ??= new Map());
             const next = edits.reduceRight((source, { start, end, text }) => {
-                const shift = Number.sumAll(
-                    this.#shifts
-                        .entries()
-                        .filter(([offset]) => offset <= start)
-                        .map(([, length]) => length),
-                );
+                const shift = shifts.entries().reduce((total, [offset, length]) => (offset <= start ? total + length : total), 0);
                 return `${source.slice(0, start + shift)}${text}${source.slice(end + shift)}`;
             }, Value.#source(this.node));
-            edits.forEach(({ start, end, text }) => this.#shifts.set(end, text.length - (end - start)));
+            edits.forEach(({ start, end, text }) => {
+                shifts.set(end, text.length - (end - start));
+            });
             this.node.assign(this.node instanceof Declaration ? { value: next } : { params: next });
         };
     }

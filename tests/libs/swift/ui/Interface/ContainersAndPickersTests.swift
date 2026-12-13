@@ -12,37 +12,13 @@ internal import TestingSupport
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite struct ContainersAndPickersTests {
-    @MainActor @Test func fittedScrollHostFitsShortContentWithoutFlashingMaximumHeight() {
-        let shortPanel = ScrollHost(style: ScrollViewportStyle(sizing: .fitted(maxHeight: 960), floatingAccessories: [.topHeader, .bottomFooter])) {
-            VStack(spacing: 8) {
-                Text(verbatim: "Row 1")
-                Text(verbatim: "Row 2")
-            }
-        } header: {
-            Text(verbatim: "Header")
-        } footer: {
-            Text(verbatim: "Footer")
-        }
-
-        let cappedPanel = ScrollHost(style: .fitted(maxHeight: 120)) { VStack(spacing: 4) { ForEach(0..<40, id: \.self) { index in Text(verbatim: "Item \(index)").frame(height: 24) } } }
-
-        let contentAndFooterPanel = ScrollHost(style: ScrollViewportStyle(sizing: .fitted(maxHeight: 960), floatingAccessories: [.bottomFooter])) {
-            Text(verbatim: "Account Row")
-        } footer: {
-            Text(verbatim: "Status Footer")
-        }
-
+    @MainActor @Test func fittedScrollHeightIncludesAccessoriesAndCapsLongContent() {
+        let content = ScrollView { Color.clear.frame(width: 120, height: 88) }
+        let panel = content.safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 16) }.safeAreaBar(edge: .bottom, spacing: 0) { Color.clear.frame(height: 20) }
         let renderer = ViewRendering()
-        let shortHost = renderer.host(shortPanel)
-        let cappedHost = renderer.host(cappedPanel)
-        let relayHost = renderer.host(contentAndFooterPanel)
-
-        let shortHeight = shortHost.fittingSize.height
-        let cappedHeight = cappedHost.fittingSize.height
-        let relayHeight = relayHost.fittingSize.height
-        #expect((1..<300).contains(shortHeight))
-        #expect((119...121).contains(cappedHeight))
-        #expect((1..<200).contains(relayHeight))
+        expectNoDifference(renderer.host(content.fittedScrollHeight(maxHeight: 960)).fittingSize.height, 88)
+        expectNoDifference(renderer.host(panel.fittedScrollHeight(maxHeight: 960)).fittingSize.height, 124)
+        expectNoDifference(renderer.host(panel.fittedScrollHeight(maxHeight: 100)).fittingSize.height, 100)
     }
 
     @MainActor @Test func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {

@@ -46,7 +46,6 @@ from mypy.nodes import (
 from mypy.typeops import try_getting_instance_fallback
 from mypy.types import get_proper_type, Instance, Type, TypeType
 from mypy.util import correct_relative_import, split_target
-
 from refurb.checks.common import get_mypy_type
 from refurb.error import Error
 from refurb.settings import Settings
@@ -182,7 +181,7 @@ def _index(_builtins: MypyFile | None, roots: tuple[Path, ...], mypy_args: tuple
         for module, found in nodes.items()
         for statement in found
         for alias, target in (
-            tuple((alias.asname or root, alias.name if alias.asname else root) for alias in statement.names for root in (alias.name.partition(".")[0],))
+            tuple((alias.asname, alias.name) if alias.asname is not None else (root, root) for alias in statement.names for root in (alias.name.partition(".")[0],))
             if isinstance(statement, ast.Import)
             else tuple((alias.asname or alias.name, f"{origin(module, statement)}.{alias.name}") for alias in statement.names)
             if isinstance(statement, ast.ImportFrom)

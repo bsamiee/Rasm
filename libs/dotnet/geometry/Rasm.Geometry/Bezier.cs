@@ -79,21 +79,22 @@ public sealed partial class HomogeneousGrid {
         double[] storage = power.ToColumnMajorArray();
         Span<double> coefficients = storage;
         for (int column = 0; column < columns; column++)
-            Convert(coefficients.Slice(column * rows, rows), 1, u);
+            Substitute(coefficients.Slice(column * rows, rows), 1, u);
         for (int row = 0; row < rows; row++)
-            Convert(coefficients[row..], rows, v);
+            Substitute(coefficients[row..], rows, v);
         return Matrix<double>.Build.Dense(rows, columns, storage);
 
-        static void Convert(Span<double> line, int stride, ParameterSpan span) {
-            int last = line.Length - 1 - ((line.Length - 1) % stride);
+        static void Substitute(Span<double> line, int stride, ParameterSpan span) {
+            int last = (line.Length - 1) / stride * stride;
             // Horner multiplication by (1-t)*Start + t*End adds one Bernstein control at each step.
             for (int first = last - stride; first >= 0; first -= stride) {
                 int degree = (last - first) / stride;
+                double step = 1d / degree;
                 double constant = line[first];
                 line[first] = double.FusedMultiplyAdd(span.Start, line[first + stride], constant);
                 for (int k = 1; k < degree; k++) {
                     int at = first + (k * stride);
-                    double ratio = k / (double)degree;
+                    double ratio = k * step;
                     line[at] = double.FusedMultiplyAdd(span.End * ratio, line[at], double.FusedMultiplyAdd(span.Start * (1d - ratio), line[at + stride], constant));
                 }
                 line[last] = double.FusedMultiplyAdd(span.End, line[last], constant);
@@ -133,8 +134,7 @@ public sealed partial class BezierVolume {
         static Span<double> Bernstein(Span<double> values, double at) {
             int degree = values.Length - 1;
             bool interpolates = at is >= 0d and <= 1d;
-            double logAt = double.Log(double.Abs(at));
-            double logRest = at < 0d ? double.LogP1(-at) : double.Log(double.Abs(1d - at));
+            (double logAt, double logRest) = interpolates ? default : (double.Log(double.Abs(at)), double.Log(double.Abs(1d - at)));
             for (int term = 0; term <= degree; term++) {
                 int rest = degree - term;
                 values[term] = interpolates

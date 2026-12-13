@@ -176,40 +176,36 @@ public sealed class PassEncoder : IDisposable {
             frame: static held => TexturePool.Bounded(held.Data.Extent).Map(_ => TexturePool.Digest(held.Data)),
             file: static file => TexturePool.Digest(file, new FileInfo(file.Path)));
 
-    private IO<HashMap<UInt128, UInt128>> Identified(Seq<Node> nodes, FrameTextures frame)
+    private unsafe IO<HashMap<UInt128, UInt128>> Identified(Seq<Node> nodes, FrameTextures frame)
         => nodes.Choose(node => frame.Bound(node.Work).Map(texture => (node.Digest, Texture: texture))).Strict() switch {
             [] => IO.pure(HashMap<UInt128, UInt128>()),
-            var bound =>
-                (from pipeline in Pipelines.Kernel(typeof(PassEncoder).Assembly, "texture_digest")
-                 from sums in use(IO.lift(() => Optional(Device.CreateBuffer((nuint)(bound.Count * Unsafe.SizeOf<UInt128>()), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bound.Count))))
-                 from digests in IO.lift(Digested(pipeline.Value, bound.Map(static entry => entry.Texture), sums))
-                 select toHashMap(bound.Map(static entry => entry.Digest).Zip(digests))).Bracket(),
+            var bound => (from pipeline in Pipelines.Kernel(typeof(PassEncoder).Assembly, "texture_digest")
+                          from sums in use(IO.lift(() => Optional(Device.CreateBuffer((nuint)(bound.Count * sizeof(UInt128)), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bound.Count))))
+                          from valid in bound.Find(entry => !entry.Texture.Supports(Device, MTLTextureUsage.ShaderRead)).Match(
+                              Some: static entry => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, (entry.Texture.Label, entry.Texture.TextureType, entry.Texture.StorageMode, entry.Texture.Usage))),
+                              None: static () => IO.pure(unit))
+                          from pool in use(static () => new NSAutoreleasePool())
+                          from buffer in use(IO.lift(() => Optional(Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, Device.Name))))
+                          from encoder in use(IO.lift(() => Optional(buffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent)).ToFin(Fault.Of(MetalReason.Refused, Device.Name))))
+                          from digests in IO.lift(Fin<HashMap<UInt128, UInt128>> () => {
+                              new Span<UInt128>((void*)sums.Contents, bound.Count).Clear();
+                              encoder.SetComputePipelineState(pipeline.Value);
+                              nuint width = pipeline.Value.ThreadExecutionWidth;
+                              MTLSize group = new((nint)width, (nint)(pipeline.Value.MaxTotalThreadsPerThreadgroup / width), 1);
+                              bound.AsIterable().Iter((entry, at) => {
+                                  encoder.SetTexture(entry.Texture, 0);
+                                  encoder.SetBuffer(sums, (nuint)(at * sizeof(UInt128)), 0);
+                                  encoder.DispatchThreads(new MTLSize((nint)entry.Texture.Width, (nint)entry.Texture.Height, 1), group);
+                              });
+                              encoder.EndEncoding();
+                              buffer.Commit();
+                              buffer.WaitUntilCompleted();
+                              return buffer.Status is MTLCommandBufferStatus.Completed
+                                  ? toHashMap(bound.Map((entry, index) => (entry.Digest, ((UInt128*)sums.Contents)[index])))
+                                  : CommandStream.Refused(buffer);
+                          })
+                          select digests).Bracket(),
         };
-
-    private unsafe Fin<Seq<UInt128>> Digested(IMTLComputePipelineState pipeline, Seq<IMTLTexture> textures, IMTLBuffer sums) {
-        return textures.Find(texture => !texture.Supports(Device, MTLTextureUsage.ShaderRead)).Match<Fin<Seq<UInt128>>>(
-            Some: static invalid => Fault.Of(ImagingReason.Unsupported, (invalid.Label, invalid.TextureType, invalid.StorageMode, invalid.Usage)),
-            None: () => {
-        using NSAutoreleasePool pool = new();
-        using IMTLCommandBuffer? buffer = Queue.CommandBuffer();
-        using IMTLComputeCommandEncoder? pass = buffer?.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent);
-        return Optional(pass).ToFin(Fault.Of(MetalReason.Refused, Device.Name)).Bind(encoder => {
-        new Span<UInt128>((void*)sums.Contents, textures.Count).Clear();
-        encoder.SetComputePipelineState(pipeline);
-        MTLSize group = new((nint)pipeline.ThreadExecutionWidth, (nint)(pipeline.MaxTotalThreadsPerThreadgroup / pipeline.ThreadExecutionWidth), 1);
-        textures.AsIterable().Iter((texture, at) => {
-            encoder.SetTexture(texture, 0);
-            encoder.SetBuffer(sums, (nuint)(at * sizeof(UInt128)), 0);
-            encoder.DispatchThreads(new MTLSize((nint)texture.Width, (nint)texture.Height, 1), group);
-        });
-
-        encoder.EndEncoding();
-        buffer.Commit();
-        buffer.WaitUntilCompleted();
-        return buffer.Status is MTLCommandBufferStatus.Completed ? toSeq(new ReadOnlySpan<UInt128>((void*)sums.Contents, textures.Count).ToArray()) : CommandStream.Refused(buffer);
-        });
-        });
-    }
 
     // --- [READ_BACKS]
 

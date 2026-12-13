@@ -1,7 +1,7 @@
 import { isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenComment, isTokenIdent, isTokenString, isTokenURL, tokenize } from '@csstools/css-tokenizer';
 import { Array, Match, Option } from 'effect';
-import { type AtRule, Rule } from 'postcss';
+import { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -20,15 +20,6 @@ const HTML = 'http://www.w3.org/1999/xhtml';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const namespace = (rule: AtRule): readonly (readonly [string, string])[] => {
-    const nodes = Value.significant(Value.of(rule));
-    const [first, target] = nodes;
-    const prefix = isTokenNode(first) && isTokenIdent(first.value) ? first.value[4].value : undefined;
-    const address = prefix === undefined ? first : target;
-    const [literal] = isFunctionNode(address) && address.getName().toLowerCase() === 'url' ? Value.significant(address.value) : [address];
-    return nodes.length === (prefix === undefined ? 1 : 2) && isTokenNode(literal) && (isTokenString(literal.value) || isTokenURL(literal.value)) ? [[prefix ?? '', literal.value[4].value]] : [];
-};
-
 const meet = (left: Option.Option<ReadonlySet<string>>, right: Option.Option<ReadonlySet<string>>): Option.Option<ReadonlySet<string>> =>
     Option.all([left, right]).pipe(
         Option.map(([held, other]): ReadonlySet<string> => held.intersection(other)),
@@ -40,13 +31,13 @@ const alternatives = (items: readonly selectorParser.Selector[], scope: Option.O
 
 const simple = Match.fn((node: selectorParser.Node, _scope: Option.Option<ReadonlySet<string>>, _namespaces: ReadonlyMap<string, string>) => node).pipe(
     Match.withReturnType<Option.Option<ReadonlySet<string>>>(),
-    Match.when(selectorParser.isTag, ({ namespace, value }, _node, _scope, namespaces) => (namespace !== true && namespaces.get(namespace ?? '') === HTML ? Option.some(new Set([value])) : Option.none())),
+    Match.when(selectorParser.isTag, ({ namespace, value }, _node, _scope, namespaces) => (namespace !== true && namespaces.get(typeof namespace === 'string' ? namespace : '') === HTML ? Option.some(new Set([value])) : Option.none())),
     Match.when(selectorParser.isNesting, (_nesting, _node, scope) => scope),
     Match.when(
         (node): node is selectorParser.Pseudo => selectorParser.isPseudo(node) && MATCHES.has(Selector.pseudoName(node)),
         (pseudo, _node, scope, namespaces) => alternatives(pseudo.nodes, scope, namespaces),
     ),
-    Match.orElse(Option.none),
+    Match.orElse(() => Option.none<ReadonlySet<string>>()),
 );
 
 const names = (compound: readonly selectorParser.Node[], scope: Option.Option<ReadonlySet<string>>, namespaces: ReadonlyMap<string, string>): Option.Option<ReadonlySet<string>> =>
@@ -74,15 +65,23 @@ const preferStatePseudoClass = LintRule.make(import.meta.url, {
     },
     options: {},
     check: ({ sheet }) => {
-        const namespaces = new Map(sheet.atRules.filter((rule) => rule.parent?.type === 'root' && Sheet.at('namespace')(rule)).flatMap(namespace));
-        return [...namespaces.values()].includes(HTML)
+        const namespaces = new Map(sheet.atRules.filter((rule) => rule.parent?.type === 'root' && Sheet.at('namespace')(rule)).flatMap((rule) => {
+            const nodes = Value.significant(Value.of(rule));
+            const [first, target] = nodes;
+            const prefix = isTokenNode(first) && isTokenIdent(first.value) ? first.value[4].value : undefined;
+            const address = prefix === undefined ? first : target;
+            const body = isFunctionNode(address) && address.getName().toLowerCase() === 'url' ? Value.significant(address.value) : [address];
+            const [literal] = body;
+            return nodes.length === (prefix === undefined ? 1 : 2) && body.length === 1 && isTokenNode(literal) && (isTokenString(literal.value) || isTokenURL(literal.value)) ? [[prefix ?? '', literal.value[4].value] as const] : [];
+        }));
+        return namespaces.values().some((uri) => uri === HTML)
             ? sheet.rules.flatMap((rule) => {
                   const { source, ast } = Selector.of(rule);
                   return Option.match(ast, {
                       onNone: Array.empty,
-                      onSome: (ast) => {
-                          const candidates = Selector.nodes(ast).flatMap((node) =>
-                              selectorParser.isAttribute(node) && node.operator === undefined && (node.namespace === undefined || node.namespace === true)
+                      onSome: (parsed) => {
+                          const candidates = Selector.nodes(parsed).flatMap((node) =>
+                              selectorParser.isAttribute(node) && node.operator === undefined && typeof node.namespace !== 'string'
                                   ? Option.fromUndefinedOr(STATES.get(node.attribute)).pipe(
                                         Option.map((state) => ({ attribute: node, state })),
                                         Option.toArray,

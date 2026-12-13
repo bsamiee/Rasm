@@ -112,7 +112,7 @@ public struct Denoiser: Sendable {
         public let target: Target
         public let quality: Quality?
 
-        public init(image: any MTLBuffer, output: (any MTLBuffer)? = nil, width: Int, height: Int, format: PixelFormat = .float4, target: Target = .beauty(), quality: Quality? = nil) {
+        public init(image: any MTLBuffer, width: Int, height: Int, output: (any MTLBuffer)? = nil, format: PixelFormat = .float4, target: Target = .beauty(), quality: Quality? = nil) {
             self.image = image
             self.output = output
             self.width = width
@@ -149,8 +149,8 @@ public struct Denoiser: Sendable {
     }
 
     @concurrent public func denoise(
-        image: any MTLTexture, into output: any MTLTexture, albedo: (any MTLTexture)? = nil, normal: (any MTLTexture)? = nil, cleanAuxiliary: Bool = false, ldrSRGB: Bool = false,
-        inputScale: Float? = nil, quality: Quality? = nil, using renderer: Renderer
+        image: any MTLTexture, into output: any MTLTexture, using renderer: Renderer, albedo: (any MTLTexture)? = nil, normal: (any MTLTexture)? = nil, cleanAuxiliary: Bool = false,
+        ldrSRGB: Bool = false, inputScale: Float? = nil, quality: Quality? = nil
     ) async throws(RenderingError) {
         let inputs = [image, albedo, normal].compactMap(\.self)
         try ImageGPU.requireMatchingExtent(inputs, output)

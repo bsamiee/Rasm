@@ -8,7 +8,7 @@ Blocking calls stall the runtime worker polling the future, and every task sched
 
 Generic I/O reports when a reader or writer holds a blocking handle, including through standard adapters.
 
-Iteration over blocking I/O reports where it reads the handle. Creating a channel, socket, or file iterator defers its reads.
+Iteration over blocking I/O reports where it reads the handle. Constructing the iterator defers those reads.
 
 ## [02]-[REWRITE]
 

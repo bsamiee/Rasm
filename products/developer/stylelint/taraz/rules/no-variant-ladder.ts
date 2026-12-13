@@ -103,7 +103,7 @@ const REPORTS = {
         Map.groupBy(
             members.values().flatMap(({ node, ast, variant, rule }) => {
                 const compound = Selector.compound(node);
-                const selector = ast.nodes[0];
+                const [selector] = ast.nodes;
                 const last = selector?.last;
                 const name = selectorParser.isPseudo(node) ? node.value.toLowerCase() : '';
                 const counter = last !== undefined && compound.includes(last) && compound.every((part) => !selectorParser.isPseudoElement(part) || ORIGIN_PSEUDO_ELEMENTS.has(part.value.toLowerCase())) ? POSITION.get(name) : undefined;
@@ -113,8 +113,8 @@ const REPORTS = {
                           .filter((decl) => Option.isNone(Sheet.customProperty(decl)))
                           .flatMap((decl) => {
                               const nodes = Value.significant(Value.of(decl));
-                              const [value] = nodes;
-                              const simplified = nodes.length === 1 && isFunctionNode(value) && Value.isMath(value) ? Value.significant(Value.parse(calc(value.toString()))) : nodes;
+                              const [part] = nodes;
+                              const simplified = nodes.length === 1 && isFunctionNode(part) && Value.isMath(part) ? Value.significant(Value.parse(calc(part.toString()))) : nodes;
                               const [only] = simplified;
                               const sample = simplified.length === 1 && isTokenNode(only) && isTokenNumeric(only.value) ? Option.map(BigDecimal.fromNumber(only.value[4].value), (value) => ({ value, unit: isTokenDimension(only.value) ? only.value[4].unit.toLowerCase() : only.value[0] })) : Option.none();
                               return Option.isSome(sample) || hasNumber(nodes) ? [{ index: variant, rule, counter, property: decl.prop.toLowerCase(), important: decl.important === true, sample, value: Value.text(nodes) }] : [];
@@ -129,7 +129,7 @@ const REPORTS = {
                 const count = new Set(assignments.values().map(({ index }) => index)).size;
                 const [first] = assignments;
                 const { counter } = first ?? {};
-                const differs = count >= minRun && HashSet.size(HashSet.fromIterable(assignments.values().map(({ sample, value }) => (Option.isSome(sample) ? sample.value : value)))) > 1;
+                const differs = count >= minRun && HashSet.size(HashSet.fromIterable(assignments.values().map(({ sample, value }) => Option.getOrElse(sample, () => value)))) > 1;
                 const affine =
                     differs &&
                     counter !== undefined &&
@@ -141,7 +141,14 @@ const REPORTS = {
                             start !== undefined &&
                             next !== undefined &&
                             next.unit === start.unit &&
-                            rest.every(({ unit, value, index }) => unit === start.unit && BigDecimal.equals(BigDecimal.multiply(BigDecimal.subtract(value, start.value), step(next.index, start.index)), BigDecimal.multiply(BigDecimal.subtract(next.value, start.value), step(index, start.index)))),
+                            rest.every(
+                                ({ unit, value, index }) =>
+                                    unit === start.unit &&
+                                    BigDecimal.equals(
+                                        value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(step(next.index, start.index))),
+                                        next.value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(step(index, start.index))),
+                                    ),
+                            ),
                     );
                 return first !== undefined && differs
                     ? [
