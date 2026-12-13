@@ -6,9 +6,6 @@
   ],
   "localizations": {
     "development": "en",
-    "supported": [
-      "Base",
-    ],
   },
   "packages": [
     {
@@ -61,7 +58,6 @@
         "CODE_SIGN_ENTITLEMENTS": "../../../.config/xcode/app.entitlements",
         "INFOPLIST_FILE": "../../../.config/xcode/sparkle-info.plist",
         "INFOPLIST_KEY_LSUIElement": "YES",
-        "PRODUCT_BUNDLE_IDENTIFIER": "app.rasm.relay",
         "PRODUCT_MODULE_NAME": "RelayEntry",
       },
     }, {
