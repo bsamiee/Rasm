@@ -85,12 +85,7 @@ const stacks = Command.make(
     },
     Effect.fnUntraced(function* ({ action, operation, config }) {
         const deploy = action === 'deploy';
-        yield* readCheckout.pipe(
-            Effect.filterOrFail(
-                ({ clean }) => clean || !deploy || operation !== 'up',
-                () => InfraError.of({ _tag: 'DirtyCheckout' }, workspaceRoot),
-            ),
-        );
+        yield* deploy && operation === 'up' ? readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => InfraError.of({ _tag: 'DirtyCheckout' }, workspaceRoot))) : Effect.void;
         const infrastructure = Option.isNone(config);
         const { stackName, program, env } = yield* Option.match(config, {
             onNone: () => infrastructureStacks[action],
