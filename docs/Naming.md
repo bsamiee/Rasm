@@ -7,6 +7,12 @@ Names of identifiers, files, and folders in every language: words from their fie
 Names follow these rules in every language:
 - Words are the terms the field's documentation uses for the concept a unit holds, a noun for a value and a verb for a function, one word per concept
 - Files and folders name the concept they hold, never a catch-all (`utils`, `helpers`, `common`, `types`), `src`, `internal`, or their parent's word
+- Mechanism and coined words (`runtime`, `protocol`, `bridge`, `wire`, `paper`) name no package, folder, module, or export
+- Kind suffixes (`-server`, `Plugin`, `Support`) leave a name, which states the concept or the artifact it writes (`mcp`)
+- Broad words naming one kind among many take that kind's qualifier
+- Modules and their primary export share one name, and where they disagree one of the 2 is wrong
+- Packages binding a host or SDK take the host's own terms for its subsystems
+- Repository and product words appear in identities a registry or global namespace requires alone (package ID prefix, C export prefix)
 - Category folders under `libs/` take one domain name across languages
 - `lib-folders` hk step refuses `utils`, `helpers`, `common`, `misc`, `drivers`, `types`, and `testing` folders under `libs/`
 - `typescript-paths` hk step refuses `.ts`, `.tsx`, and `.js` files under `src/` or `internal/`, and `{index,error,failure,failures}.ts` files
@@ -96,7 +102,7 @@ Python takes these forms:
 - `snake_case`: functions, methods, variables, and modules (`render_queue`)
 - `PascalCase`: classes, exceptions, and type variables (`RenderQueue`)
 - `UPPER_CASE`: module constants (`MAX_SAMPLES`)
-- `_` prefix: names private to a module or class
+- `_` prefix: class-private attributes and package-private modules and folders, once at the narrowest scope, as `__all__` hides module names
 - Benchmark projects take `rasm-bench-<category>`, files `bench_<library>_<module>.py` without the module's leading underscore
 - Benchmark functions take `test_<subject>_<operation>`, and memory cases `_memory` with ids `peak`, `leaks`, `objects`
 - Benchmark parameter ids take `<axis>=<value>`, and `extra_info` keys canonical metric names

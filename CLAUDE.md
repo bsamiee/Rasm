@@ -2,7 +2,7 @@
 
 @README.md
 - Run `fd . docs/functional` before writing or reviewing code and read each touched language file in full for functional, expression-oriented design
-- Read `docs/FileOrganization.md` for source file sections, member groups, and section dividers
+- Read `docs/FileOrganization.md` for categories, packages, modules, folders, and source file sections in every language
 
 - Every language is functional: pure expression-oriented code over few, rich algebraic types
 - Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path
