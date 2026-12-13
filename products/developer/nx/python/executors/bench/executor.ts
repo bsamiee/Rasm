@@ -39,29 +39,12 @@ const bench = executor(
         const outFolder = resolve(root, outputDir);
         const outFile = join(outFolder, `${suiteName}.json`);
         const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: mode !== 'bench', words, ...gating });
-        const ready = fs.makeDirectory(outFolder, { recursive: true });
-        const modes = {
-            bench: {
-                files: 'python_files=bench_*.py',
-                args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile],
-                prepare: ready.pipe(Effect.andThen(fs.remove(outFile, { force: true }))),
-                settle: fs.readFileString(outFile).pipe(
-                    Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))),
-                    Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
-                    Effect.flatMap(gate.check),
-                ),
-            },
-            smoke: { files: 'python_files=bench_*.py', args: ['--benchmark-disable', '--benchmark-storage', outFolder], prepare: ready, settle: Effect.void },
-            memory: {
-                files: 'python_files=bench_*.py test_mem_*.py',
-                args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])],
-                prepare: Effect.void,
-                settle: Effect.void,
-            },
-        };
-        const { files, args, prepare, settle } = modes[mode];
-        yield* dryRun ? Effect.void : prepare;
-        yield* executor.Command.run(
+        const { files, args } = {
+            bench: { files: 'python_files=bench_*.py', args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile] },
+            smoke: { files: 'python_files=bench_*.py', args: ['--benchmark-disable', '--benchmark-storage', outFolder] },
+            memory: { files: 'python_files=bench_*.py test_mem_*.py', args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] },
+        }[mode];
+        const pytest = executor.Command.run(
             {
                 command: [
                     ...uvArgs,
@@ -83,7 +66,18 @@ const bench = executor(
             },
             { root, cwd, dryRun, __unparsed__: words, env: { ...env, ...BENCHMARK_ENVIRONMENT } },
         );
-        yield* dryRun ? Effect.void : settle;
+        yield* dryRun
+            ? pytest
+            : {
+                  bench: fs.remove(outFile, { force: true }).pipe(
+                      Effect.andThen(pytest),
+                      Effect.andThen(fs.readFileString(outFile).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))))),
+                      Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
+                      Effect.flatMap(gate.check),
+                  ),
+                  smoke: pytest,
+                  memory: pytest,
+              }[mode];
     },
 );
 
