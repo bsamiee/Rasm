@@ -303,7 +303,6 @@ const plugin = Plugin({
                                           executor: nxExecutor('run'),
                                           options: { cwd, commands: [...(deny.length > 0 ? [['cargo', 'deny', '--locked', '--workspace', 'check', '--deny', 'warnings', 'bans', 'licenses', 'sources']] : []), ...(sheared ? [[...shear]] : [])], parallel: true },
                                           inputs: [...graphInputs, ...deny.map((at) => NxWorkspace.fileset(at)), ...(deny.length > 0 ? [{ runtime: 'cargo deny --version' }] : []), ...(sheared ? [...rustSources, { runtime: 'cargo shear --version' }] : [])],
-                                          ...(deny.length > 0 && { configurations: { advisories: { commands: [['cargo', 'deny', '--locked', '--workspace', 'check', '--deny', 'warnings', 'advisories']] } } }),
                                           metadata: { help: deny.length > 0 ? { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } : { command: 'cargo shear --help', example: { args: ['--expand'] } } },
                                       } satisfies TargetConfiguration,
                                   },

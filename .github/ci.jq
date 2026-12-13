@@ -4,32 +4,13 @@ import "products/developer/nx/cpp/package" as $cpp {search: "./.."};
 
 # --- [PROJECTS]
 
-def lane($group; $engine):
-    ({
-        ts: {
-            require: {technologies: ["typescript", "vite", "vitest", "chrome", "uxp", "pulumi", "docker", "cloudflare", "npm"], platforms: [null, "linux"], host: [null, "adobe"]},
-            reject: {technologies: ["rust", "python", "blender", "dotnet", "cpp", "unreal", "playwright", "webdriverio", "webdriver"], root: ["dotnet", "cpp", "python", "rust"]}
-        },
-        python: {require: {technologies: ["python", "blender"], platforms: [null, "linux"]}, accept: {root: ["python"]}},
-        browser: {require: {technologies: ["playwright", "webdriverio", "webdriver"]}, accept: {host: ["browser"]}},
-        apple: {require: {technologies: ["swift", "xcode", "typescript", "vite", "vitest"], platforms: ["darwin"], host: [null]}},
-        unreal: {require: {technologies: ["unreal"], engines: [$engine]}}
-    }[$group] // (
-        ($group / "-") as [$technology, $platform]
-        | {
-            require: {technologies: [$technology], platforms: [$platform, (select($platform == "linux" or $technology == "cpp" or $group == "rust-win32") | null)],
-                host: [(select($technology == "dotnet" and $platform != "win32") | null)]},
-            reject: {host: [(select($group == "dotnet-win32") | "metal")]},
-            accept: {root: [(select($platform == "linux") | $technology)]}
-        }
-    ))
-    | (.accept.root[]?, .reject.root[]?) |= "tests/products/developer/nx/" + .
-    | map_values([to_entries[] | select(.value != [])]);
+def platform: {macOS: "darwin", Windows: "win32", Linux: "linux"}[$ENV.RUNNER_OS];
 
 def qualified($lane):
     (.metadata + {root: [.root], platforms: (.metadata.platforms // [null]), host: [.metadata.host]}) as $facts
     | def matches: IN($facts[.key][]?; .value[]);
-    all($lane.reject[]?; matches | not) and (any($lane.accept[]?; matches) or all($lane.require[]; matches));
+    ($lane.require + {platforms: [platform, (select($lane.native | not) | null)]} + (($ENV.ENGINE | values | {engines: [.]}) // {})) as $require
+    | all($lane.reject // {} | to_entries[]; matches | not) and (any($lane.accept // {} | to_entries[]; matches) or all($require | to_entries[]; matches));
 
 def lane_tasks($nodes; $family; $targets; $configuration):
     "\($cpp::cpp[0].name):cmake" as $cmake
@@ -51,9 +32,8 @@ def batches:
         | ["--targets=\($targets | join(","))", "--projects=\(map(.project) | join(","))",
             ($configuration | strings | "--configuration=\(.)")]);
 
-def members($projects; $engine; $affected; $family):
-    $projects as {$group, $targets, $root, $runtime, $configuration}
-    | lane($group; $engine) as $lane
+def members($lane; $affected; $family):
+    $lane as {$targets, $root, $runtime, $configuration}
     | .graph.nodes as $nodes
     | INDEX($affected[]; split(":")[:2] | join(":")) as $changed
     | def affected: select($changed["\(.name):\(.target)"]);
@@ -68,8 +48,8 @@ def members($projects; $engine; $affected; $family):
     | to_entries[] | "\(.key)=\(.value | tojson)";
 
 def host_projects:
-    $ENV as {RUNNER_OS: $runner, TEST_HOST: $host, CONFIGURATION: $configuration}
-    | {macOS: "darwin", Windows: "win32", Linux: "linux"}[$runner] as $platform
+    $ENV as {TEST_HOST: $host, CONFIGURATION: $configuration}
+    | platform as $platform
     | [.graph.nodes[].data
         | . as {$name, $metadata, targets: {"test-host": $test}}
         | select($metadata.host == $host and $test and IN($platform; ($metadata.platforms // [$platform])[]))

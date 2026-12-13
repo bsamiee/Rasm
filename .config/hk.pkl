@@ -1,4 +1,4 @@
-// pkl-lsp reads package URLs. The shared pin action matches both imports to the locked hk release.
+// pkl-lsp reads package URLs. upgrade--nix moves both imports to the hk release of the flake.
 amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
 
 import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"

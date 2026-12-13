@@ -10,6 +10,13 @@ import { Array, Config, Console, Effect, Option, Predicate, Record, Schema } fro
 
 const ACTIONS = ['.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
 const FLAKE = 'flake.nix';
+const HOOKS = '.config/hk.pkl';
+const PIN_ACTIONS = String.raw`set -euo pipefail
+jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))/\\S+)@[0-9a-f]{40}\t$1@\(.rev)"' flake.lock |
+    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "$@"; done`;
+const PIN_HOOKS = String.raw`set -euo pipefail
+version=$(nix eval --raw .#hk.version)
+sd -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" ${HOOKS}`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,12 +24,12 @@ const plugin = Plugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
     options: Schema.Struct({}),
-    nodes: Effect.fnUntraced(function* (missed, { configFiles, exec, glob, isProject, nxJsonConfiguration, readDeclaredTargets, readProjectName, toolTarget, unregistered, upgrade }) {
+    nodes: Effect.fnUntraced(function* (missed, { configFiles, exec, glob, isProject, nxJsonConfiguration, readDeclaredTargets, readProjectName, targetName, toolTarget, unregistered, upgrade }) {
         const manifests = new Set(configFiles);
         const rootManifest = manifests.has('project.json') ? 'project.json' : 'package.json';
         const scanRoot = missed.includes(rootManifest);
-        const actions = scanRoot && (yield* glob(ACTIONS)).some(Array.isReadonlyArrayNonEmpty);
-        const flake = scanRoot && (yield* glob([FLAKE])).some(Array.isReadonlyArrayNonEmpty);
+        const workflows = scanRoot ? (yield* glob(ACTIONS)).flat() : [];
+        const [flake = false, hooks = false] = scanRoot ? (yield* glob([FLAKE, HOOKS])).map(Array.isReadonlyArrayNonEmpty) : [];
         const rules = scanRoot ? (nxJsonConfiguration.conformance?.rules ?? []) : [];
         const ruleFolders = rules
             .map(({ rule }) => NxWorkspace.normalizeRoot(rule))
@@ -45,7 +52,7 @@ const plugin = Plugin({
                       },
                   ]
                 : []),
-            ...(actions
+            ...(workflows.length > 0
                 ? [
                       upgrade('jactionlint', {
                           technology: 'github-actions',
@@ -60,9 +67,16 @@ const plugin = Plugin({
                 ? [
                       upgrade('nix', {
                           technology: 'nix',
-                          options: { commands: [{ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/stdout'] }] },
-                          inputs: [`{workspaceRoot}/${FLAKE}`, '{workspaceRoot}/flake.lock'],
-                          description: 'Updates every flake input, the Forge platform included, to its newest revision',
+                          ...(workflows.length > 0 && { dependsOn: [targetName('upgrade', 'jactionlint')] }),
+                          options: {
+                              commands: [
+                                  { apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/stdout'] },
+                                  ...(workflows.length > 0 ? [{ apply: ['bash', '-c', PIN_ACTIONS, 'pin', ...workflows] }] : []),
+                                  ...(hooks ? [{ apply: ['bash', '-c', PIN_HOOKS] }] : []),
+                              ],
+                          },
+                          inputs: [`{workspaceRoot}/${FLAKE}`, '{workspaceRoot}/flake.lock', ...workflows.map((file) => `{workspaceRoot}/${file}`), ...(hooks ? [`{workspaceRoot}/${HOOKS}`] : [])],
+                          description: 'Updates every flake input to its newest revision, then pins the actions of GitHub inputs to their locked revisions and the hk configuration packages to the hk release of the flake',
                           help: 'nix flake update --help',
                       }),
                   ]

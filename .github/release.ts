@@ -11,7 +11,7 @@ import { release, releaseChangelog, releaseVersion } from 'nx/release';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { isGlobPattern } from 'nx/src/utils/globs';
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 class Note extends Schema.Opaque<Note>()(Schema.Struct({ project: Schema.NonEmptyString, tag: Schema.NonEmptyString, prerelease: Schema.Boolean, contents: Schema.String })) {}
 
@@ -21,6 +21,7 @@ const noteJson = Schema.fromJsonString(Note);
 const readNote = Schema.decodeUnknownSync(noteJson);
 const writeNote = Schema.encodeSync(noteJson);
 const readDispatch = Schema.decodeUnknownSync(Dispatch);
+const writePlan = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const readNames = Schema.decodeUnknownSync(Schema.NonEmptyArray(Schema.NonEmptyString));
 const readRetention = Schema.decodeUnknownSync(Schema.Struct({ ...Struct.Record(['RELEASE_PAYLOAD', 'RUNNER_TEMP'], Schema.NonEmptyString), PACK_OUTPUTS: Schema.NonEmptyString.pipe(Schema.NonEmptyArray, Schema.fromJsonString) }));
 const readCredentials = Schema.decodeUnknownSync(Schema.Struct({ credentials: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }));
@@ -32,7 +33,7 @@ const readDraft = Schema.decodeUnknownSync(
     ),
 );
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const command = (program: 'git' | 'gh' | 'tar', args: readonly string[], input: string | readonly string[] = []) => run([program, ...args], { stdin: Stream.fromIterable(Array.ensure(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
 const git = (...args: readonly string[]) => command('git', args);
@@ -127,15 +128,15 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
             Option.map((technology) => lanes[technology]),
             Option.getOrElse(() => 'deliver' as const),
         );
-        assert.ok(lane !== 'unreal' || (attach && !publish), `No Unreal attachment plan for ${project}`);
+        assert.ok(lane !== 'unreal' || (attach !== undefined && publish === undefined), `No Unreal attachment plan for ${project}`);
         const pack = targets['pack']?.metadata?.technologies ?? [];
         const notarize = pack.some(signs);
         return { project, attach, publish, metadata, lane, notarize, retain: notarize || pack.includes('blender') };
     });
     const { browser = [], deliver = [], unreal = [] } = Object.groupBy(rows, ({ lane }) => lane);
-    const scheduled = deliver.filter(({ attach, publish }) => attach || publish);
+    const scheduled = deliver.filter(({ attach, publish }) => attach !== undefined || publish !== undefined);
     const { retained = [], regular = [] } = Object.groupBy(scheduled, ({ retain }) => (retain ? 'retained' : 'regular'));
-    const { tasks, dependencies, continuousDependencies } = createTaskGraph(graph, {}, scheduled.map(Struct.get('project')), Object.values(deliveryTargets), 'release', {});
+    const { tasks, dependencies, continuousDependencies } = createTaskGraph(graph, {}, scheduled.map(Struct.get('project')), Record.values(deliveryTargets), 'release', {});
     const planned = Record.values(tasks);
     const packs = new Map(planned.filter(({ target }) => target.target === 'pack').map(({ target, outputs }) => [target.project, outputs] as const));
     const retainedOutputs = retained.flatMap(({ project, attach, publish }) => {
@@ -161,7 +162,6 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
             const missing = dependsOn.flatMap((entry) => {
                 const { projects = [], target: name } = normalizeTargetDependencyWithStringProjects(expandDependencyConfigSyntaxSugar(entry, graph, target.project));
                 const available = new Set(plannedTargets.get(name)?.map(Struct.get('project')));
-                // Nx owns open queries. Check literal pairs before project matching can drop a member.
                 return isGlobPattern(name) || projects.some((project) => project.startsWith('!')) ? [] : projects.filter((project) => !project.includes(':') && !isGlobPattern(project) && !available.has(project)).map((project) => `${project}:${name}`);
             });
             assert.equal(missing.length, 0, `Missing required Nx tasks for ${id}: ${missing.join(', ')}`);
@@ -173,8 +173,8 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
         planned
             .filter(({ target: { target } }) => target === deliveryTargets.publish || target.startsWith(`${deliveryTargets.publish}--`))
             .flatMap(({ target: { project, target, configuration } }) => {
-                const { configurations, options } = graph.nodes[project]?.data.targets?.[target] ?? {};
-                return readCredentials({ ...options, ...configurations?.[configuration ?? ''] }).credentials ?? [];
+                const declared = graph.nodes[project]?.data.targets?.[target];
+                return readCredentials({ ...declared?.options, ...declared?.configurations?.[configuration ?? ''] }).credentials ?? [];
             }),
     );
     const engines = Object.groupBy(
@@ -195,7 +195,7 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
     };
 };
 
-// --- [COMPOSITION] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const loadGraph = () => Effect.promise(() => createProjectGraphAsync());
 const deliver = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<Note>, dispatch: Dispatch, resumed: Option.Option<string>) {
@@ -203,11 +203,10 @@ const deliver = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<
         onSome: loadGraph,
         onNone: () => Result.try(readCachedProjectGraph).pipe(Result.match({ onSuccess: Effect.succeed, onFailure: loadGraph })),
     });
-    const plan = Option.isNone(resumed) ? route(graph, notes) : undefined;
-    const commit = yield* Option.match(resumed, { onSome: Effect.succeed, onNone: () => seal(notes, dispatch) });
+    const commit = yield* Option.match(resumed, { onSome: Effect.succeed, onNone: () => Effect.sync(() => route(graph, notes)).pipe(Effect.andThen(seal(notes, dispatch))) });
     const pending = yield* Effect.filter(notes, ensureDraft, { concurrency: 4 });
-    const delivery = pending.length === notes.length && plan ? plan : route(graph, pending);
-    yield* Effect.all([append(dispatch.GITHUB_OUTPUT, `commit=${commit}\nplan=${JSON.stringify({ ...delivery, tags: pending.map(({ tag }) => tag) })}\n`), append(dispatch.GITHUB_STEP_SUMMARY, [`### Release ${commit}`, '', ...notes.map(({ tag }) => `- \`${tag}\``), ''].join('\n'))], {
+    const plan = yield* writePlan({ ...route(graph, pending), tags: pending.map(({ tag }) => tag) });
+    yield* Effect.all([append(dispatch.GITHUB_OUTPUT, `commit=${commit}\nplan=${plan}\n`), append(dispatch.GITHUB_STEP_SUMMARY, [`### Release ${commit}`, '', ...notes.map(({ tag }) => `- \`${tag}\``), ''].join('\n'))], {
         concurrency: 'unbounded',
         discard: true,
     });

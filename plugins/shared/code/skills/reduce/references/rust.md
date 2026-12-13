@@ -168,7 +168,6 @@ Host and package rules bind where a probe or the installed source proved them:
 - Boundary values: probes test -0.0, NaN, subnormals, and infinities against a class before newtype readers move onto it
 - Accessors: `derive_more` `AsRef` implements `AsRef<T>` per field type, and `#[as_ref]` fields sharing one type fail with E0119
 - Error sources: `thiserror` `#[from]` writes one `From` per source type, and source types more than one variant holds take `map_err` at each call
-- Licenses: `cargo deny check licenses` refuses crates with a license the repository's `deny.toml` omits, and candidates pass it first
 
 ## [05]-[PATTERNS]
 

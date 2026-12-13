@@ -43,122 +43,108 @@ jobs:
             matrix:
                 include:
                     - name: Lint
-                      slug: lint
                       runner: ubuntu-26.04
                       env: ci-lint
                       timeout: 10
                       deps: [ast-grep]
                       hk: [ast-grep, check-symlinks, editorconfig-checker, file-names, lib-folders, typescript-paths, hk, jactionlint, jactionlint-config, oxfmt, pkl-format, ryl, shellcheck, shfmt, tombi, tombi-format]
                     - name: Java · Linux
-                      slug: java
                       runner: ubuntu-26.04
                       env: ci-java
                       timeout: 10
                       hk: [javac, pmd, google-java-format]
                     - name: TypeScript · Linux
-                      slug: typescript
                       runner: ubuntu-26.04
                       env: ci-ts
                       timeout: 30
                       deps: [pnpm]
-                      projects: { group: ts, targets: [build, check, test], root: [check--typescript, check--jscpd] }
+                      projects: { targets: [build, check, test], root: [check--typescript, check--jscpd], require: { technologies: [typescript, vite, vitest, chrome, uxp, pulumi, docker, cloudflare, npm] }, reject: { technologies: [rust, python, blender, dotnet, cpp, unreal, playwright, webdriverio, webdriver], root: [tests/products/developer/nx/dotnet, tests/products/developer/nx/cpp, tests/products/developer/nx/python, tests/products/developer/nx/rust] } }
                       checks: true
                       hk: [stylelint, stylelint-config]
                     - name: Python · Linux
-                      slug: python
                       runner: ubuntu-26.04
                       env: ci-python
                       timeout: 30
                       deps: [pnpm, uv]
-                      projects: { group: python, targets: [check, test, build, pack], root: [check--python] }
+                      projects: { targets: [check, test, build, pack], root: [check--python], require: { technologies: [python, blender] }, accept: { root: [tests/products/developer/nx/python] } }
                       hk: [ruff, ruff-format, ty-scripts, vulture]
                     - name: .NET · Linux
-                      slug: dotnet-linux
                       runner: ubuntu-26.04
                       env: ci-dotnet
                       timeout: 30
                       deps: [pnpm, msbuild-analyzer]
-                      projects: { group: dotnet-linux, targets: [check, test, build], root: [check--dotnet] }
+                      projects: { targets: [check, test, build], root: [check--dotnet], require: { technologies: [dotnet] }, accept: { root: [tests/products/developer/nx/dotnet] } }
                       dotnet: true
                       hk: [dotnet-format, dotnet-file-apps, dotnet-file-app-style]
                     - name: C++ · Linux
-                      slug: cpp-linux
                       runner: ubuntu-26.04
                       env: ci-cpp
                       timeout: 30
                       deps: [pnpm, vcpkg]
-                      projects: { group: cpp-linux, targets: [check, test, build], root: [check--cpp] }
+                      projects: { targets: [check, test, build], root: [check--cpp], require: { technologies: [cpp] }, accept: { root: [tests/products/developer/nx/cpp] } }
                       cmake: llvm
                       presets: true
                       hk: [clang-format, clang-tidy-config, cmake-presets, gersemi, vcpkg]
                     - name: Rust check · Linux
-                      slug: rust-check
                       runner: ubuntu-26.04
                       env: ci-rust
                       timeout: 20
                       deps: [pnpm]
-                      projects: { group: rust-linux, targets: [check], root: [check--rust] }
+                      projects: { targets: [check], root: [check--rust], require: { technologies: [rust] }, accept: &rust-tests { root: [tests/products/developer/nx/rust] } }
                       hk: [rustfmt]
                     - name: Rust test · Linux
-                      slug: rust-test
                       runner: ubuntu-26.04
                       env: ci-rust
                       timeout: 30
                       deps: [pnpm]
-                      projects: { group: rust-linux, targets: [test, build] }
+                      projects: { targets: [test, build], require: { technologies: [rust] }, accept: *rust-tests }
                     - name: Rust · macOS
-                      slug: rust-macos
                       runner: xcode-27
                       env: ci-derang
                       timeout: 30
                       deps: [pnpm, msbuild-analyzer, python]
-                      projects: { group: rust-darwin, targets: [check, test, build] }
+                      projects: { targets: [check, test, build], require: { technologies: [rust] }, native: true }
                       dotnet: true
                     - name: Browser · Linux
-                      slug: browser
                       runner: ubuntu-26.04
                       env: ci-browser
                       timeout: 30
                       deps: [playwright]
-                      projects: { group: browser, targets: [check, test, build, pack] }
+                      projects: { targets: [check, test, build, pack], require: { technologies: [playwright, webdriverio, webdriver] } }
                       batch: 'false'
                     - name: Swift · macOS
-                      slug: swift
                       runner: xcode-27
                       env: ci-apple
                       timeout: 30
                       deps: [nx-swift]
-                      projects: { group: apple, targets: [check, test, build] }
+                      projects: { targets: [check, test, build], require: { technologies: [swift, xcode, typescript, vite, vitest], host: [null] }, native: true }
                       metal: true
                       checks: true
                       hk: [swiftlint, swift-format, plutil, xcprojformatter]
                     - name: .NET · macOS
-                      slug: dotnet-macos
                       runner: xcode-27
                       env: ci-dotnet
                       timeout: 30
                       deps: [pnpm, msbuild-analyzer, vcpkg]
-                      projects: { group: dotnet-darwin, targets: [check, test, build, pack] }
+                      projects: { targets: [check, test, build, pack], require: { technologies: [dotnet], host: [null] }, native: true }
                       dotnet: true
                       cmake: xcode
                       metal: true
                       checks: true
                     - name: C++ LLVM · macOS
-                      slug: cpp-llvm
                       runner: xcode-27
                       env: ci-cpp
                       timeout: 30
                       deps: [pnpm, vcpkg]
-                      projects: { group: cpp-darwin, targets: [check, test, build] }
+                      projects: &cpp-darwin { targets: [check, test, build], require: { technologies: [cpp] } }
                       cmake: llvm
                       presets: true
                     - name: C++ Xcode · macOS
-                      slug: cpp-xcode
                       runner: xcode-27
                       env: ci-cpp
                       timeout: 45
                       deps: [pnpm, vcpkg]
-                      projects: { group: cpp-darwin, targets: [check, test, build] }
+                      projects: *cpp-darwin
                       cmake: xcode
                       metal: true
                       presets: true
@@ -170,9 +156,9 @@ jobs:
             id-token: write # authenticates with the Nix binary cache
         env:
             NX_PLAN: ${{ toJSON(matrix.projects) }}
-            CMAKE_FAMILY: ${{ case(matrix.presets, format('family-{0}', matrix.cmake), '') }}
+            CMAKE_FAMILY: ${{ case(matrix.presets == true, format('family-{0}', matrix.cmake), '') }}
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.dotnet == true }}
-            NX_SWIFT_REQUIRE_PROJECT_GRAPH: ${{ matrix.projects.group == 'apple' }}
+            NX_SWIFT_REQUIRE_PROJECT_GRAPH: ${{ matrix.env == 'ci-apple' }}
             NX_BATCH_MODE: ${{ matrix.batch }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: &nx-server ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER || secrets.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }}
@@ -225,7 +211,7 @@ jobs:
                   key: vcpkg-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', '**/vcpkg*.json', 'CMakePresets.json', '.config/cmake/**') }}
                   restore-keys: vcpkg-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
               timeout-minutes: 15
               with:
                   server-url: ${{ case(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork, '', vars.NIKS3_SERVER_URL) }}
@@ -239,13 +225,13 @@ jobs:
                   read -ra dependencies <<< "${DEPS}"
                   dev-setup "${dependencies[@]}"
             - name: Import Apple Development certificate
-              if: ${{ matrix.slug == 'swift' && env.APPLE_SIGNING_ENABLED == 'true' }}
+              if: ${{ matrix.env == 'ci-apple' && env.APPLE_SIGNING_ENABLED == 'true' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
                   p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
                   p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
             - name: Allow taskport debugging
-              if: ${{ matrix.slug == 'rust-macos' }}
+              if: ${{ matrix.env == 'ci-derang' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
             - id: lint
               name: Run file checks
@@ -270,27 +256,29 @@ jobs:
               name: Select lane tasks from Nx
               if: ${{ env.NX_PLAN != 'null' }}
               run: |-
+                  nx="$(node -p 'require.resolve("nx/bin/nx")')"
+                  printf 'NX_CLI=%s\n' "${nx}" >> "${GITHUB_ENV}"
                   affected="${RUNNER_TEMP}/affected.json"
-                  jq -nr --arg output "${affected}" '
+                  jq -bnr --arg output "${affected}" '
                       (env.NX_PLAN | fromjson) as {$targets, $root, $runtime, $configuration}
                       | ["--targets=\([$targets[], $root[]?, $runtime[]?] | join(","))",
                           ($configuration | strings | "--configuration=\(.)"), "--explain=\($output)"] | @sh
-                  ' | xargs -r -L 1 pnpm exec nx affected
-                  pnpm exec nx graph --file="${RUNNER_TEMP}/graph.json"
+                  ' | xargs -r -L 1 node "${nx}" affected
+                  node "${nx}" graph --file="${RUNNER_TEMP}/graph.json"
                   jq -r -L .github --slurpfile affected "${affected}" '
                       include "ci";
-                      members(env.NX_PLAN | fromjson; env.ENGINE; $affected[0].affected | keys_unsorted; env.CMAKE_FAMILY // "")
+                      members(env.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted; env.CMAKE_FAMILY // "")
                   ' "${RUNNER_TEMP}/graph.json" >> "${GITHUB_OUTPUT}"
             - name: Run Nx targets
               if: ${{ steps.projects.outcome == 'success' && steps.projects.outputs.tasks != '[]' }}
               env:
                   TASKS: ${{ steps.projects.outputs.tasks }}
-                  NX_METAL_BASE: ${{ case(matrix.projects.group == 'apple', env.NX_BASE, '') }}
+                  NX_METAL_BASE: ${{ case(matrix.env == 'ci-apple', env.NX_BASE, '') }}
                   TRACE_LABEL: targets
               run: &run-tasks |-
-                  jq -r 'to_entries[] | .key as $n |
+                  jq -br 'to_entries[] | .key as $n |
                       ["NX_PROFILE=\((env.NX_TRACE | select(length > 0) | "\(.)-\(env.TRACE_LABEL)-\($n).json") // "")",
-                          "pnpm", "exec", "nx", "run-many", .value[]] | @sh
+                          "node", env.NX_CLI, "run-many", .value[]] | @sh
                   ' <<< "${TASKS}" | xargs -r -L 1 env
             - &root
               name: Check root workspace
@@ -319,7 +307,7 @@ jobs:
               if: ${{ !cancelled() && (failure() || inputs.profile) }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: ${{ matrix.slug }}-${{ github.run_attempt }}-reports
+                  name: ${{ matrix.name }}-${{ github.run_attempt }}-reports
                   if-no-files-found: ignore
                   include-hidden-files: true
                   path: |-
@@ -350,15 +338,13 @@ jobs:
             matrix:
                 include:
                     - name: Rust · Windows
-                      slug: rust-windows
                       env: ci-rust
                       timeout: 20
-                      projects: { group: rust-win32, targets: [check], configuration: clippy, runtime: [test] }
+                      projects: { targets: [check], configuration: clippy, runtime: [test], require: { technologies: [rust] } }
                     - name: .NET SDK · Windows
-                      slug: dotnet-windows
                       env: ci-dotnet
                       timeout: 30
-                      projects: { group: dotnet-win32, targets: [check, build] }
+                      projects: { targets: [check, build], require: { technologies: [dotnet] }, native: true }
                       dotnet: true
         runs-on: windows-2025
         timeout-minutes: ${{ matrix.timeout }}
@@ -406,7 +392,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   dev-shell: ci-unreal
@@ -444,7 +430,7 @@ jobs:
                 - /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket
                 - ${{ vars.UNREAL_RUNNER_TEMP }}:${{ vars.UNREAL_RUNNER_TEMP }}
         env:
-            NX_PLAN: '{"group":"unreal","targets":["check","test","build"]}'
+            NX_PLAN: '{"targets":["check","test","build"],"require":{"technologies":["unreal"]}}'
             ENGINE: ${{ matrix.engine }}
             NIX_REMOTE: daemon
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: *nx-server
@@ -457,7 +443,7 @@ jobs:
             - name: Expose the mounted Nix toolchain
               run: printf '%s\n' /nix/var/nix/profiles/system/sw/bin >> "${GITHUB_PATH}"
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
               timeout-minutes: 15
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}

@@ -396,7 +396,6 @@
                 }
                 // {
                 packages = [
-                  pkgs.cargo-deny
                   pkgs.cargo-edit
                   pkgs.cargo-insta
                   pkgs.cargo-mutants
@@ -763,6 +762,8 @@
                 pkgs.dotnetCorePackages.sdk_10_0-bin
               ];
             };
+
+          packages.hk = hk;
 
           packages.rustc-source = platform.lib.envs.fetchRustcSource pkgs {
             date = lib.removePrefix "nightly-" minimalRust.channel;
