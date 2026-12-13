@@ -2,12 +2,6 @@
     "name": "@rasm/vite",
     "version": "0.1.0",
     "description": "Vite builds of Node single executables, build-time macros, emitting source files as assets, and failing the build on every Rolldown warning",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/developer/vite"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -23,19 +17,6 @@
         "./macros": "./macros.ts",
         "./single-executable": "./single-executable.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./checks": "./dist/checks.js",
-            "./emit-files": "./dist/emit-files.js",
-            "./macros": "./dist/macros.js",
-            "./single-executable": "./dist/single-executable.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "unplugin-macros": "catalog:"
@@ -56,17 +37,11 @@
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "@effect/platform-node": {
-            "optional": true
-        },
         "@rasm/http": {
             "optional": true
         },
         "@rasm/process": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

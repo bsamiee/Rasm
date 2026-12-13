@@ -2,12 +2,6 @@
     "name": "@rasm/darwin",
     "version": "0.1.0",
     "description": "macOS system calls of a Node process through node:ffi: Core Foundation values and preferences, Darwin notifications, host pressure and power state, keychain items, Vision text and document recognition with its @rasm/pdf recognizer, the launchd job and its sockets, process inspection and code signing, unified log writes, and network, memory, and task counters",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/macos/darwin"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -39,27 +33,6 @@
         "./telemetry/unified-log": "./telemetry/unified-log.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./ffi": "./dist/ffi.js",
-            "./frameworks/core-foundation": "./dist/frameworks/core-foundation.js",
-            "./frameworks/keychain": "./dist/frameworks/keychain.js",
-            "./frameworks/vision": "./dist/frameworks/vision.js",
-            "./frameworks/vision-recognizer": "./dist/frameworks/vision-recognizer.js",
-            "./host": "./dist/host.js",
-            "./launchd": "./dist/launchd.js",
-            "./notifications": "./dist/notifications.js",
-            "./processes": "./dist/processes.js",
-            "./sdk": "./dist/sdk.js",
-            "./telemetry/kernel-statistics": "./dist/telemetry/kernel-statistics.js",
-            "./telemetry/unified-log": "./dist/telemetry/unified-log.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/format": "workspace:*",
@@ -85,9 +58,6 @@
         "@rasm/telemetry": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "nx": {
         "targets": {

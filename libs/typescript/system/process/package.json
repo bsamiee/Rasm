@@ -2,12 +2,6 @@
     "name": "@rasm/process",
     "version": "0.1.0",
     "description": "Child processes with trace propagation, exit errors, and deadlines; POSIX signal parsing; process trees and files open for write; POSIX errno classification",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/system/process"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -26,21 +20,6 @@
         "./tree": "./tree.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./child/run": "./dist/child/run.js",
-            "./child/spawn": "./dist/child/spawn.js",
-            "./errors": "./dist/errors.js",
-            "./posix/errno": "./dist/posix/errno.js",
-            "./posix/signal": "./dist/posix/signal.js",
-            "./tree": "./dist/tree.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:"
     },
@@ -50,8 +29,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

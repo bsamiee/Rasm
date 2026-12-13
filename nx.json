@@ -76,15 +76,11 @@
             "options": {
                 "outputPath": ".artifacts/pnpm/{projectName}",
                 "compiler": "@typescript/native",
-                "patches": ["@effect/tsgo"],
                 "oxlintConfig": ".config/oxlint.config.ts",
                 "stylelintConfig": ".config/stylelint.config.ts",
                 "knipConfig": ".config/knip.config.ts",
-                "supported": {
-                    "@typescript/native": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "typescript"] },
-                    "oxlint": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "oxlint"] },
-                    "tsrs": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "tsrs"] }
-                }
+                "jscpdConfig": ".config/jscpd.json",
+                "supported": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components"] }
             }
         },
         {
@@ -119,36 +115,17 @@
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
-        "version": [{ "json": "{projectRoot}/package.json", "fields": ["version"] }],
-        "platform": [{ "runtime": "node -p process.platform+process.arch" }]
+        "version": [{ "json": "{projectRoot}/package.json", "fields": ["version"] }]
     },
     "targetDefaults": {
         "@nx/js:release-publish": {
             "executor": "@rasm/nx:release-publish",
-            "dependsOn": ["pack"],
-            "inputs": [{ "dependentTasksOutputFiles": "**/*.tgz" }, { "externalDependencies": [] }],
-            "options": {
-                "commands": ["pnpm publish --no-git-checks --tag {args.distTag} {args.file}"],
-                "preview": ["pnpm publish --no-git-checks --dry-run --tag {args.distTag} {args.file}"],
-                "credentials": ["ACTIONS_ID_TOKEN_REQUEST_URL"]
-            }
+            "dependsOn": ["..."]
         },
         "build": [
             {
-                "filter": { "projects": ["@rasm/atelier"] },
-                "inputs": ["...", { "env": "AFTER_EFFECTS_REFERENCE" }]
-            },
-            {
                 "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] },
                 "outputs": ["...", "{options.outputs.0}.dSYM"]
-            }
-        ],
-        "bench": [
-            {
-                "filter": { "executor": "@rasm/nx-vitest:bench" },
-                "options": {
-                    "__unparsed__": ["--experimental.viteModuleRunner=false"]
-                }
             }
         ],
         "upgrade": [

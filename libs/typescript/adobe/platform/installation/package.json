@@ -1,6 +1,5 @@
 {
     "name": "@rasm/adobe-installation",
-    "version": "0.1.0",
     "private": true,
     "description": "Installed Adobe applications with their registry product, channel, and build, settings folders, curated tools, and shortcut notation",
     "type": "module",
@@ -22,11 +21,5 @@
     "devDependencies": {
         "@types/node": "catalog:",
         "effect": "catalog:"
-    },
-    "peerDependencies": {
-        "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

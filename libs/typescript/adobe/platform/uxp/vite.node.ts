@@ -1,5 +1,5 @@
 import { builtinModules, isBuiltin } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
 import { checks } from '@rasm/vite/checks';
@@ -8,7 +8,7 @@ import { Array, Cause, Effect, FileSystem, Formatter, Layer, Path, Record, Resul
 import { Digest } from 'effect/crypto';
 import { Url } from 'effect/http';
 import type { JSONPath } from 'jsonc-parser';
-import { defaultClientConditions, defaultServerConditions, type Plugin, type UserConfig } from 'vite';
+import { defaultClientConditions, defaultServerConditions, normalizePath, type Plugin, searchForWorkspaceRoot, type UserConfig } from 'vite';
 import { UxpManifest } from '#/manifest';
 import { fill } from '#/manifest-theme';
 
@@ -34,14 +34,8 @@ const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: URL | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
-    const linkEdits: readonly (readonly [JSONPath, unknown])[] =
-        link === undefined
-            ? []
-            : [
-                  [['host', 'data', 'loadEvent'], 'startup'],
-                  [['requiredPermissions', 'network', 'domains'], [Url.setProtocol(link, link.protocol === 'https:' || link.protocol === 'wss:' ? 'wss:' : 'ws:').origin]],
-              ];
+const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: { readonly config: URL; readonly server: string } | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
+    const linked = Array.fromNullishOr(link).map(({ config, server }) => ({ config, server, file: fileURLToPath(config) }));
     return {
         build: {
             ssr: 'main.ts',
@@ -60,8 +54,11 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
             {
                 name: 'uxp',
                 sharedDuringBuild: true,
+                api: { nx: { inputs: linked.map(({ file }) => ({ fileset: `{workspaceRoot}/${normalizePath(relative(searchForWorkspaceRoot(dirname(file)), file))}` })) } },
                 buildStart() {
-                    this.addWatchFile(join(this.environment.config.root, UxpManifest.file));
+                    [join(this.environment.config.root, UxpManifest.file), ...linked.map(Struct.get('file'))].forEach((file) => {
+                        this.addWatchFile(file);
+                    });
                 },
                 resolveId: {
                     order: 'pre',
@@ -89,6 +86,15 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
                         yield* Effect.gen({ self: this }, function* () {
                             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                             const { root } = this.environment.config;
+                            const linkEdits = yield* Effect.forEach(linked, ({ config, server }) =>
+                                Effect.tryPromise({ try: () => import('@rasm/mcp/client/server-config.node'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/mcp/client/server-config.node') }).pipe(
+                                    Effect.flatMap(({ ServerConfig }) => ServerConfig.serverUrl(config, server)),
+                                    Effect.map((url): readonly (readonly [JSONPath, unknown])[] => [
+                                        [['host', 'data', 'loadEvent'], 'startup'],
+                                        [['requiredPermissions', 'network', 'domains'], [Url.setProtocol(url, url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:').origin]],
+                                    ]),
+                                ),
+                            );
                             const source = yield* fs.readFileString(path.join(root, UxpManifest.file));
                             const { host, entrypoints } = yield* Schema.decodeEffect(UxpManifest.Json)(source);
                             const entry = yield* Effect.fromOption(
@@ -136,7 +142,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
                                 [['main'], entry.fileName],
                                 ...Array.map(icons, ({ at, species, stem }): readonly [JSONPath, unknown] => [at, Record.collect(TONES, (tone, theme) => ({ ...Struct.Record(['width', 'height'], UxpManifest.iconSizes[species]), path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] }))]),
                                 [['featureFlags', 'unhandledRejection'], true],
-                                ...linkEdits,
+                                ...linkEdits.flat(),
                             ];
                             [{ fileName: UxpManifest.file, source: edits.reduce((text, [jsonPath, value]) => tools.jsonc.applyEdits(text, tools.jsonc.modify(text, jsonPath, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } })), source) }, ...Array.flatten(files)].forEach((file) => {
                                 this.emitFile({ type: 'asset', ...file });

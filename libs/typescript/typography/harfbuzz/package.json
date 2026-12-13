@@ -2,12 +2,6 @@
     "name": "@rasm/harfbuzz",
     "version": "0.1.0",
     "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the features its HB_TINY build leaves out restored, bindings for the HarfBuzz API harfbuzzjs leaves unexposed, a constants entry that instantiates no WebAssembly, and the subset module with growable memory, the color tables HB_TINY drops, and typed bindings for its inputs, sets, flags and plans",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/typography/harfbuzz"
-    },
     "files": [
         "dist"
     ],
@@ -31,17 +25,11 @@
         },
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "access": "public"
-    },
     "devDependencies": {
         "@types/emscripten": "catalog:",
         "@types/node": "catalog:",
         "tsdown": "catalog:",
         "typescript": "catalog:"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "nx": {
         "targets": {

@@ -4,7 +4,6 @@
         "emitDeclarationOnly": true,
         "lib": ["esnext", "webworker"]
     },
-    "include": ["**/*.ts"],
     "exclude": ["dist", "errors.ts", "plugin/mod.ts", "**/*.node.ts"],
     "references": [
         {

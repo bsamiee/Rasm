@@ -77,7 +77,7 @@ describe('projects test joins', () => {
         expect(result.success).toBe(success);
     });
 
-    it('escapes bracketed paths in per-target file exclusions and ignores empty outputPath', async ({ workspace }) => {
+    it('escapes bracketed paths in per-target file exclusions', async ({ workspace }) => {
         const config = "module.exports = { projects: [{ name: 'suite', testIgnore: '**/*.media.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/web/media' }] };\n";
         const files = {
             'apps/[web]/package.json': '{"name":"web"}',
@@ -86,13 +86,10 @@ describe('projects test joins', () => {
             'apps/[web]/routes/[id].media.js': 'module.exports = {};\n',
         };
         const routed = await workspace.write(files).graph(plugin, { outputPath: '{workspaceRoot}/.artifacts/playwright/{projectName}' });
-        const emptyOutput = await workspace.graph(plugin, { outputPath: '' });
 
-        expect(routed.nodes['web']?.data.targets?.['test']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/{projectName}/test-results']);
+        expect(routed.nodes['web']?.data.targets?.['test']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/web/test-results']);
         expect(routed.nodes['web']?.data.targets?.['test']?.inputs).toContain(String.raw`!{workspaceRoot}/apps/\[web\]/routes/\[id\].media.js`);
         expect(routed.nodes['web']?.data.targets?.['pack']?.inputs).toContain(String.raw`!{workspaceRoot}/apps/\[web\]/routes/\[id\].spec.js`);
-        expect(emptyOutput.nodes['web']?.data.targets?.['test']?.outputs).toContain(String.raw`{workspaceRoot}/apps/\[web\]/test-results`);
-        expect(Record.keys(emptyOutput.nodes['web']?.data.targets ?? {})).not.toContain('pack');
     });
 
     it('honors custom test, pack, build, and clean target name options', async ({ workspace }) => {

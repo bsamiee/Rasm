@@ -10,7 +10,6 @@
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
-        "@rasm/mcp": "workspace:*",
         "@types/node": "catalog:",
         "vite": "catalog:"
     }

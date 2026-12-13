@@ -55,7 +55,7 @@ describe('projects the Vite targets join', () => {
         { case: 'buildApp builder only', files: { 'apps/web/vite.config.ts': 'export default { builder: { buildApp: async () => {} } };\n' }, targets: ['build'], type: 'app' },
         {
             case: 'rolldown input and ready signal',
-            files: { 'apps/web/vite.config.ts': "export default { plugins: [{ name: 'nx-ready-signal' }], build: { rolldownOptions: { input: 'index.ts' } } };\n" },
+            files: { 'apps/web/vite.config.ts': "export default { plugins: [{ name: 'nx-ready-signal', api: { nx: { readySignal: true } } }], build: { rolldownOptions: { input: 'index.ts' } } };\n" },
             targets: ['build', 'preview', 'serve'],
             type: 'app',
         },
@@ -134,7 +134,7 @@ describe('projects the Vite targets join', () => {
         expect({ built: built.size > 0, left: [...workspace.files('node_modules', 'tmp').symmetricDifference(before)] }).toStrictEqual({ built: true, left: [] });
     });
 
-    it('honors optional *TargetName overrides and wires preview and dependency builds to buildTargetName', async ({ workspace }) => {
+    it('honors optional *TargetName overrides and wires preview to buildTargetName', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/web/project.json': '{"name":"web"}',
@@ -150,7 +150,7 @@ describe('projects the Vite targets join', () => {
             viewDependsOn: targets['view']?.dependsOn,
         }).toStrictEqual({
             names: ['bundle', 'dev', 'purge', 'view'],
-            bundleDependsOn: ['codegen', '^codegen', '^bundle'],
+            bundleDependsOn: ['codegen', '^codegen'],
             viewDependsOn: ['codegen', '^codegen', 'bundle'],
         });
     });

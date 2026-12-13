@@ -2,12 +2,6 @@
     "name": "@rasm/nx-playwright",
     "version": "0.1.0",
     "description": "Nx plugin inferring Playwright test and pack targets that wait on the Nx tasks of webServer rows",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "products/developer/nx/playwright"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -21,16 +15,6 @@
         ".": "./plugin.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/nx": "workspace:*",
         "effect": "catalog:"
@@ -42,8 +26,5 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

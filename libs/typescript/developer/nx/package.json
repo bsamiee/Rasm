@@ -2,12 +2,6 @@
     "name": "@rasm/nx",
     "version": "0.1.0",
     "description": "Standalone Nx plugin SDK, executors, workers, release gating, and versioning over Effect, with a Vite plugin signaling Nx once a server listens",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/developer/nx"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -45,36 +39,6 @@
         "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./benchmark/gate": "./dist/benchmark/gate.js",
-            "./benchmark/policy": "./dist/benchmark/policy.js",
-            "./benchmark/pytest": "./dist/benchmark/pytest.js",
-            "./benchmark/ratchet": "./dist/benchmark/ratchet.js",
-            "./benchmark/sample": "./dist/benchmark/sample.js",
-            "./benchmark/suite": "./dist/benchmark/suite.js",
-            "./delivery/install": "./dist/delivery/install.js",
-            "./delivery/zip-archive": "./dist/delivery/zip-archive.js",
-            "./errors": "./dist/errors.js",
-            "./evaluate": "./dist/evaluate.js",
-            "./executor": "./dist/executor.js",
-            "./executors.json": "./executors.json",
-            "./executors/*/executor": "./dist/executors/*/executor.js",
-            "./generators.json": "./generators.json",
-            "./generators/*/generator": "./dist/generators/*/generator.js",
-            "./plugin": "./dist/plugin.js",
-            "./ready-signal": "./dist/ready-signal.js",
-            "./release": "./dist/release.js",
-            "./runtime": "./dist/runtime.js",
-            "./version-actions": "./dist/version-actions.js",
-            "./workspace": "./dist/workspace.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/errors": "workspace:*",
@@ -102,9 +66,6 @@
         "vite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json",
     "generators": "./generators.json"

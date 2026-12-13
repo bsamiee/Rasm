@@ -1,6 +1,5 @@
 {
     "name": "@rasm/illustrator",
-    "version": "0.1.0",
     "private": true,
     "description": "Illustrator object model for UXP plugins and ExtendScript: dialog suppression, script evaluation, PNG captures, declarations, preferences, and tools",
     "type": "module",
@@ -30,11 +29,5 @@
         "@adobe-uxp-types/uxp": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
-    },
-    "peerDependencies": {
-        "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

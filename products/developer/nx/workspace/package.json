@@ -2,12 +2,6 @@
     "name": "@rasm/nx-workspace",
     "version": "0.1.0",
     "description": "Nx plugin for workspace cleanup, manifest target aggregation, conformance, and GitHub Actions maintenance",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "products/developer/nx/workspace"
-    },
     "files": [
         "dist/plugin.js",
         "dist/plugin.d.ts"
@@ -17,13 +11,6 @@
     "exports": {
         ".": "./plugin.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/nx": "workspace:*",
@@ -38,8 +25,5 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "nx": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

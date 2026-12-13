@@ -1,6 +1,5 @@
 {
     "name": "@rasm/hooks",
-    "version": "0.1.0",
     "private": true,
     "description": "Webhook receiver verifying, queuing, and recording deliveries from each sender",
     "type": "module",

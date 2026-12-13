@@ -12,14 +12,6 @@ index 0672b0d..2c18057 100644
      "./package.json": "./package.json"
    },
    "typesVersions": {
-@@ -63,6 +66,7 @@
-   "files": [
-     "index.d.ts",
-     "authored.d.ts",
-+    "with-protocol.d.ts",
-     "types/",
-     "flat/",
-     "README.md",
 diff --git a/with-protocol.d.ts b/with-protocol.d.ts
 new file mode 100644
 index 0000000..13e8e0b

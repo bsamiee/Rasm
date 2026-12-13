@@ -2,12 +2,6 @@
     "name": "@rasm/shell",
     "version": "0.1.0",
     "description": "Shell scripts parsed, built, analyzed, and edited as syntax in the host shell's dialect, with the flags and operands of each program",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/system/shell"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -30,24 +24,6 @@
         "./syntax/tree": "./syntax/tree.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.json": "./*.json"
-        },
-        "exports": {
-            "./analysis/invocation": "./dist/analysis/invocation.js",
-            "./errors": "./dist/errors.js",
-            "./programs/usage": "./dist/programs/usage.js",
-            "./shell": "./dist/shell.js",
-            "./syntax/dialect": "./dist/syntax/dialect.js",
-            "./syntax/editor": "./dist/syntax/editor.js",
-            "./syntax/script": "./dist/syntax/script.js",
-            "./syntax/tree": "./dist/syntax/tree.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
@@ -60,9 +36,6 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "nx": {
         "targets": {

@@ -2,30 +2,7 @@ diff --git a/ffi.d.ts b/ffi.d.ts
 index 6b9932023882c6a945a09b0492a85609ab652806..8a2886f0b3e8fdd192b1af355850262e6ab35184 100644
 --- a/ffi.d.ts
 +++ b/ffi.d.ts
-@@ -135,6 +135,10 @@ declare module "node:ffi" {
-          * An object containing previously resolved symbol addresses as `bigint` values.
-          */
-         readonly symbols: { [symbol: string]: bigint };
-+        /**
-+         * An object containing the wrappers of previously resolved functions.
-+         */
-+        readonly functions: { [symbol: string]: WrappedFunction };
-         /**
-          * Closes the library handle.
-          *
-@@ -204,6 +208,11 @@ declare module "node:ffi" {
-          * ```
-          */
-         getFunction<const T extends FunctionSignature>(name: string, signature: T): WrappedFunctionFromSignature<T>;
-+        /**
-+         * Wraps a native function pointer as a callable JavaScript function. The wrapper
-+         * keeps the library alive.
-+         */
-+        toFunction<const T extends FunctionSignature>(pointer: bigint, signature: T): WrappedFunctionFromSignature<T>;
-         /**
-          * When `definitions` is provided, resolves each named symbol and returns an
-          * object containing callable wrappers.
-@@ -465,7 +474,7 @@ declare module "node:ffi" {
+@@ -465,7 +465,7 @@ declare module "node:ffi" {
      }
      interface ArgumentTypeMap {
          "number": number;

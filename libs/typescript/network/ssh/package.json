@@ -2,12 +2,6 @@
     "name": "@rasm/ssh",
     "version": "0.1.0",
     "description": "Effect SSH SDK over OpenSSH ControlMaster, binary PROTOCOL.mux v4, and pipelined SFTP v3: multiplexed commands, PTY shells, remote FileSystem and ChildProcessSpawner, keys and certificates, config parsing, sockets, and tunnels",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/network/ssh"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -25,20 +19,6 @@
         "./key": "./key.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./client": "./dist/client.js",
-            "./destination": "./dist/destination.js",
-            "./errors": "./dist/errors.js",
-            "./forward": "./dist/forward.js",
-            "./key": "./dist/key.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
@@ -53,8 +33,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

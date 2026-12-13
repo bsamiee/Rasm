@@ -2,12 +2,6 @@
     "name": "@rasm/macos-automation",
     "version": "0.1.0",
     "description": "Node client and wire contract of a macOS automation server, with its application catalog, interface map, and plug-in interface descriptions",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/macos/automation"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -32,27 +26,6 @@
         "./omit-default": "./omit-default.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./action": "./dist/action.js",
-            "./application/catalog.node": "./dist/application/catalog.node.js",
-            "./application/event": "./dist/application/event.js",
-            "./application/installation": "./dist/application/installation.js",
-            "./application/instance": "./dist/application/instance.js",
-            "./capture": "./dist/capture.js",
-            "./client.node": "./dist/client.node.js",
-            "./errors": "./dist/errors.js",
-            "./interface/description": "./dist/interface/description.js",
-            "./interface/element": "./dist/interface/element.js",
-            "./interface/map.node": "./dist/interface/map.node.js",
-            "./omit-default": "./dist/omit-default.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/database": "workspace:*",
         "@rasm/errors": "workspace:*",
@@ -66,8 +39,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

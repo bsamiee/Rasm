@@ -2,12 +2,6 @@
     "name": "@rasm/icu",
     "version": "0.1.0",
     "description": "ICU4X compiled to WebAssembly as the icu module, with the Unicode properties, segmenters breaking lines by Unicode 17 rules, locale fallback, exemplar characters, and case mapping over data baked into the module, and the Burmese, Khmer, Lao, and Thai segmentation dictionaries in a blob the dictionaries module reads on first import",
-    "license": "Unicode-3.0",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/typography/icu"
-    },
     "files": [
         "dist"
     ],
@@ -28,12 +22,6 @@
         "./dist/*.json": "./dist/*.json",
         "./dist/*.wasm": "./dist/*.wasm",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "access": "public"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "nx": {
         "targets": {

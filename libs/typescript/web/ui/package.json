@@ -2,12 +2,6 @@
     "name": "@rasm/web-ui",
     "version": "0.1.0",
     "description": "Accessible web component SDK over effect/ui/kit: a theme derived from rules and emitted per site by a Vite plugin, an overlay layer host awaiting results, and compositions reading the theme from the cascade",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/web/ui"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -57,49 +51,6 @@
         "./theme.node": "./theme.node.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./appearance": "./dist/appearance.js",
-            "./collection/action-menu": "./dist/collection/action-menu.js",
-            "./collection/focus-strip": "./dist/collection/focus-strip.js",
-            "./collection/listbox": "./dist/collection/listbox.js",
-            "./collection/reorderable": "./dist/collection/reorderable.js",
-            "./display/avatar": "./dist/display/avatar.js",
-            "./display/icon": "./dist/display/icon.js",
-            "./form/choice": "./dist/form/choice.js",
-            "./form/error-summary": "./dist/form/error-summary.js",
-            "./form/field": "./dist/form/field.js",
-            "./interaction/carousel": "./dist/interaction/carousel.js",
-            "./interaction/keyboard-session": "./dist/interaction/keyboard-session.js",
-            "./interaction/resize": "./dist/interaction/resize.js",
-            "./interaction/spatial-navigation": "./dist/interaction/spatial-navigation.js",
-            "./interaction/viewport": "./dist/interaction/viewport.js",
-            "./messages": "./dist/messages.js",
-            "./navigation/app-shell": "./dist/navigation/app-shell.js",
-            "./navigation/section-nav": "./dist/navigation/section-nav.js",
-            "./navigation/skip-link": "./dist/navigation/skip-link.js",
-            "./overlay/dialog": "./dist/overlay/dialog.js",
-            "./overlay/host": "./dist/overlay/host.js",
-            "./styles/base.css": "./styles/base.css",
-            "./styles/collection.css": "./styles/collection.css",
-            "./styles/display.css": "./styles/display.css",
-            "./styles/form.css": "./styles/form.css",
-            "./styles/index.css": "./styles/index.css",
-            "./styles/interaction.css": "./styles/interaction.css",
-            "./styles/motion.css": "./styles/motion.css",
-            "./styles/navigation.css": "./styles/navigation.css",
-            "./styles/overlay.css": "./styles/overlay.css",
-            "./styles/reset.css": "./styles/reset.css",
-            "./styles/surface.css": "./styles/surface.css",
-            "./theme": "./dist/theme.js",
-            "./theme.node": "./dist/theme.node.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/format": "workspace:*",
         "@rasm/iconography": "workspace:*",
@@ -136,8 +87,5 @@
         "vite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

@@ -2,12 +2,6 @@
     "name": "@rasm/color",
     "version": "0.1.0",
     "description": "Wide-gamut color spaces, gamut mapping, WCAG and APCA contrast, CVD simulation, Kubelka-Munk pigment mixing, tonal scales, ICC color management and soft proofing, ANSI terminal color quantization, and ASE, ACO, and DTCG palette codecs",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/graphics/color"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -38,33 +32,6 @@
         "./vision/viewing-conditions": "./vision/viewing-conditions.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./color": "./dist/color.js",
-            "./errors": "./dist/errors.js",
-            "./icc/gamut-boundary": "./dist/icc/gamut-boundary.js",
-            "./icc/profile": "./dist/icc/profile.js",
-            "./icc/transform": "./dist/icc/transform.js",
-            "./image/lut": "./dist/image/lut.js",
-            "./image/ocio": "./dist/image/ocio.js",
-            "./image/raster": "./dist/image/raster.js",
-            "./interpolation": "./dist/interpolation.js",
-            "./spectral/pigment": "./dist/spectral/pigment.js",
-            "./spectral/spectrum": "./dist/spectral/spectrum.js",
-            "./theme/material": "./dist/theme/material.js",
-            "./theme/palette": "./dist/theme/palette.js",
-            "./theme/scale": "./dist/theme/scale.js",
-            "./theme/scheme": "./dist/theme/scheme.js",
-            "./theme/terminal": "./dist/theme/terminal.js",
-            "./vision/deficiency": "./dist/vision/deficiency.js",
-            "./vision/viewing-conditions": "./dist/vision/viewing-conditions.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/errors": "workspace:*",
         "@solana/codecs": "catalog:",
@@ -84,8 +51,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

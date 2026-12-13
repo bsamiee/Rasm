@@ -1,6 +1,5 @@
 {
     "name": "@rasm/photoshop",
-    "version": "0.1.0",
     "private": true,
     "description": "Photoshop object model for UXP plugins: modal scopes, descriptor plays, script evaluation, PNG renders, notifications, tools, and canvas input",
     "type": "module",
@@ -30,11 +29,5 @@
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
         "effect": "catalog:"
-    },
-    "peerDependencies": {
-        "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

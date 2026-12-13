@@ -1,8 +1,9 @@
+import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { uxpConfig } from '@rasm/uxp/vite.node';
-import { Array, Cause, Effect, FileSystem, Formatter, Number, Path, Predicate, Result, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Formatter, Number, Path, Predicate, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
 import sharp from 'sharp';
 import { build, mergeConfig } from 'vite';
 
@@ -15,7 +16,7 @@ const STATED = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version:
 const COMMAND = { id: 'reset', label: 'Reset', type: 'command' } as const;
 const PANEL = { id: 'typesetting', label: 'Typesetting', type: 'panel' } as const;
 const ADDON = { addon: { name: 'Typesetting' } } as const;
-const LINK = { url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
+const LINK = { server: 'atelier', url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -40,10 +41,20 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
     const folder = yield* fs.makeTempDirectoryScoped();
     yield* fs.makeDirectory(path.join(folder, 'icons'));
     const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-    yield* Effect.all([fs.writeFileString(path.join(folder, 'manifest.json'), yield* json(manifest)), fs.writeFileString(path.join(folder, 'main.ts'), main), fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), options?.icon ?? ICON)], { discard: true });
+    const link = options === undefined ? new URL(LINK.url) : options.link;
+    const config = path.join(folder, '.mcp.json');
+    yield* Effect.all(
+        [
+            fs.writeFileString(path.join(folder, 'manifest.json'), yield* json(manifest)),
+            fs.writeFileString(path.join(folder, 'main.ts'), main),
+            fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), options?.icon ?? ICON),
+            ...Array.fromNullishOr(link).map((url) => Effect.flatMap(json({ mcpServers: { [LINK.server]: { url: url.href } } }), (text) => fs.writeFileString(config, text))),
+        ],
+        { discard: true },
+    );
     const out = path.join(folder, 'out');
     yield* Effect.tryPromise({
-        try: () => build(mergeConfig(uxpConfig({ link: options === undefined ? new URL(LINK.url) : options.link }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
+        try: () => build(mergeConfig(uxpConfig({ link: UndefinedOr.map(link, () => ({ config: pathToFileURL(config), server: LINK.server })) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
         catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
     });
     return { out, text: yield* fs.readFileString(path.join(out, UxpManifest.file)) };

@@ -2,12 +2,6 @@
     "name": "@rasm/tui",
     "version": "0.1.0",
     "description": "Terminal UI SDK over Effect UI and OpenTUI: host lifecycle, a theme derived from color seeds and the detected terminal, scoped key maps with chords, an overlay layer host, widgets, and a headless renderer harness",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/system/tui"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -34,29 +28,6 @@
         "./widgets/progress": "./widgets/progress.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./errors": "./dist/errors.js",
-            "./harness": "./dist/harness.js",
-            "./host": "./dist/host.js",
-            "./keymap": "./dist/keymap.js",
-            "./overlay": "./dist/overlay.js",
-            "./overlay/command-palette": "./dist/overlay/command-palette.js",
-            "./overlay/dialog": "./dist/overlay/dialog.js",
-            "./overlay/toaster": "./dist/overlay/toaster.js",
-            "./theme": "./dist/theme.js",
-            "./widgets/app-shell": "./dist/widgets/app-shell.js",
-            "./widgets/form": "./dist/widgets/form.js",
-            "./widgets/key-hints": "./dist/widgets/key-hints.js",
-            "./widgets/list": "./dist/widgets/list.js",
-            "./widgets/progress": "./dist/widgets/progress.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/color": "workspace:*",
         "@rasm/errors": "workspace:*",
@@ -75,8 +46,5 @@
         "@opentui/core": "catalog:peers",
         "@opentui/keymap": "catalog:peers",
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

@@ -1,6 +1,5 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "include": ["**/*.ts"],
     "references": [
         {
             "path": "../errors"

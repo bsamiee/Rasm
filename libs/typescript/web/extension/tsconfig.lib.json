@@ -4,7 +4,6 @@
         "lib": ["esnext", "dom"],
         "types": ["chrome"]
     },
-    "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.node.ts"],
     "references": [
         {

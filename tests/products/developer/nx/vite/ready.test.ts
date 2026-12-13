@@ -23,7 +23,7 @@ it.beforeEach(({ workspace }) => {
 
 describe('readiness of the Vite servers', () => {
     it('waits for the ready signal of a config that loads an nx-ready-signal plugin', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { plugins: [{ name: 'nx-ready-signal' }] };\n" }).graph(plugin);
+        const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { plugins: [{ name: 'nx-ready-signal', api: { nx: { readySignal: true } } }] };\n" }).graph(plugin);
 
         expect([workspace.ready({ graph, project: 'web', target: 'serve' })?.kind, workspace.ready({ graph, project: 'web', target: 'preview' })?.kind]).toStrictEqual(['signal', 'signal']);
     });

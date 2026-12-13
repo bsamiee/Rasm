@@ -2,12 +2,6 @@
     "name": "@rasm/schema-registry",
     "version": "0.1.0",
     "description": "Confluent and Apicurio Schema Registry client, framing, rule executors, and JSON, Protobuf, and Avro codecs over Effect Schema",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/messaging/schema-registry"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -26,22 +20,6 @@
         "./framing": "./framing.ts",
         "./rules": "./rules.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./client": "./dist/client.js",
-            "./errors": "./dist/errors.js",
-            "./formats/avro": "./dist/formats/avro.js",
-            "./formats/json": "./dist/formats/json.js",
-            "./formats/protobuf": "./dist/formats/protobuf.js",
-            "./framing": "./dist/framing.js",
-            "./rules": "./dist/rules.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@confluentinc/schemaregistry": "catalog:",
@@ -70,8 +48,5 @@
         "avsc": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

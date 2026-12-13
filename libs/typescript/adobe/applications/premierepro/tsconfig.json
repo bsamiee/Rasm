@@ -1,9 +1,8 @@
 {
-    "extends": "../../platform/uxp/tsconfig.base.json",
+    "extends": ["../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
     "compilerOptions": {
         "emitDeclarationOnly": true
     },
-    "include": ["**/*.ts"],
     "references": [
         {
             "path": "../../platform/uxp"

@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { createRequire, isBuiltin, registerHooks, type ResolveFnOutput, type ResolveHookContext } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import { extname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { isCallExpression, isExportDeclaration, isExternalModuleReference, isIdentifier, isImportDeclaration, isImportEqualsDeclaration, isNamedExports, isNamedImports, isStringLiteral, type Node, SyntaxKind } from '@typescript/native/ast';
 import { API } from '@typescript/native/sync';
-import { Array, Cause, Effect, Match, Option, type Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Match, Option, type Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,22 +20,10 @@ interface Closure {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CODE_EXTENSIONS = new Set(['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']);
-const PROBE_SPECIFIER = '__nx_pulumi_esm_resolve_probe__';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), exports: Schema.optionalKey(Schema.Unknown) }));
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const resolveHook: { next?: (specifier: string, context?: Partial<ResolveHookContext>) => ResolveFnOutput } = {};
-
-registerHooks({
-    resolve: (specifier, context, nextResolve) => {
-        resolveHook.next = nextResolve;
-        return specifier === PROBE_SPECIFIER ? { url: 'data:text/javascript,', shortCircuit: true } : nextResolve(specifier, context);
-    },
-});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -98,7 +86,6 @@ const handle = ({
 }) =>
     existsSync(entry)
         ? Effect.gen(function* () {
-              const esm = yield* Effect.fromNullishOr(resolveHook.next ?? (yield* Effect.tryPromise({ try: () => import(PROBE_SPECIFIER), catch: (cause) => new Cause.UnknownError(cause, 'Failed to initialize Node ESM resolve hook') }).pipe(Effect.map(() => resolveHook.next))));
               const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: workspaceRoot })));
               const workspace = real(workspaceRoot);
               const project = real(projectRoot);
@@ -111,7 +98,7 @@ const handle = ({
                       Match.orElse(() => ({ ...closure, needsDepBuild: true })),
                   );
               const resolve = (specifier: string, from: string) =>
-                  Result.try(() => fileURLToPath(esm(specifier, { parentURL: pathToFileURL(from).href, conditions: ['node', 'import'] }).url)).pipe(
+                  Result.try(() => fileURLToPath(import.meta.resolve(specifier, pathToFileURL(from)))).pipe(
                       Result.orElse(() => Result.try(() => createRequire(from).resolve(specifier))),
                       Option.getSuccess,
                   );

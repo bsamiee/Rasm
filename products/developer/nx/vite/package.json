@@ -2,12 +2,6 @@
     "name": "@rasm/nx-vite",
     "version": "0.1.0",
     "description": "Nx plugin inferring Vite builds, and development and preview servers for configs serving an app",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "products/developer/nx/vite"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -21,16 +15,6 @@
         ".": "./plugin.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/nx": "workspace:*",
         "effect": "catalog:"
@@ -43,8 +27,5 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "vite": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

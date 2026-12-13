@@ -2,12 +2,6 @@
     "name": "@rasm/iconography",
     "version": "0.1.0",
     "description": "SVG icon masters and optical-size families, themed and framed vector and raster renditions, ICO and ICNS containers, and SVG symbol sprite sheets",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/graphics/iconography"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -48,43 +42,6 @@
         "./sprite/symbol": "./sprite/symbol.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js",
-            "#css-tree": {
-                "types": "css-tree",
-                "default": "css-tree/dist/csstree.esm"
-            },
-            "#opentype": {
-                "types": "opentype.js",
-                "default": "opentype.js/dist/opentype.mjs"
-            }
-        },
-        "exports": {
-            "./catalog": "./dist/catalog.js",
-            "./containers/icns": "./dist/containers/icns.js",
-            "./containers/ico": "./dist/containers/ico.js",
-            "./containers/icon-font": "./dist/containers/icon-font.js",
-            "./errors": "./dist/errors.js",
-            "./icon": "./dist/icon.js",
-            "./platforms/apple": "./dist/platforms/apple.js",
-            "./platforms/chrome": "./dist/platforms/chrome.js",
-            "./platforms/web": "./dist/platforms/web.js",
-            "./rendition/frame": "./dist/rendition/frame.js",
-            "./rendition/grid": "./dist/rendition/grid.js",
-            "./rendition/ink": "./dist/rendition/ink.js",
-            "./rendition/pixel-fit": "./dist/rendition/pixel-fit.js",
-            "./rendition/renderer": "./dist/rendition/renderer.js",
-            "./rendition/renderer.node": "./dist/rendition/renderer.node.js",
-            "./rendition/theme": "./dist/rendition/theme.js",
-            "./source/master": "./dist/source/master.js",
-            "./source/master-file": "./dist/source/master-file.js",
-            "./sprite/sheet": "./dist/sprite/sheet.js",
-            "./sprite/symbol": "./dist/sprite/symbol.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/color": "workspace:*",
         "@rasm/errors": "workspace:*",
@@ -108,8 +65,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

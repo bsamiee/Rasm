@@ -2,12 +2,6 @@
     "name": "@rasm/chat",
     "version": "0.1.0",
     "description": "Chat dispatch, multi-tenant routing, AI agent integration, and platform adapters over effect/chat",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/messaging/chat"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -30,26 +24,6 @@
         "./tenant-router": "./tenant-router.ts",
         "./thread-runner": "./thread-runner.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./agent": "./dist/agent.js",
-            "./errors": "./dist/errors.js",
-            "./follow-up": "./dist/follow-up.js",
-            "./ingress": "./dist/ingress.js",
-            "./platforms/discord": "./dist/platforms/discord.js",
-            "./platforms/slack": "./dist/platforms/slack.js",
-            "./platforms/teams": "./dist/platforms/teams.js",
-            "./platforms/telegram": "./dist/platforms/telegram.js",
-            "./platforms/whatsapp": "./dist/platforms/whatsapp.js",
-            "./tenant-router": "./dist/tenant-router.js",
-            "./thread-runner": "./dist/thread-runner.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
@@ -95,8 +69,5 @@
         "dfx": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

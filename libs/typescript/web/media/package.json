@@ -2,12 +2,6 @@
     "name": "@rasm/web-media",
     "version": "0.1.0",
     "description": "Image, video, audio, and 3D model assets for the browser: probing, renditions, placeholders, and metadata",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/web/media"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -51,42 +45,6 @@
         "./view/video-player": "./view/video-player.ts",
         "./view/video-player.css": "./view/video-player.css",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./asset": "./dist/asset.js",
-            "./errors": "./dist/errors.js",
-            "./ingest/capture-model": "./dist/ingest/capture-model.js",
-            "./ingest/encoder": "./dist/ingest/encoder.js",
-            "./ingest/file-metadata": "./dist/ingest/file-metadata.js",
-            "./ingest/probe": "./dist/ingest/probe.js",
-            "./ingest/vite.node": "./dist/ingest/vite.node.js",
-            "./ingest/wasm-encoders": "./dist/ingest/wasm-encoders.js",
-            "./ingest/worker": "./dist/ingest/worker.js",
-            "./metadata": "./dist/metadata.js",
-            "./placeholder": "./dist/placeholder.js",
-            "./rendition": "./dist/rendition.js",
-            "./view/alt": "./dist/view/alt.js",
-            "./view/audio-player": "./dist/view/audio-player.js",
-            "./view/audio-player.css": "./view/audio-player.css",
-            "./view/bitmap-canvas": "./dist/view/bitmap-canvas.js",
-            "./view/bitmap-canvas.css": "./view/bitmap-canvas.css",
-            "./view/gallery": "./dist/view/gallery.js",
-            "./view/gallery.css": "./view/gallery.css",
-            "./view/lightbox": "./dist/view/lightbox.js",
-            "./view/lightbox.css": "./view/lightbox.css",
-            "./view/model-viewer": "./dist/view/model-viewer.js",
-            "./view/model-viewer.css": "./view/model-viewer.css",
-            "./view/picture": "./dist/view/picture.js",
-            "./view/picture.css": "./view/picture.css",
-            "./view/video-player": "./dist/view/video-player.js",
-            "./view/video-player.css": "./view/video-player.css",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
@@ -180,8 +138,5 @@
         "vite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

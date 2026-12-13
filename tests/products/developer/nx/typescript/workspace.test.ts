@@ -21,23 +21,11 @@ const hashed = (workspace: Workspace, { graph, target, tool }: { readonly graph:
 
 describe('workspace root checks', () => {
     it.for([
-        { case: '.config/jscpd.json only', files: { '.config/jscpd.json': '{"pattern":"**/*.ts"}' } },
-        { case: '.jscpd.json beside .config/jscpd.json', files: { '.jscpd.json': '{"pattern":"**/*.ts"}', '.config/jscpd.json': '{"pattern":"**/*.ts"}' } },
-        { case: 'jscpd row of package.json', files: { 'package.json': '{"name":"root","type":"module","workspaces":["libs/*"],"jscpd":{"pattern":"**/*.ts"}}' } },
-    ])('hashes for check--typescript the configuration jscpd itself reads from $case', async ({ files }, { workspace }) => {
-        const graph = await workspace.write({ ...ROOT, ...files, 'libs/lib/index.ts': 'export {};' }).graph(plugin);
-        const read = /^Using config from (?<config>.+)$/mu.exec(spawnSync(...workspace.spawned('jscpd', ['--debug', '.'], { encoding: 'utf-8' })).stderr)?.groups?.['config'] ?? '';
-
-        expect(graph.nodes['root']?.data.targets?.['check--typescript']).toMatchObject({ executor: '@rasm/nx:run', options: { commands: [{ command: ['npx', 'jscpd', '.'] }], parallel: true }, metadata: { technologies: ['jscpd'] } });
-        await expect(hashed(workspace, { graph, target: 'check--typescript', tool: 'jscpd' })).resolves.toContain(read);
-    });
-
-    it.for([
         { file: 'README.md', contents: '# Guide\n', scanned: false },
         { file: 'bin/.md', contents: '#!/usr/bin/env python3\nprint(2)\n', scanned: true },
     ])('reflects the jscpd ignore rule in the hash for $file', async ({ file, contents, scanned }, { workspace }) => {
         const config = { minLines: 1, minTokens: 1, format: ['markdown', 'python'], ignore: ['**/*[!/].{md,markdown,mkd}'] };
-        const graph = await workspace.write({ ...ROOT, '.jscpd.json': Formatter.formatJson(config), [file]: contents }).graph(plugin);
+        const graph = await workspace.write({ ...ROOT, '.jscpd.json': Formatter.formatJson(config), [file]: contents }).graph(plugin, { jscpdConfig: '.jscpd.json' });
         const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
 
         assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
@@ -47,7 +35,7 @@ describe('workspace root checks', () => {
     });
 
     it('refuses the graph when the jscpd configuration file is malformed, naming it', async ({ workspace }) => {
-        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin)).rejects.toSatisfy(refused(/\.jscpd\.json does not parse as a jscpd configuration/u));
+        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(refused(/\.jscpd\.json does not parse as a jscpd configuration/u));
     });
 
     it('hashes the sources, manifests, configurations, and lockfile knip reads for check--typescript, leaving out documents, stylesheets, and manifests no knip plugin reads', async ({ workspace }) => {

@@ -1,5 +1,5 @@
 {
-    "extends": "../../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json",
+    "extends": ["../../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
     "compilerOptions": {
         "noEmit": true,
         "types": ["node", "@adobe-uxp-types/uxp/with-protocol", "photoshop/with-protocol"]

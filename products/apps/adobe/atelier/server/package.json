@@ -43,7 +43,16 @@
         "indesign-uxp-types": "catalog:",
         "vite": "catalog:"
     },
-    "engines": {
-        "node": ">=27.0.0-0"
+    "nx": {
+        "targets": {
+            "build": {
+                "inputs": [
+                    "...",
+                    {
+                        "env": "AFTER_EFFECTS_REFERENCE"
+                    }
+                ]
+            }
+        }
     }
 }

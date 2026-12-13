@@ -10,6 +10,13 @@ import { Array, Effect, Glob, Option, Record, Result, Schema, Struct, UndefinedO
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
+const Input = Schema.Union([
+    Schema.Struct({ runtime: Schema.String }),
+    Schema.Struct({ env: Schema.String }),
+    Schema.Struct({ fileset: Schema.String, includeIgnored: Schema.optionalKey(Schema.Boolean) }),
+    Schema.Struct({ externalDependencies: Schema.Array(Schema.String).pipe(Schema.mutable) }),
+]);
+
 const Reply = Schema.Struct({
     page: Schema.String,
     cache: Schema.String,
@@ -18,7 +25,7 @@ const Reply = Schema.Struct({
     signals: Schema.Boolean,
     served: Schema.Boolean,
     servers: Schema.Record(Schema.Literals(['serve', 'preview']), Schema.Struct({ port: Schema.Int, host: Schema.optionalKey(Schema.String) })),
-    singleExecutable: Schema.Boolean,
+    inputs: Schema.Array(Input),
     written: Schema.Array(Schema.String),
     env: Schema.Struct({
         directory: Schema.optionalKey(Schema.String),
@@ -67,9 +74,9 @@ const plugin = Plugin({
                                     target: {
                                         executor: nxExecutor('run'),
                                         options: { cwd: root, commands: [[...execWords(), 'vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
-                                        dependsOn: [...configInput.dependsOn, `^${targetName('build')}`],
+                                        dependsOn: configInput.dependsOn,
                                         cache: true,
-                                        inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }, { env: 'NODE_SEA_EXECUTABLE' }] : [])],
+                                        inputs: [...sharedInputs, ...resolved.inputs],
                                         outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
                                         metadata: { help: { command: `${exec()} vite build --help`, example: { args: ['--mode', 'production'] } } },
                                     } satisfies TargetConfiguration,

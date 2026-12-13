@@ -2,12 +2,6 @@
     "name": "@rasm/search",
     "version": "0.1.0",
     "description": "Unicode fuzzy name ranking, locale word matching, and failed lookups naming near matches",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/data/search"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -23,18 +17,6 @@
         "./query": "./query.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./errors": "./dist/errors.js",
-            "./grammar": "./dist/grammar.js",
-            "./query": "./dist/query.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@leeoniya/ufuzzy": "catalog:",
         "@rasm/errors": "workspace:*",
@@ -45,8 +27,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

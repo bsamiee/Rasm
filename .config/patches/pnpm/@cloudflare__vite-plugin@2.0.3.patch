@@ -1,6 +1,6 @@
-diff --git a/dist/cloudflare-environment-DdIno9v4.mjs b/dist/cloudflare-environment-DdIno9v4.mjs
---- a/dist/cloudflare-environment-DdIno9v4.mjs
-+++ b/dist/cloudflare-environment-DdIno9v4.mjs
+diff --git a/dist/cloudflare-environment-CCEI-a6B.mjs b/dist/cloudflare-environment-CCEI-a6B.mjs
+--- a/dist/cloudflare-environment-CCEI-a6B.mjs
++++ b/dist/cloudflare-environment-CCEI-a6B.mjs
 @@ -6712,6 +6712,7 @@
  		for (const listener of listeners) listener(payload.data, client);
  	}

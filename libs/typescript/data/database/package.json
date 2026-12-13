@@ -2,12 +2,6 @@
     "name": "@rasm/database",
     "version": "0.1.0",
     "description": "SQLite, D1, Durable Objects, libSQL, PostgreSQL, PGlite, and ClickHouse databases reconciled to their declared schemas",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/data/database"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -33,29 +27,6 @@
         "./schema/column": "./schema/column.ts",
         "./schema/table": "./schema/table.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./catalog": "./dist/catalog.js",
-            "./dialects/clickhouse": "./dist/dialects/clickhouse.js",
-            "./dialects/postgres/pg": "./dist/dialects/postgres/pg.js",
-            "./dialects/postgres/pglite": "./dist/dialects/postgres/pglite.js",
-            "./dialects/sqlite/bun": "./dist/dialects/sqlite/bun.js",
-            "./dialects/sqlite/d1": "./dist/dialects/sqlite/d1.js",
-            "./dialects/sqlite/durable-object": "./dist/dialects/sqlite/durable-object.js",
-            "./dialects/sqlite/libsql": "./dist/dialects/sqlite/libsql.js",
-            "./dialects/sqlite/node": "./dist/dialects/sqlite/node.js",
-            "./dialects/sqlite/wasm": "./dist/dialects/sqlite/wasm.js",
-            "./engine": "./dist/engine.js",
-            "./errors": "./dist/errors.js",
-            "./schema/column": "./dist/schema/column.js",
-            "./schema/table": "./dist/schema/table.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@pgsql/traverse": "catalog:",
@@ -122,8 +93,5 @@
         "@electric-sql/pglite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

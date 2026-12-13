@@ -2,12 +2,6 @@
     "name": "@rasm/uxp",
     "version": "0.1.0",
     "description": "Adobe UXP plugin manifests, host and peer runtimes, Spectrum controls, Vite configuration, log discovery, .ccx packaging, and live reload",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/platform/uxp"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -35,32 +29,13 @@
         "./tsconfig.base.json": "./tsconfig.base.json",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.svg": "./*.svg"
-        },
-        "exports": {
-            "./host": "./dist/host.js",
-            "./logs.node": "./dist/logs.node.js",
-            "./manifest": "./dist/manifest.js",
-            "./package.node": "./dist/package.node.js",
-            "./peer": "./dist/peer.js",
-            "./plugin": "./dist/plugin.js",
-            "./serve.node": "./dist/serve.node.js",
-            "./spectrum": "./dist/spectrum.js",
-            "./vite.node": "./dist/vite.node.js",
-            "./tsconfig.base.json": "./tsconfig.base.json",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@exodus/bytes": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/mcp": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
@@ -78,15 +53,20 @@
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@adobe-uxp-types/uxp": "catalog:peers",
+        "@types/node": "catalog:peers",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@adobe-uxp-types/uxp": {
+            "optional": true
+        },
+        "@types/node": {
+            "optional": true
+        },
         "vite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

@@ -1,5 +1,8 @@
-import { dirname, relative, resolve } from 'node:path';
-import { Array, Function, Match, Predicate, String } from 'effect';
+import { findPackageJSON } from 'node:module';
+import { dirname, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { layer } from '@effect/platform-node/NodeServices';
+import { Array, Effect, FileSystem, Function, Match, Option, Predicate, Schema, String } from 'effect';
 import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -7,12 +10,27 @@ import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot } fro
 const NODE_MODULES = /(?:^|[\\/])node_modules(?:[\\/]|$)/u;
 const LOCAL_CODES: ReadonlySet<Rolldown.RolldownLog['code']> = new Set(['CIRCULAR_DEPENDENCY', 'EVAL', 'MODULE_LEVEL_DIRECTIVE']);
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const checks = (): Plugin => ({
     name: '@rasm/vite/checks',
     sharedDuringBuild: true,
-    config: () => ({ build: { rolldownOptions: { checks: { circularDependency: true, bundlerTimings: false }, experimental: { lazyBarrel: true, importAttributes: true } } } }),
+    config: ({ root, cacheDir }) =>
+        Effect.gen(function* () {
+            const at = resolve(...Array.fromNullishOr(root));
+            const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(join(at, 'package.json'))));
+            const { name } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(Effect.flatMap(Schema.decodeEffect(PackageManifest)));
+            return { cacheDir: join(searchForWorkspaceRoot(at), '.cache', 'vite', name) };
+        }).pipe(
+            Effect.when(Effect.succeed(cacheDir === undefined)),
+            Effect.map((cache) => ({ ...Option.getOrElse(cache, () => ({})), build: { rolldownOptions: { checks: { circularDependency: true, bundlerTimings: false }, experimental: { lazyBarrel: true, importAttributes: true } } } })),
+            Effect.provide(layer),
+            Effect.runPromise,
+        ),
     outputOptions(options) {
         return Match.value(options.sourcemap).pipe(
             Match.when('hidden', () => this.error(`unsupported sourcemap hidden in the ${this.environment.name} environment`)),

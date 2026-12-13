@@ -13,7 +13,7 @@ const signal = ({ httpServer }: ViteDevServer | PreviewServer): void => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const readySignal = (): Plugin => ({ name: 'nx-ready-signal', sharedDuringBuild: true, configureServer: signal, configurePreviewServer: signal });
+const readySignal = (): Plugin => ({ name: 'nx-ready-signal', sharedDuringBuild: true, api: { nx: { readySignal: true } }, configureServer: signal, configurePreviewServer: signal });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 {
     "name": "@rasm/testing",
-    "version": "0.1.0",
     "private": true,
     "description": "Shared test and benchmark fixtures, providers, configs, and environments for Vitest, Playwright, Adobe, and Nx",
     "type": "module",
@@ -44,6 +43,7 @@
         "@rasm/nx": "workspace:*",
         "@types/chrome": "catalog:",
         "@types/node": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
         "axe-core": "catalog:",
         "effect": "catalog:",
         "html-validate": "catalog:",
@@ -57,6 +57,7 @@
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
         "@rasm/nx": "workspace:*",
+        "@vitest/browser-playwright": "catalog:peers",
         "axe-core": "catalog:peers",
         "effect": "catalog:peers",
         "html-validate": "catalog:peers",
@@ -73,6 +74,9 @@
             "optional": true
         },
         "@rasm/nx": {
+            "optional": true
+        },
+        "@vitest/browser-playwright": {
             "optional": true
         },
         "axe-core": {
@@ -93,9 +97,6 @@
         "vitest": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "nx": {
         "metadata": {

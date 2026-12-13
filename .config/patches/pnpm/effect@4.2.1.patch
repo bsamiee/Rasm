@@ -48,59 +48,6 @@ index d313d27..9d69897 100644
  /**
   * Groups consecutive equal elements using `Equal.asEquivalence()`.
   *
-diff --git a/src/Array.ts b/src/Array.ts
-index 21a11b7..3777d42 100644
---- a/src/Array.ts
-+++ b/src/Array.ts
-@@ -6671,10 +6671,12 @@ export const chunksOf: {
-   <A>(self: Iterable<A>, n: number): Array<NonEmptyArray<A>>
- } = dual(2, <A>(self: Iterable<A>, n: number): Array<NonEmptyArray<A>> => {
-   const input = fromIterable(self)
--  if (isReadonlyArrayNonEmpty(input)) {
--    return chop(input, splitAtNonEmpty(n))
-+  const size = Count.normalizeNonEmpty(n)
-+  const out: Array<NonEmptyArray<A>> = []
-+  for (let i = 0; i < input.length; i += size) {
-+    out.push(input.slice(i, i + size) as NonEmptyArray<A>)
-   }
--  return []
-+  return out
- })
- 
- /**
-@@ -6883,21 +6885,18 @@ export const groupWith: {
-   ): NonEmptyArray<NonEmptyArray<A>>
- } = dual(
-   2,
--  <A>(self: NonEmptyReadonlyArray<A>, isEquivalent: (self: A, that: A) => boolean): NonEmptyArray<NonEmptyArray<A>> =>
--    chop(self, (as) => {
--      const h = headNonEmpty(as)
--      const out: NonEmptyArray<A> = [h]
--      let i = 1
--      for (; i < as.length; i++) {
--        const a = as[i]
--        if (isEquivalent(a, h)) {
--          out.push(a)
--        } else {
--          break
--        }
-+  <A>(self: NonEmptyReadonlyArray<A>, isEquivalent: (self: A, that: A) => boolean): NonEmptyArray<NonEmptyArray<A>> => {
-+    const out: Array<NonEmptyArray<A>> = []
-+    for (const a of self) {
-+      const group = out[out.length - 1]
-+      if (group !== undefined && isEquivalent(a, group[0])) {
-+        group.push(a)
-+      } else {
-+        out.push([a])
-       }
--      return [out, as.slice(i)]
--    })
-+    }
-+    return out as NonEmptyArray<NonEmptyArray<A>>
-+  }
- )
- 
- /**
 diff --git a/dist/rpc/RpcSerialization.js b/dist/rpc/RpcSerialization.js
 index f22dc11..62b1031 100644
 --- a/dist/rpc/RpcSerialization.js
@@ -143,18 +90,6 @@ index f22dc11..62b1031 100644
            }
 +          buffer += text.slice(position);
            return items;
-diff --git a/package.json b/package.json
-index 1111111..2222222 100644
---- a/package.json
-+++ b/package.json
-@@ -83,6 +83,7 @@
-     "./ui/html/internal/*": null,
-     "./ui/kit/internal/*": null,
-     "./internal/*": null,
-+    "./chat/internal/*": null,
-     "./cli/internal/*": null,
-     "./cluster/internal/*": null,
-     "./crypto/internal/*": null,
 diff --git a/dist/ui/html/HtmlHead.d.ts b/dist/ui/html/HtmlHead.d.ts
 index ab53de5..3bd6472 100644
 --- a/dist/ui/html/HtmlHead.d.ts
@@ -167,15 +102,3 @@ index ab53de5..3bd6472 100644
  }
  /**
   * A `<link>` tag.
-diff --git a/src/ui/html/HtmlHead.ts b/src/ui/html/HtmlHead.ts
-index bc19264..d90e595 100644
---- a/src/ui/html/HtmlHead.ts
-+++ b/src/ui/html/HtmlHead.ts
-@@ -118,6 +118,7 @@ export interface LinkAttributes {
-   readonly crossorigin?: string | undefined
-   readonly imagesrcset?: string | undefined
-   readonly imagesizes?: string | undefined
-+  readonly fetchpriority?: "high" | "low" | "auto" | undefined
- }
- 
- /**

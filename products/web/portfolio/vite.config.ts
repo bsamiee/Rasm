@@ -22,6 +22,7 @@ const devTools: PluginOption = DevToolsVite.plugin({
 });
 
 export default defineConfig({
+    devtools: true,
     build: { target: 'esnext', sourcemap: true },
     environments: { client: { build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'effect-ui', test: /[\\/]node_modules[\\/]effect[\\/]dist[\\/]ui[\\/]/u, minShareCount: 2 }] } } } } } },
     plugins: [

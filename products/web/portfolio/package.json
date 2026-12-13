@@ -1,6 +1,5 @@
 {
     "name": "@rasm/portfolio",
-    "version": "0.1.0",
     "private": true,
     "description": "Architectural projects and studies published as one server-rendered page with an owner-only editor",
     "type": "module",
@@ -56,6 +55,10 @@
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "@types/validator": "catalog:",
+        "@vitejs/devtools": "catalog:",
+        "@vitejs/devtools-oxc": "catalog:",
+        "@vitejs/devtools-rolldown": "catalog:",
+        "@vitejs/devtools-vite": "catalog:",
         "miniflare": "catalog:",
         "vite": "catalog:"
     }

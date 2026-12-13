@@ -49,15 +49,6 @@ diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/
      if (nxArgs.exclude) {
          const excludedProjects = new Set((0, find_matching_projects_1.findMatchingProjects)(nxArgs.exclude, affectedGraph.nodes));
          return Object.entries(affectedGraph.nodes)
-diff --git a/dist/src/command-line/affected/affected.d.ts b/dist/src/command-line/affected/affected.d.ts
---- a/dist/src/command-line/affected/affected.d.ts
-+++ b/dist/src/command-line/affected/affected.d.ts
-@@ -7,4 +7,4 @@
-     excludeTaskDependencies: boolean;
-     loadDotEnvFiles: boolean;
- }): Promise<void>;
--export declare function getAffectedGraphNodes(nxArgs: NxArgs, projectGraph: ProjectGraph): Promise<ProjectGraphProjectNode[]>;
-+export declare function getAffectedGraphNodes(nxArgs: NxArgs, projectGraph: ProjectGraph, affectedFiles?: string[]): Promise<ProjectGraphProjectNode[]>;
 diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
 --- a/dist/src/tasks-runner/run-command.js
 +++ b/dist/src/tasks-runner/run-command.js
@@ -77,20 +68,6 @@ diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-co
              argv: process.argv,
          });
          const startTime = Date.now();
-diff --git a/dist/src/tasks-runner/run-command.d.ts b/dist/src/tasks-runner/run-command.d.ts
---- a/dist/src/tasks-runner/run-command.d.ts
-+++ b/dist/src/tasks-runner/run-command.d.ts
-@@ -32,8 +32,9 @@
-  * projects' targets and what they depend on, with those tasks initiating.
-  */
- export declare function selectTasksForProjects(projectGraph: ProjectGraph, projectNames: string[], nxArgs: NxArgs, overrides: any, extraTargetDependencies: TargetDependencies, excludeTaskDependencies: boolean): TaskSelection;
--export declare function runCommand(taskSelection: TaskSelection, currentProjectGraph: ProjectGraph, { nxJson }: {
-+export declare function runCommand(taskSelection: TaskSelection, currentProjectGraph: ProjectGraph, { nxJson, affectedFiles }: {
-     nxJson: NxJsonConfiguration;
-+    affectedFiles?: string[];
- }, nxArgs: NxArgs, overrides: any, initiatingProject: string | null, extraTargetDependencies: Record<string, (TargetDependencyConfig | string)[]>, extraOptions: {
-     excludeTaskDependencies: boolean;
-     loadDotEnvFiles: boolean;
 diff --git a/dist/src/project-graph/plugins/public-api.d.ts b/dist/src/project-graph/plugins/public-api.d.ts
 --- a/dist/src/project-graph/plugins/public-api.d.ts
 +++ b/dist/src/project-graph/plugins/public-api.d.ts

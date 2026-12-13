@@ -3,7 +3,6 @@ import { createRequire, registerHooks } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import process, { env } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { readySignal } from '@rasm/nx/ready-signal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
@@ -11,6 +10,7 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }));
+const Declared = Schema.Struct({ inputs: Schema.optionalKey(Schema.Array(Schema.Unknown)), readySignal: Schema.optionalKey(Schema.Boolean) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -85,12 +85,14 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { 
         }).pipe(Effect.scoped);
     };
     const config = yield* resolveFor('build');
+    const declare = (resolved: typeof config) => Effect.forEach(resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])), Schema.decodeUnknownEffect(Declared));
+    const declared = yield* declare(config);
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
     const library = config.build.lib !== false;
     const page = join(config.root, 'index.html');
     const paged = existsSync(page);
     const buildable = library || paged || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
-    const signals = config.plugins.some(({ name }) => name === readySignal().name);
+    const signals = declared.some(({ readySignal }) => readySignal === true);
     const buildServed = MutableRef.get(serves) || (!library && (paged || signals));
     const serveHeld = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(Effect.option(resolveFor('serve'))), Effect.map(Option.getOrUndefined)) : undefined;
     const active = serveHeld ?? config;
@@ -108,15 +110,16 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { 
     };
     const buildEnv = readEnv(config);
     const serveEnv = serveHeld === undefined ? undefined : readEnv(serveHeld);
+    const serveDeclared = serveHeld === undefined ? [] : yield* declare(serveHeld);
     return {
         page,
         cache: config.cacheDir,
         library,
         buildable,
-        signals: signals || (serveHeld?.plugins.some(({ name }) => name === readySignal().name) ?? false),
+        signals: signals || serveDeclared.some(({ readySignal }) => readySignal === true),
         served: buildServed || MutableRef.get(serves),
         servers: Record.map({ serve: active.server, preview: active.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
-        singleExecutable: reached.some(([, specifier]) => specifier === '@rasm/vite/single-executable'),
+        inputs: declared.flatMap(({ inputs = [] }) => inputs),
         written: Array.dedupe([...built.filter(({ build }) => build.write).map(({ build }) => resolve(config.root, build.outDir)), ...emitted.map(({ BUILD_OUTPUT_ROOT }) => resolve(dirname(page), BUILD_OUTPUT_ROOT))]),
         env: {
             ...(buildEnv.directory !== undefined && { directory: buildEnv.directory }),

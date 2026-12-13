@@ -25,27 +25,25 @@
         },
         "supported": {
             "type": "object",
-            "additionalProperties": {
-                "type": "object",
-                "properties": {
-                    "package": {
-                        "type": "string"
-                    },
-                    "file": {
-                        "type": "string"
-                    },
-                    "path": {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
-                    }
+            "properties": {
+                "package": {
+                    "type": "string",
+                    "minLength": 1
                 },
-                "required": ["package", "file", "path"],
-                "additionalProperties": true
+                "file": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
             },
-            "description": "Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path",
-            "default": {}
+            "required": ["package", "file", "path"],
+            "additionalProperties": true,
+            "description": "JSON file of an installed package, or of its optional dependency, whose object at path keys registry names to objects keyed by the versions each name is limited to"
         },
         "unscripted": {
             "type": "array",
@@ -86,5 +84,5 @@
     },
     "required": ["lock"],
     "additionalProperties": true,
-    "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts once a package holding supported versions moves, moves supported-limited names against the installed packages, then runs the lock commands and the commands building what the unscripted install skipped"
+    "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, and exact pins of tracked npm lockfile projects outside the workspace, installs without scripts once the package holding supported versions moves, moves supported-limited names against the installed package, then runs the lock commands, refreshes the outside npm lockfiles, and runs the commands building what the unscripted install skipped"
 }

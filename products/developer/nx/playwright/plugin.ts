@@ -1,9 +1,9 @@
 import { posix } from 'node:path';
-import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
+import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,11 +13,7 @@ const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        outputPath: Schema.optionalKey(Schema.String),
-    }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) })) {}
 
 class Target extends Schema.Opaque<Target>()(Schema.Struct({ project: Schema.String, target: Schema.String })) {}
 
@@ -61,12 +57,7 @@ const plugin = Plugin({
             return isProject(home)
                 ? Effect.gen(function* () {
                       const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), NxWorkspace.Dependencies), { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.Dependencies.names(held, ['dependencies', 'devDependencies']) });
-                      const outputTemplate = Option.fromUndefinedOr(options.outputPath).pipe(
-                          Option.map((raw) => normalizePath(raw).replace(/^(?:\{workspaceRoot\}\/+|\/+)/u, '')),
-                          Option.filter(String.isNonEmpty),
-                          Option.getOrUndefined,
-                      );
-                      const resolvedOutput = UndefinedOr.map(outputTemplate, (template) => resolveOutput(template, home));
+                      const resolvedOutput = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, home));
                       const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) }, fresh: true });
                       const scripts = resolved.scripts.map(relativize).filter(NxWorkspace.isContained);
                       const loadedWithScripts = Array.dedupe([...resolved.loaded, ...scripts]);
@@ -83,8 +74,8 @@ const plugin = Plugin({
                       const outsideTestDirs = testDirs.filter((dir) => !isUnder(dir, home)).map((dir) => NxWorkspace.fileset(dir, '**/*'));
                       const reported = Array.dedupe(resolved.reported.map(relativize).filter(NxWorkspace.isContained));
                       const to = posix.relative(home, resolvedOutput ?? home);
-                      const [resolvedFolders = [], outputFolders = []] = [resolvedOutput, outputTemplate].map((base) => Array.fromNullishOr(base).flatMap((at) => ['test-results', ...resolved.routes].map((leaf) => posix.join(at, leaf))));
-                      const apart = (at: string): boolean => !resolvedFolders.some((folder) => isUnder(at, folder));
+                      const outputFolders = Array.fromNullishOr(resolvedOutput).flatMap((at) => ['test-results', ...resolved.routes].map((leaf) => posix.join(at, leaf)));
+                      const apart = (at: string): boolean => !outputFolders.some((folder) => isUnder(at, folder));
                       const packed = suites.filter(({ files, outputDir }) => files.length > 0 && resolvedOutput !== undefined && isUnder(outputDir, resolvedOutput) && apart(outputDir));
                       const reached = new Set(packed.flatMap(Struct.get('closure')));
                       const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, files }) => selectable && files.length > 0 && !reached.has(name)) : suites;

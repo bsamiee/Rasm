@@ -3,7 +3,6 @@
     "compilerOptions": {
         "lib": ["esnext", "dom"]
     },
-    "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.node.ts", "**/*.worker.ts", "cloudflare/worker.ts", "cloudflare/workers-kv.ts", "server/node.ts", "server/worker.ts"],
     "references": [
         {

@@ -2,12 +2,6 @@
     "name": "@rasm/nx-docker",
     "version": "0.1.0",
     "description": "Standalone Nx plugin running a Docker Engine (Colima or system service), tagging packages that need one, and upgrading image and Dockerfile FROM pins",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "products/developer/nx/docker"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -22,15 +16,6 @@
         "./executors/*/executor": "./executors/*/executor.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./executors.json": "./executors.json",
-            "./executors/*/executor": "./dist/executors/*/executor.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@e2b/dockerfile-utils": "catalog:",
         "@rasm/nx": "workspace:*",
@@ -44,9 +29,6 @@
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json"
 }

@@ -2,12 +2,6 @@
     "name": "@rasm/web-hosting",
     "version": "0.1.0",
     "description": "Web apps declared once and hosted on Node or Cloudflare Workers, with bindings, request identity, security headers, deployment, and effect/ui HTML server rendering",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/web/hosting"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -41,37 +35,6 @@
         "./vite/node-server.node": "./vite/node-server.node.ts",
         "./vite/site-assets.node": "./vite/site-assets.node.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.json": "./*.json"
-        },
-        "exports": {
-            "./app": "./dist/app.js",
-            "./auth/current-user": "./dist/auth/current-user.js",
-            "./auth/identity": "./dist/auth/identity.js",
-            "./auth/session": "./dist/auth/session.js",
-            "./cloudflare/worker": "./dist/cloudflare/worker.js",
-            "./cloudflare/worker-config.node": "./dist/cloudflare/worker-config.node.js",
-            "./cloudflare/workers-kv": "./dist/cloudflare/workers-kv.js",
-            "./deploy/cloudflare.node": "./dist/deploy/cloudflare.node.js",
-            "./deploy/container.node": "./dist/deploy/container.node.js",
-            "./deploy/r2-credentials.node": "./dist/deploy/r2-credentials.node.js",
-            "./errors": "./dist/errors.js",
-            "./html/hydrate": "./dist/html/hydrate.js",
-            "./html/renderer": "./dist/html/renderer.js",
-            "./mount": "./dist/mount.js",
-            "./server": {
-                "workerd": "./dist/server/worker.js",
-                "default": "./dist/server/node.js"
-            },
-            "./vite/asset-headers.node": "./dist/vite/asset-headers.node.js",
-            "./vite/node-server.node": "./dist/vite/node-server.node.js",
-            "./vite/site-assets.node": "./dist/vite/site-assets.node.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
@@ -157,9 +120,6 @@
         "vite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "nx": {
         "metadata": {

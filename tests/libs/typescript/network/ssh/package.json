@@ -12,6 +12,7 @@
         "@rasm/process": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/ssh": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "testcontainers": "catalog:",

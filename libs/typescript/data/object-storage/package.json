@@ -2,12 +2,6 @@
     "name": "@rasm/object-storage",
     "version": "0.1.0",
     "description": "Effect object storage service with S3, R2, GCS, Azure Blob, local directory, and memory providers, HTTP range serving, presigned URLs, and resumable presigned browser uploads",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/data/object-storage"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -29,25 +23,6 @@
         "./storage": "./storage.ts",
         "./upload-object": "./upload-object.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./errors": "./dist/errors.js",
-            "./presigned": "./dist/presigned.js",
-            "./providers/azure.node": "./dist/providers/azure.node.js",
-            "./providers/directory": "./dist/providers/directory.js",
-            "./providers/gcs.node": "./dist/providers/gcs.node.js",
-            "./providers/memory": "./dist/providers/memory.js",
-            "./providers/r2": "./dist/providers/r2.js",
-            "./providers/s3": "./dist/providers/s3.js",
-            "./storage": "./dist/storage.js",
-            "./upload-object": "./dist/upload-object.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "aws4fetch": "catalog:",
@@ -87,8 +62,5 @@
         "@google-cloud/storage": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

@@ -1,6 +1,5 @@
 {
     "name": "@rasm/indesign",
-    "version": "0.1.0",
     "private": true,
     "description": "InDesign object model for UXP plugins and scripts: reads, writes, undo steps, text, styles, find/change, preflight, PNG export, and interface",
     "type": "module",
@@ -40,11 +39,5 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:"
-    },
-    "peerDependencies": {
-        "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

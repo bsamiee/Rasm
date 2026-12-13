@@ -2,12 +2,6 @@
     "name": "@rasm/format",
     "version": "0.1.0",
     "description": "BCP 47 locale codec and locale-aware formatting of counts, byte sizes, units, lists, durations, dates, names, and numbering systems through Intl",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/data/format"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -20,22 +14,10 @@
         "./locale": "./locale.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "exports": {
-            "./digits": "./dist/digits.js",
-            "./format": "./dist/format.js",
-            "./locale": "./dist/locale.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "devDependencies": {
         "effect": "catalog:"
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

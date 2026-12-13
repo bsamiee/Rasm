@@ -2,12 +2,6 @@
     "name": "@rasm/vector",
     "version": "0.1.0",
     "description": "Isomorphic 2D vector geometry: Bezier paths and SVG path data, affine and SVG viewport transforms, curve-preserving region booleans and offsets, stroke outlines, arc-length measures, intersections, Minkowski sums, tessellation, medial axes, and spatial indexing",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/graphics/vector"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -36,31 +30,6 @@
         "./region": "./region.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./decomposition/medial-axis": "./dist/decomposition/medial-axis.js",
-            "./decomposition/triangulation": "./dist/decomposition/triangulation.js",
-            "./errors": "./dist/errors.js",
-            "./painting/hatch": "./dist/painting/hatch.js",
-            "./painting/stroke": "./dist/painting/stroke.js",
-            "./path": "./dist/path.js",
-            "./primitives/box": "./dist/primitives/box.js",
-            "./primitives/homography": "./dist/primitives/homography.js",
-            "./primitives/length": "./dist/primitives/length.js",
-            "./primitives/point": "./dist/primitives/point.js",
-            "./primitives/quad": "./dist/primitives/quad.js",
-            "./primitives/transform": "./dist/primitives/transform.js",
-            "./queries/intersection": "./dist/queries/intersection.js",
-            "./queries/path-measure": "./dist/queries/path-measure.js",
-            "./queries/spatial-index": "./dist/queries/spatial-index.js",
-            "./region": "./dist/region.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/errors": "workspace:*",
         "clipper2-ts": "catalog:",
@@ -80,8 +49,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

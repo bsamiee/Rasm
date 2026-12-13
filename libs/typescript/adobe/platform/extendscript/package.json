@@ -1,6 +1,5 @@
 {
     "name": "@rasm/extendscript",
-    "version": "0.1.0",
     "private": true,
     "description": "ExtendScript host runtime, completion protocol, ES3 lowering, OMV declarations, debug adapter, and Vite bundling",
     "type": "module",
@@ -35,17 +34,5 @@
         "effect": "catalog:",
         "unplugin-macros": "catalog:",
         "vite": "catalog:"
-    },
-    "peerDependencies": {
-        "effect": "catalog:peers",
-        "vite": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "vite": {
-            "optional": true
-        }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

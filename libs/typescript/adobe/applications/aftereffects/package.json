@@ -1,6 +1,5 @@
 {
     "name": "@rasm/aftereffects",
-    "version": "0.1.0",
     "private": true,
     "description": "After Effects object model for UXP plugins: dialog suppression, undo groups, script evaluation, frame renders, active tool, and declarations",
     "type": "module",
@@ -27,11 +26,5 @@
         "@adobe-uxp-types/uxp": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
-    },
-    "peerDependencies": {
-        "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

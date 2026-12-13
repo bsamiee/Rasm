@@ -2,12 +2,6 @@
     "name": "@rasm/telemetry",
     "version": "0.1.0",
     "description": "Logs, traces, and metrics of Effect programs over OTLP, with log rotation and crash reports on Node",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/observability/telemetry"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -25,21 +19,6 @@
         "./sdk/browser": "./sdk/browser.ts",
         "./sdk/node": "./sdk/node.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./logs/system": "./dist/logs/system.js",
-            "./metrics/operation": "./dist/metrics/operation.js",
-            "./metrics/os-counters": "./dist/metrics/os-counters.js",
-            "./otlp": "./dist/otlp.js",
-            "./sdk/browser": "./dist/sdk/browser.js",
-            "./sdk/node": "./dist/sdk/node.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:"
@@ -152,8 +131,5 @@
         "@opentelemetry/sdk-trace": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

@@ -2,12 +2,6 @@
     "name": "@rasm/nx-vitest",
     "version": "0.1.0",
     "description": "Nx plugin inferring a Vitest target per package that holds a Vitest project",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "products/developer/nx/vitest"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -25,18 +19,6 @@
         "./executors/*/executor": "./executors/*/executor.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./executors.json": "./executors.json",
-            "./executors/*/executor": "./dist/executors/*/executor.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@rasm/nx": "workspace:*",
         "effect": "catalog:"
@@ -51,9 +33,6 @@
         "@nx/devkit": "catalog:peers",
         "vite": "catalog:peers",
         "vitest": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json"
 }

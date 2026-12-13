@@ -221,7 +221,7 @@ const plugin = Plugin({
                                                                     update: { updateBaseline: true },
                                                                     smoke: { smoke: true },
                                                                 },
-                                                                dependsOn: Array.dedupe([...configInput.dependsOn, `^${targetName('build')}`]),
+                                                                dependsOn: [...configInput.dependsOn],
                                                                 cache: false,
                                                                 parallelism: false,
                                                                 inputs: Array.dedupe(['default', ...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),

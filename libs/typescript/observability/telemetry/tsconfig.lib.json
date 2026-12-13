@@ -1,5 +1,4 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "include": ["**/*.ts"],
     "exclude": ["dist", "sdk/browser.ts", "sdk/node.ts", "**/*.node.ts"]
 }

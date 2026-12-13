@@ -40,6 +40,7 @@ const runGroup = Effect.fnUntraced(
                 node.createVitest({
                     allowOnly: false,
                     update: 'none',
+                    configLoader: 'native',
                     ...(maxWorkers !== undefined && { maxWorkers }),
                     ...options,
                     config: entry,

@@ -3,7 +3,6 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.es5.ts"],
     "references": [
         {

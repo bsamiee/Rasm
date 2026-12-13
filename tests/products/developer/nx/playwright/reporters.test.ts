@@ -65,6 +65,6 @@ describe('declared outputs of test', () => {
         const target = graph.nodes['e2e']?.data.targets?.['test'];
 
         expect(target).toHaveProperty(['options', 'commands', 0, 'env'], { PLAYWRIGHT_HTML_OUTPUT_DIR: '../../.artifacts/playwright/e2e/html' });
-        expect(target?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/{projectName}/test-results', '{workspaceRoot}/.artifacts/playwright/{projectName}/html']);
+        expect(target?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/e2e/test-results', '{workspaceRoot}/.artifacts/playwright/e2e/html']);
     });
 });

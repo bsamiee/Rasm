@@ -2,12 +2,6 @@
     "name": "@rasm/pdf",
     "version": "0.1.0",
     "description": "PDF reading, rendering, recognition, writing, security, conformance, and prepress across Node and the browser, with the PDF.js viewer and its Vite asset plugin",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/documents/pdf"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -68,59 +62,6 @@
         "./worker/runner.node": "./worker/runner.node.ts",
         "./worker/runner.worker": "./worker/runner.worker.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./assembly": "./dist/assembly.js",
-            "./comparison": "./dist/comparison.js",
-            "./conformance/finding": "./dist/conformance/finding.js",
-            "./conformance/kura": "./dist/conformance/kura.js",
-            "./conformance/kura-native.node": "./dist/conformance/kura-native.node.js",
-            "./conformance/preflight": "./dist/conformance/preflight.js",
-            "./conformance/standard": "./dist/conformance/standard.js",
-            "./conformance/validation": "./dist/conformance/validation.js",
-            "./content/inspection": "./dist/content/inspection.js",
-            "./content/optional-content": "./dist/content/optional-content.js",
-            "./content/raster": "./dist/content/raster.js",
-            "./content/text": "./dist/content/text.js",
-            "./conversion/formats": "./dist/conversion/formats.js",
-            "./conversion/office": "./dist/conversion/office.js",
-            "./conversion/typesetting.node": "./dist/conversion/typesetting.node.js",
-            "./conversion/web-capture.node": "./dist/conversion/web-capture.node.js",
-            "./document": "./dist/document.js",
-            "./document-file.node": "./dist/document-file.node.js",
-            "./errors": "./dist/errors.js",
-            "./interactive/annotations": "./dist/interactive/annotations.js",
-            "./interactive/forms": "./dist/interactive/forms.js",
-            "./interactive/navigation": "./dist/interactive/navigation.js",
-            "./interchange/attachments": "./dist/interchange/attachments.js",
-            "./interchange/metadata": "./dist/interchange/metadata.js",
-            "./interchange/role": "./dist/interchange/role.js",
-            "./interchange/structure": "./dist/interchange/structure.js",
-            "./ocr/paddle.node": "./dist/ocr/paddle.node.js",
-            "./ocr/recognition": "./dist/ocr/recognition.js",
-            "./ocr/recognizer": "./dist/ocr/recognizer.js",
-            "./ocr/text-layer": "./dist/ocr/text-layer.js",
-            "./prepress/distiller": "./dist/prepress/distiller.js",
-            "./prepress/imposition": "./dist/prepress/imposition.js",
-            "./prepress/marks": "./dist/prepress/marks.js",
-            "./prepress/separations": "./dist/prepress/separations.js",
-            "./protection/encryption": "./dist/protection/encryption.js",
-            "./protection/hidden-information": "./dist/protection/hidden-information.js",
-            "./protection/signatures": "./dist/protection/signatures.js",
-            "./viewer/pdfjs": "./dist/viewer/pdfjs.js",
-            "./viewer/reader": "./dist/viewer/reader.js",
-            "./viewer/reader.css": "./viewer/reader.css",
-            "./viewer/vite.node": "./dist/viewer/vite.node.js",
-            "./worker/document-worker": "./dist/worker/document-worker.js",
-            "./worker/runner.node": "./dist/worker/runner.node.js",
-            "./worker/runner.worker": "./dist/worker/runner.worker.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@libpdf/core": "catalog:",
@@ -214,8 +155,5 @@
         "vite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

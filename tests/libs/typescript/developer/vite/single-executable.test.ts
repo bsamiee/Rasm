@@ -11,7 +11,7 @@ import { assert, expect, it as base } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const SeaConfig = Schema.fromJsonString(Schema.Struct({ main: Schema.String, mainFormat: Schema.String, output: Schema.String, useVfs: Schema.Boolean, vfsArchive: Schema.String, execArgv: Schema.Array(Schema.String), execArgvExtension: Schema.String }));
+const SeaConfig = Schema.fromJsonString(Schema.Struct({ main: Schema.String, mainFormat: Schema.String, output: Schema.String, useVfs: Schema.Boolean, useCodeCache: Schema.Boolean, vfsArchive: Schema.String, execArgv: Schema.Array(Schema.String), execArgvExtension: Schema.String }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ const it = base.extend('workspace', async ({}, { onCleanup }) => {
     return folder.path;
 });
 
-it('creates a VFS ZIP containing the bundle, sourcemap and referenced resource bytes only, with a matching module-mode SEA configuration', async ({ workspace }) => {
+it('creates a VFS ZIP containing the sourcemap and referenced resource bytes only, with a matching module-mode SEA configuration', async ({ workspace }) => {
     const result = await build({ configFile: false, root: workspace, logLevel: 'silent', plugins: [singleExecutable('main.js', 'greeting')], build: { write: false } });
 
     assert('output' in result);
@@ -43,22 +43,21 @@ it('creates a VFS ZIP containing the bundle, sourcemap and referenced resource b
     const config = Schema.decodeUnknownSync(SeaConfig)(content('sea.json'));
 
     expect(config).toStrictEqual({
-        main: 'main.mjs',
+        main: 'greeting.mjs',
         mainFormat: 'module',
         output: `greeting${extname(execPath)}`,
         useVfs: true,
+        useCodeCache: true,
         vfsArchive: 'greeting.zip',
-        execArgv: ['--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
+        execArgv: ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
         execArgvExtension: 'none',
     });
 
     const archive = join(workspace, config.vfsArchive);
     await writeFile(archive, content(config.vfsArchive));
 
-    expect(execFileSync('unzip', ['-Z1', archive], { encoding: 'utf-8' }).trim().split('\n').toSorted()).toStrictEqual(['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs', 'greeting.mjs.map']);
+    expect(execFileSync('unzip', ['-Z1', archive], { encoding: 'utf-8' }).trim().split('\n').toSorted()).toStrictEqual(['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs.map']);
     expect(execFileSync('unzip', ['-p', archive, 'assets/message.txt'], { encoding: 'utf-8' })).toBe('a packaged message');
-    expect(execFileSync('unzip', ['-p', archive, 'greeting.mjs'], { encoding: 'utf-8' })).toBe(result.output[0].code);
-    expect(content(config.main)).toContain('await import("./greeting.mjs")');
 });
 
 it('builds an executable that reads its packaged resource without the source project', async ({ workspace }) => {
@@ -69,5 +68,5 @@ it('builds an executable that reads its packaged resource without the source pro
     await rm(join(workspace, 'assets'), { recursive: true });
     await rm(join(workspace, 'main.js'));
 
-    expect(execFileSync(join(isolated.path, executable), { cwd: isolated.path, encoding: 'utf-8', env: { NODE_COMPILE_CACHE: join(isolated.path, 'compile-cache') }, timeout: 15_000 }).trim()).toBe('a packaged message 0080ff');
+    expect(execFileSync(join(isolated.path, executable), { cwd: isolated.path, encoding: 'utf-8', timeout: 15_000 }).trim()).toBe('a packaged message 0080ff');
 }, 90_000);

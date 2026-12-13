@@ -2,12 +2,6 @@
     "name": "@rasm/object-model",
     "version": "0.1.0",
     "description": "Object specifiers, host values, errors, and declared classes and enumerations of scriptable applications",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/platform/object-model"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -27,23 +21,6 @@
         "./typescript-declarations.node": "./typescript-declarations.node.ts",
         "./vite.node": "./vite.node.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./containment": "./dist/containment.js",
-            "./declaration": "./dist/declaration.js",
-            "./encode.es5": "./dist/encode.es5.js",
-            "./errors": "./dist/errors.js",
-            "./host-object": "./dist/host-object.js",
-            "./specifier": "./dist/specifier.js",
-            "./typescript-declarations.node": "./dist/typescript-declarations.node.js",
-            "./vite.node": "./dist/vite.node.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
@@ -73,8 +50,5 @@
         "vite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

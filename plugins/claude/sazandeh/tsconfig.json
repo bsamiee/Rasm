@@ -1,5 +1,5 @@
 {
-    "extends": "../../../libs/typescript/ai/claude-harness/tsconfig.base.json",
+    "extends": "@rasm/claude-harness/tsconfig.base.json",
     "compilerOptions": {
         "noEmit": true
     },

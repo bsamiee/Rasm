@@ -3,7 +3,6 @@
     "compilerOptions": {
         "lib": ["esnext", "dom"]
     },
-    "include": ["**/*.ts"],
     "references": [
         {
             "path": "../errors"

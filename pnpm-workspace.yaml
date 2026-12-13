@@ -19,42 +19,17 @@ packages:
 
 cacheDir: .cache/pnpm/cache
 catalogMode: strict
-minimumReleaseAge: 0
-patchesDir: .config/patches
+include:
+    ./.config/patches/pnpm/patches.yaml: [patchesDir, patchedDependencies]
+minimumReleaseAge: 0 # Admits the same-day prereleases the catalog pins, where pnpm's 1440-minute default refuses them
+pnpmfile: .config/pnpmfile.mjs # pnpm loads .mjs and .cjs pnpmfiles alone
 saveExact: true
 storeDir: .cache/pnpm/store
 
-# --- [PATCHES] --------------------------------------------------------------------------
+# --- [PUBLISH] --------------------------------------------------------------------------
 
-patchedDependencies:
-    '@cloudflare/vite-plugin@2.0.1': .config/patches/@cloudflare__vite-plugin@2.0.1.patch # `skipFsCheck` on the Worker module runner's hot channel, a transport no network client reaches, so Worker modules `cloudflare.config.ts` also imports load past the `server.fs.deny` rows the plugin adds for every config dependency, until the plugin's `createHotChannel` sets it
-    '@effect/platform-node-shared@4.2.1': .config/patches/@effect__platform-node-shared@4.2.1.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
-    '@google/model-viewer@4.4.0': .config/patches/@google__model-viewer@4.4.0.patch # A failed glTF load dropped from the loader cache instead of kept as an empty model, so a retry of its URL fetches again, until a release carries google/model-viewer#5212
-    '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
-    '@libpdf/core@0.5.4': .config/patches/@libpdf__core@0.5.4.patch # `SignOptions.certification` writing the DocMDP signature reference (ISO 32000-2 Table 257) and the catalog `/Perms /DocMDP` entry, refusing a document already signed, until `sign()` certifies upstream; `ContentStreamParser` exported with its token and operation types and the `Op` type, its tokenizer position marking each operation's end, until the package exports the parser its text extraction and flattening read; marked-content tags and property list names written as names, as `setFont` and `paintXObject` write theirs, until the marked-content operators normalize them upstream
-    '@neslinesli93/qpdf-wasm@0.3.1': .config/patches/@neslinesli93__qpdf-wasm@0.3.1.patch # Emscripten's `print`, `printErr`, `quit`, and `thisProgram` module options read again, so a run captures qpdf's lines and leaves Node's `process.exitCode` unset, with `FS.writeFile` and `FS.readdir` declared, until the build's `INCOMING_MODULE_JS_API` keeps them and `qpdf.d.ts` declares its options
-    '@projectwallace/stylelint-plugin@1.1.1': .config/patches/@projectwallace__stylelint-plugin@1.1.1.patch # Records custom properties read inside CSS `style()` queries in declaration `if()` values and `@container` preludes, until upstream `no-unused-custom-properties` walks `style()` queries
-    '@texel/color@1.1.11': .config/patches/@texel__color@1.1.11.patch # `MapToAdaptiveGray` adapting around L 0.5 and `MapToAdaptiveCuspL` around the cusp lightness, as their names and Ottosson's gamut_clip_adaptive_L0_0_5 and gamut_clip_adaptive_L0_L_cusp state, until a release stops swapping the two bodies
-    '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
-    '@types/opentype.js@1.3.10': .config/patches/@types__opentype.js@1.3.10.patch # opentype.js 2.0's `Font.palettes` and `Font.layers` managers, `Path.fromSVG`, and `Substitution` as the class it is with `add` per feature kind, until the declarations reach the 2.0 sources
-    '@types/photoshop@27.11.0': .config/patches/@types__photoshop@27.11.0.patch # Ambient `adobe:photoshop` module declaration via `photoshop/with-protocol` while preserving extensionless `photoshop/dom/*` subpaths
-    '@types/web@0.0.369': .config/patches/@types__web@0.0.369.patch # `Element.prototype.startViewTransition` and `Navigator.keyboard` with `KeyboardLayoutMap`, until upstream DOM declarations include scoped view transitions and the Keyboard Map API
-    clipper2-ts@3.0.0: .config/patches/clipper2-ts@3.0.0.patch # `InternalClipper` value read without the deprecation the `UInt128Struct` type namespace merged into it, until the declarations tag only the namespace member
-    color-space@3.6.0: .config/patches/color-space@3.6.0.patch # Hellwig 2022 forward and inverse over a passed CAM16 environment, all seven correlates both ways, until a release exports them beside the space it bakes to the CIE reference conditions, and `config` taking the `reference` option `colorspace` takes, so a whole OpenColorIO config rests on CIE XYZ D65, until `config` reads that option upstream
-    colorjs.io@0.7.1: .config/patches/colorjs.io@0.7.1.patch # `ColorSpace` `hueId` and `hueIndex` getters, until the package's `ColorSpace.d.ts` declares the getters its source defines
-    culori@4.0.2: .config/patches/culori@4.0.2.patch # Natural spline through three values, W3C hard-light and overlay, and CVD severity interpolated between adjacent Machado matrices, until a release ships the solver subtracting both end values from its one interior row, upstream commit 435a1fc2c, and upstream pull request 274
-    effect@4.2.1: .config/patches/effect@4.2.1.patch # Single-pass `Array.groupWith` and `Array.chunksOf` in place of `chop` slicing the rest per group, single-pass NDJSON framing with pre-concatenation overflow check, blocked `./chat/internal/*` export, and `HtmlHead.LinkAttributes` declaring the `fetchpriority` the head renderer already writes, until `LinkAttributes` lists it upstream
-    flo-bezier3@10.0.1: .config/patches/flo-bezier3@10.0.1.patch # Flattening split that stops on cusps and back-tracking straight cubics, accepting a piece whose control points lie within the tolerance of its chord segment or whose span holds no double, until `splitByDeviationFromStraightLine` terminates on obtuse pieces upstream
-    indesign-uxp-types@2.0.0: .config/patches/indesign-uxp-types@2.0.0.patch # Ambient `adobe:indesign` module declaration via `indesign-uxp-types/with-protocol`
-    jscolorengine@1.7.3: .config/patches/jscolorengine@1.7.3.patch # TypeScript declarations for `src/embeddedProfile.js`, the container reader `Profile.loadBinary` runs, and for `Spectral`'s illuminant and observer tables and tristimulus integration, until the package declares the module beside `main.d.ts` and types `Spectral` past `[key: string]: any`
-    kura-pdf-wasm@1.4.1: .config/patches/kura-pdf-wasm@1.4.1.patch # `engine/kura.d.ts` declaring the raw engine module and its `convert`, `verifyPassword`, and `version` members, until the package ships types beside its `./engine/kura.js` export
-    mupdf@1.28.6: .config/patches/mupdf@1.28.6.patch # `Path` and `Text` `getBounds` taking a null stroke state for fill bounds, as `mupdf.js` passes `strokeState?.pointer`, until `mupdf.d.ts` declares it nullable
-    nx@24.2.0-canary.20261208-a946edc: .config/patches/nx@24.2.0-canary.20261208-a946edc.patch # Task hooks receive resolved affected paths before hashing, stdin paths included, and pnpm override keys read by pnpm's grammar (versioned parents, `:peer`, `:optional`, and `:prod` targets, `*` names, `overrides.rules`) touch the parents they name or their target alone, until `PreTasksExecutionContext` holds `affectedFiles` and `touchedNpmPackages` parses that grammar upstream
-    opentype.js@2.0.0: .config/patches/opentype.js@2.0.0.patch # `head.modified` written from the creation time a font states through `createdTimestamp` in place of the clock in the `main` and `module` builds, so one font built twice is the same bytes, until `makeHeadTable` writes a stated time upstream
-    paper@1.0.0-rc.2: .config/patches/paper@1.0.0-rc.2.patch # Arcs and ellipses split into the fewest cubics whose 2/27 sin^6(φ/4) / cos^2(φ/4) error stays within 2^-24 of their radius, in place of one cubic per 90° straying 2.7e-4 of it, so stroke and offset round caps, joins and dots hold to binary32 rounding of the circle, until paper bounds the error of its arcs upstream
-    ppu-paddle-ocr@6.11.0: .config/patches/ppu-paddle-ocr@6.11.0.patch # Table cells keep the recognized items `fillCells` placed in them as `lines`, moved to the source image beside each cell box, so a cell's words keep their boxes; `readWithScripts` keeps each script reader's words holding letters the default dictionary lacks and fills the rest from the default reading at the same CTC position along the box, so the Arabic reader dropping `123` and script readers reading noise as Latin letters replace no default reading; until `TableCell` carries its items and script readings merge upstream
-    spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations and `Color#inGamut` epsilon object forwarding for Kubelka-Munk pigment mixing
-    woff-lib@0.1.0: .config/patches/woff-lib@0.1.0.patch # WOFF2 encoding summing each glyf triplet flag from its base and high bits as the WOFF2 transform states, in place of ORing bits the base shares, and padding the compressed stream to 4 bytes, so outlines keep their coordinates and Chrome decodes the font, until a release fixes `transformGlyf` and `woff2Encode`
+access: public
+gitChecks: false
 
 # --- [CATALOG] --------------------------------------------------------------------------
 
@@ -326,9 +301,7 @@ catalog:
 
     '@apache-arrow/adbc-driver-manager': 0.25.0 # ADBC drivers loaded from shared libraries, results read as Arrow tables
     '@duckdb/duckdb-wasm': 1.33.1-dev128.0 # DuckDB compiled to WebAssembly for browsers
-    '@duckdb/node-api': 2.0.1-r.1 # In-process DuckDB for Node with prepared statements, appenders, and chunked results
     '@qualithm/arrow-flight-client': 0.3.1
-    apache-arrow: 21.2.0 # Arrow tables and record batches ADBC results arrive as
     parquet-wasm: 0.9.0
 
     # --- [SOLVERS]
@@ -527,11 +500,11 @@ catalog:
 
     # --- [COMPILERS]
 
-    '@effect/tsgo': 0.76.2 # Effect diagnostics for native TypeScript compiler and language server
+    '@effect/tsgo': 0.77.1 # Effect diagnostics for native TypeScript compiler and language server
     '@swc/wasm': 1.16.30
     '@types/node': 26.6.11
-    '@typescript/native': npm:typescript@7.1.1-rc # Native TypeScript release `@effect/tsgo` supports
-    typescript: npm:@typescript/typescript6@6.0.2 # Classic compiler API for every tool loading `typescript` by name, native TypeScript ships none
+    '@typescript/native': npm:typescript@7.2.0-dev.20261210.1 # Native TypeScript release `@effect/tsgo` supports
+    typescript: npm:@typescript/typescript6@6.0.2 # TypeScript 6.0 classic API for packages loading `typescript` by name (`@nx/eslint-plugin` through `@nx/oxlint`, `@typescript-eslint/*`, the `@pulumi/pulumi` peer `<7`, and `@nx/js` paths calling `requireClassicTypescript`), while Nx core reads `@typescript/native` >= 7.1 through its API backend
 
     # --- [NX]
 
@@ -546,15 +519,15 @@ catalog:
     '@cloudflare/build-output-utils': 1.0.0 # Build Output tree reader for hosting programs
     '@cloudflare/config': 1.1.1 # Worker configuration, binding types, and config import discovery
     '@cloudflare/runtime-types': 1.0.3 # Generates workerd runtime declarations when a project does not depend on Workers types
-    '@cloudflare/vite-plugin': 2.0.1
+    '@cloudflare/vite-plugin': 2.0.3
     '@cloudflare/workers-types': 5.20261208.1
     '@types/web-app-manifest': 1.0.9
-    '@vitejs/devtools': 0.9.1
-    '@vitejs/devtools-kit': 0.9.1
-    '@vitejs/devtools-oxc': 0.9.1
-    '@vitejs/devtools-rolldown': 0.9.1
-    '@vitejs/devtools-vite': 0.9.1
-    '@vitejs/devtools-vitest': 0.9.1
+    '@vitejs/devtools': 0.9.2
+    '@vitejs/devtools-kit': 0.9.2
+    '@vitejs/devtools-oxc': 0.9.2
+    '@vitejs/devtools-rolldown': 0.9.2
+    '@vitejs/devtools-vite': 0.9.2
+    '@vitejs/devtools-vitest': 0.9.2
     lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
     miniflare: 5.20261207.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
     postcss: 8.5.34
@@ -601,12 +574,7 @@ catalog:
     stylelint-order: 9.0.0
     stylelint-plugin-defensive-css: 2.10.0
     stylelint-use-nesting: 7.0.0
-    tsrs: 7.1.0-rc.2 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
-
-    # --- [GRAMMARS]
-
-    tree-sitter-c-sharp: 0.24.0
-    tree-sitter-typescript: 0.23.2
+    tsrs: 7.1.0-rc.3 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
 
     # --- [VERSIONING]
 
@@ -623,7 +591,7 @@ catalog:
     # --- [TESTING]
 
     '@axe-core/playwright': 4.14.2-ff3a772.0.sha-ff3a772
-    '@cloudflare/vitest-plugin': 1.11.1
+    '@cloudflare/vitest-plugin': 1.11.3
     '@effect/doctest': 4.2.1
     '@effect/vitest': 4.2.1
     '@morev/stylelint-testing-library': 1.2.0 # Vitest-native Stylelint 18 rule and option testing library with computeEditInfo and referenceFiles
@@ -631,8 +599,8 @@ catalog:
     '@testcontainers/clickhouse': 12.2.2
     '@testcontainers/postgresql': 12.2.2
     '@types/selenium-webdriver': 4.35.7
-    '@vitest/browser-playwright': 5.2.0-beta.1
-    '@vitest/ui': 5.2.0-beta.1
+    '@vitest/browser-playwright': 5.2.0-beta.2
+    '@vitest/ui': 5.2.0-beta.2
     ajv: 8.20.0 # JSON Schema validation of resolved Nx project configuration against Nx's own schema
     axe-core: 4.14.1
     cloudevents: 10.0.0 # CloudEvents v1.0 HTTP structured mode reference a webhook suite exchanges payloads with
@@ -640,16 +608,17 @@ catalog:
     selenium-webdriver: 4.54.0 # W3C WebDriver client that drives a stable Firefox through `geckodriver`, which no Playwright or Vitest provider reaches
     testcontainers: 12.2.2
     tinybench: 6.2.5 # High-resolution hrtimeNow timing engine and timer-overhead calibration for custom Vitest benchmark providers
-    vitest: 5.2.0-beta.1
+    vitest: 5.2.0-beta.2
 
 catalogs:
     # --- [PEERS]
 
     peers:
         '@6over3/zeroperl-ts': ^1.0.10
+        '@adobe-uxp-types/uxp': ^0.1.4
         '@aws-sdk/client-s3': ^3.0.0
         '@aws-sdk/lib-storage': ^3.0.0
-        '@azure/storage-blob': ^12.34.0
+        '@azure/storage-blob': ^12.35.0-0
         '@bufbuild/protobuf': ^2.17.0
         '@bufbuild/protovalidate': ^1.3.0
         '@cloudflare/build-output-utils': ^1.0.0-0
@@ -674,7 +643,7 @@ catalogs:
         '@effect/sql-sqlite-wasm': ^4.2.1
         '@effect/ui-devtools': ^4.2.1
         '@effect/ui-opentui': ^4.2.1
-        '@electric-sql/pglite': ^0.6.1
+        '@electric-sql/pglite': ^0.6.3
         '@fontsource-variable/google-sans-flex': ^5.3.5
         '@google-cloud/storage': ^9.0.0
         '@google/model-viewer': ^4.4.0
@@ -690,7 +659,7 @@ catalogs:
         '@opentelemetry/browser-api': ^0.3.0
         '@opentelemetry/browser-instrumentation': ^0.13.1
         '@opentelemetry/browser-sdk': ^0.10.0
-        '@opentelemetry/core': ^3.0.0
+        '@opentelemetry/core': ^3.1.2
         '@opentelemetry/exporter-metrics-otlp-grpc': ^0.302.0
         '@opentelemetry/exporter-metrics-otlp-http': ^0.302.0
         '@opentelemetry/exporter-metrics-otlp-proto': ^0.302.0
@@ -707,19 +676,21 @@ catalogs:
         '@opentui/keymap': ^0.9.17
         '@playwright/test': ^1.66.0-0
         '@pulumi/cloudflare': ^6.0.0-0
-        '@pulumi/pulumi': ^3.274.0-0
+        '@pulumi/pulumi': ^3.281.0-0
+        '@types/node': ^26.6.11
         '@types/web-app-manifest': ^1.0.9
         '@uswriting/exiftool': ^1.0.9
         '@videojs/html': ^10.8.0
+        '@vitest/browser-playwright': ^5.2.0-0
         avsc: ^6.0.0-0
         axe-core: ^4.14.1
         dfx: ^1.1.2
         effect: ^4.2.1
-        hls.js: ^1.7.4
-        html-validate: ^11.27.0
+        hls.js: ^1.7.5
+        html-validate: ^11.28.0
         kura-pdf: ^1.4.1
-        lucide: ^1.88.0
-        mediabunny: ^1.66.5
+        lucide: ^1.89.0
+        mediabunny: ^1.66.6
         miniflare: ^5.0.0-0
         nx: '~24.2.0-0'
         onnxruntime-node: ^1.33.0-0
@@ -728,12 +699,12 @@ catalogs:
         pdfjs-dist: ^6.0.0
         playwright-core: ^1.66.0-0
         postcss: ^8.5.0
-        ppu-paddle-ocr: ^6.9.0
+        ppu-paddle-ocr: ^6.11.0
         stylelint: ^18.0.0
         three: ^0.187.0
-        tinybench: '>=6.2.5'
+        tinybench: ^6.2.5
         vite: ^8.0.0
-        vitest: ^5.0.0
+        vitest: ^5.2.0-0
 
 # --- [OVERRIDES] ------------------------------------------------------------------------
 
@@ -758,21 +729,20 @@ overrides:
 
 # --- [BUILDS] ---------------------------------------------------------------------------
 
+dangerouslyAllowAllBuilds: true
+permissions:
+    '@pulumi/docker':
+        build: false
+    '@pulumi/docker-build':
+        build: false
+    cpu-features:
+        build: false
+    onnxruntime-node:
+        build: false
+    ssh2:
+        build: false
+
+# --- [SKILLS] ---------------------------------------------------------------------------
+
 skills:
-    dirs: []
-allowBuilds:
-  '@pulumi/docker': false
-  '@pulumi/docker-build': false
-  '@pulumi/doppler@file:sdks/doppler': true
-  '@pulumi/onepassword@file:sdks/onepassword': true
-  core-js: true
-  cpu-features: false
-  esbuild: true
-  nx: true
-  onnxruntime-node: false
-  protobufjs: true
-  ssh2: false
-  tree-sitter-c-sharp: false
-  tree-sitter-javascript: false
-  tree-sitter-typescript: false
-  workerd: true
+    dirs: [] # Keeps dependencies from linking agent skills into harness folders the plugin marketplace owns

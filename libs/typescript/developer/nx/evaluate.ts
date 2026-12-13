@@ -64,7 +64,7 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluato
         const acquire = Effect.acquireRelease(
             Effect.sync(() => {
                 const thread = new Worker(new URL(import.meta.url), {
-                    env: { ...env, NODE_DISABLE_COMPILE_CACHE: '1', NODE_OPTIONS: [...Array.fromNullishOr(env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning'].join(' ') },
+                    env: { ...env, NODE_DISABLE_COMPILE_CACHE: '1', NODE_OPTIONS: [...Array.fromNullishOr(env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') },
                 });
                 thread.unref();
                 threads.add(thread);

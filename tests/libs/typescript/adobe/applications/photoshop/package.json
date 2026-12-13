@@ -15,6 +15,7 @@
         "@rasm/photoshop": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
         "effect": "catalog:",

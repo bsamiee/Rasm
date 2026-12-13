@@ -2,20 +2,7 @@ diff --git a/index.d.ts b/index.d.ts
 index 220fd67..29b0a16 100644
 --- a/index.d.ts
 +++ b/index.d.ts
-@@ -14569,6 +14569,12 @@ interface Element extends Node, ARIAMixin, ARIANotifyMixin, Animatable, ChildNod
-      * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Element/setPointerCapture)
-      */
-     setPointerCapture(pointerId: number): void;
-+    /**
-+     * The **`startViewTransition()`** method of the Element interface starts a scoped view transition on this element and returns a ViewTransition object to represent it.
-+     *
-+     * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Document/startViewTransition)
-+     */
-+    startViewTransition?(callbackOptions?: ViewTransitionUpdateCallback | StartViewTransitionOptions): ViewTransition;
-     /**
-      * The **`toggleAttribute()`** method of the Element interface toggles a Boolean attribute on the given element, removing it if present and adding it if not present.
-      *
-@@ -23903,6 +23909,44 @@ interface KHR_parallel_shader_compile {
+@@ -23903,6 +23903,44 @@ interface KHR_parallel_shader_compile {
      readonly COMPLETION_STATUS_KHR: 0x91B1;
  }
  
@@ -60,7 +47,7 @@ index 220fd67..29b0a16 100644
  /**
   * **`KeyboardEvent`** objects describe a user interaction with the keyboard; each event describes a single interaction between the user and a key (or combination of a key with modifier keys) on the keyboard. The event type (keydown, keypress, or keyup) identifies what kind of keyboard activity occurred.
   *
-@@ -26562,6 +26606,13 @@ interface Navigator extends NavigatorAutomationInformation, NavigatorBadge, Navi
+@@ -26562,6 +26600,13 @@ interface Navigator extends NavigatorAutomationInformation, NavigatorBadge, Navi
       * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Navigator/geolocation)
       */
      readonly geolocation: Geolocation;

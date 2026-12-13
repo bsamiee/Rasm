@@ -1,0 +1,10 @@
+diff --git a/engine/kura.d.ts b/engine/kura.d.ts
+new file mode 100644
+--- /dev/null
++++ b/engine/kura.d.ts
+@@ -0,0 +1,5 @@
++export interface KuraModule {
++  convert(input: Uint8Array, level: string, options: object): unknown;
++}
++
++export default function createKuraModule(): Promise<KuraModule>;

@@ -3,12 +3,16 @@
     "private": true,
     "description": "Polyglot monorepo for macOS-first development with portable code and tooling for Linux and Windows",
     "type": "module",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git"
+    },
     "scripts": {
         "prepare": "effect-tsgo patch --typescript --oxlint --tsrs"
     },
     "devDependencies": {
         "@adobe/eslint-plugin-premierepro": "catalog:",
-        "@cloudflare/vitest-plugin": "catalog:",
         "@csstools/css-syntax-patches-for-csstree": "catalog:",
         "@double-great/stylelint-a11y": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -50,9 +54,9 @@
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
-        "@vitest/browser-playwright": "catalog:",
         "@vitest/ui": "catalog:",
         "axe-core": "catalog:",
+        "css-tree": "catalog:",
         "effect": "catalog:",
         "eslint": "catalog:",
         "html-validate": "catalog:",
@@ -71,8 +75,6 @@
         "stylelint-order": "catalog:",
         "stylelint-plugin-defensive-css": "catalog:",
         "stylelint-use-nesting": "catalog:",
-        "tree-sitter-c-sharp": "catalog:",
-        "tree-sitter-typescript": "catalog:",
         "tsrs": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:",

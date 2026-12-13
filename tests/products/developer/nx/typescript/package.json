@@ -6,6 +6,7 @@
     "devDependencies": {
         "@cloudflare/config": "catalog:",
         "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
         "@rasm/nx-typescript": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",

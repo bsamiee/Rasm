@@ -2,12 +2,6 @@
     "name": "@rasm/webhooks",
     "version": "0.1.0",
     "description": "Signed webhooks over Effect HTTP with Standard Webhooks, RFC 9421, SSRF protection, and fan-out",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/messaging/webhooks"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -35,30 +29,6 @@
         "./signing/twilio": "./signing/twilio.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./endpoint": "./dist/endpoint.js",
-            "./errors": "./dist/errors.js",
-            "./providers/cloudevents": "./dist/providers/cloudevents.js",
-            "./providers/discord": "./dist/providers/discord.js",
-            "./providers/doppler": "./dist/providers/doppler.js",
-            "./providers/linear": "./dist/providers/linear.js",
-            "./providers/paddle": "./dist/providers/paddle.js",
-            "./providers/slack": "./dist/providers/slack.js",
-            "./providers/stripe": "./dist/providers/stripe.js",
-            "./providers/tailscale": "./dist/providers/tailscale.js",
-            "./providers/vercel": "./dist/providers/vercel.js",
-            "./receiver": "./dist/receiver.js",
-            "./sender": "./dist/sender.js",
-            "./signing/scheme": "./dist/signing/scheme.js",
-            "./signing/twilio": "./dist/signing/twilio.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/cloudevents": "workspace:*",
@@ -73,8 +43,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

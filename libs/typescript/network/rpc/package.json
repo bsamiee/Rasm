@@ -2,12 +2,6 @@
     "name": "@rasm/rpc",
     "version": "0.1.0",
     "description": "Effect RPC SDK: typed wire errors, auth/telemetry/resilience middleware, full-duplex sockets, subprocesses, reverse WebSocket peers, and OpenRPC endpoints",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/network/rpc"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -30,25 +24,6 @@
         "./transport/subprocess": "./transport/subprocess.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./circuit-breaker": "./dist/circuit-breaker.js",
-            "./endpoint": "./dist/endpoint.js",
-            "./errors": "./dist/errors.js",
-            "./middleware/auth": "./dist/middleware/auth.js",
-            "./middleware/deadline": "./dist/middleware/deadline.js",
-            "./middleware/rate-limit": "./dist/middleware/rate-limit.js",
-            "./middleware/telemetry": "./dist/middleware/telemetry.js",
-            "./transport/duplex": "./dist/transport/duplex.js",
-            "./transport/peer": "./dist/transport/peer.js",
-            "./transport/subprocess": "./dist/transport/subprocess.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/errors": "workspace:*",
@@ -60,8 +35,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

@@ -1,8 +1,5 @@
 {
     "extends": "./tsconfig.base.json",
-    "compilerOptions": {
-        "tsBuildInfoFile": ".cache/tsc/tsconfig.tsbuildinfo"
-    },
     "files": [],
     "references": [
         {

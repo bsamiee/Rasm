@@ -2,12 +2,6 @@
     "name": "@rasm/web-extension",
     "version": "0.1.0",
     "description": "Chrome MV3 extension primitives for content UI, events, programmatic scripting, storage, and Vite bundling",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/web/extension"
-    },
     "files": [
         "client.d.ts",
         "dist/**/*.js",
@@ -29,24 +23,6 @@
         "./storage": "./storage.ts",
         "./vite.node": "./vite.node.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./client": {
-                "types": "./client.d.ts"
-            },
-            "./content-ui": "./dist/content-ui.js",
-            "./errors": "./dist/errors.js",
-            "./events": "./dist/events.js",
-            "./scripting": "./dist/scripting.js",
-            "./storage": "./dist/storage.js",
-            "./vite.node": "./dist/vite.node.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/errors": "workspace:*"
@@ -80,8 +56,5 @@
         "vite": {
             "optional": true
         }
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

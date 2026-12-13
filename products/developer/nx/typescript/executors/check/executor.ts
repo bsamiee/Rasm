@@ -1,8 +1,8 @@
 import { availableParallelism } from 'node:os';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { evaluate } from '@rasm/nx/evaluate';
 import { executor } from '@rasm/nx/executor';
-import { Array, Clock, Effect, Option, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Option, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,7 +23,11 @@ class CheckOptions extends Schema.Opaque<CheckOptions>()(
         })
             .pipe(Schema.optionalKey)
             .annotate({ description: 'TypeScript noEmit type-checking commands run for projects without a build target' }),
-        publint: Schema.Boolean.annotate({ description: 'Lints the packed tarball against package.json with publint --strict', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+        publint: Schema.Struct({
+            tarballs: Schema.String.annotate({ description: 'Workspace-relative folder holding the tarballs pack wrote' }),
+        })
+            .pipe(Schema.optionalKey)
+            .annotate({ description: 'Lints each packed tarball against its package.json with publint --strict' }),
         knip: Schema.Struct({
             config: Schema.optionalKey(Schema.String),
             workspaces: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
@@ -54,8 +58,9 @@ const BatchResults = Schema.Struct({
 
 const check = executor.batch(CheckOptions, (tasks, context) =>
     Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
         const linted = tasks.filter(({ options }) => options.oxlint !== undefined);
-        const needsSpawn = tasks.some(({ options }) => options.tsc !== undefined || options.publint || options.knip !== undefined || options.stylelint !== undefined);
+        const needsSpawn = tasks.some(({ options }) => options.tsc !== undefined || options.publint !== undefined || options.knip !== undefined || options.stylelint !== undefined);
         const spawnDeps = needsSpawn ? yield* Effect.all([Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('npm-run-path'))], { concurrency: 'unbounded' }) : undefined;
         const envs = new Map<string, Record.ReadonlyRecord<string, string | undefined>>();
         const [checked, batches] = yield* Effect.all(
@@ -67,7 +72,7 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                           Effect.fnUntraced(function* ({ options, project }) {
                               const [{ run }, { npmRunPathEnv }] = spawnDeps;
                               const startTime = yield* Clock.currentTimeMillis;
-                              const passthrough = [options.oxlint !== undefined, options.tsc !== undefined, options.publint, options.knip !== undefined, options.stylelint !== undefined].filter(Predicate.isTruthy).length === 1 ? options.__unparsed__ : [];
+                              const passthrough = [options.oxlint, options.tsc, options.publint, options.knip, options.stylelint].filter(Predicate.isNotUndefined).length === 1 ? options.__unparsed__ : [];
                               const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string, env: Record.ReadonlyRecord<string, string> = {}) =>
                                   run(argv, { cwd, env: { ...envs.getOrInsertComputed(cwd, (at) => npmRunPathEnv({ cwd: at })), ...env } }).pipe(
                                       Effect.catchTag('ExitError', Effect.succeed),
@@ -76,13 +81,17 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                               const [tsc, publint, knip, stylelint] = yield* Effect.all(
                                   [
                                       Effect.forEach(options.tsc?.commands ?? [], (command) => runCaptured(Array.appendAll(command, passthrough), resolve(context.root, options.tsc?.cwd ?? project.data.root))),
-                                      options.publint ? Effect.asSome(runCaptured(['publint', '--strict', ...passthrough], resolve(context.root, project.data.root))) : Effect.succeedNone,
+                                      Option.fromUndefinedOr(options.publint).pipe(
+                                          Option.map(({ tarballs }) => resolve(context.root, tarballs)),
+                                          Option.map((folder) => fs.glob('*.tgz', { root: folder }).pipe(Effect.flatMap(Effect.forEach((file) => runCaptured(['publint', 'run', join(folder, file), '--strict', ...passthrough], resolve(context.root, project.data.root)), { concurrency: 'unbounded' })))),
+                                          Effect.transposeOption,
+                                      ),
                                       options.knip === undefined ? Effect.succeedNone : Effect.asSome(runCaptured(['knip', ...Array.fromNullishOr(options.knip.config).flatMap((at) => ['--config', at]), ...options.knip.workspaces.flatMap((workspace) => ['--workspace', workspace]), ...passthrough], context.root)),
                                       options.stylelint === undefined ? Effect.succeedNone : Effect.asSome(runCaptured(Array.appendAll(options.stylelint.command, passthrough), resolve(context.root, options.stylelint.cwd ?? '.'), options.stylelint.env)),
                                   ],
                                   { concurrency: 'unbounded' },
                               );
-                              return { outcomes: [...tsc, ...Option.toArray(publint), ...Option.toArray(knip), ...Option.toArray(stylelint)], startTime, endTime: yield* Clock.currentTimeMillis };
+                              return { outcomes: [...tsc, ...Option.getOrElse(publint, Array.empty), ...Option.toArray(knip), ...Option.toArray(stylelint)], startTime, endTime: yield* Clock.currentTimeMillis };
                           }),
                           { concurrency: availableParallelism() },
                       ),

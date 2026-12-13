@@ -1,10 +1,8 @@
-import { findPackageJSON } from 'node:module';
 import { extname } from 'node:path';
 import { env, execPath, platform } from 'node:process';
-import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Formatter, Glob, Match, Option, Order, Path, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Formatter, Glob, Option, Order, Path, Record, Stream, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
 import { normalizePath, type Plugin } from 'vite';
 import { emitFiles } from '#/emit-files';
@@ -20,18 +18,15 @@ const SIGNING: Partial<Record<NodeJS.Platform, readonly (readonly [string, ...st
     ],
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const singleExecutable = (entry: string, name: string): Plugin => {
-    const files = { bundle: `${name}.mjs`, main: 'main.mjs', archive: `${name}.zip`, config: 'sea.json', executable: `${name}${extname(execPath)}` };
+    const files = { bundle: `${name}.mjs`, archive: `${name}.zip`, config: 'sea.json', executable: `${name}${extname(execPath)}` };
     return {
         name: '@rasm/vite/single-executable',
         apply: 'build',
         sharedDuringBuild: true,
+        api: { nx: { inputs: [{ runtime: 'node --version' }, { env: 'NODE_SEA_EXECUTABLE' }] } },
         config: () => ({
             define: { __dirname: 'import.meta.dirname', __filename: 'import.meta.filename' },
             build: {
@@ -70,46 +65,31 @@ const singleExecutable = (entry: string, name: string): Plugin => {
             }).pipe(Effect.provide(layer), Effect.runPromise);
         },
         generateBundle(_, bundle) {
-            return Effect.gen({ self: this }, function* () {
-                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-                const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(path.resolve(this.environment.config.root, entry))));
-                this.addWatchFile(manifest);
-                const owner = yield* fs.readFileString(manifest).pipe(Effect.flatMap(Schema.decodeEffect(PackageManifest)));
-                const sources = {
-                    [files.archive]: yield* Stream.fromIterable(
-                        Array.sortWith(Record.values(bundle), Struct.get('fileName'), Order.String).map((file) =>
-                            Match.value(file).pipe(
-                                Match.discriminatorsExhaustive('type')({
-                                    chunk: ({ fileName, code }) => Zip.file(fileName, code, { method: 'Store' }),
-                                    asset: ({ fileName, source }) => Zip.file(fileName, source),
-                                }),
-                            ),
-                        ),
-                    ).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.mkUint8Array),
-                    [files.main]: [
-                        "import { enableCompileCache, flushCompileCache } from 'node:module';",
-                        "import { tmpdir } from 'node:os';",
-                        "import { join } from 'node:path';",
-                        "import { env } from 'node:process';",
-                        `enableCompileCache(join(env.NODE_COMPILE_CACHE || join(tmpdir(), 'node-compile-cache'), ${Formatter.formatJson(owner.name)}));`,
-                        `await import(${Formatter.formatJson(`./${files.bundle}`)});`,
-                        'flushCompileCache();',
-                        '',
-                    ].join('\n'),
-                    [files.config]: Formatter.formatJson({
-                        main: files.main,
-                        mainFormat: 'module',
-                        output: files.executable,
-                        useVfs: true,
-                        vfsArchive: files.archive,
-                        execArgv: ['--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
-                        execArgvExtension: 'none',
-                    }),
-                };
-                Record.toEntries(sources).forEach(([fileName, source]) => {
-                    this.emitFile({ type: 'asset', fileName, source });
-                });
-            }).pipe(Effect.provide(layer), Effect.runPromise);
+            return Stream.fromIterable(Array.sortWith(Record.values(bundle), Struct.get('fileName'), Order.String).flatMap((file) => (file.type === 'asset' ? [Zip.file(file.fileName, file.source)] : []))).pipe(
+                Stream.pipeThroughChannel(Zip.encode()),
+                Stream.mkUint8Array,
+                Effect.map((archive) => {
+                    [
+                        { fileName: files.archive, source: archive },
+                        {
+                            fileName: files.config,
+                            source: Formatter.formatJson({
+                                main: files.bundle,
+                                mainFormat: 'module',
+                                output: files.executable,
+                                useVfs: true,
+                                useCodeCache: true,
+                                vfsArchive: files.archive,
+                                execArgv: ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
+                                execArgvExtension: 'none',
+                            }),
+                        },
+                    ].forEach((file) => {
+                        this.emitFile({ type: 'asset', ...file });
+                    });
+                }),
+                Effect.runPromise,
+            );
         },
         writeBundle({ dir }) {
             return Effect.fromNullishOr(dir).pipe(

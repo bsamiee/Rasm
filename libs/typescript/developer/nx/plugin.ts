@@ -10,7 +10,6 @@ import {
     type CreateNodesContext,
     type CreateNodesResult,
     type CreateNodesResultArray,
-    type detectPackageManager,
     escapeGlob,
     hashArray,
     normalizePath,
@@ -98,7 +97,6 @@ interface PluginContext<Options> extends CreateNodesContext {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EXEC_BY_PM: Readonly<Partial<Record<ReturnType<typeof detectPackageManager>, string>>> = { pnpm: 'pnpm exec', bun: 'bunx', yarn: 'yarn', npm: 'npx' };
 const NON_FORWARDING_VERBS = new Set(['build', 'codegen', 'typegen']);
 const RELEASE_PUBLISH = 'nx-release-publish';
 const TOOL_SEPARATOR = '--';
@@ -506,10 +504,7 @@ const createPlugin = <Options, Encoded>(
                                                     return existsSync(join(workspaceRoot, dir, 'project.json')) || (workspace.match(posix.join(dir, 'package.json')) && existsSync(join(workspaceRoot, dir, 'package.json')));
                                                 };
                                                 const declaredNames = new Map<string, Option.Option<string>>();
-                                                const readExec = Function.memoize(() => {
-                                                    const pm = detectPackageManager(workspaceRoot);
-                                                    return EXEC_BY_PM[pm] ?? getPackageManagerCommand(pm, workspaceRoot).exec;
-                                                });
+                                                const readExec = Function.memoize(({ workspaceRoot: root }: CreateNodesContext) => getPackageManagerCommand(detectPackageManager(root), root).exec);
                                                 const readJson = <A>(file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.liftThrowable(readJsonFile)(isAbsolute(file) ? file : join(workspaceRoot, file)).pipe(Option.flatMap(Schema.decodeUnknownOption(schema)));
                                                 const readDeclaredProjectName = (root: string): Option.Option<string> => {
                                                     const dir = NxWorkspace.normalizeRoot(root);

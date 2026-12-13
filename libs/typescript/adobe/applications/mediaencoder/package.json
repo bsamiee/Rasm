@@ -1,6 +1,5 @@
 {
     "name": "@rasm/mediaencoder",
-    "version": "0.1.0",
     "private": true,
     "description": "Media Encoder object model for UXP plugins: render queue and presets, script evaluation, queue and watch folder events, and declarations",
     "type": "module",
@@ -22,11 +21,5 @@
         "@adobe-uxp-types/uxp": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
-    },
-    "peerDependencies": {
-        "effect": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }
