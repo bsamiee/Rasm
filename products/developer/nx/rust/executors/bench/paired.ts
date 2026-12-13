@@ -44,16 +44,10 @@ const Paired = {
         const fs = yield* FileSystem.FileSystem;
         const candidate = yield* build(command, cwd);
         const [priorNames, candidateNames] = yield* Effect.all([names(baseline, cwd), names(candidate, cwd)]);
-        const missing = Array.difference(priorNames, candidateNames);
-        yield* Option.liftPredicate(missing, Array.isReadonlyArrayNonEmpty<string>).pipe(
-            Option.map((findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'paired baseline benchmark coverage dropped', findings }, candidate))),
-            Effect.transposeOption,
-        );
+        yield* Array.match(Array.difference(priorNames, candidateNames), { onEmpty: () => Effect.void, onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'paired baseline benchmark coverage dropped', findings }, candidate)) });
         const comparable = Array.intersection(priorNames, candidateNames);
         const files = comparable.map((name) => ({ name, file: join(folder, `${name.replaceAll('/', '-')}.csv`) }));
-        yield* Array.isReadonlyArrayNonEmpty(files) && new Set(files.map(({ file }) => file)).size === files.length
-            ? Effect.void
-            : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'no paired comparisons or colliding Tango CSV file names' }, candidate));
+        yield* Array.isReadonlyArrayNonEmpty(files) && new Set(files.map(({ file }) => file)).size === files.length ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'no paired comparisons or colliding Tango CSV file names' }, candidate));
         const outcome = yield* run([candidate, 'compare', baseline, '--fail-fast', '--noise-threshold', '1.0', '--samples', globalThis.String(PAIRED_SAMPLES), '--dump', folder], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.result);
         const reports = yield* Effect.forEach(files, ({ name, file }) =>
             fs.readFileString(file).pipe(
