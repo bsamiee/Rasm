@@ -134,52 +134,51 @@ const upgradePeer = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity,
     const hooks = {
         onConnect: Effect.gen(function* () {
             const entry = yield* Deferred.await(made);
-            const claimed = yield* Effect.tx(
-                Effect.gen(function* () {
-                    const pending = (yield* TxRef.get(state))._tag === 'Pending';
-                    const held = yield* TxSubscriptionRef.get(links);
-                    if (pending) {
-                        yield* TxRef.set(state, { _tag: 'Connected', peer: entry }).pipe(Effect.andThen(TxSubscriptionRef.set(links, Record.set(held, key, entry))));
-                    }
-                    return pending ? Option.some(Record.get(held, key)) : Option.none();
-                }),
-            );
-            if (Option.isSome(claimed)) {
-                yield* Effect.logInfo('peer connected').pipe(
-                    Effect.andThen(
-                        Option.all({ hook: Option.fromUndefinedOr(onConnect), ownedScope: hookScope }).pipe(
-                            Option.map(({ hook, ownedScope }) => runPeerHook('onConnect', hook, entry).pipe(Effect.interruptible, Effect.forkIn(ownedScope, { startImmediately: true }))),
-                            Effect.transposeOption,
+            const claimed = yield* TxSubscriptionRef.modify(links, (held) => [Record.get(held, key), Record.set(held, key, entry)]).pipe(Effect.tap(TxRef.set(state, { _tag: 'Connected', peer: entry })), Effect.when(TxRef.get(state).pipe(Effect.map((current) => current._tag === 'Pending'))), Effect.tx);
+            yield* claimed.pipe(
+                Option.map((previous) =>
+                    Effect.logInfo('peer connected').pipe(
+                        Effect.andThen(
+                            Option.all({ hook: Option.fromUndefinedOr(onConnect), ownedScope: hookScope }).pipe(
+                                Option.map(({ hook, ownedScope }) => runPeerHook('onConnect', hook, entry).pipe(Effect.interruptible, Effect.forkIn(ownedScope, { startImmediately: true }))),
+                                Effect.transposeOption,
+                            ),
+                        ),
+                        Effect.andThen(
+                            previous.pipe(
+                                Option.map((superseded) => superseded.disconnect(SUPERSEDED)),
+                                Effect.transposeOption,
+                            ),
                         ),
                     ),
-                );
-            }
-            yield* Option.flatten(claimed).pipe(
-                Option.map((previous) => previous.disconnect(SUPERSEDED)),
+                ),
                 Effect.transposeOption,
             );
         }),
         onDisconnect: Effect.gen(function* () {
-            const removed = yield* Effect.tx(
-                Effect.gen(function* () {
-                    const previous = yield* TxRef.get(state);
-                    const held = yield* TxSubscriptionRef.get(links);
-                    yield* TxRef.set(state, { _tag: 'Disconnected' });
-                    if (previous._tag === 'Connected' && Option.getOrUndefined(Record.get(held, key)) === previous.peer) {
-                        yield* TxSubscriptionRef.set(links, Record.remove(held, key));
-                    }
-                    return previous._tag === 'Connected' ? Option.some(previous.peer) : Option.none();
-                }),
+            const removed = yield* TxRef.modify(state, (previous) => [previous._tag === 'Connected' ? Option.some(previous.peer) : Option.none(), { _tag: 'Disconnected' as const }]).pipe(
+                Effect.tap((peer) =>
+                    TxSubscriptionRef.update(
+                        links,
+                        Record.filter((held, at) => at !== key || !Option.exists(peer, (gone) => gone === held)),
+                    ),
+                ),
+                Effect.tx,
             );
-            if (Option.isSome(removed)) {
-                yield* hookScope.pipe(
-                    Option.map((ownedScope) => Scope.close(ownedScope, Exit.void)),
-                    Effect.transposeOption,
-                    Effect.andThen(Effect.logInfo('peer disconnected')),
-                );
-            }
-            yield* Option.all([removed, Option.fromUndefinedOr(onDisconnect)]).pipe(
-                Option.map(([peer, hook]) => runPeerHook('onDisconnect', hook, peer)),
+            yield* removed.pipe(
+                Option.map((peer) =>
+                    hookScope.pipe(
+                        Option.map((ownedScope) => Scope.close(ownedScope, Exit.void)),
+                        Effect.transposeOption,
+                        Effect.andThen(Effect.logInfo('peer disconnected')),
+                        Effect.andThen(
+                            Option.fromUndefinedOr(onDisconnect).pipe(
+                                Option.map((hook) => runPeerHook('onDisconnect', hook, peer)),
+                                Effect.transposeOption,
+                            ),
+                        ),
+                    ),
+                ),
                 Effect.transposeOption,
             );
             yield* ended.open;

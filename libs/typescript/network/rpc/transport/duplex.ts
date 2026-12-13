@@ -212,16 +212,10 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
         Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) =>
             Effect.uninterruptible(
                 Effect.gen(function* () {
-                    const wasConnected = MutableRef.get(connected);
                     const error = RpcClientError.RpcClientError.make({ reason: cause.pipe(Cause.findErrorOption, Option.match({ onSome: Struct.get('reason'), onNone: () => RpcClientError.RpcClientDefect.make({ message: 'Duplex socket error', cause: Cause.squash(cause) }) })) });
+                    const whileConnected = Effect.when(Effect.sync(() => MutableRef.get(connected)));
                     MutableRef.set(currentError, Option.some(error));
-                    if (wasConnected) {
-                        yield* Queue.offer(disconnects, 0);
-                    }
-                    yield* broadcastClient({ _tag: 'ClientProtocolError', error });
-                    if (wasConnected) {
-                        yield* Effect.yieldNow;
-                    }
+                    yield* Queue.offer(disconnects, 0).pipe(whileConnected, Effect.andThen(broadcastClient({ _tag: 'ClientProtocolError', error })), Effect.andThen(whileConnected(Effect.yieldNow)));
                 }),
             ),
         ),
