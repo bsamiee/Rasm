@@ -46,7 +46,7 @@
       };
       patches = {
         hk = ./.config/patches/hk.patch;
-        clangSharp = ./.config/patches/ClangSharp.patch;
+        clangSharp = ./.config/patches/dotnet/ClangSharp.patch;
         metalAnalyzer = ./.config/patches/metal-analyzer.patch;
       };
       blender = ./libs/python/blender;

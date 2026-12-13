@@ -85,7 +85,7 @@ try {
                 "https://github.com/linebender/resvg/releases/download/v$($Versions.resvg)/usvg-win-x86_64.zip"
                 "https://github.com/Ortham/svg_to_ico/releases/download/$($Versions.svg_to_ico)/svg_to_ico.7z"
             ) | Save-SdkArchive -Into $staging | ForEach-Object { & $tar -xf $_ -C $bin }
-            git -C $source apply (Join-Path $env:GITHUB_WORKSPACE '.config/patches/ClangSharp.patch')
+            git -C $source apply (Join-Path $env:GITHUB_WORKSPACE '.config/patches/dotnet/ClangSharp.patch')
             # The SDK resolves global.json from the working folder, so ClangSharp's own pin applies inside its tree.
             Push-Location -LiteralPath $source
             try {
