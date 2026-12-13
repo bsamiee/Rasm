@@ -25,13 +25,11 @@ const noUndetachedListener = defineRule({
         return {
             CallExpression: (node) => {
                 const [, handler] = node.arguments;
-                const key = Nodes.key(node.callee);
-                const isRemoval = node.callee.type === 'MemberExpression' && REMOVE.has(key ?? '') && handler !== undefined;
-                if (isRemoval) {
+                if (node.callee.type === 'MemberExpression' && REMOVE.has(Nodes.key(node.callee) ?? '') && handler !== undefined) {
                     removed.add(sourceCode.getText(handler));
-                }
-                if (isRemoval && Nodes.isCallable(handler) && key !== 'removeEventListener') {
-                    context.report({ node: handler, messageId: 'unmatched' });
+                    if (Nodes.isCallable(handler) && Nodes.key(node.callee) !== 'removeEventListener') {
+                        context.report({ node: handler, messageId: 'unmatched' });
+                    }
                 }
             },
             'Program:exit': () =>

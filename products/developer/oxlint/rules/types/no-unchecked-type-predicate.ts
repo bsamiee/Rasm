@@ -1,4 +1,4 @@
-import { defineRule } from '@oxlint/plugins';
+import { defineRule, type ESTree } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 
@@ -12,18 +12,16 @@ const noUncheckedTypePredicate = defineRule({
         },
     },
     create: (context) => ({
-        TSTypePredicate: (node) => {
-            const signature = node.parent.parent;
-            if (signature !== null && 'params' in signature && 'typeParameters' in signature && signature.typeParameters?.type === 'TSTypeParameterDeclaration') {
-                signature.typeParameters.params
-                    .filter(({ constraint }) => constraint === null)
-                    .flatMap((parameter) => context.sourceCode.getDeclaredVariables(parameter))
-                    .filter((variable) => {
-                        const reads = Scopes.reads(variable);
-                        return reads.some((read) => Nodes.contains(node, read)) && !reads.some((read) => signature.params.some((param) => Nodes.contains(param, read)));
-                    })
-                    .forEach(({ name }) => context.report({ node, messageId: 'unchecked', data: { name } }));
-            }
+        '[typeParameters.type="TSTypeParameterDeclaration"] > TSTypeAnnotation > TSTypePredicate': (node: ESTree.TSTypePredicate & { readonly parent: { readonly parent: { readonly params: readonly ESTree.Node[]; readonly typeParameters: ESTree.TSTypeParameterDeclaration } } }) => {
+            const { params, typeParameters } = node.parent.parent;
+            typeParameters.params
+                .filter(({ constraint }) => constraint === null)
+                .flatMap((parameter) => context.sourceCode.getDeclaredVariables(parameter))
+                .filter((variable) => {
+                    const reads = Scopes.reads(variable);
+                    return reads.some((read) => Nodes.contains(node, read)) && !reads.some((read) => params.some((param) => Nodes.contains(param, read)));
+                })
+                .forEach(({ name }) => context.report({ node, messageId: 'unchecked', data: { name } }));
         },
     }),
 });

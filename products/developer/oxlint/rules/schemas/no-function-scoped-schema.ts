@@ -33,10 +33,9 @@ const noFunctionScopedSchema = defineRule({
             Program: () =>
                 Members.uses(sourceCode, { Schema: BUILDERS, SqlSchema: QUERIES })
                     .flatMap((member) => {
-                        const call = [member.parent?.parent, member.parent].find(isBuilder);
-                        const enclosing = call === undefined || call === null ? undefined : Nodes.closest(call, Nodes.isCallable);
+                        const call = [member.parent?.parent, member.parent].find(isBuilder) ?? null;
+                        const enclosing = call === null ? undefined : Nodes.closest(call, Nodes.isCallable);
                         const isRebuilt =
-                            call !== undefined &&
                             call !== null &&
                             enclosing !== undefined &&
                             Nodes.closest(enclosing, (outer): outer is ESTree.CallExpression => outer.type === 'CallExpression' && (Nodes.key(outer.callee) === 'mapFields' || Members.is(sourceCode, outer.callee.type === 'CallExpression' ? outer.callee.callee : outer.callee, { Schema: /./u }))) === undefined &&

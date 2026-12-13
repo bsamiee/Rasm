@@ -21,14 +21,10 @@ const noPromiseInCallback = defineRule({
         return {
             Program: () =>
                 new Set(
-                    Members.uses(sourceCode, { Effect: ['callback'], Stream: ['callback'] }).flatMap(({ parent }) => {
-                        const register = parent?.type === 'CallExpression' ? parent.arguments[0] : undefined;
-                        const sink = Nodes.isCallable(register) ? Scopes.declared(sourceCode, register.params[0]) : undefined;
-                        return Scopes.reads(sink).flatMap((read) => {
-                            const call = Nodes.closest(read, Nodes.isCallable)?.parent;
-                            return call?.type === 'CallExpression' && SETTLERS.has(Nodes.key(call.callee) ?? '') ? [call] : [];
-                        });
-                    }),
+                    Members.uses(sourceCode, { Effect: ['callback'], Stream: ['callback'] })
+                        .flatMap(({ parent }) => (parent?.type === 'CallExpression' && Nodes.isCallable(parent.arguments[0]) ? Scopes.reads(Scopes.declared(sourceCode, parent.arguments[0].params[0])) : []))
+                        .flatMap((read) => Nodes.closest(read, Nodes.isCallable)?.parent ?? [])
+                        .filter((call) => call.type === 'CallExpression' && SETTLERS.has(Nodes.key(call.callee) ?? '')),
                 ).forEach((node) => context.report({ node, messageId: 'settled' })),
         };
     },
