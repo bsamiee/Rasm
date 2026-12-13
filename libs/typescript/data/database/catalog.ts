@@ -66,7 +66,7 @@ class Catalog extends Data.Class<{
                     Effect.flatMap((role) => Catalog.reconcile(catalog, role)),
                     Effect.provide(migrator ?? Layer.empty),
                 );
-                yield* Record.values(undeclared).some(Array.isReadonlyArrayNonEmpty<unknown>) ? Effect.logInfo('undeclared database objects').pipe(Effect.annotateLogs(undeclared)) : Effect.void;
+                yield* Effect.forEach(Record.toEntries(Record.filter(undeclared, Array.isReadonlyArrayNonEmpty<unknown>)), ([kind, names]) => Effect.logInfo(`undeclared database ${kind}`).pipe(Effect.annotateLogs({ names })), { discard: true });
                 yield* dialect.open?.(client) ?? Effect.void;
             }),
         ).pipe(Layer.provideMerge(engine));

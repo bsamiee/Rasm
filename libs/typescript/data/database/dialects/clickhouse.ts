@@ -1,5 +1,5 @@
 import { ClickhouseClient } from '@effect/sql-clickhouse';
-import { Array, Context, Duration, Effect, Equal, Filter, Formatter, Function, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Duration, Effect, Equal, Equivalence, Filter, Formatter, Function, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Struct, Tuple, UndefinedOr } from 'effect';
 import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import { Engine } from '#/engine';
@@ -187,7 +187,7 @@ const buildTable = (sql: SqlClient.SqlClient, entry: PlannedTable, { target, fie
     }),
     ...alterStatement(sql, target, recodeColumns(sql, entry.declared, {})),
 ];
-const partKey = ({ kind, name }: Pick<TableMetadata['parts'][number], 'kind' | 'name'>) => ({ kind, name });
+const samePart = Equivalence.Struct({ kind: Equivalence.String, name: Equivalence.String });
 const domainDrifted = ({ definition, found, recordedDigest }: MatchedTable['fields'][number]) =>
     Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest) && Option.exists(found, ({ type, preset }) => type === definition.type && Equal.equals(preset, definition.defaultSql));
 
@@ -241,38 +241,32 @@ const ddlDialect: Omit<Engine['Service'], 'transformQueryNames' | 'execute' | 'r
             const [matchedParts, createdParts, populated] = yield* Effect.all([Effect.forEach(resolved.matched, compileParts, { concurrency: 'unbounded' }), Effect.forEach(resolved.created, compileParts, { concurrency: 'unbounded' }), resolved.populated], { concurrency: 'unbounded' });
             const changes = matchedParts.map((entry) => {
                 const metadata = buildTableMetadata(entry);
-                const declaredParts = HashSet.fromIterable(entry.wanted.map(partKey));
                 const managed = Option.filter(entry.live.identity, () => entry.owned);
-                const stale = HashSet.fromIterable(
-                    Option.toArray(managed).flatMap((recorded) => {
-                        const current = HashSet.fromIterable(recorded.parts);
-                        const moved = new Set(Iterator.concat(entry.dropping.map(Struct.get('name')), entry.renames.map(Struct.get('from'))));
-                        const retired = new Set(entry.declared.retired.indexes.map(Array.join('_')));
-                        return [...recorded.parts.filter(({ columns }) => columns.some((column) => moved.has(column))), ...metadata.parts.filter((part) => !HashSet.has(current, part)), ...entry.live.parts.filter(({ kind, name }) => tableParts[kind].stored && retired.has(name))].map(partKey);
-                    }),
-                );
+                const stale = Option.toArray(managed).flatMap((recorded) => {
+                    const current = HashSet.fromIterable(recorded.parts);
+                    const moved = new Set(Iterator.concat(entry.dropping.map(Struct.get('name')), entry.renames.map(Struct.get('from'))));
+                    const retired = new Set(entry.declared.retired.indexes.map(Array.join('_')));
+                    return [...recorded.parts.filter(({ columns }) => columns.some((column) => moved.has(column))), ...metadata.parts.filter((part) => !HashSet.has(current, part)), ...entry.live.parts.filter(({ kind, name }) => tableParts[kind].stored && retired.has(name))];
+                });
                 const [dropped, kept] = Array.partition(
                     entry.live.parts,
-                    Filter.fromPredicate((part) => HashSet.has(stale, partKey(part))),
+                    Filter.fromPredicate((part) => Array.containsWith(samePart)(stale, part)),
                 );
-                const undeclaredParts = kept.filter((part) => !HashSet.has(declaredParts, partKey(part)));
+                const undeclaredParts = kept.filter((part) => !Array.containsWith(samePart)(entry.wanted, part));
                 const undeclaredIndexes = undeclaredParts.filter(({ kind }) => tableParts[kind].stored).map(Struct.get('name'));
                 const retyped = entry.fields.some((field) => (field.definition.column.retype && Option.isSome(field.found) && !Option.contains(field.recordedDigest, field.definition.digest)) || domainDrifted(field));
                 const target = identifier(entry.staging);
-                const remaining = HashSet.fromIterable(kept.map(partKey));
+                const copied = [
+                    ...entry.fields.flatMap(({ definition: { column }, found }) => (Option.isNone(column.generated) ? Option.toArray(found).map(({ name }) => [identifier(name), identifier(column.name)] as const) : [])),
+                    ...entry.retained.filter(Struct.get('copied')).map(({ name }) => [identifier(name), identifier(name)] as const),
+                ];
                 return entry.owned && (retyped || !Option.exists(managed, ({ mergeTree }) => Equal.equals(mergeTree, metadata.mergeTree)))
                     ? Result.succeed({
                           undeclaredIndexes,
                           replaced: entry.live.name,
                           statements: [
                               ...buildTable(sql, entry, { target, fields: entry.fields, parts: undeclaredParts, elements: entry.retained.map(({ name, comment, definition, codec }) => sql.join(' ', false)([identifier(name), definition, 'COMMENT', escapeLiteral(comment), codec])) }),
-                              Function.pipe(
-                                  Array.unzip([
-                                      ...entry.fields.flatMap(({ definition: { column }, found }) => (Option.isNone(column.generated) ? Option.toArray(found).map(({ name }) => [identifier(name), identifier(column.name)] as const) : [])),
-                                      ...entry.retained.filter(Struct.get('copied')).map(({ name }) => [identifier(name), identifier(name)] as const),
-                                  ]),
-                                  ([sources, targets]) => sql`INSERT INTO ${target} (${sql.csv(targets)}) SELECT ${sql.csv(sources)} FROM ${entry.table}`,
-                              ),
+                              sql`INSERT INTO ${target} (${sql.csv(copied.map(Tuple.get(1)))}) SELECT ${sql.csv(copied.map(Tuple.get(0)))} FROM ${entry.table}`,
                               sql`EXCHANGE TABLES ${entry.table} AND ${target}`,
                               sql`DROP TABLE ${target} SYNC`,
                           ],
@@ -292,7 +286,7 @@ const ddlDialect: Omit<Engine['Service'], 'transformQueryNames' | 'execute' | 'r
                                   ...(Equal.equals(held, metadata) ? [] : [sql`MODIFY COMMENT ${stringLiteral(sql, Formatter.formatJson(metadata))}`]),
                                   ...(Equal.equals(held.expires, metadata.expires) ? [] : Option.toArray(entry.declared.mergeTree.expires).map((expiry) => sql`MODIFY ${formatTtl(sql, expiry)}`)),
                               ]),
-                              ...entry.wanted.filter((part) => !HashSet.has(remaining, partKey(part))).flatMap(({ kind, name, body }) => [sql`ADD ${sql.literal(kind)} ${sql(name)} ${body}`, ...(tableParts[kind].stored ? [sql`MATERIALIZE ${sql.literal(kind)} ${sql(name)}`] : [])]),
+                              ...entry.wanted.filter((part) => !Array.containsWith(samePart)(kept, part)).flatMap(({ kind, name, body }) => [sql`ADD ${sql.literal(kind)} ${sql(name)} ${body}`, ...(tableParts[kind].stored ? [sql`MATERIALIZE ${sql.literal(kind)} ${sql(name)}`] : [])]),
                               ...entry.fields.flatMap((field) => (Option.isSome(field.found) && !Option.contains(field.recorded, field.metadata) ? [sql`COMMENT COLUMN ${sql(field.definition.column.name)} ${stringLiteral(sql, Formatter.formatJson(field.metadata))}`] : [])),
                           ]),
                       });
