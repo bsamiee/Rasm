@@ -25,30 +25,6 @@
         },
         "implicitDependencies": [
             "@rasm/portfolio"
-        ],
-        "targets": {
-            "test--vitest": {
-                "dependsOn": [
-                    "...",
-                    {
-                        "projects": [
-                            "@rasm/portfolio"
-                        ],
-                        "target": "build--vite"
-                    }
-                ]
-            },
-            "test--playwright": {
-                "dependsOn": [
-                    "...",
-                    {
-                        "projects": [
-                            "@rasm/portfolio"
-                        ],
-                        "target": "build--vite"
-                    }
-                ]
-            }
-        }
+        ]
     }
 }

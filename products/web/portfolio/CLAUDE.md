@@ -126,8 +126,8 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `cloudflare.config.ts` projects `hosting` via `cloudflareConfig` (`compatibilityDate: '2026-11-27'`) with assets binding and `APP_ENVIRONMENT`
 - `AWS_*` text bindings sign against miniflare route `CorePaths.R2_S3`, replaced on deploy with an issued R2 token
 - Worker and Node load one `server/main.ts` importing `hosting.config.ts`; `tsconfig.json` references app, node, and worker programs
-- `nx install @rasm/portfolio` applies `portfolio-preview.local.rasm.localhost`; `deploy--pulumi` deploys production from a revision on `origin/main` and a preview otherwise
-- `dry-run--pulumi` previews over Build Output on disk; `--operation=destroy` empties preview buckets and deletes Cloudflare resources
+- `nx install @rasm/portfolio` applies `portfolio-preview.local.rasm.localhost`; `deploy` deploys production from a revision on `origin/main` and a preview otherwise
+- `dry-run` previews over Build Output on disk; `--operation=destroy` empties preview buckets and deletes Cloudflare resources
 - Stack `<app>.cloudflare` creates D1 databases, R2 buckets with lifecycle rules, and Cloudflare Access on sign-in
 
 [SERVERS]: `server/main.ts` passes `hosting` and layer factory `(DB, BUCKET) => ...` to `serve` of `@rasm/web-hosting/server` (`workerd` or Node):
@@ -140,7 +140,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `Renderer.render` sets `script-src` nonces; `style-src-elem` nonces apply only when `styleNonce: true` (`documents.ts` uses `'unsafe-inline'`)
 - Unit and browser suites run via Vitest (`tests/products/web/portfolio`) verifying SSR (`assertValidHtml`) and WCAG 2.2 AA (`Accessibility`)
 - UI suites use `TestHost` and `Locator` (`effect/ui/testing`) with `HtmlPlay`, `HtmlLocator`, and `BrowserCase` (`effect/ui/html/testing`)
-- `tests/e2e/portfolio` (`@rasm/e2e-portfolio`) runs `test--vitest` and `test--playwright` against `@rasm/portfolio:build--vite`
+- `tests/e2e/portfolio` (`@rasm/e2e-portfolio`) runs Vitest and Playwright under `test` against the `@rasm/portfolio` build
 
 [IDENTITY]: Handlers read signed-in users via `Identity` (`@rasm/web-hosting/auth/identity`), and views read the visitor-safe `Session` (`@rasm/web-hosting/auth/session`):
 - `ACCESS` holds JSON config for `ForwardAuth` headers or `CloudflareAccess` (`CF_Authorization` cookie or header)
