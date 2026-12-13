@@ -45,5 +45,8 @@
     },
     "peerDependencies": {
         "oxlint": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=26"
     }
 }

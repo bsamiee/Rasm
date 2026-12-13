@@ -149,7 +149,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `check` reports and `fix` applies checker diagnostics, and root project `rasm` runs workspace-wide checkers under both
 - `build` compiles or bundles outputs, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
-- `configure` writes CMake preset trees and compile databases, and `analyze` runs the Metal shader analyzer, which Xcode `check` runs before `xcodebuild analyze`
+- `configure` writes CMake preset trees and compile databases. Xcode `check` runs Metal `analyze` before `xcodebuild analyze`
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
@@ -205,14 +205,20 @@ Use the [Release workflow](docs/Workflows.md#06-release) for tagged distribution
 - `attach` uploads built files to GitHub Releases. `nx-release-publish` publishes tagged packages, extensions, and Sparkle updates
 - `doppler run --config release --command 'nx pack <app> -c release'` exports a Developer ID `.dmg` and notarizes it with `ASC_API_*` credentials
 
-### [07.1]-[CHECKERS]
+### [07.1]-[DEVELOPER_TOOLS]
 
-The `taraz` checkers release as independent projects tagged `<project>@<version>`, and the repository loads each from source until its first release, which the owner publishes by hand. That release switches the repository to the published version in one change, which also drops the product's `.config/hk.pkl` lint-input glob and `tsconfig.node.json` reference, as suites and benchmarks keep testing source:
-- `oxlint-plugin-taraz` -> `pnpm-workspace.yaml` `catalog` row `oxlint-plugin-taraz: <version>`, and root `package.json` `"oxlint-plugin-taraz": "catalog:"` in place of `workspace:*`
-- `stylelint-taraz` -> `catalog` row `stylelint-taraz: <version>`, and root `package.json` `"stylelint-taraz": "catalog:"` in place of `workspace:*`
-- `Taraz.Analyzers` -> `Directory.Packages.props` `Analyzers` row `<GlobalPackageReference Include="Taraz.Analyzers" Version="<version>" Condition="'$(IsRoslynComponent)' != 'true'" />`, deleting the `Workspace Analyzers` items and `Taraz.Analyzers.targets` import of root `Directory.Build.targets`
-- `taraz` -> `Cargo.toml` `[workspace.metadata.dylint]` row `libraries = [{ git = "https://github.com/bsamiee/Rasm", tag = "taraz@<version>", pattern = "products/developer/dylint/taraz" }]`
-- `refurb-taraz` -> resolve the source build and test suite in a separate uv workspace before the consuming roots pin the PyPI release in their `dev` groups
+Owners publish each first release under `<project>@<version>`. Replace source references with that version in one change. Tests and benchmarks keep building source.
+
+Pin `oxlint-plugin-taraz` and `stylelint-taraz` in the `pnpm-workspace.yaml` catalog. Replace `workspace:*` with `catalog:` in the root `package.json`. Remove each released plugin's lint input glob from `.config/hk.pkl` and its project reference from `tsconfig.node.json`.
+
+Pin NuGet versions in `Directory.Packages.props`. Keep the analyzer suite and Roslyn components outside the package references.
+- `Taraz.Analyzers` uses a `GlobalPackageReference` for general rules, code fixes and banned APIs. Remove their references and the targets import
+- `Taraz.Analyzers.Rhino` replaces its project reference with a private `PackageReference` under the same host and SDK conditions
+- `Rasm.Rhino.Rui` replaces the writer reference and targets import in `products/apps/rhino/Directory.Build.targets` with a private `PackageReference`
+
+Set `libraries = [{ git = "https://github.com/bsamiee/Rasm", tag = "taraz@<version>", pattern = "products/developer/dylint/taraz" }]` in `Cargo.toml` under `[workspace.metadata.dylint]`.
+
+Build and test `refurb-taraz` in a separate uv workspace before consumers pin the PyPI release in their `dev` groups.
 
 ## [08]-[MACHINES]
 
