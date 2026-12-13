@@ -56,9 +56,7 @@ const bearing = (sides: ReadonlyMap<number, number>, { text, scale }: Unit) => (
 const sweep = (sides: ReadonlyMap<number, readonly Record.ReadonlyRecord<'left' | 'right' | 'offset', number>[]>, partners: ReadonlyMap<number, number>, partner: 'left' | 'right') =>
     new Map(sides.entries().map(([side, rows]) => [side, Math.sumPrecise(rows.map((row) => row.offset - (partners.get(row[partner]) ?? 0))) / rows.length] as const));
 const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }: Context) {
-    if (!REFERENCES.every((letter) => face.covers(letter))) {
-        return yield* TypographyError.of({ _tag: 'Unsupported' }, `optical kerning references of ${face.name()}`);
-    }
+    yield* REFERENCES.every((letter) => face.covers(letter)) ? Effect.void : TypographyError.of({ _tag: 'Unsupported' }, `optical kerning references of ${face.name()}`);
     const font = Variations.font(face, style, synthesis);
     const heights = Record.map(CASES, ({ metric, ink }) => Option.orElse(font.metrics[metric], () => face.height(ink)));
     const xHeight = yield* Effect.fromOption(heights.lower, () => TypographyError.of({ _tag: 'Unsupported' }, `x-height of ${face.name()}`));
