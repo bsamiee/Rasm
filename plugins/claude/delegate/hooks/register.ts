@@ -116,7 +116,7 @@ const sample = Effect.fnUntraced(function* (pid: number) {
     const tree = yield* ProcessTree.read;
     const subtree = yield* Effect.fromOption(tree.subtree(pid));
     const written = yield* subtree.openWrites();
-    return { cpu: subtree.cpu, write: Array.head(written) };
+    return { processes: subtree.processes, write: Array.head(written) };
 });
 const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): readonly string[] =>
     Record.collect(held, (key, value) =>
@@ -177,7 +177,7 @@ function register(on: On) {
         tools: {
             run: {
                 input: Run,
-                description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Duration.format(QUIET.after)} with no CPU use and no write to its open files, or at TaskStop with the agent id`,
+                description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Duration.format(QUIET.after)} with no process started or ended in its tree and no write to its open files, or at TaskStop with the agent id`,
                 isDeferred: true,
                 run: Effect.fnUntraced(function* (input, e) {
                     const [engine, { runner, agent, runs }] = yield* Effect.all([Engine, Runner]);
@@ -256,10 +256,10 @@ function register(on: On) {
                                 }),
                                 Failed: ({ reason }) => Effect.succeed({ state: 'failed', lines: [`failure: ${reason}`] }),
                                 Limit: () => Effect.succeed({ state: 'ended at its limit', lines: [] }),
-                                Quiet: ({ sample: { cpu, write } }) =>
+                                Quiet: ({ sample: { processes, write } }) =>
                                     Effect.succeed({
                                         state: 'ended quiet',
-                                        lines: [`cpu time held at ${Duration.format(cpu)} over ${Duration.format(QUIET.after)}`, ...Option.toArray(write).map(({ path: file, modified }) => `last write to ${file} at ${DateTime.formatIso(modified)}`)],
+                                        lines: [`${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged over ${Duration.format(QUIET.after)}`, ...Option.toArray(write).map(({ path: file, modified }) => `last write to ${file} at ${DateTime.formatIso(modified)}`)],
                                     }),
                             });
                             return { result: [`${command.model.pipe(Option.match({ onNone: () => command.label, onSome: (model) => `${command.label} on ${model}` }))} ${state} after ${start.pipe(DateTime.distance(end), Duration.format)}`, ...lines].join('\n') };
