@@ -1,12 +1,14 @@
-import { Array, Data, DateTime, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Record, Result, Schema, String, Struct, flow, pipe } from 'effect';
+import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Predicate, Record, Result, Schema, String, Struct, flow, pipe } from 'effect';
 import { run } from '#/child/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PS_ROWS = /^[ \t]*(?<pid>\d+)[ \t]+(?<parent>\d+)[ \t](?<command>.*)$/gmu;
+const PS_TIMES = /^[ \t]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)$/gmu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Rusage = Schema.Struct({ timebase: Schema.Uint8ArrayFromBase64, usage: Schema.Uint8ArrayFromBase64.pipe(Schema.NullOr, Schema.Array) }).pipe(Schema.fromJsonString);
 const LsofFile = Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' }));
 
 class ProcessTree extends Data.Class<{
@@ -40,6 +42,47 @@ class ProcessTree extends Data.Class<{
             Option.map((processes) => Array.make('-b', '-p', processes.map(Struct.get('pid')).join(','))),
             readOpenWrites,
             Effect.withSpan('ProcessTree.openWrites'),
+        );
+    }
+
+    cpu() {
+        return Option.liftPredicate(
+            this.processes.map(({ pid }) => `${pid}`),
+            Array.isReadonlyArrayNonEmpty,
+        ).pipe(
+            Option.map((pids) =>
+                run([
+                    'osascript',
+                    '-l',
+                    'JavaScript',
+                    '-e',
+                    `ObjC.bindFunction('proc_pid_rusage', ['int', ['int', 'int', 'void *']]); ObjC.bindFunction('mach_timebase_info', ['int', ['void *']]); function run(pids) { const read = (size, fill) => { const data = $.NSMutableData.dataWithLength(size); return fill(data.mutableBytes) === 0 ? data.base64EncodedStringWithOptions(0).js : null; }; return JSON.stringify({ timebase: read(8, $.mach_timebase_info), usage: pids.map((pid) => read(96, (bytes) => $.proc_pid_rusage(Number(pid), 0, bytes))) }); }`,
+                    ...pids,
+                ]).pipe(
+                    Effect.flatMap(({ stdout }) => Schema.decodeEffect(Rusage)(stdout)),
+                    Effect.map(({ timebase, usage }) => {
+                        const scale = new DataView(timebase.buffer, timebase.byteOffset, timebase.byteLength);
+                        return usage.filter(Predicate.isNotNull).map((bytes) => {
+                            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                            return Duration.nanos(((view.getBigUint64(16, true) + view.getBigUint64(24, true)) * BigInt(scale.getUint32(0, true))) / BigInt(scale.getUint32(4, true)));
+                        });
+                    }),
+                    Effect.catchReason('PlatformError', 'NotFound', () =>
+                        run(['ps', '-o', 'time=', '-p', pids.join(',')], { env: { LC_ALL: 'C' } }).pipe(
+                            Effect.map(({ stdout }) =>
+                                stdout
+                                    .matchAll(PS_TIMES)
+                                    .map(({ groups: { days = '0', hours = '0', minutes = '', seconds = '' } = {} }) => Duration.fromInputUnsafe({ days: Number(days), hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) }))
+                                    .toArray(),
+                            ),
+                        ),
+                    ),
+                    Effect.map(Duration.ReducerSum.combineAll),
+                ),
+            ),
+            Effect.transposeOption,
+            Effect.map(Option.getOrElse(() => Duration.zero)),
+            Effect.withSpan('ProcessTree.cpu'),
         );
     }
 
