@@ -29,7 +29,6 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { workspaceRoot, isProject, readJson, readProjectName } = context;
         const fs = yield* FileSystem.FileSystem;
-        const jsonCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
         const members = yield* Effect.cached(
             context.glob(['**/package.json']).pipe(
                 Effect.map(
@@ -67,9 +66,7 @@ const plugin = Plugin({
             );
             const requirements = yield* members;
             const folderName = root === '.' ? basename(workspaceRoot) : posix.basename(root);
-            const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, jsonCache);
-            const hasVite = NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite');
-            const buildDependency = tsEmit.emitting && hasVite ? context.targetName('build', 'vite') : context.targetGlob('build');
+            const buildDependency = context.targetName('build');
             const packTargetName = context.targetName('pack');
             const deployTargetName = context.targetName('deploy');
             const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
@@ -125,8 +122,7 @@ const plugin = Plugin({
                         ],
                     },
                 },
-                sources: Array.dedupe([escapeGlob(file), escapeGlob(listing), ...Array.fromNullishOr(packageName).map(() => '**/package.json'), ...tsEmit.sources, posix.join(escapeGlob(root), 'vite.config.{js,mjs,ts,cjs,mts,cts}')]),
-                installed: tsEmit.installed,
+                sources: Array.dedupe([escapeGlob(file), escapeGlob(listing), ...Array.fromNullishOr(packageName).map(() => '**/package.json')]),
             };
         });
     }),

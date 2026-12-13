@@ -101,7 +101,7 @@ describe('@rasm/nx-chrome discovery', () => {
         expect(graph.nodes['clipper']?.data.release?.version?.versionActionsOptions).toStrictEqual({ credential: 'CUSTOM_CWS_TOKEN', publisher: 'CUSTOM_CWS_PUB' });
     });
 
-    it('wires pack and install solely to build--vite for hybrid Vite and emitting TypeScript extensions while keeping build* for non-hybrid and noEmit extensions', async ({ workspace }) => {
+    it('wires pack and install to build whether a Vite config, an emitting tsconfig, or both build the extension', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'hybrid/manifest.json': '{ "manifest_version": 3, "name": "Hybrid", "version": "1.0.0" }',
@@ -116,46 +116,10 @@ describe('@rasm/nx-chrome discovery', () => {
             })
             .graph(chrome);
 
-        expect({
-            hybridPack: graph.nodes['hybrid']?.data.targets?.['pack']?.dependsOn,
-            hybridInstall: graph.nodes['hybrid']?.data.targets?.['install']?.dependsOn,
-            viteNoEmitPack: graph.nodes['vite-no-emit']?.data.targets?.['pack']?.dependsOn,
-            viteNoEmitInstall: graph.nodes['vite-no-emit']?.data.targets?.['install']?.dependsOn,
-            tsOnlyPack: graph.nodes['ts-only']?.data.targets?.['pack']?.dependsOn,
-            tsOnlyInstall: graph.nodes['ts-only']?.data.targets?.['install']?.dependsOn,
-        }).toStrictEqual({
-            hybridPack: ['build--vite'],
-            hybridInstall: ['build--vite'],
-            viteNoEmitPack: ['build{,--*}'],
-            viteNoEmitInstall: ['build{,--*}'],
-            tsOnlyPack: ['build{,--*}'],
-            tsOnlyInstall: ['build{,--*}'],
-        });
-    });
-
-    it('tracks tsconfig sources, Vite config globs, and installed tsconfig bases when hybrid emit status changes', async ({ workspace }) => {
-        const initial = await workspace
-            .write({
-                'node_modules/@scope/base/package.json': '{ "name": "@scope/base", "exports": { "./tsconfig.json": "./tsconfig.json" } }',
-                'node_modules/@scope/base/tsconfig.json': '{ "compilerOptions": { "noEmit": false, "outDir": "./dist" } }',
-                'ext/manifest.json': '{ "manifest_version": 3, "name": "Ext", "version": "1.0.0" }',
-                'ext/tsconfig.json': '{ "extends": "@scope/base/tsconfig.json" }',
-            })
-            .graph(chrome);
-        const withVite = await workspace.write({ 'ext/vite.config.mts': 'export default {};' }).graph(chrome);
-        const afterInstalledBaseNoEmit = await workspace.write({ 'node_modules/@scope/base/tsconfig.json': '{ "compilerOptions": { "noEmit": true } }' }).graph(chrome);
-        const afterLocalEmitOverride = await workspace.write({ 'ext/tsconfig.json': '{ "extends": "@scope/base/tsconfig.json", "compilerOptions": { "noEmit": false, "emitDeclarationOnly": true } }' }).graph(chrome);
-
-        expect({
-            initial: initial.nodes['ext']?.data.targets?.['pack']?.dependsOn,
-            withVite: withVite.nodes['ext']?.data.targets?.['pack']?.dependsOn,
-            afterInstalledBaseNoEmit: afterInstalledBaseNoEmit.nodes['ext']?.data.targets?.['pack']?.dependsOn,
-            afterLocalEmitOverride: afterLocalEmitOverride.nodes['ext']?.data.targets?.['pack']?.dependsOn,
-        }).toStrictEqual({
-            initial: ['build{,--*}'],
-            withVite: ['build--vite'],
-            afterInstalledBaseNoEmit: ['build{,--*}'],
-            afterLocalEmitOverride: ['build--vite'],
+        expect(Record.fromIterableWith(['hybrid', 'vite-no-emit', 'ts-only'], (project) => [project, { pack: graph.nodes[project]?.data.targets?.['pack']?.dependsOn, install: graph.nodes[project]?.data.targets?.['install']?.dependsOn }])).toStrictEqual({
+            hybrid: { pack: ['build'], install: ['build'] },
+            'vite-no-emit': { pack: ['build'], install: ['build'] },
+            'ts-only': { pack: ['build'], install: ['build'] },
         });
     });
 });

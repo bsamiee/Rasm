@@ -41,7 +41,7 @@ const DELIVERABLE = {
 describe('@rasm/nx-chrome delivery', () => {
     it('uploads the packed zip with visible files from dependent media suites and excludes dotfiles', async ({ workspace }) => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
-        const ghScript = [`if [ "$1 $2" = "api graphql" ]; then`, `  printf '{"data":{"repository":{"release":{"tagName":"clipper@1.2.4","releaseAssets":{"nodes":[]}}}}}\n'`, `  exit 0`, `fi`, `printf '%s\\n' "$@" > "$(dirname "$0")/../gh.txt"`].join('\n');
+        const ghScript = [`if [ "$1 $2" = "api graphql" ]; then`, `  printf '[{"data":{"repository":{"release":{"tagName":"clipper@1.2.4","releaseAssets":{"nodes":[]}}}}}]\n'`, `  exit 0`, `fi`, `printf '%s\\n' "$@" > "$(dirname "$0")/../gh.txt"`].join('\n');
         Workspace.prependPath(join(workspace.root, '.bin'), { gh: ghScript });
         workspace.write({ '.gitignore': '.bin\n.artifacts\n*.txt\n', 'nx.json': '{"release":{"projects":["*"],"projectsRelationship":"independent"}}', ...DELIVERABLE }).committed('clipper@1.2.4');
         const graph = await workspace.graph(chrome);
