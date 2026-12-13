@@ -5,13 +5,14 @@ import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Struct } from 'effect';
-import { benchmarkTargets } from '#/benchmark-targets';
+import { executableTargets } from '#/executable-targets';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SOURCES = ['default', '^default'] as const;
 const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }] as const;
+const METAL_HOST = 'metal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -125,7 +126,7 @@ const plugin = Plugin({
                                 const enclosing = new Set(kept.flatMap(({ root }) => NxWorkspace.ancestors(root)));
                                 const portOf = new Map(ports.flatMap(({ root, artifacts }) => artifacts.map((artifact) => [artifact, root] as const)));
                                 const byId = new Map(targets.map((target) => [target.id, target] as const));
-                                const benchmarksByRoot = benchmarkTargets(reply, options.hostPackages);
+                                const executablesByRoot = executableTargets(reply, options.hostPackages);
                                 const portById = new Map(
                                     reply.imported.flatMap((target) => Option.toArray(Array.findFirst([...(target.artifacts ?? []).map(({ path }) => reply.built(path)), ...target.backtraceGraph.files.map(reply.source)], (path) => Option.fromUndefinedOr(portOf.get(path)))).map((root) => [target.id, root] as const)),
                                 );
@@ -168,7 +169,8 @@ const plugin = Plugin({
                                         Effect.fnUntraced(function* (member) {
                                             const own = reply.targets.filter((target) => target.root === member.root);
                                             const buildable = own.filter(({ abstract }) => abstract !== true);
-                                            const benchmarks = benchmarksByRoot[member.root] ?? [];
+                                            const programs = executablesByRoot[member.root] ?? [];
+                                            const benchmarks = programs.filter(Struct.get('benchmark'));
                                             const packed = member.manifest.endsWith(CMakeLists.filename) && (yield* fs.exists(join(workspaceRoot, member.directory, 'CPackConfig.cmake')));
                                             const usage = Array.dedupeWith(
                                                 own.flatMap(({ id, compileDependencies = [], interfaceCompileDependencies = [] }) => [...compileDependencies, ...interfaceCompileDependencies].flatMap((dependency) => use(dependency.id, new Set([id])))),
@@ -189,11 +191,12 @@ const plugin = Plugin({
                                                 ),
                                                 appRuntimeTests: member.appRuntimeTests || buildable.some(({ type, appRuntime }) => type === 'EXECUTABLE' && appRuntime),
                                                 runnable: buildable.some(({ type }) => type === 'EXECUTABLE'),
+                                                hostedTests: programs.some(Struct.get('hosted')),
                                                 packed,
                                                 versioned: packed && (yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, member.manifest)), (text) => Effect.isSuccess(new CMakeLists({ text, file: member.manifest }).version))),
                                                 targets: Array.dedupe(buildable.map(Struct.get('name'))),
                                                 executables: Array.dedupe(benchmarks.flatMap(Struct.get('artifacts')).map(({ path }) => reply.built(path))),
-                                                hostedBenchmarks: benchmarks.some(({ hosted }) => hosted),
+                                                hostedBenchmarks: benchmarks.some(Struct.get('hosted')),
                                                 languages: Array.dedupe(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language')))),
                                                 hasAbstractTargets: own.length > buildable.length,
                                                 artifacts: Array.dedupe([...member.artifacts, ...buildable.flatMap(({ artifacts = [], generatedArtifacts }) => [...artifacts.map(({ path }) => reply.built(path)), ...generatedArtifacts])]),
@@ -257,6 +260,7 @@ const plugin = Plugin({
                         const linted = contained.filter(({ member, configuration }) => configuration.tidy.length > 0 && configuration.tidy.every(({ fixesDir }) => fixesDir === undefined) && configuration.tidy.some(({ language }) => member.languages.includes(language)));
                         const fixing = contained.filter(({ member, configuration }) => configuration.tidy.some(({ fixesDir, language }) => fixesDir !== undefined && member.languages.includes(language)));
                         const tested = runnable.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
+                        const hosted = tested.some(({ member }) => member.hostedTests);
                         const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
                         const installing = runnable.filter(({ member, configuration }) => member.install && installRoots.get(configuration)?.has(member.root) === true);
                         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && NxWorkspace.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))));
@@ -346,15 +350,15 @@ const plugin = Plugin({
                             ]),
                             ...emit(tested, (held) => [
                                 {
-                                    verb: 'test',
+                                    verb: hosted ? 'test-host' : 'test',
                                     target: {
                                         executor: cmake,
                                         parallelism: false,
-                                        cache: !held.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((other) => covered.includes(other.name) && other.appRuntimeTests)),
+                                        cache: !hosted && !held.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((other) => covered.includes(other.name) && other.appRuntimeTests)),
                                         ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),
                                         dependsOn: [`^${buildTarget}`, ...(building.length > 0 ? [buildTarget] : []), ...emit(covered, () => [{ projects: covered, target: buildTarget }])],
                                         inputs: [...taskInputs(held), ...testEnvironment, ...emit(covered, () => [{ input: 'default', projects: covered }])],
-                                        metadata: describe(`Runs CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
+                                        metadata: describe(`Runs ${hosted ? `${METAL_HOST} host ` : ''}CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
                                     },
                                 },
                             ]),
@@ -449,7 +453,7 @@ const plugin = Plugin({
                         const project = {
                             name,
                             ...(benchmarking.length > 0 && { tags: [benchmarking.some(({ member }) => member.hostedBenchmarks) ? 'bench:host' : 'bench:headless'] }),
-                            ...(platforms !== undefined && { metadata: { platforms } }),
+                            ...((platforms !== undefined || hosted) && { metadata: { ...(platforms !== undefined && { platforms }), ...(hosted && { host: METAL_HOST }) } }),
                             ...(versioned && { release: {} }),
                             ...((configuring || manifests.length > 0) && {
                                 clean: {
