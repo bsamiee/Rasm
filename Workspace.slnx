@@ -56,8 +56,8 @@
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/rhino/">
         <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.Benchmarks.csproj">
-            <BuildType Solution="Debug|*" Project="Headless" />
-            <BuildType Solution="Release|*" Project="Interface" />
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Headless" />
         </Project>
     </Folder>
     <Folder Name="/tests/e2e/" />
