@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
@@ -44,6 +44,34 @@ class Command extends Schema.Opaque<Command>()(
         return options.dryRun ? Console.log(`would run: ${CommandLine.display(argv)}${Option.match(when, { onNone: () => '', onSome: (probe) => ` when ${CommandLine.display(probe)} succeeds` })}`) : Effect.when(run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }), gate);
     };
 }
+
+class Step extends Schema.Opaque<Step>()(
+    Schema.Struct({
+        executor: Schema.NonEmptyString,
+        options: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        forwardAllArgs: Schema.optionalKey(Schema.Boolean),
+    }),
+) {
+    static readonly run = (stated: Step, options: { readonly context: ExecutorContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) =>
+        Effect.gen(function* () {
+            const { context } = options;
+            const [{ parseExecutor }, { getExecutorInformation }, { combineOptionsForExecutor }] = yield* Effect.promise(() => Promise.all([import('@nx/devkit/internal'), import('nx/src/command-line/run/executor-utils'), import('nx/src/utils/params')]));
+            const [provider, name] = parseExecutor(stated.executor);
+            const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
+            const combined = combineOptionsForExecutor(options.dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose);
+            const forwarded = (stated.forwardAllArgs ?? true) && Array.isReadonlyArrayNonEmpty(options.__unparsed__) ? { ...combined, __unparsed__: [...options.__unparsed__] } : combined;
+            const produced = yield* Effect.sync(() => implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } }));
+            const outcomes = Symbol.asyncIterator in produced ? yield* Stream.runCollect(Stream.fromAsyncIterable(produced, (cause) => new Cause.UnknownError(cause))) : [yield* Effect.promise(() => produced)];
+            return outcomes.every(({ success }) => success) ? undefined : yield* new Cause.UnknownError(undefined, `${stated.executor} failed for ${context.projectName ?? context.root}`);
+        });
+    static readonly Entry = Schema.Union([Command.Entry, Step]);
+    static readonly perform = (entry: Command | Step, options: Parameters<typeof Command.run>[1] & Parameters<typeof Step.run>[1]) =>
+        Effect.gen(function* () {
+            return isStep(entry) ? yield* Step.run(entry, options) : yield* Effect.asVoid(Command.run(entry, options));
+        });
+}
+
+const isStep = Schema.is(Step);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -135,6 +163,7 @@ const executor = Object.assign(
             );
         },
         Command,
+        Step,
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         cwd: defaulted(Schema.String, '.', 'Working directory relative to the workspace root'),
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths declared as task outputs via {options.outputs.<n>}' }),

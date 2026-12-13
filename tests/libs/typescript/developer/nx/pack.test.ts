@@ -26,7 +26,7 @@ const PLUGIN = Plugin({
             projects: {
                 [root]: {
                     name,
-                    targets: [context.pack(root, { name: `${name}.zip`, outputPath, dependsOn: [context.targetGlob('build')], metadata: { description: 'Writes deterministic archive' } })],
+                    targets: [context.pack(root, { name: `${name}.zip`, outputPath, dependsOn: [context.targetName('build')], metadata: { description: 'Writes deterministic archive' } })],
                 },
             },
         };

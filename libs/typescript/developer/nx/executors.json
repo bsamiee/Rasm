@@ -24,12 +24,12 @@
         "run": {
             "implementation": "./dist/executors/run/executor#runCommands",
             "schema": "./executors/run/schema.json",
-            "description": "Runs mergeable command lists with per-command cwd and env"
+            "description": "Runs mergeable lists of commands and executor steps with per-command cwd and env"
         },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",
-            "description": "Runs the upgrade commands of a tool"
+            "description": "Runs the upgrade commands and executor steps of every tool of a project"
         }
     }
 }

@@ -17,7 +17,7 @@ import { describe, expect, vi } from 'vitest';
 const { it } = Workspace;
 
 const AGGREGATES = ['test', 'bench'];
-const SCOPES = ['first', 'host', 'second'];
+const SCOPES = ['first', 'second'];
 const LINKED_ROOT = 'linked';
 
 const provider = {
@@ -110,7 +110,7 @@ const mergedPluginSource = (pluginName: string) =>
 
 const scopedPlugins = Record.fromIterableWith(
     SCOPES,
-    (scope) => [`./${scope}.mjs`, pluginSource(`fixture-${scope}`, { targets: Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`], metadata: { standalone: scope === 'host' } }]) })] as const,
+    (scope) => [`./${scope}.mjs`, pluginSource(`fixture-${scope}`, { targets: Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`] }]) })] as const,
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -323,17 +323,7 @@ describe('inferred projects', () => {
         });
     });
 
-    it.for(AGGREGATES)('keeps standalone %s targets reachable without creating or joining an aggregate', async (verb, { workspace }) => {
-        const hosted = { [`${verb}--host`]: { command: 'false', metadata: { standalone: true } } };
-        const host = await workspace.write(provider).graph(stating(hosted));
-        const mixed = await workspace.graph(stating({ ...hosted, [`${verb}--ordinary`]: { command: 'true' } }));
-
-        expect(workspace.context({ graph: host, project: 'app', target: verb }).taskGraph).toBeUndefined();
-        expect(workspace.context({ graph: host, project: 'app', target: `${verb}--host` }).taskGraph?.roots).toStrictEqual([`app:${verb}--host`]);
-        expect(workspace.context({ graph: mixed, project: 'app', target: verb }).taskGraph?.roots).toStrictEqual([`app:${verb}--ordinary`]);
-    });
-
-    it('plans ordinary tests, benchmarks and linked inputs across plugin scopes without a standalone task or input', async ({ workspace }) => {
+    it('plans ordinary tests, benchmarks and linked inputs across plugin scopes', async ({ workspace }) => {
         workspace.install(import.meta.resolve('nx/package.json')).write({
             ...provider,
             ...scopedPlugins,
