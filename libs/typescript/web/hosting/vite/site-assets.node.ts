@@ -13,6 +13,7 @@ import { HostingError } from '#/errors';
 
 const WEB_MANIFEST = 'manifest.webmanifest';
 const SIZES = { favicon: [48], touch: 180, any: [64, 192, 512], maskable: [512], monochrome: [512] } as const;
+const BODIES: Record.ReadonlyRecord<string, (bytes: Uint8Array) => Uint8Array | undefined> = { GET: Function.identity, HEAD: Function.constUndefined };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -100,34 +101,29 @@ const siteAssets = ({
         },
         watchChange(id) {
             const file = normalizePath(id);
-            if (isMaster(this.environment.config.root, file) || state.watched.has(file)) {
-                Effect.runSync(invalidate);
-            }
+            Effect.runSync(invalidate.pipe(Effect.when(Effect.sync(() => isMaster(this.environment.config.root, file) || state.watched.has(file)))));
         },
         configureServer: ({ middlewares, watcher }) => {
             state.watcher = watcher;
             watcher.add([...state.watched]);
             const cacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true });
             middlewares.use((request, response, next) => {
-                if (request.method !== 'GET' && request.method !== 'HEAD') {
-                    next();
-                    return;
-                }
                 const [pathname] = String.split(request.url ?? '', '?');
                 const fiber = Effect.runFork(
-                    built.pipe(
-                        Effect.matchCause({
-                            onFailure: (cause) => next(Cause.squash(cause)),
-                            onSuccess: ({ assets }) =>
-                                Option.match(Record.get(assets, pathname), {
-                                    onNone: () => next(),
-                                    onSome: ({ type, bytes }) =>
-                                        response
-                                            .setHeader('Content-Type', type)
-                                            .setHeader('Content-Length', bytes.byteLength)
-                                            .setHeader('Cache-Control', cacheControl)
-                                            .end(request.method === 'HEAD' ? undefined : bytes),
-                                }),
+                    Record.get(BODIES, request.method ?? '').pipe(
+                        Option.match({
+                            onNone: () => Effect.sync(() => next()),
+                            onSome: (body) =>
+                                built.pipe(
+                                    Effect.matchCause({
+                                        onFailure: (cause) => next(Cause.squash(cause)),
+                                        onSuccess: ({ assets }) =>
+                                            Option.match(Record.get(assets, pathname), {
+                                                onNone: () => next(),
+                                                onSome: ({ type, bytes }) => response.setHeader('Content-Type', type).setHeader('Content-Length', bytes.byteLength).setHeader('Cache-Control', cacheControl).end(body(bytes)),
+                                            }),
+                                    }),
+                                ),
                         }),
                     ),
                 );
@@ -138,11 +134,7 @@ const siteAssets = ({
         },
         hotUpdate({ file, modules }) {
             const { config, hot } = this.environment;
-            if (isMaster(config.root, file) || state.watched.has(file)) {
-                hot.send({ type: 'full-reload', path: '*', triggeredBy: file });
-                return [];
-            }
-            return modules;
+            return Effect.sync(() => hot.send({ type: 'full-reload', path: '*', triggeredBy: file })).pipe(Effect.as(Array.empty<(typeof modules)[number]>()), Effect.when(Effect.sync(() => isMaster(config.root, file) || state.watched.has(file))), Effect.map(Option.getOrElse(() => modules)), Effect.runSync);
         },
         generateBundle() {
             return Effect.gen({ self: this }, function* () {

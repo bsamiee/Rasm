@@ -68,6 +68,7 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
         },
     ): ExportedHandler<Cloudflare.Env> => {
         const { scheduled, queue, tail, email } = handlers;
+        const passThrough = handlers.passThroughOnException === true ? (execution: ExecutionContext) => execution.passThroughOnException() : Function.constVoid;
         const graph = Layer.effect(
             FetchHandler,
             Effect.gen(function* () {
@@ -119,9 +120,7 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
         return {
             ...(handlers.fetch && {
                 fetch: (request, _, execution) => {
-                    if (handlers.passThroughOnException === true) {
-                        execution.passThroughOnException();
-                    }
+                    passThrough(execution);
                     return invoke(
                         execution,
                         Effect.gen(function* () {
