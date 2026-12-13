@@ -40,7 +40,7 @@ describe('uv roots without a project table', () => {
         const graph = await workspace.graph(python);
         const result = await workspace.execute(runCommands, { graph, project: name, target: checkTarget });
 
-        expect([graph.nodes[name]?.data.root, result.success, 'upgrade--uv' in (graph.nodes[name]?.data.targets ?? {})]).toStrictEqual([folder, true, true]);
+        expect([graph.nodes[name]?.data.root, result.success, graph.nodes[name]?.data.targets?.['upgrade']?.options]).toStrictEqual([folder, true, { commands: [{ apply: ['uv', 'lock', '--upgrade', '--project', '.'], preview: ['uv', 'lock', '--upgrade', '--project', '.', '--dry-run'], cwd: folder }] }]);
     });
 
     test('are a project named by the folder at an Nx workspace root no other plugin names', async ({ workspace }) => {
@@ -116,7 +116,7 @@ describe('uv workspace members', () => {
 
         const application = graph.nodes['application']?.data;
         expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['renamed']);
-        expect(application?.targets?.['install']?.options?.['command']).toContain('--reinstall-package library');
+        expect(application?.targets?.['install']).toMatchObject({ executor: '@rasm/nx-python:install', options: { distribution: 'application', local: ['library'] } });
     });
 
     test('reads and links the literal member folder when its name is also a glob', async ({ workspace }) => {

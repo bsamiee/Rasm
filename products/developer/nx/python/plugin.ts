@@ -471,7 +471,7 @@ const plugin = Plugin({
                                                       },
                                                   } satisfies TargetConfiguration,
                                               },
-                                        owner ? context.upgrade('uv', { options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade', '--project', '.'], preview: ['uv', 'lock', '--upgrade', '--project', '.', '--dry-run'] }] }, inputs: locking, help: 'uv lock --help' }) : undefined,
+                                        owner ? context.upgrade({ options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade', '--project', '.'], preview: ['uv', 'lock', '--upgrade', '--project', '.', '--dry-run'] }] }, inputs: locking, help: 'uv lock --help' }) : undefined,
                                         packaged
                                             ? {
                                                   verb: 'build',
@@ -513,7 +513,6 @@ const plugin = Plugin({
                                             verb === 'bench'
                                                 ? {
                                                       verb,
-                                                      standalone: true,
                                                       target: {
                                                           executor: context.executor('bench'),
                                                           cache: false,
