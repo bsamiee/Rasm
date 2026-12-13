@@ -85,9 +85,7 @@ const stacks = Command.make(
     },
     Effect.fnUntraced(function* ({ action, operation, config }) {
         const deploy = action === 'deploy';
-        if (deploy && operation === 'up') {
-            yield* readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => InfraError.of({ _tag: 'DirtyCheckout' }, workspaceRoot)));
-        }
+        yield* deploy && operation === 'up' ? readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => InfraError.of({ _tag: 'DirtyCheckout' }, workspaceRoot))) : Effect.void;
         const infrastructure = Option.isNone(config);
         const { stackName, program, env } = yield* Option.match(config, {
             onNone: () => infrastructureStacks[action],
@@ -126,9 +124,7 @@ const stacks = Command.make(
                 }),
             catch: InfraError.from({ _tag: 'StackFailed', operation, step: 'run' }, stackName),
         });
-        if (MutableRef.get(corrupt)) {
-            return yield* InfraError.of({ _tag: 'StackFailed', operation, step: 'run' }, stackName, 'Pulumi reported an invalid resource state');
-        }
+        yield* MutableRef.get(corrupt) ? Effect.fail(InfraError.of({ _tag: 'StackFailed', operation, step: 'run' }, stackName, 'Pulumi reported an invalid resource state')) : Effect.void;
     }),
 );
 
