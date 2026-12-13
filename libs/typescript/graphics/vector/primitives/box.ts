@@ -1,4 +1,4 @@
-import { Array, Function, Iterable, Number, Option, Schema, SchemaTransformation, Struct } from 'effect';
+import { Array, Function, Iterable, Number, Option, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { Point } from '#/primitives/point';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -8,6 +8,7 @@ type Extents = Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EXTENTS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
+const BOUNDS = UndefinedOr.makeReducer(EXTENTS);
 const OVERLAP = Struct.makeReducer({ minX: Number.ReducerMax, minY: Number.ReducerMax, maxX: Number.ReducerMin, maxY: Number.ReducerMin });
 const VIEW_BOX = new RegExp(String.raw`^\s*${Array.makeBy(4, Function.constant(String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`)).join(String.raw`(?:\s*,\s*|\s+)`)}\s*$`, 'iu');
 const viewBoxText = ({ x, y, width, height }: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }): string => [x, y, width, height].join(' ');
@@ -57,15 +58,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     static unionAll(extents: Array.NonEmptyReadonlyArray<Extents>): Option.Some<Box>;
     static unionAll(extents: Iterable<Extents>): Option.Option<Box>;
     static unionAll(extents: Iterable<Extents>): Option.Option<Box> {
-        const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-        const count = Array.reduce(extents, 0, (total, { minX, minY, maxX, maxY }) => {
-            bounds.minX = Math.min(bounds.minX, minX);
-            bounds.minY = Math.min(bounds.minY, minY);
-            bounds.maxX = Math.max(bounds.maxX, maxX);
-            bounds.maxY = Math.max(bounds.maxY, maxY);
-            return total + 1;
-        });
-        return count === 0 ? Option.none() : Option.some(Box.fromBounds(bounds));
+        return Option.map(Option.fromUndefinedOr(BOUNDS.combineAll(extents)), Box.fromBounds);
     }
 
     // --- [BOUNDS]

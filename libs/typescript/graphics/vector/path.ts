@@ -194,28 +194,15 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     // --- [MEASUREMENTS]
 
     bounds(): Option.Option<Box> {
-        const state = { count: 0, minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-        const include = (x: number, y: number) => {
-            state.count += 1;
-            state.minX = Math.min(state.minX, x);
-            state.minY = Math.min(state.minY, y);
-            state.maxX = Math.max(state.maxX, x);
-            state.maxY = Math.max(state.maxY, y);
-        };
-        this.contours.forEach(({ start, segments }) => {
-            include(start.x, start.y);
-            segments.reduce((from, segment) => {
-                if (segment._tag === 'Line') {
-                    include(segment.to.x, segment.to.y);
-                    return segment.to;
-                }
-                const [[minX = 0, minY = 0] = [], [maxX = minX, maxY = minY] = []] = getBoundingBox(segmentCurve(from, segment));
-                include(minX, minY);
-                include(maxX, maxY);
-                return segment.to;
-            }, start);
-        });
-        return state.count === 0 ? Option.none() : Option.some(Box.fromBounds(state));
+        return Box.unionAll(
+            this.contours.flatMap(({ start, segments }) => [
+                { minX: start.x, minY: start.y, maxX: start.x, maxY: start.y },
+                ...Array.mapAccum(segments, start, (from, segment) => {
+                    const [[minX = from.x, minY = from.y] = [], [maxX = minX, maxY = minY] = []] = getBoundingBox(segmentCurve(from, segment));
+                    return [segment.to, { minX, minY, maxX, maxY }] as const;
+                })[1],
+            ]),
+        );
     }
     signedArea(): number {
         return Number.sumAll(this.contours.filter(Struct.get('closed')).flatMap(contourCurves).map(area));
