@@ -59,10 +59,10 @@ runMain(
         const artifacts = path.join(workspace, '.artifacts', 'darwin');
         yield* Effect.all([fs.makeDirectory(cache, { recursive: true }), fs.makeDirectory(artifacts, { recursive: true })], { concurrency: 'unbounded', discard: true });
         const scratch = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: 'darwin-sdk.' });
-        yield* run('swift', ['build', '--package-path', workspace, '--configuration', 'release', '--product', PRODUCT, '--force-resolved-versions', '--no-color-diagnostics', '--disable-index-store']);
-        const [products, clangxx, sdkPath] = yield* Effect.all([capture('swift', ['build', '--package-path', workspace, '--configuration', 'release', '--show-bin-path']), capture('xcrun', ['--find', 'clang++']), capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])], { concurrency: 'unbounded' }).pipe(
-            Effect.map(([bin, compiler, sysroot]) => [bin.trim(), compiler.trim(), sysroot.trim()] as const),
-        );
+        const swiftpm = path.join(cache, 'swiftpm', '.build');
+        const products = path.join(swiftpm, 'out', 'Products', 'Release');
+        yield* run('swift', ['build', '--package-path', workspace, '--scratch-path', swiftpm, '--configuration', 'release', '--product', PRODUCT, '--force-resolved-versions', '--no-color-diagnostics', '--disable-index-store']);
+        const [clangxx, sdkPath] = yield* Effect.all([capture('xcrun', ['--find', 'clang++']), capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])], { concurrency: 'unbounded' }).pipe(Effect.map(([compiler, sysroot]) => [compiler.trim(), sysroot.trim()] as const));
         const headers = path.join(workspace, 'libs/swift/macos/DarwinExports/include');
         const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
         const binary = path.join(scratch, 'sdk');
