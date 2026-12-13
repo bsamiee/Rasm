@@ -77,6 +77,7 @@ const noDuplicateBody = Rule.make(import.meta.url, {
                                 const syntax = parts.map(({ part, tokens }) => ({ nodes: Nodes.all(sourceCode, part, { matches: () => true }), tokens }));
                                 const ownsContext = syntax.every(({ nodes }) => nodes.every((held) => held.type !== 'WithStatement' && (method !== undefined || (!Nodes.is('ThisExpression', 'Super')(held) && (held.type !== 'MetaProperty' || held.meta.name !== 'new')))));
                                 const shape = [
+                                    tokens.length,
                                     ...tokens,
                                     ...syntax.flatMap(({ nodes, tokens }) => {
                                         const starts = new Map(tokens.map(({ range }, position) => [range[0], position]));

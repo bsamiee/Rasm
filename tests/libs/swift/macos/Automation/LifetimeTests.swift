@@ -26,7 +26,7 @@ internal import TestingSupport
         let states = await Array(lifetime)
         let ends: [ProcessExit?] = states.map { state in state[case: \.exited]?.exit }
         expectNoDifference(ends, [.statusWithheld(detail: [.memory])])
-        expectNoDifference(started.duration(to: clock.now), .milliseconds(1750))
+        expectNoDifference(started.duration(to: clock.now), .milliseconds(1_750))
     }
 
     @Test(.temporaryDirectory) func attachesCrashReportWhenReportAppearsAfterInitialBackoff() async throws {
