@@ -9,7 +9,6 @@ use nalgebra::{Point2, Reflection2, Similarity2, Unit, Vector2};
 use rasm_planar_geometry::{Closure, Defect, PlanarError, Polyline};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::fixtures::{EPSILON, Failure, circle, total_length};
 
@@ -60,10 +59,9 @@ fn transformed_scales_length_and_area_and_reflection_negates_bulge() -> Result<(
 #[case::empty(vec![], Defect::Collapsed)]
 #[case::single_vertex(vec![(Point2::new(0.0, 0.0), 0.0)], Defect::Collapsed)]
 #[case::collinear_closed(vec![(Point2::new(0.0, 0.0), 0.0), (Point2::new(1.0, 0.0), 0.0), (Point2::new(2.0, 0.0), 0.0)], Defect::Collapsed)]
-fn closed_polyline_refuses_non_finite_and_collapsed_inputs(#[case] vertices: Vec<(Point2<f64>, f64)>, #[case] expected: Defect) -> Result<(), Failure> {
+fn closed_polyline_refuses_non_finite_and_collapsed_inputs(#[case] vertices: Vec<(Point2<f64>, f64)>, #[case] expected: Defect) {
     let outcome = Polyline::<{ Closure::Closed }>::new(vertices, as_const!(StrictlyPositiveFinite, 1.0e-7));
     assert_matches!(outcome, Err(PlanarError::Invalid { defect }) if defect == expected);
-    Ok(())
 }
 
 #[test]

@@ -6,7 +6,7 @@ use nalgebra::Point2;
 use rasm_planar_geometry::{Closure, Polyline, Region, parallel, region};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::NonNaNFinite;
 
 use crate::fixtures::{EPSILON, Failure, circle, rect, region_area, total_length};
 

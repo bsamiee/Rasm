@@ -90,9 +90,9 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
     #[strategy = 0_u16..8] col_origin: u16,
     #[strategy = prop::collection::vec(cell_strategy(), 16)] pool: Vec<Data>,
 ) -> Result<(), TestCaseError> {
-    let cells = (0..height).flat_map(|row| (0..width).map(move |column| (row, column))).zip(&pool);
+    let cells = || (0..height).flat_map(|row| (0..width).map(move |column| (row, column))).zip(&pool);
     let mut block = Range::new((7, 9), (6 + height, 8 + width));
-    cells.clone().for_each(|((row, column), cell)| {
+    cells().for_each(|((row, column), cell)| {
         block.set_value((7 + row, 9 + column), cell.clone());
     });
     let mut book = Workbook::new();
@@ -100,7 +100,7 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
     let bytes = book.save_to_buffer().map_err(|error| TestCaseError::fail(error.to_string()))?;
     let mut reopened = open(bytes, None).map_err(|error| TestCaseError::fail(error.to_string()))?;
     let loaded = reopened.worksheet_range_at(0).ok_or_else(|| TestCaseError::fail("missing sheet"))?.map_err(|error| TestCaseError::fail(error.to_string()))?;
-    cells.try_for_each(|((row, column), expected)| {
+    cells().try_for_each(|((row, column), expected)| {
         let target = (row_origin + row, u32::from(col_origin) + column);
         let actual = loaded.get_value(target).ok_or_else(|| TestCaseError::fail(format!("missing cell ({}, {})", target.0, target.1)))?;
         match (expected, actual) {

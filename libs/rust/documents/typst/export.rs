@@ -73,9 +73,9 @@ pub fn paged(
         .map(|(index, page)| (NonZero::<usize>::MIN.strict_add(index), page))
         .filter(|(number, _)| options.pdf.page_ranges.as_ref().is_none_or(|ranges| ranges.includes_page(*number)))
         .collect::<Vec<_>>();
-    let numbered: fn(&VirtualPath, &str, NonZero<usize>) -> VirtualPath = |main, extension, number| main.with_extension(&format!("{number}.{extension}"));
+    let numbered: fn(&VirtualPath, &str, NonZero<usize>) -> VirtualPath = |entry, extension, number| entry.with_extension(&format!("{number}.{extension}"));
     let (extension, identity, limit, named): (&str, u128, usize, fn(&VirtualPath, &str, NonZero<usize>) -> VirtualPath) = match format {
-        PagedFormat::Pdf => ("pdf", hash128(&(document, &options.pdf)), 1, |main, extension, _| main.with_extension(extension)),
+        PagedFormat::Pdf => ("pdf", hash128(&(document, &options.pdf)), 1, |entry, extension, _| entry.with_extension(extension)),
         PagedFormat::Png => ("png", hash128(&mem::discriminant(&raster.compression)), selected.len(), numbered),
         PagedFormat::Svg => ("svg", hash128(&options.svg), selected.len(), numbered),
     };
@@ -180,10 +180,7 @@ pub fn timestamp(now: &ZonedDateTime) -> Option<Timestamp> {
 
 // --- [RASTER]
 
-fn extent(page: &Page, options: &RenderOptions) -> Size {
-    let bleed = options.render_bleed.then_some(page.bleed).unwrap_or_default();
-    page.frame.size() + bleed.sum_by_axis()
-}
+fn extent(page: &Page, options: &RenderOptions) -> Size { if options.render_bleed { page.frame.size() + page.bleed.sum_by_axis() } else { page.frame.size() } }
 
 fn pixel_count(path: &VirtualPath, number: NonZero<usize>, page: &Page, options: &RenderOptions) -> Result<u64, TypesetError> {
     let size = extent(page, options).map(|axis| (options.pixel_per_pt.get().cast::<f32>() * axis.to_pt().cast::<f32>()).round().max(1.0).to_int_saturating::<u32>());

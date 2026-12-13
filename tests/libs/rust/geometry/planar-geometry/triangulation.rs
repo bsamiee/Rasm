@@ -5,7 +5,6 @@ use nalgebra::Point2;
 use rasm_planar_geometry::{PlanarError, Region, Triangulation};
 use spade::RefinementParameters;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::fixtures::{EPSILON, Failure, circle, rect};
 

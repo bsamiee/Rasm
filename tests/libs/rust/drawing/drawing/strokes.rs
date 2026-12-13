@@ -8,7 +8,7 @@ use nonempty_collections::nev;
 use rasm_drawing::{Alignment, Color, Dashes, Deflection, Linetype, Pen, Region, Target, strokes};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::{NonNaNFinite, PositiveFinite};
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 

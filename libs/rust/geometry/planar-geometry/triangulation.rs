@@ -3,10 +3,10 @@ use core::iter;
 
 use cavalier_contours::shape_algorithms::Shape;
 use fixedbitset::FixedBitSet;
-use itertools::Itertools as _;
+use itertools::Itertools;
 use nalgebra::Point2;
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
-use spade::handles::FixedVertexHandle;
+use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
 use spade::{ConstrainedDelaunayTriangulation, RefinementParameters, RefinementResult, Triangulation as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
@@ -35,7 +35,7 @@ impl Triangulation {
                 *start = ring.end;
                 Some(ring)
             })
-            .flat_map(|ring| ring.circular_array_windows())
+            .flat_map(Itertools::circular_array_windows)
             .collect();
         let point = |coordinates: spade::Point2<f64>| Point2::from(<[f64; 2]>::from(coordinates));
         let mut crossing = Vec::new();
@@ -54,9 +54,9 @@ impl Triangulation {
             .collect::<Validated<Vec<_>, _>>()
             .ok()
             .map_err(|sites| PlanarError::Insertion { sites })?;
-        let unrefined = refinement.is_none();
-        let RefinementResult { excluded_faces, refinement_complete } = cdt.refine(refinement.unwrap_or_else(|| RefinementParameters::new().with_max_additional_vertices(0)).exclude_outer_faces(true));
-        let excluded = excluded_faces.iter().map(|face| face.index()).collect::<FixedBitSet>();
+        let (parameters, unrefined) = refinement.map_or_else(|| (RefinementParameters::new().with_max_additional_vertices(0), true), |parameters| (parameters, false));
+        let RefinementResult { excluded_faces, refinement_complete } = cdt.refine(parameters.exclude_outer_faces(true));
+        let excluded = excluded_faces.iter().map(FixedFaceHandle::<InnerTag>::index).collect::<FixedBitSet>();
         let kept = cdt.inner_faces().filter(|face| !excluded.contains(face.fix().index())).map(|face| face.vertices().map(|vertex| vertex.fix().index())).collect_vec();
         let used = kept.iter().flatten().copied().collect::<FixedBitSet>();
         let slots = (0..cdt.num_vertices())

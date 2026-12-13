@@ -24,10 +24,11 @@ pub fn expand<'pattern>(region: &Region, pattern: &'pattern Pattern, placement: 
         (spacing >= accuracy).ok_or(LineworkError::Spacing { family, spacing })?;
         let inverse = frame.inverse();
         let local = inverse.transform_rect_bbox(extent);
-        let [first, last] = cmp::minmax_by((local.y0 / descriptor.delta.y).round(), (local.y1 / descriptor.delta.y).round(), f64::total_cmp);
-        (!frame.is_nan() && !inverse.is_nan() && !local.is_nan() && !first.is_nan() && !last.is_nan()).ok_or(LineworkError::Sweep(Error::NaN))?;
-        (frame.is_finite() && inverse.is_finite() && local.is_finite() && first.is_finite() && last.is_finite()).ok_or(LineworkError::Sweep(Error::Infinity))?;
-        Ok((frame, inverse, local, [first, last], descriptor))
+        let rows @ [first, last] = cmp::minmax_by((local.y0 / descriptor.delta.y).round(), (local.y1 / descriptor.delta.y).round(), f64::total_cmp);
+        let values = [frame.as_coeffs(), inverse.as_coeffs(), [local.x0, local.y0, local.x1, local.y1, first, last]];
+        values.as_flattened().iter().all(|value| !value.is_nan()).ok_or(LineworkError::Sweep(Error::NaN))?;
+        values.as_flattened().iter().all(|value| value.is_finite()).ok_or(LineworkError::Sweep(Error::Infinity))?;
+        Ok((frame, inverse, local, rows, descriptor))
     };
     let lines = |(frame, inverse, local, [first, last], family): (Affine, Affine, kurbo::Rect, [f64; 2], &Family)| {
         let spacing = family.delta.y;
@@ -65,7 +66,7 @@ pub fn expand<'pattern>(region: &Region, pattern: &'pattern Pattern, placement: 
                             let row = (span.center().y / spacing).round();
                             let ends @ [start, end] = [Point::new(span.min().x, row * spacing), Point::new(span.max().x, row * spacing)];
                             segments(dash([PathEl::MoveTo(start), PathEl::LineTo(end)].into_iter(), row.mul_add(-family.delta.x, span.min().x), dashes.as_ref().as_slice()))
-                                .map(move |piece| (frame * piece, ends.map(|end| frame * end)))
+                                .map(move |piece| (frame * piece, ends.map(|point| frame * point)))
                         })
                         .filter_map(|(piece, ends)| {
                             let length = piece.arclen(accuracy);

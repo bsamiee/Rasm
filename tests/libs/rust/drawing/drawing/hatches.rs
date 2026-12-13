@@ -9,7 +9,6 @@ use nonempty_collections::nev;
 use rasm_drawing::{Dashes, Descriptor, Family, LineworkError, Pattern, Placement, Region, Target, hatches};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 use uom::si::ratio::ratio;

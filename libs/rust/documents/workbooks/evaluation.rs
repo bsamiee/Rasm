@@ -43,7 +43,8 @@ pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<
     let mut written = Vec::new();
     writer::xlsx::write_writer(book, &mut written)?;
     let mut archive = ZipArchive::new(Cursor::new(written))?;
-    let styles = io::read_to_string(archive.by_name(STYLES)?).map_err(ZipError::Io)?;
+    let position = archive.index_for_name(STYLES).ok_or(ZipError::FileNotFound)?;
+    let styles = io::read_to_string(archive.by_index(position)?).map_err(ZipError::Io)?;
     let document = Document::parse(&styles)?;
     let part = |tag| document.root_element().children().find(|node| node.has_tag_name(tag));
     let bytes = match (part("cellStyleXfs"), part("cellXfs"), part("cellStyles")) {
@@ -60,17 +61,13 @@ pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<
                 tail,
             ]
             .concat();
+            let options = SimpleFileOptions::default().compression_method(archive.by_index_raw(position)?.compression());
             let mut rebuilt = ZipWriter::new(Cursor::new(Vec::new()));
             (0..archive.len()).try_for_each(|index| {
-                let entry = archive.by_index_raw(index)?;
-                match entry.name()? {
-                    STYLES => {
-                        let options = SimpleFileOptions::default().compression_method(entry.compression());
-                        drop(entry);
-                        rebuilt.start_file(STYLES, options)?;
-                        rebuilt.write_all(normal.as_bytes()).map_err(ZipError::Io)
-                    }
-                    _ => rebuilt.raw_copy_file(entry),
+                if index == position {
+                    rebuilt.start_file(STYLES, options).and_then(|()| rebuilt.write_all(normal.as_bytes()).map_err(ZipError::Io))
+                } else {
+                    archive.by_index_raw(index).and_then(|entry| rebuilt.raw_copy_file(entry))
                 }
             })?;
             rebuilt.finish()?.into_inner()

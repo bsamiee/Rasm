@@ -9,7 +9,6 @@ use linesweeper::FillRule;
 use rasm_drawing::pages::{Layer, Scale, Viewport, paper};
 use rasm_drawing::{Color, Element, LineworkError, Path, Pen, Placement, Region, Side, Visibility};
 use typed_floats::as_const;
-use typed_floats::tf64::PositiveFinite;
 
 use crate::{Failure, Missing, TOLERANCE};
 
@@ -57,9 +56,9 @@ fn paper_reports_layer_name_on_element_transform_failure() -> Result<(), Failure
         scale: Scale { paper: const { NonZero::new(10).unwrap() }, model: NonZero::<u32>::MIN },
         layers: vec![Layer { name: Arc::from("overflowing"), elements: vec![huge_stroke], .. }],
     };
-    let errors = paper(viewport).err().ok_or(Failure::Missing(Missing::LayerError))?;
-    assert_eq!(errors.len().get(), 1);
-    let (name, layer) = match errors.first() {
+    let refused = paper(viewport).err().ok_or(Failure::Missing(Missing::LayerError))?;
+    assert_eq!(refused.len().get(), 1);
+    let (name, layer) = match refused.first() {
         LineworkError::Layer { name, errors } => Ok((name, errors)),
         _ => Err(Failure::Missing(Missing::OneLayerError)),
     }?;

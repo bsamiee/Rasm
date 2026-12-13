@@ -218,17 +218,13 @@ impl Region {
 
     pub fn transform(&self, affine: Placement) -> Result<Self, LineworkError> {
         let mirrored = affine.determinant().is_sign_negative();
-        Iterator::try_collect::<Arc<[_]>>(&mut self.contours
-            .iter()
-            .map(|Contour { path: original, parent, outer }| {
-                let path = match *affine * original {
-                    moved if mirrored => moved.reverse_subpaths(),
-                    moved => moved,
-                };
-                finite(&path).map(|()| Contour { path, parent: *parent, outer: *outer })
-            }))
-            .map(|contours| Self { contours })
-            .map_err(LineworkError::from)
+        Iterator::try_collect::<Arc<[_]>>(&mut self.contours.iter().map(|Contour { path: original, parent, outer }| {
+            let moved = *affine * original;
+            let path = if mirrored { moved.reverse_subpaths() } else { moved };
+            finite(&path).map(|()| Contour { path, parent: *parent, outer: *outer })
+        }))
+        .map(|contours| Self { contours })
+        .map_err(LineworkError::from)
     }
 }
 
@@ -398,8 +394,14 @@ pub enum LineworkError {
     Layer { name: Arc<str>, errors: NEVec<StackSafe<Self>> },
 }
 
+impl LineworkError {
+    fn element(index: usize) -> impl FnOnce(NEVec<Self>) -> Self { move |errors| Self::Element { index, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() } }
+
+    fn layer(name: Arc<str>) -> impl FnOnce(NEVec<Self>) -> Self { move |errors| Self::Layer { name, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() } }
+}
+
 impl From<LineworkError> for NEVec<LineworkError> {
-    fn from(error: LineworkError) -> Self { Self::new(error) }
+    fn from(value: LineworkError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -418,61 +420,46 @@ pub fn transform(elements: Vec<Element>, affine: Placement) -> Result<Vec<Elemen
         Target::Model => scaled(linetype, scale),
     };
     let moved = |region: &Region| Validated::from(region.transform(affine));
-    elements
-        .into_iter()
-        .enumerate()
-        .map(|(index, element)| {
-            match element {
-                Element::Stroke { path, pen, linetype } => Validated::from(Path::try_new(*affine * path.into_inner()).map_err(LineworkError::from))
-                .map2(linetype.map_or(Validated::Good(None), |linetype| lengthened(linetype).map(Some)), |path, linetype| Element::Stroke { path, pen, linetype }),
-                Element::Fill { region, color, opacity } => moved(&region).map(|region| Element::Fill { region, color, opacity }),
-                Element::Hatch { region, pattern, placement, pen } => moved(&region).map2(placed(placement, pattern.target), |region, placement| Element::Hatch { region, pattern, placement, pen }),
-                Element::Text { text, color, opacity } => placed(text.placement, text.target).map(|placement| Element::Text { text: Text { placement, ..text }, color, opacity }),
-                Element::Glyphs { run, color, opacity } => placed(run.placement, run.target).map(|placement| Element::Glyphs { run: GlyphRun { placement, ..run }, color, opacity }),
-                Element::Placed { content, placement, opacity } => placed(placement, Target::Model).map(|placement| Element::Placed { content, placement, opacity }),
-                Element::Clip { region, keep, elements: grouped } =>
-                    moved(&region).map2(transform(grouped.into_inner(), affine).map_or_else(Validated::Fail, Validated::Good), |region, inner| Element::Clip { region, keep, elements: inner.into() }),
-            }
-            .ok()
-            .map_err(|errors| LineworkError::Element { index, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() })
-        })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
+    each(elements, |element| match element {
+        Element::Stroke { path, pen, linetype } => Validated::from(Path::try_new(*affine * path.into_inner()).map_err(LineworkError::from))
+            .map2(linetype.map_or(Validated::Good(None), |linetype| lengthened(linetype).map(Some)), |path, linetype| Element::Stroke { path, pen, linetype }),
+        Element::Fill { region, color, opacity } => moved(&region).map(|region| Element::Fill { region, color, opacity }),
+        Element::Hatch { region, pattern, placement, pen } => moved(&region).map2(placed(placement, pattern.target), |region, placement| Element::Hatch { region, pattern, placement, pen }),
+        Element::Text { text, color, opacity } => placed(text.placement, text.target).map(|placement| Element::Text { text: Text { placement, ..text }, color, opacity }),
+        Element::Glyphs { run, color, opacity } => placed(run.placement, run.target).map(|placement| Element::Glyphs { run: GlyphRun { placement, ..run }, color, opacity }),
+        Element::Placed { content, placement, opacity } => placed(placement, Target::Model).map(|placement| Element::Placed { content, placement, opacity }),
+        Element::Clip { region, keep, elements: grouped } =>
+            moved(&region).map2(transform(grouped.into_inner(), affine).map_or_else(Validated::Fail, Validated::Good), |region, inner| Element::Clip { region, keep, elements: inner.into() }),
+    })
 }
 
 #[stacksafe::stacksafe]
 pub fn rebase(elements: Vec<Element>, viewport: Placement) -> Result<Vec<Element>, NEVec<LineworkError>> {
     let scale = viewport.determinant().abs().sqrt().recip();
-    let placed = |placement: Placement, target: Target| match target {
-        Target::Model => Ok(placement),
-        Target::Drafting => Placement::try_new(*placement * Affine::scale(scale)),
-    };
-    elements
-        .into_iter()
-        .enumerate()
-        .map(|(index, element)| {
-            match element {
-                Element::Stroke { path, pen, linetype } => match linetype {
-                    None => Validated::Good(None),
-                    Some(linetype @ Linetype { target: Target::Model, .. }) => Validated::Good(Some(linetype)),
-                    Some(linetype @ Linetype { target: Target::Drafting, .. }) => scaled(Linetype { target: Target::Model, ..linetype }, scale).map(Some),
-                }
-                .map(|linetype| Element::Stroke { path, pen, linetype }),
-                Element::Text { text, color, opacity } =>
-                    Validated::from(placed(text.placement, text.target)).map(|placement| Element::Text { text: Text { placement, target: Target::Model, ..text }, color, opacity }),
-                Element::Glyphs { run, color, opacity } =>
-                    Validated::from(placed(run.placement, run.target)).map(|placement| Element::Glyphs { run: GlyphRun { placement, target: Target::Model, ..run }, color, opacity }),
-                Element::Hatch { region, pattern, placement, pen } =>
-                    Validated::from(placed(placement, pattern.target)).map(|placement| Element::Hatch { region, pattern: Pattern { target: Target::Model, ..pattern }, placement, pen }),
-                Element::Clip { region, keep, elements: grouped } =>
-                    rebase(grouped.into_inner(), viewport).map_or_else(Validated::Fail, Validated::Good).map(|grouped| Element::Clip { region, keep, elements: grouped.into() }),
-                element @ (Element::Fill { .. } | Element::Placed { .. }) => Validated::Good(element),
-            }
-            .ok()
-            .map_err(|errors| LineworkError::Element { index, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() })
+    let placed = |placement: Placement, target: Target| {
+        Validated::from(match target {
+            Target::Model => Ok(placement),
+            Target::Drafting => Placement::try_new(*placement * Affine::scale(scale)),
         })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
+    };
+    each(elements, |element| match element {
+        Element::Stroke { path, pen, linetype } => match linetype {
+            Some(linetype @ Linetype { target: Target::Drafting, .. }) => scaled(Linetype { target: Target::Model, ..linetype }, scale).map(Some),
+            linetype @ (None | Some(Linetype { target: Target::Model, .. })) => Validated::Good(linetype),
+        }
+        .map(|linetype| Element::Stroke { path, pen, linetype }),
+        Element::Text { text, color, opacity } => placed(text.placement, text.target).map(|placement| Element::Text { text: Text { placement, target: Target::Model, ..text }, color, opacity }),
+        Element::Glyphs { run, color, opacity } => placed(run.placement, run.target).map(|placement| Element::Glyphs { run: GlyphRun { placement, target: Target::Model, ..run }, color, opacity }),
+        Element::Hatch { region, pattern, placement, pen } =>
+            placed(placement, pattern.target).map(|placement| Element::Hatch { region, pattern: Pattern { target: Target::Model, ..pattern }, placement, pen }),
+        Element::Clip { region, keep, elements: grouped } =>
+            rebase(grouped.into_inner(), viewport).map_or_else(Validated::Fail, Validated::Good).map(|grouped| Element::Clip { region, keep, elements: grouped.into() }),
+        element @ (Element::Fill { .. } | Element::Placed { .. }) => Validated::Good(element),
+    })
+}
+
+fn each(elements: Vec<Element>, step: impl Fn(Element) -> Validated<Element, LineworkError>) -> Result<Vec<Element>, NEVec<LineworkError>> {
+    elements.into_iter().enumerate().map(|(index, element)| step(element).ok().map_err(LineworkError::element(index))).collect::<Validated<Vec<_>, _>>().ok()
 }
 
 fn scaled(Linetype { dashes, alignment, target }: Linetype, scale: f64) -> Validated<Linetype, LineworkError> {

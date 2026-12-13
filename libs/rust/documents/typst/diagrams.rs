@@ -84,12 +84,8 @@ where
         evidence: Vec<(FileId, RenderEvidence)>,
         failures: HashMap<FileId, RenderError>,
     }
-    fn accessed<F>(files: &mut F, main: FileId) -> Vec<FileId>
-    where F: DerefMut<Target = FileStore<Files>> {
-        files.dependencies().1.filter(|id| *id != main).chain(iter::once(main)).collect()
-    }
-    fn present<F>(files: &F, main: FileId, sources: Vec<FileId>) -> HashMap<FileId, String>
-    where F: DerefMut<Target = FileStore<Files>> {
+    fn accessed(files: &mut FileStore<Files>, main: FileId) -> Vec<FileId> { files.dependencies().1.filter(|id| *id != main).chain(iter::once(main)).collect() }
+    fn present(files: &FileStore<Files>, main: FileId, sources: Vec<FileId>) -> HashMap<FileId, String> {
         let read = |id: FileId| files.source(id).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = id.vpath().get_without_slash(), "diagram source refused")).ok();
         sources
             .into_iter()
@@ -105,7 +101,7 @@ where
         T: Output,
         F: DerefMut<Target = FileStore<Files>> + Send + Sync,
     {
-        let settled = |files: &Files, failures: &HashMap<FileId, RenderError>, id: FileId| files.diagrams.contains_key(&id) || failures.contains_key(&id);
+        let settled = |files: &Files, refused: &HashMap<FileId, RenderError>, id: FileId| files.diagrams.contains_key(&id) || refused.contains_key(&id);
         let pending = current.iter().filter(|&(&id, _)| !settled(project.files.loader(), &failures, id)).map(|(&id, text)| (id, text.as_str())).collect::<Vec<_>>();
         let ((images, reports), refused): ((Vec<_>, Vec<_>), Vec<_>) = svg(renderer, request, control, pending).partition_map(|(id, result)| match result.map(SvgOutput::into_parts) {
             Ok((svg, report)) => Either::Left(((id, Bytes::from_string(svg)), (id, report))),
@@ -131,19 +127,18 @@ where
         files.diagrams.insert(module, Bytes::from_string(text));
         project.files.reset();
         let output = crate::compile::<T>(&*project);
-        let main = project.main;
-        let current = present(&project.files, main, accessed(&mut project.files, main));
-        let unsettled = current.keys().copied().find(|&id| !settled(project.files.loader(), &failures, id));
-        match unsettled {
-            None => Compilation { output, evidence, errors: failures.into_iter().map(|(id, source)| TypesetError::Diagram { path: id.vpath().clone(), source: Box::new(source) }).collect() },
-            Some(_) => become round(project, renderer, request, control, module, Round { current, evidence, failures }),
+        let sources = accessed(&mut project.files, project.main);
+        let found = present(&project.files, project.main, sources);
+        if found.keys().all(|&id| settled(project.files.loader(), &failures, id)) {
+            Compilation { output, evidence, errors: failures.into_iter().map(|(id, source)| TypesetError::Diagram { path: id.vpath().clone(), source: Box::new(source) }).collect() }
+        } else {
+            become round(project, renderer, request, control, module, Round { current: found, evidence, failures })
         }
     }
-    let main = project.main;
-    let module = RootedPath::new(VirtualRoot::Project, main.vpath().with_extension("mermaid.typ")).intern();
-    let sources = accessed(&mut project.files, main);
+    let module = RootedPath::new(VirtualRoot::Project, project.main.vpath().with_extension("mermaid.typ")).intern();
+    let sources = accessed(&mut project.files, project.main);
     project.files.reset();
-    let current = present(&project.files, main, sources);
+    let current = present(&project.files, project.main, sources);
     project.files.loader_mut().diagrams.clear();
     round(project, renderer, request, control, module, Round { current, evidence: Vec::new(), failures: HashMap::new() })
 }

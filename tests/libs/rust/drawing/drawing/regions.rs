@@ -9,7 +9,7 @@ use proptest::property_test;
 use rasm_drawing::{MiterLimit, Placement, Region, Side, regions};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::PositiveFinite;
 
 use crate::{Failure, TOLERANCE};
 

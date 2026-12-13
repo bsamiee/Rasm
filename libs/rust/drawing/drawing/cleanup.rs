@@ -11,7 +11,7 @@ use itertools::{Either, Itertools as _};
 use kurbo::{BezPath, ParamCurve as _, PathEl, PathSeg, Shape as _, Vec2};
 use linesweeper::BinaryOp;
 use nonempty_collections::iter::once;
-use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _, nev};
+use nonempty_collections::{NEVec, NonEmptyIterator as _};
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _, walk_tree_prefix};
 use stacksafe::StackSafe;
 use typed_floats::tf64::StrictlyPositiveFinite;
@@ -61,10 +61,8 @@ pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep:
         (false, false) => Some(Vec::new()),
     };
     let stroke = |path: Path| -> Result<Option<Path>, LineworkError> {
-        let reworked = {
-            let parts = path.subpaths().map(|subpath| kept(subpath).map_or(Cow::Borrowed(subpath), Cow::Owned)).collect::<Vec<_>>();
-            (!parts.iter().all(|part| matches!(part, Cow::Borrowed(_)))).then(|| parts.iter().flat_map(|part| part.iter().copied()).collect::<BezPath>())
-        };
+        let parts = path.subpaths().map(|subpath| kept(subpath).map_or(Cow::Borrowed(subpath), Cow::Owned)).collect::<Vec<_>>();
+        let reworked = parts.iter().any(|part| matches!(part, Cow::Owned(_))).then(|| parts.iter().flat_map(|part| part.iter().copied()).collect::<BezPath>());
         Ok(Some(reworked.map(Path::try_new).transpose()?.unwrap_or(path)).filter(|remaining| !remaining.is_empty()))
     };
     let area = |shape: Region| -> Result<Option<Region>, LineworkError> {
@@ -82,16 +80,16 @@ pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep:
     let outcome = |run: Either<(usize, Element), Vec<Element>>| match run {
         Either::Right(run) => painted(run),
         Either::Left((index, element)) => {
-            let indexed = |source: LineworkError| LineworkError::Element { index, errors: nev![source.into()] };
+            let indexed = LineworkError::element(index);
             match element {
-                Element::Stroke { path, pen, linetype } => stroke(path).map(|outcome| outcome.map(|remaining| Element::Stroke { path: remaining, pen, linetype })).map_err(indexed).transpose(),
-                Element::Fill { region: shape, color, opacity } => area(shape).map(|outcome| outcome.map(|remaining| Element::Fill { region: remaining, color, opacity })).map_err(indexed).transpose(),
+                Element::Stroke { path, pen, linetype } =>
+                    stroke(path).map(|outcome| outcome.map(|remaining| Element::Stroke { path: remaining, pen, linetype })).map_err(|source| indexed(source.into())).transpose(),
+                Element::Fill { region: shape, color, opacity } =>
+                    area(shape).map(|outcome| outcome.map(|remaining| Element::Fill { region: remaining, color, opacity })).map_err(|source| indexed(source.into())).transpose(),
                 Element::Hatch { region: shape, pattern, placement, pen } =>
-                    area(shape).map(|outcome| outcome.map(|remaining| Element::Hatch { region: remaining, pattern, placement, pen })).map_err(indexed).transpose(),
-                Element::Clip { region: mask, keep: side, elements: grouped } => clip(grouped, region, keep, tolerance)
-                    .map(|inner| (!inner.is_empty()).then_some(Element::Clip { region: mask, keep: side, elements: inner.into() }))
-                    .map_err(|errors| LineworkError::Element { index, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() })
-                    .transpose(),
+                    area(shape).map(|outcome| outcome.map(|remaining| Element::Hatch { region: remaining, pattern, placement, pen })).map_err(|source| indexed(source.into())).transpose(),
+                Element::Clip { region: mask, keep: side, elements: grouped } =>
+                    clip(grouped, region, keep, tolerance).map(|inner| (!inner.is_empty()).then_some(Element::Clip { region: mask, keep: side, elements: inner.into() })).map_err(indexed).transpose(),
                 element @ (Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. }) => painted(vec![element]),
             }
         }
@@ -104,10 +102,7 @@ pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep:
             .enumerate()
             .chunk_by(|(_, element)| maskable(element))
             .into_iter()
-            .flat_map(|(mask, run)| match run {
-                run if mask => Either::Left(iter::once(Either::Right(run.map(|(_, element)| element).collect()))),
-                run => Either::Right(run.map(Either::Left)),
-            })
+            .flat_map(|(mask, run)| if mask { Either::Left(iter::once(Either::Right(run.map(|(_, element)| element).collect()))) } else { Either::Right(run.map(Either::Left)) })
             .collect::<Vec<_>>()
             .into_par_iter()
             .filter_map(outcome)
@@ -152,11 +147,11 @@ where K: Ord + Send {
             .filter_map(|(index, stroke, element)| match element {
                 Element::Stroke { path, pen, linetype } => reworked(stroke, path)
                     .map(|outcome| outcome.map(|remaining| Element::Stroke { path: remaining, pen, linetype }))
-                    .map_err(|source| LineworkError::Element { index, errors: nev![source.into()] })
+                    .map_err(|source| LineworkError::element(index)(source.into()))
                     .transpose(),
                 Element::Clip { region, keep, elements: grouped } => pruned(grouped.into_inner(), stroke, reworked)
                     .map(|inner| (!inner.is_empty()).then_some(Element::Clip { region, keep, elements: inner.into() }))
-                    .map_err(|errors| LineworkError::Element { index, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() })
+                    .map_err(LineworkError::element(index))
                     .transpose(),
                 element @ (Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. }) => Some(Ok(element)),
             })
@@ -175,7 +170,7 @@ where K: Ord + Send {
             (path.subpaths().map(|subpath| crate::flattened(subpath.iter().copied(), tolerance).iter().flat_map(LineString::lines).collect::<Vec<_>>()).collect::<Vec<_>>(), priority(element))
         })
         .unzip();
-    let span = |upper: &Line<f64>, lower: &Line<f64>| {
+    let overlap = |upper: &Line<f64>, lower: &Line<f64>| {
         lower.line_locate_point(&upper.start_point()).zip(lower.line_locate_point(&upper.end_point())).map(|(start, end)| cmp::minmax_by(start, end, f64::total_cmp)).filter(|&[start, end]| {
             (end - start) * Euclidean.length(lower) > grid && [start, end].into_iter().all(|ratio| Euclidean.distance(&lower.point_at_ratio_from_start(&Euclidean, ratio), upper) <= grid)
         })
@@ -208,7 +203,7 @@ where K: Ord + Send {
         .filter(|(left, right, _)| left.key != right.key && (left.line == left.original || right.line == right.original))
         .map(|(left, right, _)| cmp::minmax_by(left, right, |left, right| ranks[left.key[0]].cmp(&ranks[right.key[0]]).then(right.key.cmp(&left.key))))
         .unique_by(|[lower, upper]| [lower.key, upper.key])
-        .filter_map(|[lower, upper]| span(&upper.original, &lower.original).map(|span| (lower.key, span)))
+        .filter_map(|[lower, upper]| overlap(&upper.original, &lower.original).map(|span| (lower.key, span)))
         .sorted_by(|(left, [left_start, _]), (right, [right_start, _])| left.cmp(right).then(left_start.total_cmp(right_start)))
         .chunk_by(|&(key, _)| key)
         .into_iter()
@@ -231,17 +226,24 @@ where K: Ord + Send {
         )
         .into_elements()
     };
-    let reworked = |stroke: usize, path: Path| match touched(stroke, usize::MIN..=usize::MAX).then(|| &lines[stroke]) {
-        None => Ok(Some(path)),
-        Some(subpaths) => Path::try_new(
-            path.subpaths()
-                .zip(subpaths)
-                .enumerate()
-                .flat_map(|(subpath, (original, segments))| touched(stroke, subpath..=subpath).then(|| kept(stroke, subpath, segments)).unwrap_or_else(|| original.to_vec()))
-                .collect::<BezPath>(),
-        )
-        .map(|remaining| Some(remaining).filter(|remaining| !remaining.is_empty()))
-        .map_err(LineworkError::from),
+    let reworked = |stroke: usize, path: Path| {
+        if touched(stroke, usize::MIN..=usize::MAX) {
+            Path::try_new(
+                path.subpaths()
+                    .zip(&lines[stroke])
+                    .enumerate()
+                    .flat_map(
+                        |(subpath, (original, segments))| {
+                            if touched(stroke, subpath..=subpath) { Either::Left(kept(stroke, subpath, segments).into_iter()) } else { Either::Right(original.iter().copied()) }
+                        },
+                    )
+                    .collect::<BezPath>(),
+            )
+            .map(|remaining| Some(remaining).filter(|remaining| !remaining.is_empty()))
+            .map_err(LineworkError::from)
+        } else {
+            Ok(Some(path))
+        }
     };
     pruned(elements, 0, &reworked)
 }

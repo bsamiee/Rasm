@@ -8,7 +8,7 @@ use proptest::{prop_assert, prop_oneof, property_test};
 use rasm_planar_geometry::{Closure, Polyline, Region, clearance, closest, intersections, pieces, slice, station};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::NonNaNFinite;
 
 use crate::fixtures::{EPSILON, Failure, Missing, circle, rect, total_length};
 

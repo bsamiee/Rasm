@@ -15,7 +15,7 @@ use rasm_drawing::{
     MiterLimitError, Path, Pattern, Pen, Placement, PositiveLength, PositiveLengthError, Region, Resolution, ResolutionError, Side, Slant, SlantError, Target, Text, rebase, transform,
 };
 use rstest::rstest;
-use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::{NonNaNFinite, PositiveFinite};
 use typed_floats::{InvalidNumber, as_const};
 use uom::si::angle::{degree, radian};
 use uom::si::f64::{Angle, Length, LinearNumberDensity};

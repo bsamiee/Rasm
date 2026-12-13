@@ -10,7 +10,6 @@ use proptest::{prop_assert, property_test};
 use rasm_planar_geometry::{Closure, Defect, PlanarError, Polyline, Region, boolean, winding_number};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::fixtures::{EPSILON, Failure, circle, rect, region_area};
 

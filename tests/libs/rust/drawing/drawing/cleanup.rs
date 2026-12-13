@@ -11,7 +11,6 @@ use proptest::property_test;
 use rasm_drawing::{Color, Content, Descriptor, Element, Family, Path, Pattern, Pen, Placement, Region, Side, Target, Text, cleanup};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
@@ -125,14 +124,13 @@ fn coincident_handles_subnormal_segment_without_whisker_nan_panic() -> Result<()
 }
 
 #[test]
-fn chain_prefers_straight_continuation_at_t_junction() -> Result<(), Failure> {
+fn chain_prefers_straight_continuation_at_t_junction() {
     let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
     let t_junction = [PathSeg::Line(Line::new((0.0, 0.0), (5.0, 0.0))), PathSeg::Line(Line::new((5.0, 0.0), (5.0, 5.0))), PathSeg::Line(Line::new((5.0, 0.0), (10.0, 0.0)))];
     let chained = cleanup::chain(t_junction, tolerance);
     assert_eq!(chained.len(), 2);
     let lengths = chained.iter().map(|path| path.perimeter(1.0e-4)).collect::<Vec<_>>();
     assert_abs_diff_eq!([lengths[0].min(lengths[1]), lengths[0].max(lengths[1])], [5.0, 10.0], epsilon = 1.0e-3);
-    Ok(())
 }
 
 #[property_test]

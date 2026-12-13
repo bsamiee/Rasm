@@ -11,7 +11,6 @@ use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_planar_geometry::{Closure, PlanarError, Polyline, Region, voronoi};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::fixtures::{EPSILON, Failure, Missing, rect, region_area};
 
