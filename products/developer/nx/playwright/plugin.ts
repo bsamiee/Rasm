@@ -53,7 +53,7 @@ const plugin = Plugin({
     glob: PLAYWRIGHT_CONFIG_GLOB,
     technology: 'playwright',
     options: Options,
-    nodes: (_missed, { options, workspaceRoot, configFiles, exec, execWords, nxExecutor, targetName, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput }) => {
+    nodes: (_missed, { options, workspaceRoot, configFiles, exec, execWords, nxExecutor, targetName, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput, readDeclaredTargets }) => {
         const [registered, unregisteredConfigs] = Array.partition(configFiles, (at) => (isProject(posix.dirname(at)) ? Result.succeed(at) : Result.fail(at)));
         const firstProjectConfig = Array.isReadonlyArrayNonEmpty(registered) ? Array.min(registered, Order.String) : undefined;
         return (file: string) => {
@@ -94,13 +94,14 @@ const plugin = Plugin({
                       const packedFiles = new Set(reachedSuites.flatMap(Struct.get('files')));
                       const testedFiles = new Set(suites.filter(({ name }) => testedClosure.has(name)).flatMap(Struct.get('files')));
                       const command = (chosen: readonly Suite[], ...flags: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags];
-                      const configInput = yield* NxWorkspace.configInputs({
+                      const configInput = NxWorkspace.configInputs({
                           workspaceRoot,
                           root: home,
                           input: input(home),
                           loaded: loadedWithScripts,
                           packages,
                           codegen: targetName('codegen'),
+                          declared: readDeclaredTargets(home),
                       });
                       const sharedDependsOn: NonNullable<TargetConfiguration['dependsOn']> = [
                           ...configInput.dependsOn,
