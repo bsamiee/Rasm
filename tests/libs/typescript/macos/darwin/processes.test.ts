@@ -42,13 +42,12 @@ const fixture = Effect.fnUntraced(function* (options: { readonly invocation?: Bu
         assertInstanceOf(length, BigUint64Array);
         const pid = mib[size - 1];
         const process = pid === PID || pid === PID + 1 ? record : undefined;
-        const data = mib[1] === KERN_PROCARGS2 ? options.invocation : process;
+        const data = (mib[1] === KERN_PROCARGS2 ? options.invocation : process) ?? Buffer.alloc(0);
         assert.deepStrictEqual([...mib], mib[1] === KERN_PROCARGS2 ? [CTL_KERN, KERN_PROCARGS2, PID] : [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]);
-        length.set([BigInt(data?.byteLength ?? 0)]);
-        if (output !== null && data !== undefined) {
-            assertInstanceOf(output, Buffer);
-            data.copy(output);
-        }
+        length.set([BigInt(data.byteLength)]);
+        const target = output ?? Buffer.alloc(0);
+        assertInstanceOf(target, Buffer);
+        data.copy(target);
         return 0;
     });
     vi.spyOn(functions, 'proc_pidpath').mockImplementation((_pid, output) => {
