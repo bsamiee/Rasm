@@ -1,7 +1,7 @@
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
 import { Digits } from '@rasm/format/digits';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Equivalence, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equivalence, Number, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Csv } from 'effect/encoding';
 import { ayahsInPart, formatSurahAyah, generatePartBlocks, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaName, type SurahAyah, surahNamesAr, surahNamesEn } from 'quran-meta';
@@ -84,8 +84,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
             const ayahsBySurah = Map.groupBy(ayahs, Struct.get('surah'));
             const named = Array.dedupeWith(surahs, sameNumber);
             const numbers = named.map(Struct.get('number'));
-            const orphans = Array.difference(ayahsBySurah.keys(), numbers);
-            yield* Array.isReadonlyArrayNonEmpty(orphans) ? Effect.fail(SearchError.of({ subject: 'surah', query: Option.some(orphans.join(', ')), candidates: numbers.map(String) })) : Effect.void;
+            yield* Effect.fromResult(Result.liftPredicate(Array.difference(ayahsBySurah.keys(), numbers), Array.isReadonlyArrayEmpty, (orphans) => SearchError.of({ subject: 'surah', query: Option.some(orphans.join(', ')), candidates: numbers.map(String) })));
             return yield* Schema.decodeEffect(Corpus)({
                 ...Record.getSomes({ riwayah: csv.riwayah }),
                 surahs: Array.sortWith(named, Struct.get('number'), Order.Number).map(({ number, name }) => ({
@@ -186,8 +185,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
                     ([held, edition]) => QuranError.of({ _tag: 'Mismatched', expected: held.edition.sha256, actual: edition }, 'tajweed edition sha256'),
                 ),
             );
-            const [end, starts] = Array.mapAccum(Array.fromIterable(text), 0, (offset, point) => [offset + point.length, offset] as const);
-            const offsets = Array.append(starts, end);
+            const offsets = Array.scan(Array.fromIterable(text), 0, (offset, point) => offset + point.length);
             return yield* Effect.forEach(Record.get(annotations.spans, formatSurahAyah(reference)).pipe(Option.getOrElse(Array.empty)), ([start, finish, rule]) =>
                 Effect.fromOption(Option.all({ start: Array.get(offsets, start), end: Array.get(offsets, finish), rule: Array.get(annotations.ruleIds, rule) }), () => QuranError.of({ _tag: 'Unreadable' }, `tajweed span ${start}-${finish} of ${formatSurahAyah(reference)}`)),
             );
