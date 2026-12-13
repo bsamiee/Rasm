@@ -8,14 +8,13 @@ import { hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal'
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import type { API, ParsedCommandLine } from '@typescript/native/async';
-import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'package.json';
 const TSCONFIG = 'tsconfig.json';
 const CLOUDFLARE = 'cloudflare.config.ts';
-const VITE_CONFIG_GLOB = 'vite.config.{js,mjs,ts,cjs,mts,cts}';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 const WORKSPACE_SOURCES = '**/*.{ts,mts,cts,js,mjs,cjs,json}';
 const STYLESHEETS = '**/*.css';
@@ -182,8 +181,6 @@ const plugin = Plugin({
         const manifestFiles = context.configFiles.filter((file) => posix.basename(file) === MANIFEST && roots.has(posix.dirname(file)));
         const rootMissed = missed.includes(MANIFEST);
         const rootTsconfig = ['tsconfig.base.json', 'tsconfig.json'].find((at) => existsSync(join(workspaceRoot, at)));
-        const viteConfigCache = new Map<string, boolean>();
-        const hasViteConfig = (root: string): boolean => viteConfigCache.getOrInsertComputed(root, (at) => NxWorkspace.hasConfig(join(workspaceRoot, at), 'vite'));
         const manifests = new Map<string, Partial<PackageJson> & { readonly os?: readonly string[]; readonly jscpd?: unknown }>();
         const manifestOf = (root: string): Partial<PackageJson> & { readonly os?: readonly string[]; readonly jscpd?: unknown } => manifests.getOrInsertComputed(root, (at) => readJsonFile(join(workspaceRoot, at, MANIFEST)));
         const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && roots.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);
@@ -496,23 +493,22 @@ const plugin = Plugin({
                 const program = yield* Effect.fromNullishOr(programs[file]).pipe(Effect.flatMap(Effect.fromResult));
                 const activeSub = root !== '.' && program.commands.length > 0;
                 const emitting = program.outputs.length > 0;
-                const hybrid = emitting && hasViteConfig(root);
+                const hybrid = emitting && NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite');
                 const publint = root !== '.' && manifestRoots.has(root) && isPublishable(manifestOf(root)) ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
                 const linted = Option.filter(linter, () => activeSub).pipe(Option.flatMap((forProject) => forProject(root)));
                 const stylelint = stylelintTargets(root);
                 const dependsOn = dependsOnFor();
                 const checked = Array.getSomes([
-                    Option.liftPredicate(
-                        {
-                            tool: 'typescript' as const,
-                            options: { tsc: { commands: program.commands, cwd: root } },
-                            dependsOn,
-                            inputs: [...program.inputs, { externalDependencies: [...compilerDeps] }],
-                            target: { ...(program.informed.length > 0 && { outputs: program.informed.map((at) => NxWorkspace.fileset(at)) }), ...synced },
-                            help: { command: `${context.exec()} tsc --help`, example: { args: ['--extendedDiagnostics'] } },
-                        },
-                        () => activeSub && !emitting,
-                    ),
+                    activeSub && !emitting
+                        ? Option.some({
+                              tool: 'typescript' as const,
+                              options: { tsc: { commands: program.commands, cwd: root } },
+                              dependsOn,
+                              inputs: [...program.inputs, { externalDependencies: [...compilerDeps] }],
+                              target: { ...(program.informed.length > 0 && { outputs: program.informed.map((at) => NxWorkspace.fileset(at)) }), ...synced },
+                              help: { command: `${context.exec()} tsc --help`, example: { args: ['--extendedDiagnostics'] } },
+                          })
+                        : Option.none(),
                     Option.map(linted, (data) => ({ tool: 'oxlint' as const, options: { oxlint: data.options }, dependsOn, inputs: [...program.inputs, ...data.inputs], help: data.help })),
                     Option.map(Option.fromUndefinedOr(publint), () => publintPart),
                     stylelint.check,
@@ -565,7 +561,7 @@ const plugin = Plugin({
                     sources: Array.dedupe([
                         ...program.sources,
                         posix.join(escapeGlob(root), `**/{${MANIFEST},${TSCONFIG},project.json}`),
-                        posix.join(escapeGlob(root), VITE_CONFIG_GLOB),
+                        posix.join(escapeGlob(root), 'vite.config.{js,mjs,ts,cjs,mts,cts}'),
                         ...Option.toArray(linted).flatMap(Struct.get('sources')),
                         ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []),
                         ...stylelint.sources,
@@ -632,17 +628,17 @@ const plugin = Plugin({
                 const prune: Array.NonEmptyReadonlyArray<string> = [manager, ...row.prune];
                 const typed = Option.isSome(noEmit) || Option.isSome(rootOxlint);
                 const rootDependsOn = dependsOnFor(generated);
-                const rootCheck = Option.liftPredicate(
-                    {
-                        executor: executor('check'),
-                        options: {
-                            ...Option.match(rootOxlint, { onNone: () => ({}), onSome: (data) => ({ oxlint: data.options }) }),
-                            ...Option.match(noEmit, { onNone: () => ({}), onSome: ({ commands }) => ({ tsc: { commands, cwd: '.' } }) }),
-                            ...Option.match(knip, { onNone: () => ({}), onSome: () => ({ knip: { ...(context.options.knipConfig !== undefined && { config: context.options.knipConfig }), ...(foreign.length > 0 && { workspaces: foreign }) } }) }),
-                        },
-                    },
-                    () => typed || Option.isSome(knip),
-                );
+                const rootCheck =
+                    typed || Option.isSome(knip)
+                        ? Option.some({
+                              executor: executor('check'),
+                              options: {
+                                  ...Option.match(rootOxlint, { onNone: () => ({}), onSome: (data) => ({ oxlint: data.options }) }),
+                                  ...Option.match(noEmit, { onNone: () => ({}), onSome: ({ commands }) => ({ tsc: { commands, cwd: '.' } }) }),
+                                  ...Option.match(knip, { onNone: () => ({}), onSome: () => ({ knip: { ...(context.options.knipConfig !== undefined && { config: context.options.knipConfig }), ...(foreign.length > 0 && { workspaces: foreign }) } }) }),
+                              },
+                          })
+                        : Option.none();
                 const checks = Array.getSomes([rootCheck, Option.map(jscpd, () => ({ command: [...execWords, 'jscpd', '.'] }))]);
                 const targets = [
                     ...Array.match(checks, {
@@ -654,7 +650,7 @@ const plugin = Plugin({
                                 target: {
                                     executor: nxExecutor('run'),
                                     options: { commands, parallel: true },
-                                    dependsOn: Option.isSome(rootCheck) ? (typed ? rootDependsOn : [generated]) : [],
+                                    dependsOn: Option.match(rootCheck, { onNone: Array.empty, onSome: () => (typed ? rootDependsOn : [generated]) }),
                                     cache: true,
                                     inputs: NxWorkspace.joinInputs([
                                         ...Option.toArray(rootOxlint).flatMap(Struct.get('inputs')),
