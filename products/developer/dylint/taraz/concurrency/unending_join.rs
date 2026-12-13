@@ -81,13 +81,13 @@ impl Pass {
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let origin = |operand: &'tcx Expr<'tcx>| {
-            peel_hir_expr_while(operand, |part| {
-                if let ExprKind::Block(block, None) = part.kind {
-                    block.expr
-                } else {
+            peel_hir_expr_while(operand, |part| match part.kind {
+                ExprKind::Block(block, None) => block.expr,
+                ExprKind::Path(_) => {
                     let init = expr_or_init(cx, part);
                     (init.hir_id != part.hir_id).then_some(init)
                 }
+                _ => None,
             })
         };
         let (join, operands, evaluated) = if let Some(future) = desugar_await(expr).map(origin)

@@ -1,5 +1,4 @@
 import { Members } from '#/ast/members';
-import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
 import { Rule } from '#/rule';
 
@@ -12,7 +11,7 @@ const preferUndefinedOr = Rule.make(import.meta.url, {
         wrapped: 'The `Option` lives for one match. Call `UndefinedOr.match({{value}}, { onUndefined, onDefined })`',
         mapped: 'The `Option` lives for one projection. Call `UndefinedOr.map({{value}}, project)`',
         direct: 'The `Option` round trip returns `{{value}}` unchanged',
-        nullish: 'The `Option` round trip only normalizes absence. Use `{{value}} ?? {{fallback}}`',
+        nullish: 'The `Option` round trip only normalizes absence. Default `{{value}}` with `?? {{fallback}}`',
     },
     check: {
         Program: (_, { sourceCode }) =>
@@ -32,7 +31,7 @@ const preferUndefinedOr = Rule.make(import.meta.url, {
                     ] as const
                 ).find(([select]) => select)?.[1];
                 return step?.subject !== undefined && step.subject.type !== 'SpreadElement' && option?.module === 'Option' && selected !== undefined
-                    ? [{ node: step.node, messageId: selected, data: { value: Rule.operand(sourceCode, step.subject, selected === 'nullish' ? Nodes.precedence({ type: 'LogicalExpression', operator: '&&' }) + 1 : undefined), fallback } }]
+                    ? [{ node: step.node, messageId: selected, data: { value: sourceCode.getText(step.subject), fallback } }]
                     : [];
             }),
     },

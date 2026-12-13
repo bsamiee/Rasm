@@ -80,7 +80,9 @@ const noFunctionScopedConstant = Rule.make(import.meta.url, {
             const options = flags === undefined ? '' : Scopes.value(sourceCode, flags)?.value;
             const declaration = node.parent.type === 'VariableDeclarator' && node.parent.init === node ? node.parent : undefined;
             const uses = declaration === undefined ? [node] : sourceCode.getDeclaredVariables(declaration).flatMap(Scopes.reads);
-            return typeof options === 'string' &&
+            const configured = [pattern, flags].some((argument) => argument !== undefined && Nodes.unwrap(argument).type === 'Identifier');
+            return configured &&
+                typeof options === 'string' &&
                 !/[gy]/u.test(options) &&
                 typeof Scopes.value(sourceCode, pattern)?.value === 'string' &&
                 Scopes.isGlobal(sourceCode, callee, 'RegExp') &&
