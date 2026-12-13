@@ -149,7 +149,7 @@ describe('upstream session', () => {
         Effect.fnUntraced(function* () {
             const { client, restart, stale } = yield* Fixtures.proxied(PROTOCOL);
             yield* restart;
-            assert.deepStrictEqual([echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'after' } })), MutableRef.get(stale) > 0], [Option.some({ echoed: 'after' }), true]);
+            assert.deepStrictEqual([echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'after' } })), MutableRef.get(stale)], [Option.some({ echoed: 'after' }), true]);
         }),
     );
 

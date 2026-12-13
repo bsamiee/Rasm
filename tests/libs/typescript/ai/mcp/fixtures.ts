@@ -177,15 +177,14 @@ const hosted = Effect.fnUntraced(function* (bound: string, settings: Partial<Set
     const [probe, name, address] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Effect.fromResult(Host.hostPortFromString(bound))]);
     return { probe, layer: Server.layerHttp({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices]), Layer.orDie) };
 });
-const messages = Effect.fnUntraced(function* (response: Response) {
-    if (response.status !== 200) {
-        return yield* new Cause.IllegalArgumentError(`Expected HTTP 200, received ${response.status}`);
-    }
-    const text = yield* Effect.promise(() => response.text());
-    const field = 'data: ';
-    const records = response.headers.get('content-type')?.includes('text/event-stream') === true ? text.split('\n').filter(String.startsWith(field)).map(String.slice(field.length)) : [text].filter(String.isNonEmpty);
-    return yield* Effect.forEach(records, (record) => Schema.decodeEffect(Json)(record));
-});
+const messages = (response: Response) =>
+    Effect.promise(() => response.text()).pipe(
+        Effect.filterOrFail(
+            () => response.status === 200,
+            () => new Cause.IllegalArgumentError(`Expected HTTP 200, received ${response.status}`),
+        ),
+        Effect.flatMap((text) => Effect.forEach(response.headers.get('content-type')?.includes('text/event-stream') === true ? text.split('\n').filter(String.startsWith('data: ')).map(String.slice('data: '.length)) : [text].filter(String.isNonEmpty), (record) => Schema.decodeEffect(Json)(record))),
+    );
 
 const names = (client: McpTest.Client) => Effect.map(client.listTools(), ({ tools }) => Array.map(tools, Struct.get('name')));
 const relisted = <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done: Predicate.Predicate<A>) =>
@@ -267,7 +266,7 @@ const Fixtures = {
     proxied: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { presence = PROXY_DEFAULTS.presence, filters = PROXY_DEFAULTS.filters, prefix = PROXY_DEFAULTS.prefix, onCall }: ProxyOptions = {}) {
         const token = MutableRef.make('first');
         const rejected = MutableRef.make(0);
-        const stale = MutableRef.make(0);
+        const stale = MutableRef.make(false);
         const available = MutableRef.make(true);
         const invalidCalls = MutableRef.make(0);
         const hostState = { token, rejected, available };
@@ -304,9 +303,7 @@ const Fixtures = {
                             return Promise.resolve(Response.json({ jsonrpc: '2.0', id, error: { code: -32_602, message: 'entry no longer available' } }));
                         },
                     });
-                    if (Option.isSome(Option.liftPredicate(response.status, (status) => status === 404))) {
-                        MutableRef.increment(stale);
-                    }
+                    MutableRef.update(stale, (seen) => seen || response.status === 404);
                     return response;
                 }),
                 layerSecureRandom,
