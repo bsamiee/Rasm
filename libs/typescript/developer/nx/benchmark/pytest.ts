@@ -21,9 +21,15 @@ const PytestBenchmarkJson = Schema.fromJsonString(
 
 const Pytest = {
     entries: (text: string, subject: string) =>
-        NxWorkspace.decode(PytestBenchmarkJson, subject)(text).pipe(
+        NxWorkspace.decode(
+            PytestBenchmarkJson,
+            subject,
+        )(text).pipe(
             Effect.flatMap(({ benchmarks }) =>
-                NxWorkspace.decode(Suite.fields.benchmarks, subject)(
+                NxWorkspace.decode(
+                    Suite.fields.benchmarks,
+                    subject,
+                )(
                     benchmarks.map(({ name, fullname, stats: { data }, extra_info = {} }) => ({
                         name: fullname ?? name,
                         metrics: {

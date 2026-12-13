@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
+import type { Policy } from '@rasm/nx/benchmark/policy';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, Schema, Struct } from 'effect';
@@ -24,6 +25,7 @@ const BenchCli = {
         project,
         suites,
         modes,
+        thresholds,
         measure,
     }: {
         readonly name: string;
@@ -32,6 +34,7 @@ const BenchCli = {
         readonly project: string;
         readonly suites: readonly [Name, ...Name[]];
         readonly modes: { readonly [M in Mode | 'default']: keyof typeof ROLES };
+        readonly thresholds: ConstructorParameters<typeof Policy>[0];
         readonly measure: (context: { readonly workspace: string; readonly suite: Name; readonly mode: Mode | 'default' }) => Effect.Effect<(typeof Suite.Encoded)['benchmarks'], E, R>;
     }) => {
         const workspace = searchForWorkspaceRoot(project);
@@ -52,6 +55,7 @@ const BenchCli = {
                             suite: selected,
                             artifact: join(workspace, '.artifacts/bench', ecosystem, `${selected}.json`),
                             ...NxWorkspace.benchmarkPaths({ root: NxWorkspace.relativize(workspace, project) }),
+                            ...thresholds,
                             ...ROLES[modes[mode]],
                             forceBaselineReset,
                         });

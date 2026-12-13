@@ -1,5 +1,5 @@
 import { getHeapStatistics, startHeapProfile } from 'node:v8';
-import { Effect, Number, Schema } from 'effect';
+import { Array, Effect, Number, Schema } from 'effect';
 import { BenchEnvironment } from '#/bench/environment';
 import { Sampler } from '#/bench/sampler';
 
@@ -41,10 +41,10 @@ const measure = (subject: Parameters<Parameters<typeof Sampler.measure>[1]['prob
             const ops = subject.batch;
             yield* profiled(subject.cycle, ops);
             const [work, floor, doubled, doubledFloor] = yield* Effect.all([profiled(subject.cycle, ops), profiled(empty, ops), profiled(subject.cycle, 2 * ops), profiled(empty, 2 * ops)]);
-            const perOp = (key: 'bytes' | 'count') => [(work[key] - floor[key]) / ops, (doubled[key] - doubledFloor[key]) / (2 * ops)];
+            const perOp = (key: 'bytes' | 'count') => Array.map(Array.make((work[key] - floor[key]) / ops, (doubled[key] - doubledFloor[key]) / (2 * ops)), Number.max(0));
             return {
-                alloc_bytes: { samples: perOp('bytes').map((value) => Number.max(value, 0)), unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
-                alloc_count: { samples: perOp('count').map((value) => Number.max(value, 0)), unit: 'count', polarity: 'lower', budget: 'ceiling' },
+                alloc_bytes: { samples: perOp('bytes'), unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
+                alloc_count: { samples: perOp('count'), unit: 'count', polarity: 'lower', budget: 'ceiling' },
                 live_bytes: { samples: [Number.max((doubled.live - doubledFloor.live - (work.live - floor.live)) / ops, 0)], unit: 'bytes', polarity: 'lower', budget: 'zero-tolerance' },
                 external_live_bytes: { samples: [Number.max((doubled.external - work.external) / ops, 0)], unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
             } as const;

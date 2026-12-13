@@ -101,10 +101,7 @@ const CommandSession = {
             yield* row.oracle(expansions, row.name);
             yield* Effect.forEach(
                 mode === 'profile' && row.profile !== undefined ? expanded(row.parameters ?? {}) : [],
-                (values) =>
-                    fs
-                        .makeDirectory(profiles, { recursive: true })
-                        .pipe(Effect.andThen(hyperfine({ ...row, parameters: Record.map(values, (value) => [value] as const) }, ['--runs=1', `--output=${join(profiles, `${slug(named(row.name, values))}.txt`)}`], row.profile))),
+                (values) => fs.makeDirectory(profiles, { recursive: true }).pipe(Effect.andThen(hyperfine({ ...row, parameters: Record.map(values, (value) => [value] as const) }, ['--runs=1', `--output=${join(profiles, `${slug(named(row.name, values))}.txt`)}`], row.profile))),
                 { discard: true },
             );
         });
@@ -113,9 +110,7 @@ const CommandSession = {
             measure: Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<Row>, subject: string) {
                 yield* Effect.forEach(rows, traced, { discard: true });
                 const rounds = yield* Effect.forEach(Array.range(1, plan.rounds), (round) =>
-                    Effect.forEach(round % 2 === 1 ? rows : rows.toReversed(), (row) =>
-                        hyperfine(row, [`--runs=${plan.timed ? row.runs : 1}`, `--warmup=${plan.warmup}`, '--output=null']).pipe(Effect.flatMap(({ stdout }) => Hyperfine.entries(stdout, row.name))),
-                    ).pipe(Effect.map(Array.flatten)),
+                    Effect.forEach(round % 2 === 1 ? rows : rows.toReversed(), (row) => hyperfine(row, [`--runs=${plan.timed ? row.runs : 1}`, `--warmup=${plan.warmup}`, '--output=null']).pipe(Effect.flatMap(({ stdout }) => Hyperfine.entries(stdout, row.name)))).pipe(Effect.map(Array.flatten)),
                 );
                 return yield* pooled(rounds, subject);
             }),

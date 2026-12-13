@@ -66,21 +66,17 @@ const loopAsync = async (run: () => unknown, ops: number): Promise<unknown> => {
 const MODES = {
     sync: {
         loop: loopSync,
-        timed:
-            (run: () => unknown, batch: number) =>
-            (): FnReturnedObject => {
-                const started = hrtimeNow();
-                return spent(started, batch, loopSync(run, batch));
-            },
+        timed: (run: () => unknown, batch: number) => (): FnReturnedObject => {
+            const started = hrtimeNow();
+            return spent(started, batch, loopSync(run, batch));
+        },
     },
     async: {
         loop: loopAsync,
-        timed:
-            (run: () => unknown, batch: number) =>
-            async (): Promise<FnReturnedObject> => {
-                const started = hrtimeNow();
-                return spent(started, batch, await loopAsync(run, batch));
-            },
+        timed: (run: () => unknown, batch: number) => async (): Promise<FnReturnedObject> => {
+            const started = hrtimeNow();
+            return spent(started, batch, await loopAsync(run, batch));
+        },
     },
 };
 
@@ -112,7 +108,9 @@ const cycleOf = (task: Task, fn: () => unknown, { beforeEach, afterEach }: NonNu
 
 const batchOf = (elapsed: number): number => (elapsed >= BATCH_MS ? 1 : 10 ** Math.ceil(Math.log10(BATCH_MS / Number.max(elapsed, RESOLUTION_MS))));
 
-const measure = <E, R>(group: Group, { smoke, batches, probe }: { readonly smoke: boolean; readonly batches: Record.ReadonlyRecord<string, number>; readonly probe: (subject: Subject) => <A, E1, R1>(timing: Effect.Effect<A, E1, R1>) => Effect.Effect<readonly [A, Reading], E | E1, R | R1> }) =>
+const bare = <A, E, R>(timing: Effect.Effect<A, E, R>): Effect.Effect<readonly [A, Reading], E, R> => Effect.map(timing, (value) => [value, { host: {}, metrics: {} }] as const);
+
+const measure = <E, R>(group: Group, { smoke, batches, probe }: { readonly smoke: boolean; readonly batches: Record.ReadonlyRecord<string, number>; readonly probe: (subject: Subject) => (timing: Effect.Effect<BenchResult, Cause.UnknownError>) => Effect.Effect<readonly [BenchResult, Reading], E, R> }) =>
     Effect.forEach(
         group.registrations,
         Effect.fnUntraced(function* ({ name, fn, fnOpts = {} }) {
@@ -131,8 +129,16 @@ const measure = <E, R>(group: Group, { smoke, batches, probe }: { readonly smoke
             const hooks = Struct.pick(fnOpts, ['beforeAll', 'afterAll', 'signal']);
             const task = yield* Effect.fromNullishOr(bench.add(name, fn, hooks).getTask(name)).pipe(Effect.mapError(failure('registered no task')));
             const phase = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) =>
-                Effect.acquireRelease(attempt('setup', () => bench.setup(task, 'run')), () => Effect.orDie(attempt('teardown', () => bench.teardown(task, 'run')))).pipe(
-                    Effect.andThen(Effect.acquireRelease(attempt('beforeAll', () => fnOpts.beforeAll?.call(task, 'run')), () => Effect.orDie(attempt('afterAll', () => fnOpts.afterAll?.call(task, 'run'))))),
+                Effect.acquireRelease(
+                    attempt('setup', () => bench.setup(task, 'run')),
+                    () => Effect.orDie(attempt('teardown', () => bench.teardown(task, 'run'))),
+                ).pipe(
+                    Effect.andThen(
+                        Effect.acquireRelease(
+                            attempt('beforeAll', () => fnOpts.beforeAll?.call(task, 'run')),
+                            () => Effect.orDie(attempt('afterAll', () => fnOpts.afterAll?.call(task, 'run'))),
+                        ),
+                    ),
                     Effect.andThen(effect),
                     Effect.scoped,
                 );
@@ -163,7 +169,7 @@ const measure = <E, R>(group: Group, { smoke, batches, probe }: { readonly smoke
                         Match.orElse(({ state }) => Effect.fail(failure('did not complete')(state))),
                     ),
                 ),
-                probe(subject),
+                (timing) => (smoke ? bare(timing) : probe(subject)(timing)),
             );
             const digest = Sink.capture();
             assert.strictEqual(digest, expected, `${name} output digest after the measured run`);
@@ -195,10 +201,7 @@ const record = (group: Group, { pCoreRatio, entries, host }: { readonly pCoreRat
 
 const Sampler = {
     repeat: ({ mode, run }: Subject['cycle'], ops: number): unknown => MODES[mode].loop(run, ops),
-    bare:
-        () =>
-        <A, E, R>(timing: Effect.Effect<A, E, R>): Effect.Effect<readonly [A, Reading], E, R> =>
-            Effect.map(timing, (value) => [value, { host: {}, metrics: {} }] as const),
+    bare,
     empty: (mode: Subject['cycle']['mode']): Subject['cycle'] => EMPTY[mode],
     measure,
     record,

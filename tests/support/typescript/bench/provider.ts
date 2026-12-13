@@ -17,17 +17,16 @@ const Batches = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.ch
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const probe =
-    (subject: Parameters<Parameters<typeof Sampler.measure>[1]['probe']>[0]) =>
-    <A, E, R>(timing: Effect.Effect<A, E, R>) =>
-        Effect.zipWith(COUNTED ? Counters.probe(subject)(timing) : Sampler.bare()(timing), HeapProfiler.measure(subject), ([value, counted], metrics) => [value, { host: counted.host, metrics: { ...counted.metrics, ...metrics } }] as const);
-
 const batchFile = Option.fromUndefinedOr(BenchEnvironment.batches());
 
 const readBatches = FileSystem.FileSystem.use((fs) =>
     Option.match(batchFile, {
         onNone: () => Effect.succeed({}),
-        onSome: (file) => fs.readFileString(file).pipe(Effect.flatMap(Schema.decodeEffect(Batches)), Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({}))),
+        onSome: (file) =>
+            fs.readFileString(file).pipe(
+                Effect.flatMap(Schema.decodeEffect(Batches)),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({})),
+            ),
     }),
 );
 
@@ -40,7 +39,11 @@ const provider: BenchmarkProvider = {
         Effect.gen(function* () {
             const smoke = BenchEnvironment.isSmoke();
             const held = yield* readBatches;
-            const measured = yield* Sampler.measure(group, { smoke, batches: held, probe: smoke ? Sampler.bare : probe });
+            const measured = yield* Sampler.measure(group, {
+                smoke,
+                batches: held,
+                probe: (subject) => (timing) => Effect.zipWith(COUNTED ? Counters.probe(subject)(timing) : Sampler.bare(timing), HeapProfiler.measure(subject), ([value, counted], metrics) => [value, { host: counted.host, metrics: { ...counted.metrics, ...metrics } }] as const),
+            });
             yield* smoke ? Effect.void : writeBatches({ ...held, ...measured.batches });
             yield* Sampler.record(group, { ...measured, host: BenchEnvironment.host() });
             return measured.results;
