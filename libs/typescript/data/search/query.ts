@@ -1,6 +1,6 @@
 import UFuzzy from '@leeoniya/ufuzzy';
 import { Digits } from '@rasm/format/digits';
-import { Array, Data, Equivalence, Function, Number, Option, Order, type Predicate, Record, String, Struct, UndefinedOr } from 'effect';
+import { Array, Chunk, Data, Equivalence, Function, Number, Option, Order, type Predicate, Record, String, Struct, UndefinedOr } from 'effect';
 import { Grammar } from '#/grammar';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,14 +41,15 @@ const SCORES = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readonly sensitivity?: Intl.CollatorOptions['sensitivity']; readonly outOfOrder?: number }> {
+class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readonly sensitivity?: Intl.CollatorOptions['sensitivity']; readonly outOfOrder?: number; readonly scores?: { readonly [K in keyof typeof SCORES]?: number } }> {
     // --- [FIELDS]
 
     static readonly default = new Query({});
-    static readonly #engine = Function.memoize(({ locales, sensitivity = 'base', outOfOrder = 3 }: Query) => {
+    static readonly #engine = Function.memoize(({ locales, sensitivity = 'base', outOfOrder = 3, scores }: Query) => {
         const collator = new Intl.Collator(locales, { usage: 'search', sensitivity, ignorePunctuation: true });
         return {
             outOfOrder,
+            scores: { ...SCORES, ...scores },
             modes: Array.dedupe([0, Number.max(0, outOfOrder)]),
             equivalence: Equivalence.make<string>((left, right) => collator.compare(left, right) === 0),
             words: new Intl.Segmenter(locales, { granularity: 'word' }),
@@ -89,14 +90,14 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
     }
 
     index<A>(candidates: readonly A[], names: (candidate: A) => readonly string[]) {
-        const { fuzzy, graphemes, outOfOrder } = Query.#engine(this);
+        const { fuzzy, graphemes, outOfOrder, scores } = Query.#engine(this);
         const primary = candidates.map(names);
         const entries = primary.flatMap((list, owner) => list.map((name) => ({ owner, item: Array.getUnsafe(candidates, owner), name })));
         const haystack = entries.map(({ name }) => fold(name));
         const found = (query: string) => {
             const needle = stripDashes(query);
-            const permuted = fuzzySearch(fuzzy, haystack, { needle, outOfOrder });
-            const { ranked } = outOfOrder > 0 && Array.isReadonlyArrayEmpty(permuted.ranked) && Array.isReadonlyArrayNonEmpty(permuted.filtered) ? fuzzySearch(fuzzy, haystack, { needle, outOfOrder: 0 }) : permuted;
+            const permuted = fuzzySearch(fuzzy, haystack, { needle, outOfOrder, scores });
+            const { ranked } = outOfOrder > 0 && Array.isReadonlyArrayEmpty(permuted.ranked) && Array.isReadonlyArrayNonEmpty(permuted.filtered) ? fuzzySearch(fuzzy, haystack, { needle, outOfOrder: 0, scores }) : permuted;
             const hits = [...ranked.map(({ index, ranges }) => ({ ...Array.getUnsafe(entries, index), ranges })), ...permuted.filtered.map((index) => ({ ...Array.getUnsafe(entries, index), ranges: Array.empty<number>() }))];
             return Map.groupBy(hits, Struct.get('owner')).values().flatMap(Array.take(1));
         };
@@ -104,9 +105,9 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
             rank: (query: string): readonly A[] => (String.isEmpty(query.trim()) ? candidates : found(query).map(Struct.get('item')).toArray()),
             matches: (query: string) =>
                 String.isEmpty(query.trim())
-                    ? candidates.map((item, owner) => ({ item, name: Array.getUnsafe(primary, owner)[0] ?? '', ranges: Array.empty<readonly [start: number, end: number]>() }))
+                    ? candidates.map((item, owner) => ({ item, name: Array.head(Array.getUnsafe(primary, owner)), ranges: Array.empty<readonly [start: number, end: number]>() }))
                     : found(query)
-                          .map(({ item, name, ranges }) => ({ item, name, ranges: mergeRanges(mapRanges(graphemes, name, ranges)) }))
+                          .map(({ item, name, ranges }) => ({ item, name: Option.some(name), ranges: mergeRanges(mapRanges(graphemes, name, ranges)) }))
                           .toArray(),
         };
     }
@@ -121,7 +122,7 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
             readonly matchesFilter?: ((item: A, filter: { readonly key: F | G; readonly value: string; readonly negated: boolean }) => boolean) | undefined;
         },
     ) {
-        const { fuzzy, graphemes, modes } = Query.#engine(this);
+        const { fuzzy, graphemes, modes, scores } = Query.#engine(this);
         const indexedRecord = Struct.map(
             options.fields,
             Struct.lambda<IndexField<A>>((spec) => indexField(candidates, spec)),
@@ -141,40 +142,38 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
                 parsed.scopes.every((scope) => options.matchesScope?.(item, scope) ?? true) &&
                 filters.every(({ filter, folded, targets }) => options.matchesFilter?.(item, filter) ?? targets.every((target) => (String.isNonEmpty(folded) && hasText(target, owner, folded)) !== filter.negated)) &&
                 negatedTerms.every((term) => indexed.every((field) => !hasText(field, owner, term)))
-                    ? [{ owner, score: 0, hits: sought.flatMap(({ folded, targets }) => targets.flatMap((target) => matchSubstring(target.weight, folded, Array.getUnsafe(target.owners, owner).entries).map(Struct.get('hit')))) }]
+                    ? [{ owner, score: 0, hits: sought.flatMap(({ folded, targets }) => targets.flatMap((target) => locate(folded, Array.getUnsafe(target.owners, owner).entries))) }]
                     : [],
             );
-            const afterPhrases = narrow(initial, Array.filter(parsed.phrases.map(foldLower), String.isNonEmpty), (phrase, alive) => indexed.flatMap((field) => matchSubstring(field.weight, phrase, pool(field, alive))));
+            const afterPhrases = narrow(initial, Array.filter(parsed.phrases.map(foldLower), String.isNonEmpty), (phrase, alive) => indexed.flatMap((field) => matchSubstring(pool(field, alive), { needle: phrase, weight: field.weight, scores })));
             const terms = Array.filter(parsed.terms.map(stripDashes), String.isNonEmpty);
             const afterTerms = narrow(afterPhrases, terms, (needle, alive) =>
                 Array.match(fuzzy.split(needle), {
-                    onEmpty: () => indexed.flatMap((field) => matchSubstring(field.weight, needle.toLowerCase(), pool(field, alive))),
+                    onEmpty: () => indexed.flatMap((field) => matchSubstring(pool(field, alive), { needle: needle.toLowerCase(), weight: field.weight, scores })),
                     onNonEmpty: () =>
                         indexed.flatMap((field) => {
                             const active = pool(field, alive);
-                            return fuzzySearch(fuzzy, active.map(Struct.get('folded')), { needle, outOfOrder: 0 }).ranked.map(({ index, ranges, score }) => {
+                            return fuzzySearch(fuzzy, active.map(Struct.get('folded')), { needle, outOfOrder: 0, scores }).ranked.map(({ index, ranges, score }) => {
                                 const entry = Array.getUnsafe(active, index);
                                 return { owner: entry.owner, score: field.weight * score, hit: { entry, ranges } };
                             });
                         }),
                 }),
             );
+            const joined = terms.join(' ');
             const bonuses = Map.groupBy(
-                Option.liftPredicate(terms.join(' '), (joined) => terms.length >= 2 && Array.isReadonlyArrayNonEmpty(afterTerms) && fuzzy.split(joined).length >= 2).pipe(
-                    Option.toArray,
-                    Array.flatMap((joined) =>
-                        indexed.flatMap((field) => {
-                            const active = pool(field, afterTerms);
-                            const haystack = active.map(Struct.get('folded'));
-                            return modes.flatMap((mode) =>
-                                fuzzySearch(fuzzy, haystack, { needle: joined, outOfOrder: mode }).ranked.map(({ index, interIns }) => ({
-                                    owner: Array.getUnsafe(active, index).owner,
-                                    bonus: field.weight * (SCORES.proximityBase + Number.max(0, SCORES.proximityCeiling - Number.max(0, interIns - (terms.length - 1)) * SCORES.proximityStep) + (mode === 0 ? SCORES.inOrder : 0)),
-                                })),
-                            );
-                        }),
-                    ),
-                ),
+                terms.length >= 2 && Array.isReadonlyArrayNonEmpty(afterTerms) && fuzzy.split(joined).length >= 2
+                    ? indexed.flatMap((field) => {
+                          const active = pool(field, afterTerms);
+                          const haystack = active.map(Struct.get('folded'));
+                          return modes.flatMap((mode) =>
+                              fuzzySearch(fuzzy, haystack, { needle: joined, outOfOrder: mode, scores }).ranked.map(({ index, interIns }) => ({
+                                  owner: Array.getUnsafe(active, index).owner,
+                                  bonus: field.weight * (scores.proximityBase + Number.max(0, scores.proximityCeiling - Number.max(0, interIns - (terms.length - 1)) * scores.proximityStep) + (mode === 0 ? scores.inOrder : 0)),
+                              })),
+                          );
+                      })
+                    : [],
                 Struct.get('owner'),
             );
             return Array.sort(
@@ -228,8 +227,13 @@ const stripDashes = (text: string): string => fold(text).replaceAll(LEADING_DASH
 const hasText = (field: { readonly owners: readonly { readonly entries: readonly { readonly lower: string }[] }[] }, owner: number, needle: string): boolean => Array.getUnsafe(field.owners, owner).entries.some(({ lower }) => lower.includes(needle));
 
 const mergeRanges = (spans: readonly (readonly [start: number, end: number])[]): readonly (readonly [start: number, end: number])[] =>
-    Array.reduce(Array.sort(spans, SPAN_ORDER), Array.empty<readonly [start: number, end: number]>(), (merged, [start, end]) =>
-        Array.matchRight(merged, { onEmpty: () => [[start, end] as const], onNonEmpty: (before, [first, last]) => (start <= last ? [...before, [first, Number.max(last, end)] as const] : [...merged, [start, end] as const]) }),
+    Chunk.toReadonlyArray(
+        Array.reduce(Array.sort(spans, SPAN_ORDER), Chunk.empty<readonly [start: number, end: number]>(), (merged, [start, end]) =>
+            Option.match(
+                Option.filter(Chunk.last(merged), ([, last]) => start <= last),
+                { onNone: () => Chunk.append(merged, [start, end] as const), onSome: ([first, last]) => Chunk.append(Chunk.dropRight(merged, 1), [first, Number.max(last, end)] as const) },
+            ),
+        ),
     );
 
 const mapRanges = (graphemes: Intl.Segmenter, text: string, ranges: readonly number[]): readonly (readonly [start: number, end: number])[] => {
@@ -248,7 +252,7 @@ const mapRanges = (graphemes: Intl.Segmenter, text: string, ranges: readonly num
     );
 };
 
-const fuzzySearch = (fuzzy: UFuzzy, haystack: string[], { needle, outOfOrder }: { readonly needle: string; readonly outOfOrder: number }) => {
+const fuzzySearch = (fuzzy: UFuzzy, haystack: string[], { needle, outOfOrder, scores }: { readonly needle: string; readonly outOfOrder: number; readonly scores: { readonly [K in keyof typeof SCORES]: number } }) => {
     const [filtered, info, order] = fuzzy.search(haystack, needle, outOfOrder, Number.Number.POSITIVE_INFINITY);
     return {
         filtered: filtered ?? Array.empty<number>(),
@@ -259,13 +263,13 @@ const fuzzySearch = (fuzzy: UFuzzy, haystack: string[], { needle, outOfOrder }: 
                       const index = Array.getUnsafe(info.idx, position);
                       const intra = Array.getUnsafe(info.intraIns, position);
                       const score =
-                          SCORES.base +
-                          (Array.getUnsafe(haystack, index).length === needle.length && intra === 0 ? SCORES.exact : 0) +
-                          (Array.getUnsafe(info.start, position) === 0 && intra === 0 ? SCORES.prefix : 0) +
-                          (Array.getUnsafe(info.terms, position) > 0 ? SCORES.wholeTerm : 0) +
-                          Number.max(Array.getUnsafe(info.interLft2, position) > 0 ? SCORES.leftBoundary : 0, Array.getUnsafe(info.interLft1, position) > 0 ? SCORES.leftSubBoundary : 0) +
-                          Number.max(Array.getUnsafe(info.interRgt2, position) > 0 ? SCORES.rightBoundary : 0, Array.getUnsafe(info.interRgt1, position) > 0 ? SCORES.rightSubBoundary : 0) +
-                          (intra === 0 ? SCORES.contiguous : -Number.min(SCORES.maxIntraPenalty, intra));
+                          scores.base +
+                          (Array.getUnsafe(haystack, index).length === needle.length && intra === 0 ? scores.exact : 0) +
+                          (Array.getUnsafe(info.start, position) === 0 && intra === 0 ? scores.prefix : 0) +
+                          (Array.getUnsafe(info.terms, position) > 0 ? scores.wholeTerm : 0) +
+                          Number.max(Array.getUnsafe(info.interLft2, position) > 0 ? scores.leftBoundary : 0, Array.getUnsafe(info.interLft1, position) > 0 ? scores.leftSubBoundary : 0) +
+                          Number.max(Array.getUnsafe(info.interRgt2, position) > 0 ? scores.rightBoundary : 0, Array.getUnsafe(info.interRgt1, position) > 0 ? scores.rightSubBoundary : 0) +
+                          (intra === 0 ? scores.contiguous : -Number.min(scores.maxIntraPenalty, intra));
                       return { index, ranges: Array.getUnsafe(info.ranges, position), score, interIns: Array.getUnsafe(info.interIns, position) };
                   }),
     };
@@ -287,22 +291,23 @@ const narrow = <H, T>(states: readonly { readonly owner: number; readonly score:
         }),
     );
 
-const matchSubstring = <E extends { readonly owner: number; readonly lower: string }>(weight: number, needle: string, entries: readonly E[]) =>
+const locate = <E extends { readonly lower: string }>(needle: string, entries: readonly E[]) =>
     String.isEmpty(needle)
         ? []
         : entries.flatMap((entry) => {
               const ranges = Array.unfold(0, (cursor) => Option.liftPredicate(entry.lower.indexOf(needle, cursor), (at) => at !== -1).pipe(Option.map((at) => [[at, at + needle.length] as const, at + needle.length] as const))).flat();
-              return Array.matchLeft(ranges, {
-                  onEmpty: Array.empty,
-                  onNonEmpty: (start) => [
-                      {
-                          owner: entry.owner,
-                          score: weight * (SCORES.substringBase + (entry.lower === needle ? SCORES.exact : 0) + (start === 0 ? SCORES.prefix : 0) + (WORD_CHAR.test(entry.lower[start - 1] ?? '') ? 0 : SCORES.leftBoundary) + (WORD_CHAR.test(entry.lower[start + needle.length] ?? '') ? 0 : SCORES.rightBoundary)),
-                          hit: { entry, ranges },
-                      },
-                  ],
-              });
+              return Array.isArrayNonEmpty(ranges) ? [{ entry, ranges }] : [];
           });
+
+const matchSubstring = <E extends { readonly owner: number; readonly lower: string }>(entries: readonly E[], { needle, weight, scores }: { readonly needle: string; readonly weight: number; readonly scores: Parameters<typeof fuzzySearch>[2]['scores'] }) =>
+    locate(needle, entries).map((hit) => {
+        const start = Array.headNonEmpty(hit.ranges);
+        return {
+            owner: hit.entry.owner,
+            score: weight * (scores.substringBase + (hit.entry.lower === needle ? scores.exact : 0) + (start === 0 ? scores.prefix : 0) + (WORD_CHAR.test(hit.entry.lower[start - 1] ?? '') ? 0 : scores.leftBoundary) + (WORD_CHAR.test(hit.entry.lower[start + needle.length] ?? '') ? 0 : scores.rightBoundary)),
+            hit,
+        };
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

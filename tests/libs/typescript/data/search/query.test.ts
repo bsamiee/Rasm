@@ -77,7 +77,7 @@ it.each([
         ],
     },
 ] as const)('highlights $query in $name as merged half-open UTF-16 grapheme ranges', ({ query, name, ranges }) => {
-    assert.deepStrictEqual(Query.default.index(['unrelated', name], Array.of).matches(query), [{ item: name, name, ranges: [...ranges] }]);
+    assert.deepStrictEqual(Query.default.index(['unrelated', name], Array.of).matches(query), [{ item: name, name: Option.some(name), ranges: [...ranges] }]);
 });
 
 it('short-circuits index.matches on empty and blank queries in input order', () => {
@@ -86,9 +86,9 @@ it('short-circuits index.matches on empty and blank queries in input order', () 
     const third = { id: 'third', names: ['Alpha'] };
     const indexed = Query.default.index([first, second, third], ({ names }) => names);
     assert.deepStrictEqual(indexed.matches(''), [
-        { item: first, name: 'Zeta', ranges: [] },
-        { item: second, name: '', ranges: [] },
-        { item: third, name: 'Alpha', ranges: [] },
+        { item: first, name: Option.some('Zeta'), ranges: [] },
+        { item: second, name: Option.none(), ranges: [] },
+        { item: third, name: Option.some('Alpha'), ranges: [] },
     ]);
     assert.deepStrictEqual(indexed.matches('   '), indexed.matches(''));
 });
