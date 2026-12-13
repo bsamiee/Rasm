@@ -27,7 +27,7 @@ const books = Table.make('books', ledgers.schema.fields, { renamedFrom: 'ledgers
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Database extends Context.Service<Database, { readonly connected: (username: string, password: string) => Redacted.Redacted; readonly name: string }>()('@rasm/test-database/postgres.test/Database') {}
+class Database extends Context.Service<Database, { readonly connected: (username: string, password: string) => PgClient.PgClientConfig; readonly name: string }>()('@rasm/test-database/postgres.test/Database') {}
 class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/postgres.test/Postgres') {
     static readonly layer = Effect.gen(function* () {
         const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
@@ -38,16 +38,16 @@ class Postgres extends Context.Service<Postgres, { readonly container: StartedPo
         Effect.gen(function* () {
             const { container, admin, created } = yield* Postgres;
             const name = `test_${yield* Ref.updateAndGet(created, Number.increment)}`;
-            const connected = (username: string, password: string) => Redacted.make(Object.assign(new URL(container.getConnectionUri()), { pathname: name, username, password }).href);
+            const connected = (username: string, password: string) => ({ host: container.getHost(), port: container.getPort(), database: name, username, password: Redacted.make(password) });
             yield* Effect.acquireRelease(admin`CREATE DATABASE ${admin(name)}`, () => Effect.orDie(admin`DROP DATABASE ${admin(name)} WITH (FORCE)`));
-            return Layer.merge(Pg.layer({ url: connected(container.getUsername(), container.getPassword()) }), Layer.succeed(Database, { name, connected }));
+            return Layer.merge(Pg.layer(connected(container.getUsername(), container.getPassword())), Layer.succeed(Database, { name, connected }));
         }),
     );
     static readonly role = Effect.fnUntraced(function* (label: string) {
         const [sql, { name, connected }] = yield* Effect.all([SqlClient.SqlClient, Database]);
         const role = `${name}_${label}`;
         yield* Effect.acquireRelease(sql`CREATE ROLE ${sql(role)} LOGIN PASSWORD ${sql.literal(`'${role}'`)}`, () => sql`DROP OWNED BY ${sql(role)}`.pipe(Effect.andThen(sql`DROP ROLE ${sql(role)}`), Effect.orDie));
-        return { role, client: Pg.layer({ url: connected(role, role) }) };
+        return { role, client: Pg.layer(connected(role, role)) };
     });
 }
 
@@ -151,7 +151,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             const [locked, released] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             yield* Catalog.reconcile(Store.declared([lookups]));
             yield* SqlClient.SqlClient.use((holder) => holder.withTransaction(holder`LOCK TABLE lookups IN ACCESS EXCLUSIVE MODE`.pipe(Effect.andThen(Deferred.succeed(locked, undefined)), Effect.andThen(Deferred.await(released))))).pipe(
-                Effect.provide(Pg.layer({ url: connected(container.getUsername(), container.getPassword()) })),
+                Effect.provide(Pg.layer(connected(container.getUsername(), container.getPassword()))),
                 Effect.forkScoped,
             );
             yield* Deferred.await(locked);
@@ -169,13 +169,13 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             const [locked, released] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             yield* Catalog.reconcile(Store.declared([lookups]));
             yield* SqlClient.SqlClient.use((holder) => holder.withTransaction(holder`LOCK TABLE lookups IN ACCESS EXCLUSIVE MODE`.pipe(Effect.andThen(Deferred.succeed(locked, undefined)), Effect.andThen(Deferred.await(released))))).pipe(
-                Effect.provide(Pg.layer({ url: connected(container.getUsername(), container.getPassword()) })),
+                Effect.provide(Pg.layer(connected(container.getUsername(), container.getPassword()))),
                 Effect.forkScoped,
             );
             yield* Deferred.await(locked);
             const patient = yield* Catalog.reconcile(Store.declared([lookups])).pipe(Effect.result, Effect.forkScoped);
             yield* polled('reconcile waiting on lookups lock', sql`EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.relation = 'lookups'::regclass AND NOT l.granted)`);
-            const brief = yield* Catalog.reconcile(Catalog.make({ tables: [lookups], timeouts: { lock: '100 millis', transaction: '1 minute' } })).pipe(Effect.result, Effect.provide(Pg.layer({ url: connected(container.getUsername(), container.getPassword()), applicationName: 'brief' })), Effect.forkScoped);
+            const brief = yield* Catalog.reconcile(Catalog.make({ tables: [lookups], timeouts: { lock: '100 millis', transaction: '1 minute' } })).pipe(Effect.result, Effect.provide(Pg.layer({ ...connected(container.getUsername(), container.getPassword()), applicationName: 'brief' })), Effect.forkScoped);
             yield* Effect.raceFirst(brief.pipe(Fiber.join, Effect.asVoid), polled('brief reconcile idling past its lock limit', sql`EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'brief' AND a.state = 'idle' AND a.query <> '')`));
             yield* Deferred.succeed(released, undefined);
             const settled = yield* Effect.all([Fiber.join(patient), Fiber.join(brief)]);
@@ -187,7 +187,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
         'builds an index past its lock limit while a concurrent reconcile waits behind the build, as the build waits on no peer',
         Effect.fnUntraced(function* () {
             const [sql, { connected }, { container }] = yield* Effect.all([SqlClient.SqlClient, Database, Postgres]);
-            const client = (name: string) => Pg.layer({ url: connected(container.getUsername(), container.getPassword()), applicationName: name });
+            const client = (name: string) => Pg.layer({ ...connected(container.getUsername(), container.getPassword()), applicationName: name });
             const waited = (relation: string) => sql`EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.relation = ${relation}::regclass AND NOT l.granted)`;
             const holding = Effect.fnUntraced(function* (relation: string) {
                 const [locked, released] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
@@ -238,14 +238,14 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             yield* Catalog.reconcile(Store.declared([lookups]));
             yield* Table.insert(lookups, kept);
             const resolver = Table.resolver(lookups);
-            const url = connected(container.getUsername(), container.getPassword());
-            const configured = Pg.layerConfig(Config.all({ url: Config.succeed(url) }));
+            const config = connected(container.getUsername(), container.getPassword());
+            const configured = Pg.layerConfig(Config.succeed(config));
             const [streamed, resolved, infinite, fromSingle, fromSingleConfig] = yield* Effect.all([
                 Stream.runCollect(Table.stream(lookups, {}, { order: ['id'] })),
                 Effect.all([SqlResolver.request({ id: 'a' }, resolver), SqlResolver.request({ id: 'b' }, resolver)], { concurrency: 'unbounded' }),
                 SqlClient.SqlClient.use((client) => Effect.flip(client`SELECT 'infinity'::timestamptz AS at`)),
-                Effect.andThen(Catalog.reconcile(Store.declared([lookups])), Table.select(lookups, {}, { order: ['id'] })).pipe(Effect.provide(Pg.client.layer({ url }))),
-                Table.select(lookups, {}, { order: ['id'] }).pipe(Effect.provide(Pg.client.layerConfig(Config.all({ url: Config.succeed(url) })))),
+                Effect.andThen(Catalog.reconcile(Store.declared([lookups])), Table.select(lookups, {}, { order: ['id'] })).pipe(Effect.provide(Pg.client.layer(config))),
+                Table.select(lookups, {}, { order: ['id'] }).pipe(Effect.provide(Pg.client.layerConfig(Config.succeed(config)))),
             ]).pipe(Effect.provide(configured));
             assert.deepStrictEqual({ streamed, resolved, infinite: infinite._tag, fromSingle, fromSingleConfig }, { streamed: kept, resolved: kept, infinite: 'SqlError', fromSingle: kept, fromSingleConfig: kept });
         }),
