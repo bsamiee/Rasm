@@ -69,14 +69,9 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
 ) {
     // --- [READING]
 
-    static readonly scratch = Config.option(Config.NonEmptyString('CACHE_DIR')).pipe(
-        Config.map(
-            (cache) => (folder: string) =>
-                Option.match(cache, {
-                    onNone: () => join(folder, '.build'),
-                    onSome: (root) => join(root, 'swiftpm', folder, '.build'),
-                }),
-        ),
+    static readonly scratch = Config.NonEmptyString('CACHE_DIR').pipe(
+        Config.withDefault('.cache'),
+        Config.map((root) => (folder: string) => join(root, 'swiftpm', folder, '.build')),
     );
 
     static readonly products = (scratch: string, configuration: 'Debug' | 'Release') => join(scratch, 'out', 'Products', configuration);
