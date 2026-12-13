@@ -52,7 +52,7 @@ where S: Serialize {
                     held.workload.stage();
                     sample(case, &mut held)
                 })
-                .collect::<Result<Vec<_>, _>>()?;
+                .process_results(|items| items.collect::<Vec<_>>())?;
             held.recheck()?;
             Ok(Row {
                 name: case.id.to_string(),
@@ -70,6 +70,6 @@ where S: Serialize {
                 .map_err(io::Error::from)?,
             })
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .process_results(|items| items.collect::<Vec<_>>())?;
     Ok(fs_err::write(&options.output, serde_json::to_vec(&rows).map_err(io::Error::from)?)?)
 }
