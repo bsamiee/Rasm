@@ -2,6 +2,7 @@ import type { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { run } from '@rasm/process/child/run';
+import type { FsStat } from 'claude-code';
 import { Array, ByteSize, Config, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
@@ -49,7 +50,7 @@ const lineOf = IndexRow.match({
 });
 const joined = (parts: readonly string[], separator: string) => Array.match(parts, { onEmpty: Option.none<string>, onNonEmpty: (held) => Option.some(held.join(separator)) });
 
-class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), head: Schema.optionalKey(Schema.String) })) {}
+class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String) })) {}
 
 class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Schema.Finite, counts: Schema.Record(Schema.String, Schema.Finite) })) {}
 
@@ -57,6 +58,7 @@ class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Sc
 
 const byteLength = (text: string) => ENCODER.encode(text).byteLength;
 const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs;
+const stampOf = ({ realPath, size, mtimeMs, version }: FsStat) => [realPath, size, mtimeMs, version].join(':');
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -172,7 +174,7 @@ class Memories extends Context.Service<
                             entries,
                             ({ name }) =>
                                 engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
-                                    Effect.map(({ size, mtimeMs, version }) => Result.succeed([name, `${size}:${mtimeMs}:${version ?? 0}`] as const)),
+                                    Effect.map((stat) => Result.succeed([name, stampOf(stat)] as const)),
                                     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                                 ),
                             { concurrency: 'unbounded' },
@@ -203,6 +205,7 @@ class Memories extends Context.Service<
                     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<TopicFile>())),
                 );
             const clearSurfaced = Ref.set(surfacedRef, EMPTY_SURFACED);
+            const scriptStamp = engine.files.stat(scriptPath, { resolve: true }).pipe(Effect.map(stampOf));
             const pythonKey = `python:${scriptPath}`;
             const syncPython = Effect.gen(function* () {
                 yield* run(['uv', 'sync', '--locked', '--script', scriptPath], { within: Duration.minutes(2) }).pipe(provideSpawner);
@@ -226,31 +229,32 @@ class Memories extends Context.Service<
                 ),
             );
             const runAndRefresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
-                const ran = yield* Effect.gen(function* () {
-                    const [CLAUDE_CODE_SESSION_ID, python] = yield* Effect.all([engine.id, getPython]);
-                    const invoke = (interpreter: string) => run([interpreter, '-X', 'lazy_imports=all', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID }, within: Duration.minutes(2) }).pipe(provideSpawner);
-                    const exited = yield* invoke(python).pipe(
-                        Effect.catchIf(
-                            (error) => (error._tag === 'PlatformError' && error.reason._tag === 'NotFound') || (error._tag === 'ExitError' && error.stderr.includes('ModuleNotFoundError')),
-                            () => Ref.set(pythonRef, Option.none()).pipe(Effect.andThen(syncPython), Effect.flatMap(invoke)),
-                        ),
-                        Effect.map(({ stdout }) => ({ failed: false, stdout, stderr: '' })),
-                        Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed({ failed: true, stdout, stderr })),
-                    );
-                    return yield* decodeRows(exited.stdout.split('\n').filter(String.isNonEmpty)).pipe(
-                        Effect.map((rows) => Result.succeed<IndexOutcome>({ failed: exited.failed, rows })),
-                        Effect.orElseSucceed(() =>
-                            Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: ['index.py printed no rows', ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') })] }),
-                        ),
-                    );
-                }).pipe(
-                    Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as(Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: `index.py did not run: ${error.message}` })] })))),
-                    Semaphore.withPermit(lock),
-                );
+                const [before, ran] = yield* Effect.all([
+                    listSnapshot(folder),
+                    Effect.gen(function* () {
+                        const [CLAUDE_CODE_SESSION_ID, python] = yield* Effect.all([engine.id, getPython]);
+                        const invoke = (interpreter: string) => run([interpreter, '-X', 'lazy_imports=all', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID }, within: Duration.minutes(2) }).pipe(provideSpawner);
+                        const exited = yield* invoke(python).pipe(
+                            Effect.catchIf(
+                                (error) => (error._tag === 'PlatformError' && error.reason._tag === 'NotFound') || (error._tag === 'ExitError' && error.stderr.includes('ModuleNotFoundError')),
+                                () => Ref.set(pythonRef, Option.none()).pipe(Effect.andThen(syncPython), Effect.flatMap(invoke)),
+                            ),
+                            Effect.map(({ stdout }) => ({ failed: false, stdout, stderr: '' })),
+                            Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed({ failed: true, stdout, stderr })),
+                        );
+                        return yield* decodeRows(exited.stdout.split('\n').filter(String.isNonEmpty)).pipe(
+                            Effect.map((rows) => Result.succeed<IndexOutcome>({ failed: exited.failed, rows })),
+                            Effect.orElseSucceed(() =>
+                                Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: ['index.py printed no rows', ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') })] }),
+                            ),
+                        );
+                    }).pipe(Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as(Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: `index.py did not run: ${error.message}` })] }))))),
+                ]).pipe(Semaphore.withPermit(lock));
                 const outcome = Result.merge(ran);
                 yield* Result.isSuccess(ran)
                     ? Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]).pipe(
-                          Effect.flatMap(([entries, held]) => {
+                          Effect.flatMap(([after, held]) => {
+                              const entries = { ...Record.remove(before, Memories.indexName), ...Record.filter(after, (_, name) => name === Memories.indexName) };
                               const head = Array.findFirst(outcome.rows, IndexRow.guards.Head).pipe(
                                   Option.map(Struct.get('commit')),
                                   Option.orElse(() =>
@@ -263,7 +267,7 @@ class Memories extends Context.Service<
                               return Effect.all(
                                   [
                                       Ref.set(snapshotRef, Option.some({ folder, entries, head })),
-                                      (outcome.failed ? store.remove(`index:${folder}`) : store.set(`index:${folder}`, IndexStamp, IndexStamp.make({ entries, ...Record.getSomes({ head }) }))).pipe(Effect.ignore({ log: 'Warn', message: 'index stamp not stored' })),
+                                      (outcome.failed ? store.remove(`index:${folder}`) : Effect.flatMap(scriptStamp, (script) => store.set(`index:${folder}`, IndexStamp, IndexStamp.make({ entries, script, ...Record.getSomes({ head }) })))).pipe(Effect.ignore({ log: 'Warn', message: 'index stamp not stored' })),
                                   ],
                                   { discard: true },
                               );
@@ -307,9 +311,9 @@ class Memories extends Context.Service<
                 }),
                 reindex,
                 reindexChanged: Effect.fnUntraced(function* (folder: string) {
-                    const [entries, stamp] = yield* Effect.all([listSnapshot(folder), store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none))]);
+                    const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none))], { concurrency: 'unbounded' });
                     return yield* Option.match(
-                        Option.filter(stamp, (held) => SAME_SNAPSHOT(entries, held.entries)),
+                        Option.filter(stamp, (held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
                         {
                             onSome: ({ head }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: false, rows: [] })),
                             onNone: () => reindex(folder, { source: 'manual' }),
