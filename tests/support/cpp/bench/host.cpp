@@ -15,6 +15,7 @@ auto record_host_context() -> void {
     std::string paranoid{"absent"};
     std::ifstream{"/proc/sys/kernel/perf_event_paranoid"} >> paranoid;
     benchmark::AddCustomContext("perf_event_paranoid", paranoid);
+    benchmark::AddCustomContext("compiler", __VERSION__);
 }
 
 }

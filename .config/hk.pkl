@@ -8,8 +8,8 @@ import "pkl:platform"
 // --- [SETTINGS] ------------------------------------------------------------------------
 
 local class Dependent extends Step {
-  recheck_on: List<String>? // hk.patch: a selected input widens the run to every file of the step
-  dependency_sources: List<String>? // hk.patch: related_files_list in the template context
+  recheck_on: List<String>? // Forge's hk: a selected input widens the run to every file of the step
+  dependency_sources: List<String>? // Forge's hk: related_files_list in the template context
 }
 
 // pklr drops amendments on objects built by spread, so every Step member is carried by name
@@ -278,7 +278,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["stylelint"] = (
       rechecked(
         Builtins.stylelint,
-        List(typescript.stylelintConfig, "products/developer/stylelint/**/*.ts"),
+        List(typescript.stylelintConfig, "products/developer/stylelint/**/*.{ts,json}"),
       )
     ) {
       local stylelint = List("stylelint", "--config", typescript.stylelintConfig)
@@ -606,7 +606,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["oxlint"] = (
       rechecked(
         Builtins.ox_lint,
-        List(typescript.oxlintConfig, "products/developer/oxlint/**/*.ts"),
+        List(typescript.oxlintConfig, "products/developer/oxlint/**/*.{ts,json}"),
       )
     ) {
       local oxlint = List("oxlint", "--config", typescript.oxlintConfig)
@@ -690,7 +690,7 @@ hooks {
       ["breaking-marker"] {
         check = new CommandSpec {
           command =
-            #"! { sed -n 1p "{{commit_msg_file}}" | rg -q '^[^\s():!]+(\s*\(.+\))?!: ' || rg -q '^([^#].*)?BREAKING CHANGE:' "{{commit_msg_file}}"; } || { printf 'commit-msg: breaking marker refused\ncause: nx release turns a breaking commit into a minor bump at 0.x\nfix: subject without ! before the colon, body without BREAKING CHANGE:\n' >&2; exit 1; }"#
+            #"! rg --no-config -qU '\A[^\s():!]+([^\S\n]*\(.+\))?!: |^([^#].*)?BREAKING CHANGE:' "{{commit_msg_file}}" || { printf 'commit-msg: breaking marker refused\ncause: nx release turns a breaking commit into a minor bump at 0.x\nfix: subject without ! before the colon, body without BREAKING CHANGE:\n' >&2; exit 1; }"#
           effect = "read"
         }
       }

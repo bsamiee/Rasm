@@ -1,7 +1,6 @@
 """Finding base every Rasm check derives, the mypy fullname of a runtime declaration or a callee, and the source text a node spans."""
 
-from functools import cache
-from pathlib import Path
+import linecache
 from typing import override, Protocol
 
 from mypy.nodes import Context, Expression, MemberExpr, MypyFile, RefExpr
@@ -56,14 +55,9 @@ def called(callee: Expression) -> str:
             return ""
 
 
-@cache
-def _lines(path: str) -> tuple[bytes, ...]:
-    return tuple(Path(path).read_bytes().splitlines())
-
-
 def spelled(file: MypyFile, node: Context) -> str:
-    """Returns the source text a node spans in its file, through the end of its first line where it spans several."""
-    return _lines(file.path)[node.line - 1][node.column : node.end_column if node.end_line == node.line else None].decode().rstrip()
+    """Returns the source text a node spans in its file, through the end of its first line where it spans several, its columns counting UTF-8 bytes as mypy's do."""
+    return linecache.getline(file.path, node.line).encode()[node.column : node.end_column if node.end_line == node.line else None].decode().rstrip()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

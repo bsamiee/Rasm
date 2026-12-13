@@ -50,6 +50,7 @@ auto record_host_context() -> void {
         benchmark::AddCustomContext("thermal_state", std::string{thermal_names[std::to_underlying(thermal_state())]});
         benchmark::AddCustomContext("power_source", std::string{power_source()});
         benchmark::AddCustomContext("low_power_mode", NSProcessInfo.processInfo.lowPowerModeEnabled ? "true" : "false");
+        benchmark::AddCustomContext("compiler", __VERSION__);
     }
 }
 
