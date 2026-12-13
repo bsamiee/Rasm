@@ -3,14 +3,14 @@ import { calibrateTimerOverhead, hrtimeNowTimestampProvider, mToNs } from 'tinyb
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isSmoke = (): boolean => env['BENCH_SMOKE'] === '1';
+const collect = (): void => globalThis.gc?.();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BenchEnvironment = {
-    isSmoke,
-    profile: () => (isSmoke() ? { time: 0, iterations: 1, warmup: false, warmupIterations: 0, warmupTime: 0 } : { time: 250, iterations: 25, warmup: true, warmupIterations: 8, warmupTime: 100 }),
-    measureAllocations: (): boolean => !isSmoke() || env['BENCH_ALLOC'] === '1',
+    collect,
+    isSmoke: (): boolean => env['BENCH_SMOKE'] === '1',
+    batches: (): string | undefined => env['BENCH_BATCHES'],
     host: () => ({ platform, arch, nodeVersion: versions.node, v8Version: versions.v8, runtimeFlags: [...execArgv], timerOverheadNs: mToNs(calibrateTimerOverhead(hrtimeNowTimestampProvider)) }),
 };
 

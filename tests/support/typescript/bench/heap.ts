@@ -1,73 +1,60 @@
-import { Session } from 'node:inspector/promises';
-import { memoryUsage } from 'node:process';
-import { getHeapStatistics } from 'node:v8';
-import { Cause, Effect, Number, Option, Schedule, Schema } from 'effect';
+import { getHeapStatistics, startHeapProfile } from 'node:v8';
+import { Effect, Number, Schema } from 'effect';
+import { BenchEnvironment } from '#/bench/environment';
+import { Sampler } from '#/bench/sampler';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const PROFILE = { sampleInterval: 1, forceGC: true, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const SamplingReply = Schema.Struct({ profile: Schema.Struct({ samples: Schema.Array(Schema.Struct({ size: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) })) }) });
+const Profile = Schema.fromJsonString(Schema.Struct({ samples: Schema.Array(Schema.Struct({ size: Schema.Finite, isLive: Schema.Boolean })) }));
+const decodeProfile = Schema.decodeEffect(Profile);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const call = <A>(operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: (cause) => new Cause.UnknownError(cause, 'V8 allocation sampling failed') });
+const profiled = (cycle: Parameters<typeof Sampler.repeat>[0], ops: number) =>
+    Effect.promise(async () => {
+        BenchEnvironment.collect();
+        const external = getHeapStatistics().external_memory;
+        using handle = startHeapProfile(PROFILE);
+        await Sampler.repeat(cycle, ops);
+        const text = handle.stop();
+        BenchEnvironment.collect();
+        return { text, external: getHeapStatistics().external_memory - external };
+    }).pipe(
+        Effect.flatMap(({ text, external }) =>
+            Effect.map(decodeProfile(text), ({ samples }) => ({
+                bytes: Number.sumAll(samples.map(({ size }) => size)),
+                count: samples.length,
+                live: Number.sumAll(samples.filter(({ isLive }) => isLive).map(({ size }) => size)),
+                external,
+            })),
+        ),
+    );
 
-const snapshot = () => {
-    const { used_heap_size, external_memory } = getHeapStatistics();
-    return { usedHeap: used_heap_size, external: external_memory, arrayBuffers: memoryUsage().arrayBuffers };
-};
+const measure = (subject: Parameters<Parameters<typeof Sampler.measure>[1]['probe']>[0]) =>
+    subject.phase(
+        Effect.gen(function* () {
+            const empty = Sampler.empty(subject.cycle.mode);
+            const ops = subject.batch;
+            yield* profiled(subject.cycle, ops);
+            const [work, floor, doubled, doubledFloor] = yield* Effect.all([profiled(subject.cycle, ops), profiled(empty, ops), profiled(subject.cycle, 2 * ops), profiled(empty, 2 * ops)]);
+            const perOp = (key: 'bytes' | 'count') => [(work[key] - floor[key]) / ops, (doubled[key] - doubledFloor[key]) / (2 * ops)];
+            return {
+                alloc_bytes: { samples: perOp('bytes').map((value) => Number.max(value, 0)), unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
+                alloc_count: { samples: perOp('count').map((value) => Number.max(value, 0)), unit: 'count', polarity: 'lower', budget: 'ceiling' },
+                live_bytes: { samples: [Number.max((doubled.live - doubledFloor.live - (work.live - floor.live)) / ops, 0)], unit: 'bytes', polarity: 'lower', budget: 'zero-tolerance' },
+                external_live_bytes: { samples: [Number.max((doubled.external - work.external) / ops, 0)], unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
+            } as const;
+        }),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HeapProfiler = {
-    measure: Effect.fnUntraced(function* <E2, R2, E1 = never, R1 = never>(
-        {
-            before = Effect.void,
-            run,
-            clear = Effect.void,
-        }: {
-            readonly before?: Effect.Effect<unknown, E1, R1>;
-            readonly run: Effect.Effect<unknown, E2, R2>;
-            readonly clear?: Effect.Effect<void>;
-        },
-        ops: number,
-    ) {
-        const gc = yield* Effect.fromOption(Option.fromUndefinedOr(globalThis.gc), () => new Cause.UnknownError('Benchmark allocation measurement requires --expose-gc'));
-        const collect = clear.pipe(
-            Effect.andThen(
-                Effect.repeat(
-                    Effect.sync(() => {
-                        gc();
-                    }).pipe(Effect.andThen(Effect.yieldNow)),
-                    Schedule.recurs(4),
-                ),
-            ),
-        );
-        const session = yield* Effect.acquireRelease(
-            Effect.sync(() => {
-                const inspector = new Session();
-                inspector.connect();
-                return inspector;
-            }),
-            (inspector) => Effect.sync(() => inspector.disconnect()),
-        );
-        yield* call(() => session.post('HeapProfiler.enable'));
-        yield* collect;
-        const initial = snapshot();
-        const { profile } = yield* Effect.gen(function* () {
-            yield* before;
-            yield* call(() => session.post('HeapProfiler.startSampling', { samplingInterval: 4096, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true }));
-            yield* run;
-            return yield* call(() => session.post('HeapProfiler.stopSampling')).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SamplingReply)));
-        }).pipe(Effect.scoped);
-        yield* collect;
-        const measured = snapshot();
-        return {
-            churnBytesPerOp: Number.sumAll(profile.samples.map(({ size }) => size)) / ops,
-            retainedBytesPerOp: (measured.usedHeap - initial.usedHeap) / ops,
-            externalAndArrayBufferBytes: measured.external - initial.external,
-            retainedArrayBufferBytes: measured.arrayBuffers - initial.arrayBuffers,
-        };
-    }, Effect.scoped),
+    measure,
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

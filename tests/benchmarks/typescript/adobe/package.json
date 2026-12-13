@@ -12,9 +12,11 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/nx": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "vite": "catalog:"
     },
     "nx": {
         "tags": [

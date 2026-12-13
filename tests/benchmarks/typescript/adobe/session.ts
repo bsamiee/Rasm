@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import type { Suite } from '@rasm/nx/benchmark/suite';
-import { Array, type Cause, Context, Duration, Effect, flow, Formatter, Layer, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, type Cause, Context, Duration, Effect, flow, Formatter, Function, Layer, Option, Record, Result, Schema, Struct } from 'effect';
 import { McpClient, McpClientError, McpSchema } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -72,9 +72,29 @@ class AtelierSession extends Context.Service<AtelierSession>()('@rasm/bench-adob
                     return Effect.replicateEffect(once, plan.warmup, { discard: true }).pipe(
                         Effect.andThen(Effect.all(Array.makeBy(plan.iterations, () => once))),
                         Effect.result,
-                        Effect.map(Result.match({ onSuccess: (probes) => entry(name, probes), onFailure: (error) => ({ name, metrics: {}, error: Formatter.format(error) }) })),
+                        Effect.map(
+                            Result.match({
+                                onSuccess: (probes): (typeof Suite.Encoded)['benchmarks'][number] => {
+                                    const [digest, ...others] = Array.dedupe(Array.map(probes, Struct.get('digest')));
+                                    const metrics = Record.getSomes(Record.map(METRICS, (spec, key) => Option.map(Option.liftPredicate(Array.flatMap(probes, ({ metrics: measured }) => Array.fromNullishOr(measured[key])), Array.isArrayNonEmpty), (samples) => ({ ...spec, samples }))));
+                                    return Array.match(others, { onEmpty: () => ({ name, metrics, digest }), onNonEmpty: (rest) => ({ name, metrics, error: `iterations returned unequal digests ${[digest, ...rest].join(', ')}` }) });
+                                },
+                                onFailure: (error) => ({ name, metrics: {}, error: Formatter.format(error) }),
+                            }),
+                        ),
                     );
-                }).pipe(Effect.map((entries) => agree(rows, entries))),
+                }).pipe(
+                    Effect.map((entries) => {
+                        const members = Array.filterMap(Array.zip(rows, entries), ([{ agrees }, { name, digest }]) => Result.fromOption(Option.map(Option.all({ group: Option.fromUndefinedOr(agrees), digest: Option.fromUndefinedOr(digest) }), (found) => ({ ...found, name })), Function.constVoid));
+                        const split = Record.filter(Array.groupBy(members, Struct.get('group')), (group) => Array.dedupe(Array.map(group, Struct.get('digest'))).length > 1);
+                        return Array.map(entries, (measured) =>
+                            Option.match(
+                                Array.findFirst(Record.toEntries(split), ([, group]) => Array.some(group, ({ name }) => name === measured.name)),
+                                { onNone: () => measured, onSome: ([group]) => ({ ...measured, error: `digest disagrees across the ${group} workloads` }) },
+                            ),
+                        );
+                    }),
+                ),
         };
     }),
 }) {
@@ -84,33 +104,6 @@ class AtelierSession extends Context.Service<AtelierSession>()('@rasm/bench-adob
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unreported = (description: string) => new McpClientError.McpClientError({ reason: new McpClientError.ValidationError({ description }) });
-
-const entry = (name: string, probes: Array.NonEmptyReadonlyArray<Probe>): (typeof Suite.Encoded)['benchmarks'][number] => {
-    const [digest, ...others] = Array.dedupe(Array.map(probes, Struct.get('digest')));
-    const metrics = Record.getSomes(
-        Record.map(METRICS, (spec, key) =>
-            Option.map(
-                Option.liftPredicate(
-                    Array.flatMap(probes, ({ metrics: measured }) => Array.fromNullishOr(measured[key])),
-                    Array.isArrayNonEmpty,
-                ),
-                (samples) => ({ ...spec, samples }),
-            ),
-        ),
-    );
-    return Array.match(others, { onEmpty: () => ({ name, metrics, digest }), onNonEmpty: (rest) => ({ name, metrics, error: `iterations returned unequal digests ${[digest, ...rest].join(', ')}` }) });
-};
-
-const agree = (rows: readonly { readonly agrees?: string }[], entries: readonly (typeof Suite.Encoded)['benchmarks'][number][]) => {
-    const members = Array.getSomes(Array.map(Array.zip(rows, entries), ([{ agrees }, { name, digest }]) => Option.map(Option.all({ group: Option.fromUndefinedOr(agrees), digest: Option.fromUndefinedOr(digest) }), (found) => ({ ...found, name }))));
-    const split = Record.filter(Array.groupBy(members, Struct.get('group')), (group) => Array.dedupe(Array.map(group, Struct.get('digest'))).length > 1);
-    return Array.map(entries, (measured) =>
-        Option.match(
-            Array.findFirst(Record.toEntries(split), ([, group]) => Array.some(group, ({ name }) => name === measured.name)),
-            { onNone: () => measured, onSome: ([group]) => ({ ...measured, error: `digest disagrees across the ${group} workloads` }) },
-        ),
-    );
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

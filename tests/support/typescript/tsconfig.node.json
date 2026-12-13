@@ -10,6 +10,9 @@
     "references": [
         {
             "path": "../../../libs/typescript/developer/nx"
+        },
+        {
+            "path": "../../../libs/typescript/macos/darwin"
         }
     ]
 }

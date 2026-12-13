@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pid } from 'node:process';
+import { env, pid } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { playwright } from '@vitest/browser-playwright';
 import { Record, Schema } from 'effect';
@@ -9,8 +9,6 @@ import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfigu
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORKERS = '**/*.workers.test.ts';
-const BROWSER = '**/*.browser.test.ts';
 const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -74,18 +72,38 @@ const vitestConfig = {
             config(suite),
         );
     },
-    benchmark: (root: string, include: readonly string[]): ViteUserConfig =>
-        vitestConfig.base(root, () => ({
-            test: {
-                seed: 'bench',
-                fileParallelism: false,
-                experimental: { viteModuleRunner: false },
-                testTimeout: 600_000,
-                hookTimeout: 120_000,
-                execArgv: ['--expose-gc', '--hash-seed=1', '--random-seed=1'],
-                benchmark: { include: [...include], provider: fileURLToPath(import.meta.resolve('#/bench/provider.config')) },
+    benchmark: (root: string, include: readonly string[]): ViteUserConfig => {
+        const sampling = {
+            seed: 'bench',
+            fileParallelism: false,
+            experimental: { viteModuleRunner: false },
+            testTimeout: 600_000,
+            hookTimeout: 120_000,
+            execArgv: ['--expose-gc', '--hash-seed=1', '--random-seed=1'],
+            env: { NODE_DISABLE_COMPILE_CACHE: '1' },
+            provide: { benchSmoke: env['BENCH_SMOKE'] === '1' },
+        } satisfies TestUserConfig;
+        return vitestConfig.partition(root, ({ artifacts }) => ({
+            node: { test: { ...sampling, benchmark: { include: [...include], exclude: ['**/*.browser.bench.ts'], provider: fileURLToPath(import.meta.resolve('#/bench/provider')) } } },
+            browser: {
+                test: {
+                    ...sampling,
+                    include: [],
+                    benchmark: { include: ['**/*.browser.bench.ts'], provider: fileURLToPath(import.meta.resolve('#/bench/browser-provider')) },
+                    browser: vitestConfig.chromium(artifacts),
+                },
             },
-        })),
+        }));
+    },
+    chromium: (artifacts: string) => ({
+        enabled: true,
+        provider: playwright(),
+        headless: true,
+        instances: [{ browser: 'chromium' as const }],
+        locators: { errorFormat: 'aria' as const },
+        screenshotDirectory: join(artifacts, 'screenshots'),
+        trace: { mode: 'retain-on-failure' as const, tracesDir: join(artifacts, 'traces', String(pid)) },
+    }),
     partition: (root: string, parts: (suite: ReturnType<typeof locate>) => Record.ReadonlyRecord<string, TestProjectInlineConfiguration>): ViteUserConfig =>
         vitestConfig.base(root, (suite) => {
             const declared = parts(suite);
@@ -97,23 +115,15 @@ const vitestConfig = {
             };
         }),
     withWorkers: (root: string, workers: Plugin, parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> = {}): ViteUserConfig =>
-        vitestConfig.partition(root, () => ({ node: {}, workers: { plugins: [workers], test: { include: [WORKERS] } }, ...parts })),
+        vitestConfig.partition(root, () => ({ node: {}, workers: { plugins: [workers], test: { include: ['**/*.workers.test.ts'] } }, ...parts })),
     withBrowser: (root: string, vite: Omit<TestProjectInlineConfiguration, 'test'>): ViteUserConfig =>
         vitestConfig.partition(root, ({ artifacts }) => ({
             node: {},
             browser: {
                 ...vite,
                 test: {
-                    include: [BROWSER],
-                    browser: {
-                        enabled: true,
-                        provider: playwright(),
-                        headless: true,
-                        instances: [{ browser: 'chromium' }],
-                        locators: { errorFormat: 'aria' },
-                        screenshotDirectory: join(artifacts, 'screenshots'),
-                        trace: { mode: 'retain-on-failure', tracesDir: join(artifacts, 'traces', String(pid)) },
-                    },
+                    include: ['**/*.browser.test.ts'],
+                    browser: vitestConfig.chromium(artifacts),
                 },
             },
         })),

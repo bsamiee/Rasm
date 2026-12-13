@@ -15,7 +15,8 @@
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:"
+        "nx": "catalog:",
+        "vite": "catalog:"
     },
     "nx": {
         "tags": [

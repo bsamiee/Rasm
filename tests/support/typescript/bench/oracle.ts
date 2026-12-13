@@ -1,13 +1,15 @@
 import { Array } from 'effect';
 import { type Bench, type BenchRegistration, type BenchRunOptions, expect } from 'vitest';
-import { BenchEnvironment } from '#/bench/environment';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Oracle = {
-    scale: async <N extends string>(bench: Bench, rows: Array.NonEmptyReadonlyArray<readonly BenchRegistration<N>[]>, options: BenchRunOptions = {}): Promise<void> => {
+    scale: async <N extends string>(bench: Bench, rows: Array.NonEmptyReadonlyArray<readonly BenchRegistration<N>[]>, { ratio = 2, ...options }: BenchRunOptions & { readonly ratio?: number } = {}): Promise<void> => {
         const results = await bench.compare(...rows.flat(), options);
-        (BenchEnvironment.isSmoke() ? [] : Array.zip(Array.headNonEmpty(rows), Array.lastNonEmpty(rows))).forEach(([easy, hard]) => expect(results.get(hard.name), `${hard.name} against ${easy.name}`).toBeSlowerThan(results.get(easy.name), { delta: 1 }));
+        Array.zip(Array.headNonEmpty(rows), Array.lastNonEmpty(rows))
+            .map(([small, large]) => ({ small, large, measured: results.get(small.name), grown: results.get(large.name) }))
+            .filter(({ measured, grown }) => measured.latency.samplesCount > 1 && grown.latency.samplesCount > 1)
+            .forEach(({ small, large, measured, grown }) => expect(grown, `${large.name} against ${small.name}`).toBeSlowerThan(measured, { delta: ratio - 1 }));
     },
 };
 

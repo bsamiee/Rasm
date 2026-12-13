@@ -1,4 +1,4 @@
-import { identity, Option } from 'effect';
+import { identity } from 'effect';
 import type { Bench, BenchFnOptions } from 'vitest';
 import { Sink } from '#/bench/sink';
 
@@ -11,22 +11,25 @@ interface Work<A, B> {
     readonly options?: Omit<BenchFnOptions, 'afterAll'>;
 }
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const EMPTY: unique symbol = Symbol('empty');
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const observation = <A>({ validate, fingerprint = identity, options }: Omit<Work<A, unknown>, 'work'>) => {
-    const state = { value: Option.none<A>() };
+    const slot: { value: A | typeof EMPTY } = { value: EMPTY };
     return {
-        observe: (value: A) => {
-            state.value = Option.some(value);
+        observe: (value: A): A => {
+            slot.value = value;
             return value;
         },
         options: {
             ...options,
             afterAll: () => {
-                const value = Option.getOrThrow(state.value);
-                state.value = Option.none();
-                validate(value);
-                Sink.consume(fingerprint(value));
+                const { value } = slot;
+                slot.value = EMPTY;
+                return value === EMPTY ? Sink.clear() : (validate(value), Sink.consume(fingerprint(value)));
             },
         },
     };
@@ -41,7 +44,7 @@ const BenchmarkCase = {
     },
     async: <A, const N extends string>(bench: Bench, name: N, input: Work<A, Promise<A>>) => {
         const observed = observation(input);
-        return bench(name, observed.options, async () => observed.observe(await input.work()));
+        return bench(name, observed.options, () => input.work().then(observed.observe));
     },
 };
 
