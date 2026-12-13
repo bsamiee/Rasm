@@ -34,7 +34,7 @@ const plugin = Plugin({
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
     options: Options,
-    nodes: Effect.fnUntraced(function* (_missed, { options, workspaceRoot, exec, targetName, targetGlob, isProject, input, relativize, resolveOutput, unregistered }) {
+    nodes: Effect.fnUntraced(function* (_missed, { options, workspaceRoot, exec, execWords, nxExecutor, targetName, isProject, input, relativize, resolveOutput, unregistered }) {
         const [{ getServerAddress, quoteShellArg }, { evaluate }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/evaluate'))], { concurrency: 'unbounded' });
         const envPrefixRuntime = `node -p ${quoteShellArg('Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()')} --`;
         const tsconfigCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
@@ -44,15 +44,12 @@ const plugin = Plugin({
                 ? Effect.gen(function* () {
                       const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
                       const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(outDir !== undefined && { outDir }) } });
-                      const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, tsconfigCache);
                       const { packages, installed } = NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
                       const sourceInput = input(root);
-                      const configInput = yield* NxWorkspace.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetGlob('codegen'), jsonCache: tsconfigCache });
+                      const configInput = yield* NxWorkspace.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetName('codegen'), jsonCache: tsconfigCache });
                       const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
                       const folders = Array.dedupe(resolved.written.map(relativize));
                       const cache = Option.getOrUndefined(contained(resolved.cache));
-                      const hybrid = resolved.buildable && tsEmit.emitting;
-                      const buildTarget = hybrid ? targetName('build', 'vite') : targetName('build');
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const sharedInputs: NonNullable<TargetConfiguration['inputs']> = [
                           sourceInput,
@@ -67,11 +64,11 @@ const plugin = Plugin({
                           ? [
                                 {
                                     verb: 'build',
-                                    ...(hybrid && { tool: 'vite' }),
+                                    merge: true,
                                     target: {
-                                        executor: 'nx:run-commands',
-                                        options: { cwd: root, command: ['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])] },
-                                        dependsOn: [...configInput.dependsOn, `^${targetGlob('build')}`],
+                                        executor: nxExecutor('run'),
+                                        options: { cwd: root, commands: [[...execWords(), 'vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
+                                        dependsOn: [...configInput.dependsOn, `^${targetName('build')}`],
                                         cache: true,
                                         inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }, { env: 'NODE_SEA_EXECUTABLE' }] : [])],
                                         outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
@@ -82,7 +79,7 @@ const plugin = Plugin({
                                     ? Record.collect(
                                           {
                                               serve: { words: ['vite'], flags: [], after: [] },
-                                              preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [buildTarget] },
+                                              preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [targetName('build')] },
                                           },
                                           (verb, { words, flags, after }) => {
                                               const address = getServerAddress(resolved.servers[verb].port, resolved.servers[verb].host);
@@ -113,8 +110,8 @@ const plugin = Plugin({
                                   ...(cache !== undefined && { clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }),
                               },
                           },
-                          sources: Array.dedupe([...resolved.loaded.map(escapeGlob), ...configInput.tsconfigs.map(escapeGlob), ...tsEmit.sources, ...Option.toArray(contained(resolved.page)).map(escapeGlob), ...Option.toArray(ownerRelative).map(escapeGlob)]),
-                          installed: Array.dedupe([...installed, ...tsEmit.installed, ...resolved.env.files, ...(owner !== undefined && Option.isNone(ownerRelative) ? [owner] : [])]),
+                          sources: Array.dedupe([...resolved.loaded.map(escapeGlob), ...configInput.tsconfigs.map(escapeGlob), ...Option.toArray(contained(resolved.page)).map(escapeGlob), ...Option.toArray(ownerRelative).map(escapeGlob)]),
+                          installed: Array.dedupe([...installed, ...resolved.env.files, ...(owner !== undefined && Option.isNone(ownerRelative) ? [owner] : [])]),
                           environment: ['NODE_ENV', ...resolved.env.prefixes.map((prefix) => `${prefix}*`)],
                       };
                   })

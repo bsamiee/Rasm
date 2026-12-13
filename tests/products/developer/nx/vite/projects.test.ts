@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-vite';
 import { clean } from '@rasm/nx/executors/clean/executor';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -126,7 +127,7 @@ describe('projects the Vite targets join', () => {
             })
             .graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
-        await workspace.run({ graph, project: 'web', target: 'build' });
+        await workspace.execute(runCommands, { graph, project: 'web', target: 'build' });
         const built = workspace.files('node_modules', 'tmp').difference(before);
         await workspace.execute(clean, { graph, project: 'web', target: 'clean' });
 
@@ -149,12 +150,12 @@ describe('projects the Vite targets join', () => {
             viewDependsOn: targets['view']?.dependsOn,
         }).toStrictEqual({
             names: ['bundle', 'dev', 'purge', 'view'],
-            bundleDependsOn: ['codegen{,--*}', '^codegen{,--*}', '^bundle{,--*}'],
-            viewDependsOn: ['codegen{,--*}', '^codegen{,--*}', 'bundle'],
+            bundleDependsOn: ['codegen', '^codegen', '^bundle'],
+            viewDependsOn: ['codegen', '^codegen', 'bundle'],
         });
     });
 
-    it('emits build--vite when the project also holds an emitting tsconfig.json, and plain build when noEmit is set', async ({ workspace }) => {
+    it('builds through one vite build command whether the project also holds an emitting or a noEmit tsconfig.json', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/hybrid/project.json': '{"name":"hybrid"}',
@@ -168,14 +169,15 @@ describe('projects the Vite targets join', () => {
             })
             .graph(plugin);
 
-        expect({
-            hybridTargets: Record.keys(graph.nodes['hybrid']?.data.targets ?? {}).toSorted(),
-            hybridPreviewDependsOn: graph.nodes['hybrid']?.data.targets?.['preview']?.dependsOn,
-            checkedTargets: Record.keys(graph.nodes['checked']?.data.targets ?? {}).toSorted(),
-        }).toStrictEqual({
-            hybridTargets: ['build', 'build--vite', 'clean', 'preview', 'serve'],
-            hybridPreviewDependsOn: ['codegen{,--*}', '^codegen{,--*}', 'build--vite'],
-            checkedTargets: ['build', 'clean', 'preview', 'serve'],
+        expect(
+            Record.map({ hybrid: graph.nodes['hybrid']?.data.targets ?? {}, checked: graph.nodes['checked']?.data.targets ?? {} }, (targets) => ({
+                names: Record.keys(targets).toSorted(),
+                build: targets['build']?.options,
+                previewDependsOn: targets['preview']?.dependsOn,
+            })),
+        ).toStrictEqual({
+            hybrid: { names: ['build', 'clean', 'preview', 'serve'], build: { commands: [{ command: ['npx', 'vite', 'build', '--configLoader', 'native'], cwd: 'apps/hybrid' }] }, previewDependsOn: ['codegen', '^codegen', 'build'] },
+            checked: { names: ['build', 'clean', 'preview', 'serve'], build: { commands: [{ command: ['npx', 'vite', 'build', '--configLoader', 'native'], cwd: 'apps/checked' }] }, previewDependsOn: ['codegen', '^codegen', 'build'] },
         });
     });
 });

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-vite';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect, vi } from 'vitest';
 
@@ -63,7 +64,7 @@ describe('declared outputs of build', () => {
         const graph = await workspace.write({ ...files, 'apps/web/vite.config.ts': config }).graph(plugin, options);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.run({ graph, project: 'web', target: 'build' });
+        const { success } = await workspace.execute(runCommands, { graph, project: 'web', target: 'build' });
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
 
@@ -75,9 +76,9 @@ describe('declared outputs of build', () => {
     it('empties the outputPath folder of files an earlier build left before writing', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { build: { ${lib} } };\n`, '.artifacts/vite/web/stale.js': 'export {};\n' }).graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
 
-        await workspace.run({ graph, project: 'web', target: 'build' });
+        const { success } = await workspace.execute(runCommands, { graph, project: 'web', target: 'build' });
 
-        expect(existsSync(join(workspace.root, '.artifacts/vite/web/stale.js'))).toBe(false);
+        expect({ success, stale: existsSync(join(workspace.root, '.artifacts/vite/web/stale.js')) }).toStrictEqual({ success: true, stale: false });
     });
 
     it('infers the outputs without running the configResolved hook a build acts in', async ({ workspace }) => {

@@ -119,13 +119,7 @@ describe('what build hashes', () => {
 
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['web'], targets: ['build'] });
 
-        expect({
-            aggregate: dependencies['web:build']?.map(({ id }) => id),
-            vite: dependencies['web:build--vite']?.map(({ id }) => id).toSorted(),
-        }).toStrictEqual({
-            aggregate: ['web:build--vite'],
-            vite: ['shared:build'],
-        });
+        expect(dependencies['web:build']?.map(({ id }) => id).toSorted()).toStrictEqual(['shared:build']);
     });
 });
 
@@ -162,6 +156,6 @@ describe('resolving the config across graph passes', () => {
         const reused = loads();
         const graph = await workspace.write({ 'tools/vite/base.ts': "export const outDir = 'out';\n" }).graph(plugin);
 
-        expect({ reused, reloaded: loads(), outputs: graph.nodes['web']?.data.targets?.['build--vite']?.outputs }).toStrictEqual({ reused: 1, reloaded: 2, outputs: ['{workspaceRoot}/apps/web/out'] });
+        expect({ reused, reloaded: loads(), outputs: graph.nodes['web']?.data.targets?.['build']?.outputs }).toStrictEqual({ reused: 1, reloaded: 2, outputs: ['{workspaceRoot}/apps/web/out'] });
     });
 });
