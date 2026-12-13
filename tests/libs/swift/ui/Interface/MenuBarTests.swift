@@ -6,7 +6,7 @@ internal import TestSupport
 @testable internal import Interface
 
 @Suite("Windowing MenuBar") struct MenuBarTests {
-    // --- [OPERATIONS] ------------------------------------------------------------------
+    // --- [OPERATIONS]
 
     @Test func statusItemVisibilityProbeClassifiesAllStatesAndNegativeXDisplays() {
         let pid: pid_t = 9001

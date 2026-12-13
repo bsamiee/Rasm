@@ -89,14 +89,14 @@ fn base64_points_decode_little_endian_float32_positions_and_colors(#[case] data_
 #[case::lzf(pcd_rs::DataKind::BinaryCompressed, DataType::Blob)]
 fn pcd_decodes_pcl_packed_float_rgb_and_coordinates(#[case] encoding: pcd_rs::DataKind, #[case] data_type: DataType) -> Result<(), Failure> {
     const HEADER: &str = "# .PCD v0.7\nVERSION 0.7\nFIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\nWIDTH 1\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS 1\nDATA ";
-    // PCD v0.7 TYPE F stores the packed 0x00RRGGBB word as an IEEE-754 float.
+    // PCD v0.7 TYPE F stores the packed 0x00RRGGBB word as an IEEE-754 float
     let packed = f32::from_bits(0x00FF_8040);
     let fields = [1.0_f32, 2.0, 3.0, packed];
     let raw = fields.into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>();
     let bytes = match encoding {
         pcd_rs::DataKind::Ascii => format!("{HEADER}ascii\n1.0 2.0 3.0 {packed:e}\n").into_bytes(),
         pcd_rs::DataKind::Binary => [HEADER.as_bytes(), b"binary\n", &raw].concat(),
-        // LZF literal run: length minus one followed by the literal bytes, with PCD size prefix.
+        // LZF literal run: length minus one followed by the literal bytes, with PCD size prefix
         pcd_rs::DataKind::BinaryCompressed => [HEADER.as_bytes(), b"binary_compressed\n", &17_u32.to_le_bytes(), &16_u32.to_le_bytes(), &[15], &raw].concat(),
     };
     let mut node = Node::new(path("Cloud")?);

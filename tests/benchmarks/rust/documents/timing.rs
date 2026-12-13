@@ -5,7 +5,7 @@ use core::time::Duration;
 use criterion::{BatchSize, Criterion, Throughput};
 use rasm_bench::must;
 
-// --- [MODELS] -------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 pub(crate) struct Runner<'scope>(pub(crate) &'scope mut Criterion);
 
@@ -22,7 +22,7 @@ impl Runner<'_> {
     }
 }
 
-// --- [OPERATIONS] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
 pub(crate) fn criterion() -> Criterion {

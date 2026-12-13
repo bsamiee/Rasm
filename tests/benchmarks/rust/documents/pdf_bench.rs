@@ -4,7 +4,7 @@ use criterion::{criterion_group, criterion_main};
 
 use crate::timing::Runner;
 
-// --- [COMPOSITION] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod pdf;
 mod regime;

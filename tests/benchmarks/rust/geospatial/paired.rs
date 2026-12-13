@@ -7,7 +7,7 @@ use tango_bench::{IntoBenchmarks, benchmark_fn, tango_benchmarks};
 
 use crate::workloads::Scenario;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn hot_paths() -> impl IntoBenchmarks {
     #[cfg(target_os = "macos")]
@@ -27,7 +27,7 @@ fn hot_paths() -> impl IntoBenchmarks {
         .collect::<Vec<_>>()
 }
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod workloads;
 

@@ -5,8 +5,6 @@ private import Caching
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct HostedMenuCardContent<Label: View, Accessory: View>: View {
-    // --- [CONTENT]
-
     let label: Label
     let accessory: Accessory
     var title = ""

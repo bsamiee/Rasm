@@ -74,7 +74,7 @@ class _Imports(cst.CSTTransformer):
         if not self._available(name):
             raise ValueError(f"import {name} is outside the vendored portions")
         binding = alias.evaluated_alias
-        # A nonempty fromlist returns the named module even when its parent already exports a same-named attribute.
+        # A nonempty fromlist returns the named module even when its parent already exports a same-named attribute
         fromlist = ', fromlist=("__name__",)' if binding is not None else ""
         imported = cst.parse_expression(f"__import__({name!r}, globals(){fromlist}, level={len(self._relative)})")
         return cst.Assign((cst.AssignTarget(cst.Name(binding or root)),), imported)

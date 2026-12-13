@@ -11,8 +11,6 @@ namespace Rasm.Testing.Tests;
 
 public sealed class FixturesTests {
 
-    // --- [SETTLEMENT]
-
     [Fact]
     public Task FinishSettlesEachStoreOnceNewestFirstAndKeepsEveryFailure() {
         IXunitTest test = Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);

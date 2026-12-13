@@ -5,7 +5,7 @@ use core::hint::black_box;
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, RusageCounters, assert_digest, must, request_interactive_qos};
 
-// --- [MODELS] -------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Runner<'scope> {
     options: &'scope NativeOptions,
@@ -32,7 +32,7 @@ impl Runner<'_> {
     }
 }
 
-// --- [COMPOSITION] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod pdf;
 mod regime;

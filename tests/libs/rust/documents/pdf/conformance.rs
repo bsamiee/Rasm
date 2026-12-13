@@ -13,12 +13,12 @@ use rstest::rstest;
 
 use crate::{Failure, Missing, base_options, cmyk_intent, rect_fill, simple_page};
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PDFA: &str = "http://www.aiim.org/pdfa/ns/id/";
 const PDFX: &str = "http://www.npes.org/pdfx/ns/id/";
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn drawing() -> Result<Page, Failure> {
     simple_page(Size::new(120.0, 90.0), vec![Layer { name: Arc::from("Body"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 60.0, 50.0), [0.1, 0.3, 0.6])?], .. }])

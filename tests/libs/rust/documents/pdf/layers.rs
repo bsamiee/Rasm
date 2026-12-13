@@ -12,7 +12,7 @@ use rstest::rstest;
 
 use crate::{Failure, Missing, base_options, rect_fill, simple_page, tolerance};
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[rstest]
 #[case::shown(Visibility::Visible, Visibility::Visible, false)]

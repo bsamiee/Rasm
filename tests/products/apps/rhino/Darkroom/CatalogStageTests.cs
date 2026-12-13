@@ -22,6 +22,7 @@ namespace Darkroom.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class CatalogStageTests {
+
     // --- [CLOCKS]
 
     [Theory]

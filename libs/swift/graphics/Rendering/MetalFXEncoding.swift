@@ -195,7 +195,7 @@ public final class TemporalUpscaler: Sendable {
             layout: layout, depth: frame.depth.pixelFormat, motion: frame.motion.pixelFormat, reactiveMask: frame.reactiveMask?.pixelFormat, automaticExposure: automaticExposure,
             jitteredMotion: frame.motionIncludesJitter, outputResolutionMotion: motionExtent != layout.input)
         let queueRevision = history.revision
-        // The graph owns a pending submission. Abandoning it releases the claim without publishing history.
+        // The graph owns a pending submission. Abandoning it releases the claim without publishing history
         let submitted = try state.withLock { state throws(MetalPipelineError) -> Submission in
             switch (state.recording, state.owner) {
             case (.some, _): throw .init(subject: "MetalFX", reason: .invalidPassUsage("A temporal frame is already being recorded"))

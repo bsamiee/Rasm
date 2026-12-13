@@ -7,7 +7,7 @@ use rasm_bench::{NativeOptions, NativeReport, RusageCounters, request_interactiv
 
 use crate::workloads::{Failure, Scenario};
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod workloads;
 

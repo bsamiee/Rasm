@@ -1154,7 +1154,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
     }
 }
 
-// --- [OPERATIONS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func verifyCases<Scenario>(_ scenarios: ArraySlice<Scenario>, perform: (Scenario) async throws -> Void) async throws {
     switch scenarios.first {

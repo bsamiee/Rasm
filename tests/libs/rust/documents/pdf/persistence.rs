@@ -18,7 +18,7 @@ use secrecy::SecretString;
 
 use crate::{Failure, Missing, base_options, rect_fill, simple_page};
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn sample_doc() -> Result<Document, Failure> {
     let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("Base"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 50.0, 50.0), [0.2, 0.4, 0.6])?], .. }])?;

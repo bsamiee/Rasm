@@ -203,7 +203,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
             .Map(id => new SnapReference(value.target.document, id, new ComponentIndex((ComponentIndexType)value.component_kind, value.component_index)));
 }
 
-// --- [NUMBER OPTIONS]
+// --- [NUMBER_OPTIONS]
 
 public sealed class PointOption {
     private readonly Func<GetPoint, IO<Unit>> _attach;

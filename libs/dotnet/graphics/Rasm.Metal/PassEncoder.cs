@@ -892,7 +892,7 @@ internal sealed class CommandScope {
                 using (pass) {
                     pass.Label = name;
                     pass.SetComputePipelineState(pipeline);
-                    // The SDK marshals the bulk texture and residency arguments as NSArray handles, which violate Metal's C-array ABI.
+                    // The SDK marshals the bulk texture and residency arguments as NSArray handles, which violate Metal's C-array ABI
                     System.Array.ForEach(slots, slot => pass.SetTexture(slot.Texture, slot.Index));
                     bindBuffers(pass);
                     fixed (byte* bound = piece.Bound.AsSpan())

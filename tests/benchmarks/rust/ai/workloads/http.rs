@@ -22,7 +22,7 @@ use xxhash_rust::xxh3::xxh3_64;
 use super::{Contention, Outcome, RpcMessage, WORKERS, decode, ordered_digest, require};
 use crate::server::{ASSET_URI, hub};
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Method {
@@ -30,7 +30,7 @@ pub(crate) enum Method {
     Resource,
 }
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct TextItem {
@@ -53,7 +53,7 @@ struct MethodResult {
     contents: Vec<ResourceItem>,
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl Method {
     #[must_use]

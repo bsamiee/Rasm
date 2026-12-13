@@ -27,7 +27,7 @@ use uom::si::linear_number_density::per_inch;
 
 use crate::{Failure, Missing, base_options, line_stroke, rect_fill, simple_page, tolerance};
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn attachment(path: &str, bytes: &[u8]) -> EmbeddedFile {
     EmbeddedFile {

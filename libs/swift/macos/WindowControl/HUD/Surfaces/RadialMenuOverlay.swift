@@ -74,8 +74,6 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor final class RadialMenuOverlayController {
-    // --- [PRESENTATION]
-
     private static let titles = Dictionary(WindowCommandEntity.catalog.map { entity in (entity.command, entity.title) }, uniquingKeysWith: { first, _ in first })
 
     private var configuration: RadialMenuConfiguration

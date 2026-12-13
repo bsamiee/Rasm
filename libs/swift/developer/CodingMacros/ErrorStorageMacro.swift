@@ -12,7 +12,7 @@ public struct ErrorStorageMacro: MemberMacro, Sendable {
         let argument = attribute.arguments?.as(LabeledExprListSyntax.self)?.first?.expression
         let type = argument?.as(MemberAccessExprSyntax.self)
         // Emit the Foundation witnesses on the concrete type. Otherwise clients that import only
-        // its declaring module can select Foundation's default implementations instead.
+        // its declaring module can select Foundation's default implementations instead
         let fields: [VariableDeclSyntax]
         let initializer: InitializerDeclSyntax
         switch (declaration.is(StructDeclSyntax.self), argument, type?.declName.baseName.tokenKind, type?.base) {

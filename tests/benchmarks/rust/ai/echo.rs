@@ -9,14 +9,14 @@ use rmcp::ServiceExt as _;
 use rmcp::service::ServerInitializeError;
 use tokio::task::JoinError;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
 struct Options {
     tag: String,
 }
 
-// --- [ERRORS] ---------------------------------------------------------------------------
+// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum EchoError {
@@ -28,7 +28,7 @@ enum EchoError {
     Join(#[from] JoinError),
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn serve(tag: String) -> Result<(), EchoError> {
     let hub = server::hub(Arc::from(""), Some(Arc::from(tag))).await?;
@@ -38,7 +38,7 @@ async fn serve(tag: String) -> Result<(), EchoError> {
     Ok(())
 }
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod server;
 

@@ -3,7 +3,7 @@ import { Invocation } from '@rasm/shell/analysis/invocation';
 import { Array, Cause, Config, Context, Effect, FileSystem, Layer, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
-// --- [TYPES] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Recorded = { readonly cwd: string; readonly program: string; readonly args: readonly string[]; readonly input: string };
 

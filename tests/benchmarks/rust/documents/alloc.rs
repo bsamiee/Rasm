@@ -13,7 +13,7 @@ use rasm_bench::NeverGrowInPlaceAlloc;
 use rasm_bench::measure_heap;
 use rasm_bench::{NativeOptions, NativeReport, assert_digest, must};
 
-// --- [CONSTANTS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[cfg(not(feature = "heap"))]
 #[global_allocator]
@@ -23,7 +23,7 @@ static ALLOCATOR: NeverGrowInPlaceAlloc = NeverGrowInPlaceAlloc::new(System);
 #[global_allocator]
 static ALLOCATOR: Alloc = Alloc;
 
-// --- [MODELS] -------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Runner<'scope> {
     options: &'scope NativeOptions,
@@ -55,7 +55,7 @@ impl Runner<'_> {
     }
 }
 
-// --- [COMPOSITION] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod pdf;
 mod regime;

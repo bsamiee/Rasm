@@ -16,11 +16,11 @@ use xxhash_rust::xxh3::xxh3_64;
 use super::http::{Method, call, client, payload};
 use super::{Outcome, TRAFFIC_TIMEOUT, decode, ordered_digest, require, settled};
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const CALLS: usize = 1000;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct Snapshot {
@@ -33,7 +33,7 @@ struct ServerEntry {
     starts: u64,
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn expected(upstreams: usize) -> u64 {
     let sample = payload(1024, None);

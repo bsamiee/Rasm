@@ -7,7 +7,7 @@ import Desktop
 @MainActor private final class BoundSpaceRecorder { var count = 0 }
 
 @Suite("Windowing Panels") struct PanelsTests {
-    // --- [OPERATIONS] ------------------------------------------------------------------
+    // --- [OPERATIONS]
 
     @Test func panelArchetypesEncodeDistinctInvariants() {
         let notch = PanelProfile.notch

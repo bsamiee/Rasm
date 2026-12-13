@@ -7,8 +7,6 @@ namespace Rasm.Analyzers.Tests.LanguageExt;
 
 public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAnalyzer> {
 
-    // --- [TYPE_TESTS]
-
     [Fact]
     public Task ReportsCaseTestsOnAWholeErrorAndIgnoresAggregateTestsHeadTestsAndUntypedValues() => VerifyAnalyzerAsync(
         """

@@ -8,7 +8,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Tests;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [TestClass]
 [OSCondition(OperatingSystems.OSX)]

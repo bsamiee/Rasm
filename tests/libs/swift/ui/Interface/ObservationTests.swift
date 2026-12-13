@@ -3,7 +3,7 @@ internal import Testing
 internal import Interface
 
 @Suite("Windowing Observation") struct ObservationTests {
-    // --- [OPERATIONS] ------------------------------------------------------------------
+    // --- [OPERATIONS]
 
     @Test func detachedWindowStateAndChromeHeightMath() {
         let detached = WindowState.detached

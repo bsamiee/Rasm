@@ -23,7 +23,7 @@ use xxhash_rust::xxh3::Xxh3;
 use super::observations::{ANNUAL_HOURS, EpwYear};
 use super::{Failure, Oracle, Regime};
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct AnnualReading {

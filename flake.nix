@@ -232,7 +232,7 @@
             '';
           };
 
-          # --- [GRAMMARS] -------------------------------------------------------------------
+          # --- [GRAMMARS]
 
           grammarSources = {
             python = ./tools/ast-grep/grammars/python.js;

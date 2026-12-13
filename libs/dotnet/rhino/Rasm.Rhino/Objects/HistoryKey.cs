@@ -56,7 +56,7 @@ public static class HistoryKey {
     public static HistoryKey<Seq<Guid>> Guids(int id) =>
         Plain((record, values) => record.SetGuids(id, values), data => (data.TryGetGuids(id, out Guid[] values), values)).Map(toSeq, static values => [.. values]);
 
-    // --- [NATIVE VALUES]
+    // --- [NATIVE_VALUES]
 
     [SupportedOSPlatform("macos")]
     public static unsafe HistoryKey<Seq<Transform>> Transforms(int id) =>

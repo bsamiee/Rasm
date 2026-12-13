@@ -6,7 +6,7 @@ use rasm_bench::must;
 
 use crate::workloads::Scenario;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn run(scenarios: impl IntoIterator<Item = Scenario>) {
     #[cfg(target_os = "macos")]

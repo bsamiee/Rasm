@@ -351,7 +351,7 @@ impl Environment {
                 let flakenv = Invocation::new(program.as_str(), ["export", "json"]);
                 let overlay = flakenv.decode(&held.folder, &flakenv.run(&held).await?)?;
                 held.apply_overlay(overlay);
-                // Keep the selected toolchain alive while the session owns this adapter.
+                // Keep the selected toolchain alive while the session owns this adapter
                 let profile = held.variables.remove(OsStr::new("_FLAKENV_GCROOT"));
                 held.profile = OptionFuture::from(profile.map(fs_err::tokio::File::open)).await.transpose()?;
             }

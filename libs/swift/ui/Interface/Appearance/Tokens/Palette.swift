@@ -83,7 +83,7 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
                     let washes = washes.map { wash in wash.color(in: environment) }
                     let backdrops = grounds.flatMap { ground in [ground] + washes.map { wash in wash.composited(over: ground) } }
                     let promoted = requirement.promoted(for: contrast)
-                    // AppKit differentiates labels by opacity. Forcing them opaque erases the hierarchy.
+                    // AppKit differentiates labels by opacity. Forcing them opaque erases the hierarchy
                     let candidate: PerceptualColor =
                         switch opaque {
                         case let fallback? where preferred.alpha < 1 && !preferred.meetsMinimum(against: backdrops, requirement: promoted): fallback.color(in: environment)
@@ -248,7 +248,7 @@ public struct Palette: Equatable, Hashable, Sendable {
 
     // --- [STORAGE]
 
-    // Materialize AppKit roles together. Authored colors still resolve in their view's environment.
+    // Materialize AppKit roles together. Authored colors still resolve in their view's environment
     struct SystemColors: Hashable, Sendable {
         let native: [Role: AdaptiveColor]
         private(set) var colors: [Role: AdaptiveColor] = [:]

@@ -210,17 +210,17 @@ public static class Appearance {
     public static ApplicationSetting<bool> DragStartsWindowSelection { get; } = new("Mouse", nameof(DragStartsWindowSelection));
     public static ApplicationSetting<bool> PickingIgnoresGrouping { get; } = new("Mouse", nameof(PickingIgnoresGrouping));
 
-    // --- [MODELING AIDS]
+    // --- [MODELING_AIDS]
 
     public static ApplicationSetting<bool> ShowOrthoHashMarks { get; } = new("ModelAid", nameof(ShowOrthoHashMarks));
     public static ApplicationSetting<bool> DominantOrtho { get; } = new("ModelAid", nameof(DominantOrtho));
     public static ApplicationSetting<bool> OrthoUseZ { get; } = new("ModelAid", nameof(OrthoUseZ));
 
-    // --- [SMART TRACK]
+    // --- [SMART_TRACK]
 
     public static ApplicationSetting<bool> AutoHideGuides { get; } = new("SmartTrack", nameof(AutoHideGuides));
 
-    // --- [VIEWPORT APPEARANCE]
+    // --- [VIEWPORT_APPEARANCE]
 
     public static ApplicationSetting<int> DirectionArrowThickness { get; } = new("Appearance", nameof(DirectionArrowThickness));
 

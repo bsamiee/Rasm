@@ -62,7 +62,7 @@ public abstract partial record ObjectTarget {
     // --- [RESOLUTION]
 
     internal static Seq<RhinoObject> All(ObjectTable table, ObjectType types) {
-        // Definition objects live in a separate native iterator from normal, locked and hidden objects.
+        // Definition objects live in a separate native iterator from normal, locked and hidden objects
         IEnumerable<RhinoObject> Members(bool definition) => table.GetObjectList(new ObjectEnumeratorSettings {
             ObjectTypeFilter = types, ReferenceObjects = true, IncludeLights = types.HasFlag(ObjectType.Light),
             NormalObjects = !definition, LockedObjects = !definition, HiddenObjects = !definition, IdefObjects = definition,

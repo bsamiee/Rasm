@@ -9,11 +9,11 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const ASSET_URI: &str = "bench://asset/text";
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Echo {
@@ -39,7 +39,7 @@ impl Asset {
     }
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) async fn hub(payload: Arc<str>, tag: Option<Arc<str>>) -> Result<Arc<Hub<Router<Asset>>>, McpError> {
     Hub::routed(Implementation::new("bench-asset", "1"), Settings { .. }, async |routers: Routers<Asset>| {

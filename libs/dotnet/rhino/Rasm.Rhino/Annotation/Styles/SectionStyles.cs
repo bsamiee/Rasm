@@ -38,7 +38,7 @@ public static class SectionStyles {
         HashSet<int> lines = Removed(plan.Linetypes);
         return Kind with {
             Delete = (doc, row) => {
-                // Rhino checks table links even on deleted section styles. Release only links being pruned in this undo record.
+                // Rhino checks table links even on deleted section styles. Release only links being pruned in this undo record
                 using SectionStyle detached = new(row) {
                     HatchIndex = hatches.Contains(row.HatchIndex) ? RhinoMath.UnsetIntIndex : row.HatchIndex,
                     BoundaryLinetypeIndex = lines.Contains(row.BoundaryLinetypeIndex) ? RhinoMath.UnsetIntIndex : row.BoundaryLinetypeIndex,

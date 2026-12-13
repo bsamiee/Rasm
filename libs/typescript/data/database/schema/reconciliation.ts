@@ -361,8 +361,6 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DIFF]
-
 const matchLive = <R extends ObservedTable['columns'][number], D extends { readonly identity: Identity }>(live: readonly R[], { retired, declared, nameOf }: { readonly retired: readonly string[]; readonly declared: readonly D[]; readonly nameOf: (item: D) => string }) => {
     const generations = Map.groupBy(retired, Function.identity);
     const [active, retiring] = Array.partition(live, (row) => {

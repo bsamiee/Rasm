@@ -8,7 +8,7 @@ use rasm_bench::{assert_digest, must};
 
 use crate::workloads::{Case, relay};
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn run(criterion: &mut Criterion, cases: impl Iterator<Item = Case>, echo_executable: &str, scratch: &Path) {
     #[cfg(target_os = "macos")]

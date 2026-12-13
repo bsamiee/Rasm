@@ -11,7 +11,7 @@ use uom::si::length::meter;
 
 use crate::{Failure, Missing};
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn polygon(points: &[(f64, f64)]) -> Polygon<f64> { Polygon::new(LineString::from(points.to_vec()), Vec::new()) }
 

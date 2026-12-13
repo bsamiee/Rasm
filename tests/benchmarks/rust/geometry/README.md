@@ -2,13 +2,13 @@
 
 Criterion, moving-allocation/DHAT, process-counter, and Tango targets share 31 workload definitions and independent geometric checks. Fixture construction and correctness checks run outside measurements. Criterion and process counters exclude result destruction; the Tango sampler and allocation target include it, the latter to verify that no heap storage remains live.
 
-| Domain | Scales | Workloads |
-| --- | --- | --- |
-| Mesh | 972 / 49,152 triangles; 50,000 triangles | Overlapping, coplanar and sliver CSG; decimation to 5,000 triangles; 10 / 200 section planes |
-| Proximity | 256 / 16,384 boxes; 1,000 / 100,000 rays; 5,000 / 100,000 points; 512 / 8,192 boxes | BVH construction, coherent and shuffled ray hits, rigid ICP, sparse and dense clustered clashes |
-| Planar | 100 / 10,000 vertices; 9 / 144 islands | Acute-corner offsets, triangulation with nested holes |
-| Implicit | 32³ / 128³ | SDF sampling and dual contouring |
-| Form finding | 500 / 10,000 nodes | Cable-net relaxation against an independently generated equilibrium |
+| [INDEX] | [DOMAIN]     | [SCALES]                                                                            | [WORKLOADS]                                                                                     |
+| :-----: | :----------- | :---------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+|  [01]   | Mesh         | 972 / 49,152 triangles; 50,000 triangles                                            | Overlapping, coplanar and sliver CSG; decimation to 5,000 triangles; 10 / 200 section planes    |
+|  [02]   | Proximity    | 256 / 16,384 boxes; 1,000 / 100,000 rays; 5,000 / 100,000 points; 512 / 8,192 boxes | BVH construction, coherent and shuffled ray hits, rigid ICP, sparse and dense clustered clashes |
+|  [03]   | Planar       | 100 / 10,000 vertices; 9 / 144 islands                                              | Acute-corner offsets, triangulation with nested holes                                           |
+|  [04]   | Implicit     | 32³ / 128³                                                                          | SDF sampling and dual contouring                                                                |
+|  [05]   | Form finding | 500 / 10,000 nodes                                                                  | Cable-net relaxation against an independently generated equilibrium                             |
 
 CSG checks watertight Euler characteristic, analytic volume and surface area. Plane sections check closed-loop endpoints, lengths and analytic radii. BVH checks all leaf identities and bounds, and rays check hit IDs, points, normals and times against the grid fixture. ICP checks recovery of a known translation and rotation; clashes check pair identities and penetration depths. Constrained triangulation checks analytic area, Euler face count and site ownership. Cable-net relaxation checks the prescribed equilibrium, free-node residuals, support reactions and member lengths and forces.
 

@@ -135,7 +135,7 @@ package enum MultitouchDevice {
             }
         default: break
         }
-        // Observe frames without consuming system gestures.
+        // Observe frames without consuming system gestures
         return 0
     }
 
@@ -171,11 +171,11 @@ package enum MultitouchDevice {
         let registered: Result<Void, WindowServerError> = unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(subject: subject, reason: .refused))
         try registered.get()
         let close = { @Sendable in
-            // Stop delivery before mutating the native callback table.
+            // Stop delivery before mutating the native callback table
             let status = stop(device)
             switch (status, isRunning(device)) {
             case (KERN_SUCCESS, _), (kIOReturnNotOpen, false):
-                // False means the callback is already absent for this nonnull device.
+                // False means the callback is already absent for this nonnull device
                 _ = unsafe unregister(device, frameCallback)
                 return true
             default: return false

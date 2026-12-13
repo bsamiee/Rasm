@@ -1144,7 +1144,7 @@ private struct ScrollHostRepresentable<Content: View, LeadingGutter: View, Trail
             }
         }
 
-        // An unconstrained fittingSize uses the ideal line count, clipping rows that wrap at the actual viewport width.
+        // An unconstrained fittingSize uses the ideal line count, clipping rows that wrap at the actual viewport width
         func height(for width: CGFloat) -> CGFloat? {
             guard width.isFinite, width > 0 else { return nil }
             return document?.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height

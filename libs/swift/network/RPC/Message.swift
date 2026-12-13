@@ -13,8 +13,6 @@ enum ControlMessage: String {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Message<Payload: Sendable, Fault: Sendable>: Sendable {
-    // --- [ENVELOPE]
-
     enum Body: Sendable {
         case call(id: JSONValue?, method: String, params: Payload?)
         case result(id: JSONValue, value: Payload, chunk: Bool)

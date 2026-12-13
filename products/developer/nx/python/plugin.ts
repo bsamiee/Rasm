@@ -124,14 +124,14 @@ const plugin = Plugin({
         const skippedPytest = (context.options.skipPytest ?? []).map((pattern) => Glob.make(pattern, { dot: true }));
         const configRoots = context.configFiles.map(posix.dirname);
         const [shallowest = '.'] = Array.sortWith(configRoots, (at) => NxWorkspace.ancestors(at).length, Order.Number);
-        // The wheel cache path identifies the pinned native toolchain. Account for explicit native overrides as well.
+        // The wheel cache path identifies the pinned native toolchain. Account for explicit native overrides as well
         const pythonEnvironment = UV_ENVIRONMENT.map((name) => env[name] ?? '');
         const loaded = yield* Effect.forEach(
             context.configFiles,
             Effect.fnUntraced(function* (lock: string) {
                 const uv = ['uv', '--color', 'never', 'workspace'] as const;
                 const lockFolder = join(context.workspaceRoot, posix.dirname(lock));
-                // Metadata can inspect an existing project environment even without --sync. This analysis only reads the lock.
+                // Metadata can inspect an existing project environment even without --sync. This analysis only reads the lock
                 const reply = yield* Effect.result(run([...uv, 'metadata', '--project', '.', '--frozen', '--output-version', METADATA_VERSION, '--quiet'], { cwd: lockFolder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } }));
                 const metadata: Metadata = yield* Result.match(reply, {
                     onSuccess: ({ stdout }) => Schema.decodeEffect(MetadataJson)(stdout),
@@ -275,7 +275,7 @@ const plugin = Plugin({
                                 const selection = allPackages ? ['--all-packages'] : ['--package', member.name];
                                 const groups = group === undefined ? [] : (allPackages ? workspaceGroups : [group]).filter(({ name }) => name === group.name).map(Struct.get('id'));
                                 const selected = shadowed ? members.map(Struct.get('id')).flatMap(extras) : entryIds;
-                                // Filesets select affected tasks. Nx omits directory symlinks from their task hashes.
+                                // Filesets select affected tasks. Nx omits directory symlinks from their task hashes
                                 const importInputs = Array.dedupe(Iterator.from(reach([...selected, ...groups])).flatMap((id) => manifests[id]?.editables ?? [])).flatMap((directory) => [
                                     NxWorkspace.fileset(directory, '**', '*'),
                                     { runtime: ['node', '--eval', EDITABLE_LINKS, '--', directory].map(quoteShellArg).join(' ') },

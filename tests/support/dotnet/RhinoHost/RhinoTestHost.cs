@@ -97,8 +97,6 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
 public static class RhinoProcess {
 
-    // --- [LIFETIME]
-
     private const string HostKind = "test";
 
     private static readonly ManualResetEventSlim s_requested = new();

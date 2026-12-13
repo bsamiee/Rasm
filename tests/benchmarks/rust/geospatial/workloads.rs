@@ -7,7 +7,7 @@ use nonempty_collections::NEVec;
 use observations::{Comfort, EpwYear, Grid};
 use rasm_proximity::ProximityError;
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Regime {
@@ -26,7 +26,7 @@ impl Regime {
     }
 }
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Scenario {
@@ -126,7 +126,7 @@ enum Prepared {
     Frame(FrameBatch),
 }
 
-// --- [ERRORS] ---------------------------------------------------------------------------
+// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 pub(crate) enum Oracle {
@@ -216,7 +216,7 @@ pub(crate) enum Failure {
     Oracle(#[from] Oracle),
 }
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod coordinates;
 mod exposure;

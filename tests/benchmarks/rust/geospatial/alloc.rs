@@ -8,12 +8,12 @@ use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc};
 
 use crate::workloads::{Failure, Scenario};
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[global_allocator]
 static ALLOCATOR: NeverGrowInPlaceAlloc<System> = NeverGrowInPlaceAlloc::new(System);
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod workloads;
 

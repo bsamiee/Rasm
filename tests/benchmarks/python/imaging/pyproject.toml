@@ -6,8 +6,6 @@ version         = "0.1.0"
 requires-python = "==3.13.*"
 
 dependencies = [
-    # --- [CORE]
-
     "colour-science",            # Published Digital SG patch chromaticities and XYZ/RGB conversion
     "expression",                # Result and Option combinators
     "msgspec",                   # Queue and progress schema codecs

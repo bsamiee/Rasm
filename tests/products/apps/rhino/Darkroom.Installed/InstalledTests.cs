@@ -12,6 +12,7 @@ namespace Darkroom.Installed.Tests;
 
 [Trait("Category", "E2E")]
 public sealed class InstalledTests(ITestOutputHelper output) {
+
     // --- [QUEUE_AND_REPLAY]
 
     [Fact]

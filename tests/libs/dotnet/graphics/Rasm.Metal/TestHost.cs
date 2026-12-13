@@ -2,7 +2,7 @@ using Metal;
 
 namespace Rasm.Metal.Tests;
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class TestHost {
     private static async Task<int> Main(string[] args) {

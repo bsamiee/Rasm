@@ -14,7 +14,7 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use self::http::Method;
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) type Outcome<T> = Result<T, AiBenchError>;
 
@@ -24,12 +24,12 @@ pub(crate) enum Contention {
     Busy,
 }
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TRAFFIC_TIMEOUT: Duration = Duration::from_secs(120);
 const WORKERS: usize = 4;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct RpcMessage<T> {
@@ -96,7 +96,7 @@ impl Case {
     }
 }
 
-// --- [ERRORS] ---------------------------------------------------------------------------
+// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AiBenchError {
@@ -133,7 +133,7 @@ pub(crate) enum AiBenchError {
     },
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn require<M>(condition: bool, message: impl FnOnce() -> M) -> Outcome<()>
 where M: Into<String> {
@@ -159,7 +159,7 @@ fn settled<T>(result: Result<Outcome<T>, time::error::Elapsed>, cleanup: Outcome
 
 fn ordered_digest(hashes: impl IntoIterator<Item = u64>) -> u64 { digest_chunks((0_u64..).zip(hashes).flat_map(|(id, value)| [id.to_le_bytes(), value.to_le_bytes()])) }
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod debugger;
 mod http;

@@ -5,7 +5,7 @@ use std::path::Path;
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, RusageCounters, must};
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod native;
 mod server;

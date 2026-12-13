@@ -16,7 +16,6 @@ from rasm.testing import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
 # --- [SITE_VALIDATION]
 
 

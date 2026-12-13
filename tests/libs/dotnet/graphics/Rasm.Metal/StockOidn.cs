@@ -6,7 +6,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Tests;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record StockOidnOptions(
     string FilterType = "RT",
@@ -16,7 +16,7 @@ internal sealed record StockOidnOptions(
     bool Directional = false,
     DenoiseQuality? Quality = null);
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class StockOidn {
 

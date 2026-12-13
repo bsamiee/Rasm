@@ -18,6 +18,7 @@ namespace Darkroom.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ChainStateTests {
+
     // --- [CATALOG]
 
     [Fact]

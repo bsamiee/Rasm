@@ -7,7 +7,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Tests;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed partial class MetalTests {
 

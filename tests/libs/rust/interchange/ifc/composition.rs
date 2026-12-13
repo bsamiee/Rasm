@@ -147,7 +147,7 @@ fn compose_partial_collects_missing_targets_and_deep_chain_eq_and_drop_are_itera
     let m2 = composed(layer("deep2", IndexMap::new(), nodes))?;
     let root = m1.head("N0").ok_or(Failure::Missing(Missing::ChainRoot))?;
     let other = m2.head("N0").ok_or(Failure::Missing(Missing::IndependentlyComposedChainRoot))?;
-    // Avoid recursive Debug formatting on a failed assertion of a deep graph.
+    // Avoid recursive Debug formatting on a failed assertion of a deep graph
     assert!(root == other, "independent composed chains differ");
     let tail = path(&format!("N{}", depth - 1))?;
     assert_eq!(m1.ancestors(&tail).count(), depth - 1);

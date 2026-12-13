@@ -5,7 +5,7 @@ use rasm_bench::{BenchError, NativeOptions, NativeReport, assert_digest};
 
 use crate::workloads::{AiBenchError, Case, Outcome};
 
-// --- [ERRORS] ---------------------------------------------------------------------------
+// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum NativeError {
@@ -23,7 +23,7 @@ pub(crate) enum NativeError {
     },
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn run<S>(
     measure: impl Fn(Case, &str, &Path) -> Outcome<(u64, S)>,

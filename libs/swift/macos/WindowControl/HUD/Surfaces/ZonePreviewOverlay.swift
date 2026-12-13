@@ -126,8 +126,6 @@ struct ZonePreviewEntrance {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor public final class ZonePreviewOverlayController {
-    // --- [PRESENTATION]
-
     public var configuration: ZonePreviewConfiguration { didSet { refresh() } }
     private let makePanel: @MainActor () -> SurfacePanelWindow
     private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void

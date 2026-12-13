@@ -88,8 +88,6 @@ public static class RhinoBenchHost {
 
 public static class RhinoBenchProcess {
 
-    // --- [LIFETIME]
-
     private const string HostKind = "benchmark";
 
     private static readonly ManualResetEventSlim s_requested = new();

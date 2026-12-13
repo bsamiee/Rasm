@@ -1188,6 +1188,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
     }
 
     // --- [SUBMISSION]
+
     private func submit(_ passes: [Pass], using renderer: Renderer, bundle: Bundle?, tick: SurfaceTick, on ring: FrameRing, clock: SurfaceRenderClock, state: State? = nil) throws(MetalPipelineError) {
         let presentation = configuration.presentation
         let observe: () -> Void = { [self] in

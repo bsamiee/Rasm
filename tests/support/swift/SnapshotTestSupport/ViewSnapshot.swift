@@ -6,15 +6,15 @@ package import SwiftUI
 internal import QuartzCore
 internal import TestSupport
 
-// --- [TYPES] -----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @objc private protocol SubtreeDescribing { @objc(_subtreeDescription) optional func subtreeDescription() -> String? }
 
-// --- [CONSTANTS] -------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let defaultSnapshotScale: CGFloat = 2.0
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 package struct ViewSnapshotEnvironment: Equatable, Sendable {
     // --- [TYPES]
@@ -116,7 +116,7 @@ package struct ViewSnapshotEnvironment: Equatable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSView {
     @MainActor package func rasterizedImage(scale: CGFloat = defaultSnapshotScale) -> NSImage {

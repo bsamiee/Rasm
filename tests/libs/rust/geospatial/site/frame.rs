@@ -15,7 +15,7 @@ use uom::si::ratio::ratio;
 
 use crate::Failure;
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[property_test]
 fn grid_and_site_frame_matrices_are_inverses(

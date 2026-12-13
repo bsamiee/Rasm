@@ -6,12 +6,12 @@ use std::path::Path;
 use clap::Parser as _;
 use rasm_bench::{CountingAlloc, NativeOptions, NativeReport, must};
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[global_allocator]
 static ALLOCATOR: CountingAlloc = CountingAlloc::new(System);
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod native;
 mod server;

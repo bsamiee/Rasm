@@ -33,6 +33,7 @@ const aimed = ({ held }: Target, rows: readonly Instance[]) =>
         Option.filter(({ instance }) => Record.has(Instance.running(rows), instance)),
         Option.match({ onNone: () => ({}), onSome: ({ instance }) => ({ target: instance }) }),
     );
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Applications = {

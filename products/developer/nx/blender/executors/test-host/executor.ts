@@ -20,6 +20,7 @@ const MODES = {
     viewport: { glob: 'bench_*.py', group: 'bench', benchmark: true },
 } as const;
 const GPU_AUTO: Record.ReadonlyRecord<string, 'metal' | 'vulkan'> = { darwin: 'metal', linux: 'vulkan' };
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Totals = Schema.Struct({ tests: Schema.FiniteFromString, skipped: Schema.FiniteFromString, failures: Schema.FiniteFromString, errors: Schema.FiniteFromString });

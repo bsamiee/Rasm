@@ -6,7 +6,7 @@ internal import Testing
 @testable internal import Interface
 
 @Suite("Windowing Workbench") struct WorkbenchTests {
-    // --- [OPERATIONS] ------------------------------------------------------------------
+    // --- [OPERATIONS]
 
     @Test func splitTreeMutationsEqualizeZoomAndPreserveNormalizedArea() throws {
         var tree = SplitTree<String>(pane: "A")

@@ -281,8 +281,6 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
         Session.Run(held.Traverse(present => effect(present, subject)).As().Map(static ran => ran.IsSome), failed: false, member);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [READINGS] ------------------------------------------------------------------------
 
 public sealed record SnapshotClient(Guid Id, string Name, string Category, bool Enabled, bool PartialRestore);
@@ -359,7 +357,7 @@ public static class Snapshots {
         DocumentRows.Receive(context, () => new SnapshotThumbnail(image->width, image->height,
             new ReadOnlySpan<uint>(image->pixels, checked(image->width * image->height)).ToArray()));
 
-    // --- [CLIENTS AND TEXT]
+    // --- [CLIENTS_AND_TEXT]
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<SnapshotClient>> Clients(RhinoDoc doc, SnapshotName name) =>
