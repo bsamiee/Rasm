@@ -74,7 +74,7 @@ Each checker reads one kind of input and owns defects visible in it:
 
 | [INDEX] | [CHECKER]                    | [READS]                             | [OWNS]                                                    |
 | :-----: | :--------------------------- | :---------------------------------- | :-------------------------------------------------------- |
-|  [01]   | `tsc` (`@typescript/native`) | Program of one tsconfig             | Types, emit, unresolved names, unused locals              |
+|  [01]   | `tsc` (`@typescript/native`) | Program of one tsconfig             | Types, emit, unresolved names                             |
 |  [02]   | `oxlint`                     | One file, its types through `tsrs`  | Language, import, promise, test, and `effecttsgo` defects |
 |  [03]   | `@rasm/oxlint`               | One file, its scopes                | Aliasing, indirection, module shape, Effect composition   |
 |  [04]   | `oxfmt`                      | One file                            | Layout and import order                                   |
@@ -85,7 +85,7 @@ Each checker reads one kind of input and owns defects visible in it:
 |  [09]   | `publint`                    | Packed archive                      | `exports`, `imports`, and entry files a consumer resolves |
 |  [10]   | `nx conformance:check`       | Project graph, manifests, configs   | Dependency direction, targets, tsconfig and export maps   |
 
-`.config/oxlint.config.ts` turns every category on as an error and extends the `@rasm/oxlint` `strict` preset, so new native rules report at each upgrade and each `off` row states a decision:
+`.config/oxlint.config.ts` turns every category on as an error and extends `@rasm/oxlint/plugin.config`, which turns every `@rasm/oxlint` rule on, so new rules report at each upgrade and each `off` row states a decision:
 
 | [INDEX] | [ROWS_OFF]                                                          | [REASON]                                                          |
 | :-----: | :------------------------------------------------------------------ | :---------------------------------------------------------------- |
@@ -142,7 +142,7 @@ Oxlint runs JavaScript rules under its own costs and limits:
 |  [02]   | Wildcard and field selectors visit every node                    | Selectors ending in a node type                              |
 |  [03]   | Scope analysis runs once per file, at first read                 | Scopes read after a syntax test passes                       |
 |  [04]   | `createOnce` refuses `options` and `sourceCode` while it runs    | `create`, with equal speed                                   |
-|  [05]   | Rules receive syntax and scopes without types                    | `effecttsgo` or type-aware native rule for a type fact       |
+|  [05]   | Rules receive syntax and scopes without types                    | `effecttsgo` or type-aware native rule, else no rule         |
 |  [06]   | Plugin modules load in every run, and editors lint file by file  | No `effect` import, whose load outweighs most rules          |
 
 ### [03.3]-[STYLESHEETS]
