@@ -3,7 +3,7 @@ import { workspaceRoot } from '@nx/devkit';
 import { DnsRecord, getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2BucketLifecycle, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
 import { iam, projects, serviceaccount } from '@pulumi/gcp';
 import github from '@pulumi/github';
-import { getVaultOutput, Item, Provider as OnePassword } from '@pulumi/onepassword';
+import { getVaultOutput, Item, Provider } from '@pulumi/onepassword';
 import { type Input, interpolate, type Output, jsonStringify, secret } from '@pulumi/pulumi';
 import { Acl, DeviceKey, DnsPreferences, getDevices, TailnetSettings } from '@pulumi/tailscale';
 import { Config, Environment, getSecretsOutput, Project, Secret, SecretsSyncGithubActions, type SecretsSyncGithubActionsArgs, Webhook } from '@pulumi/doppler';
@@ -249,9 +249,9 @@ class Repository extends Data.Class<{
                         },
                     ];
                 });
-                const onePassword = new OnePassword('tokens', { serviceAccountToken: secret(serviceAccountToken) });
+                const onePassword = new Provider('tokens', { serviceAccountToken: secret(serviceAccountToken) });
                 const vault = getVaultOutput({ name: tokenVault }, { provider: onePassword }).uuid;
-                const vaulted = (title: string, { endpoint, accessKeyId, secretAccessKey }: ReturnType<typeof R2Credentials>) => new Item(title, { vault, title, category: 'login', username: accessKeyId, password: secretAccessKey, url: endpoint.origin }, { provider: onePassword }).title;
+                const vaulted = (title: string, keys: ReturnType<typeof R2Credentials>) => new Item(title, { vault, title, category: 'login', username: keys.accessKeyId, password: keys.secretAccessKey, url: keys.endpoint.origin }, { provider: onePassword }).title;
                 const nixCacheBucket = new R2Bucket('nix-cache', { accountId, name: 'nix-cache' }, { protect: true });
                 const nixCacheKeys = R2Credentials('nix-cache-r2', { buckets: [nixCacheBucket], access: ['Read', 'Write'], title: 'nix-cache R2' });
                 const ciSecrets = { NIX_CACHE_R2_ACCESS_KEY: nixCacheKeys.accessKeyId, NIX_CACHE_R2_SECRET_KEY: nixCacheKeys.secretAccessKey, NIX_CACHE_SIGNING_KEY: secret(signingKey) };
