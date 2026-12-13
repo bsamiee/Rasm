@@ -1,4 +1,4 @@
-internal import Color
+public import Color
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout

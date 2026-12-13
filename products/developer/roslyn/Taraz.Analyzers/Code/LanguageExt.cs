@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
@@ -729,10 +730,11 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
         ImmutableArray<IMethodSymbol> reads = [
             .. package.Atoms.SelectMany(static owner => Members(owner, "Find", "FindSeq", "FindVersion", "ContainsKey", "Peek", "HeadOrNone", "ToHashMap", "ToSeq", "ToDictionary")),
         ];
-        ImmutableArray<IPropertySymbol> values = [
-            .. package.Atoms.SelectMany(static owner => new[] { "Value", "Item", "Keys", "Values", "Count", "Head", "IsEmpty" }
-                .SelectMany(owner.GetMembers).OfType<IPropertySymbol>()),
-        ];
+        ImmutableArray<string> observations = ["Value", "Item", "Keys", "Values", "Count", "Head", "IsEmpty"];
+        ImmutableArray<IPropertySymbol> values = [.. from owner in package.Atoms
+                                                   from name in observations
+                                                   from property in owner.GetMembers(name).OfType<IPropertySymbol>()
+                                                   select property];
         bool SameCell(ControlFlow.Value? first, ControlFlow.Value? second, CancellationToken token)
             => (first, second) switch {
                 (null, null) => true,
@@ -763,7 +765,7 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
             };
         IOperation? Read(IInvocationOperation call, IOperation receiver, CancellationToken token)
             => ControlFlow.Trace<ControlFlow.Value, IOperation>(
-                call.Arguments.Where(argument => argument.Value != receiver).Select(argument => ControlFlow.At(argument.Value)),
+                call.Arguments.Where(argument => argument.Value != receiver).Select(static argument => ControlFlow.At(argument.Value)),
                 current => current.Operation switch {
                     var operation when Source(operation) is { } held && SameCell(current.With(held), ControlFlow.At(receiver), token) => ([], [operation]),
                     ILocalReferenceOperation => (flow.Values(current, [call], token).Where(static source => source.HasValue).Select(static source => source.Value), []),

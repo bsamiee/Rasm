@@ -652,7 +652,7 @@ public final class RasterCache: Sendable {
         return try await prepare(key) { () async throws(RenderingError) in
             let image = revision.image()
             let longest = max(width, height)
-            let scale: CGFloat = longest > editBakeDimensionLimit ? CGFloat(editBakeDimensionLimit) / CGFloat(longest) : 1
+            let scale: CGFloat = longest > self.editBakeDimensionLimit ? CGFloat(self.editBakeDimensionLimit) / CGFloat(longest) : 1
             let targetWidth = max(1, Int((CGFloat(width) * scale).rounded()))
             let targetHeight = max(1, Int((CGFloat(height) * scale).rounded()))
             let prepared = scale < 1 ? image.transformed(by: CGAffineTransform(scaleX: scale, y: scale), highQualityDownsample: true) : image

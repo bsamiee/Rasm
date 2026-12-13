@@ -205,8 +205,7 @@ public enum ParticleLayers: Sendable {
             where source === prepared.source && target === prepared.target && prepared.sourceRevision == sourceRevision && prepared.targetRevision == targetRevision && prepared.extent == extent
                 && prepared.spacing == spacing:
                 prepared.layout
-            case .preparedCoverage:
-                throw RenderingError(.unmet(.parameters))
+            case .preparedCoverage: throw RenderingError(.unmet(.parameters))
             }
         let limit = particleLimit(on: device)
         let pairing: (count: Int, mode: UInt32, halfSlots: UInt32, argument: Pass.Argument, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?) =
@@ -290,9 +289,7 @@ public enum ParticleLayers: Sendable {
     }
 
     /// Last bitonic stage clears its direction mask, as both image blocks finish descending and no comparison crosses their boundary
-    private static func sortImagePoints(
-        _ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32
-    ) -> [Pass] {
+    private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) -> [Pass] {
         let halfSlots = keys.halfSlots
         let stages = halfSlots.trailingZeroBitCount
         let ordering = SIMD4(UInt32(halfSlots), order.rawValue, UInt32(imageParticleVertices), groupWidth)
@@ -306,8 +303,7 @@ public enum ParticleLayers: Sendable {
                 "descending_key_sort", buffers: [.buffer(keys.buffer), .value(SIMD2(UInt32(1) << step, directionMask))], grid: .threads(MTLSize(width: halfSlots, height: 1, depth: 1)))
         }
         let coverageBindings: [Pass.Argument] = [
-            .buffer(keys.buffer), .value(ordering), .buffer(keys.buffer, offset: keys.drawOffset), .buffer(keys.buffer, offset: keys.countsOffset),
-            .buffer(keys.buffer, offset: keys.dispatchOffset)
+            .buffer(keys.buffer), .value(ordering), .buffer(keys.buffer, offset: keys.drawOffset), .buffer(keys.buffer, offset: keys.countsOffset), .buffer(keys.buffer, offset: keys.dispatchOffset)
         ]
         let publish = EffectLibrary.pass("image_particle_coverage", buffers: coverageBindings, grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
         return [evaluate] + passes + [publish]
@@ -456,7 +452,7 @@ public enum ParticleLayers: Sendable {
         try graph.renderPass(descriptor: descriptor, label: functions.vertex, usages: usages + [indirectUsage].compactMap(\.self)) { scope throws(RenderingError) in
             switch drawing {
             case nil: ()
-            case let (pipeline, table)?:
+            case (let pipeline, let table)?:
                 scope.setRenderPipelineState(pipeline)
                 scope.setArgumentTable(table, atStages: .vertex)
                 switch indirect {

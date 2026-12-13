@@ -393,7 +393,8 @@ public final class Renderer: Sendable {
         for (encoding, passes) in ordered.chunked(on: \.encoding) {
             switch encoding {
             case .compute: try encodeCompute(Array(passes), into: &graph, label: label)
-            case .standalone: try passes.forEach { pass throws(RenderingError) in try pass.encode(into: &graph) }
+            case .standalone:
+                for pass in passes { try pass.encode(into: &graph) }
             }
         }
     }

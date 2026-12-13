@@ -56,8 +56,8 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
 
         fileprivate var simulationConstants: FunctionConstants {
             let optional: [(Int, FunctionConstantValue?)] = [
-                (3, curlScale.map(FunctionConstantValue.float)), (5, flocking.map { .float($0.radius) }), (6, flocking.map { .float($0.separation) }),
-                (7, flocking.map { .float($0.alignment) }), (8, flocking.map { .float($0.cohesion) })
+                (3, curlScale.map(FunctionConstantValue.float)), (5, flocking.map { .float($0.radius) }), (6, flocking.map { .float($0.separation) }), (7, flocking.map { .float($0.alignment) }),
+                (8, flocking.map { .float($0.cohesion) })
             ]
             let base: FunctionConstants = [0: .uint32(emitter.rawValue), 1: .uint32(children), 2: .float(curlStrength), 4: .float(vortex)]
             return optional.reduce(into: base) { constants, entry in constants[entry.0] = entry.1 }
@@ -260,8 +260,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let paletteCount = try graph.scratch.allocate(UInt32(ranges.count))
         let copy = Pass.copy(from: state.current, to: state.previous, size: byteLength)
         let step = EffectLibrary.pass(
-            Self.stepFunction,
-            buffers: [.buffer(state.previous), .value(uniforms), .buffer(state.liveIndices), .buffer(indirect.buffer, offset: indirect.offset), .buffer(state.current)],
+            Self.stepFunction, buffers: [.buffer(state.previous), .value(uniforms), .buffer(state.liveIndices), .buffer(indirect.buffer, offset: indirect.offset), .buffer(state.current)],
             constants: behavior.simulationConstants, grid: .threads(MTLSize(width: countValue, height: 1, depth: 1)))
         try EffectLibrary.encode([copy, step], into: &graph, label: "Effects.ParticleStep")
         let renderTable = try graph.argumentTable(buffers: [

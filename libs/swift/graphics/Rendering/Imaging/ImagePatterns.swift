@@ -1,4 +1,4 @@
-internal import Color
+public import Color
 internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal

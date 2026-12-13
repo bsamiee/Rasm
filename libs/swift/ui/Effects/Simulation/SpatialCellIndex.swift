@@ -35,8 +35,7 @@ public struct SpatialCellIndex: Sendable {
         }
         let inclusive = counts[scans.count % 2]
         let prefix = EffectLibrary.pass("cell_sort_offsets", buffers: [.buffer(inclusive), .buffer(offsets)], grid: .threads(MTLSize(width: cells + 1, height: 1, depth: 1)))
-        let scatter = EffectLibrary.pass(
-            "cell_sort_scatter", buffers: [.buffer(points), .buffer(offsets), .buffer(ranks), .buffer(indices), .value(cellSize), .value(size)], grid: pointGrid)
+        let scatter = EffectLibrary.pass("cell_sort_scatter", buffers: [.buffer(points), .buffer(offsets), .buffer(ranks), .buffer(indices), .value(cellSize), .value(size)], grid: pointGrid)
         try EffectLibrary.encode([clear, tally] + scans + [prefix, scatter], into: &graph)
         return Self(offsets: offsets, indices: indices, size: size, count: count)
     }

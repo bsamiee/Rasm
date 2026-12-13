@@ -73,8 +73,7 @@ public enum PlatformImagePass: Sendable {
         positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86
     ) throws(RenderingError) {
         try destination.validateField(inputs: [lighting, position, normals, motion], device: graph.commandQueue.device)
-        try RenderingError.require(
-            [radiusPixels, radiusWorld, historyWeight, positionTolerance].allSatisfy(\.isFinite) && radiusPixels > 0 && radiusWorld > 0 && positionTolerance > 0, .parameters)
+        try RenderingError.require([radiusPixels, radiusWorld, historyWeight, positionTolerance].allSatisfy(\.isFinite) && radiusPixels > 0 && radiusWorld > 0 && positionTolerance > 0, .parameters)
         let width = destination.width
         let height = destination.height
         let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { () throws(RenderingError) in
@@ -89,8 +88,8 @@ public enum PlatformImagePass: Sendable {
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),
             EffectLibrary.pass(
                 "bounce_light_resolve", textures: [cache.resolved, cache.sample, motion, position, cache.previous, cache.position],
-                buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance)), .buffer(cache.initialized)]),
-            EffectLibrary.pass("field_copy", textures: [cache.position, position]), EffectLibrary.pass("field_copy", textures: [destination, cache.resolved])
+                buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance)), .buffer(cache.initialized)]), EffectLibrary.pass("field_copy", textures: [cache.position, position]),
+            EffectLibrary.pass("field_copy", textures: [destination, cache.resolved])
         ]
         try EffectLibrary.encode(passes, into: &graph, marking: cache.initialized, preserving: [(cache.resolved, cache.previous)])
     }
@@ -112,7 +111,8 @@ public enum PlatformImagePass: Sendable {
         try destination.validateField(inputs: [source], device: device)
         try destination.validateField(inputs: [thumbnail], device: device, matchingSize: false)
         try RenderingError.require(
-            weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1 && UInt64(grid.y) * UInt64(grid.z) <= UInt64(Int.max), .parameters)
+            weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1 && UInt64(grid.y) * UInt64(grid.z) <= UInt64(Int.max),
+            .parameters)
         let allocator = ComputeEffectSession(device: device)
         let height = Int(grid.y) * Int(grid.z)
         let gain = try allocator.makeTexture(width: Int(grid.x), height: height, pixelFormat: .rgba16Float, label: "Tone.Gain")

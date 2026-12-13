@@ -82,8 +82,8 @@ public struct OceanSurface: Equatable, Sendable {
         try RenderingError.require(spectrum.sea == sea && workspace.even.width == sea.resolution && workspace.even.arrayLength >= 9 && workspace.odd.arrayLength >= 9, .parameters)
         let grid = Pass.Grid.threads(MTLSize(width: sea.resolution, height: sea.resolution, depth: 9))
         let evolvePass = EffectLibrary.pass(
-            "evolve_ocean_spectrum", textures: [workspace.even, spectrum.coefficients],
-            buffers: [.array([SIMD4(sea.sizes, 0), SIMD4(max(sea.depth, 0.01), Float(time), max(choppiness, 0), 0)])], grid: grid)
+            "evolve_ocean_spectrum", textures: [workspace.even, spectrum.coefficients], buffers: [.array([SIMD4(sea.sizes, 0), SIMD4(max(sea.depth, 0.01), Float(time), max(choppiness, 0), 0)])],
+            grid: grid)
         let count = sea.resolution.trailingZeroBitCount
         let transforms = (0..<(2 * count)).map { pass in
             let (input, output) = pass.isMultiple(of: 2) ? (workspace.even, workspace.odd) : (workspace.odd, workspace.even)

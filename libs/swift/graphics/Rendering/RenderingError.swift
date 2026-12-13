@@ -2,7 +2,7 @@ public import CasePaths
 public import CoreVideo
 public import Encoding
 public import Foundation
-public import ImageIO
+internal import ImageIO
 public import Metal
 public import Tagged
 
@@ -65,7 +65,7 @@ public enum AuxiliaryImageKind: Hashable, Sendable {
         case cancelled
     }
 
-    @ErrorReason public enum DenoiseFailure {
+    @ErrorReason public enum DenoiseFailure: Equatable {
         case invalidRequest
         case unsupportedHardware
         case outOfMemory
@@ -136,11 +136,11 @@ public enum AuxiliaryImageKind: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RenderingError {
-    package static func bridging<Value: ~Copyable>(as reason: (NSError) -> Reason, _ body: () throws -> Value) throws(Self) -> Value {
+    package static func bridging<Value: ~Copyable, Failure: Error>(as reason: (NSError) -> Reason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
         do { return try body() } catch { throw error as? Self ?? Self(reason(error as NSError)) }
     }
 
-    package static func bridging<Value: ~Copyable>(as reason: (NSError) -> Reason, _ body: () async throws -> Value) async throws(Self) -> Value {
+    package static func bridging<Value: ~Copyable, Failure: Error>(as reason: (NSError) -> Reason, _ body: () async throws(Failure) -> Value) async throws(Self) -> Value {
         do { return try await body() } catch { throw error as? Self ?? Self(reason(error as NSError)) }
     }
 

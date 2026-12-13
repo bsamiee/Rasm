@@ -258,7 +258,7 @@ public final class ImagingQueue: Sendable {
                 case 1: try graph.scratch.allocate(bytes: payload, alignment: upload.block.bytes)
                 default:
                     try payload.withUnsafeBytes { data throws(RenderingError) in
-                        switch data.baseAddress.flatMap({ address in unsafe device.makeBuffer(bytes: address, length: data.count, options: .storageModeShared) }) {
+                        switch unsafe data.baseAddress.flatMap({ address in unsafe device.makeBuffer(bytes: address, length: data.count, options: .storageModeShared) }) {
                         case let buffer?: ScratchSlice(buffer: buffer, offset: 0, byteCount: data.count)
                         case nil: throw .init(.unavailable(.buffer(bytes: data.count)))
                         }

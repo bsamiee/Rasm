@@ -50,7 +50,7 @@ internal static class ArchCommand {
             ending: static (at, end) => Hosts.Preview(at.Doc, end.Start, cursor => Preview(at.Tolerances, end.Baseline(cursor), end.Spanned(cursor).ToOption().Filter(_ => end.Choice.Construction.RiseRatios.IsSingleton)),
                 handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("End of span") {
                     Accept = at.Transitions.Accept,
-                    Configure = [getter => IO.lift(() => getter.SetBasePoint(end.Start, showDistanceInStatusBar: true))],
+                    Base = end.Start,
                     Options = Seq(
                             Toggle(at.Transitions, nameof(ArchStage.Ending.BothSides), end.BothSides, both => end with { BothSides = both }),
                             Toggle(at.Transitions, nameof(ArchStage.Ending.Flip), end.Flip, flip => end with { Flip = flip }))
@@ -67,14 +67,10 @@ internal static class ArchCommand {
                             Succ: arch => Finished(at.Doc, at.Transitions, arch),
                             Fail: at.Transitions.Retry)),
                     },
-                    Configure = [getter =>
-                        from frame in IO.pure(rise.Arch.Span.Frame)
-                        from based in IO.lift(() => {
-                            getter.SetBasePoint(frame.Origin, showDistanceInStatusBar: true);
-                            getter.DrawLineFromPoint(frame.Origin, showDistanceInStatusBar: true);
-                        })
-                        from constrained in Products.Accepted(() => getter.Constrain(new Line(frame.Origin, frame.YAxis, 1d)))
-                        select unit],
+                    Configure = [getter => rise.Arch.Span.Frame switch {
+                        var frame => IO.lift(() => getter.DrawLineFromPoint(frame.Origin, showDistanceInStatusBar: true))
+                            >> Products.Accepted(() => getter.Constrain(new Line(frame.Origin, frame.YAxis, 1d))),
+                    }],
                     Handlers = handlers,
                 }, pick => Finished(at.Doc, at.Transitions, rise.Arch with { Rise = rise.Arch.Span.Rise(pick.Pick.Point) }))));
 

@@ -49,10 +49,18 @@ const noRepeatedIfExpression = LintRule.make(import.meta.url, {
         threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
     },
     check: ({ sheet, options }) =>
-        Map.groupBy(sheet.declarations.values().filter(({ value }) => CONDITIONAL.test(value)), (decl) => decl.parent)
+        Map.groupBy(
+            sheet.declarations.values().filter(({ value }) => CONDITIONAL.test(value)),
+            (decl) => decl.parent,
+        )
             .values()
             .filter((block) => block.length >= options.threshold)
-            .flatMap((block) => Map.groupBy(block.values().flatMap((decl) => new Set(conditions(Value.of(decl))).values().map((condition) => ({ condition, decl }))), ({ condition }) => condition).entries())
+            .flatMap((block) =>
+                Map.groupBy(
+                    block.values().flatMap((decl) => new Set(conditions(Value.of(decl))).values().map((condition) => ({ condition, decl }))),
+                    ({ condition }) => condition,
+                ).entries(),
+            )
             .flatMap(([condition, uses]) => {
                 const [first] = uses;
                 const count = new Set(uses.values().map(({ decl }) => Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase()))).size;

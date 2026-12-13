@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
@@ -44,9 +44,7 @@ extension ApplicationSession {
 
     func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(AutomationError) -> InterfaceTree? {
         let head = read(menu)
-        let root: AccessibilityElement? = try menu.answered(head.answer, head.element).flatMap { (element: AccessibilityElement) -> AccessibilityElement? in
-            element.role == .menu ? element : nil
-        }
+        let root: AccessibilityElement? = try menu.answered(head.answer, head.element).flatMap { (element: AccessibilityElement) -> AccessibilityElement? in element.role == .menu ? element : nil }
         return try root.map { root throws(AutomationError) -> InterfaceTree in
             let row: InstanceState.Window? = menu.drawingWindow(using: connection.windows()).flatMap { number in InstanceState.Window.described(number, in: connection) }.flatMap { row in
                 row.onScreen && row.owner == instance.process.pid ? row : nil
@@ -106,7 +104,9 @@ extension ApplicationSession {
         let restoring: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
             await Result { () async throws(AutomationError) -> ActivationState? in
                 let activations = await self.messages()
-                let receding: RunningApplication? = try back.flatMap { back throws(AutomationError) in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? back : nil }
+                let receding: RunningApplication? = try back.flatMap { back throws(AutomationError) in
+                    try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? back : nil
+                }
                 return switch (receding, receding.flatMap { back in back.application.activate() ? back : nil }) {
                 case (nil, _): nil
                 case (_?, nil): .restored(back: false)
@@ -183,8 +183,7 @@ extension ApplicationSession {
         let collapsed: Bool = shown.flag(.expanded) == false
         let (replies, reply) = AsyncStream<Result<AXError, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let excluding: @Sendable (NSRunningApplication) -> Bool = { application in application.processIdentifier == process }
-        let hold = try await foregroundGrant.holding(excluding: excluding) {
-            () async throws(AutomationError) -> (Container?, Result<AXError, AutomationError>) in
+        let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> (Container?, Result<AXError, AutomationError>) in
             async let pressed = { () async -> Result<AXError, AutomationError> in
                 let answer = await Result { () async throws(AutomationError) -> AXError in try await self.press(element, action: action) }
                 reply.yield(answer)
@@ -199,8 +198,7 @@ extension ApplicationSession {
                     switch (await Result(catching: { () async throws(AutomationError) in try await self.opened(by: control, after: existing, collapsed: collapsed) }), wake) {
                     case (.success(let opened?), _): .success(opened)
                     case (.failure(let failure), _), (.success(nil), .failure(let failure)): .failure(failure)
-                    case (.success(nil), .success(let code)) where code != .success && code != .cannotComplete:
-                        .failure(AutomationError(code, process: self.instance.process, call: .action))
+                    case (.success(nil), .success(let code)) where code != .success && code != .cannotComplete: .failure(AutomationError(code, process: self.instance.process, call: .action))
                     case (.success(nil), .success), (.success(nil), nil): nil
                     }
                 }.first { _ in true }

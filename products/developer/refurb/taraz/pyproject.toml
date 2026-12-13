@@ -31,7 +31,6 @@ dev-mode-dirs              = ["../../../../.config/python/refurb-taraz"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "refurb_taraz" }
-targets.sdist.force-include = { "../../../../LICENSE" = "LICENSE" } # Source archive carries the repository license as a regular file
 
 # --- [RUFF] -----------------------------------------------------------------------------
 

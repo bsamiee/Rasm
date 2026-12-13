@@ -474,17 +474,10 @@ struct ReflectedArguments: Sendable {
         switch (buffers, textures, samplers) {
         case (0, 0, 0): return nil
         default:
-            let scratchSlices: [(index: Int, binding: BufferBinding)] = try bindings.compactMap { binding throws(RenderingError) in
-                switch binding.value {
-                case .bytes(let bytes, _, _): (binding.index, try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding)
-                default: nil
-                }
-            }
             var bufferValues = [BufferBinding](repeating: .address(0), count: buffers)
             var textureValues = [(any MTLTexture)?](repeating: nil, count: textures)
             var samplerValues = [(any MTLSamplerState)?](repeating: nil, count: samplers)
-            scratchSlices.forEach { index, binding in bufferValues[index] = binding }
-            bindings.forEach { binding in
+            for binding in bindings {
                 let index = binding.index
                 switch binding.value {
                 case .buffer(let buffer, let offset, _, _): bufferValues[index] = .buffer(buffer, offset: offset)
@@ -492,7 +485,7 @@ struct ReflectedArguments: Sendable {
                 case .accelerationStructure(let structure, _): bufferValues[index] = .resource(structure.gpuResourceID)
                 case .visibleFunctionTable(let table): bufferValues[index] = .resource(table.gpuResourceID)
                 case .intersectionFunctionTable(let table, _, _): bufferValues[index] = .resource(table.gpuResourceID)
-                case .bytes: ()
+                case .bytes(let bytes, _, _): bufferValues[index] = try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding
                 case .texture(let texture): textureValues[index] = texture
                 case .textures(let textures): textureValues.replaceSubrange(index..<(index + textures.count), with: textures)
                 case .sampler(let sampler): samplerValues[index] = sampler

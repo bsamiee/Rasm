@@ -72,8 +72,8 @@ public struct ClearSky: Equatable, Sendable {
 
     @MainActor public func view(table: Lookup, configuration: MetalSurfaceConfiguration = .init()) -> some View {
         MetalSurface<EmptySurfaceState>(
-            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(RenderingError) in try encode(table, to: drawable.texture, into: &graph, colorSpace: configuration.pixels.drawableColorSpace)
-            }, configuration: configuration)
+            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(RenderingError) in try encode(table, to: drawable.texture, into: &graph, colorSpace: configuration.pixels.drawableColorSpace) },
+            configuration: configuration)
     }
 
     private var normalizedSun: SIMD3<Float> {

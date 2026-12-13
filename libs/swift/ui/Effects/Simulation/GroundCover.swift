@@ -94,8 +94,8 @@ public struct GroundCover: Sendable {
             }
         let scalar = [worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, time]
         try RenderingError.require(
-            validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32)
-                && 1...32 ~= bladesPerPatch && scalar.allSatisfy(\.isFinite) && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0, .parameters)
+            validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32) && 1...32 ~= bladesPerPatch && scalar.allSatisfy(\.isFinite)
+                && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0, .parameters)
         let traits = species.map { item in SIMD4(item.height.lowerBound, item.height.upperBound, item.halfWidth, item.flexibility) }
         let colors = species.map { item in SIMD4(item.color.x, item.color.y, item.color.z, 1) }
         let clip = try graph.scratch.allocate(clipFromWorld).binding

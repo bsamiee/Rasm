@@ -1,6 +1,6 @@
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
@@ -200,9 +200,7 @@ extension ApplicationSession.ArrangementState {
         case .peek: try settling(stashLedger.settingRevealed(false, for: number).framing(number, in: stashed), into: \.stashLedger, missing: .init(.absent))
         case .reveal: try settling(stashLedger.settingRevealed(true, for: number).framing(number, in: stashed), into: \.stashLedger, missing: .init(.absent))
         case .restore(let target):
-            try settling(
-                stashLedger.unstashing(number), into: \.stashLedger, otherwise: windowLedger.initialFrame(for: number, mappedTo: target ?? display),
-                missing: .init(.absent))
+            try settling(stashLedger.unstashing(number), into: \.stashLedger, otherwise: windowLedger.initialFrame(for: number, mappedTo: target ?? display), missing: .init(.absent))
         }
     }
 

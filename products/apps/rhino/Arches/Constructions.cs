@@ -238,7 +238,7 @@ internal sealed partial class ArchChoice {
         => TryCreate(type, crown, lobes, out ArchChoice? choice, out Fault<ArchReason>? fault) ? choice : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Arch type, ref ArchCrown crown, ref int lobes)
-        => validationError = (type.Crowns.Contains(crown), type.Lobes.Contains(lobes)) switch {
+        => validationError = (Enumerable.Contains(type.Crowns, crown), Enumerable.Contains(type.Lobes, lobes)) switch {
             (false, _) => Fault.Of(ArchReason.CrownOutside, (type, crown)),
             (_, false) => Fault.Of(ArchReason.LobesOutside, (type, lobes)),
             _ => null,

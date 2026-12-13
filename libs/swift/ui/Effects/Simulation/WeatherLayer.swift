@@ -22,8 +22,8 @@ public enum WeatherLayer: Sendable {
             && distance.lowerBound >= 0 && distance.upperBound > distance.lowerBound && flakeSpacing > 0 && shutter >= 0
         try RenderingError.require(valid, .parameters)
         let values: [Pass.Argument] = [
-            .value(SIMD4(camera.x, camera.y, camera.z, max(0, haze))), .value(SIMD4(wind.x, wind.y, wind.z, shutter)),
-            .value(SIMD4(time, min(max(0, amount), 1), kind == .snow ? 1 : 0, flakeSpacing)), .value(tint), .value(SIMD2(distance.lowerBound, distance.upperBound)), .value(seed)
+            .value(SIMD4(camera.x, camera.y, camera.z, max(0, haze))), .value(SIMD4(wind.x, wind.y, wind.z, shutter)), .value(SIMD4(time, min(max(0, amount), 1), kind == .snow ? 1 : 0, flakeSpacing)),
+            .value(tint), .value(SIMD2(distance.lowerBound, distance.upperBound)), .value(seed)
         ]
         let effect = EffectLibrary.pass("weather_layer", textures: [destination, source, worldPosition, rayDirections], buffers: values)
         try EffectLibrary.encode([effect], into: &graph)
@@ -38,8 +38,7 @@ public enum WeatherLayer: Sendable {
         try destination.validateField(inputs: [source, worldPosition, normals, skyExposure], device: graph.commandQueue.device)
         try RenderingError.require([amount, height, feather, grain].allSatisfy(\.isFinite) && feather > 0 && grain > 0, .parameters)
         let effect = EffectLibrary.pass(
-            "snow_cover", textures: [destination, source, worldPosition, normals, skyExposure],
-            buffers: [.value(SIMD4(min(max(0, amount), 1), grain, height, feather)), .value(tint), .value(seed)])
+            "snow_cover", textures: [destination, source, worldPosition, normals, skyExposure], buffers: [.value(SIMD4(min(max(0, amount), 1), grain, height, feather)), .value(tint), .value(seed)])
         try EffectLibrary.encode([effect], into: &graph)
     }
 }
