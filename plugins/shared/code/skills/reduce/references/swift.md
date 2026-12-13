@@ -12,7 +12,7 @@ sg() { mkdir -p "<dir>/sg/$1" && xcrun swift-symbolgraph-extract -module-name "$
 export -f sg && export B MM S T
 ```
 
-Nested SwiftPM roots build apart, and targets of root folder `<root>` run `B=${ swift build --package-path <root> --show-bin-path;} MM= sg <Module> <level>`.
+Nested SwiftPM roots build apart, and targets of root folder `<root>` run `swift build --package-path <root> --scratch-path <dir>/spm/<root>`, then `B=<dir>/spm/<root>/out/Products/Debug MM= sg <Module> <level>`, as `--show-bin-path` leaves a swift-driver temporary folder behind each call.
 
 ## [01]-[SKILLS]
 
@@ -55,7 +55,7 @@ parallel --halt now,fail=1 sg {} public ::: System Subprocess
 parallel --halt now,fail=1 sg {} public ::: Configuration ServiceLifecycle UnixSignals
 parallel --halt now,fail=1 sg {} public ::: Logging Tracing Instrumentation OTel OTelSemanticConventions
 sg Sparkle public
-B=${ swift build --package-path <root> --show-bin-path;} MM= sg ArgumentParser public
+swift build --package-path <root> --scratch-path <dir>/spm/<root> && B=<dir>/spm/<root>/out/Products/Debug MM= sg ArgumentParser public
 parallel --halt now,fail=1 sg {} public ::: Foundation AppKit Darwin
 xcrun swift-synthesize-interface -module-name <SPI> -sdk "$S" -target "$T" -I <maps>
 F=${ rg -oN 'link framework "(\w+)"' -r '$1' <maps>/module.modulemap;} && dyld_info -exports "/System/Library/PrivateFrameworks/$F.framework/$F"
@@ -239,4 +239,4 @@ Tool behavior passes meet:
 - Autofix: swiftlint fixes rewrite `catch let name` to `catch` and `Type.init(` to `Self.init(`
 - Log: build logs read at "The following build commands failed" and "Please submit a bug report", never at `error:` lines alone
 - Stale: failed modules leave importers on a stale interface, and importer errors can be false until the first cause is fixed
-- Nested roots: SwiftPM roots outside the workspace scheme build apart through `swift build --package-path <root>`
+- Nested roots: SwiftPM roots outside the workspace scheme build apart through `swift build --package-path <root> --scratch-path <dir>/spm/<root>`
