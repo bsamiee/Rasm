@@ -120,16 +120,16 @@ where P: IntoIterator<Item = usize> {
                 })
                 .collect()
         };
-        let (outside, layered): (Vec<_>, Vec<_>) = extracted.iter().partition_map(|path| path.layer.as_deref().map_or(Either::Left(path), |name| Either::Right((name, path))));
-        let layered = layered.into_iter().into_group_map();
-        let declared = groups.iter().map(|(_, group)| group).unique_by(|group| &group.name).filter_map(|group| layered.get(&*group.name).map(|members| (group.clone(), members)));
+        let mut layered = extracted.iter().into_group_map_by(|path| path.layer.as_deref());
+        let outside = layered.remove(&None).unwrap_or_default();
+        let declared = groups.iter().filter_map(|(_, group)| layered.remove(&Some(group.name.as_ref())).map(|members| (group.clone(), members))).collect::<Vec<_>>();
         let undeclared = layered
-            .iter()
-            .filter(|&(name, _)| groups.iter().all(|(_, group)| *group.name != **name))
-            .sorted_unstable_by_key(|&(name, _)| *name)
-            .map(|(name, members)| (Group { name: Arc::from(*name), print: Visibility::Visible, view: Visibility::Visible }, members));
+            .into_iter()
+            .filter_map(|(name, members)| name.map(|name| (name, members)))
+            .sorted_unstable_by_key(|&(name, _)| name)
+            .map(|(name, members)| (Group { name: Arc::from(name), print: Visibility::Visible, view: Visibility::Visible }, members));
         let grouped = iter::chain(declared, undeclared)
-            .map(|(Group { name, print, view }, members)| drawn(&name, members).map(|elements| Layer { name, print, view, elements }))
+            .map(|(Group { name, print, view }, members)| drawn(&name, &members).map(|elements| Layer { name, print, view, elements }))
             .collect::<Validated<Vec<_>, _>>();
         drawn(&Arc::default(), &outside).map2(grouped, |elements, layers| Paths { size, elements, layers }).ok().map_err(PdfError::Refused)
     })

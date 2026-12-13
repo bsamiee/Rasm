@@ -6,8 +6,6 @@ import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DOCUMENT = { '/^(font|font-size|line-height)$/i': ['px'] } as const;
-const ROOT_FONT_UNITS = ['rcap', 'rch', 'rem', 'rex', 'ric', 'rlh'] as const;
 const QUERY_AT_RULES = new Set(['media', 'container']);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -18,7 +16,7 @@ const Table = Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
         encode: SchemaGetter.forbidden(() => 'compiled unit policies keep no source'),
     }),
 );
-const documentDefault = Schema.decodeUnknownSync(Table)(DOCUMENT);
+const documentDefault = Schema.decodeSync(Table)({ '/^(font|font-size|line-height)$/i': ['px'] });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,19 +31,20 @@ const shadowDomUnits = LintRule.make(import.meta.url, {
     },
     primary: Table,
     options: {
-        isolated: Table.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ '/.*/': ROOT_FONT_UNITS }))),
+        isolated: Table.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ '/.*/': ['rcap', 'rch', 'rem', 'rex', 'ric', 'rlh'] }))),
         ignoreProperties: LintRule.Patterns,
         mode: Schema.Literals(['replace', 'merge']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('replace' as const))),
     },
     check: ({ sheet, options: { isolated, ignoreProperties, mode }, primary }) => {
         const document = primary === true ? documentDefault : primary;
-        const policy = sheet.shadow ? (mode === 'replace' ? isolated : [...document, ...isolated]) : document;
+        const shadow = mode === 'replace' ? isolated : [...document, ...isolated];
+        const policy = sheet.shadow ? shadow : document;
         const queryUnits = new Set(isolated.values().flatMap(([, units]) => units));
         const properties = new Map<string, ReadonlySet<string>>();
         return [
             ...sheet.declarations.flatMap((decl) => {
                 const property = Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase());
-                const units = properties.getOrInsertComputed(property, (prop) => new Set(ignoreProperties(prop) ? [] : policy.values().flatMap(([matches, units]) => (matches(prop) ? units : []))));
+                const units = properties.getOrInsertComputed(property, (prop) => new Set(ignoreProperties(prop) ? [] : policy.values().flatMap(([matches, rejected]) => (matches(prop) ? rejected : []))));
                 return hits(decl, units).map(({ unit, span }) => ({ node: decl, message: 'rejectedDecl' as const, args: [unit, decl.prop] as const, span }));
             }),
             ...(sheet.shadow ? sheet.atRules.filter((atRule) => QUERY_AT_RULES.has(atRule.name.toLowerCase())) : []).flatMap((atRule) => hits(atRule, queryUnits).map(({ unit, span }) => ({ node: atRule, message: 'rejectedQuery' as const, args: [unit, atRule.name] as const, span }))),

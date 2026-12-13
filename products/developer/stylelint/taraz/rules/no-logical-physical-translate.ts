@@ -116,7 +116,7 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                                     .filter(({ nodes }) =>
                                         pipe(
                                             Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }),
-                                            (reads) => intent.moves(nodes, reads) && !reads.some((name) => variables.get(name)?.some(({ family: source, scope }) => (source === family || source === ':root' || (sheet.shadow && source === ':host')) && scope.every((node) => ancestors.includes(node)))),
+                                            (reads) => intent.moves(nodes, reads) && !reads.some((name) => variables.get(name)?.some(({ family: source, scope }) => (source === family || source === ':root' || (sheet.shadow && source === ':host')) && scope.every((node) => ancestors.includes(node))) === true),
                                         ),
                                     )
                                     .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),

@@ -1,3 +1,4 @@
+use core::iter;
 use std::io::Cursor;
 
 use calamine::{Data, Range, RangeDeserializerBuilder, Sheets, open_workbook_auto_from_rs};
@@ -25,17 +26,19 @@ where
     D: DeserializeOwned,
     H: AsRef<str> + Clone,
 {
-    let moments = crate::cells(&range)
-        .filter(|&(_, _, cell)| matches!(cell, Data::DateTime(_) | Data::DateTimeIso(_) | Data::DurationIso(_)))
-        .map(|(_, at, cell)| {
-            value(at, cell).map(|moment| match moment {
-                Value::DateTime(datetime) => Some((at, Data::DateTimeIso(datetime.to_string()))),
-                Value::Duration(duration) => Some((at, Data::DurationIso(duration.to_string()))),
-                Value::Integer(_) | Value::Number(_) | Value::Text(_) | Value::Boolean(_) | Value::Error(_) | Value::Empty => None,
-            })
-        })
-        .filter_map(Result::transpose)
-        .try_collect::<Vec<_>>()?;
-    moments.into_iter().for_each(|(at, moment)| range.set_value(at, moment));
+    range.start().zip(range.end()).into_iter()
+        .flat_map(|((top, left), (bottom, right))| (top..=bottom).enumerate().map(move |(index, row)| (index, row, left..=right)))
+        .try_for_each(|(index, row, columns)| {
+            iter::zip(&mut range[index], columns)
+                .filter(|(cell, _)| matches!(cell, Data::DateTime(_) | Data::DateTimeIso(_) | Data::DurationIso(_)))
+                .try_for_each(|(cell, column)| {
+                    match value((row, column), cell)? {
+                        Value::DateTime(datetime) => *cell = Data::DateTimeIso(datetime.to_string()),
+                        Value::Duration(duration) => *cell = Data::DurationIso(duration.to_string()),
+                        Value::Integer(_) | Value::Number(_) | Value::Text(_) | Value::Boolean(_) | Value::Error(_) | Value::Empty => (),
+                    }
+                    Ok::<_, WorkbooksError>(())
+                })
+        })?;
     headers.from_range(&range).map_err(calamine::Error::De)?.enumerate().map(|(index, record)| record.map_err(|source| WorkbooksError::Record { index, source })).collect()
 }

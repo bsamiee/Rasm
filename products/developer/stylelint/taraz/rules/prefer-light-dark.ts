@@ -25,9 +25,9 @@ const propertyType = (node: DSNode | null | undefined): Option.Option<string> =>
 
 const adaptive = (result: PostcssResult, decl: Declaration, values: readonly (readonly ComponentValue[])[]): boolean =>
     alternatives(result, values) ||
-    Option.exists(
-        Option.flatMap(Value.lexer(result), (lexer) => propertyType(lexer.getProperty(decl.prop)?.syntax)),
-        (type) => values.every((nodes) => Value.matches(result, type, nodes) || (Value.significant(nodes).length > 0 && Value.significant(nodes).every(Value.isCall('var')))),
+    Value.lexer(result).pipe(
+        Option.flatMap((lexer) => propertyType(lexer.getProperty(decl.prop)?.syntax)),
+        Option.exists((type) => values.every((nodes) => Value.matches(result, type, nodes) || (Value.significant(nodes).length > 0 && Value.significant(nodes).every(Value.isCall('var'))))),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
