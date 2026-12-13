@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Headless BenchmarkDotNet suite for Rasm.Imaging file codecs, LUT formats, alpha, and chart calibration</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory">
+        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+    </ItemGroup>
+</Project>

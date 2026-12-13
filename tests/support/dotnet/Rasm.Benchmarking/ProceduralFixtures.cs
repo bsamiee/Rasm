@@ -100,19 +100,6 @@ public static class ProceduralFixtures {
         return Encoding.UTF8.GetBytes(builder.ToString());
     }
 
-    public static byte[] CreateSpi1dLutBytes(int length) {
-        ArgumentOutOfRangeException.ThrowIfLessThan(length, 2);
-        StringBuilder builder = new(length * 32);
-        _ = builder.Append(CultureInfo.InvariantCulture, $"Version 1\nFrom 0.0 1.0\nLength {length}\nComponents 3\n{{\n");
-        float scale = 1f / (length - 1);
-        IEnumerable<string> rows = Enumerable.Range(0, length)
-            .Select(index => float.Pow(index * scale, 1f / 2.2f))
-            .Select(static y => string.Create(CultureInfo.InvariantCulture, $"  {y:F6} {y:F6} {y:F6}\n"));
-        _ = builder.AppendJoin("", rows);
-        _ = builder.Append("}\n");
-        return Encoding.UTF8.GetBytes(builder.ToString());
-    }
-
     // --- [TEXT]
 
     public static string CreateTextCorpus(int targetCharacters, TextCorpus corpus, uint seed = DefaultSeed) {
@@ -127,24 +114,5 @@ public static class ProceduralFixtures {
             string word = (wordCount is 0 ? "" : wordCount % 12 is 0 ? ". " : " ") + vocabulary[index];
             return remaining is > 0 ? Some((word, next, wordCount + 1, remaining - word.Length)) : Option<(string, DeterministicLcg, int, int)>.None;
         }));
-    }
-
-    // --- [VECTOR]
-
-    public static string CreateArchitecturalSvg(int elementCount, uint seed = DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(elementCount);
-        (ImmutableArray<string> elements, _) = new DeterministicLcg(seed).Generate(elementCount, static (rng, index) => {
-            (double x, DeterministicLcg s1) = rng.NextRange(16d, 960d);
-            (double y, DeterministicLcg s2) = s1.NextRange(16d, 960d);
-            (double w, DeterministicLcg s3) = s2.NextRange(8d, 72d);
-            (double h, DeterministicLcg next) = s3.NextRange(8d, 72d);
-            string element = (index % 3) switch {
-                0 => string.Create(CultureInfo.InvariantCulture, $"<rect x=\"{x:F1}\" y=\"{y:F1}\" width=\"{w:F1}\" height=\"{h:F1}\" rx=\"4\" fill=\"none\" stroke=\"#1f2937\" stroke-width=\"1.5\"/>"),
-                1 => string.Create(CultureInfo.InvariantCulture, $"<circle cx=\"{x:F1}\" cy=\"{y:F1}\" r=\"{w * 0.4d:F1}\" fill=\"#3b82f6\" fill-opacity=\"0.25\" stroke=\"#1d4ed8\" stroke-width=\"1\"/>"),
-                _ => string.Create(CultureInfo.InvariantCulture, $"<path d=\"M {x:F1} {y:F1} C {x + w:F1} {y - h:F1}, {x + (w * 1.5d):F1} {y + h:F1}, {x + (w * 2d):F1} {y:F1}\" fill=\"none\" stroke=\"#0f766e\" stroke-width=\"1.25\"/>"),
-            };
-            return (element, next);
-        });
-        return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\" width=\"1024\" height=\"1024\">" + string.Concat(elements) + "</svg>";
     }
 }

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Headless BenchmarkDotNet suite for Rasm.UI mounts, hosting, input, painting, capture, and plotting</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory">
+        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Color">
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rendering">
+        <PackageReference Include="SkiaSharp" />
+    </ItemGroup>
+
+    <ItemGroup Label="Embedded Fonts">
+        <EmbeddedResource Include="../../../../../assets/fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf" LogicalName="Rasm.UI.Benchmarks.Mansub-Regular.ttf" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+    </ItemGroup>
+</Project>

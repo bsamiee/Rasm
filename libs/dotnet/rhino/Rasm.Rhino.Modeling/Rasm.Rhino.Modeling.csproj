@@ -44,4 +44,8 @@
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../Rasm.Rhino/Rasm.Rhino.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Benchmark Access">
+        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
+    </ItemGroup>
 </Project>

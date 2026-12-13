@@ -1,0 +1,80 @@
+using System.Collections.Generic;
+using BenchmarkDotNet.Attributes;
+using Rasm.Benchmarking;
+
+namespace Rasm.Rhino.Modeling.Benchmarks;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum SweepDefinitionRegime {
+    Pipe = 0,
+    Rails = 1,
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record SweepDefinitionCase(string Name, int Sections, SweepDefinitionRegime Regime) {
+    public override string ToString() => Name;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[BenchmarkCategory("Modeling")]
+public class SweepDefinitionBenchmarks {
+    private const double Span = 40d;
+    private const double Width = 12d;
+    private Seq<Curve> _owned = [];
+    private SweepDefinition? _sweep;
+    private ulong _expected;
+
+    [ParamsSource(nameof(Cases))]
+    public SweepDefinitionCase Case { get; init; } = Cases().First();
+
+    public static IEnumerable<SweepDefinitionCase> Cases() =>
+        from sections in new[] { 4, 32 }
+        from regime in new[] { SweepDefinitionRegime.Pipe, SweepDefinitionRegime.Rails }
+        select new SweepDefinitionCase($"{regime.ToString().ToLowerInvariant()}-{sections}", sections, regime);
+
+    [GlobalSetup]
+    public void Prepare() {
+        (_owned, _sweep) = Case.Regime switch {
+            SweepDefinitionRegime.Pipe => Handrail(Case.Sections),
+            SweepDefinitionRegime.Rails => Canopy(Case.Sections),
+        };
+        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(ToBreps()));
+    }
+
+    [Benchmark]
+    public Seq<Brep> ToBreps() => RhinoBenchHost.Run(ProceduralFixtures.Required(_sweep).ToBreps(ModelingFixtures.Tolerances));
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            DigestValidator.RequireEqual(Case.Name, _expected, Digest(ToBreps()));
+        } finally {
+            _owned.Iter(static curve => curve.Dispose());
+        }
+    }
+
+    private static (Seq<Curve> Owned, SweepDefinition Sweep) Handrail(int stations) {
+        Curve rail = ProceduralFixtures.Required(Curve.CreateInterpolatedCurve(
+            toSeq(Range(0, 25)).Map(static step => (Turn: step * double.Tau * 1.5d / 24d, Rise: step * 4.2d / 24d)).Map(static at => new Point3d(3d * double.Cos(at.Turn), 3d * double.Sin(at.Turn), at.Rise + 0.9d)), 3));
+        return (Seq(rail), new SweepDefinition.Pipe(rail, new Law.Function(static t => 0.025d + (0.005d * double.Sin(t * double.Tau * 4d))), new Spacing.Count(stations)));
+    }
+
+    private static (Seq<Curve> Owned, SweepDefinition Sweep) Canopy(int sections) {
+        Curve first = new LineCurve(Point3d.Origin, new Point3d(Span, 0d, 0d));
+        Curve second = new LineCurve(new Point3d(0d, Width, 0d), new Point3d(Span, Width, 0d));
+        Seq<Curve> arches = toSeq(Range(0, sections)).Map(index => (Curve)new Arc(
+            new Point3d(index * Span / (sections - 1), 0d, 0d),
+            new Point3d(index * Span / (sections - 1), Width * 0.5d, 3d + double.Sin(index * double.Pi / (sections - 1))),
+            new Point3d(index * Span / (sections - 1), Width, 0d)).ToNurbsCurve()).Strict();
+        return (arches.Add(first).Add(second), new SweepDefinition.Rails(first, second, arches));
+    }
+
+    private static ulong Digest(Seq<Brep> swept) {
+        DigestValidator.Require("sweep-valid", !swept.IsEmpty && swept.ForAll(static brep => brep.IsValid));
+        double area = swept.Fold(0d, static (sum, brep) => sum + brep.GetArea());
+        return DigestValidator.HashSpan<double>([swept.Count, ModelingFixtures.Faces(swept), area]);
+    }
+}

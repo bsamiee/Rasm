@@ -86,4 +86,8 @@
         <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
         <None Include="$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/metal.cfg" />
     </ItemGroup>
+
+    <ItemGroup Label="Benchmark Access">
+        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
+    </ItemGroup>
 </Project>

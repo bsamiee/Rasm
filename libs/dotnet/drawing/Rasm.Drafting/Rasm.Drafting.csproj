@@ -31,4 +31,8 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Benchmark Access">
+        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
+    </ItemGroup>
 </Project>

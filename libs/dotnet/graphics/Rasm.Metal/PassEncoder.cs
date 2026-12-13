@@ -57,7 +57,7 @@ public sealed class PassEncoder : IDisposable {
     private static readonly ActivitySource s_activities = new(InstrumentationName, s_instrumentationVersion);
     private static readonly Meter s_metrics = new(InstrumentationName, s_instrumentationVersion);
     private static readonly Histogram<double> s_gpuDuration = s_metrics.CreateHistogram<double>("rasm.metal.gpu.duration", "s");
-    private static readonly Histogram<double> s_kernelDuration = s_metrics.CreateHistogram<double>("rasm.metal.kernel.duration", "s");
+    private static readonly Histogram<double> s_scheduleDuration = s_metrics.CreateHistogram<double>("rasm.metal.schedule.duration", "s");
     private static readonly Counter<long> s_gpuFailures = s_metrics.CreateCounter<long>("rasm.metal.gpu.failures");
 
     private static readonly Dictionary<ulong, PassEncoder> s_encoders = [];
@@ -156,12 +156,12 @@ public sealed class PassEncoder : IDisposable {
         return None;
     }
 
-    internal static void RecordMetrics(double gpuSeconds, double kernelSeconds, bool succeeded, string operation) {
+    internal static void RecordMetrics(double gpuSeconds, double scheduleSeconds, bool succeeded, string operation) {
         TagList tags = new() { { "operation", operation } };
-        s_gpuDuration.Record(gpuSeconds, in tags);
-        s_kernelDuration.Record(kernelSeconds, in tags);
         if (!succeeded)
             s_gpuFailures.Add(1, in tags);
+        s_gpuDuration.Record(gpuSeconds, in tags);
+        s_scheduleDuration.Record(scheduleSeconds, in tags);
     }
 
     // --- [CONTENT]
@@ -402,7 +402,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         base.CommitAndContinue();
     }
 
-    internal Option<(double GpuStart, double KernelStart)> FirstTimes {
+    internal Option<(double GpuStart, double ScheduleStart)> FirstTimes {
         get {
             lock (_gate)
                 return _committed.Head.Map(static segment => (segment.GpuStartTime, segment.KernelStartTime));
@@ -576,7 +576,7 @@ internal sealed class CommandScope {
 
     internal Fin<Unit> Finished(IMTLTexture root) {
         TextureLease leased = _lease;
-        Option<(double GpuStart, double KernelStart)> firstTimes = Buffer.FirstTimes;
+        Option<(double GpuStart, double ScheduleStart)> firstTimes = Buffer.FirstTimes;
         CommandStream stream = Buffer;
         string deviceName = Encoder.Device.Name;
         string op = _operation;
@@ -587,13 +587,13 @@ internal sealed class CommandScope {
                 leased.Completed(succeeded);
                 if (!succeeded)
                     _abandoned = true;
-                (double gpuStart, double kernelStart) = firstTimes.IfNone((done.GpuStartTime, done.KernelStartTime));
+                (double gpuStart, double scheduleStart) = firstTimes.IfNone((done.GpuStartTime, done.KernelStartTime));
                 double gpu = double.Max(done.GpuEndTime - gpuStart, 0d);
-                double kernel = double.Max(done.KernelEndTime - kernelStart, 0d);
-                PassEncoder.RecordMetrics(gpu, kernel, succeeded, op);
+                double schedule = double.Max(done.KernelEndTime - scheduleStart, 0d);
+                PassEncoder.RecordMetrics(gpu, schedule, succeeded, op);
                 if (Interlocked.Exchange(ref _span, value: null) is { } active) {
                     using (active) {
-                        _ = active.SetTag("metal.device", deviceName).SetTag("metal.stages", count).SetTag("metal.gpu.duration_s", gpu).SetTag("metal.kernel.duration_s", kernel);
+                        _ = active.SetTag("metal.device", deviceName).SetTag("metal.stages", count).SetTag("metal.gpu.duration_s", gpu).SetTag("metal.schedule.duration_s", schedule);
                         if (!succeeded)
                             _ = active.Failed(CommandStream.Refused(done));
                     }

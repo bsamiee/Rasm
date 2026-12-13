@@ -146,4 +146,8 @@
     <ItemGroup Label="Test Access">
         <InternalsVisibleTo Include="Rasm.Rhino.Pure.Tests" />
     </ItemGroup>
+
+    <ItemGroup Label="Benchmark Access">
+        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
+    </ItemGroup>
 </Project>

@@ -1,7 +1,5 @@
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Configs;
-using BenchmarkDotNet.ConsoleArguments;
-using BenchmarkDotNet.ConsoleArguments.ListBenchmarks;
 using BenchmarkDotNet.Filters;
 using Rasm.Benchmarking;
 using Rasm.Rhino.Document.Files;
@@ -17,16 +15,11 @@ public static class RhinoBenchHost {
 
     // --- [TOOLCHAIN]
 
-    internal static IConfig CreateConfig(CommandLineOptions? options, string launchDirectory) {
-        string artifactsPath = BenchmarkEntry.ResolveArtifactsPath(typeof(RhinoBenchHost).Assembly, launchDirectory);
-        ManualConfig config = options is { BaseJob: { Length: > 0 } name } && !name.Equals("default", StringComparison.OrdinalIgnoreCase)
-            ? BenchmarkConfigs.RhinoMainThread(artifactsPath, BenchmarkEntry.ParseArguments(["--job", name]).Config?.GetJobs().Single()
-                ?? throw new InvalidOperationException($"Could not resolve benchmark job '{name}'."))
-            : BenchmarkConfigs.RhinoMainThread(artifactsPath);
-        return config.AddFilter(new SimpleFilter(static benchmark =>
-            (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
-            (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS"))));
-    }
+    internal static IConfig CreateConfig(string launchDirectory) =>
+        BenchmarkEntry.Configured(BenchHost.Rhino, BenchmarkEntry.ResolveArtifactsPath(typeof(RhinoBenchHost).Assembly, launchDirectory))
+            .AddFilter(new SimpleFilter(static benchmark =>
+                (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
+                (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS"))));
 
     // --- [EFFECTS]
 
@@ -71,14 +64,13 @@ internal static partial class RhinoProcess {
     private static int Main(string[] args) => Run(args, Benchmarks(Environment.CurrentDirectory));
 
     private static Func<string[], Task<int>> Benchmarks(string launchDirectory) => args =>
-        BenchmarkEntry.ParseArguments(args) switch {
-            (true, _, var options) when options is not ({ PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled }) =>
+        (BenchmarkEntry.ParseArguments(args), RhinoBenchHost.CreateConfig(launchDirectory)) switch {
+            ((true, _, { } options), var config) when !options.Informational =>
                 Boot.Bind(_ => Finished(
-                        IO.liftAsync(environment => BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, RhinoBenchHost.CreateConfig(options, launchDirectory), environment.Token)),
+                        IO.liftAsync(environment => BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, config, environment.Token)),
                         "after benchmarks",
                         Console.Error.WriteLine))
                     .RunAsync(CancellationToken.None).AsTask(),
-            (var parsed, _, var options) =>
-                BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, RhinoBenchHost.CreateConfig(parsed ? options : null, launchDirectory), CancellationToken.None),
+            (_, var config) => BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, config, CancellationToken.None),
         };
 }

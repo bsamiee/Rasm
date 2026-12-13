@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Shared BenchmarkDotNet configurations, GPU/native memory diagnosers, anti-mirage validators, and deterministic procedural fixtures for Rasm</Description>
+        <Description>BenchmarkDotNet profiles per host, validators, CPU counter, footprint, QoS, and Metal GPU diagnosers, and seeded fixtures for Rasm benchmarks</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">
@@ -25,7 +25,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Memory and Hashing">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
         <PackageReference Include="System.IO.Hashing" />
     </ItemGroup>

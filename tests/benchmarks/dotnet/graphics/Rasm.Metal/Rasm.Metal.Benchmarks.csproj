@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Apple Silicon Metal GPU BenchmarkDotNet suites for Rasm.Metal</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Host">
+        <BenchHost>metal</BenchHost>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <TargetFramework>$(RepoTargetFramework)-macos$(MacOSDeploymentTarget)</TargetFramework>
+        <ApplicationId>com.rasm.metal.benchmarks</ApplicationId>
+        <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+        <SelfContained>true</SelfContained>
+        <RunWithOpen>false</RunWithOpen>
+        <EnableDiagnostics>true</EnableDiagnostics> <!-- An optimized macOS app otherwise turns EventSource off, which BenchmarkDotNet iteration events and JIT tier tracking need -->
+        <MetricsSupport>true</MetricsSupport>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
+        <ValidateXcodeVersion>false</ValidateXcodeVersion>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Unhosted Library" Condition="'$(NETCoreSdkRuntimeIdentifier)' != 'osx-arm64'">
+        <OutputType>Library</OutputType>
+        <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+        <RestoreLockedMode>false</RestoreLockedMode>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Host">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Imaging" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <PackageReference Include="TinyEXR.NET" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="DeduplicatePreparedAssemblies" AfterTargets="_PrepareAssembliesForPreparation" BeforeTargets="_ExecutePrepareAssemblies" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <ItemGroup>
+            <_UniquePreparedAssemblies Include="@(_AssembliesToPrepare->Distinct())" />
+            <_AssembliesToPrepare Remove="@(_AssembliesToPrepare)" />
+            <_AssembliesToPrepare Include="@(_UniquePreparedAssemblies)" />
+        </ItemGroup>
+    </Target>
+</Project>

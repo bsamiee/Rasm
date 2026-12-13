@@ -2,32 +2,12 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks of Rasm.Rhino, Rasm.Rhino.Modeling, and Rasm.Grasshopper inside Rhino and Grasshopper 2, covering interop, modeling, document, Grasshopper, and display workflows</Description>
+        <Description>Benchmarks of Rasm.Rhino inside Rhino, covering widget hosts, depth rendering and capture, archive graphs, dictionary codecs, cage controls, and crossings of the native interface</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="Grasshopper2" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Hashing">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="System.IO.Hashing" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time and Quantities">
-        <PackageReference Include="NodaTime" />
-        <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms">
-        <PackageReference Include="QuikGraph" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <PackageReference Include="Grasshopper2" /> <!-- Grasshopper2BenchPlugIn binds the native session that every rasm_rhino crossing calls through -->
     </ItemGroup>
 </Project>
