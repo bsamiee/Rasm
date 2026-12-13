@@ -10,15 +10,12 @@ namespace Darkroom.Queue;
 
 internal sealed record FileIdentity(ulong Device, ulong Inode, long Bytes) {
     public static Option<FileIdentity> Read(OutputPath path) {
-        if (Syscall.lstat(path, out Stat attributes) is 0)
-            return Conversions.Present(
-                (attributes.st_mode & FilePermissions.S_IFMT) is FilePermissions.S_IFREG,
-                new FileIdentity(attributes.st_dev, attributes.st_ino, attributes.st_size));
-
-        Errno error = Stdlib.GetLastError();
-        if (error is not Errno.ENOENT)
-            UnixMarshal.ThrowExceptionForError(error);
-        return None;
+        int status = Syscall.lstat(path, out Stat attributes);
+        Errno error = status is 0 ? default : Stdlib.GetLastError();
+        UnixMarshal.ThrowExceptionForErrorIf(error is Errno.ENOENT ? 0 : status, error);
+        return status is 0 && (attributes.st_mode & FilePermissions.S_IFMT) is FilePermissions.S_IFREG
+            ? Some(new FileIdentity(attributes.st_dev, attributes.st_ino, attributes.st_size))
+            : None;
     }
 }
 
@@ -44,36 +41,31 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
     public OutputPath Staged(OutputPath path) => OutputPath.Of(Path.Join(Folder(path), Path.GetFileName(path))).ThrowIfFail();
 
     public IO<Unit> Open()
-        => from paths in IO.lift(Paths)
-        from created in paths.Map(Folder).Distinct().TraverseM(static folder => IO.lift(() => Directory.CreateDirectory(folder))).As()
-        select unit;
+        => IO.lift(Paths).Bind(paths => paths.Map(Folder).Distinct().TraverseM(static folder => IO.lift(() => Directory.CreateDirectory(folder))).As().Map(unit));
 
     public IO<FramePublication> Encoded(Guid session, Duration duration)
         => from paths in IO.lift(Paths)
-        from found in IO.lift(paths.Traverse(path => OutputReceipt.Of(path, Staged(path))).As())
-        select this with { Rendered = Some(new RenderedOutputs(session, duration, found)) };
+           from found in IO.lift(paths.Traverse(path => OutputReceipt.Of(path, Staged(path))).As())
+           select this with { Rendered = Some(new RenderedOutputs(session, duration, found)) };
 
     public IO<Duration> Published(bool overwrite)
         => (from rendered in IO.lift(Rendered.ToFin(Fault.Of(DarkroomReason.Unsaved, Frame)))
-         from paths in IO.lift(Paths)
-         from matched in IO.lift(Fault.Unless(rendered.Receipts.Map(static receipt => receipt.Destination) == Destinations, DarkroomReason.Unsaved, Frame))
-         from prepared in IO.lift(paths.Zip(rendered.Receipts).Traverse(row => Placement(row.First, row.Second, overwrite)).As())
-         from placed in prepared.Somes().TraverseM(row => FilePublication.Publish(row.Staged, row.Destination, overwrite)).As()
-         from cleared in Clear()
-         select rendered.Elapsed).Uninterruptible();
+            from paths in IO.lift(Paths)
+            from matched in IO.lift(Fault.Unless(rendered.Receipts.Map(static receipt => receipt.Destination) == Destinations, DarkroomReason.Unsaved, Frame))
+            from prepared in IO.lift(paths.Zip(rendered.Receipts).Traverse(row => Placement(row.First, row.Second, overwrite)).As())
+            from placed in prepared.Somes().TraverseM(row => FilePublication.Publish(row.Staged, row.Destination, overwrite)).As()
+            from cleared in Clear()
+            select rendered.Elapsed).Uninterruptible();
 
     public IO<Unit> Clear()
         => from paths in IO.lift(Paths)
-        from removed in paths.TraverseM(path => IO.lift(() => {
-            OutputPath staged = Staged(path);
-            if (Rendered.ForAll(held => held.Receipts.Exists(receipt => string.Equals(receipt.Destination, path, StringComparison.Ordinal) && receipt.Owns(staged))))
-                File.Delete(staged);
-        })).As()
-        from pruned in paths.Map(Folder).Distinct().TraverseM(static folder => IO.lift(() => {
-            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
-                Directory.Delete(folder);
-        }).Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit))).As()
-        select unit;
+           from removed in paths.TraverseM(path => IO.lift(() => Staged(path)).Bind(staged => when(
+               IO.lift(() => Rendered.ForAll(held => held.Receipts.Exists(receipt => string.Equals(receipt.Destination, path, StringComparison.Ordinal) && receipt.Owns(staged)))),
+               IO.lift(() => File.Delete(staged))).As())).As()
+           from pruned in paths.Map(Folder).Distinct().TraverseM(static folder => when(
+               IO.lift(() => Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()),
+               IO.lift(() => Directory.Delete(folder))).As().Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit))).As()
+           select unit;
 
     private Fin<Seq<OutputPath>> Paths() => Destinations.Traverse(OutputPath.Of).As();
 

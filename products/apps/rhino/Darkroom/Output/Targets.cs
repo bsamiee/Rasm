@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text.Json.Nodes;
 using Darkroom.Chain;
 using Darkroom.Queue;
 using Rasm.Imaging.Color;
@@ -79,35 +78,35 @@ internal sealed partial class TargetFile {
 
     private static IO<Seq<ExrLayer<PixelFrame>>> Passes(RhinoDoc doc, SaveSource source, OutputTarget target, LayerReader reader)
         => from beauty in source.Linear
-        from channels in source.Channels(target.Position)
-        from position in IO.lift(target.Position
-            ? (channels.Find(static held => held.Channel == SavedChannel.Distance).ToFin(Fault.Of(DarkroomReason.Missing, SavedChannel.Distance)),
-               source.Scene.Camera.ToFin(Fault.Of(DarkroomReason.Missing, nameof(ChainScene.Camera))),
-               source.Scene.Meters.ToFin(Fault.Of(DarkroomReason.Missing, nameof(ChainScene.Meters))))
-                .Apply((distance, camera, meters) => Seq(reader.Naming.Position(GuideRole.Depth.Measured(distance.Channel.Plane(distance.Frame), distance.Frame.Size, meters), camera)))
-                .As()
-            : Seq<ExrLayer<PixelPass>>())
-        from layers in IO.lift(channels.Traverse(held => Layers(doc, source, reader, held.Channel, held.Frame)).As())
-        from rendered in (layers.Flatten() + position).TraverseM(layer => source.Rendered(layer.Pixels).Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels))).As()
-        select reader.Naming.Beauty(beauty, target.Alpha).Cons(rendered);
+           from channels in source.Channels(target.Position)
+           from position in IO.lift(target.Position
+               ? (channels.Find(static held => held.Channel == SavedChannel.Distance).ToFin(Fault.Of(DarkroomReason.Missing, SavedChannel.Distance)),
+                  source.Scene.Camera.ToFin(Fault.Of(DarkroomReason.Missing, nameof(ChainScene.Camera))),
+                  source.Scene.Meters.ToFin(Fault.Of(DarkroomReason.Missing, nameof(ChainScene.Meters))))
+                   .Apply((distance, camera, meters) => Seq(reader.Naming.Position(GuideRole.Depth.Measured(distance.Channel.Plane(distance.Frame), distance.Frame.Size, meters), camera)))
+                   .As()
+               : Seq<ExrLayer<PixelPass>>())
+           from layers in IO.lift(channels.Traverse(held => Layers(doc, source, reader, held.Channel, held.Frame)).As())
+           from rendered in (layers.Flatten() + position).TraverseM(layer => source.Rendered(layer.Pixels).Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels))).As()
+           select reader.Naming.Beauty(beauty, target.Alpha).Cons(rendered);
 
     private static Fin<Seq<ExrLayer<PixelPass>>> Layers(RhinoDoc doc, SaveSource source, LayerReader reader, SavedChannel channel, PixelFrame frame)
         => from identities in channel.Identified(doc, source, frame)
-        let plane = channel.Plane(frame)
-        let named = Named(identities).Map(matte => (Name: $"{channel.Key}.{matte.Name}", matte.Colors))
-        let mattes = named.IsEmpty ? named : (Name: channel.Key.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
-        from painted in mattes.Traverse(matte => ImageFile.Matte(plane, matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba))).As()
-        select channel.Layers(channel.PartName, plane, reader, source.Scene.Camera) + painted;
+           let plane = channel.Plane(frame)
+           let named = Named(identities).Map(matte => (Name: $"{channel.Key}.{matte.Name}", matte.Colors))
+           let mattes = named.IsEmpty ? named : (Name: channel.Key.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
+           from painted in mattes.Traverse(matte => ImageFile.Matte(plane, matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba))).As()
+           select channel.Layers(channel.PartName, plane, reader, source.Scene.Camera) + painted;
 
     private static IO<ImageFile> Document(RhinoDoc doc, SaveSource source, OutputTarget target)
         => from beauty in source.Formed(target.ColorDepth)
-        from channels in source.Channels(target.Position)
-        from planes in channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome)
-            .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Encoding)).As()
-        from document in ImageFile.Document.From(
-            target.ColorDepth, beauty.Encoding, new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true).Cons(planes),
-            static (pass, size) => PassEncoder.Rendered(new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()), size))
-        select (ImageFile)document;
+           from channels in source.Channels(target.Position)
+           from planes in channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome)
+               .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Encoding)).As()
+           from document in ImageFile.Document.From(
+               target.ColorDepth, beauty.Encoding, new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true).Cons(planes),
+               static (pass, size) => PassEncoder.Rendered(new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()), size))
+           select (ImageFile)document;
 
     private static IO<DocumentLayer> Layer(RhinoDoc doc, SaveSource source, SavedChannel channel, PixelFrame frame, Option<ColorEncoding> encoding)
         => channel.Sources.IsNone
@@ -130,10 +129,6 @@ internal sealed record OutputTarget(TargetFile FileFormat, bool Alpha, OutputDep
 
     public OutputTarget Retyped(TargetFile file) => this with { FileFormat = file, ColorDepth = file.Depths.Exists(depth => depth == ColorDepth) ? ColorDepth : file.Depths[0] };
 
-    public static void Upgrade(JsonObject stored) {
-        if ((string?)stored[nameof(Codec)] is "dwaa" or "dwab")
-            stored[nameof(Codec)] = ExrCompression.Zip.Key;
-    }
 }
 
 internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {

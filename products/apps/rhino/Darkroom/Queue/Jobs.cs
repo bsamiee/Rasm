@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization.Metadata;
 using Darkroom.Output;
+using Rasm.Imaging.Files;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
@@ -43,30 +44,31 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
 
     internal IO<RenderBatch> Batch(RhinoDoc doc)
         => from settings in use(RenderSettingsSource.Snapshot(doc))
-        from entries in IO.lift(Entries.Map(static (entry, index) => (Entry: entry, Index: index))
-            .Traverse(held => Planned(held.Entry, settings).MapFail(error => Fault.Of(DarkroomReason.Unplanned, held.Entry.Queued.Label, held.Index, error)))
-            .As()
-            .Bind(static entries => Conversions.Unique(entries, static entry => entry.Key)))
-        from batch in RenderBatch.Placed(doc, entries, overwrite: true)
-        select batch;
+           from entries in IO.lift(Entries.Map(static (entry, index) => (Entry: entry, Index: index))
+               .Traverse(held => Planned(held.Entry, settings).MapFail(error => Fault.Of(DarkroomReason.Unplanned, held.Entry.Queued.Label, held.Index, error)))
+               .As()
+               .Bind(static entries => Conversions.Unique(entries, static entry => entry.Key)))
+           from batch in RenderBatch.Placed(doc, entries, overwrite: true)
+           select batch;
 
     private static Fin<QueueEntry<Unit>> Planned(Entry entry, RenderSettings settings)
         => from frames in FrameSpan.Of(entry.Queued.Sun)
-        from outputs in toSeq(entry.Outputs).Map(static (output, index) => (Output: output, Index: index)).Traverse(held =>
-                Fault.Unless((int)held.Output.Frame < frames.Numbers.Count, DarkroomReason.Beyond, (held.Output.Frame, frames.Numbers.Count), held.Index)
-                    .Map(_ => new QueueOutput<Unit>(held.Output.Target, new OutputName(
-                        held.Output.Scope,
-                        held.Output.Version.Match<OutputVersioning>(Some: static pinned => new OutputVersioning.Pinned(pinned), None: static () => new OutputVersioning.Unversioned()),
-                        held.Output.Parts, frames.Named(held.Output.Frame), held.Output.Target.FileFormat.Extension), unit)))
-            .As()
-        select new QueueEntry<Unit>(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
+           from outputs in toSeq(entry.Outputs).Map(static (output, index) => (Output: output, Index: index)).Traverse(held =>
+                   Fault.Unless((int)held.Output.Frame < frames.Numbers.Count, DarkroomReason.Beyond, (held.Output.Frame, frames.Numbers.Count), held.Index)
+                       .Map(_ => new QueueOutput<Unit>(held.Output.Target, new OutputName(
+                           held.Output.Scope,
+                           held.Output.Version.Match<OutputVersioning>(Some: static pinned => new OutputVersioning.Pinned(pinned), None: static () => new OutputVersioning.Unversioned()),
+                           held.Output.Parts, frames.Named(held.Output.Frame), held.Output.Target.FileFormat.Extension), unit)))
+               .As()
+           select new QueueEntry<Unit>(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
 
     internal static IO<QueueJob> Read(string path)
         => FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
             toSeq((stored[nameof(Entries)] as JsonArray)?.OfType<JsonObject>())
                 .Bind(static entry => toSeq((entry[nameof(Entry.Outputs)] as JsonArray)?.OfType<JsonObject>()))
                 .Choose(static output => Optional(output[nameof(Output.Target)] as JsonObject))
-                .Iter(OutputTarget.Upgrade);
+                .Filter(static target => (string?)target[nameof(OutputTarget.Codec)] is "dwaa" or "dwab")
+                .Iter(static target => target[nameof(OutputTarget.Codec)] = ExrCompression.Zip.Key);
             return stored.Deserialize(s_info);
         })).Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path))));
 }

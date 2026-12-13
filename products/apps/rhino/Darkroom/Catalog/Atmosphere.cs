@@ -34,14 +34,14 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
 
     public static Fin<Option<PixelPass>> Pass(Fog state, PixelPass input, PassContext context)
         => from colors in RampTables.Of(state.Colors, context.Working)
-        from layer in state.Attenuation.Match(
-            Some: attenuation => from camera in context.Camera
-                                 from depth in context.Guide(GuideRole.Depth)
-                                 select (PixelPass)new PixelPass.Generated(context.Extent, new ProceduralField.Fog(
-                                     camera.Lens, depth, colors, context.Encoding, state.Noise, state.Variation, state.Timing.At(context).TotalSeconds, FieldPlacement.Default.Frame(context.Extent),
-                                     NoiseStream.Fog.Seed(state.Seed), new Extinction((float)state.Start.Meters, (float)attenuation.Meters, state.Cutoff.Map(static cutoff => (float)cutoff.Meters)))),
-            None: () => Veil(colors, context).Map(static veil => Some(veil)))
-        select layer.Map(PixelPass (held) => state.Layer.Over(input, Diffused(state, input, held, context), state.Amount));
+           from layer in state.Attenuation.Match(
+               Some: attenuation => from camera in context.Camera
+                                    from depth in context.Guide(GuideRole.Depth)
+                                    select (PixelPass)new PixelPass.Generated(context.Extent, new ProceduralField.Fog(
+                                        camera.Lens, depth, colors, context.Encoding, state.Noise, state.Variation, state.Timing.At(context).TotalSeconds, FieldPlacement.Default.Frame(context.Extent),
+                                        NoiseStream.Fog.Seed(state.Seed), new Extinction((float)state.Start.Meters, (float)attenuation.Meters, state.Cutoff.Map(static cutoff => (float)cutoff.Meters)))),
+               None: () => Veil(colors, context).Map(static veil => Some(veil)))
+           select layer.Map(PixelPass (held) => state.Layer.Over(input, Diffused(state, input, held, context), state.Amount));
 
     private static Fin<PixelPass> Veil(ColorRamp colors, PassContext context)
         => RampTables.Associated([colors.Samples[^1]], context).Map(PixelPass (texel) => new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)));
@@ -63,8 +63,8 @@ internal sealed record Starfield(
 
     public static Fin<Option<PixelPass>> Pass(Starfield state, PixelPass input, PassContext context)
         => from stars in RampTables.Of(state.StarColors, context.Working)
-        from clouds in RampTables.Of(state.NebulaColors, context.Working)
-        select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
-            state.Stars, stars, state.StarScale, state.StarRadius, state.StarExposure, state.Twinkle, state.TwinkleRate, state.Nebula, clouds, state.NebulaDensity, state.NebulaExposure,
-            context.Encoding, state.Timing.At(context).TotalSeconds, state.Placement.Frame(context.Extent), NoiseStream.Starfield.Seed(state.Seed)))));
+           from clouds in RampTables.Of(state.NebulaColors, context.Working)
+           select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
+               state.Stars, stars, state.StarScale, state.StarRadius, state.StarExposure, state.Twinkle, state.TwinkleRate, state.Nebula, clouds, state.NebulaDensity, state.NebulaExposure,
+               context.Encoding, state.Timing.At(context).TotalSeconds, state.Placement.Frame(context.Extent), NoiseStream.Starfield.Seed(state.Seed)))));
 }

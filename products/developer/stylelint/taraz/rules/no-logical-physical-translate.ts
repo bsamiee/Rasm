@@ -75,7 +75,6 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
     check: ({ result, sheet }) => {
         const directed = [...new Set([...result.stylelint.referenceRoots.map(Sheet.index), sheet])].flatMap(({ rules }) =>
             rules
-                .values()
                 .filter((rule) => Option.isSome(Selector.direction(rule)))
                 .flatMap((rule) => {
                     const declarations = Sheet.declarations(rule).filter((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()) || Option.isSome(Sheet.customProperty(decl)));

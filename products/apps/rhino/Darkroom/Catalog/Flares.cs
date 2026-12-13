@@ -86,17 +86,17 @@ internal sealed record LensFlare(
 
     private Fin<PixelPass> Layered(PixelPass input, LightAnchor anchor, Option<PixelPass> depth, PassContext context)
         => from hotspot in RampTables.Of(HotspotColors, context.Working)
-        from starburst in RampTables.Of(StarburstColors, context.Working)
-        from bar in RampTables.Of(BarColors, context.Working)
-        from ring in RampTables.Of(RingColors, context.Working)
-        from ghosts in RampTables.Of(GhostColors, context.Working)
-        select Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Flare(
-            anchor, depth, new FlareHotspot(hotspot, Hotspot, HotspotSize, DistanceField.Band(HotspotSoftness, context.Extent)),
-            new FlareStarburst(starburst, Starburst, StarburstLength, Basis, StarburstDensity, StarburstSharpness, Shimmer * (float)Hold.Held(Timing.At(context)).TotalSeconds),
-            new FlareBar(bar, Bar, BarLength, (float)BarThickness.Pixels(context.Extent), BarAngle),
-            new FlareRing(ring, Ring, RingRadius, RingWidth, DistanceField.Band(RingSoftness, context.Extent), RingMagnification),
-            new FlareGhosts(ghosts, Ghosts, (float)GhostSize.Pixels(context.Extent), GhostCount, GhostFirst, GhostLast, GhostVariation, GhostSoftness),
-            Aperture, Fringe, FieldPlacement.Default.Frame(context.Extent), NoiseStream.LensFlare.Seed(Seed, 0u), NoiseStream.LensFlare.Seed(Seed, 1u), context.Encoding)));
+           from starburst in RampTables.Of(StarburstColors, context.Working)
+           from bar in RampTables.Of(BarColors, context.Working)
+           from ring in RampTables.Of(RingColors, context.Working)
+           from ghosts in RampTables.Of(GhostColors, context.Working)
+           select Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Flare(
+               anchor, depth, new FlareHotspot(hotspot, Hotspot, HotspotSize, DistanceField.Band(HotspotSoftness, context.Extent)),
+               new FlareStarburst(starburst, Starburst, StarburstLength, Basis, StarburstDensity, StarburstSharpness, Shimmer * (float)Hold.Held(Timing.At(context)).TotalSeconds),
+               new FlareBar(bar, Bar, BarLength, (float)BarThickness.Pixels(context.Extent), BarAngle),
+               new FlareRing(ring, Ring, RingRadius, RingWidth, DistanceField.Band(RingSoftness, context.Extent), RingMagnification),
+               new FlareGhosts(ghosts, Ghosts, (float)GhostSize.Pixels(context.Extent), GhostCount, GhostFirst, GhostLast, GhostVariation, GhostSoftness),
+               Aperture, Fringe, FieldPlacement.Default.Frame(context.Extent), NoiseStream.LensFlare.Seed(Seed, 0u), NoiseStream.LensFlare.Seed(Seed, 1u), context.Encoding)));
 }
 
 internal sealed record LightRays(

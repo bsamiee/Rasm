@@ -66,10 +66,10 @@ internal sealed partial class NoticeSender : IDisposable {
 
     public IO<Unit> Notify(QueueEvent queued)
         => (from description in IO.lift(() => queued.Description(_clock.ToZonedClock().Zone))
-         from logged in IO.lift(() => Noticed(Session.Logger, queued.Title, description))
-         from held in _settings
-         from sent in held.Topic.Traverse(topic => Sent(held.Server, topic, queued, description)).As()
-         select unit)
+            from logged in IO.lift(() => Noticed(Session.Logger, queued.Title, description))
+            from held in _settings
+            from sent in held.Topic.Traverse(topic => Sent(held.Server, topic, queued, description)).As()
+            select unit)
             | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)));
 
     private IO<Unit> Sent(Uri server, string topic, QueueEvent queued, string description)

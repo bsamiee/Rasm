@@ -2,18 +2,19 @@ diff --git a/dist/no-unused-custom-properties-D292QN6V.mjs b/dist/no-unused-cust
 index 165d2a2..f3bd319 100644
 --- a/dist/no-unused-custom-properties-D292QN6V.mjs
 +++ b/dist/no-unused-custom-properties-D292QN6V.mjs
-@@ -5,7 +5,9 @@ import { is_custom, str_equals } from "@projectwallace/css-parser/string-utils";
+@@ -5,7 +5,10 @@ import { is_custom, str_equals } from "@projectwallace/css-parser/string-utils";
  import { walk, walk_values } from "@projectwallace/css-parser/walker";
  import { parse_value } from "@projectwallace/css-parser/parse-value";
  import { parse } from "@projectwallace/css-parser/parse";
 -import { FUNCTION, IDENTIFIER, OPERATOR } from "@projectwallace/css-parser/nodes";
 +import { tokenize } from "@projectwallace/css-parser/tokenizer";
++import { parse_atrule_prelude } from "@projectwallace/css-parser/parse-atrule-prelude";
 +import { TOKEN_COLON, TOKEN_FUNCTION, TOKEN_IDENT, TOKEN_LEFT_PAREN, TOKEN_RIGHT_PAREN, TOKEN_SEMICOLON } from "@projectwallace/css-parser/token-types";
 +import { FUNCTION, IDENTIFIER } from "@projectwallace/css-parser/nodes";
  import { DefinedUsed } from "@projectwallace/css-analyzer/utils/collections";
  import fs from "node:fs";
  // src/utils/import-from.ts
-@@ -23,29 +25,47 @@ function collect_usages_from_files(importFrom) {
+@@ -23,29 +26,47 @@ function collect_usages_from_files(importFrom) {
  		const file_path = get_file_path(entry);
  		const css = fs.readFileSync(file_path, "utf8");
  		const ast = parse(css, {
@@ -78,7 +79,7 @@ index 165d2a2..f3bd319 100644
  	return names;
  }
  // src/rules/no-unused-custom-properties/index.ts
-@@ -62,17 +82,24 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
+@@ -62,17 +83,24 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
  		function collect_var_usages(decl) {
  			for (const name of get_var_names(decl.value)) tracker.use(name);
  		}
@@ -91,8 +92,10 @@ index 165d2a2..f3bd319 100644
  		});
 +		root.walkAtRules(/^container$/i, collect_container_usages);
  		root.walkAtRules(/^property$/i, (atRule) => {
- 			const property_name = atRule.params.trim();
- 			if (is_custom(property_name)) tracker.define(property_name, atRule);
+-			const property_name = atRule.params.trim();
+-			if (is_custom(property_name)) tracker.define(property_name, atRule);
++			const [name] = parse_atrule_prelude("property", atRule.params);
++			if (name?.type === IDENTIFIER && is_custom(name.text)) tracker.define(name.text, atRule);
  		});
  		if (secondaryOptions?.importFrom?.length) for (const name of collect_usages_from_files(secondaryOptions.importFrom)) tracker.use(name);
  		const referenceRoots = result.stylelint.referenceRoots ?? [];

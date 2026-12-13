@@ -81,10 +81,10 @@ internal sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, float
 
     public static Fin<Option<PixelPass>> Pass(Shapes state, PixelPass input, PassContext context)
         => from first in state.First.Field(context.Extent)
-        from field in state.Operation.Match(
-            Some: operation => state.Second.Field(context.Extent).Map(second => operation.Join(first, second, state.Smoothing.Share, state.Progress)),
-            None: () => first)
-        select Some(state.Layer.Over(input, state.Style.Layer(field, context, state.Seed)));
+           from field in state.Operation.Match(
+               Some: operation => state.Second.Field(context.Extent).Map(second => operation.Join(first, second, state.Smoothing.Share, state.Progress)),
+               None: () => first)
+           select Some(state.Layer.Over(input, state.Style.Layer(field, context, state.Seed)));
 }
 
 internal sealed record Lightning(

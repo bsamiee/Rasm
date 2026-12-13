@@ -23,12 +23,12 @@ internal sealed class ClayMeshProvider : DefinedMeshProvider {
 
     public static IO<Unit> Register(RhinoDoc document, float albedo)
         => from material in Products.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.PhysicallyBasedMaterialType, document) as RenderMaterial)
-        from gamma in Lights.PreProcessGamma(document)
-        from edited in Contents.Edit(material, RenderContent.ChangeContexts.Program, [
-            Step.Of<RenderContent>(content => content.SetParameter(PhysicallyBased.BaseColor, Color4f.ApplyGamma(new Color4f(albedo, albedo, albedo, 1f), 1f / gamma))),
+           from gamma in Lights.PreProcessGamma(document)
+           from edited in Contents.Edit(material, RenderContent.ChangeContexts.Program, [
+               Step.Of<RenderContent>(content => content.SetParameter(PhysicallyBased.BaseColor, Color4f.ApplyGamma(new Color4f(albedo, albedo, albedo, 1f), 1f / gamma))),
             Step.Of<RenderContent>(static content => content.SetParameter(PhysicallyBased.Roughness, 0.5))])
-        from provider in Register(() => new ClayMeshProvider(document.RuntimeSerialNumber, material))
-        select unit;
+           from provider in Register(() => new ClayMeshProvider(document.RuntimeSerialNumber, material))
+           select unit;
 
     protected override IO<(bool Provides, Flags Flags)> Provides(MeshRequest request, RhinoDoc document, Guid objectId)
         => IO.lift(() => (Provides: request.Display.IsNone && document.RuntimeSerialNumber == _serial, request.Flags));

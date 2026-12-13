@@ -724,25 +724,53 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         Mutations mutations = Mutations.For(compilation);
+        ControlFlow flow = ControlFlow.For(compilation);
         ImmutableArray<IMethodSymbol> transactions = Members(package.Prelude, "atomic", "atomicIO", "snapshot", "serial");
-        static ISymbol? Cell(IOperation value) => Variable(Stripped(value)) ?? (Stripped(value) as IMemberReferenceOperation)?.Member;
-        IOperation? Read(IOperation value, ISymbol cell)
-            => value.DescendantsAndSelf().FirstOrDefault(held => held switch {
-                IInvocationOperation call => mutations.Mutated(call) is null && Receiver(call) is { } receiver && Among(receiver.Type, package.Atoms) && Same(Cell(receiver), cell),
-                IPropertyReferenceOperation { Instance: { } receiver } => Among(receiver.Type, package.Atoms) && Same(Cell(receiver), cell),
+        ImmutableArray<IMethodSymbol> reads = [
+            .. package.Atoms.SelectMany(static owner => Members(owner, "Find", "FindSeq", "FindVersion", "ContainsKey", "Peek", "HeadOrNone", "ToHashMap", "ToSeq", "ToDictionary")),
+        ];
+        bool SameCell(ControlFlow.Value? first, ControlFlow.Value? second, CancellationToken token)
+            => (first is null ? null : Stripped(first.Operation), second is null ? null : Stripped(second.Operation)) switch {
+                (null, null) => true,
+                (IFieldReferenceOperation { Field.IsReadOnly: true } left, IFieldReferenceOperation right) when Same(left.Field, right.Field) =>
+                    SameCell(left.Instance is { } before ? first!.With(before) : null, right.Instance is { } after ? second!.With(after) : null, token),
+                (IPropertyReferenceOperation { Property.IsReadOnly: true } left, IPropertyReferenceOperation right)
+                    when Same(left.Property, right.Property) && left.Property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, left.Property)) =>
+                    SameCell(left.Instance is { } before ? first!.With(before) : null, right.Instance is { } after ? second!.With(after) : null, token),
+                (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var left },
+                    IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var right }) => Same(left, right),
+                ( { } left, { } right) when Variable(left) is not null && Variable(right) is not null
+                    && flow.Origins(first!.With(left), token) is [{ Operation: var origin }] && flow.Origins(second!.With(right), token) is [{ Operation: var target }] =>
+                    (origin, target) switch {
+                        (IParameterReferenceOperation { Parameter.RefKind: RefKind.None } before, IParameterReferenceOperation after) => Same(before.Parameter, after.Parameter),
+                        (ILocalReferenceOperation or IParameterReferenceOperation or IFlowCaptureReferenceOperation, _) => false,
+                        _ => origin.Syntax.SyntaxTree == target.Syntax.SyntaxTree && origin.Syntax.Span == target.Syntax.Span,
+                    },
                 _ => false,
-            });
-        return package.Atoms.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-            mutations.Mutated(call) is { } receiver && Cell(receiver) is { } cell
-            && Ancestor<IInvocationOperation>(call, held => Among(held.TargetMethod, transactions)) is null
-            && Ancestor<IBlockOperation>(call, static _ => true) is { } block
-            && (from argument in call.Arguments
-                where argument.Value != receiver
-                from local in argument.Value.DescendantsAndSelf().Select(Variable).OfType<ILocalSymbol>()
-                from declared in block.Operations.TakeWhile(step => step.Syntax.SpanStart < call.Syntax.SpanStart).SelectMany(static step => step.DescendantsAndSelf()).OfType<IVariableDeclaratorOperation>()
-                where Same(declared.Symbol, local)
-                from initial in declared.Initializer is { Value: var value } ? [value] : Enumerable.Empty<IOperation>()
-                select Read(initial, cell)).FirstOrDefault(static found => found is not null) is { } read
+            };
+        IOperation? Source(IOperation operation)
+            => operation switch {
+                IInvocationOperation call when Among(call.TargetMethod, reads) => Receiver(call),
+                IPropertyReferenceOperation { Instance: { } held, Property: var property }
+                    when Among(property.ContainingType, package.Atoms) && property.Name is "Value" or "Item" or "Keys" or "Values" or "Count" or "Head" or "IsEmpty" => held,
+                _ => null,
+            };
+        IOperation? Read(IInvocationOperation call, IOperation receiver, CancellationToken token)
+            => ControlFlow.Trace<ControlFlow.Value, IOperation>(
+                call.Arguments.Where(argument => argument.Value != receiver).Select(argument => ControlFlow.At(argument.Value)),
+                current => current.Operation switch {
+                    var operation when Source(operation) is { } held && SameCell(current.With(held), ControlFlow.At(receiver), token) => ([], [operation]),
+                    ILocalReferenceOperation => (flow.Values(current, [call], token).Where(static source => source.HasValue).Select(static source => source.Value), []),
+                    IAnonymousFunctionOperation function => (Sole(function.Body) is { } returned ? [current.With(returned)] : [], []),
+                    ILocalFunctionOperation => ([], []),
+                    var operation => (operation.ChildOperations.Select(current.With), []),
+                }, depthFirst: true, token).FirstOrDefault();
+        return package.Atoms.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
+            mutations.Mutated(call) is { } receiver
+            && !(Ancestor<IOperation>(call, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
+                is IAnonymousFunctionOperation { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation transaction } } }
+                && Among(transaction.TargetMethod, transactions))
+            && Read(call, receiver, analysis.CancellationToken) is { } read
                 ? [Diagnostic.Create(Descriptors.s_readThenSwap, call.Syntax.GetLocation(), [read.Syntax.GetLocation()], receiver.Syntax, read.Syntax, call.TargetMethod.Name)]
                 : [])];
     }

@@ -103,8 +103,8 @@ internal sealed record Defocus(
         => from region in aspect > 0f
             ? DistanceField.Ellipse.Validated(new Vector2(Extent / aspect, Extent), 2f).Map(static DistanceField (ellipse) => ellipse)
             : new DistanceField.Box(new Vector2(float.PositiveInfinity, Extent), 0f)
-        from focal in Bokeh.Focal(input, Aperture, Fringe, extent, region, DistanceField.Frame(extent, extent.Point(Placement.Center) + new Vector2(0.5f), Placement.Rotation), Feather, power, cap)
-        select Some(focal);
+           from focal in Bokeh.Focal(input, Aperture, Fringe, extent, region, DistanceField.Frame(extent, extent.Point(Placement.Center) + new Vector2(0.5f), Placement.Rotation), Feather, power, cap)
+           select Some(focal);
 }
 
 [SmartEnum<string>]
@@ -121,9 +121,9 @@ internal sealed record LensProfile(LensDistortion Lens, double Dispersion, LensD
 
     public static Fin<Option<PixelPass>> Pass(LensProfile state, PixelPass input, PassContext context)
         => (from camera in context.Camera
-         from rendering in camera.Rectilinear
-         where state is not { Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d }, Dispersion: 0d }
-         select rendering)
+            from rendering in camera.Rectilinear
+            where state is not { Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d }, Dispersion: 0d }
+            select rendering)
         .Traverse(rendering => (state.Dispersion is 0d
                 ? Seq(new WarpSample(state.Map(rendering), Vector4.One))
                 : CoordinateMap.Dispersed(context.Integration, state.Lens, state.Dispersion, lens => state.Varied(rendering, lens)))

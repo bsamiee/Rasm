@@ -23,33 +23,33 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
 
     public static IO<Preflight> Check(QueueContext context, RhinoDoc doc, QueuePlan plan, QueueTarget target)
         => from statistics in DocumentStatistics.Read(doc)
-        from links in Links.Closure(new LinkedModel.Opened(doc.RuntimeSerialNumber))
-        let prompts = doc.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt
-        from named in NamedTable.Read(doc, [NamedViews.Table, Snapshots.Table])
-        from chain in ChainState.Read(doc)
-        from channels in RenderSettingsSource.Read(doc, scope =>
-            (from held in use(() => scope.Settings.RenderChannels)
-             select (held.Mode is RenderChannels.Modes.Custom ? toSeq(held.CustomList) : Seq<Guid>())
-                 .Traverse(static K<Option, RenderWindow.StandardChannels> (id) => RenderWindow.StandardChannelForGuid(id) switch {
-                     RenderWindow.StandardChannels.None => Option<RenderWindow.StandardChannels>.None,
-                     var channel => Some(channel),
-                 }).As()
-                 .Map(custom => RenderWindow.StandardChannels.RGBA.Cons(custom + chain.Needs.Map(static role => role.Channel)).Bind(Channels.Components).Distinct().Strict())).Bracket())
-        from run in target.RendersHere ? QueueProgress.Observed(context).Map(static observed => Some(observed.State)) : IO.pure(Option<RunState>.None)
-        from rhinoRender in Cycles.PlugInId
-        from host in IO.lift(() => Utilities.DefaultRenderPlugInId switch {
-            var renderer => (
-                Renderer: renderer,
-                RhinoRender: rhinoRender,
-                Installed: PlugIn.PlugInExists(renderer, out _, out _),
-                SafeMode: RhinoApp.IsSafeModeEnabled,
-                AutoSaved: SupportOptions.AutoSaveRenderings(),
-                Untitled: Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone).Map(static open => open.RuntimeSerialNumber).Strict()),
-        })
-        from disk in Measured(doc, plan, target)
-        from textures in IO.lift(() => Textured(doc))
-        from fonts in Annotations.MissingFonts(doc)
-        select Judged(target, plan, doc, named, statistics, links, prompts, channels, run, host, disk, textures, fonts);
+           from links in Links.Closure(new LinkedModel.Opened(doc.RuntimeSerialNumber))
+           let prompts = doc.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt
+           from named in NamedTable.Read(doc, [NamedViews.Table, Snapshots.Table])
+           from chain in ChainState.Read(doc)
+           from channels in RenderSettingsSource.Read(doc, scope =>
+               (from held in use(() => scope.Settings.RenderChannels)
+                select (held.Mode is RenderChannels.Modes.Custom ? toSeq(held.CustomList) : Seq<Guid>())
+                    .Traverse(static K<Option, RenderWindow.StandardChannels> (id) => RenderWindow.StandardChannelForGuid(id) switch {
+                        RenderWindow.StandardChannels.None => Option<RenderWindow.StandardChannels>.None,
+                        var channel => Some(channel),
+                    }).As()
+                    .Map(custom => RenderWindow.StandardChannels.RGBA.Cons(custom + chain.Needs.Map(static role => role.Channel)).Bind(Channels.Components).Distinct().Strict())).Bracket())
+           from run in target.RendersHere ? QueueProgress.Observed(context).Map(static observed => Some(observed.State)) : IO.pure(Option<RunState>.None)
+           from rhinoRender in Cycles.PlugInId
+           from host in IO.lift(() => Utilities.DefaultRenderPlugInId switch {
+               var renderer => (
+                   Renderer: renderer,
+                   RhinoRender: rhinoRender,
+                   Installed: PlugIn.PlugInExists(renderer, out _, out _),
+                   SafeMode: RhinoApp.IsSafeModeEnabled,
+                   AutoSaved: SupportOptions.AutoSaveRenderings(),
+                   Untitled: Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone).Map(static open => open.RuntimeSerialNumber).Strict()),
+           })
+           from disk in Measured(doc, plan, target)
+           from textures in IO.lift(() => Textured(doc))
+           from fonts in Annotations.MissingFonts(doc)
+           select Judged(target, plan, doc, named, statistics, links, prompts, channels, run, host, disk, textures, fonts);
 
     // --- [READS]
 
@@ -70,13 +70,13 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
 
     private static IO<Disk> Measured(RhinoDoc doc, QueuePlan plan, QueueTarget target)
         => from saved in IO.lift(() => Conversions.Present(doc.Path))
-        from output in plan.Capture.Folder.Of(saved)
-            .Traverse(folder => target.RendersHere ? Volume.Of(folder).Map(static volume => Some(volume)) : IO.pure(Option<Volume>.None))
-            .As()
-        from package in target is QueueTarget.Packaged held
-            ? held.Folder.Of(saved).Traverse(Volume.Of).As().Map(Some)
-            : IO.pure(Option<Fin<Volume>>.None)
-        select new Disk(output, package);
+           from output in plan.Capture.Folder.Of(saved)
+               .Traverse(folder => target.RendersHere ? Volume.Of(folder).Map(static volume => Some(volume)) : IO.pure(Option<Volume>.None))
+               .As()
+           from package in target is QueueTarget.Packaged held
+               ? held.Folder.Of(saved).Traverse(Volume.Of).As().Map(Some)
+               : IO.pure(Option<Fin<Volume>>.None)
+           select new Disk(output, package);
 
     private static Textures Textured(RhinoDoc doc)
         => Conversions.Rows(doc.Materials).Filter(static material => !material.IsDeleted).Strict() switch {

@@ -61,11 +61,11 @@ internal sealed record QueueState(Seq<QueuedEntry> Entries) {
 internal abstract partial record QueueEdit {
     public IO<QueueState> Committed(RhinoDoc doc)
         => from prior in QueueState.Read(doc)
-        let next = Applied(toSeq(prior.Entries))
-        from committed in when(!next.Touched.IsEmpty, Commits.Commit(
-                doc, $"{GetType().Name} {string.Join(", ", next.Touched.Map(static entry => entry.Label))}", new RedrawPolicy.Silent(), next.Queue.Written(doc))
-            .Map(static _ => unit)).As()
-        select next.Queue;
+           let next = Applied(toSeq(prior.Entries))
+           from committed in when(!next.Touched.IsEmpty, Commits.Commit(
+                   doc, $"{GetType().Name} {string.Join(", ", next.Touched.Map(static entry => entry.Label))}", new RedrawPolicy.Silent(), next.Queue.Written(doc))
+               .Map(static _ => unit)).As()
+           select next.Queue;
 
     private (QueueState Queue, Seq<QueuedEntry> Touched) Applied(Seq<QueuedEntry> prior)
         => Switch(prior,
@@ -105,8 +105,8 @@ internal sealed record RenderBatch(Seq<QueueEntry<OutputPath>> Entries) {
             from placed in Destinations.Resolve(doc, new OutputFolder.Absolute(batch.Key.Folder), new Stem.Literal(batch.Key.Stem), batch.Key.Overwrite, OutputConvention.Default,
                 files.Map(static file => file.Output.Name))
             select files.Zip(placed, static (file, row) => (file.Key, Output: new QueueOutput<OutputPath>(file.Output.Target, row.Name, row.Path)))))
-        let outputs = groups.Bind(static batch => batch).ToLookup(static row => row.Key, static row => row.Output)
-        select new RenderBatch(entries.Map(entry => entry.Placed(toSeq(outputs[entry.Key]))));
+           let outputs = groups.Bind(static batch => batch).ToLookup(static row => row.Key, static row => row.Output)
+           select new RenderBatch(entries.Map(entry => entry.Placed(toSeq(outputs[entry.Key]))));
 }
 
 internal sealed record QueuePlan {
@@ -123,14 +123,14 @@ internal sealed record QueuePlan {
     public static Fin<QueuePlan> Of(OutputCapture capture, Option<string> saved, RenderSettings settings, Seq<QueuedEntry> entries)
         => from location in (capture.Folder.Of(saved), capture.Stem.Of(saved), toSeq(capture.Targets).Traverse(static target => Fault.Unless(target.FileFormat.Depths.Exists(depth => depth == target.ColorDepth), DarkroomReason.ColorDepth, (target.FileFormat.Key, target.ColorDepth.Key))).As())
             .Apply(static (folder, stem, _) => (Folder: folder, Stem: stem)).As()
-        from planned in entries.Map(static (entry, index) => (Entry: entry, Index: index)).Traverse(held =>
-                (held.Entry.View.Traverse(NamePart.Validated).As(), FrameSpan.Of(held.Entry.Sun))
-                    .Apply((scope, frames) => new QueueEntry<Unit>(held.Entry, settings, location.Folder, location.Stem, capture.Overwrite, frames, capture.Names(scope.ToSeq())))
-                    .As()
-                    .MapFail(error => Fault.Of(DarkroomReason.Unplanned, held.Entry.Label, held.Index, error)))
-            .As()
-        from unique in Conversions.Unique(planned, static entry => entry.Key)
-        select new QueuePlan(capture, unique);
+           from planned in entries.Map(static (entry, index) => (Entry: entry, Index: index)).Traverse(held =>
+                   (held.Entry.View.Traverse(NamePart.Validated).As(), FrameSpan.Of(held.Entry.Sun))
+                       .Apply((scope, frames) => new QueueEntry<Unit>(held.Entry, settings, location.Folder, location.Stem, capture.Overwrite, frames, capture.Names(scope.ToSeq())))
+                       .As()
+                       .MapFail(error => Fault.Of(DarkroomReason.Unplanned, held.Entry.Label, held.Index, error)))
+               .As()
+           from unique in Conversions.Unique(planned, static entry => entry.Key)
+           select new QueuePlan(capture, unique);
 
     public IO<RenderBatch> Resolved(RhinoDoc doc, Option<QueueProgress> resumed)
         => RenderBatch.Placed(doc, Entries.Map(entry => resumed.Bind(record => record.Entries.Find(entry.Key)) switch {

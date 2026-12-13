@@ -87,8 +87,8 @@ internal sealed record CrtDisplay(
 
     private Fin<CoordinateMap> Glass(PixelExtent extent)
         => from window in ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent)
-        from lens in LensDistortion.Validated(-Curvature, 0d, 0d, 0d, 0d)
-        select new LensProfile(lens, 0d, LensDirection.Distort, Framing, new Resampling(Sampling.Linear, WrapMode.Black)).Map(new Projection.Rectilinear(extent, window));
+           from lens in LensDistortion.Validated(-Curvature, 0d, 0d, 0d, 0d)
+           select new LensProfile(lens, 0d, LensDirection.Distort, Framing, new Resampling(Sampling.Linear, WrapMode.Black)).Map(new Projection.Rectilinear(extent, window));
 }
 
 internal sealed record AnalogVideo(
@@ -137,30 +137,30 @@ internal sealed record AnalogVideo(
 
     private Fin<PixelPass> Synced(PixelPass input, PassContext context)
         => from taps in Gaussian.Kernel(Jitter.IsSome ? JitterPeriod.Pixels(context.Extent) * Lines / context.Extent.Height : 0d, 2d)
-        let height = context.Extent.Height
-        let side = context.Extent.ShortSide
-        from offsets in PixelExtent.Validated(1, height)
-        let sync = new PixelPass.Generated(offsets, new ProceduralField.VideoSync(
-            Lines, Interlace * side, (float)Jitter.Pixels(context.Extent), taps, Wrinkle * side, (float)WrinkleHeight.Pixels(context.Extent), HeadSwitch * side,
-            (float)HeadSwitchHeight.Pixels(context.Extent), (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height), (float)Bounce.Pixels(context.Extent),
-            NoiseStream.VideoSync.Seed(Seed, Shot(context))))
-        select input.Through(new CoordinateMap.Composed(
-            new CoordinateMap.Composed(
-                new CoordinateMap.Planar(Matrix3x2.CreateTranslation(0f, (float)(Fraction((double)RollRate * Now(context)) * height)), Sampling.Linear, (WrapMode.Periodic, WrapMode.Periodic)),
-                new CoordinateMap.Offsets(sync, Matrix4x4.CreateScale(0f, 1f, 0f), Sampling.Linear, (WrapMode.Black, WrapMode.Black))),
-            new CoordinateMap.Offsets(sync, Matrix4x4.CreateScale(1f, 0f, 0f), Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))));
+           let height = context.Extent.Height
+           let side = context.Extent.ShortSide
+           from offsets in PixelExtent.Validated(1, height)
+           let sync = new PixelPass.Generated(offsets, new ProceduralField.VideoSync(
+               Lines, Interlace * side, (float)Jitter.Pixels(context.Extent), taps, Wrinkle * side, (float)WrinkleHeight.Pixels(context.Extent), HeadSwitch * side,
+               (float)HeadSwitchHeight.Pixels(context.Extent), (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height), (float)Bounce.Pixels(context.Extent),
+               NoiseStream.VideoSync.Seed(Seed, Shot(context))))
+           select input.Through(new CoordinateMap.Composed(
+               new CoordinateMap.Composed(
+                   new CoordinateMap.Planar(Matrix3x2.CreateTranslation(0f, (float)(Fraction((double)RollRate * Now(context)) * height)), Sampling.Linear, (WrapMode.Periodic, WrapMode.Periodic)),
+                   new CoordinateMap.Offsets(sync, Matrix4x4.CreateScale(0f, 1f, 0f), Sampling.Linear, (WrapMode.Black, WrapMode.Black))),
+               new CoordinateMap.Offsets(sync, Matrix4x4.CreateScale(1f, 0f, 0f), Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))));
 
     // --- [SIGNAL]
 
     private Fin<PixelPass> Signal(PixelPass signal, PassContext context)
         => from crossed in CrossColor is 0f ? signal
             : TelevisionSystem.Ntsc.CrossColor(signal, context.Extent.Width, Lines, TelevisionSystem.Ntsc.Frame(Now(context)), CrossColor)
-        from noised in this is { LumaNoise: 0f, ChromaNoise: 0f } ? crossed
-            : Video.LineNoise(crossed, context.Extent, Lines, NoiseLength.Pixels(context.Extent), LumaNoise, ChromaNoise, NoiseStream.VideoNoise.Seed(Seed, Shot(context)))
-        from luma in Luma(noised, context.Extent)
-        from chroma in Chroma(noised, context.Extent)
-        select (PixelPass)new PixelPass.Positional(
-            luma, new PositionalOperation.Channels(chroma, ChannelSource.InputRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha));
+           from noised in this is { LumaNoise: 0f, ChromaNoise: 0f } ? crossed
+               : Video.LineNoise(crossed, context.Extent, Lines, NoiseLength.Pixels(context.Extent), LumaNoise, ChromaNoise, NoiseStream.VideoNoise.Seed(Seed, Shot(context)))
+           from luma in Luma(noised, context.Extent)
+           from chroma in Chroma(noised, context.Extent)
+           select (PixelPass)new PixelPass.Positional(
+               luma, new PositionalOperation.Channels(chroma, ChannelSource.InputRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha));
 
     private Fin<PixelPass> Luma(PixelPass signal, PixelExtent extent)
         => LumaBandwidth.Pixels(extent) switch {
@@ -184,13 +184,13 @@ internal sealed record AnalogVideo(
             Some: pitch => new CellGrid(long.Max(1L, (long)double.Round(extent.Width / pitch, MidpointRounding.ToEven)), extent.Height).Means(signal)
                 .Map(PixelPass (cells) => new PixelPass.Filtered(cells, new ImageFilter.Scale(extent, Sampling.Linear))),
             None: () => signal)
-        from across in ChromaBandwidth.Match(Some: band => Rows(coarse, Gaussian.Kernel(band.Pixels(extent))), None: () => coarse)
-        from down in ChromaVertical.Match(
-            Some: band => Gaussian.Kernel(band.Pixels(extent)).Map(PixelPass (taps) => new PixelPass.Filtered(across, new ImageFilter.Separable([1d], taps, WrapMode.Clamp))),
-            None: () => across)
-        from delayed in ChromaDelay is 0f ? down : Rows(down, Video.Echo(0d, (double)ChromaDelay * extent.ShortSide, 1f))
-        from ghosted in Ghosted(delayed, extent)
-        select ghosted;
+           from across in ChromaBandwidth.Match(Some: band => Rows(coarse, Gaussian.Kernel(band.Pixels(extent))), None: () => coarse)
+           from down in ChromaVertical.Match(
+               Some: band => Gaussian.Kernel(band.Pixels(extent)).Map(PixelPass (taps) => new PixelPass.Filtered(across, new ImageFilter.Separable([1d], taps, WrapMode.Clamp))),
+               None: () => across)
+           from delayed in ChromaDelay is 0f ? down : Rows(down, Video.Echo(0d, (double)ChromaDelay * extent.ShortSide, 1f))
+           from ghosted in Ghosted(delayed, extent)
+           select ghosted;
 
     private Fin<PixelPass> Ghosted(PixelPass plane, PixelExtent extent)
         => Ghost is 0f ? plane : Rows(plane, Video.Echo(0d, (double)GhostDelay * extent.ShortSide, Ghost));

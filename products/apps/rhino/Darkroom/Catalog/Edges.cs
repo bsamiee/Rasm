@@ -110,13 +110,13 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
 
     public static Fin<Option<PixelPass>> Pass(GeometryOutline state, PixelPass input, PassContext context)
         => (from depth in context.Guide(GuideRole.Depth)
-         let sources = toSeq(OutlineSource.Items).Choose(source =>
-             from line in source.Route(state)
-             from guide in context.Guide(source.Role)
-             from marks in source.Marks(state, context)
-             select (Line: line, Mark: (marks, guide)))
-         where !sources.IsEmpty || state.Paper.IsSome
-         select (Depth: depth, Sources: sources))
+            let sources = toSeq(OutlineSource.Items).Choose(source =>
+                from line in source.Route(state)
+                from guide in context.Guide(source.Role)
+                from marks in source.Marks(state, context)
+                select (Line: line, Mark: (marks, guide)))
+            where !sources.IsEmpty || state.Paper.IsSome
+            select (Depth: depth, Sources: sources))
         .Traverse(drawn =>
             from taper in state.TaperNear.Traverse(near =>
                 from ramp in RampTables.Of(state.TaperRamp, context.Working)

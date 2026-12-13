@@ -59,9 +59,9 @@ internal sealed record Stripes(
 
     public static Fin<Option<PixelPass>> Pass(Stripes state, PixelPass input, PassContext context)
         => from colors in RampTables.Levels(state.Colors, context.Working)
-        let time = state.Timing.At(context).TotalSeconds
-        let travel = state.Speed * time
-        let start = (state.Phase % 1f) + (travel % 1d) + (double.FusedMultiplyAdd(state.Speed, time, -travel) % 1d)
-        select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Stripes(
-            colors, context.Encoding, state.Profile, state.Placement.Frame(context.Extent), state.Bend, state.Wavelength, (float)(start - double.Floor(start))))));
+           let time = state.Timing.At(context).TotalSeconds
+           let travel = state.Speed * time
+           let start = (state.Phase % 1f) + (travel % 1d) + (double.FusedMultiplyAdd(state.Speed, time, -travel) % 1d)
+           select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Stripes(
+               colors, context.Encoding, state.Profile, state.Placement.Frame(context.Extent), state.Bend, state.Wavelength, (float)(start - double.Floor(start))))));
 }

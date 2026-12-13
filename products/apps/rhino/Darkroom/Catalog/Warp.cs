@@ -179,9 +179,9 @@ internal sealed record Panorama(PanoramaProjection Output, Angle Heading, Angle 
 
     public static Fin<Option<PixelPass>> Pass(Panorama state, PixelPass input, PassContext context)
         => (from camera in context.Camera
-         from rendering in camera.Rectilinear
-         where state with { Resampling = Default.Resampling } != Default
-         select (Camera: camera, Rendering: rendering))
+            from rendering in camera.Rectilinear
+            where state with { Resampling = Default.Resampling } != Default
+            select (Camera: camera, Rendering: rendering))
         .Traverse(view => state.Output.Of(view.Rendering).Map(projection => input.Through(CoordinateMap.Reprojection.Panorama(
             view.Camera, projection, new PanoramaView(state.Heading, state.Elevation, state.Roll), state.Resampling.Sampling, state.Resampling.Edges)))).As();
 }

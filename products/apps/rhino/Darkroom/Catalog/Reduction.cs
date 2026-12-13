@@ -29,8 +29,8 @@ internal sealed record Posterize(int Levels, float RetainHue, float DitherStreng
 
     public static Fin<Option<PixelPass>> Pass(Posterize state, PixelPass input, PassContext context)
         => from levels in Quantizer.Validated(state.Levels)
-        from scheme in QuantizationScheme.Posterized.Validated(levels, state.DitherStrength, state.RetainHue, state.DitherCell.Map(cell => (float)cell.Pixels(context.Extent)).IfNone(1f))
-        select Some<PixelPass>(new PixelPass.Quantized(input, scheme));
+           from scheme in QuantizationScheme.Posterized.Validated(levels, state.DitherStrength, state.RetainHue, state.DitherCell.Map(cell => (float)cell.Pixels(context.Extent)).IfNone(1f))
+           select Some<PixelPass>(new PixelPass.Quantized(input, scheme));
 }
 
 internal sealed record PaletteReduction(Option<int> Colors, [property: JsonPropertyName("Dithering")] Dither Method, float DitherStrength) : IPixelStage<PaletteReduction> {

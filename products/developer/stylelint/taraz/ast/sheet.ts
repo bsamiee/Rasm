@@ -25,7 +25,6 @@ class Registry extends Data.Class<{
     readonly customMedia: ReadonlySet<string>;
     readonly layers: { readonly declared: HashSet.HashSet<readonly string[]>; readonly scopes: HashSet.HashSet<readonly string[]> };
     readonly scrollStateContainer: boolean;
-    readonly directionProperties: ReadonlySet<string>;
 }> {
     // --- [CONSTRUCTION]
 
@@ -62,7 +61,6 @@ class Registry extends Data.Class<{
             ),
             layers: { declared: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(1).map(({ segments }) => segments))), scopes: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(0, -1).map(({ segments }) => segments))) },
             scrollStateContainer: declarations.some((decl) => CONTAINER_PROP.test(decl.prop) && Value.idents(decl).has('scroll-state')),
-            directionProperties: new Set(declarations.filter((decl) => decl.prop.startsWith('--') && decl.parent instanceof Rule && Option.isSome(Selector.direction(decl.parent))).map((decl) => decl.prop)),
         });
     }
 
@@ -74,15 +72,10 @@ class Registry extends Data.Class<{
             customMedia: new Set(each((entry) => entry.customMedia)),
             layers: { declared: HashSet.fromIterable(each((entry) => entry.layers.declared)), scopes: HashSet.fromIterable(each((entry) => entry.layers.scopes)) },
             scrollStateContainer: registries.some((entry) => entry.scrollStateContainer),
-            directionProperties: new Set(each((entry) => entry.directionProperties)),
         });
     }
 
     // --- [QUERIES]
-
-    isDirectionProperty(name: string): boolean {
-        return this.directionProperties.has(name);
-    }
 
     unorderedLayer(steps: ReturnType<typeof Sheet.layerSteps>): Option.Option<string> {
         return Array.findFirst(Array.zip(steps, steps.slice(1)), ([scope, layer]) => HashSet.has(this.layers.scopes, scope.segments) && !HashSet.has(this.layers.declared, layer.segments)).pipe(Option.map(([, layer]) => layer.label));

@@ -17,12 +17,12 @@ internal sealed record RampStop(Unicolour Color, float Position) {
 
     public static Option<Unicolour> At(Seq<RampStop> ramp, float position)
         => from low in ramp.Filter(stop => stop.Position <= position).Last | ramp.Head
-        from high in ramp.Find(stop => stop.Position >= position) | ramp.Last
-        select high.Position > low.Position
-            ? ((position - low.Position) / (high.Position - low.Position)) switch {
-                var progress => low.Color.Mix(high.Color, ColourSpace.RgbLinear, high.Eased ? s_ease.Interpolate(progress) : progress),
-            }
-            : low.Color;
+           from high in ramp.Find(stop => stop.Position >= position) | ramp.Last
+           select high.Position > low.Position
+               ? ((position - low.Position) / (high.Position - low.Position)) switch {
+                   var progress => low.Color.Mix(high.Color, ColourSpace.RgbLinear, high.Eased ? s_ease.Interpolate(progress) : progress),
+               }
+               : low.Color;
 }
 
 internal sealed record Blackbody(double Cool, double Hot) {

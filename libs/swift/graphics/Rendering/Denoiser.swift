@@ -82,8 +82,7 @@ public struct Denoiser: Sendable {
 
         fileprivate var flags: DenoiseFlags {
             switch self {
-            case .beauty(_, _, let clean, let srgb, _):
-                DenoiseFlags(rawValue: (clean ? DenoiseFlags.cleanAux.rawValue : 0) | (srgb ? DenoiseFlags.ldrSRGB.rawValue : 0))
+            case .beauty(_, _, let clean, let srgb, _): DenoiseFlags(rawValue: (clean ? DenoiseFlags.cleanAux.rawValue : 0) | (srgb ? DenoiseFlags.ldrSRGB.rawValue : 0))
             case .lightmap(let directional, _): directional ? .directional : .none
             case .albedo, .normal: .none
             }
@@ -113,9 +112,7 @@ public struct Denoiser: Sendable {
         public let target: Target
         public let quality: Quality?
 
-        public init(
-            image: any MTLBuffer, output: (any MTLBuffer)? = nil, width: Int, height: Int, format: PixelFormat = .float4, target: Target = .beauty(), quality: Quality? = nil
-        ) {
+        public init(image: any MTLBuffer, output: (any MTLBuffer)? = nil, width: Int, height: Int, format: PixelFormat = .float4, target: Target = .beauty(), quality: Quality? = nil) {
             self.image = image
             self.output = output
             self.width = width
@@ -160,11 +157,9 @@ public struct Denoiser: Sendable {
         let quality = (job.quality ?? configuration.defaultQuality).native
         let request = unsafe withExtendedLifetime(buffers) {
             unsafe DenoiseRequest(
-                imageBuffer: Unmanaged.passUnretained(job.image as AnyObject).toOpaque(),
-                outputBuffer: job.output.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
-                albedoBuffer: albedo.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
-                normalBuffer: normal.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
-                width: width, height: height, inputScale: job.target.inputScale, format: job.format.native, kind: job.target.kind, quality: quality, flags: job.target.flags, reserved: 0)
+                imageBuffer: Unmanaged.passUnretained(job.image as AnyObject).toOpaque(), outputBuffer: job.output.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
+                albedoBuffer: albedo.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, normalBuffer: normal.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, width: width,
+                height: height, inputScale: job.target.inputScale, format: job.format.native, kind: job.target.kind, quality: quality, flags: job.target.flags, reserved: 0)
         }
         try handle.run(request: request, retaining: buffers)
     }
@@ -198,8 +193,8 @@ public struct Denoiser: Sendable {
         let upload = Pass.encode(label: "Denoiser.Upload", reads: copyPairs.map(\.0), writes: copyPairs.map(\.1), stages: .blit) { scope in
             copyPairs.forEach { texture, buffer in
                 scope.encoder.copy(
-                    sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: region.origin, sourceSize: region.size, to: buffer, destinationOffset: 0,
-                    destinationBytesPerRow: bytesPerRow, destinationBytesPerImage: byteCount)
+                    sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: region.origin, sourceSize: region.size, to: buffer, destinationOffset: 0, destinationBytesPerRow: bytesPerRow,
+                    destinationBytesPerImage: byteCount)
             }
         }
         _ = try await renderer.run([upload])
@@ -325,24 +320,23 @@ private final class DenoiserRuntime: @unchecked Sendable {
     }
 
     @unsafe private static func resolveSymbols(in handle: UnsafeMutableRawPointer, owned: Bool) -> DenoiserRuntime? {
-        func symbol<Fn>(_ name: String, as type: Fn.Type) -> Fn? {
-            unsafe dlsym(handle, name).map { pointer in unsafe unsafeBitCast(pointer, to: type) }
-        }
-        return switch unsafe (
-            symbol("rasm_metal_denoiser_interface_digest", as: (@convention(c) () -> UInt64).self),
-            symbol("rasm_metal_error_message_read", as: (@convention(c) (OpaquePointer?) -> UnsafePointer<CChar>).self),
-            symbol("rasm_metal_error_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
-            symbol(
-                "rasm_metal_denoiser_create",
-                as: (@convention(c) (UInt64, UnsafeMutableRawPointer?, UnsafeMutablePointer<OpaquePointer?>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
-            symbol("rasm_metal_denoiser_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
-            symbol("rasm_metal_denoiser_execute", as: (@convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
-            symbol("rasm_metal_denoiser_sync", as: (@convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self)
-        ) {
+        func symbol<Fn>(_ name: String, as type: Fn.Type) -> Fn? { unsafe dlsym(handle, name).map { pointer in unsafe unsafeBitCast(pointer, to: type) } }
+        return
+            switch unsafe (
+                symbol("rasm_metal_denoiser_interface_digest", as: (@convention(c) () -> UInt64).self),
+                symbol("rasm_metal_error_message_read", as: (@convention(c) (OpaquePointer?) -> UnsafePointer<CChar>).self),
+                symbol("rasm_metal_error_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
+                symbol(
+                    "rasm_metal_denoiser_create",
+                    as: (@convention(c) (UInt64, UnsafeMutableRawPointer?, UnsafeMutablePointer<OpaquePointer?>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
+                symbol("rasm_metal_denoiser_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
+                symbol("rasm_metal_denoiser_execute", as: (@convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
+                symbol("rasm_metal_denoiser_sync", as: (@convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self)
+            )
+        {
         case (let digest?, let message?, let errorDestroy?, let create?, let destroy?, let execute?, let sync?):
             unsafe DenoiserRuntime(
-                ownedHandle: owned ? handle : nil, digestFn: digest, errorMessageFn: message, errorDestroyFn: errorDestroy, createFn: create, destroyFn: destroy, executeFn: execute,
-                syncFn: sync)
+                ownedHandle: owned ? handle : nil, digestFn: digest, errorMessageFn: message, errorDestroyFn: errorDestroy, createFn: create, destroyFn: destroy, executeFn: execute, syncFn: sync)
         default: nil
         }
     }

@@ -109,26 +109,21 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
                from padded in IO.lift(Padded(bitmap.Width, bitmap.Height))
                let window = Window
                from extent in IO.lift(PixelExtent.Validated(window.Width, window.Height))
-               from read in IO.lift(() => {
-                   using Bitmap pixels = bitmap.Clone(new Rectangle(window.X + Frame.Pad.Width, window.Y + Frame.Pad.Height, window.Width, window.Height), PixelFormat.Format32bppArgb);
-                   BitmapData data = pixels.LockBits(new(0, 0, pixels.Width, pixels.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                   try {
-                       return PixelFrame.From(data.Scan0, data.Stride, window.Location, extent, Frame.Frame, PixelLayout.Bgra32);
-                   } finally {
-                       pixels.UnlockBits(data);
-                   }
-               })
+               from pixels in use(() => bitmap.Clone(new Rectangle(window.X + Frame.Pad.Width, window.Y + Frame.Pad.Height, window.Width, window.Height), PixelFormat.Format32bppArgb))
+               from data in use(IO.lift(() => pixels.LockBits(new(0, 0, pixels.Width, pixels.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb)),
+                   locked => IO.lift(() => pixels.UnlockBits(locked)))
+               from read in IO.lift(() => PixelFrame.From(data.Scan0, data.Stride, window.Location, extent, Frame.Frame, PixelLayout.Bgra32))
                select (read, Option<ColorEncoding>.None)).Bracket()
             : Linear.Map(static frame => (frame, Some(ChainScene.Working)));
 
     public IO<Seq<(SavedChannel Channel, PixelFrame Frame)>> Channels(bool position)
         => from state in RenderWindowScope.Borrow(Rendering).ChannelState()
-        let requested = toHashSet(state.Requested)
-        from frames in toSeq(SavedChannel.Items)
-            .Filter(channel => state.Available.Contains(channel.Key) && (requested.Contains(channel.Key) || (position && channel == SavedChannel.Distance)))
-            .TraverseM(channel => Read(channel.Key).Map(frame => (channel, frame)))
-            .As()
-        select frames;
+           let requested = toHashSet(state.Requested)
+           from frames in toSeq(SavedChannel.Items)
+               .Filter(channel => state.Available.Contains(channel.Key) && (requested.Contains(channel.Key) || (position && channel == SavedChannel.Distance)))
+               .TraverseM(channel => Read(channel.Key).Map(frame => (channel, frame)))
+               .As()
+           select frames;
 
     public IO<PixelFrame> Rendered(PixelPass pass)
         => (pass is PixelPass.Data { Source: ImageSource.Frame held } ? IO.pure(held.Data) : PassEncoder.Rendered(pass, Frame.Padded))
@@ -141,9 +136,9 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
 
     public static IO<FileMetadata> Metadata(RhinoDoc doc, TimeProvider clock)
         => from density in RenderSettingsSource.Read(doc, static scope => IO.lift(() => scope.Settings.ImageDpi))
-        from created in IO.lift(() => clock.ToZonedClock().GetCurrentZonedDateTime().ToDateTimeOffset())
-        select new FileMetadata(Session.PlugIn.Name, created, density,
-            toMap(Seq(("Version", Session.PlugIn.Version), ("Id", Session.PlugIn.Id.ToString("D", CultureInfo.InvariantCulture)))));
+           from created in IO.lift(() => clock.ToZonedClock().GetCurrentZonedDateTime().ToDateTimeOffset())
+           select new FileMetadata(Session.PlugIn.Name, created, density,
+               toMap(Seq(("Version", Session.PlugIn.Version), ("Id", Session.PlugIn.Id.ToString("D", CultureInfo.InvariantCulture)))));
 
     // --- [PIXELS]
 
@@ -157,8 +152,8 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
 
     private IO<PixelFrame> Read(RenderWindow.StandardChannels channel)
         => from pixels in RenderWindowScope.Borrow(Rendering).Read(channel)
-        from padded in IO.lift(Padded(pixels.Width / 4, pixels.Height))
-        select new PixelFrame(default, padded, padded, block => pixels.Span.CopyTo(block));
+           from padded in IO.lift(Padded(pixels.Width / 4, pixels.Height))
+           select new PixelFrame(default, padded, padded, block => pixels.Span.CopyTo(block));
 
     private Fin<PixelExtent> Padded(int width, int height)
         => Fault.Unless(width == Frame.Padded.Width && height == Frame.Padded.Height, DarkroomReason.Padded, (width, height)).Map(_ => Frame.Padded);
