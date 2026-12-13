@@ -48,9 +48,7 @@ struct PassMeasurements: Sendable {
         descriptor.type = .timestamp
         descriptor.count = labels.count * 2
         self.labels = labels
-        self.heap = try RenderingError.bridging(as: { error in .creationFailed(.counterHeap, error) }) {
-            try device.makeCounterHeap(descriptor: descriptor)
-        }
+        self.heap = try RenderingError.bridging(as: { error in .creationFailed(.counterHeap, error) }) { try device.makeCounterHeap(descriptor: descriptor) }
         self.frequency = device.queryTimestampFrequency()
     }
 

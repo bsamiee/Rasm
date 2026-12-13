@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Buffers;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -299,77 +298,6 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
                 }, depthFirst: true, analysis.CancellationToken).DefaultIfEmpty(defaultValue: false).All(static borrowed => borrowed)
                 ? [Diagnostic.Create(Descriptors.s_borrowedMemoryEscape, source.Syntax.GetLocation(), source.Syntax)]
                 : [])];
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_advancedBufferView) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        INamedTypeSymbol? writer = types.Resolved(typeof(IBufferWriter<>));
-        INamedTypeSymbol? span = types.Resolved(typeof(Span<>));
-        INamedTypeSymbol? memory = types.Resolved(typeof(Memory<>));
-        ImmutableArray<INamedTypeSymbol> readable = types.Present("System.Span`1", "System.ReadOnlySpan`1", "System.Memory`1", "System.ReadOnlyMemory`1");
-        ImmutableArray<IMethodSymbol> slices = [.. Members(span, nameof(Span<byte>.Slice)), .. Members(memory, nameof(Memory<byte>.Slice))];
-        ControlFlow flow = ControlFlow.For(compilation);
-        bool WriterMethod(IMethodSymbol method)
-            => Same(method.ContainingType, writer) || method.ContainingType.AllInterfaces.Where(face => Same(face, writer))
-                .SelectMany(face => face.GetMembers(method.Name))
-                .Any(contract => Overridden(method).OfType<IMethodSymbol>().Any(candidate => Implements(candidate, contract)));
-
-        IEnumerable<IInvocationOperation?> Acquisitions(IOperation view, CancellationToken token)
-            => ControlFlow.Trace<ControlFlow.Value, IInvocationOperation?>([ControlFlow.At(view)], current => current.Operation switch {
-                IInvocationOperation { TargetMethod.Name: nameof(IBufferWriter<byte>.GetSpan) or nameof(IBufferWriter<byte>.GetMemory) } call when WriterMethod(call.TargetMethod)
-                    => ([], [call]),
-                IInvocationOperation { Instance: { } instance } call when Among(call.TargetMethod, slices) => ([current.With(instance)], []),
-                IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol slice, Instance: var instance } when Among(slice, slices) => ([current.With(instance)], []),
-                IPropertyReferenceOperation { Property.Name: nameof(Memory<byte>.Span), Instance: { } instance } property when Same(property.Property.ContainingType, memory)
-                    => ([current.With(instance)], []),
-                _ => flow.Sources(current, token) is { IsEmpty: false } origins && origins.All(static origin => origin.HasValue)
-                    ? (origins.Select(static origin => origin.Value), []) : ([], [null]),
-            }, depthFirst: true, token);
-
-        static bool SameReceiver(IOperation? left, IOperation? right, IOperation body, bool constructor) => (left, right) switch {
-            (IConversionOperation { Conversion: { IsIdentity: true } or { IsReference: true }, Operand: var operand }, _) => SameReceiver(operand, right, body, constructor),
-            (_, IConversionOperation { Conversion: { IsIdentity: true } or { IsReference: true }, Operand: var operand }) => SameReceiver(left, operand, body, constructor),
-            (IFieldReferenceOperation { Field: { IsReadOnly: true, Type.IsReferenceType: true } field, Instance: var first },
-                IFieldReferenceOperation { Field: var other, Instance: var second }) when !constructor && Same(field, other)
-                => SameReceiver(first, second, body, constructor),
-            (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
-                IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }) => true,
-            (null, null) => true,
-            ({ } first, { } second) when Variable(first) is ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }
-                && Same(Variable(first), Variable(second)) => !body.Descendants().Any(operation => Same(Variable(first), Variable(operation))
-                    && (Written(operation) || operation.Parent is IAddressOfOperation or IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.IsRef: true } })),
-            _ => false,
-        };
-
-        bool Advanced(IOperation view, IOperation use, OperationAnalysisContext analysis) => Acquisitions(view, analysis.CancellationToken).ToImmutableArray() is [IInvocationOperation { Instance: { } receiver } origin, ..] acquisitions
-            && acquisitions.All(acquired => acquired?.Syntax.Span == origin.Syntax.Span)
-            && flow.Find(use, analysis.CancellationToken) is { } scope
-            && scope.Reaches(
-                from position in scope.Located(use) from state in scope.StatesByBlock[position.Block] select (state, position.Before),
-                (state, before) => scope.Events[scope.States[state].Block].Take(before).Reverse().OfType<IInvocationOperation>()
-                    .FirstOrDefault(call => call.Syntax.Span == origin.Syntax.Span
-                        || call is { TargetMethod.Name: nameof(IBufferWriter<byte>.Advance), Instance: { } committed }
-                            && WriterMethod(call.TargetMethod) && SameReceiver(receiver, committed, Root(use), analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor })) switch {
-                        { } boundary => (true, boundary.Syntax.Span != origin.Syntax.Span),
-                        null => (!scope.Predecessors.Contains(state), false),
-                    },
-                analysis.CancellationToken).DefaultIfEmpty(defaultValue: false).All(static invalid => invalid);
-
-        return writer is null ? [] : [new Rule.Operations<IOperation>([OperationKind.Return, OperationKind.PropertyReference, OperationKind.Invocation], (operation, analysis) =>
-            (operation switch {
-                IReturnOperation { ReturnedValue: { } result } when Same(result.Type, span) || Same(result.Type, memory) => (result, result),
-                IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } indexer
-                    when Same(instance.Type, span) && Written(indexer) => (instance, indexer.Parent!),
-                IInvocationOperation { Instance: { } target, TargetMethod.Name: nameof(Span<byte>.Clear) or nameof(Span<byte>.Fill) } call
-                    when Same(call.TargetMethod.ContainingType, span) => (target, call),
-                IInvocationOperation { Arguments: [{ Value: var destination }], TargetMethod.Name: nameof(Span<byte>.CopyTo) or nameof(Span<byte>.TryCopyTo) } call
-                    when Among(call.TargetMethod.ContainingType, readable) => (destination, call),
-                _ => default,
-            }) is ({ } view, { } use) && Advanced(view, use, analysis)
-                ? [Diagnostic.Create(Descriptors.s_advancedBufferView, view.Syntax.GetLocation(), view.Syntax)] : [])];
     }
 }
 

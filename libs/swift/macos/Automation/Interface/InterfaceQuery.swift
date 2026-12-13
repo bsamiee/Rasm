@@ -1,6 +1,6 @@
 public import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
@@ -306,9 +306,8 @@ extension InterfaceQuery {
         }
     }
 
-    private func projection(
-        of element: AXUIElement, asking asked: [NSAccessibility.Attribute], filtering filters: [NSAccessibility.Attribute]
-    ) -> (attributes: [Results.Attribute]?, unavailable: Bool) {
+    private func projection(of element: AXUIElement, asking asked: [NSAccessibility.Attribute], filtering filters: [NSAccessibility.Attribute]) -> (attributes: [Results.Attribute]?, unavailable: Bool)
+    {
         let metadata: Set<NSAccessibility.Attribute> = [.role, .subrole, .identifier, .title, .description, .help, .enabled, .position, .size]
         let subrole: (answer: AXError, value: AttributeValue?)? = asked.allSatisfy(metadata.contains) ? nil : element.value(.subrole)
         let withheld: Results.Observation? =
@@ -416,7 +415,9 @@ extension ApplicationSession {
         }
         let root = try await queryRoot(request.root)
         let budget = min(policy.walkBudget, policy.handleLimit)
-        let found = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in try await request.find(under: root, in: instance.process, via: axWorkers, budget: budget) }
+        let found = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+            try await request.find(under: root, in: instance.process, via: axWorkers, budget: budget)
+        }
         try requireOpen()
         let matched = found.matches.map { match in InterfaceQuery.Results.Match(reference: bind(match.target), attributes: match.attributes) }
         pruneHandles()

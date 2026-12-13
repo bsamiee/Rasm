@@ -39,9 +39,7 @@ final class MetalFXResources: Sendable {
             switch compiler {
             case let cached?: return cached
             case nil:
-                let created = try RenderingError.bridging(as: { error in .creationFailed(.compiler, error) }) {
-                    try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-                }
+                let created = try RenderingError.bridging(as: { error in .creationFailed(.compiler, error) }) { try device.makeCompiler(descriptor: MTL4CompilerDescriptor()) }
                 compiler = created
                 return created
             }

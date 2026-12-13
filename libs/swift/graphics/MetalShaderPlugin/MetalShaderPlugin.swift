@@ -38,8 +38,7 @@ enum ShaderPluginError: Error, CustomStringConvertible {
     }
 
     private func buildCommands(
-        context: PluginContext, target: any Target, localDirectories: [URL], local: [URL], declared: [File], generatedSources: [URL], declaredShaders: [URL], generatedShaders: [URL],
-        kernels: Set<URL>
+        context: PluginContext, target: any Target, localDirectories: [URL], local: [URL], declared: [File], generatedSources: [URL], declaredShaders: [URL], generatedShaders: [URL], kernels: Set<URL>
     ) throws(ShaderPluginError) -> [Command] {
         let module = target.sourceModule
         let generatedHeaders = (generatedSources + (module?.pluginGeneratedResources ?? [])).filter(\.isHeaderSource)
@@ -74,8 +73,8 @@ enum ShaderPluginError: Error, CustomStringConvertible {
         let compiler = try Result { try context.tool(named: "MetalCompiler") }.mapError { error in ShaderPluginError.tool(error as? PluginContextError ?? .toolNotFound(name: "MetalCompiler")) }.get()
         return [
             .buildCommand(
-                displayName: "Compile \(target.name) Metal library", executable: compiler.url,
-                arguments: [output.filePath, directory.filePath] + options + partitions, inputFiles: configuration + sources + headers, outputFiles: [output])
+                displayName: "Compile \(target.name) Metal library", executable: compiler.url, arguments: [output.filePath, directory.filePath] + options + partitions,
+                inputFiles: configuration + sources + headers, outputFiles: [output])
         ]
     }
 }
@@ -156,16 +155,15 @@ extension URL {
         return switch try reading({ try resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType }) {
         case .regular: [self]
         case .directory:
-            try reading { try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) }
-                .map { entry throws(ShaderPluginError) -> [URL] in
-                    let kind = try entry.reading { try entry.resourceValues(forKeys: Set(keys)) }
-                    return switch (kind.isRegularFile, kind.isDirectory, kind.isSymbolicLink) {
-                    case (true?, _, _): [entry]
-                    case (_, true?, _) where recursive: try entry.regularFiles(recursive: true)
-                    case (_, _, true?): try entry.isRegularFile ? [entry] : []
-                    default: []
-                    }
-                }.flatMap(\.self)
+            try reading { try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) }.map { entry throws(ShaderPluginError) -> [URL] in
+                let kind = try entry.reading { try entry.resourceValues(forKeys: Set(keys)) }
+                return switch (kind.isRegularFile, kind.isDirectory, kind.isSymbolicLink) {
+                case (true?, _, _): [entry]
+                case (_, true?, _) where recursive: try entry.regularFiles(recursive: true)
+                case (_, _, true?): try entry.isRegularFile ? [entry] : []
+                default: []
+                }
+            }.flatMap(\.self)
         default: []
         }
     }

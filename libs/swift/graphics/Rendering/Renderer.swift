@@ -161,7 +161,7 @@ private enum PreparedPass: Sendable {
             let tables = try commands.map { command throws(RenderingError) in try command.arguments.map { argument throws(RenderingError) in try argument.bindings.makeTable(in: &graph) } }
             try render.descriptor.withLock { descriptor throws(RenderingError) in
                 try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages) { scope throws(RenderingError) in
-                    try zip(commands, tables).forEach { command, tables throws(RenderingError) in try command.encode(tables: tables, into: &scope) }
+                    for (command, tables) in zip(commands, tables) { try command.encode(tables: tables, into: &scope) }
                 }
             }
         case .copy(let source, let target): try graph.computePass(label: "Texture copy") { scope in scope.copy(from: source, to: target) }
@@ -199,8 +199,7 @@ private enum PreparedPass: Sendable {
                 scope.dispatchThreads(buffers.viewportSize, threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
             }
         case .vectorRaster(let raster): try raster.encode(into: &graph)
-        case .native(let label, let usages, let body):
-            try graph.computePass(label: label, usages: usages, body)
+        case .native(let label, let usages, let body): try graph.computePass(label: label, usages: usages, body)
         }
     }
 }
@@ -258,11 +257,7 @@ public final class Renderer: Sendable {
                 let lookup: [any MTL4Archive] =
                     switch archiveURL {
                     case let url? where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)):
-                        [
-                            try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }) {
-                                try device.makeArchive(url: url)
-                            }
-                        ]
+                        [try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }) { try device.makeArchive(url: url) }]
                     default: []
                     }
                 let library = try PipelineLibrary(
@@ -302,7 +297,9 @@ public final class Renderer: Sendable {
 
     public func frame(for target: any MTLTexture, at time: Double, on ring: FrameRing? = nil) -> Frame { Frame(target: target, time: time, history: (ring ?? offscreen).history) }
 
-    public func render(into target: any MTLTexture, at time: Double, bundle: Bundle? = nil, @PassBuilder _ passes: (Frame) throws(RenderingError) -> [Pass]) async throws(RenderingError) -> GPUCommitMetrics {
+    public func render(
+        into target: any MTLTexture, at time: Double, bundle: Bundle? = nil, @PassBuilder _ passes: (Frame) throws(RenderingError) -> [Pass]
+    ) async throws(RenderingError) -> GPUCommitMetrics {
         let program = try passes(frame(for: target, at: time))
         return try await run(program, bundle: bundle)
     }
@@ -356,8 +353,7 @@ public final class Renderer: Sendable {
 
     package func submit(
         _ passes: [Pass], on ring: FrameRing? = nil, bundle: Bundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
-        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false,
-        validate: @Sendable () throws(RenderingError) -> Void
+        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false, validate: @Sendable () throws(RenderingError) -> Void
     ) async throws(RenderingError) -> GPUSubmission {
         let ring = ring ?? offscreen
         try RenderingError.require(ring.device === device, .sameDevice)
@@ -372,35 +368,29 @@ public final class Renderer: Sendable {
             ordered = try prepared.map { outcome throws(RenderingError) in try outcome.get() }
         }
         let measurements = measurePasses && !ordered.isEmpty ? try PassMeasurements(labels: ordered.map(\.label), device: device) : nil
-        return try await ring.submit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, validate: validate) {
-            graph throws(RenderingError) in
+        return try await ring.submit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, validate: validate) { graph throws(RenderingError) in
             switch measurements {
             case let measurements?:
                 graph.measurements = measurements
-                try ordered.enumerated().forEach { index, pass throws(RenderingError) in
+                for (index, pass) in ordered.enumerated() {
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2)
                     try pass.encode(into: &graph)
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2 + 1)
                 }
-            case nil:
-                try Self.encodePrepared(ordered, into: &graph, label: label)
+            case nil: try Self.encodePrepared(ordered, into: &graph, label: label)
             }
         }
     }
 
-    fileprivate static func encode(
-        _ passes: [Pass], into graph: inout PassGraph, using library: PipelineLibrary?, bundle: Bundle?, preparedOnly: Bool, label: String?
-    ) throws(RenderingError) {
+    fileprivate static func encode(_ passes: [Pass], into graph: inout PassGraph, using library: PipelineLibrary?, bundle: Bundle?, preparedOnly: Bool, label: String?) throws(RenderingError) {
         let device = graph.commandQueue.device
         let history = graph.history
-        let ordered = try passes.map { pass throws(RenderingError) in
-            try prepareSync(pass.operation, device: device, history: history, library: library, bundle: bundle, preparedOnly: preparedOnly)
-        }
+        let ordered = try passes.map { pass throws(RenderingError) in try prepareSync(pass.operation, device: device, history: history, library: library, bundle: bundle, preparedOnly: preparedOnly) }
         try encodePrepared(ordered, into: &graph, label: label)
     }
 
     private static func encodePrepared(_ ordered: [PreparedPass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) {
-        try ordered.chunked(on: \.encoding).forEach { encoding, passes throws(RenderingError) in
+        for (encoding, passes) in ordered.chunked(on: \.encoding) {
             switch encoding {
             case .compute: try encodeCompute(Array(passes), into: &graph, label: label)
             case .standalone: try passes.forEach { pass throws(RenderingError) in try pass.encode(into: &graph) }
@@ -429,9 +419,7 @@ public final class Renderer: Sendable {
         }
     }
 
-    private static func resolveLibrary(
-        _ source: Pass.Library?, device: any MTLDevice, library: PipelineLibrary?, bundle: Bundle?
-    ) throws(RenderingError) -> PipelineLibrary {
+    private static func resolveLibrary(_ source: Pass.Library?, device: any MTLDevice, library: PipelineLibrary?, bundle: Bundle?) throws(RenderingError) -> PipelineLibrary {
         switch source {
         case .rendering: try shared(for: device).pipelineLibrary()
         case .bundle(let owner): try shared(for: device).pipelineLibrary(bundle: owner)
@@ -486,9 +474,7 @@ public final class Renderer: Sendable {
         }
     }
 
-    private static func prepareCopyBuffer(
-        source: any MTLBuffer, sourceOffset: Int, target: any MTLBuffer, targetOffset: Int, size: Int, device: any MTLDevice
-    ) throws(RenderingError) -> PreparedPass {
+    private static func prepareCopyBuffer(source: any MTLBuffer, sourceOffset: Int, target: any MTLBuffer, targetOffset: Int, size: Int, device: any MTLDevice) throws(RenderingError) -> PreparedPass {
         try RenderingError.require(source.device === device && target.device === device, .sameDevice)
         try RenderingError.require(
             size >= 0 && (0...source.length).contains(sourceOffset) && size <= source.length - sourceOffset && (0...target.length).contains(targetOffset) && size <= target.length - targetOffset,
@@ -531,10 +517,7 @@ public final class Renderer: Sendable {
                 switch commands.count {
                 case 0: []
                 case 1: [try await prepareRender(commands[0], attachments: attachments, bundle: bundle)]
-                default:
-                    try await commands.concurrentMap { [self] command async throws(RenderingError) in
-                        try await prepareRender(command, attachments: attachments, bundle: bundle)
-                    }
+                default: try await commands.concurrentMap { [self] command async throws(RenderingError) in try await prepareRender(command, attachments: attachments, bundle: bundle) }
                 }
             return .render(render, attachments, prepared)
         case .copy(let source, let target): return try Self.prepareCopy(source: source, target: target, device: device)
@@ -614,8 +597,8 @@ public final class Renderer: Sendable {
                 case .compiled(let state): state
                 case .functions(let vertex, let fragment, let source, let constants, let vertexConstants, let blendModes, let writeMasks):
                     try resolveLibrary(source, device: device, library: library, bundle: bundle).directRenderPipeline(
-                        vertex: vertex, fragment: fragment, colorPixelFormats: attachments.colorFormats, blendModes: blendModes, rasterSampleCount: attachments.sampleCount,
-                        writeMasks: writeMasks, functionConstants: constants, vertexConstants: vertexConstants, reflection: Self.reflection, prepared: preparedOnly)
+                        vertex: vertex, fragment: fragment, colorPixelFormats: attachments.colorFormats, blendModes: blendModes, rasterSampleCount: attachments.sampleCount, writeMasks: writeMasks,
+                        functionConstants: constants, vertexConstants: vertexConstants, reflection: Self.reflection, prepared: preparedOnly)
                 }
             return try finalizeRenderCommand(command, pipeline: pipeline, invocation: .draw(geometry), stages: [.vertex, .fragment], attachments: attachments, device: device)
         case .mesh(let state, let grid, let meshThreads, let configuredObjectThreads):
@@ -628,8 +611,7 @@ public final class Renderer: Sendable {
         switch geometry {
         case .primitives(_, let count, let start, let instances, let baseInstance):
             try RenderingError.require(start >= 0 && count >= 0 && count <= Int.max - start && baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, .parameters)
-        case .indexed(_, _, _, _, let instances, _, let baseInstance):
-            try RenderingError.require(baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, .parameters)
+        case .indexed(_, _, _, _, let instances, _, let baseInstance): try RenderingError.require(baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, .parameters)
         case .indirect, .indexedIndirect: ()
         }
     }
@@ -800,11 +782,11 @@ public final class Renderer: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PassGraph {
-    public mutating func encode(
-        _ pass: Pass, using library: PipelineLibrary? = nil, bundle: Bundle? = nil, preparedOnly: Bool = false, label: String? = nil
-    ) throws(RenderingError) { try encode([pass], using: library, bundle: bundle, preparedOnly: preparedOnly, label: label) }
+    public mutating func encode(_ pass: Pass, using library: PipelineLibrary? = nil, bundle: Bundle? = nil, preparedOnly: Bool = false, label: String? = nil) throws(RenderingError) {
+        try encode([pass], using: library, bundle: bundle, preparedOnly: preparedOnly, label: label)
+    }
 
-    public mutating func encode(
-        _ passes: [Pass], using library: PipelineLibrary? = nil, bundle: Bundle? = nil, preparedOnly: Bool = false, label: String? = nil
-    ) throws(RenderingError) { try Renderer.encode(passes, into: &self, using: library, bundle: bundle, preparedOnly: preparedOnly, label: label) }
+    public mutating func encode(_ passes: [Pass], using library: PipelineLibrary? = nil, bundle: Bundle? = nil, preparedOnly: Bool = false, label: String? = nil) throws(RenderingError) {
+        try Renderer.encode(passes, into: &self, using: library, bundle: bundle, preparedOnly: preparedOnly, label: label)
+    }
 }

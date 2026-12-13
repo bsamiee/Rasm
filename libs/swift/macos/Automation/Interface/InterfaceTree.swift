@@ -42,8 +42,8 @@ public struct InterfaceTree: Encodable, Sendable {
                 let keys = try fields.decode([String].self, forKey: .containers)
                 return try Self(
                     build: fields.decodeIfPresent(String.self, forKey: .build),
-                    containers: Set(keys.compactMap { key in Result { () throws(DecodingError) in try Locator(text: key) }[case: \.success] }),
-                    labels: fields.decode(Set<String>.self, forKey: .labels))
+                    containers: Set(keys.compactMap { key in Result { () throws(DecodingError) in try Locator(text: key) }[case: \.success] }), labels: fields.decode(Set<String>.self, forKey: .labels)
+                )
             }
         }
     }
@@ -408,9 +408,7 @@ extension InterfaceTree {
             let enclosing: InstanceState.Window? = frame.flatMap { rect in
                 snapshot.windows.filter { row in
                     row.onScreen && row.layer >= popUpLevel && abs(row.frame.width - rect.width) <= windowFrameTolerance && abs(row.frame.height - rect.height) <= windowFrameTolerance
-                }.min { first, second in
-                    first.frame.width * first.frame.height < second.frame.width * second.frame.height
-                }
+                }.min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
             }
             let owning: CGWindowID? = owners(element.id).firstNonNil { scope in held[scope]?.window }
             let window: CGWindowID? = kind == .menu ? enclosing?.number ?? owning : owning ?? enclosing?.number
