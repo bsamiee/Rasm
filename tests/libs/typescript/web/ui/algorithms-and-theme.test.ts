@@ -18,7 +18,7 @@ import { KeyValueStore } from 'effect/persistence';
 import { AtomRegistry } from 'effect/reactivity';
 import { TestClock, TestSchema } from 'effect/testing';
 import { type AtRule, type ChildNode, type Declaration, parse, type Rule } from 'postcss';
-import { describe } from 'vitest';
+import { describe, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -504,33 +504,25 @@ describe('keyboard session fsm and layout service', () => {
         'caches navigator.keyboard.getLayoutMap inside Layout.browser and refreshes on layoutchange',
         Effect.fnUntraced(function* () {
             const target = new EventTarget();
-            const maps = [new Map([['KeyQ', 'a']]), new Map([['KeyQ', 'q']])];
             const refreshed = yield* Deferred.make<void>();
+            const layouts = [
+                () => Promise.resolve(new Map([['KeyQ', 'a']])),
+                () =>
+                    Promise.resolve(new Map([['KeyQ', 'q']])).finally(() => {
+                        Deferred.doneUnsafe(refreshed, Exit.void);
+                    }),
+            ];
             const calls = new Set<number>();
             const fakeKeyboard = Object.assign(target, {
                 getLayoutMap: () => {
                     const index = calls.size;
                     calls.add(index);
-                    const next = maps[Math.min(index, maps.length - 1)] ?? new Map();
-                    return Promise.resolve(next).then((resolved) => {
-                        if (index === 1) {
-                            Deferred.doneUnsafe(refreshed, Exit.void);
-                        }
-                        return resolved;
-                    });
+                    return layouts[Math.min(index, layouts.length - 1)]?.() ?? Promise.resolve(new Map<string, string>());
                 },
             });
-            const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
             yield* Effect.acquireRelease(
-                Effect.sync(() => {
-                    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { keyboard: fakeKeyboard } });
-                }),
-                () =>
-                    Effect.sync(() => {
-                        if (original !== undefined) {
-                            Object.defineProperty(globalThis, 'navigator', original);
-                        }
-                    }),
+                Effect.sync(() => vi.stubGlobal('navigator', { keyboard: fakeKeyboard })),
+                () => Effect.sync(() => vi.unstubAllGlobals()),
             );
             const result = yield* KeyboardSession.Layout.use((layout) =>
                 Effect.gen(function* () {
