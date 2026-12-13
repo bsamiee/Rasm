@@ -50,15 +50,36 @@
     </Folder>
     <Folder Name="/tests/" />
     <Folder Name="/tests/benchmarks/" />
-    <Folder Name="/tests/benchmarks/dotnet/">
-        <Project Path="tests/benchmarks/dotnet/Rasm.Libraries/Rasm.Libraries.Benchmarks.csproj" />
-        <Project Path="tests/benchmarks/dotnet/Rasm.Metal/Rasm.Metal.Benchmarks.csproj" />
+    <Folder Name="/tests/benchmarks/dotnet/" />
+    <Folder Name="/tests/benchmarks/dotnet/drawing/">
+        <Project Path="tests/benchmarks/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.Benchmarks.csproj" />
+    </Folder>
+    <Folder Name="/tests/benchmarks/dotnet/geometry/">
+        <Project Path="tests/benchmarks/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Benchmarks.csproj" />
+    </Folder>
+    <Folder Name="/tests/benchmarks/dotnet/graphics/">
+        <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Benchmarks.csproj" />
+        <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Metal/Rasm.Metal.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/rhino/">
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Benchmarks.csproj">
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Headless" />
+        </Project>
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.Benchmarks.csproj">
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Headless" />
+        </Project>
         <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.Benchmarks.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Headless" />
         </Project>
+    </Folder>
+    <Folder Name="/tests/benchmarks/dotnet/runtime/">
+        <Project Path="tests/benchmarks/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.Benchmarks.csproj" />
+    </Folder>
+    <Folder Name="/tests/benchmarks/dotnet/ui/">
+        <Project Path="tests/benchmarks/dotnet/ui/Rasm.UI/Rasm.UI.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/e2e/" />
     <Folder Name="/tests/e2e/rhino/">

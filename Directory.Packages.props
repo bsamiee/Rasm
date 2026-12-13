@@ -570,7 +570,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Testing">
-        <PackageVersion Include="BenchmarkDotNet;BenchmarkDotNet.Annotations"             Version="0.16.0-preview.2" />                    <!-- Isolated Release benchmarks, allocation measurements, and statistical reports with benchmark and lifecycle attributes -->
+        <PackageVersion Include="BenchmarkDotNet;BenchmarkDotNet.Annotations"             Version="[0.16.0-nightly.20261213.708]" />       <!-- Isolated Release benchmarks, allocation measurements, and statistical reports with benchmark and lifecycle attributes, nightly builds on feed benchmarkdotnet held to an exact range as SemVer sorts nightly below preview -->
         <PackageVersion Include="CsCheck"                                                 Version="5.0.2" />                               <!-- Property-based testing with shrinking, concurrency, and performance checks -->
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzer.Testing;Microsoft.CodeAnalysis.CodeFix.Testing;Microsoft.CodeAnalysis.CSharp.CodeFix.Testing" Version="5.15.0-1.26608.101" /> <!-- Analyzer and code fix test state, markup, expected diagnostics, reference assemblies, and fix-all iterations over a C# workspace, built from dotnet/roslyn on feed dotnet-tools -->
         <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing"               Version="11.1.0" />                              <!-- Fake time provider for deterministic time-dependent tests -->
