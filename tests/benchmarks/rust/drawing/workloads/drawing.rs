@@ -14,7 +14,7 @@ use rasm_drawing::{
 };
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
-use typed_floats::tf64::{NonNaNFinite, PositiveFinite};
+use typed_floats::tf64::PositiveFinite;
 use uom::ConstZero as _;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
@@ -159,7 +159,7 @@ impl Duplicates {
 
 struct Rings {
     segments: Vec<PathSeg>,
-    rings: usize,
+    count: usize,
 }
 
 impl Rings {
@@ -181,7 +181,7 @@ impl Rings {
                         .map(move |(start, end)| PathSeg::Line(Line::new(start + (end - start).normalize() * gap, end)))
                 })
                 .collect(),
-            rings: rooms.len(),
+            count: rooms.len(),
         }
     }
 
@@ -194,7 +194,7 @@ impl Rings {
                 move || Self::new(accuracy, count),
                 |rings| cleanup::chain(rings.segments.iter().copied(), TOLERANCE),
                 |rings, paths| {
-                    Refused::equal(paths.len(), rings.rings, "one chain per room perimeter")?;
+                    Refused::equal(paths.len(), rings.count, "one chain per room perimeter")?;
                     Refused::unless(paths.iter().all(|path| matches!(path.elements().last(), Some(PathEl::ClosePath))), "every chain closes")?;
                     paths.iter().try_for_each(|path| Refused::near(path.perimeter(TOLERANCE.get()), 24.0, 0.01, "each ring's perimeter equals its room's"))?;
                     Ok(digest([paths.len().to_le_bytes()]))
@@ -207,7 +207,7 @@ impl Rings {
 
 struct Islands {
     path: BezPath,
-    islands: u32,
+    count: u32,
 }
 
 impl Islands {
@@ -219,7 +219,7 @@ impl Islands {
                     [(0.0, 10.0), (2.0, 8.0), (4.0, 6.0)].into_iter().flat_map(move |(low, high)| Rect::new(origin.x + low, origin.y + low, origin.x + high, origin.y + high).path_elements(0.0))
                 })
                 .collect(),
-            islands: count,
+            count,
         }
     }
 
@@ -236,12 +236,12 @@ impl Islands {
                     let contours = &region.contours;
                     let depth = |index: usize| iter::successors(Some(index), |&at| contours.get(at)?.parent.as_ref().map(|ContourIdx(parent)| *parent)).count();
                     let nesting = contours.iter().enumerate().map(|(index, contour)| (depth(index), contour.outer)).counts();
-                    let each = islands.islands.strict_cast::<usize>();
+                    let each = islands.count.strict_cast::<usize>();
                     Refused::unless(
                         nesting.len() == 3 && [(1, true), (2, false), (3, true)].iter().all(|nest| nesting.get(nest) == Some(&each)),
                         "each island nests an outline, a hole, and an inner island",
                     )?;
-                    Refused::near(region.area().abs(), 68.0 * f64::from(islands.islands), 1.0e-6, "region area subtracts each hole")?;
+                    Refused::near(region.area().abs(), 68.0 * f64::from(islands.count), 1.0e-6, "region area subtracts each hole")?;
                     Ok(digest([contours.len().to_le_bytes()]))
                 },
             )
@@ -306,8 +306,8 @@ impl Notched {
 struct Hatched {
     region: Region,
     pattern: Pattern,
-    rooms: u32,
     expected: Vec<[u64; 4]>,
+    rooms: u32,
 }
 
 impl Hatched {

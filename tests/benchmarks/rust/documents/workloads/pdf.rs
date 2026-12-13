@@ -31,7 +31,7 @@ use skrifa::instance::LocationRef;
 use skrifa::{FontRef, MetadataProvider as _};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::f64::{Length, LinearNumberDensity};
 use uom::si::length::point_computer;
 use uom::si::linear_number_density::per_inch;
@@ -244,11 +244,11 @@ impl Proofs {
     fn proofed(&self, rendered: &Result<Vec<RgbaImage>, PdfError>) -> Result<u64, Refused> {
         let images = rendered.as_ref().or_refuse("pdf render")?;
         Refused::equal(images.len(), self.document.pages().len(), "rendered page count")?;
-        let [width, height] = SHEET.map(|side| (side * self.dpi).div_ceil(72));
+        let size = SHEET.map(|side| (side * self.dpi).div_ceil(72));
         let colors = images
             .iter()
             .map(|image| {
-                Refused::unless(image.dimensions() == (width, height), "raster size follows the resolution")?;
+                Refused::unless(<[u32; 2]>::from(image.dimensions()) == size, "raster size follows the resolution")?;
                 self.drawing.probes().iter().map(|probe| probe.sampled(self.dpi, image)).try_collect::<Vec<_>>()
             })
             .try_collect::<Vec<_>>()?;
@@ -286,8 +286,8 @@ impl Pair {
 }
 
 struct Plan {
-    document: Document,
     pages: usize,
+    document: Document,
     count: usize,
     area: f64,
 }
@@ -370,9 +370,9 @@ impl Assembly {
 }
 
 struct Revisions {
+    pages: usize,
     earlier: Document,
     later: Document,
-    pages: usize,
 }
 
 impl Revisions {
@@ -447,8 +447,8 @@ impl Saving {
 }
 
 struct Archived {
-    document: Document,
     pages: usize,
+    document: Document,
 }
 
 impl Archived {
@@ -520,7 +520,7 @@ fn specification(pages: u32) -> (Document, Vec<String>) {
     let kids = text
         .iter()
         .map(|page| {
-            let operators = page.lines().zip(0..ROWS).map(|(row_text, row)| format!("BT /F1 10 Tf 36 {} Td ({row_text}) Tj ET\n", 750 - row * 14)).collect::<String>();
+            let operators = itertools::Itertools::format_with(page.lines().zip(0..ROWS), "", |(row_text, row), line| line(&format_args!("BT /F1 10 Tf 36 {} Td ({row_text}) Tj ET\n", 750 - row * 14))).to_string();
             let mut content = Stream::new(Dictionary::new(), operators.into_bytes());
             must(content.compress());
             let contents = must(structure.try_add_object(content));

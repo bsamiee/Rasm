@@ -10,7 +10,6 @@ use rasm_drawing_views::{Body, Projection, View, edges, faces, sections, shadows
 use rasm_mesh::{Extrusion, Solid};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
-use typed_floats::tf64::PositiveFinite;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
@@ -64,7 +63,7 @@ impl Panel {
 
     fn sides(self) -> impl Iterator<Item = [Point; 2]> {
         let Rect { x0, y0, x1, y1 } = self.bounds;
-        [Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)].into_iter().circular_tuple_windows().map(<[Point; 2]>::from)
+        [Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)].into_iter().circular_array_windows()
     }
 }
 

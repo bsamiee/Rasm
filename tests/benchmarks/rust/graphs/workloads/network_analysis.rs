@@ -7,7 +7,7 @@ use leiden_rs::{LeidenConfig, QualityType};
 use petgraph::algo::{dijkstra, dinics, maximum_matching};
 use petgraph::graph::DiGraph;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph, StableUnGraph};
-use petgraph::visit::{Bfs, EdgeRef as _, IntoEdgeReferences as _, Walker as _};
+use petgraph::visit::{Bfs, EdgeRef, IntoEdgeReferences as _, Walker as _};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
@@ -268,7 +268,7 @@ impl Pairing {
                     let edges = matched.as_ref().or_refuse("matching refused the network")?;
                     let ends = edges.iter().map(|&edge| pairing.graph.edge_endpoints(edge)).collect::<Option<Vec<_>>>().or_refuse("matched edge absent from the network")?;
                     Refused::equal(edges.len(), pairing.size, "matching is as large as the blossom reference")?;
-                    Refused::unless(ends.iter().flat_map(|&(source, target)| [source, target]).all_unique(), "matched edges share no node")?;
+                    Refused::unless(ends.iter().flat_map(|&ends| <[NodeIndex; 2]>::from(ends)).all_unique(), "matched edges share no node")?;
                     Ok(digest([edges.len().to_le_bytes()]))
                 },
             )
@@ -304,7 +304,7 @@ impl Partition {
                     let cut = found.as_ref().or_refuse("min_cut found no cut")?;
                     let crossing = partition.graph.edge_references().filter(|edge| cut.side.contains(&edge.source()) != cut.side.contains(&edge.target())).collect::<Vec<_>>();
                     Refused::unless(!cut.side.is_empty() && cut.side.len() < partition.graph.node_count(), "the cut splits the network")?;
-                    Refused::unless(crossing.iter().map(|edge| edge.id()).eq(cut.edges.iter().copied()), "the cut holds exactly the crossing edges")?;
+                    Refused::unless(crossing.iter().map(EdgeRef::id).eq(cut.edges.iter().copied()), "the cut holds exactly the crossing edges")?;
                     Refused::near(crossing.iter().map(|edge| f64::from(*edge.weight())).sum::<f64>(), cut.value, 0.0, "cut value equals its crossing capacity")?;
                     Refused::near(cut.value, f64::from(partition.value), 0.0, "cut value equals the least terminal max flow")?;
                     Ok(digest([partition.value.to_le_bytes()]))

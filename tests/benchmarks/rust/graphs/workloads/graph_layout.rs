@@ -83,7 +83,7 @@ impl Ranked {
                 Throughput::Elements(count.strict_cast::<u64>()),
                 move || Self { graph: ranking.graph(count), extent: must(Extent::try_new(FRAME)) },
                 |ranked| ranked.graph.clone(),
-                |&Ranked { extent, .. }, graph| layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, graph),
+                |&Self { extent, .. }, graph| layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, graph),
                 |ranked, drawn| {
                     let drawing = drawn.as_ref().or_refuse("layered layout refused the graph")?;
                     Refused::equal(drawing.graph.node_count(), ranked.graph.node_count(), "layout keeps every node")?;
@@ -125,7 +125,7 @@ impl Clustered {
                 Throughput::Elements(count.strict_cast::<u64>()),
                 move || Self::new(count),
                 |clustered| clustered.graph.clone(),
-                |&Clustered { extent, .. }, graph| force::layout(&force::Options { .. }, &mut manatee::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| force::Edge { .. }, graph),
+                |&Self { extent, .. }, graph| force::layout(&force::Options { .. }, &mut manatee::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| force::Edge { .. }, graph),
                 |clustered, drawn| {
                     let drawing = drawn.as_ref().or_refuse("force layout refused the graph")?;
                     Refused::equal(drawing.graph.node_count(), clustered.graph.node_count(), "layout keeps every node")?;
@@ -149,7 +149,7 @@ impl Exported {
         let extent = must(Extent::try_new(FRAME));
         let drawing = must(layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, Ranking::Aligned.graph(count)));
         Self {
-            nodes: drawing.graph.node_indices().map(|node| node.index()).collect(),
+            nodes: drawing.graph.node_indices().map(NodeIndex::index).collect(),
             edges: drawing.graph.edge_references().map(|edge| (edge.source().index(), edge.target().index())).sorted_unstable().collect(),
             drawing,
             syntax,

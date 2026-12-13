@@ -115,7 +115,7 @@ impl Report {
 
     fn edited(&self) -> Project {
         let mut project = self.project();
-        _ = must(compile::<PagedDocument>(&project));
+        drop(must(compile::<PagedDocument>(&project)));
         project.files.loader_mut().overlay.insert(self.last, self.revised.clone());
         project.files.reset();
         project
@@ -202,8 +202,8 @@ impl Ledger {
 }
 
 struct Rendition {
-    project: Project,
     document: PagedDocument,
+    project: Project,
     format: Format,
     options: BundleOptions,
     raster: Raster,
@@ -231,8 +231,8 @@ impl Rendition {
 }
 
 struct Chart {
-    files: HashMap<FileId, Bytes>,
     blocks: Vec<FileId>,
+    files: HashMap<FileId, Bytes>,
     renderer: Renderer,
     request: SvgRequest,
     control: OperationControl,

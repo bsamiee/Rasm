@@ -7,7 +7,7 @@ use std::sync::Arc;
 use enum_map::EnumMap;
 use indexmap::IndexMap;
 use itertools::{Itertools as _, iproduct};
-use kurbo::{Affine, Line, Point, Rect, Shape as _, Vec2};
+use kurbo::{Affine, Line, Point, Rect, Shape, Vec2};
 use linebender_resource_handle::Blob;
 use nonempty_collections::NEVec;
 use parlance::{FontFamily, GenericFamily};
@@ -336,7 +336,7 @@ impl Annotating {
                 |annotating, drawn| {
                     let drawing = drawn.as_ref().map_err(|errors| Refused::joined("draw refused the dimension chains", errors))?;
                     let epsilon = TOLERANCE.get();
-                    let masks = drawing.graphics.iter().flat_map(|graphics| &graphics.masks).map(|mask| mask.bounding_box()).collect::<Vec<_>>();
+                    let masks = drawing.graphics.iter().flat_map(|graphics| &graphics.masks).map(Shape::bounding_box).collect::<Vec<_>>();
                     let elements = || drawing.graphics.iter().flat_map(|graphics| &graphics.elements);
                     let tight = annotating.ranges.iter().flatten().filter(|&&[left, right]| right - left < SPACIOUS).count();
                     let dot = FRAC_PI_4 * TERMINATOR.get().powi(2) / 2.0;

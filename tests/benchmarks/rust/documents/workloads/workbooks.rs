@@ -244,8 +244,8 @@ impl Schedule {
 }
 
 struct Block {
-    range: Range<Data>,
     expected: u64,
+    range: Range<Data>,
 }
 
 impl Block {
@@ -271,9 +271,9 @@ impl Block {
 }
 
 struct Rows<R> {
+    digest: u64,
     range: Range<Data>,
     expected: Vec<R>,
-    digest: u64,
 }
 
 impl<R> Rows<R>
