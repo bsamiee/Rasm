@@ -322,7 +322,7 @@ const plugin = Plugin({
                                     const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
                                     const preferred = bench.Harness.literals.find((mode) => benchProfiles.includes(mode));
                                     const tags = Array.dedupe([...nx.tags, ...(durable && benchmarks.length > 0 ? [nx.host === undefined ? 'bench:headless' : 'bench:host'] : [])]);
-                                    const features = [...(kinds.has('example') ? [...(built.some((kind) => kind !== 'bin') ? ['--lib'] : []), '--bins', ...crate.targets.flatMap(({ kind, name, test }) => (test && kind.includes('test') ? ['--test', name] : [])), '--benches'] : ['--all-targets']), '--all-features'];
+                                    const features = [...(kinds.has('example') ? [...(built.some((kind) => kind !== 'bin') ? ['--lib'] : []), '--bins', ...crate.targets.flatMap((target) => (target.test && target.kind.includes('test') ? ['--test', target.name] : [])), '--benches'] : ['--all-targets']), '--all-features'];
                                     const releaseProfile = installable && profiles.includes('dist') ? 'dist' : 'release';
                                     const selected = { ...shared, packages: { [name]: root }, ...(unification === 'selected' && { batchGroup: name }) };
                                     const reached = new Set(graph.reach([crate.root]));
