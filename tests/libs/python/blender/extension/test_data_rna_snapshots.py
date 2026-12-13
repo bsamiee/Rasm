@@ -39,7 +39,6 @@ class _RuntimeSettings(bpy.types.PropertyGroup):
 def test_id_path_handles_rna_ancestors_fallback(scene: bpy.types.Scene) -> None:
     """`id_path` resolves `Scene`, `CurveMapping`, and `Stereo3dFormat` (which lack native `path_from_id`) via `rna_ancestors()`."""
     assert id_path(scene) == Some(())
-    assert scene.view_settings is not None
     assert scene.view_settings.curve_mapping is not None
     assert id_path(scene.view_settings.curve_mapping) == Some(("view_settings", "curve_mapping"))
     assert id_path(scene.render.image_settings.stereo_3d_format) == Some(("render", "image_settings", "stereo_3d_format"))
@@ -128,7 +127,6 @@ def test_snapshot_refines_light_subtype_resizes_collections_and_projects_locks(r
     assert len(ramp.elements) == 3
     assert tuple(ramp.elements[1].color) == pytest.approx((0.2, 0.4, 0.6, 1.0), abs=1e-5)
 
-    assert scene.view_settings is not None
     curve_map = scene.view_settings.curve_mapping
     assert curve_map is not None
     curve = curve_map.curves[0]

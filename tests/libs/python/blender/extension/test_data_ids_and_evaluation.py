@@ -138,7 +138,6 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
 def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_path: Path, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene) -> None:
     """`normalized` flips bottom-first Blender buffers to top-first, linearizes sRGB without leaking scenes, preserves `is_data` images, and unconditionally refuses `MULTILAYER` images with `UNMET`."""
     data_img = bpy.data.images.new("DataProbe", width=3, height=2, alpha=True, float_buffer=True)
-    assert data_img.colorspace_settings is not None
     settled(written(data_img.colorspace_settings, ("name",), "Non-Color"))
     bottom_first = np.array(
         [[[0.05, 0.15, 0.25, 0.25], [0.35, 0.45, 0.55, 0.75], [0.65, 0.75, 0.85, 1.00]], [[0.10, 0.20, 0.30, 0.50], [0.40, 0.50, 0.60, 0.50], [0.70, 0.80, 0.90, 1.00]]], dtype=np.float32

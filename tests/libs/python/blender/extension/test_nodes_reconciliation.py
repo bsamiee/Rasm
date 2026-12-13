@@ -38,9 +38,7 @@ def _translate_group(inputs: tuple[Socket, ...], offset: str) -> NodeGroup:
 
 
 def _inputs_of(tree: bpy.types.NodeTree) -> dict[str, str]:
-    interface = tree.interface
-    assert interface is not None
-    return {item.name: item.identifier for item in interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == "INPUT"}
+    return {item.name: item.identifier for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == "INPUT"}
 
 
 def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> set[tuple[float, ...]]:
