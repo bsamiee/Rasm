@@ -104,16 +104,12 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                 Option.toArray(Array.findFirst(INTENTS, (intent) => intent.holds(rule))).flatMap((intent) => {
                     const family = Selector.canonical(rule);
                     const ancestors = Sheet.ancestors(rule).filter((node) => node instanceof AtRule);
-                    const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean =>
-                        scope.every((guard) => ancestors.some((ancestor) => ancestor === guard || (CONDITIONS.has(guard.name.toLowerCase()) && ancestor.name.toLowerCase() === guard.name.toLowerCase() && ancestor.params === guard.params)));
+                    const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean => scope.every((guard) => ancestors.some((ancestor) => ancestor === guard || (CONDITIONS.has(guard.name.toLowerCase()) && ancestor.name.toLowerCase() === guard.name.toLowerCase() && ancestor.params === guard.params)));
                     const covered = overrides.get(family);
                     return Sheet.declarations(rule).flatMap((decl) =>
                         pipe(
                             decl.prop.toLowerCase(),
-                            (property) =>
-                                covered?.some((entry) => entry.decl.prop.toLowerCase() === property && (decl.important !== true || entry.decl.important === true) && inScope(entry)) === true
-                                    ? []
-                                    : Option.match(Record.get(TRANSLATIONS, property), { onNone: () => [], onSome: (translate) => translate(decl) }),
+                            (property) => (covered?.some((entry) => entry.decl.prop.toLowerCase() === property && (decl.important !== true || entry.decl.important === true) && inScope(entry)) === true ? [] : Option.match(Record.get(TRANSLATIONS, property), { onNone: () => [], onSome: (translate) => translate(decl) })),
                             (translations) =>
                                 translations
                                     .filter(({ nodes }) =>

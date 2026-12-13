@@ -29,7 +29,8 @@ public sealed class WidgetMathAndGraphsTests {
 
         values.Reserve(2);
         values.Add(2, static (sample, target) => target[0] = sample, 3d);
-        Assert.Equal([4d, 0d, 0d, 3d, 0d], values.Rows.ToArray());
+        values.Add(Seq(4d, 5d), static sample => sample * 2d);
+        Assert.Equal([4d, 0d, 0d, 3d, 0d, 8d, 10d], values.Rows.ToArray());
     }
 
     // --- [NUMBER_SCALE_AND_RANGE]
