@@ -19,13 +19,13 @@ const errorClassName = defineRule({
         const { sourceCode } = context;
         return {
             Program: () =>
-                Members.uses(sourceCode, { Cause: ['YieldableError'], Data: ['Error', 'TaggedError'], Schema: ['Error', 'TaggedError'] }).forEach((member) => {
-                    const owner = Nodes.closest(member, Nodes.isClass);
-                    const id = owner?.superClass !== null && owner?.superClass !== undefined && extended(member, owner.superClass) ? owner.id : null;
-                    if (id !== null && !id.name.endsWith('Error')) {
-                        context.report({ node: id, messageId: 'suffix', data: { name: id.name } });
-                    }
-                }),
+                Members.uses(sourceCode, { Cause: ['YieldableError'], Data: ['Error', 'TaggedError'], Schema: ['Error', 'TaggedError'] })
+                    .flatMap((member) => {
+                        const owner = Nodes.closest(member, Nodes.isClass);
+                        return owner?.superClass !== null && owner?.superClass !== undefined && owner.id !== null && extended(member, owner.superClass) ? [owner.id] : [];
+                    })
+                    .filter(({ name }) => !name.endsWith('Error'))
+                    .forEach((node) => context.report({ node, messageId: 'suffix', data: { name: node.name } })),
         };
     },
 });

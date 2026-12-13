@@ -1,16 +1,16 @@
 import { defineRule, type ESTree } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SUITES = new Set(['describe', 'suite']);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const outer = (node: ESTree.Node): ESTree.Node | null => (node.parent !== null && Nodes.unwrap(node.parent) !== node.parent ? outer(node.parent) : node.parent);
 
-const isSuite = (callee: ESTree.Node): boolean => {
-    if (callee.type === 'MemberExpression') {
-        return isSuite(callee.object);
-    }
-    return callee.type === 'CallExpression' ? isSuite(callee.callee) : callee.type === 'Identifier' && (callee.name === 'describe' || callee.name === 'suite');
-};
+const isSuite = (callee: ESTree.Node): boolean =>
+    (callee.type === 'MemberExpression' && isSuite(callee.object)) || (callee.type === 'CallExpression' && isSuite(callee.callee)) || (callee.type === 'Identifier' && SUITES.has(callee.name));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -26,10 +26,8 @@ const maxNestedCallbacks = defineRule({
         const branching = new Set<ESTree.Node>();
         const isLevel = (node: ESTree.Node): boolean => {
             const call = outer(node);
-            if (!Nodes.isCallable(node) || call?.type !== 'CallExpression' || isSuite(call.callee)) {
-                return false;
-            }
-            return node.generator ? outer(call)?.type === 'CallExpression' : node.body?.type === 'BlockStatement' || branching.has(node);
+            const isCallback = Nodes.isCallable(node) && call?.type === 'CallExpression' && !isSuite(call.callee);
+            return isCallback && (node.generator ? outer(call)?.type === 'CallExpression' : node.body?.type === 'BlockStatement' || branching.has(node));
         };
         const depth = (node: ESTree.Node | undefined): number => (node === undefined ? 0 : depths.getOrInsertComputed(node, () => depth(Nodes.closest(node, Nodes.isCallable)) + (isLevel(node) ? 1 : 0)));
         const branch = (node: ESTree.Node) => {

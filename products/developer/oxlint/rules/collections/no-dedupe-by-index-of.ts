@@ -23,12 +23,9 @@ const noDedupeByIndexOf = defineRule({
         CallExpression: ({ callee, arguments: [first, second] }) => {
             const callback = first !== undefined && Nodes.isCallable(first) ? first : second;
             const test = Nodes.key(callee) === 'filter' ? Nodes.returned(callback) : undefined;
-            if (!Nodes.isCallable(callback) || test?.type !== 'BinaryExpression' || !EQUALITY.test(test.operator)) {
-                return;
-            }
-            const [, index] = callback.params;
+            const [, index] = Nodes.isCallable(callback) ? callback.params : [];
             const isPosition = (node: ESTree.Node) => index?.type === 'Identifier' && node.type === 'Identifier' && node.name === index.name;
-            if ((isPosition(test.left) && isSearch(test.right)) || (isSearch(test.left) && isPosition(test.right))) {
+            if (test?.type === 'BinaryExpression' && EQUALITY.test(test.operator) && ((isPosition(test.left) && isSearch(test.right)) || (isSearch(test.left) && isPosition(test.right)))) {
                 context.report({ node: callee, messageId: 'scan' });
             }
         },

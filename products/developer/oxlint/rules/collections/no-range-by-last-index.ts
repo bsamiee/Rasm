@@ -15,12 +15,10 @@ const noRangeByLastIndex = defineRule({
         const { sourceCode } = context;
         return {
             Program: () =>
-                Members.uses(sourceCode, { Array: ['range'] }).forEach(({ parent }) => {
-                    const last = parent?.type === 'CallExpression' ? parent.arguments[1] : undefined;
-                    if (parent?.type === 'CallExpression' && Nodes.isLiteral(parent.arguments[0], 0) && last?.type === 'BinaryExpression' && last.operator === '-' && Nodes.isLiteral(last.right, 1)) {
-                        context.report({ node: parent, messageId: 'range' });
-                    }
-                }),
+                Members.uses(sourceCode, { Array: ['range'] })
+                    .flatMap(({ parent }) => (parent?.type === 'CallExpression' ? [parent] : []))
+                    .filter(({ arguments: [first, last] }) => Nodes.isLiteral(first, 0) && last?.type === 'BinaryExpression' && last.operator === '-' && Nodes.isLiteral(last.right, 1))
+                    .forEach((node) => context.report({ node, messageId: 'range' })),
         };
     },
 });

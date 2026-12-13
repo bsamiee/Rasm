@@ -2,19 +2,21 @@ import { defineRule, type ESTree } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const LOCATIONS = new Set(['dirname', 'filename']);
+const FILE_SCHEME = /^file:\/*$/u;
+const PATTERN = /[*{}]|:\/\//u;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const joined = (use: ESTree.Node): ESTree.Node | undefined => {
+const joined = (use: ESTree.Node): readonly ESTree.Node[] => {
     const { parent } = use;
-    if (parent?.type === 'TemplateLiteral') {
-        const isSeparated = parent.quasis.find(({ range }) => range[0] >= use.range[1])?.value.raw.startsWith('/') === true;
-        return isSeparated && !parent.quasis.some(({ value }) => /[*{}]|:\/\//u.test(value.raw)) ? parent : undefined;
-    }
-    if (parent?.type === 'BinaryExpression' && parent.operator === '+') {
-        return parent.left === use && parent.right.type === 'Literal' && `${parent.right.value}`.startsWith('/') ? parent : undefined;
-    }
     const call = parent?.parent?.parent;
-    return parent?.type === 'ArrayExpression' && call?.type === 'CallExpression' && Nodes.key(parent.parent) === 'join' && Nodes.isLiteral(call.arguments[0], '/') ? call : undefined;
+    const isTemplate = parent?.type === 'TemplateLiteral' && parent.quasis.find(({ range }) => range[0] >= use.range[1])?.value.raw.startsWith('/') === true && !parent.quasis.some(({ value }) => PATTERN.test(value.raw));
+    const isConcatenated = parent?.type === 'BinaryExpression' && parent.operator === '+' && parent.left === use && parent.right.type === 'Literal' && `${parent.right.value}`.startsWith('/');
+    const isJoined = parent?.type === 'ArrayExpression' && call?.type === 'CallExpression' && Nodes.key(parent.parent) === 'join' && Nodes.isLiteral(call.arguments[0], '/');
+    return [...(parent !== null && (isTemplate || isConcatenated) ? [parent] : []), ...(isJoined ? [call] : [])];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -30,18 +32,15 @@ const noJoinedPath = defineRule({
     create: (context) => ({
         MetaProperty: ({ parent }) => {
             const uses = parent.parent?.type === 'VariableDeclarator' ? Scopes.reads(Scopes.declared(context.sourceCode, parent.parent.id)) : [parent];
-            uses.map(joined)
-                .filter((node) => node !== undefined)
-                .filter(() => /^(?:dirname|filename)$/u.test(Nodes.key(parent) ?? ''))
-                .forEach((node) => context.report({ node, messageId: 'path' }));
+            (LOCATIONS.has(Nodes.key(parent) ?? '') ? uses : []).flatMap(joined).forEach((node) => context.report({ node, messageId: 'path' }));
         },
         TemplateLiteral: (node) => {
-            if (node.expressions.length > 0 && /^file:\/*$/u.test(node.quasis[0]?.value.raw ?? '')) {
+            if (node.expressions.length > 0 && FILE_SCHEME.test(node.quasis[0]?.value.raw ?? '')) {
                 context.report({ node, messageId: 'url' });
             }
         },
         BinaryExpression: (node) => {
-            if (node.operator === '+' && node.left.type === 'Literal' && /^file:\/*$/u.test(`${node.left.value}`)) {
+            if (node.operator === '+' && node.left.type === 'Literal' && FILE_SCHEME.test(`${node.left.value}`)) {
                 context.report({ node, messageId: 'url' });
             }
         },

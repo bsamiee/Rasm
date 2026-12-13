@@ -3,6 +3,10 @@ import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SETTLERS = new Set(['catch', 'finally', 'then']);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noPromiseInCallback = defineRule({
@@ -16,17 +20,16 @@ const noPromiseInCallback = defineRule({
         const { sourceCode } = context;
         return {
             Program: () =>
-                Members.uses(sourceCode, { Effect: ['callback'], Stream: ['callback'] }).forEach(({ parent }) => {
-                    const register = parent?.type === 'CallExpression' ? parent.arguments[0] : undefined;
-                    const sink = Nodes.isCallable(register) ? Scopes.declared(sourceCode, register.params[0]) : undefined;
-                    const handlers = Scopes.reads(sink).map((read) => Nodes.closest(read, Nodes.isCallable));
-                    new Set(handlers).forEach((handler) => {
-                        const call = handler?.parent;
-                        if (call?.type === 'CallExpression' && /^(?:then|catch|finally)$/u.test(Nodes.key(call.callee) ?? '')) {
-                            context.report({ node: call, messageId: 'settled' });
-                        }
-                    });
-                }),
+                new Set(
+                    Members.uses(sourceCode, { Effect: ['callback'], Stream: ['callback'] }).flatMap(({ parent }) => {
+                        const register = parent?.type === 'CallExpression' ? parent.arguments[0] : undefined;
+                        const sink = Nodes.isCallable(register) ? Scopes.declared(sourceCode, register.params[0]) : undefined;
+                        return Scopes.reads(sink).flatMap((read) => {
+                            const call = Nodes.closest(read, Nodes.isCallable)?.parent;
+                            return call?.type === 'CallExpression' && SETTLERS.has(Nodes.key(call.callee) ?? '') ? [call] : [];
+                        });
+                    }),
+                ).forEach((node) => context.report({ node, messageId: 'settled' })),
         };
     },
 });

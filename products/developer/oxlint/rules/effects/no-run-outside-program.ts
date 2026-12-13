@@ -14,13 +14,12 @@ const noRunOutsideProgram = defineRule({
         const { sourceCode } = context;
         const isEntry = (node: ESTree.Node): boolean => {
             const { parent } = node;
-            if (parent?.type === 'IfStatement' && parent.consequent === node && parent.parent.type === 'Program') {
-                return sourceCode.getText(parent.test) === 'import.meta.main';
-            }
-            if (parent?.type === 'Program') {
-                return node.type === 'ExpressionStatement' && !parent.body.some(({ type }) => type.startsWith('Export'));
-            }
-            return parent !== null && isEntry(parent);
+            const isGuarded = parent?.type === 'IfStatement' && parent.consequent === node && parent.parent.type === 'Program';
+            return (
+                (isGuarded && sourceCode.getText(parent.test) === 'import.meta.main') ||
+                (parent?.type === 'Program' && node.type === 'ExpressionStatement' && !parent.body.some(({ type }) => type.startsWith('Export'))) ||
+                (!isGuarded && parent !== null && parent.type !== 'Program' && isEntry(parent))
+            );
         };
         return {
             Program: () =>

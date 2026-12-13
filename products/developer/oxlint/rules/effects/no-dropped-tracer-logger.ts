@@ -17,14 +17,11 @@ const noDroppedTracerLogger = defineRule({
         return {
             Program: () => {
                 const isTraced = Members.uses(sourceCode, { NodeSdk: /^layer/u, OtelTracer: /^layer/u, Otlp: /^layer/u, OtlpTracer: /^layer/u, WebSdk: /^layer/u }).length > 0;
-                Members.uses(sourceCode, { Logger: isTraced ? ['layer'] : [] }).forEach((member) => {
-                    const step = Pipes.applied(sourceCode, member);
-                    const loggers = step?.subject;
-                    const isMerged = Nodes.isLiteral(Nodes.property(step?.rest[0], 'mergeWithExisting'), true);
-                    if (loggers?.type === 'ArrayExpression' && !isMerged && !loggers.elements.some((element) => Members.is(sourceCode, element, { Logger: ['tracerLogger'] }))) {
-                        context.report({ node: loggers, messageId: 'dropped' });
-                    }
-                });
+                Members.uses(sourceCode, { Logger: isTraced ? ['layer'] : [] })
+                    .flatMap((member) => Pipes.applied(sourceCode, member) ?? [])
+                    .flatMap(({ subject, rest }) => (subject?.type === 'ArrayExpression' && !Nodes.isLiteral(Nodes.property(rest[0], 'mergeWithExisting'), true) ? [subject] : []))
+                    .filter(({ elements }) => !elements.some((element) => Members.is(sourceCode, element, { Logger: ['tracerLogger'] })))
+                    .forEach((node) => context.report({ node, messageId: 'dropped' }));
             },
         };
     },

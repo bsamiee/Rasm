@@ -14,15 +14,14 @@ const noCatchAllBeforeUnionMember = defineRule({
         const { sourceCode } = context;
         return {
             Program: () =>
-                Members.uses(sourceCode, { Schema: ['Union'] }).forEach(({ parent }) => {
-                    const members = parent?.type === 'CallExpression' ? parent.arguments[0] : undefined;
-                    const earlier = members?.type === 'ArrayExpression' ? members.elements.slice(0, -1) : [];
-                    earlier.forEach((node) => {
-                        if (node !== null && Members.is(sourceCode, node, { Schema: ['Any', 'Unknown', 'Void'] })) {
-                            context.report({ node, messageId: 'shadowed', data: { name: sourceCode.getText(node) } });
-                        }
-                    });
-                }),
+                Members.uses(sourceCode, { Schema: ['Union'] })
+                    .flatMap(({ parent }) => {
+                        const members = parent?.type === 'CallExpression' ? parent.arguments[0] : undefined;
+                        return members?.type === 'ArrayExpression' ? members.elements.slice(0, -1) : [];
+                    })
+                    .filter((node) => node !== null)
+                    .filter((node) => Members.is(sourceCode, node, { Schema: ['Any', 'Unknown', 'Void'] }))
+                    .forEach((node) => context.report({ node, messageId: 'shadowed', data: { name: sourceCode.getText(node) } })),
         };
     },
 });

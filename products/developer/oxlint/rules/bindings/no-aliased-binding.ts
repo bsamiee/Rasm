@@ -43,12 +43,10 @@ const noAliasedBinding = defineRule({
         'ObjectPattern > Property[computed=false][shorthand=false]': (node: ESTree.BindingProperty & { readonly parent: ESTree.ObjectPattern }) => {
             const name = Nodes.key(node) ?? '';
             const local = node.value.type === 'AssignmentPattern' ? node.value.left : node.value;
-            if (local.type !== 'Identifier' || local.name === name || !isBindable(name) || (VALUE.test(local.name) && !VALUE.test(name))) {
-                return;
-            }
             const scope = context.sourceCode.getScope(node);
-            const isOmitted = node.parent.properties.at(-1)?.type === 'RestElement' && scope.set.get(local.name)?.references.every((reference) => !reference.isRead()) === true;
-            if (!isOmitted && !Scopes.binds(scope, name) && !scope.through.some(({ identifier }) => identifier.name === name)) {
+            const isRenamed = local.type === 'Identifier' && local.name !== name && isBindable(name) && (!VALUE.test(local.name) || VALUE.test(name));
+            const isOmitted = isRenamed && node.parent.properties.at(-1)?.type === 'RestElement' && scope.set.get(local.name)?.references.every((reference) => !reference.isRead()) === true;
+            if (isRenamed && !isOmitted && !Scopes.binds(scope, name) && !scope.through.some(({ identifier }) => identifier.name === name)) {
                 context.report({ node, messageId: 'aliased', data: { name, alias: local.name } });
             }
         },

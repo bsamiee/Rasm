@@ -20,14 +20,11 @@ const noPipedUninterruptibleFork = defineRule({
         const { sourceCode } = context;
         return {
             Program: () =>
-                Members.uses(sourceCode, { Effect: ['uninterruptible'] }).forEach((member) => {
-                    const step = Pipes.applied(sourceCode, member);
-                    const next = step === undefined ? undefined : Pipes.next(sourceCode, step.node);
-                    const isDecided = next?.rest.some((argument) => argument.type === 'ObjectExpression' && (Nodes.property(argument, 'uninterruptible') !== undefined || argument.properties.some(({ type }) => type === 'SpreadElement'))) === true;
-                    if (next !== undefined && !isDecided && Members.is(sourceCode, next.callee, { Effect: STARTERS })) {
-                        context.report({ node: next.node, messageId: 'late', data: { name: sourceCode.getText(next.callee) } });
-                    }
-                }),
+                Members.uses(sourceCode, { Effect: ['uninterruptible'] })
+                    .flatMap((member) => Pipes.applied(sourceCode, member) ?? [])
+                    .flatMap(({ node }) => Pipes.next(sourceCode, node) ?? [])
+                    .filter(({ callee, rest }) => Members.is(sourceCode, callee, { Effect: STARTERS }) && !rest.some((argument) => argument.type === 'ObjectExpression' && (Nodes.property(argument, 'uninterruptible') !== undefined || argument.properties.some(({ type }) => type === 'SpreadElement'))))
+                    .forEach(({ node, callee }) => context.report({ node, messageId: 'late', data: { name: sourceCode.getText(callee) } })),
         };
     },
 });

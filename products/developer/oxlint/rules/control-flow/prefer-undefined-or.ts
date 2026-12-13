@@ -13,12 +13,10 @@ const preferUndefinedOr = defineRule({
         const { sourceCode } = context;
         return {
             Program: () =>
-                Members.uses(sourceCode, { Option: ['fromUndefinedOr'] }).forEach((member) => {
-                    const step = Pipes.applied(sourceCode, member);
-                    if (step?.subject !== undefined && Members.is(sourceCode, Pipes.next(sourceCode, step.node)?.callee, { Option: ['match'] })) {
-                        context.report({ node: step.node, messageId: 'wrapped', data: { value: sourceCode.getText(step.subject) } });
-                    }
-                }),
+                Members.uses(sourceCode, { Option: ['fromUndefinedOr'] })
+                    .flatMap((member) => Pipes.applied(sourceCode, member) ?? [])
+                    .flatMap(({ node, subject }) => (subject !== undefined && Members.is(sourceCode, Pipes.next(sourceCode, node)?.callee, { Option: ['match'] }) ? [{ node, subject }] : []))
+                    .forEach(({ node, subject }) => context.report({ node, messageId: 'wrapped', data: { value: sourceCode.getText(subject) } })),
         };
     },
 });

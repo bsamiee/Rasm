@@ -4,10 +4,8 @@ import { defineRule, type ESTree } from '@oxlint/plugins';
 
 const isOwned = (node: ESTree.Node): boolean => {
     const { parent } = node;
-    if (parent?.type === 'TSTypeParameterInstantiation') {
-        return parent.parent.type !== 'CallExpression' && parent.parent.type !== 'NewExpression';
-    }
-    return !((parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') && (parent.override === true || (parent.parent.type === 'ClassBody' && parent.parent.parent.type === 'ClassDeclaration' && (parent.parent.parent.implements ?? []).length > 0)));
+    const isInherited = (parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') && (parent.override === true || (parent.parent.type === 'ClassBody' && parent.parent.parent.type === 'ClassDeclaration' && (parent.parent.parent.implements ?? []).length > 0));
+    return parent?.type === 'TSTypeParameterInstantiation' ? parent.parent.type !== 'CallExpression' && parent.parent.type !== 'NewExpression' : !isInherited;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -8,6 +8,7 @@ import { Scopes } from '#/ast/scopes';
 const BUILDERS = ['Array', 'Literals', 'NonEmptyArray', 'Record', 'Struct', 'TaggedStruct', 'TaggedUnion', 'Tuple', 'Union', 'fromJsonString'];
 const LAZY = /^(?:memoize|suspend)$/u;
 const QUERIES = ['findAll', 'findNonEmpty', 'findOne', 'findOneOption', 'void'];
+const SUSPENDED = /\b(?:this|yield|await)\b/u;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -30,22 +31,21 @@ const noFunctionScopedSchema = defineRule({
         };
         return {
             Program: () =>
-                Members.uses(sourceCode, { Schema: BUILDERS, SqlSchema: QUERIES }).forEach((member) => {
-                    const call = [member.parent?.parent, member.parent].find(isBuilder) ?? null;
-                    const enclosing = call === null ? undefined : Nodes.closest(call, Nodes.isCallable);
-                    if (
-                        call === null ||
-                        enclosing === undefined ||
-                        Nodes.closest(enclosing, (outer): outer is ESTree.CallExpression => outer.type === 'CallExpression' && (Nodes.key(outer.callee) === 'mapFields' || Members.is(sourceCode, outer.callee.type === 'CallExpression' ? outer.callee.callee : outer.callee, { Schema: /./u }))) !== undefined ||
-                        isEnclosed(call) ||
-                        /\b(?:this|yield|await)\b/u.test(sourceCode.getText(call))
-                    ) {
-                        return;
-                    }
-                    if (Scopes.references(sourceCode, call).every(({ resolved }) => resolved === null || Scopes.isModuleLevel(resolved) || resolved.identifiers.every((identifier) => Nodes.contains(call, identifier)))) {
-                        context.report({ node: call, messageId: 'rebuilt', data: { name: sourceCode.getText(member) } });
-                    }
-                }),
+                Members.uses(sourceCode, { Schema: BUILDERS, SqlSchema: QUERIES })
+                    .flatMap((member) => {
+                        const call = [member.parent?.parent, member.parent].find(isBuilder);
+                        const enclosing = call === undefined || call === null ? undefined : Nodes.closest(call, Nodes.isCallable);
+                        const isRebuilt =
+                            call !== undefined &&
+                            call !== null &&
+                            enclosing !== undefined &&
+                            Nodes.closest(enclosing, (outer): outer is ESTree.CallExpression => outer.type === 'CallExpression' && (Nodes.key(outer.callee) === 'mapFields' || Members.is(sourceCode, outer.callee.type === 'CallExpression' ? outer.callee.callee : outer.callee, { Schema: /./u }))) === undefined &&
+                            !isEnclosed(call) &&
+                            !SUSPENDED.test(sourceCode.getText(call)) &&
+                            Scopes.references(sourceCode, call).every(({ resolved }) => resolved === null || Scopes.isModuleLevel(resolved) || resolved.identifiers.every((identifier) => Nodes.contains(call, identifier)));
+                        return isRebuilt ? [{ node: call, name: sourceCode.getText(member) }] : [];
+                    })
+                    .forEach(({ node, name }) => context.report({ node, messageId: 'rebuilt', data: { name } })),
         };
     },
 });

@@ -21,16 +21,14 @@ const noNestedRun = defineRule({
         return {
             Program: () =>
                 Members.uses(sourceCode, { Effect: RUNNER })
-                    .filter((member) => member.parent?.type === 'CallExpression' && member.parent.callee === member)
-                    .forEach((member) => {
+                    .filter((member) => {
                         const callback = Nodes.closest(member, Nodes.isCallable);
                         const holder = callback?.parent.type === 'Property' ? callback.parent.parent.parent : callback?.parent;
                         const callee = holder?.type === 'CallExpression' ? holder.callee : undefined;
                         const host = Members.of(sourceCode, callee?.type === 'CallExpression' ? callee.callee : callee);
-                        if (callback?.generator === false && host !== undefined && FIBER.has(host.module) && !RUNNER.test(host.name)) {
-                            context.report({ node: member, messageId: 'nested', data: { name: sourceCode.getText(member) } });
-                        }
-                    }),
+                        return member.parent?.type === 'CallExpression' && member.parent.callee === member && callback?.generator === false && host !== undefined && FIBER.has(host.module) && !RUNNER.test(host.name);
+                    })
+                    .forEach((member) => context.report({ node: member, messageId: 'nested', data: { name: sourceCode.getText(member) } })),
         };
     },
 });

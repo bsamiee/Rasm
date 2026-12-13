@@ -6,6 +6,7 @@ import { Scopes } from '#/ast/scopes';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STEPS = ['annotate', 'brand', 'check', 'encodeKeys', 'mapFields'];
+const SUSPENDED = /\bsuspend\b/u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,41 +30,36 @@ const preferSchemaOpaque = defineRule({
         const isStep = (node: ESTree.Node) => node.type === 'CallExpression' && Members.is(sourceCode, node.callee, { Schema: STEPS });
         const whole = (node: ESTree.Node): ESTree.Node => {
             const { parent } = node;
-            const call = parent?.type === 'MemberExpression' && parent.object === node ? parent.parent : parent;
-            if (call?.type !== 'CallExpression') {
-                return node;
-            }
-            const key = Nodes.key(call.callee) ?? '';
-            const isPiped = call.arguments[0] === node && Members.is(sourceCode, call.callee, { Function: ['pipe'] }) && call.arguments.slice(1).every(isStep);
-            const isChained = call.arguments[0] !== node && (STEPS.includes(key) || (key === 'pipe' && call.arguments.every(isStep)));
-            const isKept = isPiped || isChained || (call.arguments[0] === node && isStep(call));
-            return isKept ? whole(call) : node;
+            const held = parent?.type === 'MemberExpression' && parent.object === node ? parent.parent : parent;
+            const call = held?.type === 'CallExpression' ? held : undefined;
+            const [first, ...rest] = call?.arguments ?? [];
+            const key = Nodes.key(call?.callee) ?? '';
+            const isPiped = first === node && Members.is(sourceCode, call?.callee, { Function: ['pipe'] }) && rest.every(isStep);
+            const isChained = call !== undefined && first !== node && (STEPS.includes(key) || (key === 'pipe' && call.arguments.every(isStep)));
+            const isApplied = call !== undefined && first === node && isStep(call);
+            return call !== undefined && (isPiped || isChained || isApplied) ? whole(call) : node;
         };
         return {
-            Program: () =>
-                Members.uses(sourceCode, { Schema: ['Struct', 'StructWithRest', 'TaggedStruct'] }).forEach(({ parent }) => {
-                    const holder = parent?.type === 'CallExpression' ? whole(parent).parent : null;
-                    if (parent === null || holder === null || /\bsuspend\b/u.test(sourceCode.getText(parent))) {
-                        return;
-                    }
-                    if (holder.type === 'VariableDeclarator' && holder.id.type === 'Identifier' && holder.parent.parent?.type !== 'BlockStatement') {
-                        const { name } = holder.id;
-                        sourceCode
-                            .getDeclaredVariables(holder)
-                            .flatMap(Scopes.reads)
-                            .flatMap(types)
-                            .forEach((node) => context.report({ node, messageId: 'paired', data: { name } }));
-                    }
+            Program: () => {
+                const holders = Members.uses(sourceCode, { Schema: ['Struct', 'StructWithRest', 'TaggedStruct'] })
+                    .flatMap(({ parent }) => (parent?.type === 'CallExpression' && !SUSPENDED.test(sourceCode.getText(parent)) ? [whole(parent).parent] : []))
+                    .filter((holder) => holder !== null);
+                const declared = holders
+                    .flatMap((holder) => (holder.type === 'VariableDeclarator' && holder.id.type === 'Identifier' && holder.parent.parent?.type !== 'BlockStatement' ? sourceCode.getDeclaredVariables(holder) : []))
+                    .flatMap((variable) => Scopes.reads(variable).flatMap(types).map((node) => ({ node, name: variable.name })));
+                const statics = holders.flatMap((holder) => {
                     const owner = holder.type === 'PropertyDefinition' && holder.static ? holder.parent.parent : undefined;
                     const key = Nodes.key(holder);
-                    if (owner?.type === 'ClassDeclaration' && key !== undefined) {
-                        sourceCode
-                            .getDeclaredVariables(owner)
-                            .flatMap(Scopes.reads)
-                            .flatMap((read) => (Nodes.key(read.parent) === key ? types(read.parent ?? undefined) : []))
-                            .forEach((node) => context.report({ node, messageId: 'paired', data: { name: `${owner.id?.name}.${key}` } }));
-                    }
-                }),
+                    return owner?.type === 'ClassDeclaration' && key !== undefined
+                        ? sourceCode
+                              .getDeclaredVariables(owner)
+                              .flatMap(Scopes.reads)
+                              .flatMap((read) => (Nodes.key(read.parent) === key ? types(read.parent ?? undefined) : []))
+                              .map((node) => ({ node, name: `${owner.id?.name}.${key}` }))
+                        : [];
+                });
+                [...declared, ...statics].forEach(({ node, name }) => context.report({ node, messageId: 'paired', data: { name } }));
+            },
         };
     },
 });

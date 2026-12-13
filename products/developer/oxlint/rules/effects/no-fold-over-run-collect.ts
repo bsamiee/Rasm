@@ -25,20 +25,18 @@ const noFoldOverRunCollect = defineRule({
         };
         return {
             Program: () =>
-                Members.uses(sourceCode, { Stream: ['runCollect'] }).forEach((member) => {
-                    const step = Pipes.applied(sourceCode, member);
-                    const collected = step?.node ?? member;
-                    const next = Pipes.next(sourceCode, collected);
-                    const { parent } = collected;
-                    const holder = parent?.type === 'YieldExpression' ? parent.parent : parent;
-                    if (Members.is(sourceCode, next?.callee, { Effect: ['map'] }) && isFold(next?.rest[0])) {
-                        context.report({ node: next?.node ?? collected, messageId: 'folded' });
-                    }
-                    const isCopy = holder?.type === 'CallExpression' && holder.arguments.length === 1 && (Members.is(sourceCode, holder.callee, { Array: ['fromIterable'] }) || (Nodes.key(holder.callee) === 'from' && Members.of(sourceCode, holder.callee) === undefined));
-                    if (isCopy || (holder?.type === 'SpreadElement' && holder.parent.type === 'ArrayExpression' && holder.parent.elements.length === 1)) {
-                        context.report({ node: holder, messageId: 'copied' });
-                    }
-                }),
+                Members.uses(sourceCode, { Stream: ['runCollect'] })
+                    .flatMap((member) => {
+                        const collected = Pipes.applied(sourceCode, member)?.node ?? member;
+                        const next = Pipes.next(sourceCode, collected);
+                        const { parent } = collected;
+                        const holder = parent?.type === 'YieldExpression' ? parent.parent : parent;
+                        const isFolded = Members.is(sourceCode, next?.callee, { Effect: ['map'] }) && isFold(next?.rest[0]);
+                        const isCopy = holder?.type === 'CallExpression' && holder.arguments.length === 1 && (Members.is(sourceCode, holder.callee, { Array: ['fromIterable'] }) || (Nodes.key(holder.callee) === 'from' && Members.of(sourceCode, holder.callee) === undefined));
+                        const isSpread = holder?.type === 'SpreadElement' && holder.parent.type === 'ArrayExpression' && holder.parent.elements.length === 1;
+                        return [...(isFolded ? [{ node: next?.node ?? collected, messageId: 'folded' }] : []), ...(holder !== null && (isCopy || isSpread) ? [{ node: holder, messageId: 'copied' }] : [])];
+                    })
+                    .forEach((finding) => context.report(finding)),
         };
     },
 });

@@ -14,15 +14,14 @@ const noUntracedTrailingStep = defineRule({
         const { sourceCode } = context;
         return {
             Program: () =>
-                Members.uses(sourceCode, { Effect: ['fn'] }).forEach((member) => {
-                    const named = member.parent;
-                    const call = named?.parent?.type === 'CallExpression' && named.parent.callee === named ? named.parent : named;
-                    const last = call?.type === 'CallExpression' ? call.arguments.at(-1) : undefined;
-                    const step = last?.type === 'CallExpression' ? last.callee : last;
-                    if (step !== undefined && Members.is(sourceCode, step, { Layer: /./u, Stream: /./u })) {
-                        context.report({ node: step, messageId: 'untraced', data: { step: sourceCode.getText(step) } });
-                    }
-                }),
+                Members.uses(sourceCode, { Effect: ['fn'] })
+                    .flatMap(({ parent }) => {
+                        const call = parent?.parent?.type === 'CallExpression' && parent.parent.callee === parent ? parent.parent : parent;
+                        const last = call?.type === 'CallExpression' ? call.arguments.at(-1) : undefined;
+                        return (last?.type === 'CallExpression' ? last.callee : last) ?? [];
+                    })
+                    .filter((step) => Members.is(sourceCode, step, { Layer: /./u, Stream: /./u }))
+                    .forEach((step) => context.report({ node: step, messageId: 'untraced', data: { step: sourceCode.getText(step) } })),
         };
     },
 });

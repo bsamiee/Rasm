@@ -7,6 +7,7 @@ import { Scopes } from '#/ast/scopes';
 const ADD = new Set(['addEventListener', 'addListener', 'on', 'prependListener']);
 const REMOVE = new Set(['off', 'removeEventListener', 'removeListener']);
 const HOSTS = new Set(['document', 'globalThis', 'process', 'self', 'window']);
+const DETACHERS = new Set(['once', 'signal']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -24,26 +25,25 @@ const noUndetachedListener = defineRule({
         return {
             CallExpression: (node) => {
                 const [, handler] = node.arguments;
-                if (node.callee.type !== 'MemberExpression' || !REMOVE.has(Nodes.key(node.callee) ?? '') || handler === undefined) {
-                    return;
+                const key = Nodes.key(node.callee);
+                const isRemoval = node.callee.type === 'MemberExpression' && REMOVE.has(key ?? '') && handler !== undefined;
+                if (isRemoval) {
+                    removed.add(sourceCode.getText(handler));
                 }
-                removed.add(sourceCode.getText(handler));
-                if (Nodes.isCallable(handler) && Nodes.key(node.callee) !== 'removeEventListener') {
+                if (isRemoval && Nodes.isCallable(handler) && key !== 'removeEventListener') {
                     context.report({ node: handler, messageId: 'unmatched' });
                 }
             },
             'Program:exit': () =>
-                Scopes.globals(sourceCode, HOSTS).forEach((target) => {
-                    const call = target.parent?.parent;
-                    if (call?.type !== 'CallExpression' || !ADD.has(Nodes.key(target.parent) ?? '') || Nodes.closest(call, Nodes.isCallable) === undefined) {
-                        return;
-                    }
-                    const [, handler, options] = call.arguments;
-                    const isDetached = options !== undefined && (options.type !== 'ObjectExpression' || options.properties.some((property) => property.type === 'SpreadElement' || /^(?:once|signal)$/u.test(Nodes.key(property) ?? '')));
-                    if (handler !== undefined && !isDetached && !removed.has(sourceCode.getText(handler))) {
-                        context.report({ node: call, messageId: 'attached', data: { target: sourceCode.getText(target) } });
-                    }
-                }),
+                Scopes.globals(sourceCode, HOSTS)
+                    .flatMap((target) => {
+                        const call = target.parent?.parent;
+                        const isAttached = call?.type === 'CallExpression' && ADD.has(Nodes.key(target.parent) ?? '') && Nodes.closest(call, Nodes.isCallable) !== undefined;
+                        const [, handler, options] = isAttached ? call.arguments : [];
+                        const isDetached = options !== undefined && (options.type !== 'ObjectExpression' || options.properties.some((property) => property.type === 'SpreadElement' || DETACHERS.has(Nodes.key(property) ?? '')));
+                        return isAttached && handler !== undefined && !isDetached && !removed.has(sourceCode.getText(handler)) ? [{ node: call, target: sourceCode.getText(target) }] : [];
+                    })
+                    .forEach(({ node, target }) => context.report({ node, messageId: 'attached', data: { target } })),
         };
     },
 });
