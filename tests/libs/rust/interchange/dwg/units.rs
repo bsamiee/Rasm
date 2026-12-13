@@ -6,7 +6,7 @@ use rasm_dwg::{CadError, Unit};
 use rstest::rstest;
 use uom::si::length::meter;
 
-use crate::{Failure, mm_doc, tol};
+use crate::{Failure, TOLERANCE, mm_doc};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ fn all_24_insunits_codes_convert_to_si_meters(#[case] code: i16, #[case] want_un
     };
     let mut doc = mm_doc();
     doc.header.insertion_units = code;
-    let (resolved, _) = layers(&mut doc, &Projection { tolerance: tol(1.0e-3)?, .. })?;
+    let (resolved, _) = layers(&mut doc, &Projection { tolerance: TOLERANCE, .. })?;
     assert_relative_eq!(resolved.get::<meter>(), meters, max_relative = tolerance);
     Ok(())
 }
@@ -75,9 +75,9 @@ fn all_24_insunits_codes_convert_to_si_meters(#[case] code: i16, #[case] want_un
 fn invalid_insunits_codes_are_refused_unless_overridden(#[case] code: i16) -> Result<(), Failure> {
     let mut doc = mm_doc();
     doc.header.insertion_units = code;
-    let got = layers(&mut doc, &Projection { tolerance: tol(1.0e-3)?, .. });
+    let got = layers(&mut doc, &Projection { tolerance: TOLERANCE, .. });
     assert_matches!(got, Err(errors) if matches!(errors.first(), CadError::Unit { code: found } if *found == code), "code {code}");
-    let (overridden, _) = layers(&mut doc, &Projection { tolerance: tol(1.0e-3)?, unit: Some(Unit::Meters), .. })?;
+    let (overridden, _) = layers(&mut doc, &Projection { tolerance: TOLERANCE, unit: Some(Unit::Meters), .. })?;
     assert_relative_eq!(overridden.get::<meter>(), 1.0, max_relative = 1.0e-12);
     Ok(())
 }

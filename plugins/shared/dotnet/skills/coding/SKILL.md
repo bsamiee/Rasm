@@ -67,7 +67,6 @@ Dependencies are the functions a consumer calls: a validator is `T -> Fin<T>`, a
 - First match over values -> ordered `(When, Then)` rows read by `Find`
 - One operation of a wide API -> closure over the rest
 - One container-specific overload per type -> `K<F, A>` under `Monad<F>` or `Foldable<F>`
-- Helper larger than the duplication it removes -> ordinary function
 
 ## [02]-[EXPRESSIONS]
 

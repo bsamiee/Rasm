@@ -1,5 +1,5 @@
-#![feature(default_field_values, deref_patterns, float_conversions, gen_blocks)]
-#![cfg_attr(feature = "geometry", feature(iterator_try_collect, vec_into_chunks))]
+#![feature(default_field_values, deref_patterns, float_conversions, gen_blocks, iterator_try_collect, macro_attr, mut_restriction)]
+#![cfg_attr(feature = "geometry", feature(vec_into_chunks))]
 
 use core::borrow::Borrow;
 use core::hash::Hash;
@@ -140,7 +140,7 @@ pub enum DataType {
     String,
     #[display("an ISO 8601 date")]
     DateTime,
-    #[display("one of {}", restrictions.options.join(", "))]
+    #[display("one of {}", restrictions.options.iter().format(", "))]
     Enum {
         #[serde(rename = "enumRestrictions")]
         restrictions: EnumRestrictions,
@@ -329,7 +329,7 @@ impl Drop for Composed {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
-    schemas: IndexMap<Box<str>, Schema>,
+    pub mut(self) schemas: IndexMap<Box<str>, Schema>,
     heads: IndexMap<Name, Arc<Composed>>,
     roots: Vec<Arc<Composed>>,
     nodes: Vec<Arc<Composed>>,
@@ -338,9 +338,6 @@ pub struct Model {
 }
 
 impl Model {
-    #[must_use]
-    pub const fn schemas(&self) -> &IndexMap<Box<str>, Schema> { &self.schemas }
-
     pub fn roots(&self) -> impl Iterator<Item = &Composed> { self.roots.iter().map(Arc::as_ref) }
 
     pub fn nodes(&self) -> impl Iterator<Item = &Composed> { self.nodes.iter().map(Arc::as_ref) }
@@ -359,23 +356,27 @@ impl Model {
 
     #[must_use]
     pub fn occurrences(&self, path: &Path) -> Vec<Path> {
-        let Some(holders) = self.holders.get(path) else { return descend(&self.heads, path).map(|_| path.clone()).into_iter().collect() };
-        let reachable = reached(holders.iter().rev().map(|(name, holder)| holder.children[name].as_ref()), ptr::from_ref, |node: &Composed| {
-            self.holders.get(&node.path).into_iter().flatten().rev().filter(move |(name, holder)| ptr::eq(holder.children[name].as_ref(), node)).map(|(_, holder)| holder.as_ref())
-        })
-        .collect::<Vec<_>>();
-        let relevant = reachable.iter().copied().map(ptr::from_ref).collect::<HashSet<_>>();
-        gen move {
-            let mut names = Vec::new();
-            let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| (node, &node.path, 0, None)).collect::<Vec<_>>();
-            while let Some((node, root, depth, step)) = pending.pop() {
-                names.splice(depth.., step);
-                pending.extend(node.children.iter().rev().filter(|(_, child)| relevant.contains(&Arc::as_ptr(child))).map(|(name, child)| (child.as_ref(), root, names.len(), Some(name))));
-                yield (node.path == *path).then(|| Path(root.0.nonempty_iter().chain(names.iter().copied()).cloned().collect()));
+        match self.holders.get(path) {
+            None => descend(&self.heads, path).map(|_| path.clone()).into_iter().collect(),
+            Some(holders) => {
+                let reachable = reached(holders.iter().rev().map(|(name, holder)| holder.children[name].as_ref()), ptr::from_ref, |node: &Composed| {
+                    self.holders.get(&node.path).into_iter().flatten().rev().filter(move |(name, holder)| ptr::eq(holder.children[name].as_ref(), node)).map(|(_, holder)| holder.as_ref())
+                })
+                .collect::<Vec<_>>();
+                let relevant = reachable.iter().copied().map(ptr::from_ref).collect::<HashSet<_>>();
+                gen move {
+                    let mut names = Vec::new();
+                    let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| (node, &node.path, 0, None)).collect::<Vec<_>>();
+                    while let Some((node, root, depth, step)) = pending.pop() {
+                        names.splice(depth.., step);
+                        pending.extend(node.children.iter().rev().filter(|(_, child)| relevant.contains(&Arc::as_ptr(child))).map(|(name, child)| (child.as_ref(), root, names.len(), Some(name))));
+                        yield (node.path == *path).then(|| Path(root.0.nonempty_iter().chain(names.iter().copied()).cloned().collect()));
+                    }
+                }
+                .flatten()
+                .collect()
             }
         }
-        .flatten()
-        .collect()
     }
 }
 
@@ -458,6 +459,10 @@ pub enum IfcError {
     Cloud { node: Path, source: pcd_rs::Error },
 }
 
+impl From<IfcError> for NEVec<IfcError> {
+    fn from(error: IfcError) -> Self { Self::new(error) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn read(bytes: &[u8], url: Option<&Url>) -> Result<Layer, IfcError> {
@@ -472,20 +477,18 @@ fn descend<'nodes>(heads: &'nodes IndexMap<Name, Arc<Composed>>, path: &Path) ->
     names.iter().try_fold(heads.get(head)?, |node, name| node.children.get(name))
 }
 
-fn reached<T, K, I>(starts: impl IntoIterator<Item = T>, key: impl Fn(T) -> K, next: impl Fn(T) -> I) -> impl Iterator<Item = T>
+gen fn reached<T, K, I>(starts: impl IntoIterator<Item = T>, key: impl Fn(T) -> K, next: impl Fn(T) -> I) -> T
 where
     T: Copy,
     K: Hash + Eq,
     I: IntoIterator<Item = T>,
 {
-    gen move {
-        let mut pending = starts.into_iter().collect::<Vec<_>>();
-        let mut seen = HashSet::new();
-        while let Some(node) = pending.pop() {
-            if seen.insert(key(node)) {
-                yield node;
-                pending.extend(next(node));
-            }
+    let mut pending = starts.into_iter().collect::<Vec<_>>();
+    let mut seen = HashSet::new();
+    while let Some(node) = pending.pop() {
+        if seen.insert(key(node)) {
+            yield node;
+            pending.extend(next(node));
         }
     }
 }

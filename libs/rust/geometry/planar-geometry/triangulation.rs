@@ -2,6 +2,7 @@ use core::borrow::Borrow;
 use core::iter;
 
 use cavalier_contours::shape_algorithms::Shape;
+use fixedbitset::FixedBitSet;
 use itertools::Itertools as _;
 use nalgebra::Point2;
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
@@ -14,22 +15,18 @@ use crate::{PlanarError, Region, flattened, position};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, derive_more::AsRef)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Triangulation {
-    #[as_ref([Point2<f64>])]
-    vertices: Box<[Point2<f64>]>,
-    #[as_ref([[usize; 3]])]
-    triangles: Box<[[usize; 3]]>,
-    #[as_ref([Option<usize>])]
-    sites: Box<[Option<usize>]>,
-    #[as_ref(bool)]
-    refinement_complete: bool,
+    pub mut(self) vertices: Box<[Point2<f64>]>,
+    pub mut(self) triangles: Box<[[usize; 3]]>,
+    pub mut(self) sites: Box<[Option<usize>]>,
+    pub mut(self) refinement_complete: bool,
 }
 
 impl Triangulation {
     pub fn new<I>(region: &Region, sites: I, tolerance: StrictlyPositiveFinite, refinement: Option<RefinementParameters<f64>>) -> Result<Self, PlanarError>
     where I: IntoIterator<Item: Borrow<Point2<f64>>> {
-        let Shape { ccw_plines: bodies, cw_plines: holes, .. } = region.as_ref();
+        let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &region.shape;
         let loops = iter::chain(bodies, holes).map(|outline| flattened(&outline.polyline, tolerance)).collect::<Result<Vec<_>, _>>()?;
         let edges = loops
             .iter()
@@ -38,7 +35,7 @@ impl Triangulation {
                 *start = ring.end;
                 Some(ring)
             })
-            .flat_map(|ring| ring.circular_tuple_windows::<(_, _)>().map(<[usize; 2]>::from))
+            .flat_map(|ring| ring.circular_array_windows())
             .collect();
         let point = |coordinates: spade::Point2<f64>| Point2::from(<[f64; 2]>::from(coordinates));
         let mut crossing = Vec::new();
@@ -59,27 +56,20 @@ impl Triangulation {
             .map_err(|sites| PlanarError::Insertion { sites })?;
         let unrefined = refinement.is_none();
         let RefinementResult { excluded_faces, refinement_complete } = cdt.refine(refinement.unwrap_or_else(|| RefinementParameters::new().with_max_additional_vertices(0)).exclude_outer_faces(true));
-        let mut excluded = vec![false; cdt.num_all_faces()];
-        for face in excluded_faces {
-            excluded[face.index()] = true;
-        }
-        let kept = cdt.inner_faces().filter(|face| !excluded[face.fix().index()]).map(|face| face.vertices().map(|vertex| vertex.fix().index())).collect_vec();
-        let mut used = vec![false; cdt.num_vertices()];
-        for vertex in kept.iter().flatten() {
-            used[*vertex] = true;
-        }
-        let slots = used
-            .iter()
-            .scan(0_usize, |next, used| {
+        let excluded = excluded_faces.iter().map(|face| face.index()).collect::<FixedBitSet>();
+        let kept = cdt.inner_faces().filter(|face| !excluded.contains(face.fix().index())).map(|face| face.vertices().map(|vertex| vertex.fix().index())).collect_vec();
+        let used = kept.iter().flatten().copied().collect::<FixedBitSet>();
+        let slots = (0..cdt.num_vertices())
+            .scan(0_usize, |next, vertex| {
                 let slot = *next;
-                *next += usize::from(*used);
+                *next += usize::from(used.contains(vertex));
                 Some(slot)
             })
             .collect_vec();
         Ok(Self {
-            vertices: cdt.vertices().filter(|vertex| used[vertex.fix().index()]).map(|vertex| point(vertex.position())).collect(),
+            vertices: cdt.vertices().filter(|vertex| used.contains(vertex.fix().index())).map(|vertex| point(vertex.position())).collect(),
             triangles: kept.into_iter().map(|corners| corners.map(|vertex| slots[vertex])).collect(),
-            sites: sites.into_iter().map(|vertex| used[vertex.index()].then_some(slots[vertex.index()])).collect(),
+            sites: sites.into_iter().map(|vertex| used.contains(vertex.index()).then_some(slots[vertex.index()])).collect(),
             refinement_complete: unrefined || refinement_complete,
         })
     }

@@ -1,4 +1,3 @@
-use core::convert::identity;
 use core::iter;
 use core::ops::ControlFlow;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -11,18 +10,77 @@ use fmi::fmi2::instance::{CoSimulation as _, Common};
 use fmi::fmi2::schema::{ScalarVariableElement, SimpleTypeElement};
 use fmi::fmi2::{self, Fmi2Error, Fmi2Res};
 use fmi::fmi3::import::Fmi3Import;
-use fmi::fmi3::schema::{ArrayableVariableTrait, FloatVariableAlias, InitializableVariableTrait as _, TypeDefinition, TypedVariableTrait as _, Variable, VariableAlias};
+use fmi::fmi3::schema::{ArrayableVariableTrait, InitializableVariableTrait as _, TypeDefinition, TypedVariableTrait as _, Variable};
 use fmi::fmi3::{self, CoSimulation as _, Fmi3Error, Fmi3Model as _, GetSet};
 use fmi::import::{from_path, peek_descr_path};
 use fmi::schema::traits::{DefaultExperiment, FmiModelDescription as _};
 use fmi::traits::{FmiImport as _, FmiInstance, FmiStatus};
 use itertools::Itertools as _;
+use nonempty_collections::NEVec;
 use uom::si::f64::Time;
 use uom::si::time::second;
 
 use crate::{BaseUnit, Causality, DynamicsError, Grid, Kind, Operation, Port};
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+macro_rules! fmi3 {
+    (
+        float { $($float:ident($float_name:ident: $float_type:ty)),+ $(,)? }
+        integer { $($integer:ident($integer_name:ident: $integer_type:ty)),+ $(,)? }
+        boolean { $($boolean:ident($boolean_name:ident: $boolean_type:ty)),+ $(,)? }
+    ) => {
+        #[derive(Clone, Copy, enum_map::Enum)]
+        enum Fmi3Type {
+            $($float,)+
+            $($integer,)+
+            $($boolean,)+
+        }
+
+        impl Fmi3Type {
+            fn stored(self, instance: &mut fmi3::instance::InstanceCS, held: &[u32], written: Vec<f64>) -> Result<(), DynamicsError> {
+                match self {
+                    $(Self::$float => stored(instance, held, written, |value| Some(value.cast::<$float_type>()).filter(|narrowed| narrowed.is_finite() || !value.is_finite()), GetSet::${concat(set_, $float_name)}),)+
+                    $(Self::$integer => stored(instance, held, written, |value| value.round().to_int_checked::<$integer_type>(), GetSet::${concat(set_, $integer_name)}),)+
+                    $(Self::$boolean => stored(instance, held, written, |value| Some::<$boolean_type>(value != 0.0), GetSet::${concat(set_, $boolean_name)}),)+
+                }
+            }
+
+            fn fetched(self, instance: &mut fmi3::instance::InstanceCS, held: &[u32]) -> Result<Vec<f64>, DynamicsError> {
+                match self {
+                    $(Self::$float => fetched(instance, held, GetSet::${concat(get_, $float_name)}),)+
+                    $(Self::$integer => fetched(instance, held, GetSet::${concat(get_, $integer_name)}),)+
+                    $(Self::$boolean => fetched(instance, held, GetSet::${concat(get_, $boolean_name)}),)+
+                }
+            }
+
+            fn described(definition: &TypeDefinition) -> Option<(&str, Option<&str>, Option<bool>)> {
+                match definition {
+                    $(TypeDefinition::$float(attributes) => Some((attributes.name.as_str(), attributes.unit.as_deref(), attributes.relative_quantity)),)+
+                    _ => None,
+                }
+            }
+
+            fn decoded(variable: &Variable, real: impl Fn(Option<&str>) -> Kind) -> Option<(&dyn ArrayableVariableTrait, Self, Kind, Vec<String>, Option<f64>)> {
+                match variable {
+                    $(Variable::$float(held) => Some((held, Self::$float, real(held.declared_type()), held.aliases.iter().map(|alias| alias.name.clone()).collect(), first(held.start()))),)+
+                    $(Variable::$integer(held) => Some((held, Self::$integer, Kind::Integer, held.aliases.iter().map(|alias| alias.name.clone()).collect(), first(held.start()))),)+
+                    $(Variable::$boolean(held) => Some((held, Self::$boolean, Kind::Boolean, held.aliases.iter().map(|alias| alias.name.clone()).collect(), first(held.start()))),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+macro_rules! versioned {
+    ($held:expr, $field:ident => $body:expr) => {
+        match $held {
+            Instance::Fmi2 { $field, .. } => $body,
+            Instance::Fmi3 { $field, .. } => $body,
+        }
+    };
+}
 
 #[derive(Clone, Copy, enum_map::Enum)]
 enum Fmi2Type {
@@ -31,17 +89,10 @@ enum Fmi2Type {
     Boolean,
 }
 
-#[derive(Clone, Copy, enum_map::Enum)]
-enum Fmi3Type {
-    Float32,
-    Float64,
-    Int8,
-    UInt8,
-    Int16,
-    UInt16,
-    Int32,
-    UInt32,
-    Boolean,
+fmi3! {
+    float { Float32(float32: f32), Float64(float64: f64) }
+    integer { Int8(int8: i8), UInt8(uint8: u8), Int16(int16: i16), UInt16(uint16: u16), Int32(int32: i32), UInt32(uint32: u32) }
+    boolean { Boolean(boolean: bool) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -62,49 +113,21 @@ pub struct Fmu {
 
 impl Fmu {
     #[must_use]
-    pub fn default_experiment(&self) -> &dyn DefaultExperiment {
-        match &self.instance {
-            Instance::Fmi2 { import, .. } => import.model_description(),
-            Instance::Fmi3 { import, .. } => import.model_description(),
-        }
-    }
+    pub fn default_experiment(&self) -> &dyn DefaultExperiment { versioned!(&self.instance, import => import.model_description()) }
 
     pub(crate) fn set(&mut self, references: &[usize], values: &[f64]) -> Result<(), DynamicsError> {
-        fn stored<T, R, E>(value_references: &[u32], written: Vec<f64>, narrow: impl Fn(f64) -> T, setter: impl FnOnce(&[u32], &[T]) -> Result<R, E>) -> Result<(), DynamicsError>
-        where E: Into<fmi::Error> {
-            setter(value_references, &written.into_iter().map(narrow).collect_vec()).map(drop).map_err(failure(Operation::Set))
-        }
         let members = iter::zip(references.iter().copied(), values.iter().copied());
         match &mut self.instance {
             Instance::Fmi2 { instance, variables, .. } => grouped(variables, members)?.try_for_each(|(typed, held, written)| match typed {
-                Fmi2Type::Real => stored(&held, written, identity, |vrs, narrowed| instance.set_real(vrs, narrowed)),
-                Fmi2Type::Integer => stored(&held, written, |value| value.round().to_int_saturating::<i32>(), |vrs, narrowed| instance.set_integer(vrs, narrowed)),
-                Fmi2Type::Boolean => stored(&held, written, |value| i32::from(value != 0.0), |vrs, narrowed| instance.set_boolean(vrs, narrowed)),
+                Fmi2Type::Real => stored(&mut **instance, &held, written, Some, Common::set_real),
+                Fmi2Type::Integer => stored(&mut **instance, &held, written, |value| value.round().to_int_checked::<i32>(), Common::set_integer),
+                Fmi2Type::Boolean => stored(&mut **instance, &held, written, |value| Some(i32::from(value != 0.0)), Common::set_boolean),
             }),
-            Instance::Fmi3 { instance, variables, .. } => grouped(variables, members)?.try_for_each(|(typed, held, written)| match typed {
-                Fmi3Type::Float32 => stored(&held, written, f64::cast::<f32>, |vrs, narrowed| instance.set_float32(vrs, narrowed)),
-                Fmi3Type::Float64 => stored(&held, written, identity, |vrs, narrowed| instance.set_float64(vrs, narrowed)),
-                Fmi3Type::Int8 => stored(&held, written, |value| value.round().to_int_saturating::<i8>(), |vrs, narrowed| instance.set_int8(vrs, narrowed)),
-                Fmi3Type::UInt8 => stored(&held, written, |value| value.round().to_int_saturating::<u8>(), |vrs, narrowed| instance.set_uint8(vrs, narrowed)),
-                Fmi3Type::Int16 => stored(&held, written, |value| value.round().to_int_saturating::<i16>(), |vrs, narrowed| instance.set_int16(vrs, narrowed)),
-                Fmi3Type::UInt16 => stored(&held, written, |value| value.round().to_int_saturating::<u16>(), |vrs, narrowed| instance.set_uint16(vrs, narrowed)),
-                Fmi3Type::Int32 => stored(&held, written, |value| value.round().to_int_saturating::<i32>(), |vrs, narrowed| instance.set_int32(vrs, narrowed)),
-                Fmi3Type::UInt32 => stored(&held, written, |value| value.round().to_int_saturating::<u32>(), |vrs, narrowed| instance.set_uint32(vrs, narrowed)),
-                Fmi3Type::Boolean => stored(&held, written, |value| value != 0.0, |vrs, narrowed| instance.set_boolean(vrs, narrowed)),
-            }),
+            Instance::Fmi3 { instance, variables, .. } => grouped(variables, members)?.try_for_each(|(typed, held, written)| typed.stored(instance, &held, written)),
         }
     }
 
     pub(crate) fn get(&mut self, references: &[usize], values: &mut [f64]) -> Result<(), DynamicsError> {
-        fn fetched<I, T, R, E>(instance: &mut I, value_references: &[u32], widen: impl Fn(T) -> f64, getter: impl FnOnce(&mut I, &[u32], &mut [T]) -> Result<R, E>) -> Result<Vec<f64>, DynamicsError>
-        where
-            T: Clone + Default,
-            E: Into<fmi::Error>,
-        {
-            let mut values = vec![T::default(); value_references.len()];
-            getter(instance, value_references, &mut values).map_err(failure(Operation::Get))?;
-            Ok(values.into_iter().map(widen).collect())
-        }
         fn gathered<S>(variables: &[(S, u32)], references: &[usize], values: &mut [f64], mut fetch: impl FnMut(S, &[u32]) -> Result<Vec<f64>, DynamicsError>) -> Result<(), DynamicsError>
         where S: Copy + enum_map::Enum {
             grouped(variables, iter::zip(references.iter().copied(), values))?
@@ -112,68 +135,56 @@ impl Fmu {
         }
         match &mut self.instance {
             Instance::Fmi2 { instance, variables, .. } => gathered(variables, references, values, |typed, held| match typed {
-                Fmi2Type::Real => fetched(&mut **instance, held, identity, Common::get_real),
-                Fmi2Type::Integer => fetched(&mut **instance, held, f64::from, Common::get_integer),
-                Fmi2Type::Boolean => fetched(&mut **instance, held, f64::from, Common::get_boolean),
+                Fmi2Type::Real => fetched(&mut **instance, held, Common::get_real),
+                Fmi2Type::Integer => fetched(&mut **instance, held, Common::get_integer),
+                Fmi2Type::Boolean => fetched(&mut **instance, held, Common::get_boolean),
             }),
-            Instance::Fmi3 { instance, variables, .. } => gathered(variables, references, values, |typed, held| match typed {
-                Fmi3Type::Float32 => fetched(&mut **instance, held, f64::from, GetSet::get_float32),
-                Fmi3Type::Float64 => fetched(&mut **instance, held, identity, GetSet::get_float64),
-                Fmi3Type::Int8 => fetched(&mut **instance, held, f64::from, GetSet::get_int8),
-                Fmi3Type::UInt8 => fetched(&mut **instance, held, f64::from, GetSet::get_uint8),
-                Fmi3Type::Int16 => fetched(&mut **instance, held, f64::from, GetSet::get_int16),
-                Fmi3Type::UInt16 => fetched(&mut **instance, held, f64::from, GetSet::get_uint16),
-                Fmi3Type::Int32 => fetched(&mut **instance, held, f64::from, GetSet::get_int32),
-                Fmi3Type::UInt32 => fetched(&mut **instance, held, f64::from, GetSet::get_uint32),
-                Fmi3Type::Boolean => fetched(&mut **instance, held, f64::from, GetSet::get_boolean),
-            }),
+            Instance::Fmi3 { instance, variables, .. } => gathered(variables, references, values, |typed, held| typed.fetched(instance, held)),
         }
     }
 
     pub(crate) fn initialize(&mut self, grid: &Grid) -> Result<(), DynamicsError> {
-        let variable = match &self.instance {
-            Instance::Fmi2 { import, .. } => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size),
-            Instance::Fmi3 { import, .. } => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size),
-        };
+        let variable = versioned!(&self.instance, import => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size));
         let (start, stop) = (grid.first().get::<second>(), grid.last().get::<second>());
         let resolution = Time::new::<second>(2.0 * (stop.abs().next_up() - stop.abs()));
-        if let Some((shortest, longest)) = grid.as_ref().array_windows().map(|&[time, next]| next - time).minmax().into_option()
-            && !variable.unwrap_or_default()
-            && longest - shortest > resolution
-        {
-            return Err(DynamicsError::StepSizes { shortest, longest });
-        }
+        grid.as_ref()
+            .array_windows()
+            .map(|&[time, next]| next - time)
+            .minmax()
+            .into_option()
+            .filter(|&(shortest, longest)| !variable.unwrap_or_default() && longest - shortest > resolution)
+            .map_or(Ok(()), |(shortest, longest)| Err(DynamicsError::StepSizes { shortest, longest }))?;
         let (stop, tolerance) = (Some(stop), self.tolerance.or_else(|| self.default_experiment().tolerance()));
-        match &mut self.instance {
-            Instance::Fmi2 { instance, .. } => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)),
-            Instance::Fmi3 { instance, .. } => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)),
-        }
+        versioned!(&mut self.instance, instance => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)))
     }
 
     pub(crate) fn exit(&mut self) -> Result<(), DynamicsError> {
-        match &mut self.instance {
-            Instance::Fmi2 { instance, .. } => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)),
-            Instance::Fmi3 { instance, .. } => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)),
-        }
+        versioned!(&mut self.instance, instance => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)))
     }
 
     pub(crate) fn step(&mut self, time: Time, step: Time, cancel: &AtomicBool) -> Result<ControlFlow<Option<Time>>, DynamicsError> {
         let (time, step) = (time.get::<second>(), step.get::<second>());
         match &mut self.instance {
             Instance::Fmi2 { instance, .. } => {
-                let mut settled = instance.do_step(time, step, true);
-                while matches!(settled, Ok(Fmi2Res::Pending)) && !cancel.load(Ordering::Relaxed) {
-                    thread::yield_now();
-                    settled = instance.do_step_status().and_then(FmiStatus::ok);
-                }
-                match settled {
-                    Ok(Fmi2Res::Pending) => instance.cancel_step().map(|_| ControlFlow::Break(None)),
-                    Ok(Fmi2Res::OK | Fmi2Res::Warning) => Ok(ControlFlow::Continue(())),
-                    Err(Fmi2Error::Discard) => instance.terminated().and_then(|terminated| {
-                        terminated.ok_or(Fmi2Error::Discard)?;
-                        instance.last_successful_time().map(|last_successful_time| ControlFlow::Break(Some(Time::new::<second>(last_successful_time))))
+                let settled = iter::chain(
+                    [instance.do_step(time, step, true)],
+                    iter::from_fn(|| {
+                        (!cancel.load(Ordering::Relaxed)).then(|| {
+                            thread::yield_now();
+                            instance.do_step_status().and_then(FmiStatus::ok)
+                        })
                     }),
-                    Err(source @ (Fmi2Error::TypesPlatformMismatch(_) | Fmi2Error::Error | Fmi2Error::Fatal)) => Err(source),
+                )
+                .find(|settled| !matches!(settled, Ok(Fmi2Res::Pending)));
+                match settled {
+                    None | Some(Ok(Fmi2Res::Pending)) => instance.cancel_step().map(|_| ControlFlow::Break(None)),
+                    Some(Ok(Fmi2Res::OK | Fmi2Res::Warning)) => Ok(ControlFlow::Continue(())),
+                    Some(Err(Fmi2Error::Discard)) => instance
+                        .terminated()
+                        .and_then(|terminated| terminated.ok_or(Fmi2Error::Discard))
+                        .and_then(|()| instance.last_successful_time())
+                        .map(|last_successful_time| ControlFlow::Break(Some(Time::new::<second>(last_successful_time)))),
+                    Some(Err(source @ (Fmi2Error::TypesPlatformMismatch(_) | Fmi2Error::Error | Fmi2Error::Fatal))) => Err(source),
                 }
                 .map_err(failure(Operation::Step))
             }
@@ -190,10 +201,7 @@ impl Fmu {
     }
 
     pub(crate) fn terminate(&mut self) -> Result<(), DynamicsError> {
-        match &mut self.instance {
-            Instance::Fmi2 { instance, .. } => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate)),
-            Instance::Fmi3 { instance, .. } => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate)),
-        }
+        versioned!(&mut self.instance, instance => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate)))
     }
 }
 
@@ -202,10 +210,6 @@ impl Fmu {
 pub fn fmu(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Fmu, DynamicsError> {
     fn numbered<S>(members: impl Iterator<Item = ((S, u32), String, Causality, Kind, Option<f64>)>) -> (Vec<(S, u32)>, Vec<Port>) {
         members.enumerate().map(|(reference, (variable, name, causality, kind, start))| (variable, Port { name, causality, reference, kind, start })).unzip()
-    }
-    fn first<T>(start: Option<&[T]>) -> Option<f64>
-    where T: Copy + Into<f64> {
-        start?.first().copied().map(Into::into)
     }
     let path = path.as_ref();
     let failed = |operation: fn(PathBuf) -> Operation| move |source| DynamicsError::Fmi { operation: operation(path.to_path_buf()), source };
@@ -224,20 +228,21 @@ pub fn fmu(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Fmu, Dynami
                 .type_definitions
                 .iter()
                 .flat_map(|definitions| &definitions.types)
-                .filter_map(|definition| {
-                    let SimpleTypeElement::Real(attributes) = &definition.elem else { return None };
-                    let base = bases.get(attributes.unit.as_deref()?)?;
-                    Some((definition.name.as_str(), base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, attributes.relative_quantity)))
+                .filter_map(|definition| match &definition.elem {
+                    SimpleTypeElement::Real(attributes) => bases
+                        .get(attributes.unit.as_deref()?)
+                        .map(|base| (definition.name.as_str(), base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, attributes.relative_quantity))),
+                    _ => None,
                 })
                 .collect::<HashMap<_, _>>();
             let (variables, ports) = numbered(description.model_variables.variables.iter().filter_map(|variable| {
                 let (typed, kind, start) = match &variable.elem {
-                    ScalarVariableElement::Real(real) => (Fmi2Type::Real, Kind::Real(real.declared_type.as_deref().and_then(|declared| units.get(declared).copied())), real.start),
-                    ScalarVariableElement::Integer(integer) => (Fmi2Type::Integer, Kind::Integer, integer.start.map(f64::from)),
-                    ScalarVariableElement::Enumeration => (Fmi2Type::Integer, Kind::Integer, None),
-                    ScalarVariableElement::Boolean(boolean) => (Fmi2Type::Boolean, Kind::Boolean, boolean.start.map(f64::from)),
-                    ScalarVariableElement::String => return None,
-                };
+                    ScalarVariableElement::Real(real) => Some((Fmi2Type::Real, Kind::Real(real.declared_type.as_deref().and_then(|declared| units.get(declared).copied())), real.start)),
+                    ScalarVariableElement::Integer(integer) => Some((Fmi2Type::Integer, Kind::Integer, integer.start.map(f64::from))),
+                    ScalarVariableElement::Enumeration => Some((Fmi2Type::Integer, Kind::Integer, None)),
+                    ScalarVariableElement::Boolean(boolean) => Some((Fmi2Type::Boolean, Kind::Boolean, boolean.start.map(f64::from))),
+                    ScalarVariableElement::String => None,
+                }?;
                 let causality = match variable.causality {
                     fmi2::schema::Causality::Parameter => Some(Causality::Parameter),
                     fmi2::schema::Causality::Input => Some(Causality::Input),
@@ -259,48 +264,19 @@ pub fn fmu(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Fmu, Dynami
                 .iter()
                 .flat_map(|definitions| &definitions.type_definitions)
                 .filter_map(|definition| {
-                    let (name, unit, relative_quantity) = match definition {
-                        TypeDefinition::Float32(attributes) => (&attributes.name, &attributes.unit, attributes.relative_quantity),
-                        TypeDefinition::Float64(attributes) => (&attributes.name, &attributes.unit, attributes.relative_quantity),
-                        TypeDefinition::Int8(_)
-                        | TypeDefinition::UInt8(_)
-                        | TypeDefinition::Int16(_)
-                        | TypeDefinition::UInt16(_)
-                        | TypeDefinition::Int32(_)
-                        | TypeDefinition::UInt32(_)
-                        | TypeDefinition::Int64(_)
-                        | TypeDefinition::UInt64(_)
-                        | TypeDefinition::Boolean(_)
-                        | TypeDefinition::String(_)
-                        | TypeDefinition::Binary(_)
-                        | TypeDefinition::Enumeration(_)
-                        | TypeDefinition::Clock(_) => return None,
-                    };
-                    let base = bases.get(unit.as_deref()?)?;
-                    Some((name.as_str(), base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, relative_quantity)))
+                    Fmi3Type::described(definition).and_then(|(name, unit, relative_quantity)| {
+                        bases.get(unit?).map(|base| (name, base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, relative_quantity)))
+                    })
                 })
                 .collect::<HashMap<_, _>>();
             let real = |declared: Option<&str>| Kind::Real(declared.and_then(|name| units.get(name).copied()));
-            let float_aliases = |aliases: &[FloatVariableAlias]| aliases.iter().map(|alias| alias.name.clone()).collect_vec();
-            let plain_aliases = |aliases: &[VariableAlias]| aliases.iter().map(|alias| alias.name.clone()).collect_vec();
             let (variables, ports) = numbered(
                 description
                     .model_variables
                     .variables
                     .iter()
                     .filter_map(|variable| {
-                        let (scalar, typed, kind, aliases, start): (&dyn ArrayableVariableTrait, _, _, _, _) = match variable {
-                            Variable::Float32(float) => (float, Fmi3Type::Float32, real(float.declared_type()), float_aliases(&float.aliases), first(float.start())),
-                            Variable::Float64(float) => (float, Fmi3Type::Float64, real(float.declared_type()), float_aliases(&float.aliases), first(float.start())),
-                            Variable::Int8(integer) => (integer, Fmi3Type::Int8, Kind::Integer, plain_aliases(&integer.aliases), first(integer.start())),
-                            Variable::UInt8(integer) => (integer, Fmi3Type::UInt8, Kind::Integer, plain_aliases(&integer.aliases), first(integer.start())),
-                            Variable::Int16(integer) => (integer, Fmi3Type::Int16, Kind::Integer, plain_aliases(&integer.aliases), first(integer.start())),
-                            Variable::UInt16(integer) => (integer, Fmi3Type::UInt16, Kind::Integer, plain_aliases(&integer.aliases), first(integer.start())),
-                            Variable::Int32(integer) => (integer, Fmi3Type::Int32, Kind::Integer, plain_aliases(&integer.aliases), first(integer.start())),
-                            Variable::UInt32(integer) => (integer, Fmi3Type::UInt32, Kind::Integer, plain_aliases(&integer.aliases), first(integer.start())),
-                            Variable::Boolean(boolean) => (boolean, Fmi3Type::Boolean, Kind::Boolean, plain_aliases(&boolean.aliases), first(boolean.start())),
-                            Variable::Int64(_) | Variable::UInt64(_) | Variable::String(_) | Variable::Binary(_) | Variable::Clock(_) => return None,
-                        };
+                        let (scalar, typed, kind, aliases, start) = Fmi3Type::decoded(variable, real)?;
                         let causality = match scalar.causality() {
                             fmi3::schema::Causality::Parameter => Some(Causality::Parameter),
                             fmi3::schema::Causality::Input => Some(Causality::Input),
@@ -324,17 +300,39 @@ pub fn fmu(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Fmu, Dynami
     }
 }
 
+fn first<T>(start: Option<&[T]>) -> Option<f64>
+where T: Copy + Into<f64> {
+    start?.first().copied().map(Into::into)
+}
+
+fn stored<I, T, R, E>(instance: &mut I, value_references: &[u32], written: Vec<f64>, narrow: impl Fn(f64) -> Option<T>, setter: impl FnOnce(&mut I, &[u32], &[T]) -> Result<R, E>) -> Result<(), DynamicsError>
+where E: Into<fmi::Error> {
+    let (narrowed, refused): (Vec<T>, Vec<(u32, f64)>) = iter::zip(value_references, written).map(|(&reference, value)| narrow(value).ok_or((reference, value))).partition_result();
+    NEVec::try_from_vec(refused).map_or_else(|| setter(instance, value_references, &narrowed).map(drop).map_err(failure(Operation::Set)), |values| Err(DynamicsError::Narrowed { values }))
+}
+
+fn fetched<I, T, R, E>(instance: &mut I, value_references: &[u32], getter: impl FnOnce(&mut I, &[u32], &mut [T]) -> Result<R, E>) -> Result<Vec<f64>, DynamicsError>
+where
+    T: Clone + Default,
+    f64: From<T>,
+    E: Into<fmi::Error>,
+{
+    let mut values = vec![T::default(); value_references.len()];
+    getter(instance, value_references, &mut values).map_err(failure(Operation::Get)).map(|_| values.into_iter().map(f64::from).collect())
+}
+
 fn grouped<S, M>(variables: &[(S, u32)], members: impl IntoIterator<Item = (usize, M)>) -> Result<impl Iterator<Item = (S, Vec<u32>, Vec<M>)>, DynamicsError>
 where S: Copy + enum_map::Enum {
-    let mut groups = enum_map::EnumMap::<S, (Vec<u32>, Vec<M>)>::default();
-    members.into_iter().try_for_each(|(reference, member)| {
-        let &(typed, value_reference) = variables.get(reference).ok_or(DynamicsError::Reference { reference })?;
-        let (held, carried) = &mut groups[typed];
-        held.push(value_reference);
-        carried.push(member);
-        Ok::<_, DynamicsError>(())
-    })?;
-    Ok(groups.into_iter().filter(|(_, (held, _))| !held.is_empty()).map(|(typed, (held, carried))| (typed, held, carried)))
+    members
+        .into_iter()
+        .map(|(reference, member)| variables.get(reference).map(|&(typed, value_reference)| (typed.into_usize(), (value_reference, member))).ok_or(DynamicsError::Reference { reference }))
+        .process_results(|resolved| resolved.into_group_map())
+        .map(|groups| {
+            groups.into_iter().map(|(index, entries)| {
+                let (held, carried): (Vec<u32>, Vec<M>) = entries.into_iter().unzip();
+                (S::from_usize(index), held, carried)
+            })
+        })
 }
 
 const fn failure<E>(operation: Operation) -> impl FnOnce(E) -> DynamicsError

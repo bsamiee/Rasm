@@ -5,7 +5,11 @@ use kurbo::{BezPath, Line, ParamCurve as _, PathEl, PathSeg, Point, Rect, Shape 
 use linesweeper::FillRule;
 use nonempty_collections::nev;
 use rasm_bench::{SeededRng, must};
-use rasm_drawing::{Cmyk, Color, Descriptor, Element, Family, Path, Pattern, Pen, Placement, Region, Target, Width, cleanup, hatches};
+use rasm_drawing::{Cmyk, Color, Descriptor, Element, Family, Path, Pattern, Pen, Placement, Region, Target, cleanup, hatches};
+use typed_floats::as_const;
+use typed_floats::tf64::PositiveFinite;
+use uom::si::angle::radian;
+use uom::si::f64::Angle;
 
 use super::{Case, Measurement, Prepared, checked_keys, coordinate, segment_key, tolerance, value};
 
@@ -21,7 +25,7 @@ enum Accuracy {
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     let coincident = |count: u32, accuracy: Accuracy| {
-        let pen = Pen { width: must(Width::try_new(0.25)), color: Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 100 }), .. };
+        let pen = Pen { width: as_const!(PositiveFinite, 0.25), color: Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 100 }), .. };
         let originals = (0..count / 2)
             .map(|index| {
                 let origin = tile(index);
@@ -93,14 +97,14 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 let rectangle_key = |rect: Rect| segment_key([rect.origin(), Point::new(rect.x1, rect.y1)]);
                 assert_eq!(paths.len(), rooms.len() * 2, "one connected chain per source room perimeter");
                 assert!(paths.iter().all(|path| matches!(path.elements().last(), Some(PathEl::ClosePath))), "all room boundary chains must be closed");
-                assert_eq!(region.contours().len(), rooms.len(), "one outer cycle per pair of crossing room perimeters");
+                assert_eq!(region.contours.len(), rooms.len(), "one outer cycle per pair of crossing room perimeters");
                 let expected_area = f64::from(count / 8) * 54.0;
                 assert!((region.area().abs() - expected_area).abs() < f64::from(count / 8) * 0.02, "planar topology subtracts each ten-square-unit shared span from the two room footprints");
                 let expected = rooms.iter().map(|[first, second]| {
                     let [x0, y0, x1, y1] = rectangle_key(first.union(*second));
                     [x0, y0, x1, y1, coordinate(54.0)]
                 });
-                let actual = region.contours().iter().map(|contour| {
+                let actual = region.contours.iter().map(|contour| {
                     let area = contour.path.area().abs();
                     assert!((area - 54.0).abs() < 0.02, "two eight-by-four rooms with a five-by-two overlap have a 54-square-unit outer footprint");
                     let [x0, y0, x1, y1] = rectangle_key(contour.path.bounding_box());
@@ -135,7 +139,7 @@ fn hatch(count: u32) -> Prepared {
         })
         .collect::<BezPath>();
     let region = must(Region::new(contours, FillRule::NonZero, tolerance()));
-    let pattern = Pattern { families: nev![must(Family::try_new(Descriptor { angle: 0.0, origin: Point::new(0.0, 0.25), delta: Vec2::new(0.0, 0.5), dashes: None }))], target: Target::Model };
+    let pattern = Pattern { families: nev![must(Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::new(0.0, 0.25), delta: Vec2::new(0.0, 0.5), dashes: None }))], target: Target::Model };
     Prepared::new(
         move || value(hatches::expand(black_box(&region), black_box(&pattern), Placement::default(), tolerance())),
         |actual| {

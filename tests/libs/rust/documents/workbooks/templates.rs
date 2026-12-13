@@ -167,22 +167,18 @@ fn fill_writes_every_non_empty_cell_and_preserves_footer_row(
     add_named(&mut book, "Grid", &format!("{sheet_name}!$A${first_row}:${last_col_char}${last_row}"), None).map_err(|error| TestCaseError::fail(error.to_string()))?;
 
     let mut block = Range::new((0, 0), (block_rows - 1, cols - 1));
-    for row in 0..block_rows {
-        for col in 0..cols {
-            block.set_value((row, col), Data::Int(i64::from(row * 10 + col + 1)));
-        }
-    }
+    (0..block_rows).flat_map(|row| (0..cols).map(move |col| (row, col))).for_each(|(row, col)| {
+        block.set_value((row, col), Data::Int(i64::from(row * 10 + col + 1)));
+    });
     fill(&mut book, "Grid", &block).map_err(|error| TestCaseError::fail(error.to_string()))?;
 
     let extra = block_rows.saturating_sub(template_rows);
     let sheet = book.sheet(0).map_err(|error| TestCaseError::fail(error.to_string()))?;
     prop_assert_eq!(sheet.cell((1, footer_before + extra)).map(|cell| cell.value().to_string()), Some("FOOTER".to_owned()));
-    for row in 0..block_rows {
-        for col in 0..cols {
-            prop_assert_eq!(sheet.cell((col + 1, first_row + row)).and_then(umya_spreadsheet::Cell::value_number), Some(f64::from(row * 10 + col + 1)));
-        }
-    }
-    Ok(())
+    (0..block_rows).flat_map(|row| (0..cols).map(move |col| (row, col))).try_for_each(|(row, col)| {
+        prop_assert_eq!(sheet.cell((col + 1, first_row + row)).and_then(umya_spreadsheet::Cell::value_number), Some(f64::from(row * 10 + col + 1)));
+        Ok(())
+    })
 }
 
 #[test]
@@ -275,17 +271,19 @@ fn fill_keeps_cell_kinds_when_reopened_and_preserves_date_and_duration_styles() 
     let date = ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false);
     let duration = ExcelDateTime::new(1.25, ExcelDateTimeType::TimeDelta, false);
     let mut block = Range::new((0, 0), (0, 6));
-    for (column, data) in (0_u32..).zip([
-        Data::Int(11),
-        Data::Float(3.25),
-        Data::DateTime(date),
-        Data::DateTime(duration),
-        Data::Bool(true),
-        Data::String("concrete".to_owned()),
-        Data::Error(CellErrorType::GettingData),
-    ]) {
-        block.set_value((0, column), data);
-    }
+    (0_u32..)
+        .zip([
+            Data::Int(11),
+            Data::Float(3.25),
+            Data::DateTime(date),
+            Data::DateTime(duration),
+            Data::Bool(true),
+            Data::String("concrete".to_owned()),
+            Data::Error(CellErrorType::GettingData),
+        ])
+        .for_each(|(column, data)| {
+            block.set_value((0, column), data);
+        });
     fill(&mut book, "Values", &block)?;
     let mut bytes = Vec::new();
     writer::xlsx::write_writer(&book, &mut bytes)?;

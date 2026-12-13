@@ -86,9 +86,7 @@ async fn reading_and_parsing_failures_accumulate_with_source_paths() -> Result<(
     let paths = layers(&folder, &["broken = [", "value = {"])?;
     let missing = Utf8PathBuf::from_path_buf(folder.path().join("absent.toml")).map_err(|_| Failure::Path)?;
     let outcome = decoded::<Value>([missing, paths[0].clone(), paths[1].clone()]).await;
-    let Err(errors) = outcome else {
-        return Err(Failure::Origin);
-    };
+    let errors = outcome.err().ok_or(Failure::Origin)?;
     let absent = errors.iter().filter(|error| matches!(error, CommandError::File(source) if source.kind() == io::ErrorKind::NotFound)).count();
     let parsed = errors
         .iter()
@@ -108,9 +106,10 @@ async fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure>
     let paths = layers(&folder, &["ports = [80, 443]", "ports = [81, 70000]"])?;
     match decoded::<Config>(paths.clone()).await {
         Err(errors) => {
-            let CommandError::Settings { phase: Phase::Decode { origin: Some(origin), path }, .. } = errors.first() else {
-                return Err(Failure::Refused(errors));
-            };
+            let (origin, path) = match errors.first() {
+                CommandError::Settings { phase: Phase::Decode { origin: Some(origin), path }, .. } => Ok((origin, path)),
+                CommandError::Settings { phase: Phase::Decode { origin: None, .. } | Phase::Parse(_), .. } | CommandError::Io { .. } | CommandError::File(_) | CommandError::Folder { .. } => Err(Failure::Refused(errors)),
+            }?;
             assert_eq!(path.to_string(), "ports[1]");
             assert_eq!((&origin.path, origin.span.clone().and_then(|span| origin.text.get(span))), (&paths[1], Some("70000")));
             insta::assert_snapshot!(errors.first().to_string().replace(paths[1].as_str(), "settings.toml"), @"
@@ -120,38 +119,35 @@ async fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure>
             1 | ports = [81, 70000]
               |              ^^^^^
             ");
+            Ok(())
         }
-        Ok((config, _)) => return Err(Failure::Accepted(config.ports)),
+        Ok((config, _)) => Err(Failure::Accepted(config.ports)),
     }
-    Ok(())
 }
 
 #[property_test(config = proptest::test_runner::Config { cases: 32, ..proptest::test_runner::Config::default() })]
 fn independent_leaves_survive_while_last_writer_wins(
-    #[strategy = proptest::collection::vec((proptest::bool::weighted(0.25), proptest::option::of(-100_i64..100), proptest::option::of(-100_i64..100)), 2..5)] changes: Vec<(
-        bool,
-        Option<i64>,
-        Option<i64>,
-    )>,
+    #[strategy = proptest::collection::vec(proptest::option::weighted(0.75, (proptest::option::of(-100_i64..100), proptest::option::of(-100_i64..100))), 2..5)] changes: Vec<
+        Option<(Option<i64>, Option<i64>)>,
+    >,
 ) -> Result<(), proptest::test_runner::TestCaseError> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let displayed = changes
         .iter()
-        .map(|(reset, port, retries)| match reset {
-            true => "db = 'reset'".to_owned(),
-            false => {
-                let rows = [("port", port), ("retries", retries)].into_iter().filter_map(|(key, value)| value.map(|number| format!("{key} = {number}\n"))).collect::<String>();
-                format!("[db]\n{rows}")
-            }
+        .map(|change| {
+            change.map_or_else(
+                || "db = 'reset'".to_owned(),
+                |(port, retries)| format!("[db]\n{}", [("port", port), ("retries", retries)].into_iter().filter_map(|(key, value)| value.map(|number| format!("{key} = {number}\n"))).collect::<String>()),
+            )
         })
         .collect::<Vec<_>>();
     let paths = layers(&folder, &displayed.iter().map(String::as_str).collect::<Vec<_>>())?;
     let runtime = Builder::new_current_thread().enable_all().build()?;
     let (actual, provenance) = runtime.block_on(decoded::<Value>(paths.clone())).map_err(Failure::Refused)?;
-    let surviving = changes.iter().enumerate().rev().take_while(|(_, (reset, ..))| !reset).collect::<Vec<_>>();
+    let surviving = changes.iter().enumerate().rev().map_while(|(index, change)| change.map(|leaves| (index, leaves))).collect::<Vec<_>>();
     let leaves = [
-        ("port", surviving.iter().find_map(|(index, (_, port, _))| port.map(|number| (*index, number)))),
-        ("retries", surviving.iter().find_map(|(index, (_, _, retries))| retries.map(|number| (*index, number)))),
+        ("port", surviving.iter().find_map(|&(index, (port, _))| port.map(|number| (index, number)))),
+        ("retries", surviving.iter().find_map(|&(index, (_, retries))| retries.map(|number| (index, number)))),
     ]
     .into_iter()
     .filter_map(|(name, leaf)| leaf.map(|(index, number)| (name, index, number)))
@@ -164,10 +160,12 @@ fn independent_leaves_survive_while_last_writer_wins(
     let origins = leaves
         .iter()
         .map(|&(name, _, _)| {
-            let origin = provenance.origin([Segment::Map { key: "db".into() }, Segment::Map { key: name.into() }]).ok_or(Failure::Origin)?;
-            Ok((origin.path, origin.span.and_then(|span| origin.text.get(span)).map(str::to_owned)))
+            provenance
+                .origin([Segment::Map { key: "db".into() }, Segment::Map { key: name.into() }])
+                .ok_or(Failure::Origin)
+                .map(|origin| (origin.path, origin.span.and_then(|span| origin.text.get(span)).map(str::to_owned)))
         })
-        .collect::<Result<Vec<_>, Failure>>()?;
+        .try_collect::<Vec<_>>()?;
     prop_assert_eq!(origins, leaves.iter().map(|&(_, index, number)| (paths[index].clone(), Some(number.to_string()))).collect::<Vec<_>>());
     Ok(())
 }

@@ -9,6 +9,7 @@ use cap_std::fs::Dir;
 use hayro_syntax::Pdf;
 use hayro_syntax::object::DateTime;
 use indexmap::IndexMap;
+use itertools::Itertools as _;
 use proptest::prelude::*;
 use proptest::property_test;
 use rasm_typst::{File, Raster, TypesetError, bundle, compile, paged, timestamp, write};
@@ -27,7 +28,7 @@ use crate::fixture::{Failure, Missing, fixed_now, memory_project};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn page_source(pages: &[&str]) -> String { format!("#set page(width: 72pt, height: 48pt, margin: 4pt)\n{}", pages.join("\n#pagebreak()\n")) }
+fn page_source(pages: &[&str]) -> String { format!("#set page(width: 72pt, height: 48pt, margin: 4pt)\n{}", pages.iter().format("\n#pagebreak()\n")) }
 
 #[test]
 fn pdf_exports_all_pages_with_exact_media_boxes_and_utc_timestamp() -> Result<(), Failure> {
@@ -163,9 +164,10 @@ fn direct_bundle_budget_covers_all_pages_of_public_paged_document() -> Result<()
     let source = "#document(\"two.pdf\")[#set page(width: 72pt, height: 48pt, margin: 4pt)\nOne\n#pagebreak()\nTwo]";
     let project = memory_project("main.typ", &[("main.typ", source)], Features::from_iter([Feature::Bundle]))?;
     let mut compiled = compile::<Bundle>(&project)?.output;
-    let Some(BundleFile::Document(BundleDocument::Paged(doc, extras))) = Arc::make_mut(&mut compiled.files).get_mut(&VirtualPath::new("two.pdf")?) else {
-        return Err(Failure::Missing(Missing::TwoPageDocument));
-    };
+    let (doc, extras) = match Arc::make_mut(&mut compiled.files).get_mut(&VirtualPath::new("two.pdf")?) {
+        Some(BundleFile::Document(BundleDocument::Paged(doc, extras))) => Ok((doc, extras)),
+        _ => Err(Failure::Missing(Missing::TwoPageDocument)),
+    }?;
     assert_eq!(doc.pages().len(), 2);
     extras.format = PagedFormat::Png;
     assert_matches!(
@@ -228,12 +230,12 @@ fn incremental_paged_svg_cache_matches_direct_cold_export_over_page_edits(
     let project_2 = memory_project("main.typ", &[("main.typ", &page_source(&second_refs))], Features::default()).map_err(|error| TestCaseError::fail(error.to_string()))?;
     let doc_2 = compile::<PagedDocument>(&project_2).map_err(|error| TestCaseError::fail(error.to_string()))?;
     let export_2 = paged(&project_2, &doc_2.output, PagedFormat::Svg, &options, &default_raster, &export_1.cache).ok().map_err(|error| TestCaseError::fail(error.first().to_string()))?;
-    for removed in &export_2.removed {
+    export_2.removed.iter().for_each(|removed| {
         store.remove(removed.get_without_slash());
-    }
-    for file in export_2.files.collect::<Result<Vec<_>, _>>().map_err(|error| TestCaseError::fail(error.to_string()))? {
+    });
+    export_2.files.collect::<Result<Vec<_>, _>>().map_err(|error| TestCaseError::fail(error.to_string()))?.into_iter().for_each(|file| {
         store.insert(file.path.get_without_slash().to_owned(), file.bytes.as_slice().to_vec());
-    }
+    });
     let cold = doc_2.output.pages().iter().enumerate().map(|(index, page)| (format!("main.{}.svg", index + 1), typst_svg::svg(page, &options.svg).into_bytes())).collect::<BTreeMap<_, _>>();
     prop_assert_eq!(store, cold);
     Ok(())

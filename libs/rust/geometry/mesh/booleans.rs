@@ -1,5 +1,6 @@
 use manifold_rust::cancel::CancelToken;
 use manifold_rust::csg_tree::CsgNode;
+use manifold_rust::linalg;
 use manifold_rust::manifold::Manifold;
 use manifold_rust::progress::ProgressReporter;
 use manifold_rust::types::OpType;
@@ -28,17 +29,12 @@ impl Csg {
     pub fn op(op: OpType, children: impl IntoIterator<Item = Self>) -> Self { Self(CsgNode::op_n(op, children.into_iter().map(|child| child.0).collect())) }
 
     #[must_use]
-    pub fn transform(mut self, placement: &Affine3<f64>) -> Self {
+    pub fn transform(self, placement: &Affine3<f64>) -> Self {
         let placement = crate::columns(placement.matrix());
-        let (mut next, mut pending) = (Some(&mut self.0), Vec::new());
-        while let Some(node) = next {
-            match node {
-                CsgNode::Leaf(leaf) => *leaf = leaf.apply_transform(placement),
-                CsgNode::Op { children, .. } => pending.extend(children),
-            }
-            next = pending.pop();
-        }
-        self
+        Self(match self.0 {
+            CsgNode::Leaf(leaf) => CsgNode::Leaf(leaf.apply_transform(placement)),
+            CsgNode::Op { op, children, transform } => CsgNode::Op { op, children, transform: placement * linalg::mat3x4_to_mat4(transform) },
+        })
     }
 }
 

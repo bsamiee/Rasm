@@ -1,6 +1,7 @@
 use core::iter;
 
 use approx::assert_abs_diff_eq;
+use itertools::Itertools as _;
 use kurbo::{BezPath, ParamCurve as _, PathEl, Point, Rect, Shape as _, Vec2};
 use manatee::{Anchor, NoopWorkControl};
 use petgraph::stable_graph::NodeIndex;
@@ -70,10 +71,10 @@ fn opposite_anchor_ports_are_exact_edge_endpoints() -> Result<(), Failure> {
 fn parallel_and_reversed_edges_fan_symmetrically(#[case] count: usize, #[case] expected: &[f64]) -> Result<(), Failure> {
     let mut graph = graph(2)?;
     let (source, target) = (NodeIndex::new(0), NodeIndex::new(1));
-    for index in 0..count {
-        let (from, to) = if index.is_multiple_of(2) { (source, target) } else { (target, source) };
-        graph.add_edge(from, to, ());
-    }
+    graph.extend_with_edges((0..count).map(|index| match index % 2 {
+        0 => (source, target),
+        _ => (target, source),
+    }));
     let drawing = force::layout(
         &force::Options { control_point_step_size: 30.0.try_into()?, .. },
         &mut NoopWorkControl,
@@ -87,21 +88,17 @@ fn parallel_and_reversed_edges_fan_symmetrically(#[case] count: usize, #[case] e
     let offsets = drawing
         .graph
         .edge_weights()
-        .map(|edge| {
-            let elements = edge.path.elements();
-            match elements {
-                [PathEl::MoveTo(_), PathEl::LineTo(bend), PathEl::LineTo(_)] => Ok((*bend - midpoint).dot(normal)),
-                [PathEl::MoveTo(_), PathEl::LineTo(_)] => Ok(0.0),
-                _ => Err(Failure::Missing(Missing::SegmentedParallelEdge)),
-            }
+        .map(|edge| match edge.path.elements() {
+            [PathEl::MoveTo(_), PathEl::LineTo(bend), PathEl::LineTo(_)] => Ok((*bend - midpoint).dot(normal)),
+            [PathEl::MoveTo(_), PathEl::LineTo(_)] => Ok(0.0),
+            _ => Err(Failure::Missing(Missing::SegmentedParallelEdge)),
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut offsets = offsets;
-    offsets.sort_by(f64::total_cmp);
+        .try_collect::<Vec<_>>()?
+        .into_iter()
+        .sorted_by(f64::total_cmp)
+        .collect::<Vec<_>>();
     assert_eq!(offsets.len(), expected.len(), "one fan offset per parallel edge");
-    for (&actual, &offset) in iter::zip(&offsets, expected) {
-        assert_abs_diff_eq!(actual, offset, epsilon = 1.0e-6);
-    }
+    assert_abs_diff_eq!(offsets.as_slice(), expected, epsilon = 1.0e-6);
     Ok(())
 }
 
@@ -134,19 +131,20 @@ fn d3_basis_controls_match_uniform_cubic_bspline() -> Result<(), Failure> {
     let points = linear_points()?;
     let basis = looping(Interpolation::Basis)?;
     let segments = basis.segments().collect::<Vec<_>>();
-    let [first, second, ..] = &points else {
-        return Err(Failure::Missing(Missing::LoopPoints));
-    };
+    let (first, second) = match points.as_slice() {
+        &[first, second, ..] => Ok((first, second)),
+        _ => Err(Failure::Missing(Missing::LoopPoints)),
+    }?;
     assert_eq!(segments.len(), points.len() + 1, "D3 basis adds initial and terminal line");
-    near(segments[0].start(), *first);
+    near(segments[0].start(), first);
     near(segments[0].end(), Point::ORIGIN + (first.to_vec2() * 5.0 + second.to_vec2()) / 6.0);
-    for (segment, [before, middle, after]) in iter::zip(&segments[1..segments.len() - 1], points.iter().copied().chain(points.last().copied()).collect::<Vec<_>>().array_windows::<3>()) {
+    iter::zip(&segments[1..segments.len() - 1], points.iter().copied().chain(points.last().copied()).array_windows()).for_each(|(segment, [before, middle, after])| {
         let cubic = segment.to_cubic();
         let (before, middle, after) = (before.to_vec2(), middle.to_vec2(), after.to_vec2());
         near(cubic.p1, Point::ORIGIN + (2.0 * before + middle) / 3.0);
         near(cubic.p2, Point::ORIGIN + (before + 2.0 * middle) / 3.0);
         near(cubic.p3, Point::ORIGIN + (before + 4.0 * middle + after) / 6.0);
-    }
+    });
     near(segments.last().ok_or(Failure::Missing(Missing::TerminalLine))?.end(), *points.last().ok_or(Failure::Missing(Missing::LastPoint))?);
     Ok(())
 }
@@ -164,12 +162,12 @@ fn cardinal_matches_catmull_rom_tangent_control_points(#[case] tension: f64) -> 
         index => (points[index + 1] - points[index - 1]) * ((1.0 - tension) / 6.0),
     };
     assert_eq!(curve.segments().count(), points.len() - 1, "one segment for each pair of vertices");
-    for (index, segment) in curve.segments().enumerate() {
+    curve.segments().enumerate().for_each(|(index, segment)| {
         let cubic = segment.to_cubic();
         near(cubic.p0, points[index]);
         near(cubic.p1, points[index] + tangents(index));
         near(cubic.p2, points[index + 1] - tangents(index + 1));
         near(cubic.p3, points[index + 1]);
-    }
+    });
     Ok(())
 }

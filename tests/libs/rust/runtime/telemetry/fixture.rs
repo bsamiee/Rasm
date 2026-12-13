@@ -44,9 +44,7 @@ async fn main() -> ExitCode {
             tracing::info!(target: "fixture", level = %filter.level(), "reported filter");
             let _guard = parent.attach();
             let span = tracing::info_span!(target: "fixture", "request");
-            if panic_after_start {
-                trigger_panic();
-            }
+            panic_after_start.then(trigger_panic);
             span.in_scope(|| tracing::info!(target: "fixture", "inside request"));
             Ok(())
         })

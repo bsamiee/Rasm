@@ -7,7 +7,7 @@ use rasm_drawing::{Color, Element};
 use rasm_pdf::{Document, PdfError, Subject, extract, paths};
 use rstest::rstest;
 
-use crate::{Failure, Missing, tolerance};
+use crate::{Failure, Missing, TOLERANCE};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ pub(super) fn raw_pdf(streams: &[&[u8]]) -> Result<Document, Failure> {
                 })
                 .map(Object::Reference)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     structure.set_object(pages, dictionary! { "Type" => "Pages", "Count" => i64::try_from(children.len()).map_err(lopdf::Error::from)?, "Kids" => children });
     let root = structure.try_add_object(dictionary! { "Type" => "Catalog", "Pages" => pages })?;
     structure.trailer.set("Root", root);
@@ -67,23 +67,23 @@ fn extract_accumulates_page_refusals_without_calling_reader_on_invalid_indices()
 #[test]
 fn paths_decodes_geometry_color_width_cap_and_join_from_pdf_operators() -> Result<(), Failure> {
     let doc = raw_pdf(&[b"1 0 0 rg 10 60 30 30 re f 0 0 1 RG 3 w 1 J 2 j 120 80 m 180 20 l S"])?;
-    let extracted = paths(&doc, [0], None, tolerance()?)?;
-    let [page] = &extracted else {
-        return Err(Failure::Missing(Missing::OneExtractedPage));
-    };
+    let extracted = paths(&doc, [0], None, TOLERANCE)?;
+    let [page] = extracted.as_array::<1>().ok_or(Failure::Missing(Missing::OneExtractedPage))?;
     assert_eq!(page.size, Size::new(200.0, 100.0));
     assert_eq!(page.layers, Vec::new());
-    let [Element::Fill { region, color: Color::Srgb(fill), .. }, Element::Stroke { path, pen, .. }] = &page.elements else {
-        return Err(Failure::Missing(Missing::RedRectangleFollowedByBlueStroke));
-    };
+    let (region, fill, path, pen) = match &page.elements {
+        [Element::Fill { region, color: Color::Srgb(fill), .. }, Element::Stroke { path, pen, .. }] => Ok((region, fill, path, pen)),
+        _ => Err(Failure::Missing(Missing::RedRectangleFollowedByBlueStroke)),
+    }?;
     assert_eq!(region.bounding_box(), Rect::new(10.0, 10.0, 40.0, 40.0));
     assert_abs_diff_eq!(region.area().abs(), 900.0, epsilon = 1.0e-6);
     assert_eq!(fill.components, [1.0, 0.0, 0.0]);
     assert_eq!(path.elements(), [kurbo::PathEl::MoveTo(Point::new(120.0, 20.0)), kurbo::PathEl::LineTo(Point::new(180.0, 80.0))]);
-    assert_eq!((pen.width.into_inner(), pen.cap, pen.join), (3.0, Cap::Round, Join::Bevel));
-    let Color::Srgb(stroke) = &pen.color else {
-        return Err(Failure::Missing(Missing::SrgbStroke));
-    };
+    assert_eq!((pen.width.get(), pen.cap, pen.join), (3.0, Cap::Round, Join::Bevel));
+    let stroke = match &pen.color {
+        Color::Srgb(stroke) => Ok(stroke),
+        _ => Err(Failure::Missing(Missing::SrgbStroke)),
+    }?;
     assert_eq!(stroke.components, [0.0, 0.0, 1.0]);
     Ok(())
 }
@@ -94,10 +94,8 @@ fn paths_decodes_geometry_color_width_cap_and_join_from_pdf_operators() -> Resul
 #[case::empty(Rect::new(80.0, 0.0, 100.0, 100.0), &[])]
 fn paths_filters_by_area_in_display_coordinates(#[case] area: Rect, #[case] expected: &[Rect]) -> Result<(), Failure> {
     let doc = raw_pdf(&[b"1 0 0 rg 10 60 30 30 re f 0 0 1 RG 120 80 m 180 20 l S"])?;
-    let extracted = paths(&doc, [0], Some(area), tolerance()?)?;
-    let [page] = &extracted else {
-        return Err(Failure::Missing(Missing::OneExtractedPage));
-    };
+    let extracted = paths(&doc, [0], Some(area), TOLERANCE)?;
+    let [page] = extracted.as_array::<1>().ok_or(Failure::Missing(Missing::OneExtractedPage))?;
     let bounds = page
         .elements
         .iter()
@@ -106,7 +104,7 @@ fn paths_filters_by_area_in_display_coordinates(#[case] area: Rect, #[case] expe
             Element::Stroke { path, .. } => Ok(path.bounding_box()),
             Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PathElement)),
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(bounds, expected);
     Ok(())
 }
@@ -131,21 +129,20 @@ fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Resu
     let mut bytes = Vec::new();
     structure.save_to(&mut bytes)?;
     let document = Document::new(bytes, None)?;
-    let extracted = paths(&document, [0], None, tolerance()?)?;
-    let [page] = &extracted else {
-        return Err(Failure::Missing(Missing::OneExtractedPage));
-    };
+    let extracted = paths(&document, [0], None, TOLERANCE)?;
+    let [page] = extracted.as_array::<1>().ok_or(Failure::Missing(Missing::OneExtractedPage))?;
     assert_eq!(page.elements, []);
     let layers = page
         .layers
         .iter()
         .map(|layer| {
-            let [Element::Fill { region, color: Color::Srgb(color), .. }] = &layer.elements else {
-                return Err(Failure::Missing(Missing::OneFilledPathPerLayer));
-            };
+            let (region, color) = match &layer.elements {
+                [Element::Fill { region, color: Color::Srgb(color), .. }] => Ok((region, color)),
+                _ => Err(Failure::Missing(Missing::OneFilledPathPerLayer)),
+            }?;
             Ok((layer.name.as_ref(), layer.view, layer.print, region.bounding_box(), color.components))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(
         layers,
         [

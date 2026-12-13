@@ -23,8 +23,10 @@ parry3d-f64     = { workspace = true }
 proptest        = { workspace = true }
 rasm-mesh       = { workspace = true }
 rstest          = { workspace = true }
+strict-num      = { workspace = true }
 thiserror       = { workspace = true }
 typed_floats    = { workspace = true }
+uom             = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

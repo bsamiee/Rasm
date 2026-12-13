@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -139,11 +135,6 @@ auto shaft_of(State& state, const CRhinoDisplayPipeline& pipeline, Stroke& strok
 }
 
 // --- [DRAWING]
-
-auto argb_of(const ON_Color& color) noexcept -> std::int32_t {
-    const auto channel = [](int value, unsigned int shift) { return static_cast<std::uint32_t>(value) << shift; };
-    return std::bit_cast<std::int32_t>(channel(255 - color.Alpha(), 24U) | channel(color.Red(), 16U) | channel(color.Green(), 8U) | channel(color.Blue(), 0U));
-}
 
 auto pen_for(std::vector<Pen>& pens, const Pen_key& key) -> std::optional<const CRhinoDisplayPen&> {
     const auto found = std::ranges::find(pens, key, &Pen::key);
@@ -346,14 +337,14 @@ auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, con
     const double margin = (0.5 * look.width + look.halo_width) * look.dpi;
     const auto trace = [&](float spread, ON_Color stroked, ON_Color inked) {
         const Pen_key pen{
-            .color = argb_of(stroked),
-            .halo = argb_of(halo),
+            .color = std::bit_cast<std::int32_t>(argb_of(stroked)),
+            .halo = std::bit_cast<std::int32_t>(argb_of(halo)),
             .pattern = {static_cast<float>(look.dash_on * look.dpi), static_cast<float>(look.dash_off * look.dpi)},
             .thickness = static_cast<float>(look.width * look.dpi) + spread,
             .halo_thickness = !shared_halo && visible(halo) ? static_cast<float>(2.0 * look.halo_width * look.dpi) : 0.0F,
         };
         Pen_key accent = pen;
-        accent.color = argb_of(inked);
+        accent.color = std::bit_cast<std::int32_t>(argb_of(inked));
         const auto engine = !ticks.empty() && visible(stroked) ? borrowed(pipeline.Engine()) : std::nullopt;
         std::ranges::for_each(engine, [&](CRhinoDisplayEngine& held) { held.DrawLinesNoClip(static_cast<int>(ticks.size()), ticks.data(), stroked, pen.thickness); });
         const auto draw_stroke = [&](Stroke& stroke) {

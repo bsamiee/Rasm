@@ -88,11 +88,11 @@ fn version_7_key_refuses_pre_epoch_timestamp(#[case] text: &str) -> Result<(), F
 
 #[property_test]
 fn version_7_keys_order_strictly_with_increasing_timestamps(#[strategy = 0_i64..2_000_000_000_000_i64] start: i64, #[strategy = 1_i64..100_000_000_i64] offset: i64) -> Result<(), TestCaseError> {
-    let first = Timestamp::from_millisecond(start).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let second = Timestamp::from_millisecond(start + offset).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let first = Timestamp::from_millisecond(start)?;
+    let second = Timestamp::from_millisecond(start + offset)?;
     let context = ContextV7::new();
-    let earlier = key::<ItemKind, _>(&context, first).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let later = key::<ItemKind, _>(&context, second).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let earlier = key::<ItemKind, _>(&context, first)?;
+    let later = key::<ItemKind, _>(&context, second)?;
     prop_assert_eq!(&earlier.as_bytes()[..6], &start.to_be_bytes()[2..], "timestamp: {}", start);
     prop_assert_eq!(&later.as_bytes()[..6], &(start + offset).to_be_bytes()[2..], "timestamp: {}", start + offset);
     prop_assert!(earlier.as_bytes() < later.as_bytes(), "{earlier} < {later}");

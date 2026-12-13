@@ -372,6 +372,10 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         return element
     }
 
+    package func bounded(_ element: AXUIElement, within allowance: Duration) -> AXError {
+        AXUIElementSetMessagingTimeout(element, Float(min(allowance, policy.messagingTimeout) / .seconds(1)))
+    }
+
     fileprivate func attributes(
         _ requested: [NSAccessibility.Attribute], of element: AXUIElement
     ) throws(WindowServerError) -> (values: [NSAccessibility.Attribute: AttributeValue], dropped: [NSAccessibility.Attribute]) {
@@ -447,9 +451,9 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         switch windows.element(for: id) {
         case let cached?: cached
         case nil:
-            switch application.rawAttribute(.windows) {
+            switch application.elements(.windows) {
             case (.success, let listed):
-                (listed as? [AnyObject] ?? []).lazy.compactMap(AXUIElement.decode).first { element in element.drawingWindowID == id }.map { (element: AXUIElement) -> AXUIElement in
+                (listed ?? []).first { element in element.drawingWindowID == id }.map { (element: AXUIElement) -> AXUIElement in
                     windows.store(element, for: id)
                     return element
                 }
@@ -462,7 +466,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         let bar = application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode)
         let item = bar.flatMap { (bar: AXUIElement) -> AXUIElement? in
             let levels = sequence(first: (frontier: [bar], seen: Set([bar]))) { level in
-                let next = level.frontier.flatMap { parent in (parent.rawAttribute(.children).value as? [AnyObject] ?? []).compactMap(AXUIElement.decode) }.filter { child in
+                let next = level.frontier.flatMap { parent in parent.elements(.children).elements ?? [] }.filter { child in
                     !level.seen.contains(child)
                 }
                 return next.isEmpty ? nil : (frontier: next, seen: level.seen.union(next))

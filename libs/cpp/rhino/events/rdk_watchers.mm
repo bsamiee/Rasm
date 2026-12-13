@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -284,12 +280,8 @@ private:
         deliver(
             kind,
             [&] -> std::optional<Event> {
-                auto event = allows_headless_application() || !RhinoApp().IsHeadless() ? std::optional<Event>{std::invoke(make)} : std::nullopt;
-                return std::move(event).and_then([&](Event&& payload) -> std::optional<Event> {
-                    const bool permitted =
-                        allows_headless_documents() || payload.document == 0U || !borrowed(CRhinoDoc::FromRuntimeSerialNumber(payload.document)).transform(&CRhinoDoc::IsHeadless).value_or(false);
-                    return permitted ? std::optional{std::move(payload)} : std::nullopt;
-                });
+                auto event = shows_application() ? std::optional<Event>{std::invoke(make)} : std::nullopt;
+                return std::move(event).and_then([&](Event&& payload) { return shows_document(payload.document) ? std::optional{std::move(payload)} : std::nullopt; });
             },
             mode);
     }
@@ -333,7 +325,7 @@ private:
         });
     }
 
-    Event_gate text_gate_;
+    Unfair_lock text_gate_;
     std::map<Text_key, std::vector<ON_wString>> previous_text_;
 };
 
@@ -352,9 +344,7 @@ public:
     auto OnRenderWindowEvent(Hints hint) -> void override {
         std::ranges::for_each(render_window_events.encode(hint), [this](rasm_rhino_event_kind kind) {
             deliver(kind, [this] -> std::optional<Event> {
-                return allows_headless_application() || !RhinoApp().IsHeadless()
-                           ? std::optional{Event{.id = std::bit_cast<rasm_rhino_uuid>(configuration().subject), .document = document_.load(std::memory_order_relaxed)}}
-                           : std::nullopt;
+                return shows_application() ? std::optional{Event{.id = std::bit_cast<rasm_rhino_uuid>(configuration().subject), .document = document_.load(std::memory_order_relaxed)}} : std::nullopt;
             });
         });
     }
@@ -365,8 +355,7 @@ public:
         return present(::RhRdkFindRenderWindow(configuration().subject), Refusal::missing).transform([this](IRhRdkRenderWindow& window) {
             const auto serial = borrowed(window.RenderSession()).transform(&IRhRdkRenderSession::RhinoDocSerialNumber).value_or(0U);
             document_.store(serial, std::memory_order_relaxed);
-            const bool allowed = allows_headless_documents() || !borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).transform(&CRhinoDoc::IsHeadless).value_or(false);
-            const auto target = allowed ? borrowed(&window) : std::nullopt;
+            const auto target = shows_document(serial) ? borrowed(&window) : std::nullopt;
             registered_ = target.has_value();
             std::ranges::for_each(target, [this](IRhRdkRenderWindow& held) { held.RegisterEventWatcher(*this); });
         });

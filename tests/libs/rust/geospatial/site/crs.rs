@@ -172,7 +172,7 @@ fn projected_bounds_match_web_mercator_closed_form() -> Result<(), Failure> {
     let projected = Crs::try_from(Cow::Borrowed("EPSG:3857"))?;
     let forward = Transformation::new(Crs::WGS84, projected, Context::default())?;
     let bounds = forward.bounds([Rect::new((1.0, -2.0), (3.0, 4.0))], 21)?;
-    let [actual] = &bounds else { return Err(Failure::Missing(Missing::SingleProjectedRectangle)) };
+    let [actual] = bounds.as_array::<1>().ok_or(Failure::Missing(Missing::SingleProjectedRectangle))?;
     let radius = 6_378_137.0;
     let y = |latitude: f64| radius * (FRAC_PI_4 + latitude.to_radians() / 2.0).tan().ln();
     assert_abs_diff_eq!(actual.min().x, radius * 1.0_f64.to_radians(), epsilon = 1.0e-6);

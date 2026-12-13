@@ -1,3 +1,4 @@
+use core::iter;
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -71,18 +72,18 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
         let size @ (width, height) = reader.dimensions()?;
         let color = reader.colortype()?;
         let (color_space, components) = match color {
-            ColorType::Gray(_) | ColorType::GrayA(_) | ColorType::Multiband { num_samples: 2, .. } => (ImageColorspace::Luma, 1),
-            ColorType::RGB(_) | ColorType::RGBA(_) => (ImageColorspace::Rgb, 3),
-            ColorType::CMYK(_) | ColorType::CMYKA(_) => (ImageColorspace::Cmyk, 4),
-            other => return Err(TiffUnsupportedError::UnsupportedColorType(other).into()),
-        };
+            ColorType::Gray(_) | ColorType::GrayA(_) | ColorType::Multiband { num_samples: 2, .. } => Ok((ImageColorspace::Luma, 1)),
+            ColorType::RGB(_) | ColorType::RGBA(_) => Ok((ImageColorspace::Rgb, 3)),
+            ColorType::CMYK(_) | ColorType::CMYKA(_) => Ok((ImageColorspace::Cmyk, 4)),
+            other => Err(TiffUnsupportedError::UnsupportedColorType(other)),
+        }?;
         let layout = reader.image_buffer_layout()?;
         (layout.planes == 1).ok_or(TiffUnsupportedError::UnsupportedPlanarConfig(Some(PlanarConfiguration::Planar)))?;
         let unit = match reader.find_tag_unsigned(Tag::ResolutionUnit)?.map_or(Some(ResolutionUnit::Inch), ResolutionUnit::from_u16) {
-            Some(ResolutionUnit::Inch) => Length::new::<inch>(1.0),
-            Some(ResolutionUnit::Centimeter) => Length::new::<centimeter>(1.0),
-            _ => return Err(TiffFormatError::InvalidTag.into()),
-        };
+            Some(ResolutionUnit::Inch) => Ok(Length::new::<inch>(1.0)),
+            Some(ResolutionUnit::Centimeter) => Ok(Length::new::<centimeter>(1.0)),
+            _ => Err(TiffFormatError::InvalidTag),
+        }?;
         let [across, down] = [(width, Tag::XResolution), (height, Tag::YResolution)].try_map(|(pixels, tag)| {
             let density = match reader.get_tag(tag)? {
                 Value::Rational(numerator, denominator) => f64::from(numerator) / f64::from(denominator),
@@ -92,41 +93,33 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             Ok::<_, TiffError>((unit * (f64::from(pixels) / density)).get::<point_computer>())
         })?;
         let icc_profile = reader.find_tag(Tag::IccProfile)?.map(Value::into_u8_vec).transpose()?.map(Data::from);
-        let mut buffer = DecodingResult::U8(Vec::new());
-        reader.read_image_to_buffer(&mut buffer)?;
+        let buffer = reader.read_image()?;
         let depth = color.bit_depth();
         let [pixel, painted] = [color.num_samples(), components].map(|samples| usize::from(samples) * usize::from(depth.div_ceil(8)));
         let (bytes, bits_per_component) = match (buffer, depth) {
-            (DecodingResult::U8(bytes), 8) => (bytes, BitsPerComponent::Eight),
+            (DecodingResult::U8(bytes), 8) => Ok((bytes, BitsPerComponent::Eight)),
             (DecodingResult::U8(packed), 1 | 2 | 4) => {
                 let row = usize::try_from(width)? * pixel;
                 let mask = u8::MAX >> (8 - depth);
                 let unpacked = move |&byte: &u8| (1..=8 / depth).map(move |position| (byte.rotate_left(u32::from(position * depth)) & mask) * (u8::MAX / mask));
                 let lines = layout.row_stride.into_iter().flat_map(|stride| packed.chunks_exact(stride.get()));
-                (lines.flat_map(|line| line.iter().flat_map(unpacked).take(row)).collect(), BitsPerComponent::Eight)
+                Ok((lines.flat_map(|line| line.iter().flat_map(unpacked).take(row)).collect(), BitsPerComponent::Eight))
             }
-            (DecodingResult::U16(wide), 16) => (wide.iter().flat_map(|sample| sample.to_be_bytes()).collect(), BitsPerComponent::Sixteen),
-            _ => return Err(TiffUnsupportedError::UnsupportedBitsPerChannel(depth).into()),
-        };
-        let (color_channel, alpha_channel) = if pixel == painted {
-            (bytes.into(), None)
-        } else {
-            let [mut colors, mut alphas] = [painted, pixel - painted].map(|taken| Vec::with_capacity(bytes.len() / pixel * taken));
-            for (channels, alpha) in bytes.chunks_exact(pixel).map(|samples| samples.split_at(painted)) {
-                colors.extend_from_slice(channels);
-                alphas.extend_from_slice(alpha);
+            (DecodingResult::U16(wide), 16) => Ok((wide.iter().flat_map(|sample| sample.to_be_bytes()).collect(), BitsPerComponent::Sixteen)),
+            _ => Err(TiffUnsupportedError::UnsupportedBitsPerChannel(depth)),
+        }?;
+        let (color_channel, alpha_channel) = match pixel - painted {
+            0 => (bytes.into(), None),
+            _ => {
+                let [colors, alphas] = [(0, painted), (painted, pixel)].map(|(start, end)| bytes.chunks_exact(pixel).flat_map(|samples| &samples[start..end]).copied().collect::<Vec<u8>>());
+                (colors.into(), Some(alphas.into()))
             }
-            (colors.into(), Some(alphas.into()))
         };
         Ok((Size::new(across, down), Raster::Frame(Frame { color_channel, alpha_channel, bits_per_component, size, icc_profile, color_space })))
     };
     let mut reader = Decoder::new(Cursor::new(tiff))?.with_limits(Limits::unlimited());
     let first = decoded(&mut reader).map_err(PdfError::from);
-    Ok(nonempty_collections::iter::once(first).chain(gen move {
-        while reader.more_images() {
-            yield reader.next_image().and_then(|()| decoded(&mut reader)).map_err(PdfError::from);
-        }
-    }))
+    Ok(nonempty_collections::iter::once(first).chain(iter::from_fn(move || reader.more_images().then(|| reader.next_image().and_then(|()| decoded(&mut reader)).map_err(PdfError::from)))))
 }
 
 #[must_use]
@@ -176,16 +169,17 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
                     }
                 }
             };
-            let frame = if held.size == (across, down) {
-                held.clone()
-            } else {
-                Frame {
-                    color_channel: plane(&held.color_channel, held.color_space)?,
-                    alpha_channel: held.alpha_channel.as_ref().map(|alpha| plane(alpha, ImageColorspace::Luma)).transpose()?,
-                    size: (across, down),
-                    ..held.clone()
-                }
-            };
+            let frame = (held.size != (across, down))
+                .then(|| {
+                    Ok::<_, PdfError>(Frame {
+                        color_channel: plane(&held.color_channel, held.color_space)?,
+                        alpha_channel: held.alpha_channel.as_ref().map(|alpha| plane(alpha, ImageColorspace::Luma)).transpose()?,
+                        size: (across, down),
+                        ..held.clone()
+                    })
+                })
+                .transpose()?
+                .unwrap_or_else(|| held.clone());
             frame.color_channel().len().checked_cast::<u32>().ok_or_else(|| PdfError::Raster { width: across.into(), height: down.into() })?;
             Image::from_custom(frame, false).map_err(|message| PdfError::Named { name: message.into(), refusal: Refusal::Decode })
         }

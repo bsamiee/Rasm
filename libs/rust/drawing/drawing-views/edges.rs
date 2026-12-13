@@ -11,6 +11,7 @@ use parry3d_f64::shape::TopoHalfEdge;
 use rasm_drawing::{Class, Deflection, Edge, EdgeKind, Element, Linetype, Path, Pen, cleanup};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
+use uom::si::angle::radian;
 use validated::Validated;
 
 use crate::visibility::{Lines, Piece};
@@ -24,11 +25,10 @@ pub fn edges(view: &View) -> Result<Vec<Edge>, NEVec<ViewsError>> {
     pieces
         .iter()
         .filter_map(|&Piece { ends: [start, end], depths: [head, tail], kind, visibility }| Some((Class { kind: kind?, visibility }, (Line::new(vertices[start], vertices[end]), head.min(tail)))))
-        .fold(EnumMap::<Class, Vec<(Line, f64)>>::default(), |mut groups, (class, piece)| {
-            groups[class].push(piece);
-            groups
-        })
+        .sorted_by_key(|&(class, _)| class)
+        .chunk_by(|&(class, _)| class)
         .into_iter()
+        .map(|(class, group)| (class, group.map(|(_, piece)| piece).collect::<Vec<_>>()))
         .collect::<Vec<_>>()
         .into_par_iter()
         .flat_map_iter(move |(class, group)| {
@@ -40,7 +40,7 @@ pub fn edges(view: &View) -> Result<Vec<Edge>, NEVec<ViewsError>> {
                     .map(|&(_, least)| least)
             };
             cleanup::chain(group.into_iter().map(|(line, _)| PathSeg::Line(line)), view.tolerance).into_iter().filter_map(move |run| {
-                let nearest = run.elements().iter().filter_map(PathEl::end_point).tuple_windows().filter_map(|(from, to)| depth(from, to)).min_by(f64::total_cmp)?;
+                let nearest = run.elements().iter().filter_map(PathEl::end_point).array_windows().filter_map(|[from, to]| depth(from, to)).min_by(f64::total_cmp)?;
                 Some(Path::try_new(run).map(|path| Edge { path, class, depth: nearest }).map_err(|source| ViewsError::Path { class, source }))
             })
         })
@@ -77,28 +77,28 @@ pub(super) fn features(frame: &Frame, prepared: &Prepared, crease: Deflection) -
     let Prepared { mesh, sources, .. } = prepared;
     let viewpoint = frame.inverse * Vector4::new(0.0, 0.0, -1.0, 0.0);
     let noise = f64::EPSILON.sqrt();
-    let point = |vertex: u32| Point3::from(mesh.vertices()[vertex as usize]);
+    let point = |vertex: u32| Point3::from(mesh.vertices()[vertex.strict_cast::<usize>()]);
     let facet = |face: u32| {
         let triangle = mesh.triangle(face);
         let scaled = triangle.robust_scaled_normal();
         let [first, second, third] = triangle.edges_scaled_directions().map(Vector::length_squared);
-        (sources[face as usize], scaled.try_normalize().filter(|_| scaled.length() > noise * first.max(second).max(third)).map(Vector3::from))
+        (sources[face.strict_cast::<usize>()], scaled.try_normalize().filter(|_| scaled.length() > noise * first.max(second).max(third)).map(Vector3::from))
     };
     mesh.topology().map_or_default(|topology| {
         let half_edges = &topology.half_edges;
-        let span = |half: &TopoHalfEdge| [point(half.vertex), point(half_edges[half.next as usize].vertex)];
+        let span = |half: &TopoHalfEdge| [point(half.vertex), point(half_edges[half.next.strict_cast::<usize>()].vertex)];
         let side = |half: &TopoHalfEdge| {
             let own = facet(half.face);
             match own {
                 (_, Some(_)) => own,
-                (_, None) => iter::successors(Some(half), |turn| Some(&half_edges[turn.next as usize]))
+                (_, None) => iter::successors(Some(half), |turn| Some(&half_edges[turn.next.strict_cast::<usize>()]))
                     .take(3)
                     .map(|turn| {
                         let [start, end] = span(turn);
                         (turn, distance_squared(&start, &end))
                     })
                     .max_by(|(_, left), (_, right)| left.total_cmp(right))
-                    .and_then(|(longest, _)| half_edges.get(longest.twin as usize).map(|partner| facet(partner.face)))
+                    .and_then(|(longest, _)| half_edges.get(longest.twin.strict_cast::<usize>()).map(|partner| facet(partner.face)))
                     .unwrap_or(own),
             }
         };
@@ -106,20 +106,23 @@ pub(super) fn features(frame: &Frame, prepared: &Prepared, crease: Deflection) -
             .par_iter()
             .enumerate()
             .filter_map(|(index, half)| {
-                let ends @ [start, _] = (index < half.twin as usize).then(|| span(half))?;
-                let Some(partner) = half_edges.get(half.twin as usize) else {
-                    return Some(Feature { ends, kind: Some(EdgeKind::Boundary) });
-                };
-                let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
-                let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();
-                let kind = match [side(half), side(partner)] {
-                    [(None, _), (None, _)] => None,
-                    [(None, _), (Some(_), _)] | [(Some(_), _), (None, _)] => Some(Some(EdgeKind::Cut)),
-                    [(Some(_), Some(left)), (Some(_), Some(right))] if facing(&left) != facing(&right) => Some(Some(EdgeKind::Silhouette)),
-                    [(Some(_), Some(left)), (Some(_), Some(right))] if left.angle(&right) > crease.into_inner() => Some(Some(EdgeKind::Crease)),
-                    [(Some(left), _), (Some(right), _)] => (left != right).then_some(None),
-                }?;
-                Some(Feature { ends, kind })
+                let twin = half.twin.strict_cast::<usize>();
+                let ends @ [start, _] = (index < twin).then(|| span(half))?;
+                half_edges.get(twin).map_or_else(
+                    || Some(Feature { ends, kind: Some(EdgeKind::Boundary) }),
+                    |partner| {
+                        let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
+                        let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();
+                        let kind = match [side(half), side(partner)] {
+                            [(None, _), (None, _)] => None,
+                            [(None, _), (Some(_), _)] | [(Some(_), _), (None, _)] => Some(Some(EdgeKind::Cut)),
+                            [(Some(_), Some(left)), (Some(_), Some(right))] if facing(&left) != facing(&right) => Some(Some(EdgeKind::Silhouette)),
+                            [(Some(_), Some(left)), (Some(_), Some(right))] if left.angle(&right) > crease.into_inner().get::<radian>() => Some(Some(EdgeKind::Crease)),
+                            [(Some(left), _), (Some(right), _)] => (left != right).then_some(None),
+                        }?;
+                        Some(Feature { ends, kind })
+                    },
+                )
             })
             .collect()
     })

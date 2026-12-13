@@ -1,9 +1,10 @@
 use core::cell::RefCell;
 use core::hash::Hash;
 use core::iter;
+use std::borrow::Cow;
 
 use indexmap::{IndexMap, IndexSet};
-use itertools::{EitherOrBoth, Itertools as _};
+use itertools::{Either, EitherOrBoth, Itertools as _};
 use jiff::fmt::temporal::Pieces;
 use jiff::{Timestamp, civil};
 use newtype_uuid::{GenericUuid as _, TypedUuid, TypedUuidKind};
@@ -19,21 +20,15 @@ use xot::{Node, Xot};
 use zip::CompressionMethod;
 use zip::result::ZipError;
 
-use crate::{ASPECT_RATIO, BcfError, Constraint, DateTime, Document, DocumentUuid, FILE, GUID, Guid, IS_EXTERNAL, ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA, PROJECT_INFO, TOPIC, Text};
+use crate::{ASPECT_RATIO, BcfError, Constraint, Document, DocumentUuid, FILE, GUID, Guid, IS_EXTERNAL, ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA, PROJECT_INFO, Placement, TOPIC, Text};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [ENTRIES]
-
-pub(super) type Open<'archive> = dyn Fn(&str) -> Result<Box<[u8]>, ZipError> + 'archive;
-pub(super) type Store<'archive> = dyn Fn(&str, &[u8], Output<Sha256>, CompressionMethod) -> Result<(), BcfError> + 'archive;
-pub(super) type Upgrade = RefCell<IndexMap<DocumentUuid, Document>>;
 
 // --- [VALUES]
 
 pub(super) trait Simple: Sized {
     fn decode(text: &str) -> Result<Self, BcfError>;
-    fn encode(&self) -> String;
+    fn encode(&self) -> Cow<'_, str>;
 }
 
 impl Simple for f64 {
@@ -43,13 +38,13 @@ impl Simple for f64 {
             .and_then(|number| number.is_finite().ok_or(BcfError::Constrained(Constraint::Finite(number))).map(|()| number))
     }
 
-    fn encode(&self) -> String { self.to_string() }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
 impl Simple for i32 {
     fn decode(text: &str) -> Result<Self, BcfError> { text.parse().map_err(|source| BcfError::Integer { text: text.into(), source }) }
 
-    fn encode(&self) -> String { self.to_string() }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
 impl Simple for bool {
@@ -61,10 +56,10 @@ impl Simple for bool {
         }
     }
 
-    fn encode(&self) -> String { self.to_string() }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
-impl Simple for DateTime {
+impl Simple for Either<Timestamp, civil::DateTime> {
     fn decode(text: &str) -> Result<Self, BcfError> {
         Pieces::parse(text)
             .and_then(|pieces| {
@@ -74,7 +69,7 @@ impl Simple for DateTime {
             .map_err(|source| BcfError::Timestamp { text: text.into(), source })
     }
 
-    fn encode(&self) -> String { self.as_ref().either(Timestamp::to_string, civil::DateTime::to_string) }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
 impl<K> Simple for TypedUuid<K>
@@ -82,7 +77,7 @@ where K: TypedUuidKind
 {
     fn decode(text: &str) -> Result<Self, BcfError> { text.parse::<Uuid>().map(Self::from_untyped_uuid).map_err(|source| BcfError::Uuid { text: text.into(), source }) }
 
-    fn encode(&self) -> String { self.to_string() }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
 // --- [OCCURRENCE]
@@ -216,15 +211,13 @@ macro_rules! codec {
     )+};
 }
 
-pub(super) use codec;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(super) struct Reader<'xml> {
     pub(super) xot: &'xml Xot,
     pub(super) entry: &'xml str,
-    pub(super) open: &'xml Open<'xml>,
-    pub(super) upgrade: Option<&'xml Upgrade>,
+    pub(super) open: &'xml (dyn Fn(&str) -> Result<Box<[u8]>, ZipError> + 'xml),
+    pub(super) upgrade: Option<&'xml RefCell<IndexMap<DocumentUuid, Document>>>,
 }
 
 impl Reader<'_> {
@@ -307,7 +300,7 @@ impl Reader<'_> {
 pub(super) struct Writer<'xml> {
     pub(super) xot: &'xml mut Xot,
     pub(super) entry: &'xml str,
-    pub(super) store: &'xml Store<'xml>,
+    pub(super) store: &'xml (dyn Fn(&str, &[u8], Output<Sha256>, CompressionMethod) -> Result<(), BcfError> + 'xml),
 }
 
 impl<'xml> Writer<'xml> {
@@ -389,19 +382,14 @@ pub(super) fn sides<L, R>(reader: &Reader<'_>, left_found: Validated<Option<L>, 
 }
 
 pub(super) fn document<T>(
-    open: &Open<'_>,
-    upgrade: Option<&Upgrade>,
+    open: &(dyn Fn(&str) -> Result<Box<[u8]>, ZipError> + '_),
+    upgrade: Option<&RefCell<IndexMap<DocumentUuid, Document>>>,
     (entry, root): (&str, &'static str),
     read: impl FnOnce(&Reader<'_>, Node) -> Validated<T, BcfError>,
 ) -> Validated<Option<T>, BcfError> {
     const EXTERNAL: &str = "isExternal";
     const REFERENCE: &str = "DocumentReference";
     const REFERENCED: &str = "ReferencedDocument";
-    let bytes = match open(entry) {
-        Ok(bytes) => bytes,
-        Err(ZipError::FileNotFound) => return Validated::Good(None),
-        Err(source) => return Validated::fail(archive_error(entry)(source)),
-    };
     let xml = |source| BcfError::Xml { entry: entry.into(), source };
     let rename = |xot: &mut Xot, node: Node, name: &str| {
         let id = xot.add_name(name);
@@ -411,7 +399,7 @@ pub(super) fn document<T>(
         let digest = parts.iter().fold(Sha256::new(), Sha256::chain_update).finalize();
         Builder::from_custom_bytes(digest.split::<U16>().0.into()).into_uuid()
     };
-    let documents = |xot: &mut Xot, document_element: Node, held: &Upgrade| -> Result<(), BcfError> {
+    let documents = |xot: &mut Xot, document_element: Node, held: &RefCell<IndexMap<DocumentUuid, Document>>| -> Result<(), BcfError> {
         let (external, guid) = (xot.add_name(EXTERNAL), xot.add_name(GUID));
         xot.descendants(document_element).collect::<Vec<_>>().into_iter().enumerate().try_for_each(|(position, node)| match xot.node_name(node).map(|id| xot.local_name_str(id)) {
             Some(REFERENCE) if xot.get_attribute(node, guid).is_none() => {
@@ -457,18 +445,17 @@ pub(super) fn document<T>(
         UPGRADES.iter().try_for_each(|&(parents, child, renamed, ancestors)| -> Result<(), xot::Error> {
             let moved = elements(xot, document_element, parents).into_iter().flat_map(|parent| named(xot, parent, child).collect::<Vec<_>>()).collect::<Vec<_>>();
             moved.iter().try_for_each(|&node| xot.detach(node))?;
-            if moved.is_empty() {
-                return Ok(());
-            }
-            let synthesized_visibility = ancestors == VISIBILITY_PATH && elements(xot, document_element, ancestors).is_empty();
-            let target = ancestor(xot, document_element, ancestors)?;
-            if synthesized_visibility {
-                let default_visibility = xot.add_name(DEFAULT_VISIBILITY);
-                xot.set_attribute(target, default_visibility, "true");
-            }
-            moved.into_iter().try_for_each(|node| {
-                rename(xot, node, renamed);
-                xot.append(target, node)
+            NEVec::try_from_vec(moved).map_or(Ok(()), |moved| {
+                let synthesized_visibility = ancestors == VISIBILITY_PATH && elements(xot, document_element, ancestors).is_empty();
+                let target = ancestor(xot, document_element, ancestors)?;
+                if synthesized_visibility {
+                    let default_visibility = xot.add_name(DEFAULT_VISIBILITY);
+                    xot.set_attribute(target, default_visibility, "true");
+                }
+                moved.into_iter().try_for_each(|node| {
+                    rename(xot, node, renamed);
+                    xot.append(target, node)
+                })
             })
         })?;
         let (external, is_external) = (xot.add_name(EXTERNAL), xot.add_name(IS_EXTERNAL));
@@ -487,15 +474,23 @@ pub(super) fn document<T>(
             }
         })
     };
-    let mut xot = Xot::new();
-    let parsed = xot.parse_bytes(&bytes).map_err(|source| xml(source.into())).and_then(|document| {
-        upgrade.map_or(Ok(()), |held| upgraded(&mut xot, document).and_then(|()| xot.document_element(document)).map_err(xml).and_then(|element| documents(&mut xot, element, held))).map(|()| document)
-    });
-    let reader = Reader { xot: &xot, entry, open, upgrade };
-    parsed.map_or_else(Validated::fail, |document| named(reader.xot, document, root).next().map_or_else(|| Validated::fail(reader.refused(root, None)), |element| read(&reader, element).map(Some)))
+    match open(entry) {
+        Err(ZipError::FileNotFound) => Validated::Good(None),
+        Err(source) => Validated::fail(archive_error(entry)(source)),
+        Ok(bytes) => {
+            let mut xot = Xot::new();
+            let parsed = xot.parse_bytes(&bytes).map_err(|source| xml(source.into())).and_then(|document| {
+                upgrade
+                    .map_or(Ok(()), |held| upgraded(&mut xot, document).and_then(|()| xot.document_element(document)).map_err(xml).and_then(|element| documents(&mut xot, element, held)))
+                    .map(|()| document)
+            });
+            let reader = Reader { xot: &xot, entry, open, upgrade };
+            parsed.map_or_else(Validated::fail, |document| named(reader.xot, document, root).next().map_or_else(|| Validated::fail(reader.refused(root, None)), |element| read(&reader, element).map(Some)))
+        }
+    }
 }
 
-pub(super) fn stored(store: &Store<'_>, (entry, root): (&str, &'static str), write: impl FnOnce(&mut Writer<'_>, Node) -> Result<(), BcfError>) -> Result<(), BcfError> {
+pub(super) fn stored(store: &(dyn Fn(&str, &[u8], Output<Sha256>, CompressionMethod) -> Result<(), BcfError> + '_), (entry, root): (&str, &'static str), write: impl FnOnce(&mut Writer<'_>, Node) -> Result<(), BcfError>) -> Result<(), BcfError> {
     let mut xot = Xot::new();
     let name = xot.add_name(root);
     let element = xot.new_element(name);
@@ -513,7 +508,7 @@ pub(super) fn resolve(entry: &str, name: &str) -> Result<String, BcfError> {
     let unix = name.replace('\\', "/");
     (!Utf8UnixPath::new(&unix).is_absolute())
         .then(|| Utf8UnixPath::new(entry).with_file_name(&unix))
-        .ok_or_else(|| archive_error(name)(ZipError::InvalidArchive("entry escapes archive root".into())))
+        .ok_or_else(|| BcfError::Entry { entry: name.into(), placement: Placement::Escaping })
         .and_then(|joined| normalized(joined.as_str()))
 }
 
@@ -531,7 +526,7 @@ pub(super) fn normalized(name: &str) -> Result<String, BcfError> {
             Utf8UnixComponent::RootDir => None,
         })
         .map(|parts| parts.join("/"))
-        .ok_or_else(|| archive_error(name)(ZipError::InvalidArchive("entry escapes archive root".into())))
+        .ok_or_else(|| BcfError::Entry { entry: name.into(), placement: Placement::Escaping })
 }
 
 pub(super) fn unique<K, V>(entry: &str, entries: Vec<(TypedUuid<K>, V)>) -> Validated<IndexMap<TypedUuid<K>, V>, BcfError>
@@ -573,3 +568,7 @@ fn ancestor(xot: &mut Xot, node: Node, names: &[&str]) -> Result<Node, xot::Erro
         found.map_or_else(|| appended(xot, parent, name), Ok)
     })
 }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub(super) use codec;

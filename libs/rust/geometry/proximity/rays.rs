@@ -13,10 +13,6 @@ use validated::Validated;
 
 use crate::{Assembly, ProximityError};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-pub trait Rays<R> = IntoParallelIterator<Item = (Point3<f64>, Unit<Vector3<f64>>, R), Iter: IndexedParallelIterator>;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,7 +37,7 @@ pub struct Obstruction {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn hits<R>(assembly: &Assembly, rays: impl Rays<R>) -> Result<Vec<Option<Hit>>, ProximityError>
+pub fn hits<R>(assembly: &Assembly, rays: impl IntoParallelIterator<Item = (Point3<f64>, Unit<Vector3<f64>>, R), Iter: IndexedParallelIterator>) -> Result<Vec<Option<Hit>>, ProximityError>
 where R: RangeBounds<PositiveFinite> + Send {
     cast(
         rays.into_par_iter(),
@@ -62,7 +58,7 @@ where R: RangeBounds<PositiveFinite> + Send {
     )
 }
 
-pub fn occluded<R>(assembly: &Assembly, rays: impl Rays<R>) -> Result<Vec<bool>, ProximityError>
+pub fn occluded<R>(assembly: &Assembly, rays: impl IntoParallelIterator<Item = (Point3<f64>, Unit<Vector3<f64>>, R), Iter: IndexedParallelIterator>) -> Result<Vec<bool>, ProximityError>
 where R: RangeBounds<PositiveFinite> + Send {
     cast(
         rays.into_par_iter(),
@@ -77,7 +73,7 @@ where R: RangeBounds<PositiveFinite> + Send {
     )
 }
 
-pub fn crossings<R>(assembly: &Assembly, rays: impl Rays<R>) -> Result<Vec<Vec<Hit>>, ProximityError>
+pub fn crossings<R>(assembly: &Assembly, rays: impl IntoParallelIterator<Item = (Point3<f64>, Unit<Vector3<f64>>, R), Iter: IndexedParallelIterator>) -> Result<Vec<Vec<Hit>>, ProximityError>
 where R: RangeBounds<PositiveFinite> + Send {
     cast(
         rays.into_par_iter(),
@@ -141,8 +137,7 @@ where
                     })
                 })
         },
-    )
-    .map_err(NEVec::new)?
+    )?
     .into_iter()
     .map(Option::transpose)
     .collect::<Validated<Vec<_>, ProximityError>>()
@@ -174,7 +169,7 @@ where
             origin(&input)
                 .map(|origin| origin + direction.into_inner() * start)
                 .filter(|origin| crate::representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite()))
-                .map(|origin| if start < end { answer(&Ray::new(Vector::from(origin), Vector::from(direction.into_inner())), start, end - start, input) } else { T::default() })
+                .map(|origin| (start < end).then(|| answer(&Ray::new(Vector::from(origin), Vector::from(direction.into_inner())), start, end - start, input)).unwrap_or_default())
         })
         .collect::<Vec<_>>();
     crate::finite(answers.iter().map(Option::is_some))?;

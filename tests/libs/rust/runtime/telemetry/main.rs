@@ -1,4 +1,4 @@
-#![feature(nonpoison_condvar, nonpoison_mutex, sync_nonpoison)]
+#![feature(default_field_values, iterator_try_collect, nonpoison_mutex, sync_nonpoison)]
 
 use std::io;
 
@@ -12,6 +12,7 @@ use tempfile::TempDir;
 #[derive(Debug, Clone, Copy)]
 enum Missing {
     Utf8FixtureDirectory,
+    Utf8LogName,
     Timestamp,
     LogTracer,
     ForwardedAttributes,
@@ -42,6 +43,7 @@ enum Missing {
     OtlpTraceRequest,
     OtlpLogRequest,
     ResourceLogs,
+    CorrelatedLog,
     PossibleCompletionValues,
     FatalPanicRecord,
     PanicStacktrace,

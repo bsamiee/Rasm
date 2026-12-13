@@ -21,7 +21,7 @@ use uom::si::ratio::ratio;
 use validated::Validated;
 
 use crate::linework::{self, Authoring, Context, Projection, curves};
-use crate::{CadError, Operation, Refusal, Subject, Unit};
+use crate::{CadError, NOISE, Operation, Refusal, Subject, Unit};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,7 +58,7 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
                 PlotPaperUnits::Pixels => None,
             }
             .zip(millimeters)
-            .ok_or_else(|| NEVec::new(CadError::Refused { subject: Subject::Record { handle: layout.handle, kind: "LAYOUT" }, reason: Refusal::Units }))?;
+            .ok_or_else(|| CadError::Refused { subject: Subject::Record { handle: layout.handle, kind: "LAYOUT" }, reason: Refusal::Units })?;
             let factor = (*model / *unit).get::<ratio>();
             let turn = (0..PlotRotation::from_code(layout.plot_rotation).to_code()).fold(Affine::IDENTITY, |turned, _| Affine::new([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]) * turned);
             let plotted = turn.transform_rect_bbox(Rect::from_origin_size(Point::ORIGIN, (layout.paper_width, layout.paper_height)));
@@ -117,7 +117,7 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
                         let nearest = |proportion: f64| NonZero::new(proportion.round().to_int_saturating()).unwrap_or(NonZero::<u32>::MIN);
                         let scale = match document.viewport_annotation_scale(viewport.common.handle).and_then(|handle| document.objects.get(&handle)) {
                             Some(ObjectType::Scale(stated))
-                                if (stated.paper_units / stated.drawing_units - geometric).abs() <= f64::EPSILON * 64.0 * geometric
+                                if almost::equal_with(stated.paper_units / stated.drawing_units, geometric, NOISE)
                                     && let [Some(paper_units), Some(drawing_units)] = [stated.paper_units, stated.drawing_units]
                                         .map(|value| NonZero::new(value.to_int_saturating::<u32>()).filter(|whole| f64::from(whole.get()).total_cmp(&value).is_eq())) =>
                                 pages::Scale { paper: paper_units, model: drawing_units },
@@ -249,7 +249,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
         .into_iter()
         .map(|(unit, run)| linework::written(&mut document, "Model", run.map(|(layer, _)| layer).collect(), unit, authoring))
         .flatten_ok()
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     sheets
         .into_iter()
         .map(|(key, size, unit, layers, viewports)| {
@@ -281,9 +281,9 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                     let mapped = paper * *affine * Affine::scale(factor);
                     let [across, up, sideways, upright, _, _] = mapped.as_coeffs();
                     let (scale, twist) = (Vec2::new(across, up).hypot(), up.atan2(across));
-                    let reach = f64::EPSILON * 64.0 * scale;
+                    let reach = NOISE * scale;
                     let similar = scale.is_normal() && (across - upright).abs() <= reach && (up + sideways).abs() <= reach;
-                    match boundary.as_ref().map(Region::contours) {
+                    match boundary.as_ref().map(|region| &*region.contours) {
                         Some([_, _, ..]) => Some(Err(refused(Refusal::Boundary))),
                         _ if !similar => Some(Err(refused(Refusal::View))),
                         Some([]) => None,

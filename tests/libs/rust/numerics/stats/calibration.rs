@@ -10,7 +10,7 @@ use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_stats::{Bounds, Fit, Moment, Sample, StatsError, Trace, calibrate, calibrated, convergence, fit};
 use rstest::rstest;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::as_const;
 
 use crate::{Failure, Missing};
 
@@ -58,7 +58,7 @@ fn chains_with_disjoint_support_fail_mixing_diagnostics() -> Result<(), Failure>
 #[test]
 fn split_rank_ess_matches_direct_autocovariance_on_a_drifting_trace() -> Result<(), Failure> {
     let domain = space()?;
-    let traces = [0.0, 0.5].map(|offset| Trace { draws: DMatrix::from_fn(1, 128, |_, draw| nalgebra::convert::<usize, f64>(draw) + offset), progress: Vec::new() });
+    let traces = [0.0, 0.5].map(|offset| Trace { draws: DMatrix::from_fn(1, 128, |_, draw| draw as f64 + offset), progress: Vec::new() });
     let diagnostic = convergence(&domain, &traces)?;
     let found = diagnostic.get(&"x").ok_or(Failure::Missing(Missing::DimensionDiagnostic))?;
     assert_abs_diff_eq!(found.rhat, 1.823_587_321_430_647_5, epsilon = 1.0e-10);
@@ -112,7 +112,7 @@ fn finite_squares_stay_finite_when_scaled_by_residual_degrees_of_freedom() -> Re
 #[case::bias_below(-0.050_001, 0.15, false)]
 #[case::scatter_above(0.0, 0.150_001, false)]
 fn ashrae_monthly_thresholds_are_inclusive_and_two_sided(#[case] nmbe: f64, #[case] cv_rmse: f64, #[case] expected: bool) -> Result<(), Failure> {
-    assert_eq!(calibrated(Fit { nmbe, cv_rmse, non_finite: 0 }, StrictlyPositiveFinite::new(0.05)?, StrictlyPositiveFinite::new(0.15)?), expected);
+    assert_eq!(calibrated(Fit { nmbe, cv_rmse, non_finite: 0 }, as_const!(StrictlyPositiveFinite, 0.05), as_const!(StrictlyPositiveFinite, 0.15)), expected);
     Ok(())
 }
 
@@ -134,9 +134,9 @@ fn bounded_nuts_recovers_truncated_gaussian_moments() -> Result<(), Failure> {
     };
     let traces = calibrate(&domain, &settings, starts.as_view(), density, |_| ControlFlow::Continue(()))?;
     let diagnostics = convergence(&domain, &traces)?;
-    for (row, (key, mean, sigma)) in [("x", 0.0, 1.0), ("y", 3.0, 2.0)].into_iter().enumerate() {
+    [("x", 0.0, 1.0), ("y", 3.0, 2.0)].into_iter().enumerate().try_for_each(|(row, (key, mean, sigma))| -> Result<(), Failure> {
         let values = traces.iter().flat_map(|trace| trace.draws.row(row).into_iter().copied()).collect::<Vec<_>>();
-        let count = nalgebra::convert::<usize, f64>(values.len());
+        let count = values.len() as f64;
         let observed = values.iter().sum::<f64>() / count;
         let variance = values.iter().map(|value| (value - observed).powi(2)).sum::<f64>() / count;
         let expected = 0.291_125_094_772_793 * sigma * sigma;
@@ -145,7 +145,8 @@ fn bounded_nuts_recovers_truncated_gaussian_moments() -> Result<(), Failure> {
         assert_abs_diff_eq!(observed, mean, epsilon = 4.0 * (expected / estimate.ess_bulk).sqrt());
         assert_abs_diff_eq!(variance, expected, epsilon = expected * 0.08);
         assert!(values.iter().all(|&value| mean - sigma < value && value < mean + sigma), "{key} leaves open bounds");
-    }
+        Ok(())
+    })?;
     let bad = DMatrix::from_row_slice(2, 4, &[-1.0, -0.2, 0.4, 0.8, 1.5, 2.4, 3.6, 4.7]);
     let rejected = calibrate(&domain, &settings, bad.as_view(), density, |_| ControlFlow::Continue(()));
     assert_matches!(rejected, Err(errors) if errors.len().get() == 1 && errors.iter().any(|error| matches!(error, StatsError::Start { chain: 0, dimension: 0 })));

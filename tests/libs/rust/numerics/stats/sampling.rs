@@ -3,6 +3,7 @@ use core::num::NonZero;
 use core::range::RangeInclusive;
 
 use approx::assert_abs_diff_eq;
+use itertools::Itertools as _;
 use nalgebra::DMatrix;
 use nonempty_collections::{NEBTreeMap, nebtm};
 use proptest::property_test;
@@ -51,7 +52,7 @@ fn factorial_overflow_is_refused_before_allocation() -> Result<(), Failure> {
     let bounds = Bounds::try_new(RangeInclusive { start: 0.0, last: 1.0 })?;
     let space = NEBTreeMap::try_from_map((0..usize::BITS).map(|index| (index, bounds)).collect()).ok_or(Failure::Missing(Missing::NonemptySpace))?;
     let levels = const { NonZero::new(2).unwrap() };
-    assert_matches!(sample(&space, Design::Factorial { levels }, &mut StdRng::seed_from_u64(42)), Err(StatsError::Factorial { levels: actual, dimensions }) if actual == levels && dimensions.get() == usize::BITS as usize);
+    assert_matches!(sample(&space, Design::Factorial { levels }, &mut StdRng::seed_from_u64(42)), Err(StatsError::Factorial { levels: actual, dimensions }) if actual == levels && dimensions.get() == usize::BITS.strict_cast::<usize>());
     Ok(())
 }
 
@@ -60,16 +61,15 @@ fn latin_hypercube_covers_each_stratum_exactly_once(#[strategy = 1_usize..128] c
     let space = nebtm!["length" => Bounds::try_new(RangeInclusive { start: -4.0, last: 2.0 })?, "width" => Bounds::try_new(RangeInclusive { start: 10.0, last: 16.0 })?];
     let points = sample(&space, Design::LatinHypercube { points: NonZero::new(count).ok_or_else(|| proptest::test_runner::TestCaseError::fail("positive count"))? }, &mut StdRng::seed_from_u64(seed))?;
     proptest::prop_assert_eq!(points.shape(), (2, count));
-    for (index, lower) in [-4.0, 10.0].into_iter().enumerate() {
-        let mut coordinates = points.row(index).iter().copied().collect::<Vec<_>>();
-        coordinates.sort_by(f64::total_cmp);
-        let strata = nalgebra::convert::<usize, f64>(count);
-        for (stratum, coordinate) in coordinates.into_iter().enumerate() {
-            let beginning = nalgebra::convert::<usize, f64>(stratum) * 6.0 / strata + lower;
-            let end = nalgebra::convert::<usize, f64>(stratum + 1) * 6.0 / strata + lower;
+    [-4.0, 10.0].into_iter().enumerate().try_for_each(|(index, lower)| {
+        let strata = count as f64;
+        points.row(index).iter().copied().sorted_by(f64::total_cmp).enumerate().try_for_each(|(stratum, coordinate)| {
+            let beginning = stratum as f64 * 6.0 / strata + lower;
+            let end = (stratum + 1) as f64 * 6.0 / strata + lower;
             proptest::prop_assert!((beginning..end).contains(&coordinate), "dimension {index}, stratum {stratum}, coordinate {coordinate} outside [{beginning},{end})");
-        }
-    }
+            Ok(())
+        })
+    })?;
 }
 
 #[test]

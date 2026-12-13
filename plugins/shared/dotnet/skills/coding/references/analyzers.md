@@ -2,7 +2,25 @@
 
 Covers Roslyn analyzers, which derive diagnostics from bound source, and code actions, which transform immutable document snapshots.
 
-## [01]-[REGISTRATION]
+## [01]-[OWNERSHIP]
+
+Checks go to the first owner able to state them, as each later owner costs a package and its upkeep:
+1. SDK analyzers (`CA`, `IDE`, compiler `CS`) at the severity `AnalysisLevel` and the global config set
+2. Analyzer packages (Meziantou, Roslynator, VS Threading, ErrorProne.NET), one owner per defect and every overlapping rule off
+3. BannedApiAnalyzers for members banned by name, each line stating its replacement
+4. Custom analyzer package for defects no package states: code standards of the libraries a codebase builds on, and traps of its host SDKs
+
+Custom packages take one shape:
+- Folders group analyzers by field (code standards, host SDKs), each field one category the descriptors name
+- One file holds every `DiagnosticDescriptor`, its ID ranges grouped by field
+- Code fixes sit beside their analyzer in a separate assembly, as the analyzer assembly loads into every build and fixes load into the editor alone
+- Banned-symbol lists ship as `buildTransitive` `AdditionalFiles` named `BannedSymbols.*.txt`, a list for libraries alone conditioned on `OutputType`
+- `CompilerVisibleProperty` items in `buildTransitive` props expose MSBuild properties a rule reads through `AnalyzerConfigOptionsProvider`
+- `PrivateAssets="none"` on the BannedApiAnalyzers reference carries it to each consumer with the lists
+- `DiagnosticSuppressor` removes an SDK finding on one construct a generator emits (`CA1034` and `CA1000` on nested union cases), in place of a project-wide `none`
+- ast-grep holds a syntax count no analyzer reports (nesting depth), never a rule reading symbols
+
+## [02]-[REGISTRATION]
 
 Scope of a relationship selects its action:
 - Grammar -> syntax node action
@@ -23,7 +41,7 @@ Compilation-start state holds resolved symbols and compilation-dependent caches,
 - `AnalyzerConfigOptionsProvider` answers per syntax tree and additional file, and global options hold none of those values
 - Severity can skip an analyzer's work, and filtering its produced diagnostics saves none
 
-## [02]-[BINDING]
+## [03]-[BINDING]
 
 Symbols compare through `SymbolEqualityComparer.Default`, or `IncludeNullability` where annotations affect the contract. Generic interfaces match by `OriginalDefinition`, then bind members of each constructed interface:
 
@@ -53,7 +71,7 @@ internal static class Contracts {
 - Name filters reduce candidates, and symbol identity decides a match
 - Incomplete editor input gives missing symbols and invalid operations, and a rule reports only resolved evidence
 
-## [03]-[SCOPES_AND_FLOW]
+## [04]-[SCOPES_AND_FLOW]
 
 Shared facts are collected once at their narrowest common scope, in place of a whole-body walk per operation:
 - `Descendants` and `DescendantsAndSelf` iterate with an explicit stack and enter nested functions, and `OperationWalker` recurses
@@ -67,7 +85,7 @@ Shared facts are collected once at their narrowest common scope, in place of a w
 
 Recursive generic queries need a finite domain: summaries over type parameters and query modes join alternatives to a least fixed point, where a set of constructed types grows with each nested argument. Graph packages supply traversal, strongly connected components, and order.
 
-## [04]-[CACHES]
+## [05]-[CACHES]
 
 Cached facts serve repeated consumers of the same semantic inputs:
 - Keys hold constructed type, query mode, position, and flow continuation wherever one affects the answer
@@ -78,7 +96,7 @@ Cached facts serve repeated consumers of the same semantic inputs:
 - `SyntaxTreeValueProvider` takes no cancellation token and turns a callback exception into a failed lookup
 - Long traversals observe the callback token and propagate its cancellation to Roslyn
 
-## [05]-[EDITS]
+## [06]-[EDITS]
 
 Code actions read semantic facts from their captured snapshot, and diagnostic properties and additional locations hold what a fix consumes. Rewrites keep evaluation count, argument order, conversions, and scope. Findings group by original node in one lookup, and `ReplaceNodes` hands each replacement its rewritten descendants:
 
@@ -103,7 +121,7 @@ internal static class Edits {
 - Equivalence keys name the alternative a user picked, apart from the symbol at one site
 - Edits across documents return a solution action under a provider owning that scope
 
-## [06]-[LOADING]
+## [07]-[LOADING]
 
 Compiler and editor hosts own Roslyn and framework assembly identities, and a target framework states compile-time API alone:
 - Compiler packages are referenced directly with `ExcludeAssets="runtime"`, and `PrivateAssets` stops propagation while runtime files still copy
@@ -112,7 +130,7 @@ Compiler and editor hosts own Roslyn and framework assembly identities, and a ta
 - `ResolveableAssembly="false"` on those rows keeps a consumer's compiler from referencing them
 - Analyzer instances belong to their host, and MEF sharing attributes apply only in a host composing through that container
 
-## [07]-[MEASUREMENT]
+## [08]-[MEASUREMENT]
 
 Analyzer cost is measured on a fresh driver over a compilation parsed, referenced, and generated before timing, as a reused `CompilationWithAnalyzers` returns retained results:
 

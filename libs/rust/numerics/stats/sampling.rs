@@ -34,12 +34,12 @@ where R: Rng + ?Sized {
         match design {
             Design::Random { points } => DMatrix::from_fn(dimensions.get(), points.get(), |_, _| rng.random()),
             Design::LatinHypercube { points } => DMatrix::from_row_iterator(dimensions.get(), points.get(), gen {
-                let strata = nalgebra::convert::<usize, f64>(points.get());
+                let strata = points.get() as f64;
                 for _ in 0..dimensions.get() {
                     let mut permutation = (0..points.get()).collect::<Vec<_>>();
                     permutation.shuffle(rng);
                     for stratum in permutation {
-                        yield (nalgebra::convert::<usize, f64>(stratum) + rng.random::<f64>()) / strata;
+                        yield (stratum as f64 + rng.random::<f64>()) / strata;
                     }
                 }
             }),

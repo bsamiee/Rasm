@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -78,7 +74,7 @@ auto with_selector(std::uint32_t document, rasm_rhino_content_kind kind, auto op
             const CRhRdkSdkContentSelector selector{doc, selected};
             return std::invoke(operate, selector);
         },
-        present(CRhinoDoc::FromRuntimeSerialNumber(document), Refusal::missing),
+        document_of(document),
         content_kinds.decode(kind));
 }
 

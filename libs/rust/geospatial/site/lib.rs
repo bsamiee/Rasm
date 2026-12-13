@@ -1,4 +1,5 @@
-#![feature(float_conversions, try_find)]
+#![feature(explicit_tail_calls, float_conversions, mut_restriction, try_find)]
+#![expect(incomplete_features, reason = "explicit_tail_calls lowers `become` through the incomplete tail-call backend")]
 
 use core::{fmt, iter};
 use std::path::PathBuf;
@@ -126,14 +127,11 @@ impl Serialize for Boundary {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, derive_more::AsRef)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Survey {
-    #[as_ref]
-    courses: Vec<(Line<f64>, Angle, Length)>,
-    #[as_ref]
-    perimeter: Length,
-    #[as_ref]
-    area: Area,
+    pub mut(self) courses: Vec<(Line<f64>, Angle, Length)>,
+    pub mut(self) perimeter: Length,
+    pub mut(self) area: Area,
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -211,9 +209,9 @@ pub fn measure(boundary: &Boundary) -> Survey {
                     .dedup_by(|left, right| left.total_cmp(right).is_eq());
                 Either::Left(
                     breaks
-                        .tuple_windows()
-                        .filter(move |&(start, end)| !overlaps.iter().any(|&(begin, finish)| begin <= start.min(end) && start.max(end) <= finish))
-                        .map(move |(start, end)| Line::new((line.start.x, start), (line.start.x, end))),
+                        .array_windows::<2>()
+                        .filter(move |&[start, end]| !overlaps.iter().any(|&(begin, finish)| begin <= start.min(end) && start.max(end) <= finish))
+                        .map(move |[start, end]| Line::new((line.start.x, start), (line.start.x, end))),
                 )
             } else {
                 Either::Right(iter::once(line))

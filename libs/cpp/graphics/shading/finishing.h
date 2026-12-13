@@ -170,7 +170,7 @@ static inline auto leaked(const float4 color, const float2 point, const float as
     const float time = animation.y;
     const auto lobe = [&](const auto index) {
         const float3 style = unit_draws(pcg(uint3(seed, index, 0U)));
-        const float drift = 0.2F * sin(time * mix(0.2F, 0.6F, style.z) + style.x * 2.0F * M_PI_F);
+        const float drift = 0.2F * sin(time * mix(0.2F, 0.6F, style.z) + style.x * math_tau);
         const float2 delta(from_edge * mix(3.0F, 9.0F, style.y), (at.y - (style.x - 0.5F) - drift) * mix(0.8F, 3.0F, style.z));
         return fast::exp(-length_squared(delta)) * mix(0.25F, 0.75F, style.x);
     };

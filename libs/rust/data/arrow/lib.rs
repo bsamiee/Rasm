@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, error_reporter, option_get_or_try_insert_with, try_blocks_heterogeneous)]
+#![feature(array_try_map, default_field_values, error_reporter, iterator_try_collect, option_get_or_try_insert_with, try_blocks_heterogeneous)]
 
 use core::iter;
 use core::time::Duration;
@@ -13,7 +13,6 @@ use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use arrow::util::display::FormatOptions;
 use arrow_schema::extension::{ExtensionType, Uuid};
-use itertools::Itertools as _;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use newtype_uuid::{TypedUuid, TypedUuidKind};
@@ -53,6 +52,7 @@ where
     U: si::Units<f64> + ?Sized,
 {
     fn field(name: String) -> Field {
+        use itertools::Itertools as _;
         let units = [
             (<D::L as Integer>::I32, U::length::abbreviation()),
             (<D::M as Integer>::I32, U::mass::abbreviation()),
@@ -85,6 +85,10 @@ where C: Column
 {
     fn field(name: String) -> Field { Field::new_list(name, C::field(Field::LIST_FIELD_DEFAULT_NAME.to_owned()), false) }
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const STRICT: CastOptions<'static> = CastOptions { safe: false, format_options: FormatOptions::new() };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -140,11 +144,23 @@ impl ExtensionType for Units {
 #[derive(Debug, thiserror::Error)]
 pub enum TablesError {
     #[error("columns refuse their record types{}", fmt::from_fn(|formatter| .columns.iter().try_for_each(|(column, source)| write!(formatter, "\n{}: {}", column.name(), Report::new(source)))))]
-    Columns { found: SchemaRef, columns: NEVec<(FieldRef, ArrowError)> },
+    Columns { found: SchemaRef, columns: NEVec<(FieldRef, Self)> },
+    #[error("required column is absent")]
+    Absent,
+    #[error("required column holds nulls in {rows} rows")]
+    Nulls { rows: usize },
+    #[error("extension {:?} with metadata {:?} differs from the record's {:?} with metadata {:?}", .found.extension_type_name(), .found.extension_type_metadata(), .expected.extension_type_name(), .expected.extension_type_metadata())]
+    Extension { expected: FieldRef, found: FieldRef },
+    #[error("{found} does not conform to {expected}")]
+    Shape { expected: DataType, found: DataType },
+    #[error("member {}", .field.name())]
+    Member { field: FieldRef, source: Box<Self> },
     #[error("record holds no uuid key column {column}")]
     KeyColumn { column: String },
     #[error("instant {at} precedes the Unix epoch a version 7 key encodes")]
     Key { at: Timestamp, source: jiff::Error },
+    #[error(transparent)]
+    Arrow(#[from] ArrowError),
     #[error(transparent)]
     Records(#[from] serde_arrow::Error),
     #[error(transparent)]
@@ -175,7 +191,7 @@ where T: DeserializeOwned {
             column(field, batch.schema_ref().fields(), batch.columns(), batch.num_rows())
                 .and_then(|column| match (!field.is_nullable()).then(|| column.logical_null_count()) {
                     None | Some(0) => Ok(column),
-                    Some(nulls) => Err(ArrowError::InvalidArgumentError(format!("required column holds nulls in {nulls} rows"))),
+                    Some(rows) => Err(TablesError::Nulls { rows }),
                 })
                 .map_err(|source| (Arc::clone(field), source))
         })
@@ -185,9 +201,8 @@ where T: DeserializeOwned {
     Ok(serde_arrow::from_arrow(schema.fields(), &columns)?)
 }
 
-fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -> Result<ArrayRef, ArrowError> {
-    const STRICT: CastOptions<'static> = CastOptions { safe: false, format_options: FormatOptions::new() };
-    fn conformed(expected: &Field, found: &Field, array: &ArrayRef) -> Result<ArrayRef, ArrowError> {
+fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -> Result<ArrayRef, TablesError> {
+    fn conformed(expected: &Field, found: &Field, array: &ArrayRef) -> Result<ArrayRef, TablesError> {
         const fn item(data_type: &DataType) -> Option<&FieldRef> {
             match data_type {
                 DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) | DataType::LargeListView(item) | DataType::FixedSizeList(item, _) => Some(item),
@@ -201,13 +216,16 @@ fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -
         let [into, from] = [expected, found].map(|side| (side.extension_type_name(), side.extension_type_metadata().filter(|metadata| !metadata.is_empty())));
         match (expected.data_type(), array.data_type()) {
             (target, DataType::Null) if from == (None, None) || from == into => Ok(new_null_array(target, array.len())),
-            _ if from != into => Err(ArrowError::SchemaError(format!("extension {from:?} differs from the record's {into:?}"))),
+            _ if from != into => Err(TablesError::Extension { expected: Arc::new(expected.clone()), found: Arc::new(found.clone()) }),
             (target, source) if target == source => Ok(Arc::clone(array)),
             (_, DataType::Dictionary(_, values)) if values.is_nested() => conformed(expected, found, &cast_with_options(array, values, &STRICT)?),
             (_, DataType::RunEndEncoded(_, values)) if values.data_type().is_nested() => conformed(expected, found, &cast_with_options(array, values.data_type(), &STRICT)?),
             (DataType::Struct(fields), DataType::Struct(_)) => {
                 let structs = array.as_struct();
-                let columns = fields.iter().map(|field| column(field, structs.fields(), structs.columns(), structs.len())).collect::<Result<Vec<_>, _>>()?;
+                let columns = fields
+                    .iter()
+                    .map(|field| column(field, structs.fields(), structs.columns(), structs.len()).map_err(|source| TablesError::Member { field: Arc::clone(field), source: Box::new(source) }))
+                    .try_collect::<Vec<_>>()?;
                 Ok(Arc::new(StructArray::try_new_with_length(fields.clone(), columns, structs.nulls().cloned(), structs.len())?))
             }
             (DataType::Map(entries, sorted), DataType::Map(_, order))
@@ -224,7 +242,7 @@ fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -
             (target, source) if let (Some(item), Some(found_item)) = (item(target), item(source)) => {
                 let visible = array.as_list_opt::<i32>().is_none_or(whole) && array.as_list_opt::<i64>().is_none_or(whole);
                 let data = if visible { array.to_data() } else { take(array, &UInt64Array::from_iter_values((0..).take(array.len())), None)?.to_data() };
-                let items = data.child_data().iter().map(|child| conformed(item, found_item, &make_array(child.clone())).map(|values| values.to_data())).collect::<Result<Vec<_>, _>>()?;
+                let items = data.child_data().iter().map(|child| conformed(item, found_item, &make_array(child.clone())).map(|values| values.to_data())).try_collect::<Vec<_>>()?;
                 let listed = match source {
                     DataType::LargeList(_) => DataType::LargeList(Arc::clone(item)),
                     DataType::ListView(_) => DataType::ListView(Arc::clone(item)),
@@ -232,17 +250,17 @@ fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -
                     DataType::FixedSizeList(_, size) => DataType::FixedSizeList(Arc::clone(item), *size),
                     _ => DataType::List(Arc::clone(item)),
                 };
-                cast_with_options(&make_array(data.into_builder().data_type(listed).child_data(items).build()?), target, &STRICT)
+                Ok(cast_with_options(&make_array(data.into_builder().data_type(listed).child_data(items).build()?), target, &STRICT)?)
             }
             (target, source) if source.is_nested() || item(target).is_some_and(|item| item.extension_type_name().is_some()) =>
-                Err(ArrowError::CastError(format!("{source} does not conform to {target}"))),
-            (target, _) => cast_with_options(array, target, &STRICT),
+                Err(TablesError::Shape { expected: target.clone(), found: source.clone() }),
+            (target, _) => Ok(cast_with_options(array, target, &STRICT)?),
         }
     }
     match iter::zip(found, columns).find(|(field, _)| field.name() == expected.name()) {
         Some((field, array)) => conformed(expected, field, array),
         None if expected.is_nullable() => Ok(new_null_array(expected.data_type(), rows)),
-        None => Err(ArrowError::SchemaError(format!("required column {} is absent", expected.name()))),
+        None => Err(TablesError::Absent),
     }
 }
 

@@ -2,13 +2,14 @@ use core::{assert_matches, iter};
 use std::collections::{BTreeMap, BTreeSet};
 
 use itertools::Itertools as _;
-use nonempty_collections::NEBTreeSet;
+use nonempty_collections::nebts;
+use petgraph::acyclic::Acyclic;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use proptest::prelude::{BoxedStrategy, Just, Strategy as _};
 use proptest::prop_oneof;
 use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state_machine};
-use rasm_dependency_graph::{DependencyError, Evaluation, Inputs, Refusal, connect, disconnect, evaluation, remove};
+use rasm_dependency_graph::{DependencyError, Inputs, Refusal, connect, disconnect, evaluation, remove};
 
 use crate::Failure;
 
@@ -29,45 +30,35 @@ struct GraphModel {
 }
 
 impl GraphModel {
-    fn would_cycle(&self, proposed: &[(usize, usize)], inputs: Inputs) -> bool {
-        let replaced_targets: BTreeSet<usize> = match inputs {
+    fn connected(&self, edges: &[(usize, usize, usize)], inputs: Inputs) -> Option<Self> {
+        let replaced = match inputs {
             Inputs::Extend => BTreeSet::new(),
-            Inputs::Replace => proposed.iter().map(|&(_, target)| target).collect(),
+            Inputs::Replace => edges.iter().map(|&(_, target, _)| target).collect(),
         };
-        let mut adj: BTreeMap<usize, Vec<usize>> = self.nodes.iter().map(|&node| (node, Vec::new())).collect();
-        self.edges.values().filter(|&&(_, target)| !replaced_targets.contains(&target)).for_each(|&(source, target)| adj.entry(source).or_default().push(target));
-        for &(source, target) in proposed {
-            adj.entry(source).or_default().push(target);
-        }
-        let mut indegree: BTreeMap<usize, usize> = self.nodes.iter().map(|&node| (node, 0)).collect();
-        adj.values().flatten().for_each(|target| {
-            indegree.entry(*target).and_modify(|count| *count += 1);
-        });
+        let proposed = self
+            .edges
+            .iter()
+            .map(|(&id, &arc)| (id, arc))
+            .filter(|&(_, (_, target))| !replaced.contains(&target))
+            .chain(edges.iter().map(|&(source, target, id)| (id, (source, target))))
+            .collect::<BTreeMap<_, _>>();
+        let adjacency = proposed.values().copied().into_group_map();
         let decrement_to_zero = |count: &mut usize| {
             *count -= 1;
             *count == 0
         };
-        let mut ready: Vec<usize> = indegree.iter().filter(|&(_, &deg)| deg == 0).map(|(&node, _)| node).collect();
-        let mut visited = 0_usize;
-        while let Some(node) = ready.pop() {
-            visited += 1;
-            ready.extend(adj.get(&node).into_iter().flatten().copied().filter(|target| indegree.get_mut(target).is_some_and(decrement_to_zero)));
-        }
-        visited != self.nodes.len()
-    }
-
-    fn apply_connect(&mut self, edges: &[(usize, usize, usize)], inputs: Inputs) {
-        self.next_id += edges.len();
-        let all_present = edges.iter().all(|&(source, target, _)| self.nodes.contains(&source) && self.nodes.contains(&target));
-        let pairs: Vec<(usize, usize)> = edges.iter().map(|&(source, target, _)| (source, target)).collect();
-        if !all_present || self.would_cycle(&pairs, inputs) {
-            return;
-        }
-        if inputs == Inputs::Replace {
-            let targets: BTreeSet<usize> = pairs.iter().map(|&(_, target)| target).collect();
-            self.edges.retain(|_, (_, target)| !targets.contains(target));
-        }
-        self.edges.extend(edges.iter().map(|&(source, target, id)| (id, (source, target))));
+        (edges.iter().all(|&(source, target, _)| self.nodes.contains(&source) && self.nodes.contains(&target))
+            && gen {
+                let mut indegree = self.nodes.iter().map(|&node| (node, proposed.values().filter(|&&(_, target)| target == node).count())).collect::<BTreeMap<_, _>>();
+                let mut ready = indegree.iter().filter(|&(_, &deg)| deg == 0).map(|(&node, _)| node).collect::<Vec<_>>();
+                while let Some(node) = ready.pop() {
+                    yield node;
+                    ready.extend(adjacency.get(&node).into_iter().flatten().copied().filter(|target| indegree.get_mut(target).is_some_and(decrement_to_zero)));
+                }
+            }
+            .count()
+                == self.nodes.len())
+        .then(|| Self { nodes: self.nodes.clone(), edges: proposed, next_id: self.next_id })
     }
 }
 
@@ -88,24 +79,21 @@ impl ReferenceStateMachine for ModelRef {
         prop_oneof![5 => connect_step, 2 => disconnect_step, 1 => remove_step].boxed()
     }
 
-    fn apply(mut state: Self::State, transition: &Self::Transition) -> Self::State {
+    fn apply(state: Self::State, transition: &Self::Transition) -> Self::State {
         match transition {
-            Step::Connect { edges, inputs } => state.apply_connect(edges, *inputs),
-            Step::Disconnect(index) =>
-                if let Some(&key) = state.edges.keys().nth(*index) {
-                    state.edges.remove(&key);
-                },
-            Step::Remove(node) =>
-                if state.nodes.remove(node) {
-                    state.edges.retain(|_, &mut (source, target)| source != *node && target != *node);
-                },
+            Step::Connect { edges, inputs } => GraphModel { next_id: state.next_id + edges.len(), ..state.connected(edges, *inputs).unwrap_or(state) },
+            Step::Disconnect(index) => GraphModel { edges: state.edges.into_iter().enumerate().filter(|&(position, _)| position != *index).map(|(_, entry)| entry).collect(), ..state },
+            Step::Remove(node) => GraphModel {
+                nodes: &state.nodes - &BTreeSet::from([*node]),
+                edges: state.edges.into_iter().filter(|&(_, (source, target))| source != *node && target != *node).collect(),
+                ..state
+            },
         }
-        state
     }
 }
 
 struct LiveGraph {
-    eval: Evaluation<usize, usize>,
+    eval: Acyclic<StableDiGraph<usize, usize>>,
     handles: Vec<NodeIndex>,
     edge_ids: BTreeMap<usize, EdgeIndex>,
 }
@@ -185,11 +173,9 @@ fn connect_rolls_back_partial_batch_on_cycle_and_refuses_missing_nodes() -> Resu
     assert_eq!(network.edge_references().map(|edge| *edge.weight()).sorted().collect_vec(), vec![1, 5], "live edges reflect replacement");
     let ghost_a = NodeIndex::new(99);
     let ghost_b = NodeIndex::new(100);
-    let mut expected_missing = NEBTreeSet::new(ghost_a);
-    expected_missing.insert(ghost_b);
     assert_eq!(
         connect(&mut network, [(ghost_a, ghost_b, 9)], Inputs::Extend),
-        Err(DependencyError::Refused { reason: Refusal::Missing, nodes: expected_missing }),
+        Err(DependencyError::Refused { reason: Refusal::Missing, nodes: nebts![ghost_a, ghost_b] }),
         "all missing endpoints are reported together",
     );
     assert_eq!(remove(&mut network, ghost_a), None, "removing absent node returns None");

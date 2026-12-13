@@ -37,7 +37,8 @@ Use [Infrastructure](Infrastructure.md) for cache services and CI download cache
 Dispatch Host tests with the Nx test host (`rhino`, `blender`, `metal`) or `rhino-windows`.
 
 - Mac suites run on Forge's login-session runner, labeled by Nx host name, beside licensed Rhino, Blender windows, and the GPU
-- `blender` runs the headless suites, then the `ui` configuration, and `metal` restores the .NET workloads its projects declare
+- `blender` runs the headless suites, then the `ui` configuration
+- `metal` configures Xcode presets, runs the .NET, C++ CTest, and Swift Metal suites, then builds and checks its `bench:host` benchmarks
 - `rhino-windows` installs the matching Rhino release on `windows-2025` and licenses it with the core-hour billing token
 - Mac runs keep untracked caches between runs, and each suite waits for its earlier run
 

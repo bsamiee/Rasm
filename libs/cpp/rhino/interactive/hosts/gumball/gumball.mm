@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "rhino/interactive/gumball.h"
 
 #include <boost/scope/scope_exit.hpp>
@@ -365,9 +361,7 @@ public:
             break;
         case gb_menu_align_to_view: {
             ON_Plane camera;
-            if (view->ActiveViewport().VP().GetCameraFrame(camera)) {
-                align(camera);
-            }
+            align(view->ActiveViewport().VP().GetCameraFrame(camera) ? camera : ON_Plane::UnsetPlane);
             break;
         }
         case gb_menu_snappyon:
@@ -523,9 +517,8 @@ auto set_scale_by(CRhinoGumballFrame& frame, const CRhinoObject& object, double 
 auto set_scale(CRhinoGumballFrame& frame, const std::vector<std::reference_wrapper<const CRhinoObject>>& objects, double tolerance) -> void {
     const bool needed = frame.m_scale_grip_distance.IsZero() && !objects.empty();
     const bool measured = needed && objects.size() == 1U && std::apply([&](auto... set) { return (... || set_scale_by(frame, objects.front(), tolerance, set)); }, scales);
-    if (needed && !measured) {
-        frame.SetScaleFromBoundingBox(ON_Plane{frame.m_plane}, box_in(frame.m_plane, objects));
-    }
+    std::ranges::for_each(needed && !measured ? std::optional{box_in(frame.m_plane, objects)} : std::nullopt,
+        [&frame](const ON_BoundingBox& box) { return frame.SetScaleFromBoundingBox(ON_Plane{frame.m_plane}, box); });
 }
 
 auto frame_for(const CRhinoDoc& document, const std::vector<std::reference_wrapper<const CRhinoObject>>& objects, std::optional<ON_Plane> stated) -> std::expected<rasm_rhino_gumball_frame, Refusal> {
@@ -620,7 +613,7 @@ auto end_of(Dragger& dragger, const CRhinoGetPoint& getter, const input::Drag_re
         }};
     }
     }
-    std::unreachable();
+    unreachable_enumerator();
 }
 
 auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame frame, const std::vector<std::reference_wrapper<const CRhinoObject>>& objects)
@@ -641,16 +634,14 @@ auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame 
                 contain([&document] { document.Redraw(); });
             }};
             dragger.Enable(document.RuntimeSerialNumber());
-            std::optional<std::expected<rasm_rhino_gumball_drag, Refusal>> ended;
-            const auto _ = std::ranges::find_if(std::views::iota(0U), [&](unsigned int) {
+            const auto step = [&] {
                 input::Defined_drag getter{dragger};
                 getter.SetDocument(document.RuntimeSerialNumber());
                 getter.AcceptNothing();
                 const auto answer = getter.get(scene::Clock::now);
-                ended = answer ? end_of(dragger, getter, *answer) : std::optional{std::expected<rasm_rhino_gumball_drag, Refusal>{std::unexpected{answer.error()}}};
-                return ended.has_value();
-            });
-            return *std::move(ended);
+                return answer ? end_of(dragger, getter, *answer) : std::optional{std::expected<rasm_rhino_gumball_drag, Refusal>{std::unexpected{answer.error()}}};
+            };
+            return input::settle(step);
         });
 }
 

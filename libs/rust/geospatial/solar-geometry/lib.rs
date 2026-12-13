@@ -1,4 +1,4 @@
-#![feature(float_conversions, iter_array_chunks)]
+#![feature(const_array, const_closures, const_trait_impl, float_conversions, iter_array_chunks, iterator_try_collect, nonzero_strict_ops)]
 
 use core::range::Range;
 
@@ -157,4 +157,4 @@ pub use dome::{Patch, bin, patches, sector};
 pub use envelope::{Envelope, envelope};
 pub use events::{events, path, sampled, windows};
 #[cfg(feature = "proximity")]
-pub use exposure::{Sensor, SkyMeasure, incidence, sky_view, sun_hours};
+pub use exposure::{Occlusion, Sensor, SkyMeasure};

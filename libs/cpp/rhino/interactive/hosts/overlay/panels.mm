@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "rhino/interactive/hosts/overlay/panels.hpp"
 
 #include <boost/scope/scope_fail.hpp>
@@ -242,9 +238,8 @@ struct Panels final : public CRhinoMouseCallback {
             const auto shown = overlay.lock();
             CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
             auto* const viewport = found == nullptr ? nullptr : &found->ActiveViewport();
-            if (shown && viewport != nullptr && shown->shows(*viewport) && respond(*shown, CRhinoMouseEventArgs{point.x, point.y, button, viewport})) {
-                found->Redraw();
-            }
+            const bool redrawn = shown && viewport != nullptr && shown->shows(*viewport) && respond(*shown, CRhinoMouseEventArgs{point.x, point.y, button, viewport});
+            std::ranges::for_each(borrowed(redrawn ? found : nullptr), [](CRhinoView& routed) { routed.Redraw(); });
         });
     }
 
@@ -292,9 +287,7 @@ auto rebuild_grids(Overlay& overlay, Panels& panels, std::vector<std::vector<Slo
         const auto grid = created ? std::make_shared<Panel>(overlay) : *kept;
         grid->assign(std::move(group));
         const bool adopted = created && adopt(overlay.binding, grid);
-        if (adopted) {
-            fresh_adopted.push_back(grid);
-        }
+        std::ranges::for_each(adopted ? std::optional{grid} : std::nullopt, [&fresh_adopted](const std::shared_ptr<Panel>& made) { fresh_adopted.push_back(made); });
         return !created || adopted ? grid : nullptr;
     }) | std::ranges::to<std::vector>();
     std::erase(next_grids, nullptr);

@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -13,6 +9,7 @@
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
+#include "rhino/core/interop.hpp"
 #include "rhino/core/status.hpp"
 #include "rhino/viewport/display.h"
 
@@ -75,15 +72,15 @@ auto read_hits(CRhinoView& view, std::span<const rasm_rhino_screen_point> locati
 extern "C" rasm_rhino_status rasm_rhino_view_visible_read(uint32_t view, const rasm_rhino_viewport_rectangle* _Nullable region, void* ids) noexcept {
     return boundary(
         [view, region](ON_SimpleArray<ON_UUID>& output) {
-            return present(CRhinoView::FromRuntimeSerialNumber(view), Refusal::missing)
-                .and_then([region](CRhinoView& found) { return visible(found, borrowed(region)); })
-                .transform([&output](ON_SimpleArray<ON_UUID> values) { output = std::move(values); });
+            return view_of(view).and_then([region](CRhinoView& found) { return visible(found, borrowed(region)); }).transform([&output](ON_SimpleArray<ON_UUID> values) {
+                output = std::move(values);
+            });
         },
         borrowed(static_cast<ON_SimpleArray<ON_UUID>*>(ids)));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_view_hits_read(uint32_t view, const rasm_rhino_screen_point* _Nullable points, rasm_rhino_screen_hit* _Nullable hits, size_t count) noexcept {
-    return boundary([=] { return build_from(read_hits, present(CRhinoView::FromRuntimeSerialNumber(view), Refusal::missing), elements_of(points, count), elements_of(hits, count)); });
+    return boundary([=] { return build_from(read_hits, view_of(view), elements_of(points, count), elements_of(hits, count)); });
 }
 
 }

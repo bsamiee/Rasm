@@ -73,7 +73,7 @@ pub fn slice<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, lengths: [Non
 
 pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Region, tolerance: StrictlyPositiveFinite) -> Result<Vec<(Polyline<{ Closure::Open }>, Option<i32>)>, PlanarError> {
     let Polyline { outline: IndexedPolyline { polyline: path, spatial_index }, lengths } = polyline;
-    let shape = region.as_ref();
+    let shape = &region.shape;
     let (reach, total) = (tolerance.get(), *lengths.last());
     let cuts = spatial_index
         .bounds()
@@ -94,13 +94,13 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
         .dedup_by(|before, after| (after - before).abs() <= reach)
         .collect_vec();
     let spans = match (CLOSURE, cuts.as_slice()) {
-        (Closure::Open, _) => iter::once(0.0).chain(cuts.iter().copied()).chain([total]).tuple_windows().collect_vec(),
-        (Closure::Closed, []) => vec![(0.0, total)],
-        (Closure::Closed, [first, ..]) => cuts.iter().copied().chain([first + total]).tuple_windows().collect_vec(),
+        (Closure::Open, _) => iter::once(0.0).chain(cuts.iter().copied()).chain([total]).array_windows().collect_vec(),
+        (Closure::Closed, []) => vec![[0.0, total]],
+        (Closure::Closed, [first, ..]) => cuts.iter().copied().chain([first + total]).array_windows().collect_vec(),
     };
     spans
         .into_iter()
-        .filter_map(|(start, end)| {
+        .filter_map(|[start, end]| {
             sliced(polyline, [start, end], tolerance)
                 .map(|piece| {
                     piece.map(|piece| {
@@ -116,25 +116,29 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
 #[must_use]
 pub fn clearance(region: &Region, point: Point2<f64>, tolerance: StrictlyPositiveFinite) -> Option<Clearance> {
     (point.x.is_finite() && point.y.is_finite()).then_some(())?;
-    let shape = region.as_ref();
+    let shape = &region.shape;
     let at = Vector2::new(point.x, point.y);
     let mut best: Option<(&IndexedPolyline<f64>, usize, Vector2<f64>, f64)> = None;
-    shape.plines_index.visit_neighbors(point.x, point.y, &mut |index: usize, squared: f64| {
-        if best.is_some_and(|(_, _, _, nearest)| squared > nearest) {
-            Control::Break(())
-        } else {
+    shape.plines_index.visit_neighbors(point.x, point.y, &mut |index: usize, squared: f64| match best {
+        Some((_, _, _, nearest)) if squared > nearest => Control::Break(()),
+        Some(_) | None => {
             let outline = boundary(shape, index);
             let (closest, near, distance) = nearest(outline, at, tolerance);
-            if best.is_none_or(|(_, _, _, nearest)| distance < nearest) {
-                best = Some((outline, closest, near, distance));
-            }
+            best = best.filter(|&(_, _, _, nearest)| distance >= nearest).or(Some((outline, closest, near, distance)));
             Control::Continue
         }
     });
     best.map(|(outline, index, near, squared)| {
         let distance = squared.sqrt();
         let inside = distance > 0.0 && shape.plines_index.query_iter(point.x, point.y, point.x, point.y).map(|ring| boundary(shape, ring).polyline.winding_number(at)).sum::<i32>() != 0;
-        Clearance { point: Point2::new(near.x, near.y), tangent: tangent(segment(&outline.polyline, index), near), distance: if inside { -distance } else { distance } }
+        Clearance {
+            point: Point2::new(near.x, near.y),
+            tangent: tangent(segment(&outline.polyline, index), near),
+            distance: match distance {
+                magnitude if inside => -magnitude,
+                magnitude => magnitude,
+            },
+        }
     })
 }
 
@@ -146,10 +150,9 @@ fn nearest(outline: &IndexedPolyline<f64>, at: Vector2<f64>, tolerance: Strictly
         (index, near, math::dist_squared(near, at))
     };
     let mut closest = projected(0);
-    spatial_index.visit_neighbors(at.x, at.y, &mut |index: usize, squared: f64| {
-        if squared > closest.2 {
-            Control::Break(())
-        } else {
+    spatial_index.visit_neighbors(at.x, at.y, &mut |index: usize, squared: f64| match squared {
+        beyond if beyond > closest.2 => Control::Break(()),
+        _ => {
             closest = cmp::min_by(closest, projected(index), |left, right| left.2.total_cmp(&right.2));
             Control::Continue
         }
@@ -190,19 +193,23 @@ fn located<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, length: f64, to
 fn sliced<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, [from, to]: [f64; 2], tolerance: StrictlyPositiveFinite) -> Result<Option<Polyline<{ Closure::Open }>>, PlanarError> {
     let path = &polyline.outline.polyline;
     let (reach, total) = (tolerance.get(), *polyline.lengths.last());
-    let ([start, end], inverted, whole) = match CLOSURE {
-        Closure::Open => (cmp::minmax_by(from.clamp(0.0, total), to.clamp(0.0, total), f64::total_cmp), to < from, false),
+    let (start, end, inverted) = match CLOSURE {
+        Closure::Open => {
+            let [start, end] = cmp::minmax_by(from.clamp(0.0, total), to.clamp(0.0, total), f64::total_cmp);
+            (start, Some(end), to < from)
+        }
         Closure::Closed => {
             let span = (to - from).rem_euclid(total);
-            ([from, from + span], false, (to - from).abs() > reach && (span <= reach || span >= total - reach))
+            (from, ((to - from).abs() <= reach || (reach < span && span < total - reach)).then_some(from + span), false)
         }
     };
     let (start_index, start_point, _) = located(polyline, start, tolerance);
-    let view = if whole {
-        PlineViewData::from_new_start(path, start_point, start_index, reach)
-    } else {
-        let (end_index, end_point, _) = located(polyline, end, tolerance);
-        PlineViewData::from_slice_points(path, start_point, start_index, end_point, end_index, reach)
+    let view = match end {
+        None => PlineViewData::from_new_start(path, start_point, start_index, reach),
+        Some(end) => {
+            let (end_index, end_point, _) = located(polyline, end, tolerance);
+            PlineViewData::from_slice_points(path, start_point, start_index, end_point, end_index, reach)
+        }
     };
     view.map_or(Ok(None), |view| surviving::<{ Closure::Open }>(PlineViewData { inverted_direction: inverted, ..view }.view(path).iter_vertexes(), tolerance).map(|kept| kept.map(measured)))
 }

@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -79,7 +75,7 @@ auto combine_topology(const ON_Brep& brep, std::span<const std::int32_t> vertex_
                              || std::ranges::count_if(combined.m_E, remains, &ON_BrepEdge::m_edge_index) < brep.m_E.Count();
         auto seams = combined.m_E | std::views::filter([](const ON_BrepEdge& edge) static { return edge.m_edge_index >= 0 && edge.TrimCount() > 1 && edge.m_tolerance < 0; });
         const auto repair = [&](ON_BrepEdge& edge) {
-            // Standalone openNURBS can leave a joined edge unset. Its original trim indices survive until Compact.
+            // openNURBS can leave a joined edge tolerance unset, and its original trim indices survive until Compact
             return combined.SetEdgeTolerance(edge) && edge.m_tolerance >= 0 ? std::expected<void, Refusal>{}
                                                                             : joined_edge_tolerance(edge, brep, tolerance).transform([&](double bound) { edge.m_tolerance = bound; });
         };

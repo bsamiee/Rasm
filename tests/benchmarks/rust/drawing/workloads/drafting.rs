@@ -11,9 +11,9 @@ use rasm_bench::{assert_digest, digest_chunks, must};
 use rasm_drafting::dimensions::{self, Arrangement, Dimension, Linear, Measure, Orientation};
 use rasm_drafting::notation::{self, Decimal, Increment, Subdivision};
 use rasm_drafting::{Annotation, Arrowhead, Cell, Column, Content, Drawing, Head, IncludedAngle, Label, Lettering, Style, Table, Terminator, Typesetter, draw, leaders};
-use rasm_drawing::{Cmyk, Color, Element, Pen, Placement, PositiveLength, Side, Width};
+use rasm_drawing::{Cmyk, Color, Element, Pen, Placement, PositiveLength, Side};
 use rust_decimal::Decimal as Dec;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::millimeter;
@@ -44,21 +44,21 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         let body = (0..count).map(|row| [format!("D{row:04}"), format!("L{:02}", row % 25), format!("T{:03}", row % 200), format!("{} mm", 800 + 50 * (row % 12))]).collect::<Vec<_>>();
         let cell = |content: &str| Cell { content: Content::Label(Label { content: Arc::from(content), .. }), .. };
         let rows = NEVec::from((header.iter().map(|text| cell(text)).collect::<Vec<_>>(), body.iter().map(|row| row.iter().map(|text| cell(text)).collect::<Vec<_>>()).collect::<Vec<_>>()));
-        let fixed = |width| Column { width: Some(must(Width::try_new(width))), .. };
+        let fixed = |width| Column { width: Some(must(PositiveFinite::new(width))), .. };
         let columns = match pagination {
             Pagination::Continuous => nev![fixed(15.0), fixed(15.0), fixed(15.0), fixed(20.0)],
             Pagination::Folded => nev![Column { .. }, fixed(15.0), Column { .. }, fixed(20.0)],
         };
         let height = match pagination {
             Pagination::Continuous => None,
-            Pagination::Folded => Some(must(Width::try_new(40.0))),
+            Pagination::Folded => Some(must(PositiveFinite::new(40.0))),
         };
         let rules = EnumMap::from_fn(|_| Some(pen(0.2)));
         let table = Annotation::Table(Box::new(Table { at: Point::ORIGIN, columns, rows, header: 1, rules, height }));
         Prepared::new(
             move || value(draw(&mut setter, black_box(&style), Placement::default(), [black_box(&table)])),
             |drawing| {
-                let mut pages = drawing.mask.contours().iter().map(|contour| contour.path.bounding_box()).collect::<Vec<_>>();
+                let mut pages = drawing.mask.contours.iter().map(|contour| contour.path.bounding_box()).collect::<Vec<_>>();
                 pages.sort_unstable_by(|left, right| left.x0.total_cmp(&right.x0));
                 match pagination {
                     Pagination::Continuous => {
@@ -111,20 +111,20 @@ fn typesetter() -> Typesetter {
     value(Typesetter::new(fonts, [(GenericFamily::SansSerif, Arc::from("Libertinus Serif"))], []))
 }
 
-fn pen(width: f64) -> Pen { Pen { width: must(Width::try_new(width)), color: Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 100 }), .. } }
+fn pen(width: f64) -> Pen { Pen { width: must(PositiveFinite::new(width)), color: Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 100 }), .. } }
 
 fn style() -> Style {
     let pen = pen(0.2);
     let terminator =
-        Terminator { size: must(Width::try_new(3.0)), head: Head::Arrow { angle: must(IncludedAngle::try_new(Angle::new::<degree>(20.0))), arrowhead: Arrowhead::Filled }, pen: pen.clone() };
+        Terminator { size: must(PositiveFinite::new(3.0)), head: Head::Arrow { angle: must(IncludedAngle::try_new(Angle::new::<degree>(20.0))), arrowhead: Arrowhead::Filled }, pen: pen.clone() };
     Style {
         lettering: Lettering { family: FontFamily::Single(GenericFamily::SansSerif.into()), size: must(StrictlyPositiveFinite::new(1.0)), color: pen.color.clone(), .. },
         pen,
-        gap: must(Width::try_new(0.5)),
+        gap: must(PositiveFinite::new(0.5)),
         linear: notation::Linear::Decimal { unit: notation::Unit::<Length>::new::<millimeter>(), decimal: Decimal { increment: must(Increment::try_new(Dec::new(1, 1))), .. }, .. },
         angular: notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: Decimal { increment: must(Increment::try_new(Dec::ONE)), .. } },
-        dimension: dimensions::Style { terminator: terminator.clone(), orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), overshoot: must(Width::try_new(1.5)), .. },
-        leader: leaders::Style { terminator: terminator.clone(), landing: must(Width::try_new(3.0)) },
+        dimension: dimensions::Style { terminator: terminator.clone(), orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), overshoot: must(PositiveFinite::new(1.5)), .. },
+        leader: leaders::Style { terminator: terminator.clone(), landing: must(PositiveFinite::new(3.0)) },
         arrow: terminator,
         unit: must(PositiveLength::try_new(Length::new::<millimeter>(1.0))),
         tolerance: tolerance(),

@@ -111,11 +111,11 @@ fn press_authoring_declares_pdfx_and_embeds_four_channel_output_intent(#[case] l
     let raw = lopdf::Document::load_mem(pdf.data().as_ref())?;
     assert_eq!(raw.version, version);
     let intents = raw.catalog()?.get_deref(b"OutputIntents", &raw)?.as_array()?;
-    let output_intents = intents.iter().map(|reference| raw.dereference(reference)?.1.as_dict()).collect::<Result<Vec<_>, _>>()?;
+    let output_intents = intents.iter().map(|reference| raw.dereference(reference)?.1.as_dict()).try_collect::<Vec<_>>()?;
     let press = output_intents.into_iter().find(|entry| entry.get(b"S").and_then(lopdf::Object::as_name).ok() == Some(b"GTS_PDFX")).ok_or(Failure::Missing(Missing::PdfXOutputIntent))?;
     let profile = press.get_deref(b"DestOutputProfile", &raw)?.as_stream()?;
     assert_eq!(profile.dict.get(b"N")?.as_i64()?, 4);
-    assert_eq!(profile.get_plain_content()?.as_slice(), AsRef::<[u8]>::as_ref(&intent));
+    assert_eq!(profile.get_plain_content()?.as_slice(), &*intent.data);
     assert_matches!(&validate(&pdf, [Standard::Press(level)])?, [Verdict::Press(result)] if result.level == level && result.is_compliant);
     Ok(())
 }
@@ -176,9 +176,10 @@ fn claims_report_each_unsupported_identification() -> Result<(), Failure> {
             <rdf:Description xmlns:u="http://www.aiim.org/pdfua/ns/id/" u:part="7"/>
         </rdf:RDF>"#,
     )?;
-    let Err(PdfError::Refused(errors)) = claims(&fixture) else {
-        return Err(Failure::Missing(Missing::UnsupportedIdentificationRefusals));
-    };
+    let errors = match claims(&fixture) {
+        Err(PdfError::Refused(errors)) => Ok(errors),
+        _ => Err(Failure::Missing(Missing::UnsupportedIdentificationRefusals)),
+    }?;
     assert_eq!(errors.len().get(), 2);
     assert_matches!(&errors[0], (rasm_pdf::Subject::Metadata, PdfError::Claim { family: rasm_pdf::Family::Archival, claim }) if claim.as_ref() == "99Z");
     assert_matches!(&errors[1], (rasm_pdf::Subject::Metadata, PdfError::Claim { family: rasm_pdf::Family::Accessibility, claim }) if claim.as_ref() == "7");

@@ -20,11 +20,9 @@ bench   = false
 [dependencies]
 rayon        = { workspace = true }
 thiserror    = { workspace = true }
-derive_more  = { workspace = true }
 itertools    = { workspace = true }
 nutype       = { workspace = true }
 faer         = { workspace = true }
-nalgebra     = { workspace = true }
 ndarray      = { workspace = true, public = true }
 num-complex  = { workspace = true, public = true }
 uom          = { workspace = true, public = true }

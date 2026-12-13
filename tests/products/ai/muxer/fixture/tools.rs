@@ -4,6 +4,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use clap::ValueEnum;
+use futures::future::OptionFuture;
+use futures::{StreamExt as _, TryStreamExt as _, stream};
 use rmcp::handler::server::tool::{InputResponses, ToolCallContext, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -67,12 +69,14 @@ impl Fixture {
     async fn slow(Parameters(Slow { millis, steps }): Parameters<Slow>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
         let failed = |error: &dyn core::error::Error| ErrorData::internal_error(error.to_string(), None);
         let token = context.meta.get_progress_token();
-        for step in 1..=steps {
-            context.ct.run_until_cancelled(time::sleep(Duration::from_millis(millis).checked_div(steps).unwrap_or_default())).await.ok_or_else(|| ErrorData::internal_error("cancelled", None))?;
-            if let Some(token) = token.clone() {
-                context.peer.notify_progress(ProgressNotificationParam::new(token, f64::from(step)).with_total(f64::from(steps))).await.map_err(|error| failed(&error))?;
-            }
-        }
+        stream::iter(1..=steps)
+            .map(Ok)
+            .try_for_each(async |step| {
+                context.ct.run_until_cancelled(time::sleep(Duration::from_millis(millis).checked_div(steps).unwrap_or_default())).await.ok_or_else(|| ErrorData::internal_error("cancelled", None))?;
+                let notified = token.clone().map(|token| context.peer.notify_progress(ProgressNotificationParam::new(token, f64::from(step)).with_total(f64::from(steps))));
+                OptionFuture::from(notified).await.transpose().map(drop).map_err(|error| failed(&error))
+            })
+            .await?;
         Ok("done".to_owned())
     }
 
@@ -83,19 +87,26 @@ impl Fixture {
         let requested_schema = ElicitationSchema::builder().required_string(KEY).build().map_err(|error| ErrorData::internal_error(error, None))?;
         let asked = ElicitRequestParams::FormElicitationParams { meta: None, message: question, requested_schema };
         let modern = context.protocol_version().is_some_and(|version| !version.has_initialize());
-        let answered = match (responses.and_then(|mut responses| responses.remove(KEY)), modern) {
-            (Some(response), _) => serde_path_to_error::deserialize::<_, ElicitResult>(response).map_err(|error| failed(&error))?,
-            (None, true) => return Ok(InputRequiredResult::from_input_requests(BTreeMap::from([(KEY.to_owned(), InputRequest::Elicitation(ElicitRequest::new(asked)))])).into()),
-            (None, false) => context.peer.create_elicitation(asked).await.map_err(|error| match error {
-                ServiceError::McpError(refused) => refused,
-                other => failed(&other),
-            })?,
+        let replied = |answered: ElicitResult| -> Result<CallToolResponse, ErrorData> {
+            let text = match (answered.action, answered.content) {
+                (ElicitationAction::Accept, Some(content)) => serde_path_to_error::deserialize::<_, Answer>(content).map(|Answer { answer }| answer).map_err(|error| failed(&error))?,
+                (_, _) => "unanswered".to_owned(),
+            };
+            Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
         };
-        let text = match (answered.action, answered.content) {
-            (ElicitationAction::Accept, Some(content)) => serde_path_to_error::deserialize::<_, Answer>(content).map(|Answer { answer }| answer).map_err(|error| failed(&error))?,
-            (_, _) => "unanswered".to_owned(),
-        };
-        Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
+        match (responses.and_then(|mut responses| responses.remove(KEY)), modern) {
+            (Some(response), _) => serde_path_to_error::deserialize::<_, ElicitResult>(response).map_err(|error| failed(&error)).and_then(replied),
+            (None, true) => Ok(InputRequiredResult::from_input_requests(BTreeMap::from([(KEY.to_owned(), InputRequest::Elicitation(ElicitRequest::new(asked)))])).into()),
+            (None, false) => context
+                .peer
+                .create_elicitation(asked)
+                .await
+                .map_err(|error| match error {
+                    ServiceError::McpError(refused) => refused,
+                    other => failed(&other),
+                })
+                .and_then(replied),
+        }
     }
 
     #[tool(description = "Return the server process id")]

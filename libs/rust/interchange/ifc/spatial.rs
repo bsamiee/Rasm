@@ -12,11 +12,12 @@ use uom::si::f64::{Angle, Length};
 use url::Url;
 use validated::Validated;
 
-use crate::schemas::{Attribute, Target, attribute, record};
+use crate::schemas::{Attribute as _, Target, attribute, id, record};
 use crate::{Composed, IfcError, Model, Path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[id("bsi::ifc::system::flowdirection")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum FlowDirection {
@@ -24,10 +25,6 @@ pub enum FlowDirection {
     Sink,
     SourceAndSink,
     NotDefined,
-}
-
-impl Attribute for FlowDirection {
-    const ID: &'static str = "bsi::ifc::system::flowdirection";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::EnumString)]
@@ -63,23 +60,17 @@ pub enum Link {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+#[id("bsi::ifc::class")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Class {
     pub code: Box<str>,
     pub uri: Url,
 }
 
-impl Attribute for Class {
-    const ID: &'static str = "bsi::ifc::class";
-}
-
+#[id("bsi::ifc::material")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Material(pub Class);
-
-impl Attribute for Material {
-    const ID: &'static str = "bsi::ifc::material";
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Relation<'model> {
@@ -109,16 +100,13 @@ pub enum Coordinates {
     },
 }
 
+#[id("bsi::ifc::spaceBoundary")]
 #[derive(Debug, Deserialize)]
 pub struct SpaceBoundary {
     #[serde(rename = "relatedelement")]
     related_element: Target,
     #[serde(rename = "relatingspace")]
     relating_space: Target,
-}
-
-impl Attribute for SpaceBoundary {
-    const ID: &'static str = "bsi::ifc::spaceBoundary";
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -176,10 +164,9 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
                 graph
             });
             decomposed.chain(stated.into_iter().flatten()).fold(placed, |mut graph, (from, to, relation)| {
-                if let Some(relations) = graph.edge_weight_mut(from, to) {
-                    relations.insert(relation);
-                } else {
-                    graph.add_edge(from, to, NESet::new(relation));
+                match graph.edge_weight_mut(from, to) {
+                    Some(relations) => _ = relations.insert(relation),
+                    None => _ = graph.add_edge(from, to, NESet::new(relation)),
                 }
                 graph
             })
@@ -189,8 +176,10 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
 
 pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, ()>, NEVec<IfcError>> {
     let owners = |port: &'model Composed| {
-        let owners = model.parents(&port.path).map(|owner| &owner.path).collect::<Vec<_>>();
-        if owners.is_empty() { Vec::from([&port.path]) } else { owners }
+        match model.parents(&port.path).map(|owner| &owner.path).collect::<Vec<_>>() {
+            [] => Vec::from([&port.path]),
+            owners => owners,
+        }
     };
     let oriented = |from: &'model Composed, to: &'model Composed| {
         use FlowDirection::{NotDefined, Sink, Source, SourceAndSink};

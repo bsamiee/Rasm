@@ -5,7 +5,7 @@ use rmcp::model::{ClientCapabilities, ClientConfig, ClientResult, ConstString as
 #[expect(deprecated, reason = "rmcp deprecates roots under SEP-2577, and servers opened with initialize still ask for them")]
 use rmcp::model::{ListRootsResult, Root};
 use rmcp::service::{NotificationContext, PeerRequestOptions, RequestContext};
-use rmcp::{ErrorData, RoleClient, Service, ServiceError};
+use rmcp::{ErrorData, Peer, RoleClient, RoleServer, Service, ServiceError};
 use tokio::sync::{broadcast, oneshot};
 use url::Url;
 
@@ -21,30 +21,31 @@ impl Service<RoleClient> for Upstream {
     async fn handle_request(&self, request: ServerRequest, context: RequestContext<RoleClient>) -> Result<ClientResult, ErrorData> {
         let relay = self.0.service();
         relay.hear();
-        let method = match &request {
-            ServerRequest::PingRequest(_) => return Ok(ClientResult::empty(())),
-            ServerRequest::ListRootsRequest(_) => {
-                let roots = Url::from_directory_path(&relay.command.directory).into_iter().map(Root::new);
-                return Ok(ListRootsResult::new(roots.collect()).into());
+        let route = |method: &str| {
+            match &relay.state.borrow().calls {
+                [caller] if caller.initialized => Ok(caller.peer.clone()),
+                [_] => Err(RouteRefusal::InputRequired),
+                [] => Err(RouteRefusal::Idle),
+                [_, _, ..] => Err(RouteRefusal::CallerAmbiguous),
             }
-            ServerRequest::CreateMessageRequest(asked) => asked.method.as_str(),
-            ServerRequest::ElicitRequest(asked) => asked.method.as_str(),
-            ServerRequest::CustomRequest(asked) => asked.method.as_str(),
-            _ => return Err(refuse(ServiceError::UnexpectedResponse)),
+            .map_err(|reason| ErrorData::from(ToolError(ProxyError::Unrouted { method: method.to_owned(), reason })))
         };
-        let routed = match &relay.state.borrow().calls {
-            [caller] if caller.initialized => Ok(caller.peer.clone()),
-            [_] => Err(RouteRefusal::InputRequired),
-            [] => Err(RouteRefusal::Idle),
-            [_, _, ..] => Err(RouteRefusal::CallerAmbiguous),
+        let routed = async |caller: Result<Peer<RoleServer>, ErrorData>, request: ServerRequest| {
+            let mut asked = caller?.send_cancellable_request(request, PeerRequestOptions::no_options()).await.map_err(refuse)?;
+            tokio::select! {
+                received = &mut asked.rx => received.map_err(|oneshot::error::RecvError { .. }| ServiceError::TransportClosed).flatten(),
+                () = context.ct.cancelled() => asked.cancel(None).await.and(Err(ServiceError::Cancelled { reason: None })),
+            }
+            .map_err(refuse)
         };
-        let caller = routed.map_err(|reason| ErrorData::from(ToolError(ProxyError::Unrouted { method: method.to_owned(), reason })))?;
-        let mut asked = caller.send_cancellable_request(request, PeerRequestOptions::no_options()).await.map_err(refuse)?;
-        tokio::select! {
-            received = &mut asked.rx => received.map_err(|oneshot::error::RecvError { .. }| ServiceError::TransportClosed).flatten(),
-            () = context.ct.cancelled() => asked.cancel(None).await.and(Err(ServiceError::Cancelled { reason: None })),
+        match request {
+            ServerRequest::PingRequest(_) => Ok(ClientResult::empty(())),
+            ServerRequest::ListRootsRequest(_) => Ok(ListRootsResult::new(Url::from_directory_path(&relay.command.directory).into_iter().map(Root::new).collect()).into()),
+            ServerRequest::CreateMessageRequest(asked) => routed(route(asked.method.as_str()), asked.into()).await,
+            ServerRequest::ElicitRequest(asked) => routed(route(asked.method.as_str()), asked.into()).await,
+            ServerRequest::CustomRequest(asked) => routed(route(&asked.method), asked.into()).await,
+            _ => Err(refuse(ServiceError::UnexpectedResponse)),
         }
-        .map_err(refuse)
     }
 
     async fn handle_notification(&self, notification: ServerNotification, _: NotificationContext<RoleClient>) -> Result<(), ErrorData> {

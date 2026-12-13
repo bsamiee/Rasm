@@ -90,7 +90,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             (observations, exponents, options, clean),
             |(observations, exponents, options, _)| {
                 let (fitted, estimate) = fit(observations, exponents.clone(), *options, (None, None)).map_err(Failure::Regression)?;
-                let predictions = evaluate(&fitted, observations.sites()).map_err(Failure::Regression)?;
+                let predictions = evaluate(&fitted, &observations.sites).map_err(Failure::Regression)?;
                 Ok((estimate, predictions))
             },
             move |(_, exponents, _, clean), (estimate, prediction)| {
@@ -143,12 +143,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok((solved, errors))
             },
             |_, (solved, covariance)| {
-                let estimate = solved.estimate.parameters();
+                let estimate = &solved.estimate.parameters;
                 assert!(
                     estimate.len() == 3 && estimate.iter().zip([0.8, 2.5, 4.0]).all(|(actual, exact)| (actual - exact).abs() < 1.0e-5),
                     "multistart fit did not recover the analytical exponential parameters"
                 );
-                assert!(solved.estimate.residuals().norm() < 1.0e-4 && solved.active.is_empty(), "exponential fit has unexplained residuals or artificial active bounds");
+                assert!(solved.estimate.residuals.norm() < 1.0e-4 && solved.active.is_empty(), "exponential fit has unexplained residuals or artificial active bounds");
                 assert!(covariance.len() == 1 && covariance.iter().all(|row| row.covariance.iter().all(|value| value.is_finite())), "HC3 covariance is not finite");
                 Ok(digest_chunks(estimate.iter().chain(covariance.iter().flat_map(|row| row.covariance.iter())).copied().map(f64::to_le_bytes)))
             },

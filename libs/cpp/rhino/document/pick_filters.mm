@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 
@@ -19,6 +15,7 @@
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/callbacks.hpp"
 #include "rhino/core/decoding.hpp"
+#include "rhino/core/interop.hpp"
 #include "rhino/document/state.hpp"
 
 namespace rasm::rhino::document {
@@ -56,7 +53,7 @@ auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pic
     return build_from(
         [&description](std::uint32_t parent, std::span<const rasm_rhino_uuid> ids, std::span<const rasm_rhino_pick_style> styles) {
             auto ordered = ids | std::views::transform([](rasm_rhino_uuid id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
-            std::ranges::sort(ordered, [](const ON_UUID& left, const ON_UUID& right) static { return ON_UuidCompare(left, right) < 0; });
+            std::ranges::sort(ordered, uuid_less);
             return Pick_rule{.attributes = parent, .types = description.types, .ids = std::move(ordered), .styles = styles | std::ranges::to<std::vector>()};
         },
         require((attributes & ~parent_attributes) == 0U, Refusal::invalid).transform([attributes] { return attributes; }),
@@ -94,8 +91,7 @@ private:
             const auto* const geometry = object.Geometry();
             return geometry != nullptr && getter_.PassesGeometryAttributeFilter(&object, geometry, ON_COMPONENT_INDEX::UnsetComponentIndex);
         };
-        return (rule_.types == 0U || (rule_.types & std::to_underlying(object.ObjectType())) != 0U)
-               && (rule_.ids.empty() || std::ranges::binary_search(rule_.ids, object.ModelObjectId(), [](const ON_UUID& left, const ON_UUID& right) static { return ON_UuidCompare(left, right) < 0; }))
+        return (rule_.types == 0U || (rule_.types & std::to_underlying(object.ObjectType())) != 0U) && (rule_.ids.empty() || std::ranges::binary_search(rule_.ids, object.ModelObjectId(), uuid_less))
                && (rule_.styles.empty() || std::ranges::contains(rule_.styles, std::to_underlying(context.m_pick_style))) && (rule_.attributes == 0U || matches_attributes());
     }
 
@@ -156,7 +152,7 @@ public:
     auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) -> bool override {
         const Protected_region region;
         return contain(false, [&] {
-            // Callbacks can change the next snapshot while Rhino traverses its own filter array.
+            // Callbacks can change the next snapshot while Rhino traverses its own filter array
             const auto rules = snapshot();
             return std::ranges::all_of(rules->filters, [&](const auto& entry) {
                 const auto filter = entry.lock();

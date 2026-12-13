@@ -12,7 +12,7 @@ using OpenTelemetry.Resources;
 using Rasm.Benchmarking;
 using Rasm.Telemetry;
 
-namespace Rasm.Libraries.Benchmarks.Observability;
+namespace Rasm.Libraries.Benchmarks.Telemetry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

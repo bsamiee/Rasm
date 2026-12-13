@@ -41,7 +41,7 @@ fn colored_doc(colors: &[[f32; 3]], layer_name: &str, visibility: Visibility) ->
             let layer = Layer { name: Arc::from(layer_name), print: visibility, view: visibility, elements: vec![rect_fill(Rect::new(10.0, 10.0, 70.0, 70.0), rgb)?] };
             simple_page(Size::new(100.0, 100.0), vec![layer])
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     Ok(author(NEVec::try_from_vec(pages).ok_or(Failure::Missing(Missing::NonemptyPages))?, &base_options()?)?)
 }
 
@@ -120,9 +120,7 @@ fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Resu
 
     let both = lopdf::Document::load_mem(parts[1].data().as_ref())?;
     let pages = both.page_iter().collect::<Vec<_>>();
-    let [target, p0_both] = &pages else {
-        return Err(Failure::Missing(Missing::TwoReorderedPages));
-    };
+    let [target, p0_both] = pages.as_array::<2>().ok_or(Failure::Missing(Missing::TwoReorderedPages))?;
     let retained_both = page_annots(&both, *p0_both)?;
     assert_eq!(retained_both.len(), 1, "link to included page 1 must be kept");
     let link_dict = both.dereference(&retained_both[0])?.1.as_dict()?;
@@ -171,16 +169,16 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
             let held = structure.dereference(field)?.1.as_dict()?;
             Ok::<_, lopdf::Error>((lopdf::decode_text_string(held.get(b"T")?)?, held.get(b"P")?.as_reference()?))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(field_and_page, [("AlphaField".to_owned(), pages[0]), ("BetaField".to_owned(), pages[1])]);
 
     let (root, struct_root) = structure.dereference(catalog.get(STRUCT_TREE_ROOT)?)?;
     let struct_root = struct_root.as_dict()?;
     let kids = struct_root.get(K)?.as_array()?;
-    let children = kids.iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
+    let children = kids.iter().map(Object::as_reference).try_collect::<Vec<_>>()?;
     let parent_tree = structure.dereference(struct_root.get(PARENT_TREE)?)?.1.as_dict()?;
     let nums = parent_tree.get(NUMS)?.as_array()?;
-    let page_keys = pages.iter().map(|&page| structure.get_dictionary(page)?.get(STRUCT_PARENTS)?.as_i64()).collect::<Result<Vec<_>, _>>()?;
+    let page_keys = pages.iter().map(|&page| structure.get_dictionary(page)?.get(STRUCT_PARENTS)?.as_i64()).try_collect::<Vec<_>>()?;
     assert_eq!(page_keys, [0, 1]);
     assert_eq!(nums, &[Object::Integer(0), Object::Array(vec![children[0].into()]), Object::Integer(1), Object::Array(vec![children[1].into()])]);
     let parents = children
@@ -189,7 +187,7 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
             let elem = structure.get_dictionary(child)?;
             Ok::<_, lopdf::Error>((elem.get(b"P")?.as_reference()?, elem.get(b"Pg")?.as_reference()?, elem.get(K)?.as_array()?[0].as_i64()?))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     let root = root.ok_or(Failure::Missing(Missing::IndirectStructureRoot))?;
     assert_eq!(parents, [(root, pages[0], 0), (root, pages[1], 0)]);
     assert_eq!(struct_root.get(PARENT_TREE_NEXT_KEY)?.as_i64()?, 2);
@@ -198,9 +196,7 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
     let first_struct = lopdf::Document::load_mem(split_first[0].data().as_ref())?;
     let first_form = first_struct.dereference(first_struct.catalog()?.get(ACRO_FORM)?)?.1.as_dict()?;
     let first_fields = first_form.get(FIELDS)?.as_array()?;
-    let [field] = first_fields else {
-        return Err(Failure::Missing(Missing::OneRetainedField));
-    };
+    let [field] = first_fields.as_array::<1>().ok_or(Failure::Missing(Missing::OneRetainedField))?;
     assert_eq!(lopdf::decode_text_string(first_struct.dereference(field)?.1.as_dict()?.get(b"T")?)?, "BetaField");
     Ok(())
 }
@@ -225,9 +221,7 @@ fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure>
     let doc = raw_pdf(&[b"", b""])?;
     let mut named_doc = lopdf::Document::load_mem(doc.data().as_ref())?;
     let pages = named_doc.page_iter().collect::<Vec<_>>();
-    let [page, target] = &pages else {
-        return Err(Failure::Missing(Missing::TwoPages));
-    };
+    let [page, target] = pages.as_array::<2>().ok_or(Failure::Missing(Missing::TwoPages))?;
     let dest = Object::Array(vec![Object::Reference(*target), Object::Name(b"Fit".to_vec())]);
     named_doc.catalog_mut()?.set(b"Dests", Dictionary::from_iter([(b"Home".to_vec(), dest)]));
     let link = named_doc.try_add_object(dictionary! {
@@ -243,9 +237,7 @@ fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure>
     let reassembled = assemble(nev![Part { document: with_named, pages: Some(nev![1, 0]) }], "rasm-test")?;
     let check = lopdf::Document::load_mem(reassembled.data().as_ref())?;
     let reordered = check.page_iter().collect::<Vec<_>>();
-    let [destination, source] = &reordered else {
-        return Err(Failure::Missing(Missing::TwoRearrangedPages));
-    };
+    let [destination, source] = reordered.as_array::<2>().ok_or(Failure::Missing(Missing::TwoRearrangedPages))?;
     let check_annots = check.get_dictionary(*source)?.get(ANNOTS)?.as_array()?;
     let rewritten = check.dereference(&check_annots[0])?.1.as_dict()?;
     assert_eq!(rewritten.get(DEST)?.as_array()?, &[Object::Reference(*destination), Object::Name(b"Fit".to_vec())]);
@@ -274,7 +266,7 @@ fn split_of_assemble_round_trips_page_counts_and_renders_identically(#[strategy 
         .into_iter()
         .flat_map(|(original, part, count)| (0..count).map(move |index| (original, part, index)))
         .map(|(original, part, index)| compare([(original, index), (part, index)], &raster, &Algorithm::MSSIMSimple).map(|score| score.score).map_err(|error| TestCaseError::fail(error.to_string())))
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     prop_assert!(scores.iter().all(|&score| score > 0.999), "all corresponding page scores: {:?}", scores);
     Ok(())
 }

@@ -5,8 +5,9 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use futures::StreamExt as _;
+use futures::future::OptionFuture;
 use nonempty_collections::NEVec;
-use rasm_cli::{Artifact, CommandError, DERIVED, Folder, Invocation, Layers};
+use rasm_cli::{Artifact, CommandError, CommandOperation, DERIVED, Folder, Invocation, Layers};
 use rasm_telemetry::process::Program;
 use serde_json::json;
 use tokio::io::AsyncWriteExt as _;
@@ -51,13 +52,15 @@ fn main() -> ExitCode {
                 "runtime": folders[Folder::Runtime].as_ref().map(|path| path.as_str()),
             });
             let mut stdout = tokio::io::stdout();
-            stdout.write_all(format!("{rendered}\n").as_bytes()).await.map_err(CommandError::from).map_err(NEVec::new)?;
-            if args.wait {
-                stdout.flush().await.map_err(CommandError::from).map_err(NEVec::new)?;
-                signals.next().await.ok_or_else(|| NEVec::new(CommandError::File(io::Error::other("signals ended"))))?;
-                stdout.write_all(b"shutdown\n").await.map_err(CommandError::from).map_err(NEVec::new)?;
-            }
-            Ok(())
+            stdout.write_all(format!("{rendered}\n").as_bytes()).await.map_err(CommandError::from)?;
+            OptionFuture::from(args.wait.then(async || {
+                stdout.flush().await.map_err(CommandError::from)?;
+                signals.next().await.ok_or_else(|| CommandError::Io { operation: CommandOperation::Signal, source: io::ErrorKind::UnexpectedEof.into() })?;
+                stdout.write_all(b"shutdown\n").await.map_err(CommandError::from)
+            }))
+            .await
+            .transpose()?;
+            Ok::<_, NEVec<CommandError>>(())
         },
     )
 }

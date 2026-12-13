@@ -1,9 +1,13 @@
 use core::f64::consts::FRAC_PI_3;
+use core::marker::PhantomData;
 use std::borrow::Cow;
 
 use bounded_integer::BoundedU16;
 use manifold_rust::cancel::CancelToken;
+use strict_num::NormalizedF64;
 use typed_floats::tf64::StrictlyPositiveFinite;
+use uom::si::angle::degree;
+use uom::si::f64::Angle;
 
 use crate::{MeshError, Operation, Solid};
 
@@ -18,15 +22,16 @@ pub enum Refinement {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Smoothing {
-    pub sharp_angle: f64 = FRAC_PI_3,
-    pub min_smoothness: f64 = 0.0,
+    pub sharp_angle: Angle = Angle { dimension: PhantomData, units: PhantomData, value: FRAC_PI_3 },
+    pub min_smoothness: NormalizedF64 = NormalizedF64::ZERO,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn refine(solid: &Solid, refinement: Refinement, token: Option<&CancelToken>) -> Result<Option<Solid>, MeshError> {
-    let smoothed =
-        |smoothing: Option<Smoothing>| smoothing.map_or(Cow::Borrowed(&solid.0), |Smoothing { sharp_angle, min_smoothness }| Cow::Owned(solid.0.smooth_out(sharp_angle.to_degrees(), min_smoothness)));
+    let smoothed = |smoothing: Option<Smoothing>| {
+        smoothing.map_or(Cow::Borrowed(&solid.0), |Smoothing { sharp_angle, min_smoothness }| Cow::Owned(solid.0.smooth_out(sharp_angle.get::<degree>(), min_smoothness.get())))
+    };
     Solid::checked(
         Operation::Refine,
         match refinement {

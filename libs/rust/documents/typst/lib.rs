@@ -1,4 +1,5 @@
-#![feature(error_iter, error_reporter, float_conversions, iterator_try_collect, try_blocks_heterogeneous)]
+#![feature(deref_patterns, error_iter, error_reporter, explicit_tail_calls, float_conversions, iterator_try_collect, nonzero_strict_ops, try_blocks_heterogeneous)]
+#![expect(incomplete_features, reason = "explicit_tail_calls lowers `become` through the incomplete tail-call backend")]
 
 use core::any::Any;
 use core::error::Error;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
+use itertools::Either;
 use jiff::tz::Offset;
 use jiff::{SignedDuration, ZonedDateTime};
 use merman::RenderError;
@@ -47,6 +49,15 @@ use typst_kit::fonts::FontStore;
 use typst_kit::packages::SystemPackages;
 use validated::Validated;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(remote = "Severity", rename_all = "lowercase")]
+enum SeverityText {
+    Error,
+    Warning,
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TYPST_WARNINGS: &str = "typst.warnings";
@@ -64,7 +75,8 @@ pub struct Location {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Diagnostic {
-    pub severity: &'static str,
+    #[serde(with = "SeverityText")]
+    pub severity: Severity,
     #[serde(flatten)]
     pub location: Option<Location>,
     pub message: EcoString,
@@ -461,10 +473,7 @@ pub fn diagnostics(world: &dyn DiagnosticWorld, diagnostics: &[SourceDiagnostic]
     diagnostics
         .iter()
         .map(|diagnostic| Diagnostic {
-            severity: match diagnostic.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-            },
+            severity: diagnostic.severity,
             location: location(diagnostic.span),
             message: diagnostic.message.clone(),
             hints: diagnostic.hints.iter().map(|hint| (hint.v.clone(), location(hint.span))).collect(),
@@ -494,26 +503,21 @@ where L: FileLoader {
 
 pub fn template(packages: &SystemPackages, spec: &PackageSpec) -> Result<(HashMap<FileId, Bytes>, FileId), TypesetError> {
     fn other(error: impl fmt::Display) -> FileError { FileError::Other(Some(eco_format!("{error}"))) }
-    fn files(directory: &Dir, root: &Path) -> io::Result<HashMap<FileId, Bytes>> {
-        let mut pending = vec![(directory.entries()?, root.to_owned())];
-        let mut files = HashMap::new();
-        while let Some((entries, path)) = pending.last_mut() {
-            let Some(entry) = entries.next() else {
-                pending.pop();
-                continue;
-            };
+    #[stacksafe::stacksafe]
+    fn files(directory: &Dir, root: &Path, path: &Path) -> io::Result<HashMap<FileId, Bytes>> {
+        let found = directory.entries()?.map(|entry| {
             let entry = entry?;
             let path = path.join(entry.file_name());
-            if entry.file_type()?.is_dir() {
-                pending.push((entry.open_dir()?.entries()?, path));
-            } else {
-                let mut bytes = Vec::new();
-                entry.open()?.read_to_end(&mut bytes)?;
-                let path = VirtualPath::virtualize(root, &path).map_err(io::Error::other)?;
-                files.insert(RootedPath::new(VirtualRoot::Project, path).intern(), Bytes::new(bytes));
+            match entry.file_type()? {
+                kind if kind.is_dir() => files(&entry.open_dir()?, root, &path).map(|nested| Either::Left(nested.into_iter())),
+                _ => {
+                    let bytes = directory.read(entry.file_name())?;
+                    let path = VirtualPath::virtualize(root, &path).map_err(io::Error::other)?;
+                    Ok(Either::Right(iter::once((RootedPath::new(VirtualRoot::Project, path).intern(), Bytes::new(bytes)))))
+                }
             }
-        }
-        Ok(files)
+        });
+        itertools::Itertools::flatten_ok(found).try_collect()
     }
     let project = |path| RootedPath::new(VirtualRoot::Project, path).intern();
     let instantiated = try bikeshed FileResult<_> {
@@ -523,7 +527,7 @@ pub fn template(packages: &SystemPackages, spec: &PackageSpec) -> Result<(HashMa
         let template = manifest.template.ok_or_else(|| PackageError::Other(Some(eco_format!("{spec} holds no template"))))?;
         let path = VirtualPath::new(&template.path).map_err(other)?;
         let real = root.path.resolve(&path)?;
-        let entries = root.directory.open_dir(path.get_without_slash()).and_then(|walked| files(&walked, &real)).map_err(|error| FileError::from_io(error, &real))?;
+        let entries = root.directory.open_dir(path.get_without_slash()).and_then(|walked| files(&walked, &real, &real)).map_err(|error| FileError::from_io(error, &real))?;
         (entries, project(VirtualPath::new(&template.entrypoint).map_err(other)?))
     };
     instantiated.map_err(|source| TypesetError::Template { spec: spec.clone(), source })

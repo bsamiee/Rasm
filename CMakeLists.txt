@@ -75,7 +75,7 @@ if(TARGET rasm-handles AND TARGET rasm-test-catch2-main)
             REQUIRED
         )
         add_library(compiler-rt::fuzzer INTERFACE IMPORTED)
-        # clang-tidy uses its own resource headers. Search the compiler's remaining headers after those.
+        # clang-tidy keeps its own resource headers, so the compiler's remaining headers come after them
         target_compile_options(compiler-rt::fuzzer INTERFACE "SHELL:-idirafter \"${compiler_rt_fuzzer_headers}\"")
     endblock()
 endif()

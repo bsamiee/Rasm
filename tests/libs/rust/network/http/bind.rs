@@ -41,12 +41,10 @@ async fn embedded_zero_port_overrides_occupied_default_port() -> Result<(), Fail
 async fn localhost_binds_every_resolved_address_on_one_port() -> Result<(), Failure> {
     let expected = lookup_host(("localhost", 0)).await?.map(|address| address.ip()).collect::<BTreeSet<_>>();
     let bound = bind("localhost".parse()?, 0).await?;
-    let actual = bound.iter().map(|(address, _)| address.ip()).collect::<BTreeSet<_>>();
-    assert_eq!(actual, expected);
+    let port = bound.first().0.port();
     assert_eq!(bound.len().get(), expected.len(), "every resolved address has exactly one listener");
-    let ports = bound.iter().map(|(address, _)| address.port()).collect::<BTreeSet<_>>();
-    assert_eq!(ports, BTreeSet::from([bound.first().0.port()]));
-    assert_ne!(bound.first().0.port(), 0);
+    assert_eq!(bound.iter().map(|(address, _)| (address.ip(), address.port())).collect::<(BTreeSet<_>, BTreeSet<_>)>(), (expected, BTreeSet::from([port])));
+    assert_ne!(port, 0);
     Ok(())
 }
 
@@ -78,18 +76,11 @@ async fn reserved_invalid_domain_is_a_resolution_failure() -> Result<(), Failure
 async fn successful_bind_announces_the_actual_listening_endpoint() -> Result<(), Failure> {
     let bound = bind("127.0.0.1:0".parse()?, 9).await?;
     let address = bound.first().1.local_addr()?;
-    logs_assert(|lines| {
-        let host = format!("server.address={}", address.ip());
-        let port = format!("server.port={}", address.port());
-        let count = lines
-            .iter()
-            .filter(|line| {
-                let fields = line.split_whitespace().collect::<BTreeSet<_>>();
-                ["listening", host.as_str(), port.as_str()].into_iter().all(|field| fields.contains(field))
-            })
-            .count();
-        assert_eq!(count, 1, "one listening event for {address}");
-        Ok(())
+    let (host, port) = (format!("server.address={}", address.ip()), format!("server.port={}", address.port()));
+    let announced = BTreeSet::from(["listening", host.as_str(), port.as_str()]);
+    logs_assert(|lines| match lines.iter().filter(|line| line.split_whitespace().collect::<BTreeSet<_>>().is_superset(&announced)).count() {
+        1 => Ok(()),
+        count => Err(format!("{count} listening events for {address}, expected one")),
     });
     Ok(())
 }

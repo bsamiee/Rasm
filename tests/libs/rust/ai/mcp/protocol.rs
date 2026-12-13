@@ -1,8 +1,9 @@
-use core::assert_matches;
+use core::{assert_matches, iter};
 use core::num::NonZero;
 use core::time::Duration;
 use std::sync::Arc;
 
+use futures::{StreamExt as _, TryStreamExt as _, stream};
 use rasm_mcp::{Hub, HubService, Progress, Routers, Server, Settings};
 use rmcp::handler::server::common::Extension;
 use rmcp::model::Implementation;
@@ -54,7 +55,7 @@ impl Client {
         Ok(client)
     }
 
-    pub(crate) async fn send(&mut self, mut message: Value) -> Result<(), Failure> {
+    async fn send(&mut self, mut message: Value) -> Result<(), Failure> {
         message["jsonrpc"] = json!("2.0");
         self.writer.write_all(format!("{message}\n").as_bytes()).await?;
         Ok(())
@@ -72,7 +73,7 @@ impl Client {
         Ok(answer)
     }
 
-    pub(crate) async fn silent(&mut self) {
+    async fn silent(&mut self) {
         assert_matches!(time::timeout(PATIENCE, self.lines.next_line()).await, Err(_), "nothing is written once every task is idle");
     }
 }
@@ -86,10 +87,13 @@ impl Server for ProgressApp {}
 impl ProgressApp {
     #[tool(description = "Reports valid, equal, regressive, and non-finite progress values")]
     async fn noisy_progress(Extension(progress): Extension<Progress>) -> String {
-        for value in [10.0, 10.0, 5.0, f64::NAN, f64::INFINITY, 25.0] {
-            time::sleep(Duration::from_millis(10)).await;
-            progress.report(value, Some(100.0), None);
-        }
+        let progress = &progress;
+        stream::iter([10.0, 10.0, 5.0, f64::NAN, f64::INFINITY, 25.0])
+            .for_each(|value| async move {
+                time::sleep(Duration::from_millis(10)).await;
+                progress.report(value, Some(100.0), None);
+            })
+            .await;
         "done".to_owned()
     }
 
@@ -213,14 +217,15 @@ async fn pagination_cursors_walk_every_tool_in_sorted_order_without_duplicates_o
     })
     .await?;
     let mut client = Client::opened(&hub).await?;
-    let mut cursor = Value::Null;
-    for (request_id, (expected, next)) in (1_u64..).zip([(["alpha", "beta"], json!("beta")), (["delta", "epsilon"], json!("epsilon")), (["gamma", "noisy_progress"], Value::Null)]) {
+    let pages = [(["alpha", "beta"], json!("beta")), (["delta", "epsilon"], json!("epsilon")), (["gamma", "noisy_progress"], Value::Null)];
+    let walked = stream::iter(iter::zip(1_u64.., pages)).map(Ok).try_fold((&mut client, Value::Null), async |(client, cursor), (request_id, (expected, next))| {
         let params = cursor.as_str().map_or_else(|| json!({}), |token| json!({ "cursor": token }));
         let page = client.asked(request_id, "tools/list", params).await?;
         let names = page["result"]["tools"].as_array().ok_or(Failure::Missing(Missing::ToolsArray))?.iter().map(|item| item["name"].as_str()).collect::<Vec<_>>();
         assert_eq!(names, expected.map(Some), "each page contains the expected tool names exactly once");
         assert_eq!(page["result"]["nextCursor"], next, "the continuation belongs to the last returned tool until the final page");
-        cursor = page["result"]["nextCursor"].clone();
-    }
+        Ok::<_, Failure>((client, page["result"]["nextCursor"].clone()))
+    });
+    drop(walked.await?);
     Ok(())
 }

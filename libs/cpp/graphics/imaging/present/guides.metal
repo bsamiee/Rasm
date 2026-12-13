@@ -5,11 +5,7 @@
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-namespace {
-
-constant float background = 1e10F;
-
-}
+constexpr constant float background = 1e10F;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

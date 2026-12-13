@@ -47,10 +47,11 @@ fn steiner_tree_is_connected_and_within_two_of_exhaustive_optimum(
             let chosen = mask(&returned);
             prop_assert!(connected(chosen), "selected edges {} fail to connect terminals {}", chosen, terminals);
             let weight = sum(&edges, chosen);
-            prop_assert!((optimum..=2 * optimum).contains(&weight), "Steiner weight {} outside [{}, {}]", weight, optimum, 2 * optimum);
-            if terminals.count_ones() <= 2 || terminals == 31 {
-                prop_assert_eq!(weight, optimum, "two-terminal shortest path or all-terminal MST");
-            }
+            let ceiling = match (terminals.count_ones(), terminals) {
+                (0..=2, _) | (_, 31) => optimum,
+                (_, _) => 2 * optimum,
+            };
+            prop_assert!((optimum..=ceiling).contains(&weight), "Steiner weight {} outside [{}, {}], exact for two-terminal shortest paths and all-terminal MSTs", weight, optimum, ceiling);
         }
         (actual, expected) => prop_assert_eq!(actual.map(|returned| sum(&edges, mask(&returned))), expected),
     }

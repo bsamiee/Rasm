@@ -23,11 +23,11 @@ pub fn patches(subdivision: NonZero<u8>, north: UnitQuaternion<f64>) -> impl Ite
     let (band, zenith_row, row) = rows(subdivision);
     iter::once(Patch { direction: north * -Vector3::z_axis(), solid_angle: SolidAngle::new::<steradian>(TAU) }).chain((0..=zenith_row).flat_map(move |index| {
         let (_, count) = row(index);
-        let lower = band * nalgebra::convert::<usize, f64>(index);
-        let width = TAU / nalgebra::convert::<usize, f64>(count.get());
+        let lower = band * index as f64;
+        let width = TAU / count.get() as f64;
         let solid_angle = SolidAngle::new::<steradian>(width * ((lower + band).min(FRAC_PI_2).sin() - lower.sin()));
         (0..count.get()).map(move |column| Patch {
-            direction: direction(Angle::new::<radian>(width * nalgebra::convert::<usize, f64>(column)), Angle::new::<radian>(band.mul_add(0.5, lower)), north),
+            direction: direction(Angle::new::<radian>(width * column as f64), Angle::new::<radian>(band.mul_add(0.5, lower)), north),
             solid_angle,
         })
     }))
@@ -47,17 +47,17 @@ pub fn bin(subdivision: NonZero<u8>, north: UnitQuaternion<f64>, direction: Unit
 
 #[must_use]
 pub fn sector(azimuth: Angle, count: NonZero<usize>) -> usize {
-    let sectors = nalgebra::convert::<usize, f64>(count.get());
+    let sectors = count.get() as f64;
     azimuth.get::<revolution>().mul_add(sectors, 0.5).floor().rem_euclid(sectors).to_int_saturating::<usize>()
 }
 
 fn rows(subdivision: NonZero<u8>) -> (f64, usize, impl Fn(usize) -> (usize, NonZero<usize>) + Copy) {
-    const TREGENZA: [usize; 7] = [30, 30, 24, 24, 18, 12, 6];
+    const TREGENZA: [NonZero<usize>; 7] = [30, 30, 24, 24, 18, 12, 6].map(const |count| NonZero::new(count).unwrap());
     let split = NonZero::<usize>::from(subdivision);
     let zenith_row = TREGENZA.len() * split.get();
-    (FRAC_PI_2 / (nalgebra::convert::<usize, f64>(zenith_row) + 0.5), zenith_row, move |row: usize| {
+    (FRAC_PI_2 / (zenith_row as f64 + 0.5), zenith_row, move |row: usize| {
         let (tier, step) = (row / split, row % split);
-        let count = TREGENZA.get(tier).copied().and_then(NonZero::new).map_or(NonZero::<usize>::MIN, |count| count.saturating_mul(split));
-        (TREGENZA.iter().take(tier).sum::<usize>() * split.get().pow(2) + step * count.get() + 1, count)
+        let count = TREGENZA.get(tier).map_or(NonZero::<usize>::MIN, |count| count.strict_mul(split));
+        (TREGENZA.iter().take(tier).map(|count| count.get()).sum::<usize>() * split.get().pow(2) + step * count.get() + 1, count)
     })
 }

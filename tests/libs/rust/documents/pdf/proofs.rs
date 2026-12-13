@@ -50,7 +50,7 @@ fn render_screen_background_and_resolution_are_physical() -> Result<(), Failure>
 fn render_press_proof_agrees_with_icc_engine_on_known_rgb_samples() -> Result<(), Failure> {
     let doc = raw_pdf(&[b"1 0 0 rg 20 20 60 60 re f 0 1 0 rg 120 20 60 60 re f"])?;
     let intent = cmyk_intent()?;
-    let press_profile: &ColorProfile = intent.as_ref();
+    let press_profile: &ColorProfile = &intent.profile;
     let srgb = ColorProfile::new_srgb();
     let options = TransformOptions { rendering_intent: RenderingIntent::RelativeColorimetric, ..TransformOptions::default() };
     let to_press = srgb.create_transform_8bit(Layout::Rgba, press_profile, Layout::Rgba, options)?;

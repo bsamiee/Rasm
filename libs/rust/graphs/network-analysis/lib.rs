@@ -16,14 +16,10 @@ use validated::Validated;
 
 pub trait Network = IntoNodeIdentifiers + IntoEdgeReferences + NodeIndexable + GraphProp + Visitable + GraphBase<NodeId: Ord + Hash + fmt::Debug, EdgeId: Ord + Hash + fmt::Debug>;
 
-pub type Failure<G> = NetworkError<<G as GraphBase>::NodeId, <G as GraphBase>::EdgeId>;
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-pub enum Refusal<N>
-where N: fmt::Debug
-{
+pub enum Refusal<N> {
     #[display("node {_0:?} is outside the network")]
     Missing(N),
     #[display("node {_0:?} is both source and sink")]
@@ -87,7 +83,7 @@ where G: Network {
 
 fn locate<N, W, Ty>(compact: &Graph<N, W, Ty>, node: N) -> Validated<NodeIndex, Refusal<N>>
 where
-    N: Ord + Copy + fmt::Debug,
+    N: Ord + Copy,
     Ty: petgraph::EdgeType,
 {
     compact.raw_nodes().binary_search_by_key(&node, |slot| slot.weight).ok().map(NodeIndex::new).ok_or(Refusal::Missing(node)).into()
@@ -108,5 +104,5 @@ pub use centrality::{Centrality, Convergence, eigenvector, geodesic, katz};
 pub use connectivity::{Biconnected, Connectedness, Cut, biconnected, components, min_cut};
 pub use flows::{Cardinality, Flow, matching, maximum};
 pub use partition::{Communities, Trace, communities};
-pub use paths::{Catchment, Reached, Route, Tree, catchment, route, segments};
+pub use paths::{Catchment, Reached, Route, catchment, route, segments};
 pub use spanning::{steiner, tree};

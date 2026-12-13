@@ -66,9 +66,7 @@ where
     C: FnOnce(S::Model) -> Result<S::Model, MipGapError>,
 {
     fn weighted<'term>(terms: impl IntoIterator<Item = (&'term f64, &'term bool, &'term Variable)>) -> Expression {
-        let mut expression = Expression::default();
-        terms.into_iter().filter(|&(weight, permitted, _)| *permitted && *weight != 0.0).for_each(|(&weight, _, &share)| expression.add_mul(weight, share));
-        expression
+        terms.into_iter().filter(|&(weight, permitted, _)| *permitted && *weight != 0.0).map(|(&weight, _, &share)| share * weight).sum()
     }
     resources
         .iter()
@@ -89,10 +87,7 @@ where
         })
         .collect::<Validated<(), _>>()
         .ok()?;
-    let permitted = resources.iter().fold(costs.map(f64::is_finite), |mut permitted, resource| {
-        permitted.zip_apply(&resource.demands, |permitted, demand| *permitted = *permitted && demand.is_finite());
-        permitted
-    });
+    let permitted = DMatrix::from_fn(costs.nrows(), costs.ncols(), |item, column| costs[(item, column)].is_finite() && resources.iter().all(|resource| resource.demands[(item, column)].is_finite()));
     permitted.row_iter().positions(|row| coverage.start > 0.0 && !row.iter().any(|&share| share)).map(|item| Err(OptimizeError::Item { item })).collect::<Validated<(), _>>().ok()?;
     let mut variables = ProblemVariables::new();
     let shares = {
@@ -106,7 +101,7 @@ where
     let integer = variables.iter_variables_with_def().any(|(_, definition)| definition.is_integer());
     let added = variables.iter_variables_with_def().skip(shares.len()).map(|(added, _)| added).collect::<Box<[_]>>();
     let objective = weighted(izip!(costs, &permitted, &shares)) + terms;
-    let mut problem = configure(variables.minimise(&objective).using(solver)).map_err(|source| NEVec::new(source.into()))?;
+    let mut problem = configure(variables.minimise(&objective).using(solver)).map_err(OptimizeError::from)?;
     let bounds = shares
         .row_iter()
         .map(|row| {
@@ -123,7 +118,7 @@ where
         .map(|(load, capacity)| problem.add_constraint(load.leq(capacity)))
         .collect::<Vec<_>>();
     let rows = constraints.into_iter().map(|constraint| problem.add_constraint(constraint)).collect::<Vec<_>>();
-    let mut solution = problem.solve().map_err(|source| NEVec::new(source.into()))?;
+    let mut solution = problem.solve().map_err(OptimizeError::from)?;
     Ok(Allocation {
         shares: shares.map(|share| solution.value(share)),
         objective: solution.eval(&objective),

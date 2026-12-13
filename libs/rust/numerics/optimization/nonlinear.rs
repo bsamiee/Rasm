@@ -22,8 +22,6 @@ pub enum Relation {
     Equality,
 }
 
-pub trait Objective<E> = FnMut(&[f64], Option<&mut [f64]>) -> Result<f64, E>;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[nutype::nutype(validate(predicate = |maxtime| !maxtime.is_zero()), derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord))]
@@ -63,7 +61,7 @@ pub struct Settings<'problem> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn optimize<K, F, E>(space: &NEBTreeMap<K, Bounds>, start: DVector<f64>, target: Target, objective: F, settings: &Settings<'_>) -> Result<Solution, Either<E, NEVec<OptimizeError>>>
-where F: Objective<E> {
+where F: FnMut(&[f64], Option<&mut [f64]>) -> Result<f64, E> {
     fn configure<O, U>(nlopt: &mut Nlopt<O, U>, optimizer: &Optimizer) -> Result<(), FailState>
     where O: ObjFn<U> {
         let scalars = [
@@ -120,11 +118,15 @@ where F: Objective<E> {
             configure(&mut nlopt, &settings.optimizer)?;
             settings.stopval.map(|stopval| nlopt.set_stopval(stopval.get())).transpose()?;
             settings.initial_step.as_ref().map(|initial_step| nlopt.set_initial_step(initial_step.as_slice())).transpose()?;
-            if let Some(local) = &settings.local_optimizer {
-                let mut local_optimizer = nlopt.get_local_optimizer(local.algorithm);
-                configure(&mut local_optimizer, local)?;
-                nlopt.set_local_optimizer(local_optimizer)?;
-            }
+            settings
+                .local_optimizer
+                .as_ref()
+                .map(|local| {
+                    let mut local_optimizer = nlopt.get_local_optimizer(local.algorithm);
+                    configure(&mut local_optimizer, local)?;
+                    nlopt.set_local_optimizer(local_optimizer)
+                })
+                .transpose()?;
         })
         .map_err(|state| Either::Right(OptimizeError::Algorithm { algorithm, state }))?;
         settings.constraints.iter().enumerate().try_for_each(|(constraint, Constraint { relation, tolerances, evaluate })| {
@@ -147,5 +149,5 @@ where F: Objective<E> {
             (Ok((status, value)), None) => Ok(Solution { point, objective: value, status }),
         }?
     };
-    solved.map_err(|failure| failure.map_right(NEVec::new))
+    solved.map_err(|failure| failure.map_right(NEVec::from))
 }

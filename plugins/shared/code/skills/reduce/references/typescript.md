@@ -24,7 +24,7 @@ Core TypeScript skills load for every target regardless of imports, and focused 
 TypeScript targets read core packages, standard library declarations, and host SDKs every session at lockfile-resolved releases, whatever the target imports. Package reads, one command per step:
 1. Version: exact package release resolved in the workspace lockfile and `node_modules/<pkg>/package.json`
 2. Exports: every public subpath and entry point in `node_modules/<pkg>/package.json`
-3. Core modules: full inventory of `node_modules/effect/dist/*.d.ts` and `effect/schema` before writing helpers by hand
+3. Core modules: full inventory of `node_modules/effect/dist/*.d.ts` and `effect/schema` before writing code by hand
 4. Domain modules: full `.d.ts` declarations for each module naming a target job's domain
 5. Standard library: V8 and DOM built-in declarations (`lib.esnext*.d.ts`, `@types/node`) for capabilities restated by hand
 6. Host SDK: host ambient types and `.d.ts` declarations the target calls or wraps
@@ -68,15 +68,15 @@ rg -n '\b(if|switch|for|while|catch)\s*\(|\b(else|try|do)\s*\{' <paths>
 Command outputs read by their own rules:
 - Outline: run once over all target paths together to load rule catalogs once
 - Importers: confirm text matches with compiler symbol resolution (`tsc --noEmit` after trial edits or language-service references)
-- Clones: `jscpd` exits 1 whenever a duplicate prints; parse `<dir>/jscpd/jscpd-report.json` regardless
-- Nesting: pair the branch regex with AST or linter max-depth checks to catch nested ternaries and deep callbacks
+- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
+- Nesting: the branch regex finds statement levels alone, and callback and expression depth read from the outline
 
 ## [04]-[MECHANISMS]
 
 TypeScript states each domain concept once through algebraic classes, schemas, and expression combinators. Reductions collapse multi-export utility modules, `typeof` cascades, and branch chains into single declarations. Root compiler settings (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`) enforce erasable ESM output.
 
 [NAMES]:
-- Single export: export one primary class, service, schema, or namespace object per file, keeping companion helpers as statics
+- Single export: export one primary class, service, schema, or namespace object per file, its operations as its members
 - Companion types: share one identifier between value and type (`class X extends Schema.Opaque<X>()(…) {}`, `export { X }`)
 - Zero aliasing: omit `import`/`export { X as Y }`, `import * as`, `export *`, and destructure renames (`{ root: cwd }`)
 - Literal ownership: define finite string unions once through `Schema.Literals`, reusing `.literals` for config and ordering
@@ -111,19 +111,18 @@ TypeScript code repeats patterns below, each a candidate the map confirms before
 
 | [INDEX] | [PATTERN]                     | [LOOK_FOR]                                     | [REBUILD]                                            |
 | :-----: | :---------------------------- | :--------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | Shuffled indirection          | Single-caller forwarding helpers or aliases    | Delete wrapper and update callers directly           |
-|  [02]   | Forwarded or renamed members  | `detect: X.detect`, `read: readClipboard`      | Declare in place or read through the owner           |
-|  [03]   | Positional parameter lists    | Over 3 positional or `(...[a, b, c])`          | Options record keyed by role                         |
-|  [04]   | Product facts in shared libs  | Hardcoded product names, schemas, or paths     | Parameterize operations over caller data/seams       |
-|  [05]   | Redundant service layers      | Single-impl `Context.Service`, no resource     | Replace with pure functions or statics               |
-|  [06]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | Collapse into `Schema.Opaque` or `Schema.Class`      |
-|  [07]   | Parallel tag maps and scans   | Repeated `Array.find` or split tag maps        | Index via `Record.fromIterableBy` or one table       |
-|  [08]   | Non-shrinking error recovery  | Partial `catchReason` leaving wrapper in `E`   | Exhaust reasons, add `orElse`, or `unwrapReason`     |
-|  [09]   | Match-per-step pipes          | Pipe of `Match` or `Option.match` per step     | `zipWith`, `tap`, `filterOrFail`, `catchTag`, `when` |
-|  [10]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes         |
-|  [11]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`          |
-|  [12]   | Hand-rolled domain algorithms | Custom diffs, tries, graphs, semver, ratios    | `TextDiff`, `Trie`, `Graph`, `SemVerRange`           |
-|  [13]   | Ad-hoc locks and caches       | Module `Map` caches, locks, polling loops      | `Effect.tx`, `Cache`, `RcMap`, `Pool`                |
+|  [01]   | Forwarded or renamed members  | `detect: X.detect`, `read: readClipboard`      | Declare in place or read through the owner           |
+|  [02]   | Positional parameter lists    | Over 3 positional or `(...[a, b, c])`          | Options record keyed by role                         |
+|  [03]   | Product facts in shared libs  | Hardcoded product names, schemas, or paths     | Parameterize operations over caller data/seams       |
+|  [04]   | Redundant service layers      | Single-impl `Context.Service`, no resource     | Replace with pure functions or statics               |
+|  [05]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | Collapse into `Schema.Opaque` or `Schema.Class`      |
+|  [06]   | Parallel tag maps and scans   | Repeated `Array.find` or split tag maps        | Index via `Record.fromIterableBy` or one table       |
+|  [07]   | Non-shrinking error recovery  | Partial `catchReason` leaving wrapper in `E`   | Exhaust reasons, add `orElse`, or `unwrapReason`     |
+|  [08]   | Match-per-step pipes          | Pipe of `Match` or `Option.match` per step     | `zipWith`, `tap`, `filterOrFail`, `catchTag`, `when` |
+|  [09]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes         |
+|  [10]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`          |
+|  [11]   | Hand-rolled domain algorithms | Custom diffs, tries, graphs, semver, ratios    | `TextDiff`, `Trie`, `Graph`, `SemVerRange`           |
+|  [12]   | Ad-hoc locks and caches       | Module `Map` caches, locks, polling loops      | `Effect.tx`, `Cache`, `RcMap`, `Pool`                |
 
 Rows hold under conditions below:
 - Single-implementation services: keep `Context.Service` when tests substitute doubles or startup acquires a scoped handle

@@ -16,7 +16,7 @@ enum class Parse_error : std::uint8_t {
     overflow,
 };
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto formatting_of(std::optional<const CRhinoDoc&> document) -> ON_SHA1_Hash;
 

@@ -88,7 +88,7 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
                         inherited.into_iter().rev().map(|id| structure.get_dictionary(id)).chain(own.map(Ok)).try_collect::<Vec<_>>().map(|resources| (sheet, resources))
                     })
                     .try_collect::<Vec<_>>()?;
-                let found = held.iter().flat_map(|(_, resources)| resources).try_fold(BTreeSet::new(), |found, resources| super::forms(&structure, resources, found))?;
+                let found = held.iter().flat_map(|(_, resources)| resources).try_fold(imbl::OrdSet::new(), |found, resources| super::forms(&structure, resources, found))?;
                 let painted = held
                     .iter()
                     .map(|(sheet, resources)| {
@@ -126,7 +126,7 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
     };
     let configuration = ConfigurationBuilder::new().with_version(version).finish().map_err(PdfError::Configuration)?;
     let mut canvas = krilla::Document::new_with(SerializeSettings { configuration, enable_tagging: false, ..SerializeSettings::default() });
-    for [(earlier_page, earlier_size), (later_page, later_size)] in sheets {
+    sheets.into_iter().for_each(|[(earlier_page, earlier_size), (later_page, later_size)]| {
         let paper = Size::from_wh(earlier_size.width().max(later_size.width()), earlier_size.height().max(later_size.height())).unwrap_or(later_size);
         let mut sheet = canvas.start_page_with(PageSettings::new(paper));
         let mut surface = sheet.surface();
@@ -134,7 +134,7 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
         surface.push_blend_mode(BlendMode::Multiply);
         surface.draw_pdf_page(&after, later_size, later_page);
         surface.pop();
-    }
+    });
     Document::new(canvas.finish()?, None)
 }
 
@@ -202,13 +202,15 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
         Some(match selected {
             Some((painting, mixing)) => {
                 states.last_mut()[painting] = mixing;
-                let paper = !operation.operands.is_empty()
-                    && operation.operands.iter().all(|operand| match (mixing, operand.as_float_f64()) {
-                        (Some(Mixing::Additive), Ok(tint)) => tint >= 1.0,
-                        (Some(Mixing::Subtractive), Ok(tint)) => tint <= 0.0,
-                        (None, _) | (Some(Mixing::Additive | Mixing::Subtractive), Err(_)) => false,
-                    });
-                painted(painting, if paper { OpaqueColor::WHITE } else { color })
+                let paper = |operand: &Object| match (mixing, operand.as_float_f64()) {
+                    (Some(Mixing::Additive), Ok(1.0..)) | (Some(Mixing::Subtractive), Ok(..=0.0)) => true,
+                    (Some(Mixing::Additive | Mixing::Subtractive) | None, _) => false,
+                };
+                let shade = match operation.operands.as_slice() {
+                    operands @ [_, ..] if operands.iter().all(paper) => OpaqueColor::WHITE,
+                    _ => color,
+                };
+                painted(painting, shade)
             }
             None => operation,
         })

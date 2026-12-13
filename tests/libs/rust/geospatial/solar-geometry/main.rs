@@ -1,8 +1,9 @@
+#![feature(iterator_try_collect)]
+
 use nonempty_collections::NEVec;
 use rasm_proximity::ProximityError;
 use rasm_site::{ElevationError, SiteError};
 use rasm_solar_geometry::SolarError;
-use typed_floats::InvalidNumber;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,8 +31,6 @@ enum Failure {
     Time(#[from] jiff::Error),
     #[error("multiple proximity errors: {0:?}")]
     Proximity(NEVec<ProximityError>),
-    #[error(transparent)]
-    Float(#[from] InvalidNumber),
     #[error("missing expected {0:?}")]
     Missing(Missing),
 }

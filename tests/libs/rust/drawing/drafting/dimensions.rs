@@ -6,8 +6,10 @@ use kurbo::{Affine, Arc as KurboArc, Axis, Circle, Line, PathSeg, Point, Shape a
 use nonempty_collections::nev;
 use rasm_drafting::dimensions::{Angular, ArcLength, Arrangement, Dimension, Extension, Level, Linear, Measure, Ordinate, Orientation, Radial, Size, Sweep, Tolerancing};
 use rasm_drafting::{Annotation, Base, Definition, DraftingError, Geometry, Head, Instance, draw};
-use rasm_drawing::{Element, Placement, Side, Width};
+use rasm_drawing::{Element, Placement, Side};
 use rstest::rstest;
+use typed_floats::as_const;
+use typed_floats::tf64::PositiveFinite;
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::millimeter;
@@ -27,7 +29,7 @@ fn linear_arrangements_draw_every_span_with_formatted_values(#[case] spacing: Op
     let style = default_style()?;
     let arrangement = match spacing {
         None => Arrangement::Chain,
-        Some(gap) if gap > 0.0 => Arrangement::Parallel { spacing: Width::try_new(gap)? },
+        Some(gap) if gap > 0.0 => Arrangement::Parallel { spacing: PositiveFinite::new(gap)? },
         Some(_) => Arrangement::Running,
     };
     let dim = Dimension { measure: Measure::Linear(Linear { origin: Point::new(0.0, 0.0), ends: nev![Point::new(20.0, 0.0), Point::new(50.0, 0.0)], offset: 10.0, arrangement, .. }), .. };
@@ -45,9 +47,11 @@ fn linear_arrangements_draw_every_span_with_formatted_values(#[case] spacing: Op
 #[test]
 fn linear_dimension_supports_tolerancing_unidirectional_break_and_substitute_head() -> Result<(), Failure> {
     let mut typesetter = test_typesetter()?;
-    let mut style = default_style()?;
-    style.dimension.orientation = Orientation::Unidirectional;
-    style.dimension.substitute = Some(Head::Dot);
+    let style = default_style()?;
+    let style = rasm_drafting::Style {
+        dimension: rasm_drafting::dimensions::Style { orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), ..style.dimension },
+        ..style
+    };
     let sym = Dimension {
         measure: Measure::Linear(Linear {
             origin: Point::ORIGIN,
@@ -56,7 +60,7 @@ fn linear_dimension_supports_tolerancing_unidirectional_break_and_substitute_hea
             tolerancing: Some(Tolerancing::Deviations([Length::new::<millimeter>(-0.2), Length::new::<millimeter>(0.2)])),
             ..
         }),
-        extensions: [Extension::Fixed(Width::try_new(4.0)?), Extension::Suppressed],
+        extensions: [Extension::Fixed(as_const!(PositiveFinite, 4.0)), Extension::Suppressed],
         ..
     };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(sym)])?;
@@ -82,11 +86,11 @@ fn linear_dimension_supports_tolerancing_unidirectional_break_and_substitute_hea
     let tight_drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(tight)])?;
     let heads = tight_drawn.graphics[0].elements.iter().filter_map(fill_region).collect::<Vec<_>>();
     assert_eq!(heads.len(), 2, "substitutes at both dimension endpoints");
-    for (head, x) in iter::zip(heads, [0.0, 3.0]) {
+    iter::zip(heads, [0.0, 3.0]).for_each(|(head, x)| {
         assert_abs_diff_eq!(head.area().abs(), core::f64::consts::PI * 1.25_f64.powi(2), epsilon = 1.0e-2);
         assert_abs_diff_eq!(head.bounding_box().center().x, x, epsilon = 1.0e-3);
         assert_abs_diff_eq!(head.bounding_box().center().y, 8.0, epsilon = 1.0e-3);
-    }
+    });
     Ok(())
 }
 
@@ -98,15 +102,17 @@ fn dimension_heads_flip_when_their_label_has_no_room(#[case] length: f64, #[case
     let style = default_style()?;
     let dimension = Dimension { measure: Measure::Linear(Linear { origin: Point::ORIGIN, ends: nev![Point::new(length, 0.0)], offset: 8.0, .. }), .. };
     let drawing = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(dimension)])?;
-    let mut heads = drawing.graphics[0].elements.iter().filter_map(fill_region).map(|region| (region.bounding_box(), region.area().abs())).collect::<Vec<_>>();
-    heads.sort_by(|left, right| left.0.x0.total_cmp(&right.0.x0));
+    let heads = itertools::Itertools::sorted_by(drawing.graphics[0].elements.iter().filter_map(fill_region).map(|region| (region.bounding_box(), region.area().abs())), |left, right| {
+        left.0.x0.total_cmp(&right.0.x0)
+    })
+    .collect::<Vec<_>>();
     assert_eq!(heads.len(), 2);
-    for ((head, area), (low, high)) in iter::zip(heads, expected) {
+    iter::zip(heads, expected).for_each(|((head, area), (low, high))| {
         assert_abs_diff_eq!(head.x0, low, epsilon = 1.0e-3);
         assert_abs_diff_eq!(head.x1, high, epsilon = 1.0e-3);
         assert_abs_diff_eq!(head.center().y, 8.0, epsilon = 1.0e-3);
         assert_abs_diff_eq!(area, 2.5_f64.powi(2) * 10.0_f64.to_radians().tan(), epsilon = 1.0e-3);
-    }
+    });
     Ok(())
 }
 
@@ -132,11 +138,12 @@ fn dimension_tolerance_stacks_order_upper_before_lower(#[case] tolerancing: Tole
             let end = run.glyphs.iter().map(|glyph| glyph.cluster.end).max().ok_or(Failure::Missing(Missing::GlyphCluster))?;
             run.text.get(start..end).map(|text| text.trim_matches('\n')).ok_or(Failure::Missing(Missing::GlyphCluster))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(actual, want);
-    let [.., upper, lower] = &runs else {
-        return Err(Failure::Missing(Missing::ToleranceLines));
-    };
+    let (upper, lower) = match runs.as_slice() {
+        [.., upper, lower] => Ok((upper, lower)),
+        _ => Err(Failure::Missing(Missing::ToleranceLines)),
+    }?;
     assert!(upper.placement.as_coeffs()[5] < lower.placement.as_coeffs()[5], "upper tolerance must appear above lower");
     Ok(())
 }
@@ -163,18 +170,16 @@ fn angular_dimension_distinguishes_interior_from_reflex_and_refuses_parallel_lin
     let style = default_style()?;
     let first = Line::new((0.0, 0.0), (10.0, 0.0));
     let second = Line::new((0.0, 0.0), (0.0, 10.0));
-    let interior = Dimension { measure: Measure::Angular(Angular { first, second, radius: Width::try_new(8.0)?, sweep: Sweep::Interior, tolerancing: None }), .. };
-    let reflex = Dimension { measure: Measure::Angular(Angular { first, second, radius: Width::try_new(8.0)?, sweep: Sweep::Reflex, tolerancing: None }), .. };
+    let interior = Dimension { measure: Measure::Angular(Angular { first, second, radius: as_const!(PositiveFinite, 8.0), sweep: Sweep::Interior, tolerancing: None }), .. };
+    let reflex = Dimension { measure: Measure::Angular(Angular { first, second, radius: as_const!(PositiveFinite, 8.0), sweep: Sweep::Reflex, tolerancing: None }), .. };
     let int_texts = glyph_texts(&draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(interior)])?.graphics[0].elements);
     let ref_texts = glyph_texts(&draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(reflex)])?.graphics[0].elements);
     assert_eq!(int_texts.concat(), "90°0′");
     assert_eq!(ref_texts.concat(), "270°0′");
 
-    let parallel = Dimension { measure: Measure::Angular(Angular { first: Line::new((0.0, 0.0), (10.0, 0.0)), second: Line::new((0.0, 5.0), (10.0, 5.0)), radius: Width::try_new(5.0)?, .. }), .. };
-    let Err(errors) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(parallel)]) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
-    assert_matches!(errors.first(), DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Geometry(Geometry::Parallel)));
+    let parallel = Dimension { measure: Measure::Angular(Angular { first: Line::new((0.0, 0.0), (10.0, 0.0)), second: Line::new((0.0, 5.0), (10.0, 5.0)), radius: as_const!(PositiveFinite, 5.0), .. }), .. };
+    let errors = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(parallel)]).err().ok_or(Failure::Missing(Missing::Refusal))?;
+    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Parallel), .. });
     Ok(())
 }
 
@@ -214,16 +219,16 @@ fn arc_length_extension_lines_obey_iso_geometry(#[case] degrees: f64, #[case] of
             Some(PathSeg::Line(line)) => Ok(line),
             _ => Err(Failure::Missing(Missing::DimensionExtension)),
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(extensions.len(), 2, "two arc extensions at {degrees} degrees, offset {offset}");
     let bisector = Vec2::from_angle(degrees.to_radians() * 0.5);
-    for (line, radial) in iter::zip(&extensions, [Vec2::new(1.0, 0.0), Vec2::from_angle(degrees.to_radians())]) {
+    iter::zip(&extensions, [Vec2::new(1.0, 0.0), Vec2::from_angle(degrees.to_radians())]).for_each(|(line, radial)| {
         let axis = if parallel { bisector } else { radial };
         let direction = (line.p1 - line.p0).normalize();
         assert_abs_diff_eq!(direction.dot(axis), offset.signum(), epsilon = 1.0e-8);
-        let foot = line.p1 - direction * style.dimension.overshoot.into_inner();
+        let foot = line.p1 - direction * style.dimension.overshoot.get();
         assert_abs_diff_eq!(foot.to_vec2().length(), 10.0 + offset, epsilon = 1.0e-7);
-    }
+    });
     assert_eq!(glyph_texts(&drawn.graphics[0].elements).concat(), want, "{degrees} degrees, offset {offset}");
     Ok(())
 }
@@ -236,10 +241,8 @@ fn arc_length_refuses_non_positive_dimension_radius(#[case] offset: f64) -> Resu
     let style = default_style()?;
     let arc = KurboArc::new(Point::ORIGIN, Vec2::splat(10.0), 0.0, 1.0, 0.0);
     let dimension = Dimension { measure: Measure::ArcLength(ArcLength { arc, offset, tolerancing: None }), .. };
-    let Err(errors) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(dimension)]) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
-    assert_matches!(errors.first(), DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Geometry(Geometry::Extent)));
+    let errors = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(dimension)]).err().ok_or(Failure::Missing(Missing::Refusal))?;
+    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. });
     Ok(())
 }
 
@@ -259,26 +262,27 @@ fn model_dimension_measurement_is_scale_invariant_but_paper_offset_is_fixed(#[ca
             Some(PathSeg::Line(line)) => Ok(line),
             _ => Err(Failure::Missing(Missing::DimensionExtension)),
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(extensions.len(), 2);
-    for (extension, x) in iter::zip(extensions, [0.0, 40.0 * scale]) {
+    iter::zip(extensions, [0.0, 40.0 * scale]).for_each(|(extension, x)| {
         assert_abs_diff_eq!(extension.p0.x, x, epsilon = 1.0e-9);
         assert_abs_diff_eq!(extension.p1.x, x, epsilon = 1.0e-9);
         assert_abs_diff_eq!(extension.p0.y, 0.75, epsilon = 1.0e-9);
         assert_abs_diff_eq!(extension.p1.y, 11.5, epsilon = 1.0e-9);
+    });
+    let (line, pen) = match elements.get(2) {
+        Some(Element::Stroke { path, pen, .. }) => path.segments().next().and_then(|segment| match segment {
+            PathSeg::Line(line) => Some((line, pen)),
+            PathSeg::Quad(_) | PathSeg::Cubic(_) => None,
+        }),
+        _ => None,
     }
-    let span = elements.get(2).ok_or(Failure::Missing(Missing::DimensionSpan))?;
-    let Element::Stroke { path, pen, .. } = span else {
-        return Err(Failure::Missing(Missing::DimensionSpan));
-    };
-    let Some(PathSeg::Line(line)) = path.segments().next() else {
-        return Err(Failure::Missing(Missing::DimensionSpan));
-    };
+    .ok_or(Failure::Missing(Missing::DimensionSpan))?;
     assert_abs_diff_eq!(line.p0.x, 0.0);
     assert_abs_diff_eq!(line.p1.x, 40.0 * scale);
     assert_abs_diff_eq!(line.p0.y, 10.0);
     assert_abs_diff_eq!(line.p1.y, 10.0);
-    assert_abs_diff_eq!(pen.width.into_inner(), 0.25);
+    assert_abs_diff_eq!(pen.width.get(), 0.25);
     assert_eq!(glyph_texts(elements), ["40.0"]);
     Ok(())
 }
@@ -293,10 +297,8 @@ fn ordinate_and_level_dimensions_format_signed_coordinates_and_refuse_too_short_
 
     let too_close =
         Dimension { measure: Measure::Ordinate(Ordinate { origin: Point::ORIGIN, feature: Point::new(15.0, 0.0), axis: Axis::Horizontal, end: Point::new(15.0, 0.2), tolerancing: None }), .. };
-    let Err(errors) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(too_close)]) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
-    assert_matches!(errors.first(), DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Geometry(Geometry::Gap)));
+    let errors = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(too_close)]).err().ok_or(Failure::Missing(Missing::Refusal))?;
+    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Gap), .. });
 
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><text id="elev" x="2" y="8" font-family="Libertinus Serif" font-size="6" fill="#000000">0.0</text></svg>"##;
     let def = Arc::new(Definition::new(&mut typesetter, svg, &Base::Origin, style.unit, style.tolerance)?);

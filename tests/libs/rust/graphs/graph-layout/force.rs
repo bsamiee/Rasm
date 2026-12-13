@@ -14,10 +14,10 @@ use crate::{Failure, Missing, canvas_encloses, encloses, extent, graph};
 #[property_test(config = ProptestConfig::with_cases(16))]
 fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy = 3_usize..7] count: usize, seed: u64) -> Result<(), TestCaseError> {
     let mut graph = graph(count)?;
-    for index in 2..count {
+    (2..count).for_each(|index| {
         graph[NodeIndex::new(index)].parent = Some(NodeIndex::new(0));
         graph.add_edge(NodeIndex::new(1), NodeIndex::new(index), ());
-    }
+    });
     let options = force::Options { random_policy: FcoseRandomPolicy::seeded(FcoseRandomSource::XorShift64Star, seed), .. };
     let label_extent = extent(10.0, 5.0)?;
     let laid = || force::layout(&options, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { label: Some(label_extent), .. }, graph.clone());
@@ -25,23 +25,24 @@ fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy 
     prop_assert_eq!(first.canvas, second.canvas);
     prop_assert_eq!(first.graph.node_indices().collect::<Vec<_>>(), graph.node_indices().collect::<Vec<_>>());
     prop_assert_eq!(first.graph.edge_indices().collect::<Vec<_>>(), graph.edge_indices().collect::<Vec<_>>());
-    for index in first.graph.node_indices() {
+    first.graph.node_indices().try_for_each(|index| {
         prop_assert_eq!(&first.graph[index], &second.graph[index]);
-        if let Some(parent) = graph[index].parent {
+        graph[index].parent.map_or(Ok(()), |parent| {
             let cluster = &first.graph[parent];
             let child = &first.graph[index];
-            encloses(cluster.frame, child.frame);
             let title = cluster.label.ok_or(Failure::Missing(Missing::ClusterTitle))?;
-            encloses(cluster.frame, title);
+            encloses(cluster.frame, [child.frame, title]);
             prop_assert!(title.y1 <= child.frame.y0 + 1.0e-6, "title {title:?}, child {:?}", child.frame);
-        }
-    }
-    for edge in first.graph.edge_indices() {
+            Ok(())
+        })
+    })?;
+    first.graph.edge_indices().try_for_each(|edge| {
         prop_assert_eq!(&first.graph[edge], &second.graph[edge]);
         let label = first.graph[edge].label.ok_or(Failure::Missing(Missing::RequestedForceEdgeLabel))?;
         assert_abs_diff_eq!(label.width(), 10.0, epsilon = 1.0e-7);
         assert_abs_diff_eq!(label.height(), 5.0, epsilon = 1.0e-7);
-    }
+        Ok(())
+    })?;
     canvas_encloses(&first);
     Ok(())
 }
@@ -91,7 +92,7 @@ fn degenerate_title_preserves_nonzero_dimension(#[case] width: f64, #[case] heig
     let title = drawing.graph[cluster].label.ok_or(Failure::Missing(Missing::NonemptyTitleExtent))?;
     assert_abs_diff_eq!(title.width(), width, epsilon = 1.0e-7);
     assert_abs_diff_eq!(title.height(), height, epsilon = 1.0e-7);
-    encloses(drawing.graph[cluster].frame, title);
+    encloses(drawing.graph[cluster].frame, [title]);
     assert!(title.y1 <= drawing.graph[child].frame.y0 + 1.0e-7, "title is above child");
     Ok(())
 }

@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -248,8 +244,7 @@ auto bounds_of(bool stated, const rasm_rhino_bounding_box& bounds) -> std::expec
 }
 
 auto apply_constraint(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, Refusal> {
-    const auto flag = [mask = settings.flags](rasm_rhino_drag_flags bit) { return magic_enum::enum_flags_test(mask, bit); };
-    const auto off = flag(rasm_rhino_drag_flags_off_object);
+    const bool off = settings.sets(rasm_rhino_drag_flags_off_object);
     return settings.constraint.visit<std::expected<void, Refusal>>(Overloaded{
         [](std::monostate) { return std::expected<void, Refusal>{}; },
         [&getter]<typename Shape>(const Shape& shape) { return require(getter.Constrain(shape), Refusal::declined); },
@@ -282,7 +277,9 @@ auto apply_constraint(const Settings& settings, CRhinoGetPoint& getter) -> std::
                 .or_else([&] { return borrowed(ON_SubD::Cast(&geometry)).transform(with_offset); })
                 .value_or(std::unexpected{Refusal::mismatched});
         },
-        [&](Construction_plane) { return require(getter.ConstrainToConstructionPlane(flag(rasm_rhino_drag_flags_through_base), flag(rasm_rhino_drag_flags_projects_snaps)), Refusal::declined); },
+        [&](Construction_plane) {
+            return require(getter.ConstrainToConstructionPlane(settings.sets(rasm_rhino_drag_flags_through_base), settings.sets(rasm_rhino_drag_flags_projects_snaps)), Refusal::declined);
+        },
         [&getter](Target_plane) { return require(getter.ConstrainToTargetPlane(), Refusal::declined); },
         [&getter](const Virtual_plane& plane) { return require(getter.ConstrainToVirtualCPlaneIntersection(plane.plane), Refusal::declined); },
     });
@@ -339,12 +336,10 @@ auto settings_of(const scene::Reader& reader, std::span<const Rail_path> rails, 
 // --- [GETTERS]
 
 Snap_exclusions::Snap_exclusions(const Settings& settings) {
-    const auto exclude = [&](const CRhinoObjRef& object) {
-        const ON_UUID id = object.ObjectUuid();
-        id == ON_nil_uuid ? static_cast<void>(0) : static_cast<void>(objects_[object.DocumentRuntimeSerialNumber()].AddUuid(id));
-    };
-    std::ranges::for_each(settings.excluded, exclude);
-    std::ranges::for_each(settings.previews, exclude);
+    const auto named = std::views::filter([](const CRhinoObjRef& object) { return object.ObjectUuid() != ON_nil_uuid; });
+    const auto exclude = [this](const CRhinoObjRef& object) { return objects_[object.DocumentRuntimeSerialNumber()].AddUuid(object.ObjectUuid()); };
+    std::ranges::for_each(settings.excluded | named, exclude);
+    std::ranges::for_each(settings.previews | named, exclude);
 }
 
 auto Snap_exclusions::allows(const CRhinoGetPoint& getter) const -> bool {
@@ -359,23 +354,21 @@ auto Snap_exclusions::allows(const CRhinoGetPoint& getter) const -> bool {
 namespace {
 
 auto configure_point_aids(const Settings& settings, CRhinoGetPoint& getter) -> void {
-    const auto flag = [mask = settings.flags](rasm_rhino_drag_flags bit) { return magic_enum::enum_flags_test(mask, bit); };
-    const auto permit = [&flag](rasm_rhino_drag_flags bit) { return static_cast<BOOL32>(flag(bit)); };
+    const auto permit = [&settings](rasm_rhino_drag_flags bit) { return static_cast<BOOL32>(settings.sets(bit)); };
     std::ranges::for_each(settings.base_object, [&](const CRhinoObjRef& object) { getter.SetBaseObjRef(object); });
     auto previews = settings.previews | std::views::transform(&CRhinoObjRef::Object) | std::views::filter([](const CRhinoObject* object) { return object != nullptr; });
     const auto primary = settings.excluded.and_then([](const CRhinoObjRef& object) { return borrowed(object.Object()); });
     getter.ProhibitObjectSnap(primary ? &*primary : previews.empty() ? nullptr : *previews.begin());
     std::ranges::for_each(settings.distance, [&](double distance) { getter.ConstrainDistanceFromBasePoint(distance); });
     std::ranges::for_each(settings.draw_bounds, [&](const ON_BoundingBox& bounds) { getter.SetDynamicDrawBounds(bounds); });
-    getter.SetDrawsShadedMeshes(flag(rasm_rhino_drag_flags_shaded_meshes));
+    getter.SetDrawsShadedMeshes(settings.sets(rasm_rhino_drag_flags_shaded_meshes));
     getter.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data());
     std::ranges::for_each(settings.construction_points, [&](const ON_3dPoint& point) { getter.AddConstructionPoint(point); });
     getter.PermitObjectSnap(permit(rasm_rhino_drag_flags_object_snap));
     getter.PermitOrthoSnap(permit(rasm_rhino_drag_flags_ortho));
-    std::ranges::for_each(
-        settings.base | std::views::filter([&flag](const ON_3dPoint&) { return flag(rasm_rhino_drag_flags_tracking_line); }), [&](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
+    std::ranges::for_each(settings.sets(rasm_rhino_drag_flags_tracking_line) ? settings.base : std::nullopt, [&](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
     getter.PermitFromOption(permit(rasm_rhino_drag_flags_from));
-    getter.PermitTabMode(flag(rasm_rhino_drag_flags_tab));
+    getter.PermitTabMode(settings.sets(rasm_rhino_drag_flags_tab));
     const auto curve_marks = permit(rasm_rhino_drag_flags_curve_marks);
     getter.EnableCurveSnapTangentBar(curve_marks);
     getter.EnableCurveSnapPerpBar(curve_marks);

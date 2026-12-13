@@ -1,13 +1,13 @@
 use core::f64::consts::{FRAC_PI_2, TAU};
-use core::{cmp, iter};
+use core::{cmp, fmt, iter};
 use std::sync::Arc;
 
-use itertools::{EitherOrBoth, Itertools as _};
+use itertools::{Either, EitherOrBoth, Itertools as _};
 use kurbo::{Affine, Axis, Circle, Line, ParamCurve, PathEl, Point, Shape, Vec2};
 use linesweeper::BinaryOp;
 use nonempty_collections::NEVec;
-use rasm_drawing::{Anchor, Baseline, Element, Placement, Region, Side, Width, regions};
-use typed_floats::tf64::StrictlyPositiveFinite;
+use rasm_drawing::{Anchor, Baseline, Element, Placement, Region, Side, regions};
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::marker;
 use uom::si::angle::radian;
 use uom::si::f64::{Angle, Length};
@@ -53,8 +53,8 @@ pub enum Sweep {
 pub struct Style {
     pub terminator: Terminator,
     pub orientation: Orientation = Orientation::Aligned,
-    pub overshoot: Width,
-    pub overrun: Option<Width> = None,
+    pub overshoot: PositiveFinite,
+    pub overrun: Option<PositiveFinite> = None,
     pub substitute: Option<Head> = None,
     pub stack_size: Option<StrictlyPositiveFinite> = None,
     pub alternate: Option<notation::Linear> = None,
@@ -63,7 +63,7 @@ pub struct Style {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Arrangement {
     Chain,
-    Parallel { spacing: Width },
+    Parallel { spacing: PositiveFinite },
     Running,
 }
 
@@ -76,7 +76,7 @@ pub enum Tolerancing<Q> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Extension {
     Drawn,
-    Fixed(Width),
+    Fixed(PositiveFinite),
     Suppressed,
 }
 
@@ -95,7 +95,7 @@ pub struct Linear {
 pub struct Angular {
     pub first: Line,
     pub second: Line,
-    pub radius: Width,
+    pub radius: PositiveFinite,
     pub sweep: Sweep = Sweep::Interior,
     pub tolerancing: Option<Tolerancing<Angle>> = None,
 }
@@ -156,29 +156,34 @@ pub struct Dimension {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Placement, dimension: &Dimension) -> Result<Graphics, NEVec<DraftingError>> {
-    fn written<D>(
+    fn written<D, N, V>(
         style: &crate::Style,
         dimension: &Dimension,
         symbol: Option<&str>,
         tolerancing: Option<&Tolerancing<Quantity<D, SI<f64>, f64>>>,
         measured: Quantity<D, SI<f64>, f64>,
-        nominal: impl Fn(Quantity<D, SI<f64>, f64>) -> String,
-        deviation: impl Fn(Quantity<D, SI<f64>, f64>, Sign) -> String,
+        nominal: impl Fn(Quantity<D, SI<f64>, f64>) -> N,
+        deviation: impl Fn(Quantity<D, SI<f64>, f64>, Sign) -> V,
     ) -> Vec<Label>
     where
         D: si::Dimension + ?Sized,
         D::Kind: marker::Add + marker::Neg,
+        N: fmt::Display,
+        V: fmt::Display,
     {
         let ordered = |[first, second]: [Quantity<D, SI<f64>, f64>; 2]| cmp::minmax_by(first, second, |left, right| left.value.total_cmp(&right.value));
         let framed = |content: String| Label { content: content.into(), frame: dimension.frame, .. };
         let plain = |content: &str| Label { content: content.into(), .. };
-        let base = || format!("{}{}", symbol.iter().format(""), dimension.stated.as_deref().map_or_else(|| nominal(measured), str::to_owned));
+        let nominal = &nominal;
+        let base = || {
+            fmt::from_fn(move |formatter| write!(formatter, "{}{}", symbol.unwrap_or_default(), dimension.stated.as_deref().map_or_else(|| Either::Right(nominal(measured)), Either::Left)))
+        };
         let (head, stack) = match tolerancing {
-            None => (Some(framed(base())), None),
+            None => (Some(framed(base().to_string())), None),
             Some(Tolerancing::Deviations(deviations)) => match ordered(*deviations) {
                 [lower, upper] if upper == -lower && upper.value > 0.0 => (Some(framed(format!("{} ±{}", base(), deviation(upper, Sign::Negative)))), None),
                 [lower, upper] => (
-                    Some(framed(base())),
+                    Some(framed(base().to_string())),
                     Some(Label {
                         content: format!("{}\n{}", deviation(upper, Sign::Explicit), deviation(lower, Sign::Explicit)).into(),
                         lettering: style.dimension.stack_size.map(|size| Lettering { size, ..style.lettering.clone() }),
@@ -197,11 +202,9 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
     where C: ParamCurve + Shape {
         let accuracy = style.tolerance.get();
         let settings = &style.dimension;
-        let [size, overshoot] = [settings.terminator.size, settings.overshoot].map(Width::into_inner);
+        let [size, overshoot] = [settings.terminator.size, settings.overshoot].each_ref().map(PositiveFinite::get);
         let direction = |at: f64| curve.subsegment(at..at + 1.0).path_segments(accuracy).next().and_then(|segment| tangent(segment, 0.0));
-        let [Some(opening), Some(along), Some(closing)] = [0.0, 0.5, 1.0].map(direction) else {
-            return Err(DraftingError::Geometry(Geometry::Coincident).into());
-        };
+        let [opening, along, closing] = [0.0, 0.5, 1.0].try_map(direction).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
         let length = curve.to_path(accuracy).perimeter(accuracy);
         let (start, end) = heads.left_and_right();
         let ends = f64::from(u8::from(start.is_some())) + f64::from(u8::from(end.is_some()));
@@ -214,7 +217,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             (false, None) => (true, settings.terminator.head),
         };
         let tail = (size + overshoot) / length;
-        let reach = |held: Option<()>| held.map_or_default(|()| if flipped { tail } else { settings.overrun.map_or_default(|overrun| overrun.into_inner() / length) });
+        let reach = |held: Option<()>| held.map_or_default(|()| flipped.then_some(tail).unwrap_or_else(|| settings.overrun.map_or_default(|overrun| overrun.get() / length)));
         let outer = curve.subsegment(0.0..end.map_or_default(|()| tail) + 1.0).end();
         let text = match (position, text_inside) {
             (Some(at), true | false) => placed(style, strip, at, along, Anchor::Middle)?,
@@ -236,28 +239,42 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             None => element,
         };
         let line = stroked(iter::chain(curve.subsegment(-reach(start)..reach(end) + 1.0).to_path(accuracy), underline).collect(), &style.pen, None)
-            .map(|stroke| if crossing { outside(stroke) } else { stroke });
+            .map(|stroke| match stroke {
+                stroke if crossing => outside(stroke),
+                stroke => stroke,
+            });
         let leg = leader.map(|segment| stroked(segment.to_path(accuracy), &style.pen, None).map(outside));
         let arrows = [start.map(|()| (curve.start(), -opening)), end.map(|()| (curve.end(), closing))]
             .into_iter()
             .flatten()
-            .map(|(tip, outward)| terminated(&settings.terminator, head, tip, if flipped { -outward } else { outward }, style.tolerance));
+            .map(|(tip, outward)| terminated(
+                    &settings.terminator,
+                    head,
+                    tip,
+                    match outward {
+                        outward if flipped => -outward,
+                        outward => outward,
+                    },
+                    style.tolerance,
+                ));
         joined(iter::once(line).chain(leg).chain(arrows), [Ok(text)])
     }
-    let nominal = |length: Length| match &style.dimension.alternate {
-        Some(alternate) => format!("{} [{}]", notation::linear(&style.linear, length, Sign::Negative), notation::linear(alternate, length, Sign::Negative)),
-        None => notation::linear(&style.linear, length, Sign::Negative),
+    let nominal = |length: Length| {
+        fmt::from_fn(move |formatter| match &style.dimension.alternate {
+            Some(alternate) => write!(formatter, "{} [{}]", notation::linear(&style.linear, length, Sign::Negative), notation::linear(alternate, length, Sign::Negative)),
+            None => write!(formatter, "{}", notation::linear(&style.linear, length, Sign::Negative)),
+        })
     };
     let lengths = |symbol: Option<&str>, tolerancing: Option<&Tolerancing<Length>>, measured: Length| {
         written(style, dimension, symbol, tolerancing, measured, nominal, |length, sign| notation::linear(&style.linear, length, sign))
     };
     let extended = |extension: Extension, feature: Point, foot: Point| {
-        let [gap, overshoot] = [style.gap, style.dimension.overshoot].map(Width::into_inner);
+        let [gap, overshoot] = [style.gap, style.dimension.overshoot].each_ref().map(PositiveFinite::get);
         let reach = feature.distance(foot);
         let start = match extension {
             Extension::Suppressed => None,
             Extension::Drawn => (reach > gap).then_some(gap / reach),
-            Extension::Fixed(length) => (reach > 0.0).then_some(1.0 - (length.into_inner() - overshoot) / reach),
+            Extension::Fixed(length) => (reach > 0.0).then_some(1.0 - (length.get() - overshoot) / reach),
         }?;
         Some(stroked(Line::new(feature, foot).subsegment(start..overshoot / reach + 1.0).to_path(style.tolerance.get()), &style.pen, None))
     };
@@ -265,7 +282,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         |typesetter: &mut Typesetter, labels: &[Label], at: Point, direction: Vec2| row(typesetter, style, labels, direction).and_then(|strip| placed(style, strip, at, direction, Anchor::Start));
     let linear = |typesetter: &mut Typesetter, Linear { origin, ends, direction, oblique, offset, arrangement, tolerancing }: &Linear| {
         let accuracy = style.tolerance.get();
-        let overshoot = style.dimension.overshoot.into_inner();
+        let overshoot = style.dimension.overshoot.get();
         let measuring = direction.map_or_else(|| (*ends.last() - *origin).normalize(), |angle| Vec2::from_angle(angle.get::<radian>()));
         let paper = directed(*placement, measuring).normalize();
         paper.is_finite().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
@@ -286,9 +303,9 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         let points = iter::once(*origin).chain(ends.iter().copied());
         let flush = || points.clone().map(|point| (point, *offset)).collect::<Vec<_>>();
         let (reaches, spans) = match arrangement {
-            Arrangement::Chain => (flush(), indexed(points.clone().tuple_windows().map(|(first, second)| span(first, second, *offset)))),
+            Arrangement::Chain => (flush(), indexed(points.clone().array_windows().map(|[first, second]| span(first, second, *offset)))),
             Arrangement::Parallel { spacing } => {
-                let levels = iter::successors(Some(*offset), |level| Some(spacing.into_inner().copysign(*offset) + level)).take(ends.len().get()).collect::<Vec<_>>();
+                let levels = iter::successors(Some(*offset), |level| Some(spacing.get().copysign(*offset) + level)).take(ends.len().get()).collect::<Vec<_>>();
                 (
                     iter::chain(levels.last().map(|&outermost| (*origin, outermost)), ends.iter().copied().zip(levels.iter().copied())).collect(),
                     indexed(iter::zip(ends.iter(), &levels).map(|(&end, &level)| span(*origin, end, level))),
@@ -296,17 +313,16 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             }
             Arrangement::Running => {
                 let base = foot(*origin, *offset);
-                let outward = if offset.is_sign_negative() { -normal } else { normal };
+                let outward = normal * 1.0_f64.copysign(*offset);
                 let local = basis.inverse();
                 let terminator = &style.dimension.terminator;
-                let zero = beside(typesetter, &[Label { content: nominal(*style.unit * 0.0).into(), .. }], base + outward * overshoot, outward);
+                let zero = beside(typesetter, &[Label { content: nominal(*style.unit * 0.0).to_string().into(), .. }], base + outward * overshoot, outward);
                 let mut marked = |end: Point| {
                     let tip = foot(end, *offset);
                     joined([terminated(terminator, terminator.head, tip, (tip - base).normalize(), style.tolerance)], [beside(typesetter, &labels(*origin, end), tip + outward * overshoot, outward)])
                 };
                 let first = (local * base).x;
-                let [low, high] =
-                    ends.iter().map(|&point| (local * foot(point, *offset)).x).fold([first; 2], |[low, high], next| [cmp::min_by(low, next, f64::total_cmp), cmp::max_by(high, next, f64::total_cmp)]);
+                let [low, high] = iter::once(first).chain(ends.iter().map(|&point| (local * foot(point, *offset)).x)).minmax_by(f64::total_cmp).into_option().map_or([first; 2], <[f64; 2]>::from);
                 let spans = joined(
                     [
                         stroked(Line::new(basis * Point::new(low, *offset), basis * Point::new(high, *offset)).to_path(accuracy), &style.pen, None),
@@ -318,13 +334,20 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             }
         };
         let [first, rest] = dimension.extensions;
-        joined(reaches.into_iter().enumerate().filter_map(|(index, (point, level))| extended(if index == 0 { first } else { rest }, *placement * point, foot(point, level))), [spans])
+        joined(reaches.into_iter().enumerate().filter_map(|(index, (point, level))| {
+                    extended(
+                        match index {
+                            0 => first,
+                            _ => rest,
+                        },
+                        *placement * point,
+                        foot(point, level),
+                    )
+                }), [spans])
     };
     let angular = |typesetter: &mut Typesetter, Angular { first, second, radius, sweep, tolerancing }: &Angular| {
         let vertex = first.crossing_point(*second).filter(|vertex| vertex.is_finite()).ok_or(DraftingError::Geometry(Geometry::Parallel))?;
-        let ray = |line: &Line| {
-            if line.p0.distance(vertex) < line.p1.distance(vertex) { line.p1 - vertex } else { line.p0 - vertex }
-        };
+        let ray = |line: &Line| cmp::max_by(line.p1, line.p0, |left, right| left.distance(vertex).total_cmp(&right.distance(vertex))) - vertex;
         let swept = |from: Vec2, to: Vec2| {
             let interior = from.cross(to).atan2(from.dot(to));
             match sweep {
@@ -336,7 +359,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         let [paper_first, paper_second] = [model_first, model_second].map(|direction| directed(*placement, direction).normalize());
         (paper_first.is_finite() && paper_second.is_finite()).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
         let center = *placement * vertex;
-        let reach = radius.into_inner();
+        let reach = radius.get();
         let curve = kurbo::Arc::new(center, Vec2::splat(reach), paper_first.atan2(), swept(paper_first, paper_second), 0.0);
         let labels = written(
             style,
@@ -393,18 +416,13 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             projected.mul_add(projected, radius.mul_add(radius, -relative.hypot2()))
         };
         let parallel = sweep.abs() <= FRAC_PI_2 && [start, end].into_iter().all(|point| discriminant(point) >= 0.0);
-        let foot = |point: Point| {
-            let relative = point - center;
-            if parallel {
-                let projected = relative.dot(bisector);
-                point + bisector * (discriminant(point).sqrt() - projected)
-            } else {
-                center + relative.normalize() * radius
-            }
+        let foot = |point: Point| match point - center {
+            relative if parallel => point + bisector * (discriminant(point).sqrt() - relative.dot(bisector)),
+            relative => center + relative.normalize() * radius,
         };
         let [near, far] = [start, end].map(foot);
         let [opening, closing] = [near, far].map(|point| point - center);
-        let curve = kurbo::Arc::new(center, Vec2::splat(radius), opening.atan2(), if parallel { opening.cross(closing).atan2(opening.dot(closing)) } else { sweep }, 0.0);
+        let curve = kurbo::Arc::new(center, Vec2::splat(radius), opening.atan2(), parallel.then(|| opening.cross(closing).atan2(opening.dot(closing))).unwrap_or(sweep), 0.0);
         let model_accuracy = accuracy / placement.determinant().abs().sqrt();
         let labels = lengths(Some("⌒"), tolerancing.as_ref(), *style.unit * arc.to_path(model_accuracy).perimeter(model_accuracy));
         let [first, rest] = dimension.extensions;
@@ -414,7 +432,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         )
     };
     let ordinate = |typesetter: &mut Typesetter, Ordinate { origin, feature, axis, end, tolerancing }: &Ordinate| {
-        let gap = style.gap.into_inner();
+        let gap = style.gap.get();
         let [base, tip] = [feature, end].map(|point| *placement * *point);
         let [measuring, leading] = [axis.pack_vec2(1.0, 0.0), axis.pack_vec2(0.0, 1.0)].map(|direction| directed(*placement, direction).normalize());
         let basis = Affine::new([measuring.x, measuring.y, leading.x, leading.y, base.x, base.y]);
@@ -427,14 +445,18 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
                 .dedup()
                 .map(|point| basis * point),
         );
-        let outward = if offset.y.is_sign_negative() { -leading } else { leading };
+        let outward = leading * 1.0_f64.copysign(offset.y);
         let labels = lengths(None, tolerancing.as_ref(), *style.unit * (feature.get_coord(*axis) - origin.get_coord(*axis)));
         joined([stroked(leader, &style.pen, None)], [beside(typesetter, &labels, tip, outward)])
     };
     let level = |typesetter: &mut Typesetter, Level { datum, instance, slot }: &Level| {
-        let value = dimension.stated.as_deref().map_or_else(|| notation::linear(&style.linear, *style.unit * (instance.at.y - datum), Sign::Explicit), str::to_owned);
-        let content = [dimension.prefix.as_deref(), Some(value.as_str()), dimension.suffix.as_deref()].into_iter().flatten().collect::<String>();
-        symbols::draw(typesetter, style, placement, &symbols::Instance { slots: iter::chain(instance.slots.clone(), [(Arc::clone(slot), Arc::from(content))]).collect(), ..instance.clone() })
+        let content = Arc::<str>::from(format!(
+            "{}{}{}",
+            dimension.prefix.as_deref().unwrap_or_default(),
+            dimension.stated.as_deref().map_or_else(|| Either::Right(notation::linear(&style.linear, *style.unit * (instance.at.y - datum), Sign::Explicit)), Either::Left),
+            dimension.suffix.as_deref().unwrap_or_default()
+        ));
+        symbols::draw(typesetter, style, placement, &symbols::Instance { slots: iter::chain(instance.slots.clone(), [(Arc::clone(slot), content)]).collect(), ..instance.clone() })
     };
     match &dimension.measure {
         Measure::Linear(measure) => linear(shaper, measure),
@@ -455,7 +477,7 @@ fn reading(orientation: Orientation, line: Vec2) -> Vec2 {
 
 fn row(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Label], line: Vec2) -> Result<Graphics, NEVec<DraftingError>> {
     let direction = reading(style.dimension.orientation, line);
-    let gap = style.gap.into_inner();
+    let gap = style.gap.get();
     labels
         .iter()
         .try_fold((Point::ORIGIN, Graphics::default()), |(cursor, drawn), label| {

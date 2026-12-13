@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSHapticFeedback.h>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -10,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -65,6 +62,15 @@ struct Resolution {
 auto currents_of(const scene::List& list, const Hold& held, std::span<double> currents) -> void {
     std::ranges::copy(held.drag->initials, currents.begin());
     std::ranges::for_each(held.lowering.components(), [&](std::uint32_t component) { currents[component] = list.values[component].current; });
+}
+
+auto resolution_over(std::span<double> workspace, std::span<const double> initials, std::uint32_t primary, std::invocable<std::span<double>> auto fill) -> Resolution {
+    const std::size_t count = workspace.size() / 3U;
+    const auto currents = workspace.first(count);
+    std::invoke(fill, currents);
+    std::ranges::copy(currents, workspace.subspan(count, count).begin());
+    std::ranges::copy(currents, workspace.last(count).begin());
+    return {.initials = initials, .currents = currents, .requested = workspace.subspan(count, count), .resolved = workspace.last(count), .primary = primary};
 }
 
 // --- [VIEWS]
@@ -260,22 +266,11 @@ auto follow_motion(
     const bool geared = !from_start && (row.frame_kind == rasm_rhino_frame_kind_screen || row.frame_kind == rasm_rhino_frame_kind_facing);
     drag.geared = geared ? drag.geared + ((point - drag.sampled) * gear_of(pointer.modifiers)) : point;
     drag.sampled = point;
-    const std::size_t count = drag.initials.size();
-    const std::span workspace{drag.workspace};
-    const auto currents = workspace.first(count);
-    const auto requested = workspace.subspan(count, count);
-    const auto resolved = workspace.last(count);
-    currents_of(list, held, currents);
-    std::ranges::copy(currents, requested.begin());
-    std::ranges::copy(currents, resolved.begin());
-    Resolution resolution{
-        .initials = drag.initials,
-        .currents = currents,
-        .requested = requested,
-        .resolved = resolved,
-        .capture = pointer.snap.transform([](const Snap_mark& mark) { return Capture{.at = mark.point, .name = ON_wString{RhinoApp().OsnapName(mark.mode)}}; }),
-        .primary = drag.primary,
-    };
+    Resolution resolution = resolution_over(drag.workspace, drag.initials, drag.primary, [&](std::span<double> currents) { currents_of(list, held, currents); });
+    resolution.capture = pointer.snap.transform([](const Snap_mark& mark) { return Capture{.at = mark.point, .name = ON_wString{RhinoApp().OsnapName(mark.mode)}}; });
+    const std::span<const double> currents = resolution.currents;
+    const std::span<double> requested = resolution.requested;
+    const std::span<double> resolved = resolution.resolved;
     const auto solving = [&] {
         invert(base,
             Sample{
@@ -333,29 +328,14 @@ auto follow_motion(
     apply_resolution(list, held, resolution, pointer.at);
 }
 
-auto require_hold(const scene::Rows& rows, const Hold& held, std::uint32_t component) -> std::expected<void, Refusal> {
-    return require(held.increments.contains(component) && !scene::is_locked(rows, component), Refusal::declined);
-}
-
 auto assign(scene::List& list, scene::Evaluation& evaluation, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void {
     const ON_Interval limit = limit_of(list, evaluation, held, component);
-    const std::size_t count = held.drag ? held.drag->initials.size() : list.values.size();
-    std::vector<double> local(held.drag ? 0U : 3U * count);
-    const std::span workspace = held.drag ? std::span{held.drag->workspace} : std::span{local};
-    const auto currents = workspace.first(count);
-    const auto requested = workspace.subspan(count, count);
-    const auto resolved = workspace.last(count);
-    std::ranges::transform(list.values, currents.begin(), &scene::Value::current);
-    std::ranges::copy(currents, requested.begin());
-    std::ranges::copy(currents, resolved.begin());
-    Resolution resolution{
-        .initials = held.drag ? std::span<const double>{held.drag->initials} : std::span<const double>{},
-        .currents = currents,
-        .requested = requested,
-        .resolved = resolved,
-        .primary = component,
-        .clamped = !limit.Includes(value),
-    };
+    std::vector<double> local(held.drag ? 0U : 3U * list.values.size());
+    Resolution resolution = resolution_over(held.drag ? std::span{held.drag->workspace} : std::span{local},
+        held.drag ? std::span<const double>{held.drag->initials} : std::span<const double>{},
+        component,
+        [&list](std::span<double> currents) { std::ranges::transform(list.values, currents.begin(), &scene::Value::current); });
+    resolution.clamped = !limit.Includes(value);
     resolution.requested[component] = value;
     resolution.resolved[component] = std::clamp(value, limit.Min(), limit.Max());
     join(list, evaluation, held, resolution);
@@ -448,9 +428,8 @@ auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const C
 }
 
 auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const ON_3dPoint& origin, std::uint32_t document, scene::Clock::time_point now) -> std::expected<Hold, Refusal> {
-    return press_at(list, part, Pointer{.point = origin, .ray = {}, .screen = {}, .pressure = {}, .at = now, .modifiers = 0U}, document, [&] {
-        return std::expected<std::reference_wrapper<scene::Evaluation>, Refusal>{std::ref(scene::viewless(*list, now))};
-    });
+    return press_at(
+        list, part, Pointer{.point = origin, .at = now}, document, [&] { return std::expected<std::reference_wrapper<scene::Evaluation>, Refusal>{std::ref(scene::viewless(*list, now))}; });
 }
 
 auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, Refusal> {
@@ -487,22 +466,17 @@ auto apply_move(scene::List& list, Hold& held, const CRhinoViewport& viewport, c
 auto apply_move(scene::List& list, Hold& held, const ON_Xform& from_start, scene::Clock::time_point now) -> std::expected<void, Refusal> {
     return require(held.drag && from_start.IsValid(), Refusal::declined).and_then([&] {
         const ON_3dPoint point = from_start * held.drag->start;
-        return require(point.IsValid(), Refusal::invalid).transform([&] {
-            follow_motion(list, scene::viewless(list, now), held, Pointer{.point = point, .ray = {}, .screen = {}, .pressure = {}, .at = now, .modifiers = 0U}, std::nullopt, from_start);
-        });
+        return require(point.IsValid(), Refusal::invalid).transform([&] { follow_motion(list, scene::viewless(list, now), held, Pointer{.point = point, .at = now}, std::nullopt, from_start); });
     });
-}
-
-auto move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void {
-    const auto measured = require_hold(*list.rows, held, component).and_then([&] { return valid(value); });
-    std::ranges::for_each(measured ? std::optional{*measured} : std::nullopt, [&](double accepted) { assign(list, scene::viewless(list, now), held, component, accepted, now); });
 }
 
 auto apply_move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> std::expected<void, Refusal> {
-    return require_hold(*list.rows, held, component).and_then([&] { return valid(value); }).transform([&](double accepted) {
+    return require(held.increments.contains(component) && !scene::is_locked(*list.rows, component), Refusal::declined).and_then([value] { return valid(value); }).transform([&](double accepted) {
         assign(list, scene::viewless(list, now), held, component, accepted, now);
     });
 }
+
+auto move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void { const auto _ = apply_move(list, held, component, value, now); }
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {
     const rasm_rhino_component& row = list.rows->components[component];

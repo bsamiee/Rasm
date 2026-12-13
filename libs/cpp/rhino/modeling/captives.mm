@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -137,7 +133,7 @@ auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting,
     const auto id = original.ModelObjectId();
     const auto unique_and_distinct = [&] {
         auto ordered = joining | std::ranges::to<std::vector>();
-        std::ranges::sort(ordered, [](const ON_UUID& left, const ON_UUID& right) { return ON_UuidCompare(left, right) < 0; });
+        std::ranges::sort(ordered, uuid_less);
         return std::ranges::adjacent_find(ordered) == ordered.end() && !std::ranges::contains(ordered, id);
     };
     const auto has_owner = [&](const CRhinoMorphControl&, const ON_MorphControl& shape) {

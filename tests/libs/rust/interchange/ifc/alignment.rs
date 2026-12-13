@@ -26,14 +26,17 @@ fn build_alignment(h_segs: Vec<serde_json::Value>, v_segs: Vec<serde_json::Value
         if segs.is_empty() {
             return Ok(());
         }
-        let mut refs = Vec::new();
-        for (index, seg) in segs.into_iter().enumerate() {
-            let id = format!("{layout_name}_{index}");
-            let mut sn = Node::new(path(&id)?);
-            sn.attributes.insert(attr_id.into(), Some(seg));
-            nodes.push(sn);
-            refs.push(json!({ "ref": id }));
-        }
+        let refs = segs
+            .into_iter()
+            .enumerate()
+            .map(|(index, seg)| {
+                let id = format!("{layout_name}_{index}");
+                let mut sn = Node::new(path(&id)?);
+                sn.attributes.insert(attr_id.into(), Some(seg));
+                nodes.push(sn);
+                Ok::<_, Failure>(json!({ "ref": id }))
+            })
+            .try_collect::<Vec<_>>()?;
         let mut ln = Node::new(path(layout_name)?);
         ln.attributes.insert("bsi::ifc::alignment".into(), Some(json!({ "segments": refs })));
         root.children.insert(name(layout_name)?, Some(path(layout_name)?));
@@ -104,7 +107,7 @@ fn horizontal_circular_arc_clothoid_and_vertical_parabola_match_analytical_oracl
         &Evaluation { .. },
     )?;
     assert!(errs_c.is_empty());
-    let gl = GaussLegendre::new(NonZero::new(32).ok_or(Failure::Missing(Missing::NonZero))?);
+    let gl = GaussLegendre::new(const { NonZero::new(32).unwrap() });
     let want_x = gl.integrate(0.0, l_cloth, |station| (station * station / (2.0 * r_end * l_cloth)).cos());
     let want_y = gl.integrate(0.0, l_cloth, |station| (station * station / (2.0 * r_end * l_cloth)).sin());
     let got_end = cloth.station(Length::new::<meter>(l_cloth)).ok_or(Failure::Missing(Missing::ClothoidEnd))?;
@@ -239,14 +242,14 @@ fn alignment_polyline_bounds_spatial_chord_sagitta(#[case] vertical_curvature: f
     let [first, .., last] = vertices else { return Err(Failure::Missing(Missing::AlignmentEndpoints)) };
     assert_abs_diff_eq!((actual(*first) - expected(0.0)).norm(), 0.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!((actual(*last) - expected(span)).norm(), 0.0, epsilon = 1.0e-10);
-    for &[left, right] in vertices.array_windows::<2>() {
+    vertices.array_windows::<2>().for_each(|&[left, right]| {
         let (start, end) = (actual(left), actual(right));
         let chord = end - start;
         let midpoint = expected(station(left).midpoint(station(right)));
         let fraction = ((midpoint - start).dot(&chord) / chord.norm_squared()).clamp(0.0, 1.0);
         let distance = (midpoint - (start + chord * fraction)).norm();
         assert!(distance <= sagitta + 1.0e-10, "spatial chord deviation {distance} exceeds {sagitta}");
-    }
+    });
     Ok(())
 }
 

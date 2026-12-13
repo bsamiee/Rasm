@@ -1,4 +1,4 @@
-#![feature(default_field_values, float_conversions, trait_alias, vec_into_chunks)]
+#![feature(default_field_values, float_conversions, integer_casts, vec_into_chunks)]
 
 use core::borrow::Borrow;
 use core::cell::LazyCell;
@@ -18,10 +18,11 @@ use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{TriMesh, TriMeshBuilderError, TriMeshFlags};
 use rayon::iter::{IntoParallelRefMutIterator as _, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
+use uom::ConstZero as _;
+use uom::si::angle::degree;
+use uom::si::f64::Angle;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-pub trait Profile = IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "lowercase")]
@@ -63,7 +64,7 @@ pub struct Import<'faces> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Extrusion {
     pub n_divisions: u16 = 0,
-    pub twist: f64 = 0.0,
+    pub twist: Angle = Angle::ZERO,
     pub scale_top: Option<Taper> = None,
 }
 
@@ -80,9 +81,7 @@ pub struct Solid(#[debug(skip)] Manifold);
 impl Solid {
     pub fn new(mesh: &TriMesh, import: Import<'_>, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Self>, MeshError> {
         let Import { tolerance, repair, face_id } = import;
-        if face_id.is_some_and(|ids| ids.len() != mesh.indices().len()) {
-            return Err(MeshError::Kernel { operation: Operation::Import, status: Error::FaceIdWrongLength });
-        }
+        face_id.is_none_or(|ids| ids.len() == mesh.indices().len()).ok_or(MeshError::Kernel { operation: Operation::Import, status: Error::FaceIdWrongLength })?;
         let mut buffers = MeshGLP::<f64, u32> {
             num_prop: 3,
             vert_properties: mesh.vertices().iter().flat_map(Vector::to_array).collect(),
@@ -93,33 +92,44 @@ impl Solid {
         };
         buffers.merge();
         let checked = |manifold| Self::checked(Operation::Import, manifold, token);
-        let Some(rule) = repair else {
-            return checked(Manifold::from_mesh_glp(&buffers));
-        };
-        let imported = Manifold::from_mesh_glp_robust(&buffers);
-        let oriented = match rule {
-            WindingRule::Positive => imported.clone(),
-            WindingRule::Nonzero => imported.repair_orientation_with_token(token),
-        };
-        match checked(oriented) {
-            Err(MeshError::Invalid { .. } | MeshError::Kernel { status: Error::NotManifold, .. }) if imported.status() == Error::NoError =>
-                checked(Manifold::from_impl(robust::rebuild_with_rule(imported.as_impl(), rule, token, progress))),
-            result @ (Ok(_) | Err(MeshError::Kernel { .. } | MeshError::Invalid { .. } | MeshError::Mesh { .. })) => result,
+        match repair {
+            None => checked(Manifold::from_mesh_glp(&buffers)),
+            Some(rule) => {
+                let imported = Manifold::from_mesh_glp_robust(&buffers);
+                let oriented = match rule {
+                    WindingRule::Positive => imported.clone(),
+                    WindingRule::Nonzero => imported.repair_orientation_with_token(token),
+                };
+                match checked(oriented) {
+                    Err(MeshError::Invalid { .. } | MeshError::Kernel { status: Error::NotManifold, .. }) if imported.status() == Error::NoError =>
+                        checked(Manifold::from_impl(robust::rebuild_with_rule(imported.as_impl(), rule, token, progress))),
+                    result @ (Ok(_) | Err(MeshError::Kernel { .. } | MeshError::Invalid { .. } | MeshError::Mesh { .. })) => result,
+                }
+            }
         }
     }
 
-    pub fn extrude(profile: impl Profile, height: f64, extrusion: Extrusion, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
+    pub fn extrude(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>, height: f64, extrusion: Extrusion, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
         let Extrusion { n_divisions, twist, scale_top } = extrusion;
         let top = scale_top.map_or_else(Scale2::identity, Taper::into_inner);
         Self::checked(
             Operation::Extrude,
-            mirrored(Manifold::extrude(&polygons(profile), height.abs(), i32::from(n_divisions), twist.to_degrees(), coordinates(top.vector)), height, Vec3::new(0.0, 0.0, 1.0)),
+            mirrored(Manifold::extrude(&polygons(profile), height.abs(), i32::from(n_divisions), twist.get::<degree>(), coordinates(top.vector)), height, Vec3::new(0.0, 0.0, 1.0)),
             token,
         )
     }
 
-    pub fn revolve(profile: impl Profile, circular_segments: BoundedU16<3, { u16::MAX }>, angle: f64, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
-        Self::checked(Operation::Revolve, mirrored(Manifold::revolve(&polygons(profile), i32::from(circular_segments.get()), angle.abs().to_degrees()), angle, Vec3::new(0.0, 1.0, 0.0)), token)
+    pub fn revolve(
+        profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>,
+        circular_segments: BoundedU16<3, { u16::MAX }>,
+        angle: Angle,
+        token: Option<&CancelToken>,
+    ) -> Result<Option<Self>, MeshError> {
+        Self::checked(
+            Operation::Revolve,
+            mirrored(Manifold::revolve(&polygons(profile), i32::from(circular_segments.get()), angle.abs().get::<degree>()), angle.get::<degree>(), Vec3::new(0.0, 1.0, 0.0)),
+            token,
+        )
     }
 
     pub fn hull(points: impl IntoIterator<Item: Borrow<Point3<f64>>>) -> Result<Option<Self>, MeshError> {
@@ -183,16 +193,23 @@ pub fn original(solid: &Solid) -> Option<NonZero<u32>> { original_id(solid.0.ori
 pub fn export(solid: &Solid) -> Result<(TriMesh, Vec<Source>), MeshError> {
     let buffers = solid.0.get_mesh_glp::<f64, u32>(-1);
     let sources = iter::zip(0_u32.., buffers.run_index.array_windows::<2>().zip(&buffers.run_original_id))
-        .flat_map(|(run, (&[start, end], &original))| iter::repeat_n((NonZero::new(original), run), ((end - start) / 3) as usize))
+        .flat_map(|(run, (&[start, end], &original))| iter::repeat_n((NonZero::new(original), run), ((end - start) / 3).strict_cast::<usize>()))
         .zip(&buffers.face_id)
         .map(|((original, run), &face)| Source { original, run, face })
         .collect();
     trimesh(buffers.vert_properties.into_chunks::<3>().into_iter().map(Vector::from_array).collect(), buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, sources))
 }
 
-fn mirrored(manifold: Manifold, signed: f64, normal: Vec3) -> Manifold { if signed.is_sign_negative() { manifold.mirror(normal).as_original() } else { manifold } }
+fn mirrored(manifold: Manifold, signed: f64, normal: Vec3) -> Manifold {
+    match manifold {
+        reflected if signed.is_sign_negative() => reflected.mirror(normal).as_original(),
+        kept => kept,
+    }
+}
 
-fn polygons(profile: impl Profile) -> Polygons { CrossSection::new(profile.into_iter().map(|ring| ring.into_iter().map(|vertex| coordinates(*vertex.borrow())).collect()).collect()).to_polygons() }
+fn polygons(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>) -> Polygons {
+    CrossSection::new(profile.into_iter().map(|ring| ring.into_iter().map(|vertex| coordinates(*vertex.borrow())).collect()).collect()).to_polygons()
+}
 
 fn columns(placement: &Matrix4<f64>) -> Mat3x4 {
     let [x, y, z, w] = <[[f64; 3]; 4]>::from(placement.fixed_view::<3, 4>(0, 0)).map(Vec3::from);

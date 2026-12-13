@@ -11,10 +11,6 @@ use typed_floats::tf64::PositiveFinite;
 
 use crate::ProximityError;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Neighbor = QueryResultItem<Point3<f64>, usize, f64>;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,12 +38,12 @@ impl Cloud {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn nearest(cloud: &Cloud, queries: &[Point3<f64>]) -> Result<Vec<Neighbor>, ProximityError> {
+pub fn nearest(cloud: &Cloud, queries: &[Point3<f64>]) -> Result<Vec<QueryResultItem<Point3<f64>, usize, f64>>, ProximityError> {
     crate::bounded(queries)?;
     Ok(cloud.0.query_batch(bytemuck::cast_slice(queries)).nearest_one::<SquaredEuclidean<f64>>().execute().into_iter().map(neighbor).collect())
 }
 
-pub fn neighbors(cloud: &Cloud, queries: &[Point3<f64>], neighborhood: Neighborhood) -> Result<Vec<Vec<Neighbor>>, ProximityError> {
+pub fn neighbors(cloud: &Cloud, queries: &[Point3<f64>], neighborhood: Neighborhood) -> Result<Vec<Vec<QueryResultItem<Point3<f64>, usize, f64>>>, ProximityError> {
     crate::bounded(queries)?;
     Ok(search(cloud, queries, neighborhood).into_iter().map(|group| group.into_iter().map(neighbor).collect()).collect())
 }
@@ -68,23 +64,28 @@ pub(crate) fn search(cloud: &Cloud, queries: &[Point3<f64>], neighborhood: Neigh
 }
 
 pub(crate) fn normal(group: &[QueryResultItem<(), Item, f64>], toward: Option<Point3<f64>>) -> Option<Unit<Vector3<f64>>> {
-    (group.len() >= 3).then(|| {
-        let centroid = group.iter().map(|neighbor| neighbor.item.point.coords).sum::<Vector3<f64>>() / nalgebra::convert::<usize, f64>(group.len());
-        let covariance = group
-            .iter()
-            .map(|neighbor| {
-                let offset = neighbor.item.point.coords - centroid;
-                offset * offset.transpose()
+    match group {
+        [] | [_] | [_, _] => None,
+        [_, _, _, ..] => {
+            let centroid = group.iter().map(|neighbor| neighbor.item.point.coords).sum::<Vector3<f64>>() / group.len() as f64;
+            let covariance = group
+                .iter()
+                .map(|neighbor| {
+                    let offset = neighbor.item.point.coords - centroid;
+                    offset * offset.transpose()
+                })
+                .sum::<Matrix3<f64>>();
+            let SymmetricEigen { eigenvectors, eigenvalues } = covariance.symmetric_eigen();
+            let (lowest, highest) = (eigenvalues.imin(), eigenvalues.imax());
+            let middle = eigenvalues.iter().enumerate().find_map(|(axis, &value)| (axis != lowest && axis != highest).then_some(value))?;
+            (middle > eigenvalues.max() * f64::EPSILON * covariance.nrows() as f64).then(|| match Unit::new_normalize(eigenvectors.column(lowest).into_owned()) {
+                flipped if toward.is_some_and(|toward| (toward.coords - centroid).dot(&flipped) < 0.0) => -flipped,
+                normal => normal,
             })
-            .sum::<Matrix3<f64>>();
-        let SymmetricEigen { eigenvectors, eigenvalues } = covariance.symmetric_eigen();
-        let (lowest, highest) = (eigenvalues.imin(), eigenvalues.imax());
-        let middle = eigenvalues.iter().enumerate().find_map(|(axis, &value)| (axis != lowest && axis != highest).then_some(value))?;
-        (middle > eigenvalues.max() * f64::EPSILON * nalgebra::convert::<usize, f64>(covariance.nrows())).then(|| {
-            let normal = Unit::new_normalize(eigenvectors.column(lowest).into_owned());
-            if toward.is_some_and(|toward| (toward.coords - centroid).dot(&normal) < 0.0) { -normal } else { normal }
-        })
-    })?
+        }
+    }
 }
 
-fn neighbor(QueryResultItem { point: (), item: Item { index: item, point }, distance }: QueryResultItem<(), Item, f64>) -> Neighbor { QueryResultItem { point, item, distance: distance.sqrt() } }
+fn neighbor(QueryResultItem { point: (), item: Item { index: item, point }, distance }: QueryResultItem<(), Item, f64>) -> QueryResultItem<Point3<f64>, usize, f64> {
+    QueryResultItem { point, item, distance: distance.sqrt() }
+}

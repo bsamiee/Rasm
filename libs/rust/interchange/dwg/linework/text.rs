@@ -13,13 +13,13 @@ use kurbo::{Affine, Point, Rect, Shape as _, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::NEVec;
 use parlance::{FontFamily, FontFamilyName};
-use rasm_drawing::{Anchor, Baseline, FontStyle, FontWeight, Placement, Region, Span, Width, WidthError};
+use rasm_drawing::{Anchor, Baseline, FontStyle, FontWeight, Placement, Region, Span};
 use typed_floats::InvalidNumber;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use validated::Validated;
 
 use super::curves::ocs;
-use crate::{CadError, Refusal, Subject};
+use crate::{CadError, NOISE, Refusal, Subject};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ pub(super) fn lifted(
     };
     let multi = |mtext: &MText| -> Result<Lettering, NEVec<CadError>> {
         let entry = styles.get(&mtext.style);
-        let (size, family, weight, style) = typeface(entry, mtext.height).map_err(NEVec::new)?;
+        let (size, family, weight, style) = typeface(entry, mtext.height)?;
         let widening = entry.map(|found| found.width_factor).filter(|factor| *factor > 0.0).unwrap_or(1.0);
         let (anchor, vertical) = match mtext.attachment_point {
             AttachmentPoint::TopLeft => (Anchor::Start, TextVerticalAlignment::Top),
@@ -138,7 +138,7 @@ pub(super) fn lifted(
         };
         let wide = [mtext.rectangle_width, mtext.extents_width].into_iter().find(|extent| *extent > 0.0);
         let tall = iter::chain([mtext.extents_height], mtext.rectangle_height).find(|extent| *extent > 0.0);
-        let widthless = |(WidthError::FiniteViolated | WidthError::GreaterOrEqualViolated)| refused(Refusal::Unsupported);
+        let widthless = |(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| refused(Refusal::Unsupported);
         let background = fill
             .zip(wide.zip(tall))
             .map(|(color, (wide, tall))| {
@@ -154,17 +154,15 @@ pub(super) fn lifted(
                     TextVerticalAlignment::Middle => tall / 2.0,
                     TextVerticalAlignment::Bottom => tall,
                 };
-                let mut outline = Rect::new(left - margin, top - tall - margin, left + wide + margin, top + margin).to_path(tolerance.get());
-                outline.apply_affine(plane);
-                Region::new(outline, FillRule::NonZero, tolerance).map(|region| (region, color))
+                Region::new(plane * Rect::new(left - margin, top - tall - margin, left + wide + margin, top + margin).to_path(tolerance.get()), FillRule::NonZero, tolerance).map(|region| (region, color))
             })
             .transpose()
             .map_err(misshapen);
         Validated::from(background)
             .map4(
                 Validated::from(Placement::try_new(plane * Affine::scale_non_uniform(widening, 1.0) * shift * Affine::FLIP_Y).map_err(misshapen)),
-                Validated::from(Some(mtext.rectangle_width / widening).filter(|advance| *advance > 0.0).map(Width::try_new).transpose().map_err(widthless)),
-                Validated::from(Some(mtext.line_spacing_factor).filter(|factor| *factor > 0.0).map(|factor| Width::try_new(size.get() * factor * 5.0 / 3.0)).transpose().map_err(widthless)),
+                Validated::from(Some(mtext.rectangle_width / widening).filter(|advance| *advance > 0.0).map(PositiveFinite::new).transpose().map_err(widthless)),
+                Validated::from(Some(mtext.line_spacing_factor).filter(|factor| *factor > 0.0).map(|factor| PositiveFinite::new(size.get() * factor * 5.0 / 3.0)).transpose().map_err(widthless)),
                 |background, placement, max_advance, line_height| Lettering {
                     text: rasm_drawing::Text { content: content.into(), family, size, placement, weight, style, anchor, baseline, max_advance, line_height, spans, .. },
                     background,
@@ -199,8 +197,8 @@ pub(super) fn written(text: &rasm_drawing::Text, frame: Affine) -> (EntityType, 
         let italic = !matches!(covering().find_map(|span| span.style).unwrap_or(text.style), FontStyle::Normal);
         SpanProperties {
             font: (bold || italic).then(|| MTextFont::with_flags(style.true_type_font.clone(), bold, italic)),
-            width_factor: Some(width).filter(|factor| (factor - 1.0).abs() > f64::EPSILON * 64.0),
-            oblique_angle: Some(slant.atan().to_degrees()).filter(|angle| angle.abs() > f64::EPSILON * 64.0),
+            width_factor: Some(width).filter(|&factor| !almost::equal_with(factor, 1.0, NOISE)),
+            oblique_angle: Some(slant.atan().to_degrees()).filter(|&angle| !almost::zero_with(angle, NOISE)),
             ..SpanProperties::default()
         }
     };
@@ -213,7 +211,7 @@ pub(super) fn written(text: &rasm_drawing::Text, frame: Affine) -> (EntityType, 
                 .filter(|cut| (begin..=end).contains(cut) && content.is_char_boundary(*cut))
                 .collect::<BTreeSet<_>>();
             MTextParagraph {
-                spans: cuts.iter().tuple_windows::<(_, _)>().filter_map(|(&low, &high)| Some(MTextSpan::new(content.get(low..high)?, properties(Range { start: low, end: high })))).collect(),
+                spans: cuts.iter().array_windows().filter_map(|[&low, &high]| Some(MTextSpan::new(content.get(low..high)?, properties(Range { start: low, end: high })))).collect(),
                 ..MTextParagraph::new()
             }
         })
@@ -257,7 +255,7 @@ pub(super) fn written(text: &rasm_drawing::Text, frame: Affine) -> (EntityType, 
                 value: MTextDocument { paragraphs }.to_mtext_string(),
                 insertion_point: Vector3::new(insertion.x, insertion.y, 0.0),
                 height: size * scale,
-                rectangle_width: text.max_advance.map_or_default(|advance| advance.into_inner() * axis.hypot()),
+                rectangle_width: text.max_advance.map_or_default(|advance| advance.get() * axis.hypot()),
                 rotation: axis.atan2(),
                 dwg_x_direction: Some(Vector3::new(direction.x, direction.y, 0.0)),
                 style: style.name.clone(),
@@ -272,7 +270,7 @@ pub(super) fn written(text: &rasm_drawing::Text, frame: Affine) -> (EntityType, 
                     (Baseline::Bottom, Anchor::Middle) => AttachmentPoint::BottomCenter,
                     (Baseline::Bottom, Anchor::End) => AttachmentPoint::BottomRight,
                 },
-                line_spacing_factor: text.line_height.map_or(1.0, |pitch| pitch.into_inner() * 3.0 / (size * 5.0)),
+                line_spacing_factor: text.line_height.map_or(1.0, |pitch| pitch.get() * 3.0 / (size * 5.0)),
                 normal: if mirrored { Vector3::new(0.0, 0.0, -1.0) } else { Vector3::UNIT_Z },
                 ..MText::new()
             }))

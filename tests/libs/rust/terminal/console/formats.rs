@@ -21,7 +21,7 @@ async fn json_is_one_complete_array(#[case] count: &str, #[case] length: usize) 
 #[tokio::test]
 async fn default_json_lines_keep_every_record_across_batch_boundary() -> Result<(), Failure> {
     let got = output(&["rows", "--count", "257"]).await?;
-    let rows = str::from_utf8(&got.stdout)?.lines().map(|line| decoded::<Value>(line.as_bytes())).collect::<Result<Vec<_>, _>>()?;
+    let rows = str::from_utf8(&got.stdout)?.lines().map(|line| decoded::<Value>(line.as_bytes())).try_collect::<Vec<_>>()?;
     let expected = Vec::from_fn(257, |id| json!({"id": id, "label": "oak"}));
     assert_eq!((got.status.code(), rows), (Some(0), expected));
     Ok(())
@@ -31,7 +31,7 @@ async fn default_json_lines_keep_every_record_across_batch_boundary() -> Result<
 async fn csv_writes_one_header_and_all_rows_across_batches() -> Result<(), Failure> {
     let got = output(&["--format", "csv", "rows", "--count", "257"]).await?;
     let mut reader = csv::ReaderBuilder::new().has_headers(false).from_reader(got.stdout.as_slice());
-    let rows = reader.records().collect::<Result<Vec<_>, _>>()?;
+    let rows = reader.records().try_collect::<Vec<_>>()?;
     let expected = core::iter::once(csv::StringRecord::from(vec!["id", "label"])).chain((0..257).map(|id| csv::StringRecord::from(vec![id.to_string(), "oak".to_owned()]))).collect::<Vec<_>>();
     assert_eq!((got.status.code(), rows), (Some(0), expected));
     Ok(())
@@ -55,7 +55,7 @@ async fn json_rejects_only_bad_item_without_corrupting_array(#[case] scenario: &
 async fn jsonl_rejects_only_bad_item_without_emitting_partial_line(#[case] scenario: &str) -> Result<(), Failure> {
     let got = output(&["--format", "jsonl", scenario]).await?;
     assert_eq!(got.status.code(), Some(65));
-    let rows = str::from_utf8(&got.stdout)?.lines().map(|line| decoded::<Value>(line.as_bytes())).collect::<Result<Vec<_>, _>>()?;
+    let rows = str::from_utf8(&got.stdout)?.lines().map(|line| decoded::<Value>(line.as_bytes())).try_collect::<Vec<_>>()?;
     assert_eq!(rows, [json!({"id": 1, "label": "before"}), json!({"id": 3, "label": "after"})]);
     Ok(())
 }

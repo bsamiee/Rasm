@@ -59,7 +59,7 @@ async fn file_target_flushes_ndjson_and_mirrors_only_warning_text_to_stderr() ->
     let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).arg("--folder").arg(dir.path()).output().await?;
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
     let file = fs_err::tokio::read_to_string(dir.path().join("telemetry-fixture.log")).await?;
-    let records = file.lines().map(|line| crate::json(line.as_bytes())).collect::<Result<Vec<_>, _>>()?;
+    let records = file.lines().map(|line| crate::json(line.as_bytes())).try_collect::<Vec<_>>()?;
     assert_eq!(
         records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(),
         vec!["visible before reload", "external warning", "fixed error", "visible after reload", "reported filter", "inside request"]
@@ -106,7 +106,7 @@ async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent()
         .filter_map(|scope| scope["logRecords"].as_array())
         .flatten()
         .find(|log| log["body"]["stringValue"] == "inside request")
-        .ok_or_else(|| std::io::Error::other(format!("correlated log not found in {records}")))?;
+        .ok_or(Failure::Missing(Missing::CorrelatedLog))?;
     assert_eq!((&request["traceId"], &request["spanId"]), (&span["traceId"], &span["spanId"]));
     Ok(())
 }
@@ -135,7 +135,7 @@ async fn installed_panic_hook_exports_real_panic_as_fatal_with_location_and_stac
     let dir = directory()?;
     let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).args(["--log-target", "stderr", "--panic-after-start"]).output().await?;
     assert!(!output.status.success(), "a panicking fixture exited successfully");
-    let records = output.stderr.split(|&byte| byte == b'\n').filter(|line| line.starts_with(b"{")).map(crate::json).collect::<Result<Vec<_>, _>>()?;
+    let records = output.stderr.split(|&byte| byte == b'\n').filter(|line| line.starts_with(b"{")).map(crate::json).try_collect::<Vec<_>>()?;
     let fatal = records.iter().find(|record| record["severity_number"] == 21).ok_or(Failure::Missing(Missing::FatalPanicRecord))?;
     assert_eq!(
         (&fatal["severity_text"], &fatal["body"], &fatal["attributes"]["exception.message"]),

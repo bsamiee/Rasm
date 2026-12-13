@@ -3,14 +3,14 @@ use core::net::Ipv4Addr;
 use core::num::ParseIntError;
 use core::panic::AssertUnwindSafe;
 use core::time::Duration;
-use core::{assert_matches, iter, mem};
+use core::{assert_matches, iter};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::{io, panic};
 
 use backon::{ConstantBuilder, Retryable as _};
-use futures::{FutureExt as _, future};
+use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, future, stream};
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use rasm_testing::{Scope, scoped as scoped_folder};
@@ -21,6 +21,7 @@ use rmcp::model::{
 use rmcp::service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt as _, NotificationContext, PeerRequestOptions, RequestContext, RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{ClientHandler, RoleClient, object};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
 use tokio::process::{Child, Command};
@@ -33,7 +34,6 @@ use validated::Validated;
 
 #[derive(Debug, Clone, Copy)]
 enum Missing {
-    ServersArray,
     ExpectedCallCount,
     UrlPathSegments,
     EffectiveUser,
@@ -46,6 +46,13 @@ enum Missing {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const POLLED: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(50)).with_max_times(200);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct Snapshot {
+    servers: Vec<Value>,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -63,8 +70,6 @@ enum TestError {
     Initialize(#[from] Box<ClientInitializeError>),
     #[error(transparent)]
     ParsePid(#[from] ParseIntError),
-    #[error(transparent)]
-    Join(#[from] task::JoinError),
     #[error(transparent)]
     Elapsed(#[from] time::error::Elapsed),
     #[error(transparent)]
@@ -134,8 +139,7 @@ impl Daemon {
     }
 
     async fn state(&self) -> Result<Vec<Value>, TestError> {
-        let mut answered = reqwest::get(self.origin.clone()).await?.error_for_status()?.json::<Value>().await?;
-        Ok(mem::take(answered["servers"].as_array_mut().ok_or(TestError::Missing(Missing::ServersArray))?))
+        Ok(reqwest::get(self.origin.clone()).await?.error_for_status()?.json::<Snapshot>().await?.servers)
     }
 
     async fn calls(&self, expected: u64) -> Result<(), TestError> {
@@ -168,7 +172,7 @@ async fn scoped(test: impl AsyncFnOnce(&Path) -> Result<(), TestError>) -> Resul
             let inside = system.processes().values().filter(|process| process.cwd() == Some(&root)).filter(|process| process.kill_with(Signal::Term) == Some(true)).collect_vec();
             Ok(inside.into_iter().filter_map(sysinfo::Process::wait).count())
         };
-        let _: usize = task::spawn_blocking(ended).await??;
+        let _: usize = task::spawn_blocking(ended).await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))?;
         outcome.unwrap_or_else(|panicked| panic::resume_unwind(panicked))
     })
     .await
@@ -241,7 +245,6 @@ async fn failed_start_reports_its_cause_and_backs_off() -> Result<(), Scope> {
                     | TestError::Url(_)
                     | TestError::Service(_)
                     | TestError::ParsePid(_)
-                    | TestError::Join(_)
                     | TestError::Elapsed(_)
                     | TestError::Watch(_)
                     | TestError::Sysinfo(_)
@@ -254,7 +257,7 @@ async fn failed_start_reports_its_cause_and_backs_off() -> Result<(), Scope> {
             }
         };
         let (code, data) = refused().await?;
-        assert_eq!((code, &data["sent"], &data["next"]), (ErrorCode::INTERNAL_ERROR, &json!(false), &json!("retry")), "an unsent call is told to retry: {data}");
+        assert_eq!((code, &data["_tag"], &data["next"]), (ErrorCode::INTERNAL_ERROR, &json!("Down"), &json!("retry")), "an unsent call is told to retry: {data}");
         let cause = data["cause"].to_string();
         assert!(cause.contains("exit status: 7") && cause.contains("fixture refuses to start"), "the refusal states the exit status and stderr: {cause}");
         assert_eq!(refused().await?, (code, data), "inside the backoff window the caller gets the stored cause");
@@ -271,7 +274,7 @@ async fn sessions_of_either_lifecycle_reach_servers_of_either_lifecycle() -> Res
         let daemon = Daemon::started(root, &[], &[]).await?;
         let rows =
             [([].as_slice(), ProtocolVersion::LATEST, Ok("new".to_owned())), (["--speaks", "legacy"].as_slice(), ProtocolVersion::LATEST_WITH_INITIALIZE, Err(Some(ErrorCode::METHOD_NOT_FOUND)))];
-        for (arguments, protocol, answered) in rows {
+        stream::iter(rows).map(Ok).try_for_each(async |(arguments, protocol, answered)| {
             let modern = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::LATEST], legacy_version: None };
             let old = Agent { marker: "old", ..Agent::default() };
             let legacy = daemon.opened(old.clone(), arguments, &[], ClientLifecycleMode::Initialize).await?;
@@ -287,8 +290,9 @@ async fn sessions_of_either_lifecycle_reach_servers_of_either_lifecycle() -> Res
             reported(&old, 2.0).await?;
             let spoken = daemon.state().await?.iter().filter(|served| served["arguments"] == json!(arguments)).map(|served| served["protocol"].clone()).collect_vec();
             assert_eq!(spoken, [json!(protocol)], "the state report names the protocol the server speaks");
-        }
-        Ok(())
+            Ok::<_, TestError>(())
+        })
+        .await
     })
     .await
 }
@@ -299,9 +303,13 @@ async fn server_requests_progress_and_cancellation_reach_the_calling_session() -
         let daemon = Daemon::started(root, &[], &[]).await?;
         let (left, right) = (Agent { marker: "left", ..Agent::default() }, Agent { marker: "right", ..Agent::default() });
         let (one, two) = (daemon.session(left.clone(), &[]).await?, daemon.session(right.clone(), &[]).await?);
-        for (session, marker) in [(&one, "left"), (&two, "right")] {
-            assert_eq!(session.called("ask", object!({ "question": "who" })).await?, marker, "a question reaches the session whose call is open");
-        }
+        stream::iter([(&one, "left"), (&two, "right")])
+            .map(Ok)
+            .try_for_each(async |(session, marker)| {
+                assert_eq!(session.called("ask", object!({ "question": "who" })).await?, marker, "a question reaches the session whose call is open");
+                Ok::<_, TestError>(())
+            })
+            .await?;
         drop(one.called("slow", object!({ "millis": 200, "steps": 4 })).await?);
         reported(&left, 4.0).await?;
         assert!(*right.progress.borrow() < 1.0, "progress reaches the calling session alone");

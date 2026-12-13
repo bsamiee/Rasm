@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_urlencoded::Deserializer;
 use validated::Validated;
 
-use super::{Completer, DeclarationError, RouterError, box_completer};
+use super::{DeclarationError, RouterError, box_completer};
 use crate::McpError;
 use crate::error::fail;
 
@@ -60,15 +60,37 @@ where
     fn into_resource_contents(self, uri: String, mime: Option<String>) -> Result<Vec<ResourceContents>, ErrorData> { self?.into_resource_contents(uri, mime) }
 }
 
-pub(super) type Handler<A, T> = Box<dyn Fn(A, &str, &str) -> Result<T, RouterError> + Send + Sync>;
-
-pub(super) type List<A> = Box<dyn Fn(A, Option<String>, NonZero<usize>) -> BoxFuture<'static, Result<Vec<Resource>, ErrorData>> + Send + Sync>;
+#[derive(Clone, Copy, PartialEq, Eq, strum::EnumString, strum::IntoStaticStr)]
+enum Operator {
+    #[strum(serialize = "+")]
+    Reserved,
+    #[strum(serialize = "#")]
+    Fragment,
+    #[strum(serialize = ".")]
+    Label,
+    #[strum(serialize = "/")]
+    Path,
+    #[strum(serialize = ";")]
+    Parameter,
+    #[strum(serialize = "?")]
+    Query,
+    #[strum(serialize = "&")]
+    Continuation,
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 pub(super) struct Route<A> {
-    pub(super) read: Handler<A, BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>>,
-    pub(super) subscribe: Handler<A, BoxStream<'static, ()>>,
+    pub(super) read: Box<dyn Fn(A, &str, &str) -> Result<BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>, RouterError> + Send + Sync>,
+    pub(super) subscribe: Box<dyn Fn(A, &str, &str) -> Result<BoxStream<'static, ()>, RouterError> + Send + Sync>,
+}
+
+#[derive(Default)]
+struct Translated {
+    pattern: String,
+    literals: Vec<(String, String)>,
+    variables: HashSet<String>,
+    closed: Option<Operator>,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -77,8 +99,8 @@ pub(super) struct Route<A> {
 #[derive_where(skip_inner(Debug))]
 pub struct ResourceRouter<A> {
     resources: Vec<(Resource, Route<A>)>,
-    templates: Vec<(ResourceTemplate, Completer<A>, Route<A>)>,
-    lists: Vec<List<A>>,
+    templates: Vec<(ResourceTemplate, Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>, Route<A>)>,
+    lists: Vec<Box<dyn Fn(A, Option<String>, NonZero<usize>) -> BoxFuture<'static, Result<Vec<Resource>, ErrorData>> + Send + Sync>>,
 }
 
 impl<A> ResourceRouter<A>
@@ -124,9 +146,9 @@ where A: 'static
 
 pub(super) struct Resources<A> {
     patterns: matchit::Router<(Route<A>, Vec<(String, String)>, HashSet<String>)>,
-    pub(super) lists: Vec<List<A>>,
+    pub(super) lists: Vec<Box<dyn Fn(A, Option<String>, NonZero<usize>) -> BoxFuture<'static, Result<Vec<Resource>, ErrorData>> + Send + Sync>>,
     pub(super) declared: HashMap<String, (Resource, Route<A>)>,
-    pub(super) templates: HashMap<String, (ResourceTemplate, Completer<A>)>,
+    pub(super) templates: HashMap<String, (ResourceTemplate, Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>)>,
 }
 
 impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
@@ -143,8 +165,35 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
         let templates = templates
             .into_iter()
             .map(|(template, complete, route)| {
-                let (pattern, literals, names) = translate(&template.uri_template)?;
-                patterns.insert(&pattern, (route, literals, names)).map_err(|source| DeclarationError::Route { pattern, source })?;
+                let refuse = |expression: &str| DeclarationError::Template { template: template.uri_template.clone(), expression: expression.to_owned() };
+                let is_list = |names: &str| !names.is_empty() && !names.contains(['*', ':']);
+                let is_single = |names: &str| is_list(names) && !names.contains(',');
+                let (head, tail) = template.uri_template.split_once('{').map_or((template.uri_template.as_str(), None), |(head, tail)| (head, Some(tail)));
+                let pieces = tail.into_iter().flat_map(|tail| tail.split('{')).map(|piece| piece.split_once('}').map(|(expression, literal)| (Some(expression), literal)).ok_or_else(|| refuse(piece)));
+                let Translated { pattern, literals, variables, .. } = iter::chain([Ok((None, head))], pieces).try_fold(Translated::default(), |held, token| {
+                    let (expression, literal) = token?;
+                    let parsed = expression.map(|expression| {
+                        expression.split_at_checked(1).and_then(|(head, names)| Some((Some(head.parse::<Operator>().ok()?), names))).unwrap_or((None, expression))
+                    });
+                    let (segment, named) = match (expression, parsed, held.closed) {
+                        (None, _, _) => Ok((String::new(), None)),
+                        (_, Some((operator @ (None | Some(Operator::Path | Operator::Label)), names)), None) if is_single(names) =>
+                            Ok((format!("{}{{{names}}}", operator.map_or("", <&str>::from)), None)),
+                        (_, Some((Some(Operator::Reserved), names)), None) if is_single(names) && literal.is_empty() => Ok((format!("{{*{names}}}"), None)),
+                        (_, Some((Some(Operator::Query), names)), None | Some(Operator::Reserved)) | (_, Some((Some(Operator::Continuation), names)), Some(Operator::Query)) if is_list(names) =>
+                            Ok((String::new(), Some(names))),
+                        (Some(expression), _, _) => Err(refuse(expression)),
+                    }?;
+                    let operator = parsed.and_then(|(operator, _)| operator);
+                    let opened = matches!(operator, Some(Operator::Query | Operator::Continuation)).then_some(("", literal)).or_else(|| literal.split_once('?'));
+                    Ok::<_, DeclarationError>(Translated {
+                        pattern: held.pattern + &segment + &opened.map_or(literal, |(path, _)| path).replace('}', "}}"),
+                        literals: iter::chain(held.literals, opened.into_iter().flat_map(|(_, pairs)| form_urlencoded::parse(pairs.as_bytes()).into_owned())).collect(),
+                        variables: iter::chain(held.variables, named.into_iter().flat_map(|names| names.split(',').map(str::to_owned))).collect(),
+                        closed: opened.map(|_| Operator::Query).or(operator.filter(|operator| *operator == Operator::Reserved)),
+                    })
+                })?;
+                patterns.insert(&pattern, (route, literals, variables)).map_err(|source| DeclarationError::Route { pattern, source })?;
                 Ok::<_, DeclarationError>((template.uri_template.clone(), (template, complete)))
             })
             .collect::<Validated<HashMap<_, _>, _>>();
@@ -156,22 +205,23 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
 }
 
 impl<A> Resources<A> {
-    pub(super) fn resolve<T>(&self, app: A, uri: &str, handler: impl FnOnce(&Route<A>) -> &Handler<A, T>) -> Result<T, McpError> {
+    pub(super) fn resolve<T>(&self, app: A, uri: &str, handler: impl FnOnce(&Route<A>) -> &(dyn Fn(A, &str, &str) -> Result<T, RouterError> + Send + Sync)) -> Result<T, McpError> {
         let refuse = || McpError::ResourceNotFound { uri: uri.to_owned() };
-        let (route, variables) = if let Some((_, route)) = self.declared.get(uri) {
-            (route, String::new())
-        } else {
-            let (path, query) = uri.split_once('?').map_or((uri, None), |(path, query)| (path, Some(query)));
-            let matchit::Match { value: (route, literals, names), params } = self.patterns.at(path).map_err(|matchit::MatchError::NotFound| refuse())?;
-            let pairs = query.into_iter().flat_map(|query| form_urlencoded::parse(query.as_bytes())).collect_vec();
-            literals.iter().all(|(name, value)| pairs.contains(&(name.into(), value.into()))).ok_or_else(refuse)?;
-            let query_variables = pairs.iter().filter(|(name, _)| names.contains(&**name));
-            let variables = params
-                .iter()
-                .map(|(name, value)| percent_decode_str(value).decode_utf8().map(|value| (name, value)))
-                .process_results(|path_variables| form_urlencoded::Serializer::new(String::new()).extend_pairs(path_variables).extend_pairs(query_variables).finish())
-                .map_err(|source| RouterError::Encoding { uri: uri.to_owned(), source })?;
-            (route, variables)
+        let (route, variables) = match self.declared.get(uri) {
+            Some((_, route)) => (route, String::new()),
+            None => {
+                let (path, query) = uri.split_once('?').map_or((uri, None), |(path, query)| (path, Some(query)));
+                let matchit::Match { value: (route, literals, names), params } = self.patterns.at(path).map_err(|matchit::MatchError::NotFound| refuse())?;
+                let pairs = query.into_iter().flat_map(|query| form_urlencoded::parse(query.as_bytes())).collect_vec();
+                literals.iter().all(|(name, value)| pairs.contains(&(name.into(), value.into()))).ok_or_else(refuse)?;
+                let query_variables = pairs.iter().filter(|(name, _)| names.contains(&**name));
+                let variables = params
+                    .iter()
+                    .map(|(name, value)| percent_decode_str(value).decode_utf8().map(|value| (name, value)))
+                    .process_results(|path_variables| form_urlencoded::Serializer::new(String::new()).extend_pairs(path_variables).extend_pairs(query_variables).finish())
+                    .map_err(|source| RouterError::Encoding { uri: uri.to_owned(), source })?;
+                (route, variables)
+            }
         };
         Ok(handler(route)(app, uri, &variables)?)
     }
@@ -199,30 +249,3 @@ where
     }
 }
 
-fn translate(template: &str) -> Result<(String, Vec<(String, String)>, HashSet<String>), DeclarationError> {
-    let refuse = |expression: &str| DeclarationError::Template { template: template.to_owned(), expression: expression.to_owned() };
-    let is_list = |names: &str| !names.is_empty() && !names.contains(['*', ':']);
-    let is_single = |names: &str| is_list(names) && !names.contains(',');
-    let mut pieces = template.split('{');
-    let head = pieces.next().map(|literal| Ok((None, literal)));
-    let tokens = iter::chain(head, pieces.map(|piece| piece.split_once('}').map(|(expression, literal)| (Some(expression), literal)).ok_or_else(|| refuse(piece))));
-    let (mut pattern, mut literals, mut variables) = (String::new(), Vec::new(), HashSet::new());
-    let mut closed = None::<&str>;
-    for token in tokens {
-        let (expression, literal) = token?;
-        let split = expression.map(|expression| expression.split_at(usize::from(expression.starts_with(['+', '#', '.', '/', ';', '?', '&']))));
-        match (expression, split, closed) {
-            (None, _, _) => {}
-            (_, Some((operator @ ("" | "/" | "."), names)), None) if is_single(names) => pattern.extend([operator, "{", names, "}"]),
-            (_, Some(("+", names)), None) if is_single(names) && literal.is_empty() => pattern.extend(["{*", names, "}"]),
-            (_, Some(("?", names)), None | Some("+")) | (_, Some(("&", names)), Some("?")) if is_list(names) => variables.extend(names.split(',').map(str::to_owned)),
-            (Some(expression), _, _) => return Err(refuse(expression)),
-        }
-        let operator = split.map(|(operator, _)| operator);
-        let opened = matches!(operator, Some("?" | "&")).then_some(("", literal)).or_else(|| literal.split_once('?'));
-        pattern.push_str(&opened.map_or(literal, |(path, _)| path).replace('}', "}}"));
-        literals.extend(opened.into_iter().flat_map(|(_, pairs)| form_urlencoded::parse(pairs.as_bytes()).into_owned()));
-        closed = opened.map(|_| "?").or_else(|| (operator == Some("+")).then_some("+"));
-    }
-    Ok((pattern, literals, variables))
-}

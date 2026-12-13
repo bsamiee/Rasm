@@ -21,7 +21,7 @@ use krilla::surface::Surface;
 use krilla::tagging::TagTree;
 use kurbo::Point;
 use nonempty_collections::{IntoNonEmptyIterator, NonEmptyIterator as _, nev};
-use pdf_oxide::compliance::{PdfXLevel, validate_pdf_x};
+use pdf_oxide::compliance::validate_pdf_x;
 use rasm_drawing::pages::{self, Destination, Page};
 use rasm_drawing::{Resolution, Visibility};
 use typed_floats::tf64::StrictlyPositiveFinite;
@@ -174,9 +174,8 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
     match &options.standards.press {
         None => Ok(document),
         Some(press) => {
-            let level = *AsRef::<PdfXLevel>::as_ref(press);
-            let verdict = validate_pdf_x(&mut crate::engine(&document)?, level)?;
-            verdict.is_compliant.then_some(document).ok_or(PdfError::Nonconforming { level, errors: verdict.errors })
+            let verdict = validate_pdf_x(&mut crate::engine(&document)?, press.level)?;
+            verdict.is_compliant.then_some(document).ok_or(PdfError::Nonconforming { level: press.level, errors: verdict.errors })
         }
     }
 }

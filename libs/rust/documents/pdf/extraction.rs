@@ -1,18 +1,18 @@
 use core::iter;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use color::OpaqueColor;
 use image::DynamicImage;
-use kurbo::{Affine, BezPath, Cap, Join, Point, Rect, Shape as _, Size};
+use itertools::{Either, Itertools as _};
+use kurbo::{Affine, BezPath, Cap, Join, PathEl, Point, Rect, Shape as _, Size};
 use linesweeper::FillRule;
 use nonempty_collections::{IntoNonEmptyIterator as _, NonEmptyIterator as _};
 use pdf_oxide::elements::{LineCap, LineJoin, PathContent, PathOperation};
 use pdf_oxide::ocr::{OcrEngine, OcrOutput, OcrSpan};
 use pdf_oxide::{PdfDocument, geometry, layout};
 use rasm_drawing::pages::Layer;
-use rasm_drawing::{Color, Element, LineworkError, MiterLimit, MiterLimitError, Path, Pen, Region, Visibility, Width};
-use typed_floats::tf64::StrictlyPositiveFinite;
+use rasm_drawing::{Color, Element, LineworkError, MiterLimit, Path, Pen, Region, Visibility};
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use validated::Validated;
 
 use crate::layers::{self, Group};
@@ -52,19 +52,20 @@ where P: IntoIterator<Item = usize> {
         let user = |x: f32, y: f32| Point::new(f64::from(x), f64::from(y));
         let outline = Some(
             frame
-                * operations.iter().skip_while(|operation| !matches!(operation, PathOperation::MoveTo(..) | PathOperation::Rectangle(..))).fold(BezPath::new(), |mut outline, &operation| {
-                    match operation {
-                        PathOperation::MoveTo(x, y) => outline.move_to(user(x, y)),
-                        PathOperation::LineTo(x, y) => outline.line_to(user(x, y)),
-                        PathOperation::CurveTo(x1, y1, x2, y2, x3, y3) => outline.curve_to(user(x1, y1), user(x2, y2), user(x3, y3)),
+                * operations
+                    .iter()
+                    .skip_while(|operation| !matches!(operation, PathOperation::MoveTo(..) | PathOperation::Rectangle(..)))
+                    .flat_map(|&operation| match operation {
+                        PathOperation::MoveTo(x, y) => Either::Left(iter::once(PathEl::MoveTo(user(x, y)))),
+                        PathOperation::LineTo(x, y) => Either::Left(iter::once(PathEl::LineTo(user(x, y)))),
+                        PathOperation::CurveTo(x1, y1, x2, y2, x3, y3) => Either::Left(iter::once(PathEl::CurveTo(user(x1, y1), user(x2, y2), user(x3, y3)))),
                         PathOperation::Rectangle(x, y, width, height) => {
                             let (left, bottom) = (f64::from(x), f64::from(y));
-                            outline.extend(Rect::new(left, bottom, left + f64::from(width), bottom + f64::from(height)).path_elements(0.0));
+                            Either::Right(Rect::new(left, bottom, left + f64::from(width), bottom + f64::from(height)).path_elements(0.0))
                         }
-                        PathOperation::ClosePath => outline.close_path(),
-                    }
-                    outline
-                }),
+                        PathOperation::ClosePath => Either::Left(iter::once(PathEl::ClosePath)),
+                    })
+                    .collect::<BezPath>(),
         )
         .filter(|outline| !outline.elements().is_empty());
         let filled = outline
@@ -72,7 +73,7 @@ where P: IntoIterator<Item = usize> {
             .zip(fill_color.or_else(|| stroke_color.is_none().then(layout::Color::black)))
             .map(|(outline, color)| Validated::from(Region::new(outline, FillRule::NonZero, tolerance).map(|region| Element::Fill { region, color: paint(color), .. }).map_err(PdfError::from)));
         let stroked = outline.zip(*stroke_color).map(|(outline, color)| {
-            let width = Width::try_new(f64::from(*stroke_width) * scale).map_err(PdfError::from);
+            let width = PositiveFinite::new(f64::from(*stroke_width) * scale).map_err(PdfError::Width);
             let centerline = Path::try_new(outline).map_err(|error| PdfError::from(LineworkError::from(error)));
             Validated::from(width).map2(Validated::from(centerline), |width, centerline| Element::Stroke {
                 path: centerline,
@@ -89,12 +90,7 @@ where P: IntoIterator<Item = usize> {
                         LineJoin::Round => Join::Round,
                         LineJoin::Bevel => Join::Bevel,
                     },
-                    miter_limit: const {
-                        match MiterLimit::try_new(10.0) {
-                            Ok(limit) => limit,
-                            Err(MiterLimitError::FiniteViolated | MiterLimitError::GreaterOrEqualViolated) => panic!("the initial PDF miter limit is finite and at least one"),
-                        }
-                    },
+                    miter_limit: const { MiterLimit::try_new(10.0).ok().unwrap() },
                     ..
                 },
                 linetype: None,
@@ -124,15 +120,14 @@ where P: IntoIterator<Item = usize> {
                 })
                 .collect()
         };
-        let (outside, mut layered) = extracted.iter().fold((Vec::new(), BTreeMap::<&str, Vec<&PathContent>>::new()), |(mut outside, mut layered), path| {
-            match &path.layer {
-                Some(name) => layered.entry(name.as_str()).or_default().push(path),
-                None => outside.push(path),
-            }
-            (outside, layered)
-        });
-        let declared = groups.iter().filter_map(|(_, group)| layered.remove(&*group.name).map(|members| (group.clone(), members))).collect::<Vec<_>>();
-        let undeclared = layered.into_iter().map(|(name, members)| (Group { name: Arc::from(name), print: Visibility::Visible, view: Visibility::Visible }, members));
+        let (outside, layered): (Vec<_>, Vec<_>) = extracted.iter().partition_map(|path| path.layer.as_deref().map_or(Either::Left(path), |name| Either::Right((name, path))));
+        let layered = layered.into_iter().into_group_map();
+        let declared = groups.iter().map(|(_, group)| group).unique_by(|group| &group.name).filter_map(|group| layered.get(&*group.name).map(|members| (group.clone(), members)));
+        let undeclared = layered
+            .iter()
+            .filter(|&(name, _)| groups.iter().all(|(_, group)| *group.name != **name))
+            .sorted_unstable_by_key(|&(name, _)| *name)
+            .map(|(name, members)| (Group { name: Arc::from(*name), print: Visibility::Visible, view: Visibility::Visible }, members));
         let grouped = iter::chain(declared, undeclared)
             .map(|(Group { name, print, view }, members)| drawn(&name, &members).map(|elements| Layer { name, print, view, elements }))
             .collect::<Validated<Vec<_>, _>>();

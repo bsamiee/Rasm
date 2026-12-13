@@ -1,3 +1,5 @@
+#![feature(deref_patterns, gen_blocks, mut_restriction)]
+
 use core::{fmt, iter};
 use std::collections::BTreeSet;
 
@@ -10,10 +12,6 @@ use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, NodeIndexable as _};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Evaluation<N, E> = Acyclic<StableDiGraph<N, E>>;
-
-pub type Edges<E> = Vec<(NodeIndex, NodeIndex, E)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Inputs {
@@ -36,7 +34,7 @@ pub enum Refusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connected<E> {
     pub added: Vec<EdgeIndex>,
-    pub replaced: Edges<E>,
+    pub replaced: Vec<(NodeIndex, NodeIndex, E)>,
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -54,11 +52,11 @@ pub enum DependencyError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn evaluation<N, E>(graph: StableDiGraph<N, E>) -> Result<Evaluation<N, E>, DependencyError> { cycles::cycle(&graph).map_or_else(|| Ok(acyclic(graph)), Err) }
+pub fn evaluation<N, E>(graph: StableDiGraph<N, E>) -> Result<Acyclic<StableDiGraph<N, E>>, DependencyError> { cycles::cycle(&graph).map_or_else(|| Ok(acyclic(graph)), Err) }
 
-pub fn connect<N, E>(evaluation: &mut Evaluation<N, E>, edges: impl IntoIterator<Item = (NodeIndex, NodeIndex, E)>, inputs: Inputs) -> Result<Connected<E>, DependencyError>
+pub fn connect<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, edges: impl IntoIterator<Item = (NodeIndex, NodeIndex, E)>, inputs: Inputs) -> Result<Connected<E>, DependencyError>
 where E: 'static {
-    fn insert<N, E>(evaluation: &mut Evaluation<N, E>, edges: impl IntoIterator<Item = (NodeIndex, NodeIndex, E)>) -> Result<Vec<EdgeIndex>, DependencyError>
+    fn insert<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, edges: impl IntoIterator<Item = (NodeIndex, NodeIndex, E)>) -> Result<Vec<EdgeIndex>, DependencyError>
     where E: 'static {
         let (added, refused): (Vec<_>, Vec<_>) = edges.into_iter().partition_map(|(source, target, weight)| match evaluation.try_add_edge(source, target, weight) {
             Ok(edge) => Either::Left(edge),
@@ -81,16 +79,17 @@ where E: 'static {
         Inputs::Replace =>
             edges.iter().map(|&(_, target, _)| target).collect::<BTreeSet<_>>().into_iter().flat_map(|target| graph.edges_directed(target, Direction::Incoming).map(|edge| edge.id())).collect(),
     };
-    let replaced = if edges.len() > 1 {
-        insert(&mut acyclic(unweighted(graph, |edge| !incoming.contains(&edge))), edges.iter().map(|&(source, target, _)| (source, target, ())))?;
-        Some(disconnect(evaluation, incoming.iter().copied()))
-    } else {
-        None
+    let replaced = match &edges {
+        [_, _, ..] => {
+            insert(&mut acyclic(unweighted(graph, |edge| !incoming.contains(&edge))), edges.iter().map(|&(source, target, _)| (source, target, ())))?;
+            Some(disconnect(evaluation, incoming.iter().copied()))
+        }
+        [] | [_] => None,
     };
     insert(evaluation, edges).map(|added| Connected { added, replaced: replaced.unwrap_or_else(|| disconnect(evaluation, incoming)) })
 }
 
-pub fn disconnect<N, E>(evaluation: &mut Evaluation<N, E>, edges: impl IntoIterator<Item = EdgeIndex>) -> Edges<E> {
+pub fn disconnect<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, edges: impl IntoIterator<Item = EdgeIndex>) -> Vec<(NodeIndex, NodeIndex, E)> {
     edges
         .into_iter()
         .filter_map(|edge| {
@@ -100,7 +99,7 @@ pub fn disconnect<N, E>(evaluation: &mut Evaluation<N, E>, edges: impl IntoItera
         .collect()
 }
 
-pub fn remove<N, E>(evaluation: &mut Evaluation<N, E>, node: NodeIndex) -> Option<(N, Edges<E>)> {
+pub fn remove<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, node: NodeIndex) -> Option<(N, Vec<(NodeIndex, NodeIndex, E)>)> {
     let graph = evaluation.inner();
     let incident = graph
         .contains_node(node)
@@ -110,13 +109,13 @@ pub fn remove<N, E>(evaluation: &mut Evaluation<N, E>, node: NodeIndex) -> Optio
 }
 
 #[expect(clippy::expect_used, reason = "petgraph requires checked Acyclic::try_from for graphs and subgraphs acyclic by construction")]
-fn acyclic<N, E>(graph: StableDiGraph<N, E>) -> Evaluation<N, E> { Acyclic::try_from(graph).expect("an acyclic graph") }
+fn acyclic<N, E>(graph: StableDiGraph<N, E>) -> Acyclic<StableDiGraph<N, E>> { Acyclic::try_from(graph).expect("an acyclic graph") }
 
 fn present<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>) -> Result<(), DependencyError> {
     NEBTreeSet::try_from_set(nodes.into_iter().filter(|&node| !graph.contains_node(node)).collect()).map_or(Ok(()), |nodes| Err(DependencyError::Refused { reason: Refusal::Missing, nodes }))
 }
 
-fn pass<N, E, V>(evaluation: &Evaluation<N, E>, direction: Direction, mut step: impl FnMut(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
+fn pass<N, E, V>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direction, mut step: impl FnMut(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
     let ordered = match direction {
         Direction::Outgoing => Either::Left(evaluation.nodes_iter()),
         Direction::Incoming => Either::Right(evaluation.nodes_iter().collect::<Vec<_>>().into_iter().rev()),

@@ -52,7 +52,7 @@ pub enum Sign {
 pub struct Unit<Quantity> {
     one: Quantity,
     symbol: &'static str,
-    spaced: bool,
+    separator: &'static str = " ",
 }
 
 macro_rules! unit {
@@ -61,7 +61,7 @@ macro_rules! unit {
             #[must_use]
             pub fn new<N>() -> Self
             where N: $module::Unit + Conversion<f64, T = f64> {
-                Self { one: $quantity::new::<N>(1.0), symbol: N::abbreviation(), spaced: true }
+                Self { one: $quantity::new::<N>(1.0), symbol: N::abbreviation(), .. }
             }
         }
     )+};
@@ -73,7 +73,14 @@ impl Unit<Angle> {
     #[must_use]
     pub fn new<N>() -> Self
     where N: angle::Unit + Conversion<f64, T = f64> + 'static {
-        Self { one: Angle::new::<N>(1.0), symbol: N::abbreviation(), spaced: ![TypeId::of::<degree>(), TypeId::of::<minute>(), TypeId::of::<second>()].contains(&TypeId::of::<N>()) }
+        Self {
+            one: Angle::new::<N>(1.0),
+            symbol: N::abbreviation(),
+            separator: match TypeId::of::<N>() {
+                unit if [TypeId::of::<degree>(), TypeId::of::<minute>(), TypeId::of::<second>()].contains(&unit) => "",
+                _ => " ",
+            },
+        }
     }
 }
 
@@ -133,27 +140,30 @@ pub enum Slope {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
-pub fn decimal(notation: &Decimal, value: f64, sign: Sign) -> String {
-    rounded(value, notation.increment.into_inner()).map_or_else(|| value.to_string(), |total| format!("{}{}", signed(total, sign), written(notation, total.abs())))
+pub fn decimal(notation: &Decimal, value: f64, sign: Sign) -> impl fmt::Display {
+    fmt::from_fn(move |formatter| match rounded(value, notation.increment.into_inner()) {
+        None => write!(formatter, "{value}"),
+        Some(total) => write!(formatter, "{}{}", signed(total, sign), written(notation, total.abs())),
+    })
 }
 
 #[must_use]
-pub fn quantity<D>(notation: &Decimal, unit: Unit<si::Quantity<D, si::SI<f64>, f64>>, symbol: Visibility, value: si::Quantity<D, si::SI<f64>, f64>, sign: Sign) -> String
+pub fn quantity<D>(notation: &Decimal, unit: Unit<si::Quantity<D, si::SI<f64>, f64>>, symbol: Visibility, value: si::Quantity<D, si::SI<f64>, f64>, sign: Sign) -> impl fmt::Display
 where
     D: si::Dimension + ?Sized,
     si::Quantity<D, si::SI<f64>, f64>: Div<Output = Ratio>,
 {
     let number = decimal(notation, (value / unit.one).get::<ratio>(), sign);
-    match symbol {
-        Visibility::Visible => format!("{number}{}{}", if unit.spaced { " " } else { "" }, unit.symbol),
-        Visibility::Hidden => number,
-    }
+    fmt::from_fn(move |formatter| match symbol {
+        Visibility::Visible => write!(formatter, "{number}{}{}", unit.separator, unit.symbol),
+        Visibility::Hidden => write!(formatter, "{number}"),
+    })
 }
 
 #[must_use]
-pub fn linear(notation: &Linear, length: Length, sign: Sign) -> String {
-    match *notation {
-        Linear::Decimal { unit, decimal: digits, symbol } => quantity(&digits, unit, symbol, length, sign),
+pub fn linear(notation: &Linear, length: Length, sign: Sign) -> impl fmt::Display {
+    fmt::from_fn(move |formatter| match *notation {
+        Linear::Decimal { unit, decimal: digits, symbol } => write!(formatter, "{}", quantity(&digits, unit, symbol, length, sign)),
         Linear::Imperial { inches, feet } => {
             let value = length.get::<inch>();
             let step = match inches {
@@ -179,26 +189,26 @@ pub fn linear(notation: &Linear, length: Length, sign: Sign) -> String {
                     Inches::Decimal(digits) => write!(formatter, "{}", written(&digits, magnitude)),
                 })
             };
-            rounded(value, step).zip(rounded(Length::new::<foot>(1.0).get::<inch>(), rust_decimal::Decimal::ONE)).map_or_else(
-                || value.to_string(),
-                |(total, per_foot)| {
+            match rounded(value, step).zip(rounded(Length::new::<foot>(1.0).get::<inch>(), rust_decimal::Decimal::ONE)) {
+                None => write!(formatter, "{value}"),
+                Some((total, per_foot)) => {
                     let (magnitude, mark) = (total.abs(), signed(total, sign));
                     let (count, rest) = split(magnitude, per_foot);
                     match (feet, count.is_zero()) {
-                        (None, _) | (Some(Zeros { feet: Visibility::Hidden, .. }), true) => format!("{mark}{}\"", shown(magnitude, Visibility::Hidden)),
-                        (Some(Zeros { inches: Visibility::Hidden, .. }), _) if rest.is_zero() => format!("{mark}{count}'"),
-                        (Some(Zeros { feet: Visibility::Visible, .. }), _) | (Some(Zeros { feet: Visibility::Hidden, .. }), false) => format!("{mark}{count}'-{}\"", shown(rest, Visibility::Visible)),
+                        (None, _) | (Some(Zeros { feet: Visibility::Hidden, .. }), true) => write!(formatter, "{mark}{}\"", shown(magnitude, Visibility::Hidden)),
+                        (Some(Zeros { inches: Visibility::Hidden, .. }), _) if rest.is_zero() => write!(formatter, "{mark}{count}'"),
+                        (Some(Zeros { feet: Visibility::Visible, .. }), _) | (Some(Zeros { feet: Visibility::Hidden, .. }), false) => write!(formatter, "{mark}{count}'-{}\"", shown(rest, Visibility::Visible)),
                     }
-                },
-            )
+                }
+            }
         }
-    }
+    })
 }
 
 #[must_use]
-pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> String {
-    match *notation {
-        Angular::Decimal { unit, decimal: digits } => quantity(&digits, unit, Visibility::Visible, angle, sign),
+pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> impl fmt::Display {
+    fmt::from_fn(move |formatter| match *notation {
+        Angular::Decimal { unit, decimal: digits } => write!(formatter, "{}", quantity(&digits, unit, Visibility::Visible, angle, sign)),
         Angular::Sexagesimal { subdivision, decimal: digits } => {
             let finest = match subdivision {
                 Subdivision::Minute => Unit::<Angle>::new::<minute>(),
@@ -207,14 +217,15 @@ pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> String {
             let value = (angle / finest.one).get::<ratio>();
             let places = [Unit::<Angle>::new::<degree>(), Unit::<Angle>::new::<minute>(), Unit::<Angle>::new::<second>()]
                 .try_map(|unit| rounded((unit.one / finest.one).get::<ratio>(), rust_decimal::Decimal::ONE).map(|size| (size, unit.symbol)));
-            rounded(value, digits.increment.into_inner()).zip(places).map_or_else(
-                || value.to_string(),
-                |(total, places)| {
+            match rounded(value, digits.increment.into_inner()).zip(places) {
+                None => write!(formatter, "{value}"),
+                Some((total, places)) => {
                     let numbers = places.into_iter().take_while(|(size, _)| !size.is_zero()).scan(total.abs(), |held, (size, mark)| {
                         let (place, rest) = split(*held, size);
                         Some((mem::replace(held, rest), place, mark))
                     });
-                    format!(
+                    write!(
+                        formatter,
                         "{}{}",
                         signed(total, sign),
                         numbers.with_position().format_with("", |(position, (held, place, mark)), emit| match position {
@@ -222,14 +233,14 @@ pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> String {
                             Position { is_last: false, .. } => emit(&format_args!("{place}{mark}")),
                         })
                     )
-                },
-            )
+                }
+            }
         }
-    }
+    })
 }
 
 #[must_use]
-pub fn bearing(notation: &Angular, azimuth: Angle) -> String {
+pub fn bearing(notation: &Angular, azimuth: Angle) -> impl fmt::Display {
     let [half, full] = [Angle::HALF_TURN, Angle::FULL_TURN];
     let quarter = half / 2.0;
     let quadrant = match Angle::new::<radian>(azimuth.get::<radian>().rem_euclid(full.get::<radian>())) {
@@ -239,17 +250,20 @@ pub fn bearing(notation: &Angular, azimuth: Angle) -> String {
         turned if turned <= full => Some(('N', full - turned, 'W')),
         _ => None,
     };
-    quadrant.map_or_else(|| angular(notation, azimuth, Sign::Negative), |(meridian, reduced, departure)| format!("{meridian} {} {departure}", angular(notation, reduced, Sign::Negative)))
+    fmt::from_fn(move |formatter| match quadrant {
+        None => write!(formatter, "{}", angular(notation, azimuth, Sign::Negative)),
+        Some((meridian, reduced, departure)) => write!(formatter, "{meridian} {} {departure}", angular(notation, reduced, Sign::Negative)),
+    })
 }
 
 #[must_use]
-pub fn slope(notation: &Slope, gradient: Ratio) -> String {
+pub fn slope(notation: &Slope, gradient: Ratio) -> impl fmt::Display {
     let rise = gradient.abs();
-    match *notation {
-        Slope::Ratio(digits) => format!("1:{}", decimal(&digits, rise.get::<ratio>().recip(), Sign::Negative)),
-        Slope::Percent(digits) => format!("{}%", decimal(&digits, rise.get::<percent>(), Sign::Negative)),
-        Slope::Pitch { run, decimal: digits } => format!("{}:{run}", decimal(&digits, rise.get::<ratio>() * f64::from(run.get()), Sign::Negative)),
-    }
+    fmt::from_fn(move |formatter| match *notation {
+        Slope::Ratio(digits) => write!(formatter, "1:{}", decimal(&digits, rise.get::<ratio>().recip(), Sign::Negative)),
+        Slope::Percent(digits) => write!(formatter, "{}%", decimal(&digits, rise.get::<percent>(), Sign::Negative)),
+        Slope::Pitch { run, decimal: digits } => write!(formatter, "{}:{run}", decimal(&digits, rise.get::<ratio>() * f64::from(run.get()), Sign::Negative)),
+    })
 }
 
 fn rounded(value: f64, step: rust_decimal::Decimal) -> Option<rust_decimal::Decimal> {

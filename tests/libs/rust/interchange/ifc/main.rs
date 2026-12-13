@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(default_field_values, deref_patterns, iterator_try_collect)]
 
 use indexmap::IndexMap;
 use nonempty_collections::{NEVec, nev};
@@ -13,7 +13,6 @@ use uom::si::length::meter;
 enum Missing {
     EndStation,
     MidStation,
-    NonZero,
     ClothoidEnd,
     TransitionStation,
     CantStation,
@@ -48,9 +47,7 @@ enum Missing {
     Epsg4326,
     Geographic,
     Height,
-    EpsgProjectionCode,
     ProjectedCoordinates,
-    EpsgVerticalCode,
     VerticalCoordinate,
 }
 

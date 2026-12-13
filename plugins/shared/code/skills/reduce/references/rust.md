@@ -83,7 +83,7 @@ Maps list what each file of the target declares at each visibility level and who
 6. Importers: `use` items of `<package>` and each dependent resolving into `<crate_name>`, by the item id rustc resolved
 7. Text: sites spelling a name in a full path, macro, string, or message, and mentions across docs, skills, and manifests
 8. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
-9. Nesting: blocks past one level below the project limit, from Clippy's block count
+9. Nesting: blocks past one level, from Clippy's block count
 10. Manifest rows: dependency rows no code of their package reads, and files no module tree reaches
 
 ```bash
@@ -110,7 +110,7 @@ rg -nw '<name>' .
 jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format rust --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
-mkdir -p <dir>/clippy && sd 'excessive-nesting-threshold( *)= *(\d+)' 'excessive-nesting-threshold${1}= <threshold - 1>' < <config>/clippy.toml > <dir>/clippy/clippy.toml
+mkdir -p <dir>/clippy && cp <config>/clippy.toml <dir>/clippy/ && printf 'excessive-nesting-threshold = 1\n' >> <dir>/clippy/clippy.toml
 CLIPPY_CONF_DIR=<dir>/clippy cargo clippy --locked -p <package> --no-deps --all-targets --all-features --message-format json -- -D clippy::excessive_nesting |
     jq -r 'select(.message.code.code == "clippy::excessive_nesting") | .message.spans[0] | "\(.file_name):\(.line_start)"' | sort -u
 cargo shear
@@ -124,10 +124,10 @@ Commands read by their own rules:
 - Narrowing: `cargo check` after a narrowed item reports `pub` items the root never reaches (`unreachable_pub`) and items no code reads (`dead_code`)
 - Derive readers: derive dropped from its type makes `cargo check` over the package and its dependents name each reader (E0599, E0369, E0277)
 - Importers: full paths at call sites (`<crate>::<item>(..)`) and macro bodies hold no `use` item, and `rg -nw` reads them
-- Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
+- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Nesting levels: each `{}` block and each `impl`, `trait`, and inline `mod` item, and methods hold one nested block fewer than free functions
 - Nesting gaps: `match` arms and closures without braces and combinator chains count none, and the map reads them per member
-- Nesting scope: Clippy exits 101 on a site, and `--no-deps` lints `<package>` alone, as path dependencies failing the threshold stop compilation
+- Nesting scope: Clippy exits 101 on a site, and `--no-deps` lints `<package>` alone, as path dependencies past the threshold stop compilation
 - Shear: `shear/unused_workspace_dependency` lists catalog rows held for later members, and those rows stay
 - Shear gaps: artifact dependencies read through `env!("CARGO_BIN_FILE_<NAME>")` and lint fixture files outside any module tree read as unused
 

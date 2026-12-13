@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(default_field_values, deref_patterns, iterator_try_collect)]
 
 use itertools::Itertools as _;
 use nalgebra::{Point3, Vector3};
@@ -7,7 +7,16 @@ use proptest::collection::vec;
 use proptest::strategy::Strategy;
 use rasm_form_finding::{FormError, Node};
 use rasm_stats::BoundsError;
-use typed_floats::InvalidNumber;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    GroupedOptimum,
+    CollapsedEdgeOptimum,
+    FloatingNodeErrors,
+    StartOutcomes,
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,25 +27,12 @@ struct GroundedNet {
     densities: Vec<f64>,
 }
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-enum Missing {
-    GroupedOptimum,
-    CollapsedEdgeOptimum,
-    FloatingNodeErrors,
-    FirstStart,
-    SecondStart,
-}
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
     #[error("form finding failed with {0:?}")]
     Form(NEVec<FormError>),
-    #[error(transparent)]
-    Float(#[from] InvalidNumber),
     #[error(transparent)]
     Bounds(#[from] BoundsError),
     #[error("missing expected {0:?}")]
@@ -66,7 +62,7 @@ fn grounded_network() -> impl Strategy<Value = GroundedNet> {
                     .collect::<Vec<_>>();
                 let (held, movable): (Vec<_>, Vec<_>) = (0..total).partition(|&index| matches!(nodes[index], Node::Support(_)));
                 let edges = core::iter::once([held[0], movable[0]])
-                    .chain(movable.iter().tuple_windows().map(|(&first, &second)| [second, first]))
+                    .chain(movable.array_windows().map(|&[first, second]| [second, first]))
                     .chain(core::iter::once([movable[movable.len() - 1], held[1]]))
                     .chain(extra.into_iter().filter(|(first, second)| first != second).map(<[usize; 2]>::from))
                     .unique_by(|&[first, second]| [first.min(second), first.max(second)])

@@ -3,7 +3,6 @@ use core::num::NonZero;
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
-use nalgebra::convert;
 use ndarray::arr1;
 use num_complex::Complex;
 use rasm_signal_processing::{Average, Direction, Pass, Scaling, SpectraError, Spectrum, Stage, Taper, Trend, Welch, banded, estimate, filter, response, spectrogram, transfer};
@@ -178,13 +177,13 @@ fn transfer_matches_bilinear_first_order_butterworth_and_response() -> Result<()
     let sampling = 8000.0;
     let cutoff = 800.0;
     let length = 127;
-    let stage = Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(cutoff)), order: const { NonZero::new(1).unwrap() } };
+    let stage = Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(cutoff)), order: NonZero::<u8>::MIN };
     let input = series(sampling, iter::once(1.0).chain(iter::repeat_n(0.0, length - 1)))?;
     let output = filter(&input, [stage], Direction::Forward)?;
     let actual = transfer(&input, &output, Welch { segment: NonZero::new(length).ok_or(SpectraError::Empty)?, taper: Taper::Rectangular, detrend: None, .. })?;
     let ratio = (PI * cutoff / sampling).tan();
     let expected = Vec::from_fn(length.div_ceil(2), |bin| {
-        let delay = Complex::cis(-TAU * convert::<usize, f64>(bin) / convert::<usize, f64>(length));
+        let delay = Complex::cis(-TAU * bin as f64 / length as f64);
         ratio * (1.0 + delay) / (1.0 + ratio + (ratio - 1.0) * delay)
     });
     let closed_form = response(input.rate, &actual.frequencies, [stage], Direction::Forward)?;

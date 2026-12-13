@@ -1,4 +1,6 @@
+import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
@@ -15,6 +17,7 @@ const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
 
 const NxConfig = Schema.fromJsonString(
     Schema.Struct({
+        conformance: Schema.optionalKey(Schema.Struct({ rules: Schema.Array(Schema.Struct({ rule: Schema.String })) })),
         plugins: Schema.Array(
             Schema.Union([
                 Schema.String,
@@ -81,6 +84,12 @@ const knip = () =>
         const extensions = yield* Effect.filterMapEffect(roots, (root) => chromeExtension.entries(join(top, root)).pipe(Effect.map((sources) => Result.fromOption(sources, Function.constVoid).pipe(Result.map((found) => [root, { entry: found.map((source) => relative(join(top, root), source)) }] as const)))), {
             concurrency: 'unbounded',
         });
+        const conformance = Record.toEntries(
+            Array.groupBy(
+                (nxConfig.conformance?.rules ?? []).flatMap(({ rule }) => Array.fromNullishOr(findPackageJSON(pathToFileURL(join(top, rule)))).map((manifest) => ({ root: relative(top, dirname(manifest)), entry: relative(dirname(manifest), join(top, rule)) }))),
+                ({ root }) => root,
+            ),
+        ).map(([root, rules]): readonly [string, { readonly entry: string[] }] => [root, { entry: rules.map(({ entry }) => entry) }]);
         const webApps = hostings
             .map(dirname)
             .filter((root) => roots.has(root))
@@ -127,7 +136,7 @@ const knip = () =>
                     '.': { entry: [], project: [] },
                     'products/apps/adobe/atelier/server': { ignoreDependencies: ['@adobe/premierepro', 'es5-shim'] },
                 },
-                Record.fromEntries([...entries, ...extensions, ...webApps, ...targetIgnores]),
+                Record.fromEntries([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores]),
                 (stated, derived) => ({ ...stated, ...derived }),
             ),
         } satisfies KnipConfiguration;

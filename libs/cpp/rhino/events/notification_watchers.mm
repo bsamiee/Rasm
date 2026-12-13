@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -71,9 +67,7 @@ public:
     auto Notify(const Notification::CParameters& parameters) -> void override {
         this->deliver(
             Kind,
-            [&] -> std::optional<Event> {
-                return sdk_headless<Notification> || this->allows_headless_application() || !RhinoApp().IsHeadless() ? std::optional<Event>{encode(parameters, *Identity...)} : std::nullopt;
-            },
+            [&] -> std::optional<Event> { return sdk_headless<Notification> || this->shows_application() ? std::optional<Event>{encode(parameters, *Identity...)} : std::nullopt; },
             Kind == rasm_rhino_event_kind_before_post_read_view_update ? Delivery::inline_observers : Delivery::posted);
     }
 
@@ -98,8 +92,7 @@ auto start_notification_watcher(const Watch& watch) -> std::shared_ptr<Watcher> 
 template <typename Notification, rasm_rhino_event_kind Kind>
     requires sdk_headless<Notification>
 auto start_notification_watcher(const Watch& watch) -> std::shared_ptr<Watcher> {
-    return std::make_shared<Notification_watcher<Notification, Kind>>(
-        watch, watch.product, (watch.headless & rasm_rhino_headless_flags_documents) != 0U, (watch.headless & rasm_rhino_headless_flags_application) != 0U);
+    return std::make_shared<Notification_watcher<Notification, Kind>>(watch, watch.product, watch.headless_documents(), watch.headless_application());
 }
 
 // --- [TABLES] --------------------------------------------------------------------------

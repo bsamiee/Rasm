@@ -122,10 +122,10 @@ pub struct Fatal;
 
 impl LogProcessor for Fatal {
     fn emit(&self, data: &mut SdkLogRecord, _: &InstrumentationScope) {
-        if data.event_name() == Some(PANIC) {
-            data.set_severity_number(Severity::Fatal);
-            data.set_severity_text(Severity::Fatal.name());
-        }
+        data.event_name().filter(|name| *name == PANIC).map(|_| Severity::Fatal).into_iter().for_each(|severity| {
+            data.set_severity_number(severity);
+            data.set_severity_text(severity.name());
+        });
     }
 
     fn force_flush(&self) -> OTelSdkResult { Ok(()) }

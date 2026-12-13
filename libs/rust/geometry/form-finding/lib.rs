@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, control_flow_into_value, try_blocks_heterogeneous)]
+#![feature(cmp_minmax, control_flow_into_value, mut_restriction, try_blocks_heterogeneous)]
 
 use core::iter;
 use core::num::NonZero;
@@ -38,12 +38,10 @@ pub enum Node {
     Free { position: Point3<f64>, load: Vector3<f64> },
 }
 
-#[derive(Debug, Clone, derive_more::AsRef)]
+#[derive(Debug, Clone)]
 pub struct Network {
-    #[as_ref]
-    nodes: Vec<Node>,
-    #[as_ref]
-    edges: Vec<[usize; 2]>,
+    pub mut(self) nodes: Vec<Node>,
+    pub mut(self) edges: Vec<[usize; 2]>,
     index: Vec<Option<usize>>,
     free: SparseColMat<usize, f64>,
     supports: SparseColMat<usize, f64>,
@@ -151,6 +149,10 @@ pub enum FormError {
     Diverged { step: u32 },
 }
 
+impl From<FormError> for NEVec<FormError> {
+    fn from(error: FormError) -> Self { Self::new(error) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ASSEMBLY]
@@ -183,14 +185,16 @@ fn vector(row: RowRef<'_, f64>) -> Vector3<f64> { Vector3::from_iterator(row.ite
 
 fn form(network: &Network, free: MatRef<'_, f64>, spans: MatRef<'_, f64>, densities: DVectorView<'_, f64>, (residual, supports): (Mat<f64>, impl FnOnce() -> Mat<f64>)) -> Form {
     let supports = supports();
-    let (mut moved, mut held) = (iter::zip(free.row_iter(), residual.row_iter()), supports.row_iter());
     let (positions, reactions) = network
         .nodes
         .iter()
-        .filter_map(|node| match *node {
-            Node::Support(position) => held.next().map(|reaction| (position, vector(reaction))),
-            Node::Free { .. } => moved.next().map(|(position, imbalance)| (Point3::from(vector(position)), -vector(imbalance))),
+        .scan((iter::zip(free.row_iter(), residual.row_iter()), supports.row_iter()), |(moved, held), node| {
+            Some(match *node {
+                Node::Support(position) => held.next().map(|reaction| (position, vector(reaction))),
+                Node::Free { .. } => moved.next().map(|(position, imbalance)| (Point3::from(vector(position)), -vector(imbalance))),
+            })
         })
+        .flatten()
         .unzip();
     let lengths = DVector::from_iterator(spans.nrows(), spans.row_iter().map(|span| span.norm_l2()));
     Form { positions, forces: densities.component_mul(&lengths), lengths, reactions }

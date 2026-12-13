@@ -1,23 +1,24 @@
 use itertools::Itertools as _;
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use petgraph::Direction;
+use petgraph::acyclic::Acyclic;
 use petgraph::algo::tred::{dag_to_toposorted_adjacency_list, dag_transitive_reduction_closure};
 use petgraph::graph::DefaultIx;
-use petgraph::stable_graph::{EdgeIndex, NodeIndex};
+use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, NodeIndexable as _};
 use rustworkx_core::dag_algo::{TopologicalSortError, lexicographical_topological_sort};
 
-use crate::{Evaluation, at, compact, dense, entries, pass};
+use crate::{at, compact, dense, entries, pass};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn topological<N, E, K>(evaluation: &Evaluation<N, E>, mut key: impl FnMut(NodeIndex) -> K, direction: Direction) -> Result<Vec<NodeIndex>, TopologicalSortError<!>>
+pub fn topological<N, E, K>(evaluation: &Acyclic<StableDiGraph<N, E>>, mut key: impl FnMut(NodeIndex) -> K, direction: Direction) -> Result<Vec<NodeIndex>, TopologicalSortError<!>>
 where K: Ord {
     lexicographical_topological_sort(evaluation.inner(), |node| Ok::<K, !>(key(node)), direction == Direction::Incoming, None)
 }
 
 #[must_use]
-pub fn layers<N, E>(evaluation: &Evaluation<N, E>, direction: Direction) -> Vec<NEVec<NodeIndex>> {
+pub fn layers<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direction) -> Vec<NEVec<NodeIndex>> {
     let levels = pass(evaluation, direction, |node, levels| {
         evaluation.neighbors_directed(node, direction.opposite()).filter_map(|neighbor| at(levels, neighbor)).max().map_or_default(|level: usize| level + 1)
     });
@@ -30,7 +31,7 @@ pub fn layers<N, E>(evaluation: &Evaluation<N, E>, direction: Direction) -> Vec<
 }
 
 #[must_use]
-pub fn redundant<N, E>(evaluation: &Evaluation<N, E>) -> Vec<EdgeIndex> {
+pub fn redundant<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>) -> Vec<EdgeIndex> {
     let graph = compact(evaluation);
     let compacted = dense(evaluation.node_bound(), graph.node_indices().zip(graph.node_weights()).map(|(node, &stable)| (stable, node)));
     let sequence = evaluation.nodes_iter().filter_map(|stable| at(&compacted, stable)).collect::<Vec<_>>();

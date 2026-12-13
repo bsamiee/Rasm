@@ -161,7 +161,7 @@ fn decode_refuses_overflowing_narrow_cast_strictly() -> Result<(), Failure> {
     let schema = Arc::new(Schema::new(vec![Field::new("small", DataType::Int64, false)]));
     let batch = RecordBatch::try_new(schema, vec![Arc::new(Int64Array::from(vec![i64::MAX]))])?;
     let outcome = decode::<NarrowRow>(&batch);
-    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "small" && matches!(error, ArrowError::CastError(_))));
+    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "small" && matches!(error, TablesError::Arrow(ArrowError::CastError(_)))));
     Ok(())
 }
 
@@ -172,7 +172,7 @@ fn decode_accumulates_all_column_failures_in_one_pass() -> Result<(), Failure> {
     let outcome = decode::<NumericRow>(&batch);
     assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if matches!(
         &columns.iter().map(|(field, error)| (field.name().as_str(), error)).collect::<Vec<_>>(),
-        [("count", ArrowError::InvalidArgumentError(_)), ("value", ArrowError::SchemaError(_))]
+        [("count", TablesError::Nulls { rows: 1 }), ("value", TablesError::Absent)]
     ));
     Ok(())
 }
@@ -182,7 +182,7 @@ fn decode_refuses_wrong_units_extension_metadata() -> Result<(), Failure> {
     let wrong_unit = uom::si::f64::Time::field("span".to_owned());
     let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![wrong_unit])), vec![Arc::new(Float64Array::from(vec![3.0_f64]))])?;
     let outcome = decode::<UnitRow>(&batch);
-    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "span" && matches!(error, ArrowError::SchemaError(_))));
+    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "span" && matches!(error, TablesError::Extension { .. })));
     Ok(())
 }
 
@@ -219,7 +219,7 @@ fn decode_conforms_map_entries() -> Result<(), Failure> {
 #[test]
 fn decode_rejects_incompatible_map_order() -> Result<(), Failure> {
     let outcome = decode::<MapRow>(&map_batch(true)?);
-    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "pairs" && matches!(error, ArrowError::CastError(_))));
+    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "pairs" && matches!(error, TablesError::Shape { .. })));
     Ok(())
 }
 
@@ -250,7 +250,7 @@ fn decode_rejects_null_typed_column_when_extension_field_is_required() -> Result
     let schema = Arc::new(Schema::new(vec![Field::new("span", DataType::Null, true)]));
     let batch = RecordBatch::try_new(schema, vec![Arc::new(NullArray::new(1))])?;
     let outcome = decode::<UnitRow>(&batch);
-    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "span" && matches!(error, ArrowError::InvalidArgumentError(_))));
+    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "span" && matches!(error, TablesError::Nulls { rows: 1 })));
     Ok(())
 }
 
@@ -263,7 +263,7 @@ fn decode_rejects_null_typed_column_when_extension_field_is_required() -> Result
 fn decode_refuses_null_items_when_conformed_to_non_nullable_list(#[case] encoding: ListEncoding) -> Result<(), Failure> {
     let array = encoding.array(Arc::new(Field::new("item", DataType::Int64, true)), Arc::new(Int64Array::from(vec![Some(1), None, Some(3), Some(4)])), None)?;
     let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![Field::new("items", array.data_type().clone(), false)])), vec![array])?;
-    assert_matches!(decode::<ListRow>(&batch), Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "items" && matches!(error, ArrowError::InvalidArgumentError(_))));
+    assert_matches!(decode::<ListRow>(&batch), Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "items" && matches!(error, TablesError::Arrow(ArrowError::InvalidArgumentError(_)))));
     Ok(())
 }
 
@@ -299,7 +299,7 @@ fn decode_ignores_null_items_masked_by_null_list_parent(#[case] encoding: ListEn
 fn decode_refuses_unmasked_null_items_even_with_nullable_list_parent(#[case] encoding: ListEncoding, #[case] values: [Option<i64>; 4]) -> Result<(), Failure> {
     let array = encoding.array(Arc::new(Field::new("item", DataType::Int64, true)), Arc::new(Int64Array::from(values.to_vec())), Some(NullBuffer::from(vec![false, true])))?;
     let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![Field::new("items", array.data_type().clone(), true)])), vec![array])?;
-    assert_matches!(decode::<NullableListRow>(&batch), Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "items" && matches!(error, ArrowError::InvalidArgumentError(_))));
+    assert_matches!(decode::<NullableListRow>(&batch), Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "items" && matches!(error, TablesError::Arrow(ArrowError::InvalidArgumentError(_)))));
     Ok(())
 }
 
@@ -317,7 +317,7 @@ fn decode_rejects_required_struct_child_null_in_present_parent() -> Result<(), F
     let fields = Fields::from(vec![Field::new("alpha", DataType::Int32, true)]);
     let array = StructArray::try_new(fields, vec![Arc::new(Int32Array::from(vec![Some(7), None]))], Some(NullBuffer::from(vec![false, true])))?;
     let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![Field::new("nested", array.data_type().clone(), true)])), vec![Arc::new(array)])?;
-    assert_matches!(decode::<NullableStructRow>(&batch), Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "nested" && matches!(error, ArrowError::InvalidArgumentError(_))));
+    assert_matches!(decode::<NullableStructRow>(&batch), Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "nested" && matches!(error, TablesError::Arrow(ArrowError::InvalidArgumentError(_)))));
     Ok(())
 }
 
@@ -335,7 +335,7 @@ fn decode_accepts_nullable_list_items_if_all_present(#[case] encoding: ListEncod
 fn decode_refuses_scalar_into_extension_list() -> Result<(), Failure> {
     let scalar = RecordBatch::try_new(Arc::new(Schema::new(vec![Field::new("spans", DataType::Float64, false)])), vec![Arc::new(Float64Array::from(vec![1.0_f64]))])?;
     let outcome = decode::<UnitListRow>(&scalar);
-    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "spans" && matches!(error, ArrowError::CastError(_))));
+    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "spans" && matches!(error, TablesError::Shape { .. })));
     Ok(())
 }
 
@@ -357,6 +357,6 @@ fn decode_refuses_uuid_of_matching_binary_storage_but_absent_extension() -> Resu
     let bytes = FixedSizeBinaryArray::try_from_iter(core::iter::once([0_u8; 16].as_slice()))?;
     let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![Field::new("id", DataType::FixedSizeBinary(16), true)])), vec![Arc::new(bytes)])?;
     let outcome = decode::<OptionalRecord>(&batch);
-    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "id" && matches!(error, ArrowError::SchemaError(_))));
+    assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "id" && matches!(error, TablesError::Extension { .. })));
     Ok(())
 }

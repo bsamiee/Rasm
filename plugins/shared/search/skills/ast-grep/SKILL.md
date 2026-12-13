@@ -7,7 +7,7 @@ description: "Use when outlining, searching, or rewriting code with ast-grep or 
 
 Search rules stay inline, durable rules sit under `ruleDirs`. Rules take no test folder or `testConfigs` row, the repository scan checks each one.
 
-Rules read syntax alone, without types, bindings, or imports. A check needing one of those goes to the linter or compiler plugin of its language.
+Rules read syntax alone, without types, bindings, or imports, and hold shapes no native checker of their language owns. Checks reading names or types go to that language's rule API: an Oxlint JS plugin for TypeScript, a Roslyn analyzer for C#, a Dylint library for Rust, and a refurb plugin over mypy for Python.
 
 [REFERENCES]:
 - [01]-[RULE_BUILDING](references/rule-building.md): Rule diagnostics and rewrites

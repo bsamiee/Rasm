@@ -104,19 +104,14 @@ constexpr std::array pixel_layout_table{
 
 constexpr auto has_flag(rasm_metal_denoise_flags flags, rasm_metal_denoise_flags bit) noexcept -> bool { return (flags & bit) != 0U; }
 
+template <auto Key, typename Row, std::size_t Count>
+constexpr auto row_of(const std::array<Row, Count>& rows, auto key) noexcept -> std::optional<Row> {
+    const auto found = std::ranges::find(rows, key, Key);
+    return found != rows.end() ? std::optional{*found} : std::nullopt;
+}
+
 constexpr auto status_of(oidn::Error error) noexcept -> rasm_metal_status {
-    const auto found = std::ranges::find(status_table, error, &Status_entry::error);
-    return found != status_table.end() ? found->status : rasm_metal_status_failed;
-}
-
-constexpr auto quality_of(rasm_metal_denoise_quality quality) noexcept -> std::optional<oidn::Quality> {
-    const auto found = std::ranges::find(quality_table, quality, &Quality_entry::key);
-    return found != quality_table.end() ? std::optional{found->value} : std::nullopt;
-}
-
-constexpr auto pixel_layout_of(rasm_metal_pixel_format format) noexcept -> std::optional<Pixel_layout> {
-    const auto found = std::ranges::find(pixel_layout_table, format, &Pixel_layout::key);
-    return found != pixel_layout_table.end() ? std::optional{*found} : std::nullopt;
+    return row_of<&Status_entry::error>(status_table, error).transform([](Status_entry row) static { return row.status; }).value_or(rasm_metal_status_failed);
 }
 
 auto check_device(oidn::DeviceRef& device) -> std::expected<void, Failure> {
@@ -177,8 +172,8 @@ auto decode_images(const rasm_metal_denoise_request& request, std::size_t bytes)
 }
 
 auto decode_request(const rasm_metal_denoise_request& request) -> std::expected<Denoise_request, Failure> {
-    const auto layout = pixel_layout_of(request.format);
-    const auto quality = quality_of(request.quality);
+    const auto layout = row_of<&Pixel_layout::key>(pixel_layout_table, request.format);
+    const auto quality = row_of<&Quality_entry::key>(quality_table, request.quality).transform([](Quality_entry row) static { return row.value; });
     const auto filter = decode_filter(request);
     const bool valid = layout && quality && filter && request.reserved == 0U && std::isfinite(request.input_scale) && request.input_scale >= 0.0F;
     const auto required_bytes = valid ? checked_total_bytes(request.width, request.height, layout->stride) : std::unexpected{Failure{.status = rasm_metal_status_invalid}};

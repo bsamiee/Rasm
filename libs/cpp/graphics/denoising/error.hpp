@@ -1,9 +1,5 @@
 #pragma once
 
-#if !__has_feature(objc_arc)
-#error "Denoising requires Objective-C ARC"
-#endif
-
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
 
@@ -36,15 +32,15 @@ struct rasm_metal_error {
 
 namespace rasm::denoising {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constinit rasm_metal_error out_of_memory_error{.message = "out of memory"};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Failure {
     rasm_metal_status status;
     std::string message{};
-};
-
-struct Oom_sentinel {
-    static inline constinit rasm_metal_error value{.message = "out of memory"};
 };
 
 struct Owned_error {
@@ -56,8 +52,6 @@ struct Owned_error {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto oom_error_sentinel() noexcept -> rasm_metal_error& { return Oom_sentinel::value; }
 
 template <typename Value>
 constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcept -> std::optional<Value&> {
@@ -82,7 +76,7 @@ inline auto write_error(std::optional<rasm_metal_error* _Nullable&> error_out, F
     std::ranges::for_each(error_out, [&](rasm_metal_error* _Nullable& slot) {
         const bool described = !failure.message.empty();
         const auto allocated = described ? recover_oom([&] -> rasm_metal_error& { return std::make_unique<Owned_error>(std::move(failure.message)).release()->handle; }) : std::nullopt;
-        slot = allocated ? &*allocated : described || failure.status == rasm_metal_status_out_of_memory ? &oom_error_sentinel() : nullptr;
+        slot = allocated ? &*allocated : described || failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error : nullptr;
     });
 }
 

@@ -7,7 +7,10 @@ use manifold_rust::types::OpType;
 use nalgebra::Point2;
 use rasm_mesh::{Csg, Refinement, Smoothing, Solid, boolean, curvature, decompose, export, measure, refine};
 use rstest::rstest;
+use strict_num::NormalizedF64;
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
+use uom::si::f64::Angle;
 
 use crate::fixtures::{Failure, Missing, make_box};
 
@@ -16,7 +19,13 @@ use crate::fixtures::{Failure, Missing, make_box};
 #[rstest]
 #[case::sphere(0, (0..=24).map(|index| {
     let angle = -PI / 2.0 + PI * f64::from(index) / 24.0;
-    Point2::new(if matches!(index, 0 | 24) { 0.0 } else { angle.cos() }, angle.sin())
+    Point2::new(
+        match index {
+            0 | 24 => 0.0,
+            _ => angle.cos(),
+        },
+        angle.sin(),
+    )
 }).collect::<Vec<_>>(), 4.0 * PI, 2.0, false)]
 #[case::torus(1, (0..24).map(|index| {
     let angle = TAU * f64::from(index) / 24.0;
@@ -29,7 +38,7 @@ fn gauss_bonnet_integrates_discrete_curvature_over_closed_surfaces(
     #[case] average_mean: f64,
     #[case] has_negative_gaussian: bool,
 ) -> Result<(), Failure> {
-    let solid = Solid::revolve([profile], BoundedU16::const_new::<48>(), TAU, None)?.ok_or(Failure::Missing(Missing::SurfaceOfRevolution))?;
+    let solid = Solid::revolve([profile], BoundedU16::const_new::<48>(), Angle::FULL_TURN, None)?.ok_or(Failure::Missing(Missing::SurfaceOfRevolution))?;
     assert_eq!(measure(&solid).genus, genus);
     let (mesh, values) = curvature(&solid)?;
     let vertices = mesh.vertices();
@@ -38,9 +47,9 @@ fn gauss_bonnet_integrates_discrete_curvature_over_closed_surfaces(
         .indices()
         .iter()
         .flat_map(|triangle| {
-            let [first, second, third] = triangle.map(|index| vertices[index as usize]);
+            let [first, second, third] = triangle.map(|index| vertices[index.strict_cast::<usize>()]);
             let third_area = (second - first).cross(third - first).length() / 6.0;
-            triangle.map(|index| (index as usize, third_area))
+            triangle.map(|index| (index.strict_cast::<usize>(), third_area))
         })
         .into_grouping_map()
         .sum();
@@ -87,14 +96,14 @@ fn division_refinement_splits_every_triangle_into_n_squared_without_changing_vol
 #[test]
 fn length_refinement_shortens_edges_without_changing_flat_volume() -> Result<(), Failure> {
     let cube = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
-    let refined = refine(&cube, Refinement::Length(StrictlyPositiveFinite::try_from(0.5)?, None), None)?.ok_or(Failure::Missing(Missing::Length))?;
+    let refined = refine(&cube, Refinement::Length(as_const!(StrictlyPositiveFinite, 0.5), None), None)?.ok_or(Failure::Missing(Missing::Length))?;
     let (mesh, _) = export(&refined)?;
     assert!(mesh.indices().len() > export(&cube)?.0.indices().len(), "must subdivide when the requested length is shorter than original edges");
     let maximum_edge = mesh
         .indices()
         .iter()
         .flat_map(|triangle| {
-            let [first, second, third] = triangle.map(|index| mesh.vertices()[index as usize]);
+            let [first, second, third] = triangle.map(|index| mesh.vertices()[index.strict_cast::<usize>()]);
             [(second - first).length(), (third - second).length(), (first - third).length()]
         })
         .fold(0.0_f64, f64::max);
@@ -106,7 +115,7 @@ fn length_refinement_shortens_edges_without_changing_flat_volume() -> Result<(),
 #[test]
 fn tolerance_refinement_of_smooth_cube_converges_geometrically() -> Result<(), Failure> {
     let cube = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
-    let smoothing = Smoothing { sharp_angle: PI, min_smoothness: 1.0 };
+    let smoothing = Smoothing { sharp_angle: Angle::HALF_TURN, min_smoothness: NormalizedF64::ONE };
     let at = |tolerance| refine(&cube, Refinement::Tolerance(StrictlyPositiveFinite::try_from(tolerance)?, smoothing), None)?.ok_or(Failure::Missing(Missing::SmoothCube));
     let coarse = at(0.3)?;
     let fine = at(0.03)?;

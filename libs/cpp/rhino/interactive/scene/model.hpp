@@ -35,13 +35,13 @@
 
 namespace rasm::rhino::scene {
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 inline constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rasm_rhino_place) / sizeof(rasm_rhino_scalar));
 
 inline constexpr std::uint32_t plane_components = 3U * coordinates;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 // --- [PRIMITIVES]
 
@@ -150,7 +150,7 @@ struct Value {
     rasm_rhino_transition transition{};
 };
 
-// Grips share a gesture. A component can participate in more than one grip's motion.
+// Grips share one gesture, so one component can move under several grips' motions
 struct Active_edit {
     std::flat_set<std::uint32_t> parts;
     std::flat_multiset<std::uint32_t> components;
@@ -271,7 +271,7 @@ struct List_access {
     auto draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void;
 };
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto Reader::rows() const noexcept -> const Rows& { return *list().rows; }
 

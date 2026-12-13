@@ -98,7 +98,7 @@ Commands read by their own rules:
 - Namespaces: entry `__all__` naming private module (`"units"`) publishes its names as `units.<name>`, a form `rg -w` counts
 - Families: class, its default instance, and its builder print as one family (`Clock`, `CLOCK`, `clock`), one concept under each name
 - Classes: columns count fields (`ClassVar` none, `__slots__` one), static methods, and methods, `0` fields beside static methods marking a namespace
-- Clones: jscpd exits 1 whenever pairs print, and ranking reads its report regardless
+- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Nesting: ruff `PLR1702` counts `if`, `for`, `while`, `try`, `with`, and `match` blocks, exiting 1 on sites past `max-nested-blocks`
 - Closures: outline names local `def` by its enclosing path (`completed.held.kept`), a depth neither checker reads outside control flow
 

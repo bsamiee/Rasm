@@ -20,17 +20,16 @@ fn dag_ranks_follow_every_arc_in_each_direction(
 ) -> Result<(), TestCaseError> {
     let (count, adjacency) = input;
     let mut graph = graph(count)?;
-    for source in 0..count - 1 {
-        for target in source + 1..count {
-            if (source == 0 && target == count - 1) || adjacency[source * count + target] {
-                graph.add_edge(NodeIndex::new(source), NodeIndex::new(target), ());
-            }
-        }
-    }
+    graph.extend_with_edges(
+        (0..count - 1)
+            .flat_map(|source| (source + 1..count).map(move |target| (source, target)))
+            .filter(|&(source, target)| (source == 0 && target == count - 1) || adjacency[source * count + target])
+            .map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target))),
+    );
     let drawing = layered::layout(&layered::Options { rankdir: Some(direction), .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph.clone())?;
     prop_assert_eq!(drawing.graph.node_indices().collect::<Vec<_>>(), graph.node_indices().collect::<Vec<_>>());
     prop_assert_eq!(drawing.graph.edge_indices().collect::<Vec<_>>(), graph.edge_indices().collect::<Vec<_>>());
-    for index in graph.edge_indices() {
+    graph.edge_indices().try_for_each(|index| {
         let (source, target) = graph.edge_endpoints(index).ok_or(Failure::Missing(Missing::DagArc))?;
         let (left, right) = (drawing.graph[source].frame, drawing.graph[target].frame);
         prop_assert!(
@@ -42,7 +41,8 @@ fn dag_ranks_follow_every_arc_in_each_direction(
             },
             "{direction:?}: source {left:?}, target {right:?}"
         );
-    }
+        Ok(())
+    })?;
     canvas_encloses(&drawing);
     Ok(())
 }
@@ -58,25 +58,26 @@ fn nested_clusters_enclose_children_titles_and_canvas(
     let title_extent = extent(f64::from(title_width), f64::from(title_height))?;
     graph[outer].extent = title_extent;
     graph[inner] = Node { extent: title_extent, parent: Some(outer), .. };
-    for index in 2..count + 2 {
+    (2..count + 2).for_each(|index| {
         graph[NodeIndex::new(index)].parent = Some(inner);
         graph.add_edge(NodeIndex::new(index), NodeIndex::new(index + 1), ());
-    }
+    });
     let label_extent = extent(11.0, 7.0)?;
     let drawing = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { label: Some(layered::Label { extent: label_extent, .. }), .. }, graph)?;
-    for (child, parent) in iter::once((inner, outer)).chain((2..count + 2).map(|index| (NodeIndex::new(index), inner))) {
+    iter::once((inner, outer)).chain((2..count + 2).map(|index| (NodeIndex::new(index), inner))).try_for_each(|(child, parent)| {
         let child = &drawing.graph[child];
         let parent = &drawing.graph[parent];
         let title = parent.label.ok_or(Failure::Missing(Missing::ClusterTitle))?;
-        encloses(parent.frame, child.frame);
-        encloses(parent.frame, title);
+        encloses(parent.frame, [child.frame, title]);
         prop_assert!(title.y1 <= child.frame.y0 + 1.0e-7, "title {title:?} is above child {:?}", child.frame);
-    }
-    for routed in drawing.graph.edge_weights() {
+        Ok(())
+    })?;
+    drawing.graph.edge_weights().try_for_each(|routed| {
         let label = routed.label.ok_or(Failure::Missing(Missing::RequestedLayeredEdgeLabel))?;
         assert_abs_diff_eq!(label.width(), 11.0, epsilon = 1.0e-7);
         assert_abs_diff_eq!(label.height(), 7.0, epsilon = 1.0e-7);
-    }
+        Ok::<_, Failure>(())
+    })?;
     canvas_encloses(&drawing);
     Ok(())
 }
@@ -92,7 +93,7 @@ fn one_dimensional_title_still_reserves_its_extent(#[case] width: f64, #[case] h
     let drawing = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph)?;
     let title = drawing.graph[cluster].label.ok_or(Failure::Missing(Missing::OneDimensionalTitle))?;
     assert_eq!(title.size(), Size::new(width, height), "title reserves every supplied dimension");
-    encloses(drawing.graph[cluster].frame, title);
+    encloses(drawing.graph[cluster].frame, [title]);
     assert!(title.y1 <= drawing.graph[child].frame.y0, "title is above child");
     Ok(())
 }

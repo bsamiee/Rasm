@@ -1,7 +1,7 @@
 #pragma once
 
-#include <CoreFoundation/CFString.h>
 #import <Foundation/NSException.h>
+#import <Foundation/NSString.h>
 #include <os/log.h>
 
 #include <algorithm>
@@ -26,7 +26,7 @@ namespace rasm::rhino {
 }
 
 [[gnu::cold]] inline auto logged(const std::exception& caught, rasm_rhino_status status) noexcept -> rasm_rhino_status {
-    NSString* const message = CFBridgingRelease(CFStringCreateWithCString(kCFAllocatorDefault, caught.what(), kCFStringEncodingUTF8));
+    NSString* const message = [NSString stringWithUTF8String:caught.what()];
     os_log_error(OS_LOG_DEFAULT, "%{public}@", message == nil ? @"C++ exception" : message);
     return status;
 }

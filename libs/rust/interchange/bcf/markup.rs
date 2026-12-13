@@ -1,17 +1,13 @@
 use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
+use jiff::{Timestamp, civil};
 use validated::Validated;
 use xot::Node;
 
 use crate::visualization::Visualization;
 use crate::xml::{Codec, Keyed, Reader, Writer, codec, document, holds_text, required, resolve, sides, stored};
-use crate::{BcfError, CommentUuid, DateTime, DocumentReferenceUuid, DocumentUuid, FILE, GUID, IS_EXTERNAL, IfcGuid, Image, REFERENCE, TOPIC, Text, TopicUuid, ViewpointUuid};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Target = Either<DocumentUuid, Text>;
-pub type Remark = EitherOrBoth<Text, ViewpointUuid>;
+use crate::{BcfError, CommentUuid, DocumentReferenceUuid, DocumentUuid, FILE, GUID, IS_EXTERNAL, IfcGuid, Image, REFERENCE, TOPIC, Text, TopicUuid, ViewpointUuid};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,11 +31,11 @@ pub struct Topic {
     pub priority: Option<Text>,
     pub index: Option<i32>,
     pub labels: IndexSet<Text>,
-    pub creation_date: DateTime,
+    pub creation_date: Either<Timestamp, civil::DateTime>,
     pub creation_author: Text,
-    pub modified_date: Option<DateTime>,
+    pub modified_date: Option<Either<Timestamp, civil::DateTime>>,
     pub modified_author: Option<Text>,
-    pub due_date: Option<DateTime>,
+    pub due_date: Option<Either<Timestamp, civil::DateTime>>,
     pub assigned_to: Option<Text>,
     pub stage: Option<Text>,
     pub description: Option<Text>,
@@ -55,7 +51,7 @@ pub struct File {
     pub ifc_project: Option<IfcGuid>,
     pub ifc_spatial_structure_element: Option<IfcGuid>,
     pub filename: Option<Text>,
-    pub date: Option<DateTime>,
+    pub date: Option<Either<Timestamp, civil::DateTime>>,
     pub reference: Option<Resource<true>>,
 }
 
@@ -94,16 +90,16 @@ impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentReference {
-    pub target: Target,
+    pub target: Either<DocumentUuid, Text>,
     pub description: Option<Text>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
-    pub date: DateTime,
+    pub date: Either<Timestamp, civil::DateTime>,
     pub author: Text,
-    pub remark: Remark,
-    pub modified_date: Option<DateTime>,
+    pub remark: EitherOrBoth<Text, ViewpointUuid>,
+    pub modified_date: Option<Either<Timestamp, civil::DateTime>>,
     pub modified_author: Option<Text>,
 }
 
@@ -163,7 +159,7 @@ codec! {
     }
 }
 
-impl Codec for Target {
+impl Codec for Either<DocumentUuid, Text> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
         reader
             .element::<Option<DocumentUuid>>(node, &[], DOCUMENT_GUID)
@@ -180,7 +176,7 @@ impl Codec for Target {
     }
 }
 
-impl Codec for Remark {
+impl Codec for EitherOrBoth<Text, ViewpointUuid> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.element(node, &[], COMMENT), reader.attribute(node, &[VIEWPOINT], GUID), COMMENT) }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
@@ -222,17 +218,15 @@ impl Keyed<ViewpointUuid> for Viewpoint {
 
 #[must_use]
 pub fn newest(left: Topic, right: Topic) -> Topic {
-    let later = |held: Option<DateTime>, stated: Option<DateTime>| match (held, stated) {
+    let later = |held: Option<Either<Timestamp, civil::DateTime>>, stated: Option<Either<Timestamp, civil::DateTime>>| match (held, stated) {
         (Some(Either::Left(_)), Some(Either::Right(_))) | (Some(Either::Right(_)), Some(Either::Left(_))) => false,
         _ => held < stated,
     };
     let (newer, mut older) = if later(left.modified_date, right.modified_date) { (right, left) } else { (left, right) };
-    for (guid, comment) in newer.comments {
-        match older.comments.entry(guid) {
-            Entry::Occupied(held) if later(comment.modified_date, held.get().modified_date) => (),
-            entry => _ = entry.insert_entry(comment),
-        }
-    }
+    newer.comments.into_iter().for_each(|(guid, comment)| match older.comments.entry(guid) {
+        Entry::Occupied(held) if later(comment.modified_date, held.get().modified_date) => (),
+        entry => _ = entry.insert_entry(comment),
+    });
     older.viewpoints.extend(newer.viewpoints);
     older.document_references.extend(newer.document_references);
     older.related_topics.extend(newer.related_topics);

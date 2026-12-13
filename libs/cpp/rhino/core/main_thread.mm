@@ -1,25 +1,17 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "rhino/core/main_thread.hpp"
 
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFRunLoop.h>
-#include <os/lock.h>
 #include <pthread.h>
 
 #include <algorithm>
 #include <atomic>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
-#include <type_traits>
 #include <utility>
 
 #include "rhino/core/decoding.hpp"
@@ -30,22 +22,6 @@ namespace rasm::rhino {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 namespace {
-
-struct Unfair_lock {
-    template <typename Work>
-        requires std::invocable<Work&>
-    auto run(Work work) const noexcept(std::is_nothrow_invocable_v<Work&>) {
-        const std::scoped_lock guard{*this};
-        return work();
-    }
-
-    auto lock() const noexcept -> void { os_unfair_lock_lock(&gate_); }
-
-    auto unlock() const noexcept -> void { os_unfair_lock_unlock(&gate_); }
-
-private:
-    mutable os_unfair_lock gate_{OS_UNFAIR_LOCK_INIT};
-};
 
 constinit const Unfair_lock source_guard{};
 

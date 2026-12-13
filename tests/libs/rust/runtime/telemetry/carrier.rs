@@ -86,9 +86,10 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
         .find(|metric| metric.name() == "rpc.duration")
         .ok_or(crate::Failure::Missing(crate::Missing::DurationHistogram))?;
     assert_eq!(histogram.unit(), "s");
-    let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = histogram.data() else {
-        return Err(crate::Failure::Missing(crate::Missing::F64DurationHistogram));
-    };
+    let histogram = match histogram.data() {
+        AggregatedMetrics::F64(MetricData::Histogram(histogram)) => Ok(histogram),
+        _ => Err(crate::Failure::Missing(crate::Missing::F64DurationHistogram)),
+    }?;
     let points = histogram.data_points().collect::<Vec<_>>();
     assert_eq!(points.len(), 1);
     let point = points[0];

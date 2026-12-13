@@ -12,7 +12,7 @@ use linesweeper::FillRule;
 use lopdf::{Object, decode_text_string};
 use nonempty_collections::nev;
 use rasm_drawing::pages::{Destination, Layer, Link};
-use rasm_drawing::{Alignment, Cmyk, Color, Dashes, Element, Glyph, GlyphRun, Linetype, Pen, Placement, Region, Side, Target, Text, Width};
+use rasm_drawing::{Alignment, Cmyk, Color, Dashes, Element, Glyph, GlyphRun, Linetype, Pen, Placement, Region, Side, Target, Text};
 use rasm_pdf::{Options, PdfError, Raster, Refusal, Standards, Subject, author, render, scan};
 use rstest::rstest;
 use skrifa::instance::{LocationRef, Size as FontSize};
@@ -21,11 +21,12 @@ use strict_num::NormalizedF64;
 use tiff::encoder::colortype::{CMYK8, Gray8, RGB8, RGB16};
 use tiff::encoder::{Rational, TiffEncoder};
 use tiff::tags::{PhotometricInterpretation, ResolutionUnit, Tag};
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::as_const;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::f64::LinearNumberDensity;
 use uom::si::linear_number_density::per_inch;
 
-use crate::{Failure, Missing, base_options, line_stroke, rect_fill, simple_page, tolerance};
+use crate::{Failure, Missing, TOLERANCE, base_options, line_stroke, rect_fill, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -56,7 +57,7 @@ fn authored_glyph_clusters_preserve_unicode_text_in_independent_pdf_extraction()
             let width = metrics.advance_width(id).ok_or(Failure::Missing(Missing::GlyphAdvance))?;
             Ok(Glyph { id: id.to_u32(), cluster: (start..start + character.len_utf8()).into(), advance: Vec2::new(f64::from(width), 0.0), offset: Vec2::ZERO })
         })
-        .collect::<Result<Vec<_>, Failure>>()?;
+        .try_collect::<Vec<_>>()?;
     let run = GlyphRun {
         font: FontData::new(Blob::from(font.data().as_slice().to_vec()), font.index()),
         family: Arc::from(info.family),
@@ -78,12 +79,12 @@ fn authored_glyph_clusters_preserve_unicode_text_in_independent_pdf_extraction()
 #[test]
 fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
     let rect = Rect::new(10.0, 10.0, 90.0, 70.0);
-    let region = Region::new(rect, FillRule::NonZero, tolerance()?)?;
+    let region = Region::new(rect, FillRule::NonZero, TOLERANCE)?;
     let cmyk = Cmyk { cyan: 51, magenta: 102, yellow: 153, black: 204 };
     let dashes = Dashes::try_new(nev![4.0, 2.0])?;
     let dashed_stroke = Element::Stroke {
         path: rasm_drawing::Path::try_new(Line::new(Point::new(10.0, 10.0), Point::new(90.0, 10.0)).to_path(0.01)).map_err(rasm_drawing::LineworkError::from)?,
-        pen: Pen { width: Width::try_new(1.5)?, color: Color::Spot { name: Arc::from("Pantone-Test"), tint: 204, alternate: cmyk }, .. },
+        pen: Pen { width: as_const!(PositiveFinite, 1.5), color: Color::Spot { name: Arc::from("Pantone-Test"), tint: 204, alternate: cmyk }, .. },
         linetype: Some(Linetype { dashes, alignment: Alignment::Center, target: Target::Model }),
     };
     let cmyk_fill = Element::Fill { region, color: Color::Cmyk(cmyk), opacity: NormalizedF64::new(0.75).ok_or(Failure::Missing(Missing::Opacity))? };
@@ -99,9 +100,9 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
         })
         .filter(|stream| stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form"));
     let operations =
-        forms.map(|form| lopdf::content::Content::decode(&form.get_plain_content()?)).collect::<Result<Vec<_>, _>>()?.into_iter().flat_map(|content| content.operations).collect::<Vec<_>>();
+        forms.map(|form| lopdf::content::Content::decode(&form.get_plain_content()?)).try_collect::<Vec<_>>()?.into_iter().flat_map(|content| content.operations).collect::<Vec<_>>();
     let color = operations.iter().find(|op| op.operator == "k").ok_or(Failure::Missing(Missing::CmykFillOperator))?;
-    let channels = color.operands.iter().map(Object::as_float_f64).collect::<Result<Vec<_>, _>>()?;
+    let channels = color.operands.iter().map(Object::as_float_f64).try_collect::<Vec<_>>()?;
     assert_eq!(channels.len(), 4);
     approx::assert_abs_diff_eq!(channels.as_slice(), &[0.2, 0.4, 0.6, 0.8][..], epsilon = 1.0e-5);
     let alpha = pdf
@@ -115,7 +116,7 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
         .ok_or(Failure::Missing(Missing::FillOpacity))?;
     approx::assert_abs_diff_eq!(alpha, 0.75, epsilon = 1.0e-5);
     let dash = operations.iter().find(|op| op.operator == "d").ok_or(Failure::Missing(Missing::DashOperator))?;
-    assert_eq!(dash.operands[0].as_array()?.iter().map(Object::as_float_f64).collect::<Result<Vec<_>, _>>()?, vec![4.0, 2.0]);
+    assert_eq!(dash.operands[0].as_array()?.iter().map(Object::as_float_f64).try_collect::<Vec<_>>()?, vec![4.0, 2.0]);
     let spot = pdf
         .objects
         .values()
@@ -136,7 +137,7 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
 #[case::keep_outside(Side::Outside, [[0, 0, 0, 255], [255; 4], [0, 0, 0, 255]])]
 fn authored_clip_only_paints_retained_side(#[case] keep: Side, #[case] expected: [[u8; 4]; 3]) -> Result<(), Failure> {
     let clipped = Element::Clip {
-        region: Region::new(Rect::new(30.0, 30.0, 70.0, 70.0), FillRule::NonZero, tolerance()?)?,
+        region: Region::new(Rect::new(30.0, 30.0, 70.0, 70.0), FillRule::NonZero, TOLERANCE)?,
         keep,
         elements: vec![line_stroke(Point::new(0.0, 0.0), Point::new(100.0, 100.0), 4.0, [0.0; 3])?].into(),
     };
@@ -170,7 +171,7 @@ fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failu
         .iter()
         .filter(|annotation| annotation.has(b"A"))
         .map(|annotation| annotation.get_deref(b"A", &pdf)?.as_dict())
-        .collect::<Result<Vec<_>, _>>()?
+        .try_collect::<Vec<_>>()?
         .into_iter()
         .find(|action| action.get(b"S").and_then(Object::as_name).ok() == Some(b"URI"))
         .ok_or(Failure::Missing(Missing::UriLink))?;
@@ -201,9 +202,10 @@ fn unshaped_text_reports_element_location_and_source_text() -> Result<(), Failur
         ..
     };
     let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("TextLayer"), elements: vec![unshaped], .. }])?;
-    let Err(PdfError::Refused(errors)) = author(nev![page], &base_options()?) else {
-        return Err(Failure::Missing(Missing::UnshapedTextRefusal));
-    };
+    let errors = match author(nev![page], &base_options()?) {
+        Err(PdfError::Refused(errors)) => Ok(errors),
+        _ => Err(Failure::Missing(Missing::UnshapedTextRefusal)),
+    }?;
     let (subject, error) = errors.first();
     assert_eq!(subject, &Subject::Element { page: 0, layer: Arc::from("TextLayer"), index: 0 });
     assert_matches!(error, PdfError::Named { name, refusal: Refusal::Unshaped } if name.as_ref() == "raw-text");
@@ -282,12 +284,10 @@ fn scan_preserves_multi_frame_tiff_physical_extent_sample_depth_and_pixels() -> 
         .page_iter()
         .map(|id| {
             let images = pdf.get_page_images(id)?;
-            let [image] = &images else {
-                return Err(Failure::Missing(Missing::OneImageOnScannedPage));
-            };
+            let [image] = images.as_array::<1>().ok_or(Failure::Missing(Missing::OneImageOnScannedPage))?;
             Ok((image.width, image.height, image.bits_per_component.ok_or(Failure::Missing(Missing::SampleDepth))?, pdf.get_object(image.id)?.as_stream()?.get_plain_content()?))
         })
-        .collect::<Result<Vec<_>, Failure>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(embedded, expected);
     Ok(())
 }
@@ -298,9 +298,10 @@ fn scan_refuses_tagged_standard_without_tag_tree() -> Result<(), Failure> {
     TiffEncoder::new(&mut buffer)?.write_image::<Gray8>(2, 2, &[128_u8; 4])?;
     let base = base_options()?;
     let options = Options { standards: Standards { accessibility: Some(Accessibility::UA1), .. }, metadata: base.metadata.language("en".to_owned()), ..base };
-    let Err(PdfError::Writer(KrillaError::Validation(errors))) = scan(&buffer.into_inner(), &options) else {
-        return Err(Failure::Missing(Missing::TaggingValidation));
-    };
+    let errors = match scan(&buffer.into_inner(), &options) {
+        Err(PdfError::Writer(KrillaError::Validation(errors))) => Ok(errors),
+        _ => Err(Failure::Missing(Missing::TaggingValidation)),
+    }?;
     assert_matches!(&errors, [(ValidationError::MissingTagging, _)]);
     Ok(())
 }

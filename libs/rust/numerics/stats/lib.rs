@@ -1,9 +1,10 @@
-#![feature(gen_blocks)]
+#![feature(gen_blocks, integer_casts, iterator_try_collect, mut_restriction)]
 
 use core::num::NonZero;
 use core::range::RangeInclusive;
 
 use datasketches::error::Error;
+use nonempty_collections::NEVec;
 use nuts_rs::LogpError;
 use statrs::distribution::StudentsTError;
 
@@ -41,7 +42,7 @@ pub enum Sample {
 )]
 pub struct Bounds(RangeInclusive<f64>);
 
-#[nutype::nutype(validate(finite, greater = 0.0, less = 1.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
+#[nutype::nutype(const_fn, validate(finite, greater = 0.0, less = 1.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
 pub struct OpenUnitInterval(f64);
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -74,6 +75,10 @@ pub enum StatsError {
     Sketch(#[from] Error),
 }
 
+impl From<StatsError> for NEVec<StatsError> {
+    fn from(error: StatsError) -> Self { Self::new(error) }
+}
+
 impl LogpError for StatsError {
     fn is_recoverable(&self) -> bool { self.is_not_finite() }
 }
@@ -92,5 +97,5 @@ mod sketches;
 pub use calibration::{Convergence, Fit, Trace, calibrate, calibrated, convergence, fit};
 pub use inference::{Interval, bootstrap, interval};
 pub use sampling::{Design, Window, WindowError, sample};
-pub use sensitivity::{Effects, Indices, Levels, LevelsError, Morris, Outputs, Saltelli, Sensitivity};
+pub use sensitivity::{Effects, Indices, Levels, LevelsError, Morris, Saltelli, Sensitivity};
 pub use sketches::Summary;

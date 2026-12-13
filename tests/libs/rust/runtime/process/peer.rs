@@ -164,9 +164,7 @@ async fn main() -> io::Result<ExitCode> {
             let mut stdout = tokio::io::stdout();
             stdout.write_all(b"ready\n").await?;
             stdout.flush().await?;
-            let mut byte = [0];
-            tokio::io::stdin().read_exact(&mut byte).await?;
-            Ok(ExitCode::from(byte[0]))
+            Ok(ExitCode::from(tokio::io::stdin().read_u8().await?))
         }
     }
 }

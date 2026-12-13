@@ -9,7 +9,7 @@ arguments: [target, concern]
 
 Reduction rebuilds logic until each fact and operation sits once, at the source stating it: language, standard library, host, package, or upstream declaration. Models hold valid states alone: construction excludes invalid ones, no guard rechecks them, and boundaries validate foreign input once. Domain logic is pure and expression-oriented, dependent steps bind and independent steps combine, one parameterized form replaces families differing by one value, values derive from variables already holding them, and logic walks its input once with keyed lookups.
 
-Targets are files, folders, or packages, and every pass leaves them with fewer lines, internal members, and exports without losing capability. Strings deciding behavior become logic over typed values, loose constants go to their source, hand-rolled logic goes to the package or host member doing its job, many weak shapes become fewer richer objects, dead code goes, wrappers and helpers fold into rebuilt callers, scattered exports collapse to one name per concept, and ragged nesting becomes one flat chain. Removed forms never return as new helpers, wrappers, constants, or types standing in for them. Language references add each language's reduction mechanisms with its package and host reads, and findings need no reference row.
+Targets are files, folders, or packages, and every pass leaves them with fewer lines, internal members, and exports without losing capability. Strings deciding behavior become logic over typed values, loose constants go to their source, hand-rolled logic goes to the package or host member doing its job, many weak shapes become fewer richer objects, dead code goes, wrappers and helpers go with the rebuild of their callers and upstream, scattered exports collapse to one name per concept, and ragged nesting becomes one flat chain. Language references add each language's reduction mechanisms with its package and host reads, and findings need no reference row.
 
 [REFERENCES]:
 - [01]-[TYPESCRIPT](references/typescript.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of TypeScript and JavaScript targets
@@ -67,7 +67,6 @@ Passes start once the read ends, and large files reach their smaller form across
 Units hold one cause and every declaration, reader, and contract that must change to remove it, at sizes one whole read keeps in view:
 - Size: one form of finding (forwarded aliases, name pairs, wrappers) across every target file, with every reader and like-work site
 - Upstream: causes upstream move their unit there, every consumer rebuilt in one pass before any downstream change
-- Products: capability another product would need goes to its field's library on first write, products holding content, configuration, and composition
 - Forks: representations only user preference decides go to `sazandeh:ask` with each option's cost, evidence deciding every other
 - Delegation: one agent and map per unit, units sharing one declaration or manifest running in turn
 
@@ -153,19 +152,18 @@ Types follow states listed first, independent facts forming product types, exclu
 ### [07.3]-[PASS_THROUGH]
 
 Indirection adds no fact, and its body or value belongs at its caller:
-- Helper with one caller -> body moved into its caller, parameters bound to the caller's values, no copy left
-- Helper with more than one caller -> removed by rebuilding callers and their upstream, never by copying its body into each
+- Helper, at any caller count -> callers and the source that should hand them its result rebuilt, helper deleted, never its body pasted into each
 - Helper restating host, package, or tree member -> duplicated-logic finding, never inlined first
 - Wrapper calling one member unchanged -> direct call to the member
 - Local read once restating value or name -> value at its reader
 - Parameter the callee derives, or every caller passes alike with no public contract varying it -> value derived or folded inside it
-- Helper holding type parameter relating its arguments, host constraint, recursion, or value computed once -> kept
+- Function the language or host requires by name (recursion, a host-called signature) -> kept as a member of its owner
 
 ### [07.4]-[DUPLICATED_LOGIC]
 
 Logic standard libraries, hosts, packages, or the tree hold goes to their member, rebuilds ordered by lines removed, largest first:
 - Parser, codec, retry, formatter, or host operation (process, path, dialog) written by hand -> package or host member doing the job
-- Copy or weaker version of logic in the tree -> one declaration in its general form, each copy's readers rebuilt on it
+- Copy or weaker version of logic in the tree -> owning module's member extended to its general form, each copy's readers rebuilt on it
 - Adapters of one contract shaped apart (field in one, per-call value in another, module constant in third) -> one shape the contract states
 - Members differing by value, flag, or case -> one member taking it, distinct operations kept apart
 - Member compilers or generators write -> attribute, derive, or record form with identical serialization
@@ -187,7 +185,7 @@ Literals and facts with no source chosen take one or go, never through constants
 
 ### [07.6]-[NESTING]
 
-Nesting counts levels of logic readers hold open, in any language, up to the project's limit. Data literals, schema declarations, and markup trees count for none, and logic inside their callbacks counts, single-expression closures without a branch counting none. Ragged depth (stepping in, back, and in again) writes step chains as trees, and passes rebuild it below the limit. Each level takes the first rebuild that holds:
+Nesting counts levels of logic readers hold open, in any language. Data literals, schema declarations, and markup trees count for none, and logic inside their callbacks counts, single-expression closures without a branch counting none. Ragged depth (stepping in, back, and in again) writes step chains as trees, and passes rebuild it into one flat chain. Each level takes the first rebuild that holds:
 1. Name each level by its verb (decode, look up, choose, apply)
 2. Remove steps changing no value later steps read and no observable effect
 3. Replace level with member performing it
@@ -195,7 +193,7 @@ Nesting counts levels of logic readers hold open, in any language, up to the pro
 5. Turn decisions over more than one evaluated value into one tuple match, inner conditions into arm guards, loops in loops into one pipeline
 6. Move decisions every caller repeats into callee signature, and rebuild each caller
 
-Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation, and resource scope. Bodies moved to helpers, closures bound to names, joined lines, and raised print widths keep their depth.
+Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation, and resource scope.
 
 ### [07.7]-[EXPORTS]
 

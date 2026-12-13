@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::io;
 
 use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, F, FIELDS, FT, P, RECT, ROOT, SIG_FLAGS, SUBTYPE, T, TYPE, V};
+use itertools::Either;
 use lopdf::xref::XrefType;
 use lopdf::{IncrementalDocument, Object, ObjectId, decode_text_string, dictionary, text_string};
 use pdf_oxide::crypto::{self, HashAlgorithm};
@@ -41,12 +42,12 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
             let extend = |target: &mut Object| target.as_array_mut().map(|array| array.extend(items));
             update.opt_clone_object_to_new_document(holder)?;
             let listed = update.new_document.get_dictionary_mut(holder)?.as_hashmap_mut().entry(key.to_vec()).or_insert_with(|| Object::Array(Vec::new()));
-            if let Object::Reference(list) = listed {
-                let list = *list;
-                update.opt_clone_object_to_new_document(list)?;
-                extend(update.new_document.get_object_mut(list)?)
-            } else {
-                extend(listed)
+            match listed {
+                &mut Object::Reference(list) => {
+                    update.opt_clone_object_to_new_document(list)?;
+                    extend(update.new_document.get_object_mut(list)?)
+                }
+                held => extend(held),
             }
         }
         (!lopdf::Document::load_metadata_mem(document.data().as_ref())?.encrypted).ok_or(PdfError::Encrypted)?;
@@ -74,15 +75,17 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
         let widget = update
             .new_document
             .try_add_object(dictionary! { TYPE => "Annot", SUBTYPE => "Widget", FT => "Sig", T => text_string(&name), F => PRINT_LOCKED, RECT => vec![Object::from(0); 4], P => page })?;
-        let holder = match &form {
-            Some(Object::Reference(held)) => *held,
-            Some(Object::Dictionary(inline)) => update.new_document.try_add_object(inline.clone())?,
-            Some(_) | None => update.new_document.try_add_object(dictionary! { FIELDS => Vec::<Object>::new() })?,
-        };
-        if !matches!(form, Some(Object::Reference(_))) {
+        let holder = match form {
+            Some(Object::Reference(held)) => Either::Left(held),
+            Some(Object::Dictionary(inline)) => Either::Right(inline),
+            Some(_) | None => Either::Right(dictionary! { FIELDS => Vec::<Object>::new() }),
+        }
+        .either(Ok, |created| -> Result<ObjectId, lopdf::Error> {
+            let holder = update.new_document.try_add_object(created)?;
             update.opt_clone_object_to_new_document(root)?;
             update.new_document.get_dictionary_mut(root)?.set(ACRO_FORM, holder);
-        }
+            Ok(holder)
+        })?;
         appended(&mut update, holder, FIELDS, vec![Object::Reference(widget)])?;
         appended(&mut update, page, ANNOTS, vec![Object::Reference(widget)])?;
         update.opt_clone_object_to_new_document(holder)?;

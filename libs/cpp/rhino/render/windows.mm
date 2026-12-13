@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <RhinoSdkRenderOverlays.h>
 
 #include <algorithm>
@@ -16,6 +12,7 @@
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
+#include "rhino/core/interop.hpp"
 #include "rhino/render/render.h"
 
 namespace rasm::rhino::render {
@@ -37,6 +34,17 @@ constexpr std::array effect_stages{
     Row{.encoded = rasm_rhino_render_stage_tone_mapping, .decoded = IRhRdkPostEffectPipeline::CreationFlags_DisableToneMappingPostEffects},
     Row{.encoded = rasm_rhino_render_stage_late, .decoded = IRhRdkPostEffectPipeline::CreationFlags_DisableLatePostEffects},
     Row{.encoded = rasm_rhino_render_stage_gamma, .decoded = IRhRdkPostEffectPipeline::CreationFlags_DisableGamma},
+};
+
+constexpr auto file_results = Correspondence{
+    Row{.encoded = rasm_rhino_render_file_result_success, .decoded = IRhRdkRenderWindow::FileResult::Success},
+    Row{.encoded = rasm_rhino_render_file_result_open_read_fail, .decoded = IRhRdkRenderWindow::FileResult::OpenReadFail},
+    Row{.encoded = rasm_rhino_render_file_result_open_write_fail, .decoded = IRhRdkRenderWindow::FileResult::OpenWriteFail},
+    Row{.encoded = rasm_rhino_render_file_result_read_fail, .decoded = IRhRdkRenderWindow::FileResult::ReadFail},
+    Row{.encoded = rasm_rhino_render_file_result_write_fail, .decoded = IRhRdkRenderWindow::FileResult::WriteFail},
+    Row{.encoded = rasm_rhino_render_file_result_read_exception, .decoded = IRhRdkRenderWindow::FileResult::ReadException},
+    Row{.encoded = rasm_rhino_render_file_result_write_exception, .decoded = IRhRdkRenderWindow::FileResult::WriteException},
+    Row{.encoded = rasm_rhino_render_file_result_wrong_renderer, .decoded = IRhRdkRenderWindow::FileResult::WrongRenderer},
 };
 
 static_assert(std::to_underlying(rasm_rhino_effect_histogram_none) == std::to_underlying(IRhRdkPostEffectPipeline::eHistogram_None));
@@ -173,28 +181,6 @@ auto run_effects(IRhRdkRenderWindow& window, const rasm_rhino_effect_run& spec, 
         });
 }
 
-constexpr auto file_result(IRhRdkRenderWindow::FileResult result) noexcept -> rasm_rhino_render_file_result {
-    switch (result) {
-    case IRhRdkRenderWindow::FileResult::Success:
-        return rasm_rhino_render_file_result_success;
-    case IRhRdkRenderWindow::FileResult::OpenReadFail:
-        return rasm_rhino_render_file_result_open_read_fail;
-    case IRhRdkRenderWindow::FileResult::OpenWriteFail:
-        return rasm_rhino_render_file_result_open_write_fail;
-    case IRhRdkRenderWindow::FileResult::ReadFail:
-        return rasm_rhino_render_file_result_read_fail;
-    case IRhRdkRenderWindow::FileResult::WriteFail:
-        return rasm_rhino_render_file_result_write_fail;
-    case IRhRdkRenderWindow::FileResult::ReadException:
-        return rasm_rhino_render_file_result_read_exception;
-    case IRhRdkRenderWindow::FileResult::WriteException:
-        return rasm_rhino_render_file_result_write_exception;
-    case IRhRdkRenderWindow::FileResult::WrongRenderer:
-        return rasm_rhino_render_file_result_wrong_renderer;
-    }
-    unreachable_enumerator();
-}
-
 }
 
 // --- [WINDOWS] -------------------------------------------------------------------------
@@ -203,12 +189,10 @@ extern "C" rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, 
     return boundary(
         borrowed(window),
         [=](const ON_3dmView& camera) {
-            return require(width > 0 && height > 0, Refusal::out_of_range)
-                .and_then([&] { return present(CRhinoDoc::FromRuntimeSerialNumber(document), Refusal::missing); })
-                .and_then([&](const CRhinoDoc& doc) {
-                    auto held = std::unique_ptr<IRhRdkRenderWindow>{IRhRdkRenderWindow::New(doc, camera)};
-                    return require(held != nullptr && held->SetSize(ON_2iSize{width, height}), Refusal::declined).transform([&] { return std::move(held); });
-                });
+            return require(width > 0 && height > 0, Refusal::out_of_range).and_then([&] { return document_of(document); }).and_then([&](const CRhinoDoc& doc) {
+                auto held = std::unique_ptr<IRhRdkRenderWindow>{IRhRdkRenderWindow::New(doc, camera)};
+                return require(held != nullptr && held->SetSize(ON_2iSize{width, height}), Refusal::declined).transform([&] { return std::move(held); });
+            });
         },
         borrowed(static_cast<const ON_3dmView*>(view)));
 }
@@ -222,8 +206,9 @@ extern "C" rasm_rhino_status rasm_rhino_render_window_save(const void* window, c
         borrowed(result),
         [engine = std::bit_cast<ON_UUID>(renderer), save_alpha](const IRhRdkRenderWindow& target, const ON_wString& path) {
             const int length = path.Length();
-            return require(length > 0 && length == ON_wString::Length(path.Array()), Refusal::invalid).transform([&] {
-                return file_result(target.SaveRenderImageAs(path.Array(), engine, save_alpha));
+            return require(length > 0 && length == ON_wString::Length(path.Array()), Refusal::invalid).and_then([&] {
+                const auto saved = file_results.encode(target.SaveRenderImageAs(path.Array(), engine, save_alpha));
+                return require(saved.has_value(), Refusal::unsupported).transform([&] { return *saved; });
             });
         },
         borrowed(static_cast<const IRhRdkRenderWindow*>(window)),
@@ -298,7 +283,7 @@ extern "C" rasm_rhino_status rasm_rhino_render_overlays_read(
                         return overlay(doc, camera, attrs, features, format, output, bytes);
                     });
                 },
-                present(CRhinoDoc::FromRuntimeSerialNumber(document), Refusal::missing),
+                document_of(document),
                 present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(mode_id), Refusal::missing),
                 elements_of(pixels, output.count));
         },

@@ -4,13 +4,13 @@ use core::iter;
 use core::num::NonZero;
 use std::collections::HashMap;
 
-use nalgebra::{Isometry3, Point3, UnitQuaternion, UnitVector3, Vector3};
+use nalgebra::{Isometry3, Point3, UnitQuaternion, Vector3};
 use ndarray::Array2;
 use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
 use rasm_bench::assert_digest;
 use rasm_proximity::Assembly;
-use rasm_solar_geometry::{Sensor, Sun, at, patches, position};
+use rasm_solar_geometry::{Occlusion, Sensor, Sun, at, patches, position};
 use rasm_weather::{Hour, Hours, Matrix, Sky, irradiance, matrix};
 use typed_floats::tf64::PositiveFinite;
 use uom::si::f64::{HeatFluxDensity, Time};
@@ -95,8 +95,8 @@ impl AnnualDome {
     }
 
     pub(crate) fn verify(&self, groups: &[(i64, Time)], sky: &Matrix) -> Result<u64, Failure> {
-        let radiance: &Array2<f64> = sky.as_ref();
-        let beam: &[(usize, UnitVector3<f64>, f64)] = sky.as_ref();
+        let radiance = &sky.radiance;
+        let beam = &sky.sun;
         let expected_columns = match self.regime {
             Regime::Easy => 1,
             Regime::Hard => ANNUAL_HOURS,
@@ -184,7 +184,7 @@ impl AnnualExposure {
     }
 
     pub(crate) fn evaluate(&self) -> Result<Array2<HeatFluxDensity>, Failure> {
-        irradiance(&self.sky, UnitQuaternion::identity(), &self.scene, &HashMap::new(), self.offset, &self.sensors)?.left().ok_or(Failure::Oracle(Oracle::IrradianceSpectrum))
+        irradiance(&self.sky, UnitQuaternion::identity(), &Occlusion { assembly: &self.scene, translucent: &HashMap::new(), offset: self.offset }, &self.sensors)?.left().ok_or(Failure::Oracle(Oracle::IrradianceSpectrum))
     }
 
     pub(crate) fn verify(&self, received: &Array2<HeatFluxDensity>) -> Result<u64, Failure> {

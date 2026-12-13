@@ -11,7 +11,7 @@ use rasm_drawing::{Region, Visibility};
 use rasm_mesh::Source;
 use rasm_proximity::rays::{self, Hit};
 use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
-use spade::handles::DirectedEdgeHandle;
+use spade::handles::{DirectedEdgeHandle, FixedVertexHandle};
 use spade::{CdtEdge, ConstrainedDelaunayTriangulation, HierarchyHintGenerator, Intersection, LineIntersectionIterator, Point2, Triangulation as _, mitigate_underflow};
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
@@ -19,10 +19,6 @@ use validated::Validated;
 
 use crate::visibility::{Lines, Piece, window};
 use crate::{Frame, Operation, Prepared, Scene, View, ViewsError, ray};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Boundary<'cdt> = DirectedEdgeHandle<'cdt, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,48 +42,67 @@ struct Sample {
 pub fn faces(view: &View) -> Result<Vec<Face>, NEVec<ViewsError>> { visible(&view.frame, &view.scene, &view.lines, view.tolerance).map(|faces| faces.into_iter().map(|(face, _)| face).collect()) }
 
 pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: StrictlyPositiveFinite) -> Result<Vec<(Face, Point3<f64>)>, NEVec<ViewsError>> {
-    fn bounding(edge: Boundary<'_>) -> bool {
-        let owner = |side: Boundary<'_>| side.face().data().map(|Sample { key, .. }| key);
+    fn bounding(edge: DirectedEdgeHandle<'_, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>) -> bool {
+        let owner = |side: DirectedEdgeHandle<'_, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>| side.face().data().map(|Sample { key, .. }| key);
         owner(edge) != owner(edge.rev())
     }
-    fn after(edge: Boundary<'_>) -> Option<Boundary<'_>> { iter::successors(Some(edge.next()), |turn| Some(turn.rev().next())).find(|&turn| bounding(turn)).filter(|next| !next.data().replace(true)) }
+    fn after(edge: DirectedEdgeHandle<'_, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>) -> Option<DirectedEdgeHandle<'_, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>> {
+        iter::successors(Some(edge.next()), |turn| Some(turn.rev().next())).find(|&turn| bounding(turn)).filter(|next| !next.data().replace(true))
+    }
+    #[stacksafe::stacksafe]
+    fn constrain(
+        triangulation: &mut ConstrainedDelaunayTriangulation<Point2<f64>, Cell<bool>, (), Option<Sample>, HierarchyHintGenerator<f64>>,
+        [from, to]: [FixedVertexHandle; 2],
+        snapped: &impl Fn(Point) -> Point2<f64>,
+        reach: f64,
+    ) -> Result<(), ViewsError> {
+        match triangulation
+            .try_add_constraint(from, to)
+            .is_empty()
+            .then(|| {
+                LineIntersectionIterator::new_from_handles(triangulation, from, to).find_map(|intersection| match intersection {
+                    Intersection::EdgeIntersection(edge) if edge.is_constraint_edge() => {
+                        let [sight, wall] = [[from, to].map(|vertex| triangulation.vertex(vertex).position()), edge.positions()].map(|[head, tail]| Line::new((head.x, head.y), (tail.x, tail.y)));
+                        let length = sight.length();
+                        iter::chain(sight.crossing_point(wall).map(|crossing| wall.eval(wall.nearest(crossing, 0.0).t)), [wall.p0, wall.p1])
+                            .map(snapped)
+                            .find(|&Point2 { x, y }| {
+                                let node = Point::new(x, y);
+                                sight.nearest(node, 0.0).distance_sq <= reach.powi(2) && node.distance(sight.p0) < length && node.distance(sight.p1) < length
+                            })
+                            .map(|node| (node, edge.from().fix()))
+                    }
+                    Intersection::EdgeIntersection(_) | Intersection::VertexIntersection(_) | Intersection::EdgeOverlap(_) => None,
+                })
+            })
+            .flatten()
+        {
+            None => Ok(()),
+            Some((crossing, hint)) => {
+                let node = triangulation.insert_with_hint(crossing, hint)?;
+                [[node, to], [from, node]].into_iter().filter(|_| from != node && node != to).try_for_each(|ends| constrain(triangulation, ends, snapped, reach))
+            }
+        }
+    }
     let reach = tolerance.get();
     let corners = window(frame);
     let pitch = reach * FRAC_1_SQRT_2;
     let snapped = |point: Point| mitigate_underflow(Point2::new((point.x / pitch).round() * pitch, (point.y / pitch).round() * pitch));
     let mut triangulation = ConstrainedDelaunayTriangulation::<Point2<f64>, Cell<bool>, (), Option<Sample>, HierarchyHintGenerator<f64>>::new();
-    let handles = iter::chain(&lines.vertices, &corners).map(|&point| triangulation.insert(snapped(point))).collect::<Result<Vec<_>, _>>().map_err(|source| NEVec::new(ViewsError::from(source)))?;
+    let handles = Iterator::try_collect::<Vec<_>>(&mut iter::chain(&lines.vertices, &corners).map(|&point| triangulation.insert(snapped(point)))).map_err(ViewsError::from)?;
     let first = handles.len() - corners.len();
-    let mut pending = lines
+    lines
         .pieces
         .iter()
         .filter(|piece| piece.visibility == Visibility::Visible)
         .map(|&Piece { ends, .. }| ends)
-        .chain((first..first + corners.len()).circular_tuple_windows::<(usize, usize)>().map(<[usize; 2]>::from))
+        .chain((first..first + corners.len()).circular_array_windows())
         .map(|[from, to]| [handles[from], handles[to]])
         .filter(|[from, to]| from != to)
-        .collect::<Vec<_>>();
-    while let Some([from, to]) = pending.pop() {
-        if triangulation.try_add_constraint(from, to).is_empty()
-            && let Some((crossing, hint)) = LineIntersectionIterator::new_from_handles(&triangulation, from, to).find_map(|intersection| match intersection {
-                Intersection::EdgeIntersection(edge) if edge.is_constraint_edge() => {
-                    let [sight, wall] = [[from, to].map(|vertex| triangulation.vertex(vertex).position()), edge.positions()].map(|[head, tail]| Line::new((head.x, head.y), (tail.x, tail.y)));
-                    let length = sight.length();
-                    iter::chain(sight.crossing_point(wall).map(|crossing| wall.eval(wall.nearest(crossing, 0.0).t)), [wall.p0, wall.p1])
-                        .map(snapped)
-                        .find(|&Point2 { x, y }| {
-                            let node = Point::new(x, y);
-                            sight.nearest(node, 0.0).distance_sq <= reach.powi(2) && node.distance(sight.p0) < length && node.distance(sight.p1) < length
-                        })
-                        .map(|node| (node, edge.from().fix()))
-                }
-                Intersection::EdgeIntersection(_) | Intersection::VertexIntersection(_) | Intersection::EdgeOverlap(_) => None,
-            })
-        {
-            let node = triangulation.insert_with_hint(crossing, hint).map_err(|source| NEVec::new(ViewsError::from(source)))?;
-            pending.extend([[from, node], [node, to]].into_iter().filter(|_| from != node && node != to));
-        }
-    }
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .try_for_each(|ends| constrain(&mut triangulation, ends, &snapped, reach))?;
     let normalized = frame.picture.inverse();
     let (cells, casts): (Vec<_>, Vec<_>) = triangulation
         .inner_faces()
@@ -105,8 +120,8 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
     let tolerant = || rays::crossings(&scene.assembly, casts.par_iter().copied());
     let crossed = match (scene.bodies.iter().any(|body| body.surface), scene.bodies.iter().any(|body| !body.surface)) {
         (true, true) => {
-            let surfaces = exact().map_err(|source| NEVec::new(ViewsError::from(source)))?;
-            let solids = tolerant().map_err(|source| NEVec::new(ViewsError::from(source)))?;
+            let surfaces = exact().map_err(ViewsError::from)?;
+            let solids = tolerant().map_err(ViewsError::from)?;
             iter::zip(surfaces, solids)
                 .map(|(surfaces, solids)| {
                     surfaces
@@ -117,21 +132,19 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
                 })
                 .collect()
         }
-        (true, false) => exact().map_err(|source| NEVec::new(ViewsError::from(source)))?,
-        (false, _) => tolerant().map_err(|source| NEVec::new(ViewsError::from(source)))?,
+        (true, false) => exact().map_err(ViewsError::from)?,
+        (false, _) => tolerant().map_err(ViewsError::from)?,
     };
     let owner = |hit: &Hit| {
         let Prepared { body, sources, .. } = &scene.bodies[hit.element];
-        sources[hit.subshape as usize].map(|source| (*body, source))
+        sources[hit.subshape.strict_cast::<usize>()].map(|source| (*body, source))
     };
     let front = |hits: &[Hit]| {
         let nearest = hits.first()?.time_of_impact;
         let hit = hits.iter().take_while(|hit| hit.time_of_impact <= nearest + reach).min_by_key(|hit| owner(hit))?;
         owner(hit).zip(Unit::try_new(hit.normal, 0.0)).map(|(key, normal)| Sample { key, point: hit.point, normal })
     };
-    for (cell, hits) in iter::zip(cells, crossed) {
-        *triangulation.face_data_mut(cell) = front(&hits);
-    }
+    iter::zip(cells, crossed).for_each(|(cell, hits)| *triangulation.face_data_mut(cell) = front(&hits));
     triangulation
         .directed_edges()
         .filter(|&seed| bounding(seed))
@@ -143,21 +156,18 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
                     Point::new(x, y)
                 })
                 .collect::<Vec<_>>();
-            (key, ((point, normal), BezPath::from_path_segments(ring.into_iter().circular_tuple_windows().map(|(from, to)| PathSeg::Line(Line::new(from, to))))))
+            (key, ((point, normal), BezPath::from_path_segments(ring.into_iter().circular_array_windows().map(|[from, to]| PathSeg::Line(Line::new(from, to))))))
         })
         .filter(|(_, (_, outline))| 2.0 * outline.area().abs() > reach * outline.perimeter(reach))
-        .into_grouping_map()
-        .reduce(|(sample, mut outline), _, (_, more)| {
-            outline.extend(more);
-            (sample, outline)
-        })
+        .into_group_map()
         .into_iter()
+        .filter_map(|(key, members)| members.first().map(|&(sample, _)| sample).map(|sample| (key, (sample, members.into_iter().flat_map(|(_, outline)| outline.into_elements()).collect::<BezPath>()))))
         .sorted_unstable_by_key(|&(key, _)| key)
         .collect::<Vec<_>>()
         .into_par_iter()
         .filter_map(|((body, source), ((point, normal), outline))| {
             Region::new(outline, FillRule::NonZero, tolerance)
-                .map(|region| (!region.contours().is_empty()).then_some((Face { body, source, normal, region }, point)))
+                .map(|region| (!region.contours.is_empty()).then_some((Face { body, source, normal, region }, point)))
                 .map_err(|refusal| ViewsError::Linework { operation: Operation::Region(body), source: refusal })
                 .transpose()
         })

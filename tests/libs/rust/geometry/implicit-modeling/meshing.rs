@@ -15,9 +15,11 @@ use rstest::rstest;
 
 use crate::{Failure, Missing};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-fn eval_single() -> Evaluation<'static> { Evaluation { batch: const { NonZero::new(64).unwrap() }, threads: None, .. } }
+const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(64).unwrap(), threads: None, .. };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[track_caller]
 fn assert_closed_oriented(surface: &TriMesh) {
@@ -32,7 +34,7 @@ fn meshed_sphere_matches_analytic_volume_and_outward_gradients() -> Result<(), F
     let tree = (x.square() + y.square() + z.square()).sqrt() - 1.0_f32;
     let shape = Shape::from(Field { origin: center, tree });
     let domain = Domain::new(RangeInclusive { start: center - Vector3::repeat(1.5), last: center + Vector3::repeat(1.5) }).ok_or(Failure::Missing(Missing::Domain))?;
-    let surface = mesh(&shape, &eval_single(), 0.2, Boundary::Open, domain)?.ok_or(Failure::Missing(Missing::SphereMesh))?;
+    let surface = mesh(&shape, &EVALUATION, 0.2, Boundary::Open, domain)?.ok_or(Failure::Missing(Missing::SphereMesh))?;
 
     let (volume, centroid) = trimesh_signed_volume_and_center_of_mass(surface.mesh.vertices(), surface.mesh.indices());
     assert_abs_diff_eq!(volume, (4.0 / 3.0) * PI, epsilon = 0.08);
@@ -51,7 +53,7 @@ fn meshed_sphere_matches_analytic_volume_and_outward_gradients() -> Result<(), F
 fn capped_half_space_closes_box_with_analytic_volume() -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::origin(), tree: Tree::z() });
     let domain = Domain::new(RangeInclusive { start: Point3::new(-1.0, -1.0, -1.0), last: Point3::new(1.0, 1.0, 1.0) }).ok_or(Failure::Missing(Missing::Domain))?;
-    let surface = mesh(&shape, &eval_single(), 0.25, Boundary::Capped, domain)?.ok_or(Failure::Missing(Missing::CappedHalfSpace))?;
+    let surface = mesh(&shape, &EVALUATION, 0.25, Boundary::Capped, domain)?.ok_or(Failure::Missing(Missing::CappedHalfSpace))?;
     let (volume, center) = trimesh_signed_volume_and_center_of_mass(surface.mesh.vertices(), surface.mesh.indices());
     assert_abs_diff_eq!(volume, 4.0, epsilon = 0.05);
     assert_abs_diff_eq!([center.x, center.y, center.z].as_slice(), [0.0, 0.0, -0.5].as_slice(), epsilon = 0.02);
@@ -63,7 +65,7 @@ fn capped_half_space_closes_box_with_analytic_volume() -> Result<(), Failure> {
 fn open_half_space_has_uncapped_boundary_and_constant_gradient() -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::origin(), tree: Tree::z() - 0.3 });
     let domain = Domain::new(RangeInclusive { start: Point3::new(-2.0, -1.0, -1.0), last: Point3::new(2.0, 1.0, 1.0) }).ok_or(Failure::Missing(Missing::Domain))?;
-    let surface = mesh(&shape, &eval_single(), 0.25, Boundary::Open, domain)?.ok_or(Failure::Missing(Missing::OpenHalfSpace))?;
+    let surface = mesh(&shape, &EVALUATION, 0.25, Boundary::Open, domain)?.ok_or(Failure::Missing(Missing::OpenHalfSpace))?;
     assert_eq!(surface.gradients.len(), surface.mesh.vertices().len());
     iter::zip(surface.mesh.vertices(), &surface.gradients).for_each(|(vertex, gradient)| {
         assert_abs_diff_eq!(vertex.z, 0.3, epsilon = 1.0e-5);
@@ -81,7 +83,7 @@ fn open_half_space_has_uncapped_boundary_and_constant_gradient() -> Result<(), F
 fn open_mesh_returns_no_surface_for_constant_sign_field(#[case] value: f32) -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::origin(), tree: Tree::constant(value) });
     let domain = Domain::new(RangeInclusive { start: Point3::new(-1.0, -1.0, -1.0), last: Point3::new(1.0, 1.0, 1.0) }).ok_or(Failure::Missing(Missing::Domain))?;
-    assert_matches!(mesh(&shape, &eval_single(), 0.5, Boundary::Open, domain), Ok(None));
+    assert_matches!(mesh(&shape, &EVALUATION, 0.5, Boundary::Open, domain), Ok(None));
     Ok(())
 }
 
@@ -91,7 +93,7 @@ fn open_mesh_returns_no_surface_for_constant_sign_field(#[case] value: f32) -> R
 fn mesh_refuses_singular_field_even_when_clipped(#[case] boundary: Boundary) -> Result<(), Failure> {
     let singular = Shape::from(Field { origin: Point3::origin(), tree: Tree::constant(1.0_f32) / Tree::x() });
     let domain = Domain::new(RangeInclusive { start: Point3::new(-1.0, -1.0, -1.0), last: Point3::new(1.0, 1.0, 1.0) }).ok_or(Failure::Missing(Missing::Domain))?;
-    assert_matches!(mesh(&singular, &eval_single(), 0.5, boundary, domain), Err(ImplicitError::Singular { cell }) if cell.start.x <= 0.0 && cell.last.x >= 0.0);
+    assert_matches!(mesh(&singular, &EVALUATION, 0.5, boundary, domain), Err(ImplicitError::Singular { cell }) if cell.start.x <= 0.0 && cell.last.x >= 0.0);
     Ok(())
 }
 
@@ -99,7 +101,7 @@ fn mesh_refuses_singular_field_even_when_clipped(#[case] boundary: Boundary) -> 
 fn capped_mesh_does_not_mask_nan_field() -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::origin(), tree: Tree::x().sqrt() });
     let domain = Domain::new(RangeInclusive { start: Point3::new(-1.0, -1.0, -1.0), last: Point3::new(1.0, 1.0, 1.0) }).ok_or(Failure::Missing(Missing::Domain))?;
-    assert_matches!(mesh(&shape, &eval_single(), 0.5, Boundary::Capped, domain), Err(ImplicitError::Singular { cell }) if cell.start.x < 0.0);
+    assert_matches!(mesh(&shape, &EVALUATION, 0.5, Boundary::Capped, domain), Err(ImplicitError::Singular { cell }) if cell.start.x < 0.0);
     Ok(())
 }
 
@@ -109,7 +111,7 @@ fn cancelled_meshing_returns_cancelled() -> Result<(), Failure> {
     let domain = Domain::new(RangeInclusive { start: Point3::new(-1.0, -1.0, -1.0), last: Point3::new(1.0, 1.0, 1.0) }).ok_or(Failure::Missing(Missing::Domain))?;
     let token = CancelToken::new();
     token.cancel();
-    let cancelled = Evaluation { cancel: Some(token), ..eval_single() };
+    let cancelled = Evaluation { cancel: Some(token), ..EVALUATION };
     assert_matches!(mesh(&shape, &cancelled, 0.5, Boundary::Open, domain), Err(ImplicitError::Cancelled));
     Ok(())
 }

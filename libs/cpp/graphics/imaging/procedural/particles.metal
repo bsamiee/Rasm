@@ -7,11 +7,7 @@
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-namespace {
-
-constant uint held_candidates = 32U;
-
-}
+constexpr constant uint held_candidates = 32U;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

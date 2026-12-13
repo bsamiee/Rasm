@@ -182,9 +182,9 @@ fn cosimulation(hours: u32) -> Case {
             master::trajectory(subsystems, &links, grid, &probes, &AtomicBool::new(false)).map_err(Failure::DynamicsMany)
         },
         move |(_, grid), (trajectory, late): &(Trajectory, Vec<Connection>)| {
-            let values: &DMatrix<f64> = trajectory.as_ref();
-            let times: &[Time] = trajectory.as_ref();
-            let stop: &Option<Stop> = trajectory.as_ref();
+            let values: &DMatrix<f64> = &trajectory.values;
+            let times: &[Time] = &trajectory.times;
+            let stop: &Option<Stop> = &trajectory.stop;
             assert!(late.len() == 1 && links.contains(&late[0]), "cyclic thermal master must tear exactly one connection");
             assert!(stop.is_none() && times == grid.as_ref(), "cyclic thermal master did not reach all communication instants");
             assert!(values.shape() == (2, times.len()), "cyclic thermal master returned the wrong state shape");
@@ -224,9 +224,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             (annual_problem(regime), grid, expected),
             move |(problem, grid, _)| ode::trajectory(problem, method, grid).map_err(Failure::Dynamics),
             |(_, grid, expected), trajectory| {
-                let values: &DMatrix<f64> = trajectory.as_ref();
-                let times: &[Time] = trajectory.as_ref();
-                let stop: &Option<Stop> = trajectory.as_ref();
+                let values: &DMatrix<f64> = &trajectory.values;
+                let times: &[Time] = &trajectory.times;
+                let stop: &Option<Stop> = &trajectory.stop;
                 assert!(stop.is_none() && times == grid.as_ref(), "annual ODE did not reach the complete hourly grid");
                 assert!(values.shape() == (usize::from(PAIRS) * 2 + 1, times.len()), "annual ODE returned the wrong state shape");
                 assert!(values.iter().zip(expected).all(|(&actual, &exact)| (actual - exact).abs() < 2.0e-3), "annual ODE disagrees with the analytical thermal modes");

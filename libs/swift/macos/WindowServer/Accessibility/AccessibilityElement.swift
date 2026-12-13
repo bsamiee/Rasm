@@ -288,6 +288,11 @@ extension AXUIElement {
         return (answer, raw.flatMap { raw in AttributeValue.decode(raw) })
     }
 
+    package func elements(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, elements: [AXUIElement]?) {
+        let (answer, raw) = rawAttribute(attribute)
+        return (answer, (raw as? [AnyObject]).map { list in list.compactMap(Self.decode) })
+    }
+
     package func attributeBatch(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> AccessibilityElement.ID? = { _ in nil }) -> AXAttributeBatch {
         let (answer, slots) =
             requested.isEmpty

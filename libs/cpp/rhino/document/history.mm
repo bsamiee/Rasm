@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -52,17 +48,20 @@ auto write_values(CRhinoHistory& history, const rasm_rhino_history_input& input,
     });
 }
 
-auto owned_geometries(std::span<const ON_Geometry* const> values) -> std::expected<std::vector<std::unique_ptr<ON_Geometry>>, Refusal> {
-    return decode_each(values, [](const ON_Geometry* source) static {
+template <std::invocable<ON_SimpleArray<ON_Geometry*>&> Commit>
+auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -> std::expected<void, Refusal> {
+    return decode_each(sources, [](const ON_Geometry* source) static {
         return present(source, Refusal::invalid).and_then([](const ON_Geometry& held) static { return adopt(std::unique_ptr<ON_Geometry>{held.Duplicate()}); });
+    }).and_then([&](auto copies) {
+        return simple_array_of(copies, &std::unique_ptr<ON_Geometry>::get).and_then([&](ON_SimpleArray<ON_Geometry*> values) {
+            return std::invoke(commit, values).transform([&] { std::ranges::for_each(copies, &std::unique_ptr<ON_Geometry>::release); });
+        });
     });
 }
 
 auto write_geometries(CRhinoHistory& history, const rasm_rhino_history_input& input) -> std::expected<void, Refusal> {
-    return elements_of(static_cast<const ON_Geometry* const*>(input.elements), input.count).and_then(owned_geometries).and_then([&](auto copies) {
-        return simple_array_of(copies, &std::unique_ptr<ON_Geometry>::get).and_then([&](const ON_SimpleArray<ON_Geometry*>& values) {
-            return require(history.SetGeometryValues(input.slot, values), Refusal::declined).transform([&] { std::ranges::for_each(copies, &std::unique_ptr<ON_Geometry>::release); });
-        });
+    return elements_of(static_cast<const ON_Geometry* const*>(input.elements), input.count).and_then([&](std::span<const ON_Geometry* const> sources) {
+        return commit_copies(sources, [&](const ON_SimpleArray<ON_Geometry*>& values) { return require(history.SetGeometryValues(input.slot, values), Refusal::declined); });
     });
 }
 
@@ -196,12 +195,7 @@ extern "C" rasm_rhino_status rasm_rhino_document_history_inputs_read(
                 return receive_values<ON_3dVector>(
                     history, kind, slot, deliver, &ON_HistoryRecord::GetVectorValues, [](const ON_3dVector& value) static { return std::bit_cast<rasm_rhino_vector>(value); });
             case rasm_rhino_history_value_colors:
-                return receive_values<ON_Color>(history, kind, slot, deliver, &ON_HistoryRecord::GetColorValues, [](ON_Color value) static {
-                    return (static_cast<std::uint32_t>(255 - value.Alpha()) << 24U)
-                           | (static_cast<std::uint32_t>(value.Red()) << 16U)
-                           | (static_cast<std::uint32_t>(value.Green()) << 8U)
-                           | static_cast<std::uint32_t>(value.Blue());
-                });
+                return receive_values<ON_Color>(history, kind, slot, deliver, &ON_HistoryRecord::GetColorValues, argb_of);
             case rasm_rhino_history_value_strings:
                 return receive_strings(history, slot, deliver);
             case rasm_rhino_history_value_geometry:
@@ -217,10 +211,10 @@ extern "C" rasm_rhino_status rasm_rhino_document_history_geometries_read(const v
     return boundary(
         [slot](const CRhinoHistoryRecord& source, ON_SimpleArray<ON_Geometry*>& geometries) {
             ON_SimpleArray<const ON_Geometry*> native;
-            return require(source.m_hr.GetGeometryValues(slot, native) > 0, Refusal::missing).and_then([&] { return owned_geometries(std::span{native}); }).and_then([&](auto copies) {
-                return simple_array_of(copies, &std::unique_ptr<ON_Geometry>::get).transform([&](ON_SimpleArray<ON_Geometry*> values) {
+            return require(source.m_hr.GetGeometryValues(slot, native) > 0, Refusal::missing).and_then([&] {
+                return commit_copies(std::span{native}, [&](ON_SimpleArray<ON_Geometry*>& values) {
                     geometries = std::move(values);
-                    std::ranges::for_each(copies, &std::unique_ptr<ON_Geometry>::release);
+                    return std::expected<void, Refusal>{};
                 });
             });
         },

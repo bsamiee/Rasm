@@ -4,6 +4,7 @@ use core::time::Duration;
 use std::error::Report;
 use std::sync::Arc;
 
+use futures::future::OptionFuture;
 use futures::{StreamExt as _, stream};
 use rasm_mcp::{CompletionRouter, Elicitation, Hub, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings};
 use rmcp::handler::server::common::Extension;
@@ -140,10 +141,13 @@ impl Everything {
     #[tool(description = "Tests tool that reports progress notifications")]
     async fn test_tool_with_progress(Extension(progress): Extension<Progress>) -> String {
         const TOTAL: f64 = 100.0;
-        for (done, message) in [(0.0, "Starting"), (50.0, "Halfway"), (TOTAL, "Complete")] {
-            time::sleep(Duration::from_millis(50)).await;
-            progress.report(done, Some(TOTAL), Some(message.to_owned()));
-        }
+        let progress = &progress;
+        stream::iter([(0.0, "Starting"), (50.0, "Halfway"), (TOTAL, "Complete")])
+            .for_each(|(done, message)| async move {
+                time::sleep(Duration::from_millis(50)).await;
+                progress.report(done, Some(TOTAL), Some(message.to_owned()));
+            })
+            .await;
         "Progress complete".to_owned()
     }
 
@@ -208,10 +212,8 @@ impl Everything {
     #[tool(description = "Logs one message when the request set a log level")]
     #[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
     async fn test_logging_tool(context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
-        if let Some(level) = context.meta.log_level() {
-            let logged = context.peer.notify_logging_message(LoggingMessageNotificationParam::new(level, Value::from("logLevel was requested"))).await;
-            logged.map_err(|error| ErrorData::internal_error(Report::new(error).to_string(), None))?;
-        }
+        let logged = OptionFuture::from(context.meta.log_level().map(|level| context.peer.notify_logging_message(LoggingMessageNotificationParam::new(level, Value::from("logLevel was requested")))));
+        logged.await.transpose().map_err(|error| ErrorData::internal_error(Report::new(error).to_string(), None))?;
         Ok("logged".to_owned())
     }
 

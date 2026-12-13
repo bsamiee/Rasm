@@ -1,7 +1,6 @@
 use core::time::Duration;
 use std::collections::BTreeSet;
-use std::sync::Arc;
-use std::sync::nonpoison::{Condvar, Mutex};
+use std::sync::{Arc, OnceLock};
 
 use enum_map::EnumMap;
 use opentelemetry::logs::{AnyValue, Severity};
@@ -24,19 +23,12 @@ use crate::{Failure, Missing};
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default)]
-struct Blocked(Arc<(Mutex<bool>, Condvar)>);
+struct Blocked(Arc<OnceLock<()>>);
 
 impl Blocked {
-    fn wait_for_release(&self) {
-        let (released, ready) = &*self.0;
-        ready.wait_while(&mut released.lock(), |held| !*held);
-    }
+    fn wait_for_release(&self) { self.0.wait(); }
 
-    fn release(&self) {
-        let (released, ready) = &*self.0;
-        *released.lock() = true;
-        ready.notify_all();
-    }
+    fn release(&self) { let (Ok(()) | Err(())) = self.0.set(()); }
 }
 
 impl SpanProcessor for Blocked {
@@ -163,10 +155,9 @@ async fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen
     let outcome = providers.shutdown(limit);
     let elapsed = jiff::Timestamp::now().duration_since(started);
     blocked.release();
-    let Err(errors) = outcome else {
-        return Err(Failure::Missing(Missing::TimedOutProviders));
-    };
-    let signals = errors
+    let signals = outcome
+        .err()
+        .ok_or(Failure::Missing(Missing::TimedOutProviders))?
         .iter()
         .map(|error| match error {
             ObservabilityError::Provider { signal, source: OTelSdkError::Timeout(duration) } if *duration == limit => Ok(signal.to_string()),
@@ -179,7 +170,7 @@ async fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen
             | ObservabilityError::Forward
             | ObservabilityError::Folder => Err(Failure::Missing(Missing::PerSignalProviderTimeout)),
         })
-        .collect::<Result<BTreeSet<_>, _>>()?;
+        .try_collect::<BTreeSet<_>>()?;
     assert_eq!(signals, BTreeSet::from(["traces".to_owned(), "metrics".to_owned(), "logs".to_owned()]));
     assert!(elapsed < jiff::SignedDuration::from_millis(220), "one 100 ms deadline exceeded: {elapsed}");
     Ok(())

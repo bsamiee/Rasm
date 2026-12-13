@@ -2,6 +2,7 @@ use core::assert_matches;
 
 use approx::assert_abs_diff_eq;
 use geo_types::{Line, LineString, MultiPolygon, Polygon, Rect};
+use itertools::Itertools as _;
 use rasm_site::{Boundary, Defect, Position, SiteError, measure, zone};
 use rstest::rstest;
 use uom::si::angle::degree;
@@ -37,8 +38,11 @@ fn polygon(points: &[(f64, f64)]) -> Polygon<f64> { Polygon::new(LineString::fro
     ],
 )]
 fn invalid_boundaries_accumulate_distinct_defects(#[case] geometry: MultiPolygon<f64>, #[case] required: &[fn(&Defect) -> bool]) -> Result<(), Failure> {
-    let Err(error) = Boundary::try_from(geometry) else { return Err(Failure::Missing(Missing::GeometryRefusal)) };
-    let SiteError::Geometry { defects } = error else { return Err(error.into()) };
+    let defects = match Boundary::try_from(geometry) {
+        Err(SiteError::Geometry { defects }) => Ok(defects),
+        Err(error) => Err(Failure::from(error)),
+        Ok(_) => Err(Failure::Missing(Missing::GeometryRefusal)),
+    }?;
     assert!(defects.iter().all(|defect| required.iter().any(|matched| matched(defect))), "unexpected defect in {defects:?}");
     assert!(required.iter().all(|matched| defects.iter().any(matched)), "missing expected defect in {defects:?}");
     Ok(())
@@ -60,8 +64,7 @@ fn survey_matches_karney_geodtest_short(#[case] lat1: f64, #[case] lat2: f64, #[
     let segment = Line::new((0.0, lat1), (lon2, lat2));
     let region = Boundary::try_from(MultiPolygon(vec![polygon(&[(0.0, lat1), (lon2, lat2), (0.0, 0.0)])]))?;
     let survey = measure(&region);
-    let courses: &Vec<(Line<f64>, Angle, uom::si::f64::Length)> = survey.as_ref();
-    let (_, bearing, length) = courses.iter().find(|(line, ..)| *line == segment).ok_or(Failure::Missing(Missing::GeodesicCourse))?;
+    let (_, bearing, length) = survey.courses.iter().find(|(line, ..)| *line == segment).ok_or(Failure::Missing(Missing::GeodesicCourse))?;
     assert_abs_diff_eq!(length.get::<meter>(), distance, epsilon = 1.0e-6);
     assert_abs_diff_eq!(bearing.get::<degree>(), azimuth, epsilon = 2.0e-8);
     Ok(())
@@ -74,10 +77,8 @@ fn survey_matches_karney_geodtest_short(#[case] lat1: f64, #[case] lat2: f64, #[
 fn equatorial_one_degree_square_has_longitude_invariant_geodesic_measure(#[case] west: f64) -> Result<(), SiteError> {
     let boundary = Boundary::try_from(MultiPolygon(vec![Rect::new((west, 0.0), (west + 1.0, 1.0)).to_polygon()]))?;
     let survey = measure(&boundary);
-    let area: &uom::si::f64::Area = survey.as_ref();
-    let perimeter: &uom::si::f64::Length = survey.as_ref();
-    assert_abs_diff_eq!(area.get::<square_meter>(), 12_308_778_361.469_452, epsilon = 0.01);
-    assert_abs_diff_eq!(perimeter.get::<meter>(), 443_770.917_248_301_96, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(survey.area.get::<square_meter>(), 12_308_778_361.469_452, epsilon = 0.01);
+    assert_abs_diff_eq!(survey.perimeter.get::<meter>(), 443_770.917_248_301_96, epsilon = 1.0e-6);
     Ok(())
 }
 
@@ -85,14 +86,14 @@ fn equatorial_one_degree_square_has_longitude_invariant_geodesic_measure(#[case]
 fn antimeridian_split_removes_only_the_shared_seam() -> Result<(), SiteError> {
     let boundary = Boundary::try_from(MultiPolygon(vec![Rect::new((179.0, 0.0), (180.0, 2.0)).to_polygon(), Rect::new((-180.0, 1.0), (-179.0, 3.0)).to_polygon()]))?;
     let survey = measure(&boundary);
-    let courses: &Vec<(Line<f64>, Angle, uom::si::f64::Length)> = survey.as_ref();
-    let mut meridian = courses
+    let meridian = survey
+        .courses
         .iter()
         .filter_map(|(line, ..)| {
             (line.start.x.abs().total_cmp(&180.0).is_eq() && line.start.x.total_cmp(&line.end.x).is_eq()).then_some((line.start.x, line.start.y.min(line.end.y), line.start.y.max(line.end.y)))
         })
+        .sorted_by(|left, right| left.0.total_cmp(&right.0))
         .collect::<Vec<_>>();
-    meridian.sort_by(|left, right| left.0.total_cmp(&right.0));
     assert_eq!(meridian, vec![(-180.0, 2.0, 3.0), (180.0, 0.0, 1.0)]);
     Ok(())
 }

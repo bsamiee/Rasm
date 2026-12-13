@@ -14,17 +14,9 @@ pub(crate) struct Leaves {
 }
 
 impl Leaves {
-    pub(crate) fn graphic(&mut self, surface: &mut Surface<'_>) {
-        if !mem::replace(&mut self.open, true) {
-            self.graphics.push(surface.start_tagged(ContentTag::Other).into());
-        }
-    }
+    pub(crate) fn graphic(&mut self, surface: &mut Surface<'_>) { (!mem::replace(&mut self.open, true)).then(|| self.graphics.push(surface.start_tagged(ContentTag::Other).into())); }
 
-    pub(crate) fn close(&mut self, surface: &mut Surface<'_>) {
-        if mem::take(&mut self.open) {
-            surface.end_tagged();
-        }
-    }
+    pub(crate) fn close(&mut self, surface: &mut Surface<'_>) { mem::take(&mut self.open).then(|| surface.end_tagged()); }
 
     pub(crate) fn run(&mut self, surface: &mut Surface<'_>, draw: impl FnOnce(&mut Surface<'_>)) {
         self.close(surface);

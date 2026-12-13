@@ -48,6 +48,7 @@ jobs:
         env:
             TEST_HOST: ${{ inputs.suite }}
             BLENDER_TEST_ARTIFACTS: .artifacts/blender
+            NX_SWIFT_REQUIRE_PROJECT_GRAPH: ${{ inputs.suite == 'metal' }}
         steps:
             - &checkout
               name: Check out repository
@@ -61,15 +62,13 @@ jobs:
             - name: Setup Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               with:
-                  cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
-                  cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   install: skip
-                  dev-shell: ${{ case(inputs.suite == 'blender', 'blender', 'ci-dotnet') }}
-            - name: Restore the .NET workloads Metal tests declare
-              if: ${{ inputs.suite == 'metal' }}
-              run: dotnet workload restore
+                  dev-shell: ${{ case(inputs.suite == 'blender', 'blender', inputs.suite == 'metal', 'ci-metal', 'ci-dotnet') }}
             - name: Prepare host test workspace
               run: dev-setup
+            - name: Configure native project graph
+              if: ${{ inputs.suite == 'metal' }}
+              run: nx run-many --targets=configure --configuration=xcode
             - name: Run host tests
               run: &host-tests |-
                   nx graph --file="${RUNNER_TEMP}/graph.json"
@@ -80,6 +79,12 @@ jobs:
               env:
                   CONFIGURATION: ui
               run: *host-tests
+            # Host-tagged benchmarks compile here alone, since hosted lanes exclude them
+            - name: Build and check host benchmarks
+              if: ${{ !cancelled() }}
+              run: |-
+                  projects=$(jq -er -L .github 'include "ci"; host_benchmarks' "${RUNNER_TEMP}/graph.json")
+                  nx run-many --projects="${projects#PROJECTS=}" --targets=build,check
             - &reports
               name: Upload host test reports
               if: ${{ !cancelled() }}

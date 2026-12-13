@@ -11,7 +11,7 @@ import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Span } from '@rasm/typography/text/span';
 import { Array, Effect, Option, Record, Stream } from 'effect';
 import { assert, describe, it } from 'vitest';
-import { TypographyCorpus } from '#/suites/typography/corpus';
+import { TypographyCorpus } from '#/typography/corpus';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

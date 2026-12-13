@@ -13,6 +13,7 @@ use manatee::{Anchor, BoundsExtras, FcoseRandomPolicy, FcoseRandomSource, Layout
 use nonempty_collections::{NEBTreeMap, NonEmptyIterator as _};
 use petgraph::EdgeType;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableGraph};
+use typed_floats::as_const;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
 use crate::{CurveStyle, Drawing, Extent, Hierarchy, Interpolation, LayoutError, Node, ancestors, drawn, hierarchy, is_cluster, linked, nesting, non_cluster, offsets, route, titled};
@@ -53,7 +54,7 @@ pub struct Options {
 }
 
 impl Options {
-    const STEP_SIZE: PositiveFinite = PositiveFinite::new(40.0).ok().unwrap();
+    const STEP_SIZE: PositiveFinite = as_const!(PositiveFinite, 40.0);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

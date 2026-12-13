@@ -1,10 +1,11 @@
-use core::iter;
+use core::{convert, iter};
 use std::collections::BTreeMap;
 
 use faer::linalg::solvers::Solve as _;
 use faer::sparse::linalg::matmul::sparse_dense_matmul;
 use faer::sparse::{SparseColMat, Triplet};
-use faer::{Accum, Mat, MatMut, MatRef, get_global_parallelism};
+use faer::{Accum, MatMut, MatRef, get_global_parallelism};
+use itertools::Itertools as _;
 use nalgebra::{DMatrixView, DVector, Isometry3, Point3, Unit, Vector3};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEBTreeMap, NEVec, NonEmptyIterator as _};
 use rasm_optimization::{Settings, Solution, Target, optimize};
@@ -74,82 +75,77 @@ where
         })
         .collect::<Validated<Vec<_>, _>>();
     let (memberships, resolved) = refusals.map3(memberships, resolved, |(), triplets, columns| (triplets, columns)).ok()?;
-    let grouping = SparseColMat::<usize, f64>::try_new_from_triplets(network.edges.len(), space.len().get(), &memberships).map_err(|source| NEVec::new(FormError::from(source)))?;
+    let grouping = SparseColMat::<usize, f64>::try_new_from_triplets(network.edges.len(), space.len().get(), &memberships).map_err(FormError::from)?;
     Ok(starts
         .par_column_iter()
         .map(|start| -> Result<Optimum, NEVec<FormError>> {
-            let mut densities = DVector::zeros(grouping.nrows());
-            let solution =
-                optimize(space, start.into_owned(), Target::Minimize, |point: &[f64], slot: Option<&mut [f64]>| objective(network, &resolved, &grouping, &mut densities, point, slot), settings)
-                    .map_err(|failure| failure.either(NEVec::new, |failures| failures.into_nonempty_iter().map(FormError::from).collect()))?;
-            grouped(&grouping, solution.point.as_slice(), &mut densities);
-            let Solved { spans, free, .. } = solved(network, densities.as_view()).map_err(NEVec::new)?;
+            let solution = optimize(
+                space,
+                start.into_owned(),
+                Target::Minimize,
+                |point: &[f64], slot: Option<&mut [f64]>| -> Result<f64, FormError> {
+                    let densities = grouped(&grouping, point);
+                    let Solved { factor, spans, free } = solved(network, densities.as_view())?;
+                    let edge = |column: usize| Unit::try_new_and_get(vector(spans.row(column)), 0.0).map_or_else(|| (Vector3::zeros(), 0.0), |(direction, length)| (direction.into_inner(), length));
+                    let terms = resolved.iter().map(|&(column, Goal { weight, measure })| match measure {
+                        Measure::Position { target, .. } => {
+                            let residual = vector(free.row(column)) - target.coords;
+                            (weight * residual.norm_squared(), Either::Left((column, residual * (2.0 * weight))))
+                        }
+                        Measure::Plane { plane, .. } => {
+                            let residual = plane.inverse_transform_point(&Point3::from(vector(free.row(column)))).z;
+                            (weight * residual * residual, Either::Left((column, plane.rotation * Vector3::z() * (2.0 * weight * residual))))
+                        }
+                        Measure::Length { target, .. } => {
+                            let (direction, length) = edge(column);
+                            let residual = length - target;
+                            (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual), 0.0)))
+                        }
+                        Measure::Force { target, .. } => {
+                            let ((direction, length), density) = (edge(column), densities[column]);
+                            let residual = density.mul_add(length, -target);
+                            (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual * density), 2.0 * weight * residual * length)))
+                        }
+                    });
+                    match slot {
+                        None => Ok(terms.map(|(value, _)| value).sum()),
+                        Some(slot) => {
+                            let (values, partials): (Vec<f64>, Vec<_>) = terms.unzip();
+                            let (nodal, spanned): (Vec<_>, Vec<_>) = partials.into_iter().partition_map(convert::identity);
+                            let placed = |column: usize, gradient: Vector3<f64>| (0..3).map(move |axis| Triplet::new(column, axis, gradient[axis]));
+                            let assembled = |rows: usize, columns: usize, entries: &[Triplet<usize, usize, f64>]| {
+                                SparseColMat::<usize, f64>::try_new_from_triplets(rows, columns, entries).map(|summed| summed.to_dense())
+                            };
+                            let nodal = assembled(free.nrows(), 3, &nodal.into_iter().flat_map(|(column, gradient)| placed(column, gradient)).collect_vec())?;
+                            let directional = assembled(spans.nrows(), 3, &spanned.iter().flat_map(|&(column, gradient, _)| placed(column, gradient)).collect_vec())?;
+                            let explicit = assembled(spans.nrows(), 1, &spanned.iter().map(|&(column, _, density)| Triplet::new(column, 0, density)).collect_vec())?;
+                            let adjoint = network.free.as_ref() * factor.solve(nodal + network.free.as_ref().transpose() * &directional);
+                            let gradient = iter::zip(explicit.col(0).iter(), iter::zip(adjoint.row_iter(), spans.row_iter()))
+                                .map(|(explicit, (adjoint, span))| explicit - adjoint * span.transpose())
+                                .collect_vec();
+                            sparse_dense_matmul(
+                                MatMut::from_column_major_slice_mut(slot, grouping.ncols(), 1),
+                                Accum::Replace,
+                                grouping.transpose(),
+                                MatRef::from_column_major_slice(&gradient, gradient.len(), 1),
+                                1.0,
+                                get_global_parallelism(),
+                            );
+                            Ok(values.into_iter().sum())
+                        }
+                    }
+                },
+                settings,
+            )
+            .map_err(|failure| failure.either(NEVec::new, |failures| failures.into_nonempty_iter().map(FormError::from).collect()))?;
+            let densities = grouped(&grouping, solution.point.as_slice());
+            let Solved { spans, free, .. } = solved(network, densities.as_view())?;
             Ok(Optimum { solution, form: form(network, free.as_ref(), spans.as_ref(), densities.as_view(), balance(network, spans.as_ref(), densities.as_view())) })
         })
         .collect())
 }
 
-fn grouped(grouping: &SparseColMat<usize, f64>, point: &[f64], densities: &mut DVector<f64>) {
-    sparse_dense_matmul(
-        MatMut::from_column_major_slice_mut(densities.as_mut_slice(), grouping.nrows(), 1),
-        Accum::Replace,
-        grouping.as_ref(),
-        MatRef::from_column_major_slice(point, grouping.ncols(), 1),
-        1.0,
-        get_global_parallelism(),
-    );
-}
-
-fn objective(network: &Network, goals: &[(usize, Goal)], grouping: &SparseColMat<usize, f64>, densities: &mut DVector<f64>, point: &[f64], slot: Option<&mut [f64]>) -> Result<f64, FormError> {
-    grouped(grouping, point, densities);
-    let Solved { factor, spans, free } = solved(network, densities.as_view())?;
-    let edge = |column: usize| Unit::try_new_and_get(vector(spans.row(column)), 0.0).map_or_else(|| (Vector3::zeros(), 0.0), |(direction, length)| (direction.into_inner(), length));
-    let mut terms = goals.iter().map(|&(column, Goal { weight, measure })| match measure {
-        Measure::Position { target, .. } => {
-            let residual = vector(free.row(column)) - target.coords;
-            (weight * residual.norm_squared(), Either::Left((column, residual * (2.0 * weight))))
-        }
-        Measure::Plane { plane, .. } => {
-            let residual = plane.inverse_transform_point(&Point3::from(vector(free.row(column)))).z;
-            (weight * residual * residual, Either::Left((column, plane.rotation * Vector3::z() * (2.0 * weight * residual))))
-        }
-        Measure::Length { target, .. } => {
-            let (direction, length) = edge(column);
-            let residual = length - target;
-            (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual), 0.0)))
-        }
-        Measure::Force { target, .. } => {
-            let ((direction, length), density) = (edge(column), densities[column]);
-            let residual = density.mul_add(length, -target);
-            (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual * density), 2.0 * weight * residual * length)))
-        }
-    });
-    match slot {
-        None => Ok(terms.map(|(value, _)| value).sum()),
-        Some(slot) => {
-            let (value, nodal, spanned, explicit) =
-                terms.try_fold((0.0, Mat::zeros(free.nrows(), 3), Mat::zeros(spans.nrows(), 3), vec![0.0; spans.nrows()]), |(total, mut nodal, mut spanned, mut explicit), (value, partial)| {
-                    let (target, column, gradient): (&mut Mat<f64>, _, Vector3<f64>) = match partial {
-                        Either::Left((column, gradient)) => (&mut nodal, column, gradient),
-                        Either::Right((column, gradient, density)) => {
-                            *explicit.get_mut(column).ok_or(FormError::Entry { input: Input::Edges, index: column })? += density;
-                            (&mut spanned, column, gradient)
-                        }
-                    };
-                    iter::zip(target.row_mut(column).iter_mut(), gradient.iter()).for_each(|(cell, part)| *cell += part);
-                    Ok::<_, FormError>((total + value, nodal, spanned, explicit))
-                })?;
-            let adjoint = network.free.as_ref() * factor.solve(nodal + network.free.as_ref().transpose() * &spanned);
-            let gradient = iter::zip(explicit, iter::zip(adjoint.row_iter(), spans.row_iter())).map(|(explicit, (adjoint, span))| explicit - adjoint * span.transpose()).collect::<Vec<_>>();
-            sparse_dense_matmul(
-                MatMut::from_column_major_slice_mut(slot, grouping.ncols(), 1),
-                Accum::Replace,
-                grouping.transpose(),
-                MatRef::from_column_major_slice(&gradient, gradient.len(), 1),
-                1.0,
-                get_global_parallelism(),
-            );
-            Ok(value)
-        }
-    }
+fn grouped(grouping: &SparseColMat<usize, f64>, point: &[f64]) -> DVector<f64> {
+    let densities = grouping.as_ref() * MatRef::from_column_major_slice(point, grouping.ncols(), 1);
+    DVector::from_column_slice(densities.col_as_slice(0))
 }

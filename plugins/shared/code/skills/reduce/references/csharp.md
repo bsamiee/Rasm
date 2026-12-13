@@ -112,7 +112,7 @@ Command outputs read by their own rules:
 - Readers: `find_references` takes fully qualified name `search_symbols` prints, and `isGenerated` rows are generators' own reads
 - Kinds: `write` and `readwrite` find mutation, `invocation` and `method_group` calls, `object_creation` construction a factory replaces
 - Unused: smart enum items read by generated `Items` alone print as unused, as `find_unused_symbols` drops generated reads
-- Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
+- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Ranking: codelens rows of `<paths>` files order whole reads, `maxNesting` counting chained conditionals as nested
 
 ## [04]-[MECHANISMS]

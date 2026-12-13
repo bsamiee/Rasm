@@ -2,9 +2,9 @@ use core::range::{Range, RangeInclusive};
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
-use rasm_signal_processing::{Decay, Lagged, Lundeby, SpectraError, centre, clarity, definition, interaural, lateral, reverberation, strength};
+use rasm_signal_processing::{Decay, Lundeby, SpectraError, centre, clarity, definition, interaural, lateral, reverberation, strength};
 use rstest::rstest;
-use uom::si::f64::{Ratio, Time};
+use uom::si::f64::Time;
 use uom::si::ratio::ratio;
 use uom::si::time::second;
 
@@ -42,11 +42,10 @@ fn exponential_impulse_has_iso_3382_reverberation_and_integral_metrics() -> Resu
 fn schroeder_curve_discards_preonset_and_trailing_zero_padding() -> Result<(), SpectraError> {
     let input = series(1000.0, [0.0, 0.05, 2.0, -1.0, 0.0, 1.0, 0.0, 0.0])?;
     let decay = Decay::new(&input, None)?;
-    let curve: &Lagged = decay.as_ref();
+    let curve = &decay.curve;
     assert_abs_diff_eq!(curve.lag.get::<second>(), 0.002);
     close(curve.series.samples.iter().copied(), [1.0, 1.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0], 1.0e-12);
-    let noise: &Option<Ratio> = decay.as_ref();
-    assert_eq!(*noise, None, "no noise model without Lundeby");
+    assert_eq!(decay.noise, None, "no noise model without Lundeby");
     assert_abs_diff_eq!(centre(&decay).get::<second>(), 4.0 / 6000.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(definition(&decay, Time::new::<second>(0.001))?.get::<ratio>(), 2.0 / 3.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(clarity(&decay, Time::new::<second>(0.001))?, 10.0 * 2.0_f64.log10(), epsilon = 1.0e-12);
@@ -60,10 +59,9 @@ fn noisy_decay_lundeby_detects_floor_and_preserves_exponential_slope() -> Result
     let noise = 0.0007;
     let input = series(fs, (0_u32..24_000).map(|index| f64::mul_add(noise, if index.is_multiple_of(2) { 1.0 } else { -1.0 }, (-f64::from(index) / (fs * tau)).exp())))?;
     let decay = Decay::new(&input, Some(Lundeby { .. }))?;
-    let noise_model: &Option<Ratio> = decay.as_ref();
-    let estimated_noise = noise_model.ok_or(SpectraError::Truncation { iteration: 0 })?.get::<ratio>();
+    let estimated_noise = decay.noise.ok_or(SpectraError::Truncation { iteration: 0 })?.get::<ratio>();
     assert_abs_diff_eq!(estimated_noise, (noise / (1.0 + noise)).powi(2), epsilon = 3.0e-8);
-    let curve: &Lagged = decay.as_ref();
+    let curve = &decay.curve;
     let crossing = -tau * noise.ln();
     assert_abs_diff_eq!(f64::from(u32::try_from(curve.series.samples.len()).map_err(|_| SpectraError::Empty)?) / fs, crossing, epsilon = 0.07);
     let fitted = reverberation(&decay, RangeInclusive { start: -5.0, last: -25.0 }).ok_or(SpectraError::Truncation { iteration: 0 })?;

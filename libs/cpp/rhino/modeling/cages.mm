@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "rhino/modeling/cages.h"
 
 #include <stdckdint.h>
@@ -399,8 +395,9 @@ auto set_cage(rasm_rhino_object object, const rasm_rhino_cage_definition& defini
 
 auto create_control(const rasm_rhino_control_definition& definition, std::span<const rasm_rhino_localizer> localizers) -> std::expected<std::unique_ptr<ON_MorphControl>, Refusal> {
     auto made = std::make_unique<ON_MorphControl>();
-    const auto localize = [&](std::expected<void, Refusal> ready, const rasm_rhino_localizer& row) { return ready.and_then([&] { return add_localizer(*made, row); }); };
-    return std::ranges::fold_left(localizers, shape_control(*made, definition), localize).transform([&] { return std::move(made); });
+    return shape_control(*made, definition)
+        .and_then([&] { return try_for_each(localizers, [&](const rasm_rhino_localizer& row) { return add_localizer(*made, row); }); })
+        .transform([&] { return std::move(made); });
 }
 
 }

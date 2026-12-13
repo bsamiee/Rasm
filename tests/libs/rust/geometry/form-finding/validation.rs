@@ -11,6 +11,7 @@ use rasm_form_finding::{FormError, Goal, Input, Measure, Network, Node, densitie
 use rasm_optimization::{Input as OptimizeInput, OptimizeError, Optimizer, Settings};
 use rasm_stats::Bounds;
 use rstest::rstest;
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{Failure, Missing};
@@ -76,9 +77,9 @@ fn network_refuses_every_ungrounded_node(#[case] nodes: Vec<Node>, #[case] edges
             | FormError::Singular
             | FormError::Optimize(_)
             | FormError::Unconverged { .. }
-            | FormError::Diverged { .. }) => Err(Failure::Form(nonempty_collections::NEVec::new(other))),
+            | FormError::Diverged { .. }) => Err(Failure::Form(other.into())),
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(found, expected);
     Ok(())
 }
@@ -133,7 +134,7 @@ fn densities_refuses_singular_laplacian() -> Result<(), Failure> {
 #[case::infinite_rest(1.0, f64::INFINITY)]
 fn relaxation_refuses_invalid_member(#[case] stiffness: f64, #[case] rest: f64) -> Result<(), Failure> {
     let network = span_network()?;
-    let tolerance = StrictlyPositiveFinite::try_from(1.0e-6)?;
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-6);
     let members = [Member { stiffness: 1.0, rest: 0.0, response: Response::Bar }, Member { stiffness, rest, response: Response::Bar }];
     let result = relaxation::equilibrium(&network, &members, tolerance, const { NonZero::new(50).unwrap() });
     let found = result.err().map(|list| list.into_iter().collect::<Vec<_>>());
@@ -144,7 +145,7 @@ fn relaxation_refuses_invalid_member(#[case] stiffness: f64, #[case] rest: f64) 
 #[test]
 fn relaxation_accumulates_shape_and_member_entry_errors() -> Result<(), Failure> {
     let network = span_network()?;
-    let result = relaxation::equilibrium(&network, &[Member { stiffness: 0.0, rest: 0.0, response: Response::Bar }], StrictlyPositiveFinite::try_from(1.0e-6)?, const { NonZero::new(50).unwrap() });
+    let result = relaxation::equilibrium(&network, &[Member { stiffness: 0.0, rest: 0.0, response: Response::Bar }], as_const!(StrictlyPositiveFinite, 1.0e-6), const { NonZero::new(50).unwrap() });
     let found = result.err().map(|list| list.into_iter().collect::<Vec<_>>());
     assert_matches!(&found, Some([FormError::Shape { input: Input::Members, expected: 2, found: 1 }, FormError::Entry { input: Input::Members, index: 0 },]));
     Ok(())
@@ -156,7 +157,7 @@ fn relaxation_accumulates_shape_and_member_entry_errors() -> Result<(), Failure>
 fn relaxation_coincident_bar_or_strut_with_positive_rest_diverges(#[case] response: Response) -> Result<(), Failure> {
     let network = Network::new(vec![Node::Support(Point3::origin()), Node::Free { position: Point3::origin(), load: Vector3::zeros() }], vec![[0, 1]])?;
     let members = [Member { stiffness: 5.0, rest: 1.0, response }];
-    let found = relaxation::equilibrium(&network, &members, StrictlyPositiveFinite::try_from(1.0e-6)?, const { NonZero::new(10).unwrap() });
+    let found = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-6), const { NonZero::new(10).unwrap() });
     assert_matches!(&found, Err(list) if matches!(list.first(), FormError::Diverged { step: 0 }));
     Ok(())
 }
@@ -167,7 +168,7 @@ fn relaxation_coincident_bar_or_strut_with_positive_rest_diverges(#[case] respon
 fn relaxation_coincident_supported_members_with_positive_rest_diverge(#[case] response: Response) -> Result<(), Failure> {
     let network = Network::new(vec![Node::Support(Point3::origin()), Node::Support(Point3::origin())], vec![[0, 1]])?;
     let members = [Member { stiffness: 5.0, rest: 1.0, response }];
-    let result = relaxation::equilibrium(&network, &members, StrictlyPositiveFinite::try_from(1.0e-6)?, const { NonZero::new(10).unwrap() });
+    let result = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-6), const { NonZero::new(10).unwrap() });
     let found = result.err().map(|list| list.into_iter().collect::<Vec<_>>());
     assert_matches!(&found, Some([FormError::Diverged { step: 0 }]));
     Ok(())
@@ -177,7 +178,7 @@ fn relaxation_coincident_supported_members_with_positive_rest_diverge(#[case] re
 fn relaxation_rejects_overflowing_supported_edge_force() -> Result<(), Failure> {
     let network = Network::new(vec![Node::Support(Point3::origin()), Node::Support(Point3::new(1.0e308, 0.0, 0.0))], vec![[0, 1]])?;
     let members = [Member { stiffness: 2.0, rest: 0.0, response: Response::Bar }];
-    let result = relaxation::equilibrium(&network, &members, StrictlyPositiveFinite::try_from(1.0e-6)?, const { NonZero::new(10).unwrap() });
+    let result = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-6), const { NonZero::new(10).unwrap() });
     let found = result.err().map(|list| list.into_iter().collect::<Vec<_>>());
     assert_matches!(&found, Some([FormError::Diverged { step: 0 }]));
     Ok(())
@@ -187,7 +188,7 @@ fn relaxation_rejects_overflowing_supported_edge_force() -> Result<(), Failure> 
 fn relaxation_coincident_cable_with_positive_rest_clamps_slack() -> Result<(), Failure> {
     let network = Network::new(vec![Node::Support(Point3::origin()), Node::Free { position: Point3::origin(), load: Vector3::zeros() }], vec![[0, 1]])?;
     let members = [Member { stiffness: 5.0, rest: 1.0, response: Response::Cable }];
-    let form = relaxation::equilibrium(&network, &members, StrictlyPositiveFinite::try_from(1.0e-6)?, const { NonZero::new(10).unwrap() })?;
+    let form = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-6), const { NonZero::new(10).unwrap() })?;
     assert_eq!(form.forces[0], 0.0, "slack cable produces zero force");
     Ok(())
 }
@@ -195,7 +196,7 @@ fn relaxation_coincident_cable_with_positive_rest_clamps_slack() -> Result<(), F
 #[test]
 fn relaxation_reports_unconverged_when_strut_has_zero_rest() -> Result<(), Failure> {
     let network = span_network()?;
-    let tolerance = StrictlyPositiveFinite::try_from(1.0e-9)?;
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-9);
     let steps = const { NonZero::new(5).unwrap() };
     let zero_rest_struts = [Member { stiffness: 2.0, rest: 0.0, response: Response::Strut }, Member { stiffness: 2.0, rest: 0.0, response: Response::Strut }];
     let found = relaxation::equilibrium(&network, &zero_rest_struts, tolerance, steps).err().map(|list| list.into_iter().collect::<Vec<_>>());
@@ -207,8 +208,8 @@ fn relaxation_reports_unconverged_when_strut_has_zero_rest() -> Result<(), Failu
 fn relaxation_reports_remaining_force_after_one_step() -> Result<(), Failure> {
     let network = span_network()?;
     let members = [Member { stiffness: 1.0, rest: 0.0, response: Response::Bar }; 2];
-    let steps = const { NonZero::new(1).unwrap() };
-    let result = relaxation::equilibrium(&network, &members, StrictlyPositiveFinite::try_from(1.0e-12)?, steps);
+    let steps = NonZero::<u32>::MIN;
+    let result = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-12), steps);
     let found = result.err().map(|list| list.into_iter().collect::<Vec<_>>());
     assert_matches!(&found, Some([FormError::Unconverged { steps: actual, residual }]) if *actual == steps && (*residual - 1.5).abs() < 1e-12);
     Ok(())
@@ -271,11 +272,9 @@ fn optima_reports_invalid_start_in_its_column_without_discarding_other_columns()
     let space = NEBTreeMap::new("group", Bounds::try_new(RangeInclusive { start: 0.1, last: 10.0 })?);
     let starts = DMatrix::from_row_slice(1, 2, &[0.0, 1.0]);
     let settings = Settings { optimizer: Optimizer { algorithm: Algorithm::Lbfgs, maxeval: BoundedU32::const_new::<100>(), .. }, seed: 0, .. };
-    let mut outcomes = optima(&network, &goals, &space, &["group"; 2], starts.as_view(), &settings)?.into_iter();
-    let bad = outcomes.next().ok_or(Failure::Missing(Missing::FirstStart))?.err().map(|list| list.into_iter().collect::<Vec<_>>());
+    let [bad, good]: [_; 2] = optima(&network, &goals, &space, &["group"; 2], starts.as_view(), &settings)?.try_into().map_err(|_| Failure::Missing(Missing::StartOutcomes))?;
+    let bad = bad.err().map(|list| list.into_iter().collect::<Vec<_>>());
     assert_matches!(&bad, Some([FormError::Optimize(OptimizeError::Entry { input: OptimizeInput::Start, index: 0 })]));
-    let good = outcomes.next().ok_or(Failure::Missing(Missing::SecondStart))??;
-    approx::assert_abs_diff_eq!(good.solution.point[0], 2.0, epsilon = 1.0e-6);
-    assert_matches!(outcomes.next(), None);
+    approx::assert_abs_diff_eq!(good?.solution.point[0], 2.0, epsilon = 1.0e-6);
     Ok(())
 }

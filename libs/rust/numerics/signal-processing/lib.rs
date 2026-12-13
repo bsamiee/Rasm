@@ -1,4 +1,4 @@
-#![feature(array_try_map, control_flow_into_value, default_field_values, deref_patterns, float_conversions)]
+#![feature(array_try_map, control_flow_into_value, default_field_values, deref_patterns, float_conversions, iterator_try_collect, mut_restriction)]
 
 use core::fmt;
 use core::num::NonZero;

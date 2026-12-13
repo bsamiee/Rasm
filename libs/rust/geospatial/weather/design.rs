@@ -208,7 +208,6 @@ pub fn profile(peak: ThermodynamicTemperature, range: TemperatureInterval) -> [T
 
 pub fn computed<S>(hours: &Hours<S>, source: String, coincidence: Ratio) -> Result<Design, WeatherError>
 where S: AsRef<Place> {
-    type Sample<'hour> = (civil::DateTime, &'hour Hour, Option<Psychrometrics>);
     const HEATING: [f64; 2] = [0.004, 0.01];
     const COOLING: [f64; 3] = [0.996, 0.99, 0.98];
     const WIND: [f64; 3] = [0.99, 0.975, 0.95];
@@ -222,7 +221,7 @@ where S: AsRef<Place> {
         (!values.is_empty()).then(|| Data::new(values).quantile(share))
     }
     fn window<'sample, 'view, T>(ranked: &'view [(f64, &'sample T)], share: f64, band: f64) -> &'view [(f64, &'sample T)] {
-        let count = nalgebra::convert::<usize, f64>(ranked.len());
+        let count = ranked.len() as f64;
         let [low, high] = [share - band, share + band].map(|bound| (bound.clamp(0.0, 1.0) * count).to_int_saturating::<usize>());
         let low = low.min(ranked.len().saturating_sub(1));
         &ranked[low..high.max(low + 1).min(ranked.len())]
@@ -236,27 +235,27 @@ where S: AsRef<Place> {
     let samples = hours
         .records
         .iter()
-        .map(|hour| {
+        .map(|hour| -> Result<_, WeatherError> {
             let state = match (hour.dry_bulb, hour.relative_humidity, hour.pressure) {
                 (Some(dry_bulb), Some(humidity), Some(pressure)) => psychrometrics(dry_bulb, humidity, pressure)?,
                 (None | Some(_), None | Some(_), None | Some(_)) => None,
             };
             Ok((local(hours, hour), hour, state))
         })
-        .collect::<Result<Vec<Sample<'_>>, WeatherError>>()?;
-    let dry_bulb = |sample: &Sample<'_>| sample.1.dry_bulb.map(|value| value.value);
-    let wet_bulb = |sample: &Sample<'_>| sample.2.map(|state| state.wet_bulb.value);
-    let dew_point = |sample: &Sample<'_>| sample.2.and_then(|state| state.dew_point).map(|value| value.value);
-    let humidity_ratio = |sample: &Sample<'_>| sample.2.map(|state| state.humidity_ratio.value);
-    let enthalpy = |sample: &Sample<'_>| sample.2.map(|state| state.enthalpy.value);
-    let speed = |sample: &Sample<'_>| sample.1.wind_speed.map(|value| value.value);
+        .try_collect::<Vec<_>>()?;
+    let dry_bulb = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.1.dry_bulb.map(|value| value.value);
+    let wet_bulb = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.2.map(|state| state.wet_bulb.value);
+    let dew_point = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.2.and_then(|state| state.dew_point).map(|value| value.value);
+    let humidity_ratio = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.2.map(|state| state.humidity_ratio.value);
+    let enthalpy = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.2.map(|state| state.enthalpy.value);
+    let speed = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.1.wind_speed.map(|value| value.value);
     let [dry, wet, dew, energy] = [dry_bulb, wet_bulb, dew_point, enthalpy].map(|field| ranked(&samples, field));
     let temperature = |value: Option<f64>| value.map(ThermodynamicTemperature::new::<kelvin>);
     let velocity = |value: Option<f64>| value.map(Velocity::new::<meter_per_second>);
     let prevailing = |share: f64| {
         let (toward, count) =
             window(&dry, share, band).iter().filter_map(|&(_, sample)| sample.1.wind_direction.map(heading)).fold((Vector2::zeros(), 0_usize), |(sum, count), direction| (sum + direction, count + 1));
-        (toward.norm() > f64::EPSILON * nalgebra::convert::<usize, f64>(count)).then(|| bearing(toward))
+        (toward.norm() > f64::EPSILON * count as f64).then(|| bearing(toward))
     };
     let monthly = samples.iter().into_group_map_by(|sample| sample.0.month());
     let (coldest, hottest) = monthly
@@ -349,18 +348,17 @@ pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error
 }
 
 pub(crate) fn encode(design: Option<&Design>) -> impl Serialize {
-    let Some(Design { source, edition, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } }) = design else {
-        return Layout::Absent;
-    };
-    let (source, heating, cooling, wind, wet_bulb, dry_bulb) = (source.as_str(), *heating, *cooling, *wind, *wet_bulb, *dry_bulb);
-    let (count, blank, heating_label, cooling_label, extremes_label) = (1, "", Heading::Heating, Heading::Cooling, Heading::Extremes);
-    match *edition {
-        Edition::Ashrae2009 { hours } => Layout::Ashrae2009(Ashrae2009 { count, source, blank, heating_label, heating, cooling_label, cooling, hours, extremes_label, wind, wet_bulb, dry_bulb }),
-        Edition::Ashrae2017 { minimum_wet_bulb } =>
-            Layout::Ashrae2017(Ashrae2017 { count, source, blank, heating_label, heating, cooling_label, cooling, wet_bulb, extremes_label, wind, dry_bulb, minimum_wet_bulb }),
-        Edition::Ashrae2021 { shielding } =>
-            Layout::Ashrae2021(Ashrae2021 { count, source, blank, heating_label, heating, shielding, cooling_label, cooling, wet_bulb, extremes_label, wind, dry_bulb }),
-        Edition::Ashrae2025 { shielding, wet_bulb: annual_wet_bulb } =>
-            Layout::Ashrae2025(Ashrae2025 { count, source, heating_label, heating, shielding, cooling_label, cooling, wet_bulb, extremes_label, wind, dry_bulb, annual_wet_bulb }),
-    }
+    design.map_or(Layout::Absent, |Design { source, edition, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } }| {
+        let (source, heating, cooling, wind, wet_bulb, dry_bulb) = (source.as_str(), *heating, *cooling, *wind, *wet_bulb, *dry_bulb);
+        let (count, blank, heating_label, cooling_label, extremes_label) = (1, "", Heading::Heating, Heading::Cooling, Heading::Extremes);
+        match *edition {
+            Edition::Ashrae2009 { hours } => Layout::Ashrae2009(Ashrae2009 { count, source, blank, heating_label, heating, cooling_label, cooling, hours, extremes_label, wind, wet_bulb, dry_bulb }),
+            Edition::Ashrae2017 { minimum_wet_bulb } =>
+                Layout::Ashrae2017(Ashrae2017 { count, source, blank, heating_label, heating, cooling_label, cooling, wet_bulb, extremes_label, wind, dry_bulb, minimum_wet_bulb }),
+            Edition::Ashrae2021 { shielding } =>
+                Layout::Ashrae2021(Ashrae2021 { count, source, blank, heating_label, heating, shielding, cooling_label, cooling, wet_bulb, extremes_label, wind, dry_bulb }),
+            Edition::Ashrae2025 { shielding, wet_bulb: annual_wet_bulb } =>
+                Layout::Ashrae2025(Ashrae2025 { count, source, heating_label, heating, shielding, cooling_label, cooling, wet_bulb, extremes_label, wind, dry_bulb, annual_wet_bulb }),
+        }
+    })
 }

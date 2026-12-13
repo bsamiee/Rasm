@@ -1,6 +1,5 @@
 use core::iter;
 use core::num::NonZero;
-use std::collections::hash_map::OccupiedError;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -48,25 +47,21 @@ pub struct Sheet {
     pub fields: BTreeMap<Arc<str>, Arc<str>> = BTreeMap::new(),
 }
 
-#[derive(Debug, Clone, derive_more::AsRef)]
+#[derive(Debug, Clone)]
 pub struct Set {
-    #[as_ref]
-    layers: IndexMap<Arc<str>, EnumMap<Usage, Visibility>>,
-    #[as_ref]
-    sheets: IndexMap<Arc<str>, Sheet>,
+    pub mut(self) layers: IndexMap<Arc<str>, EnumMap<Usage, Visibility>>,
+    pub mut(self) sheets: IndexMap<Arc<str>, Sheet>,
     targets: HashMap<Arc<str>, (EnumMap<Mention, Arc<str>>, Destination)>,
 }
 
 impl Set {
     pub fn new(layers: IndexMap<Arc<str>, EnumMap<Usage, Visibility>>, sheets: IndexMap<Arc<str>, Sheet>) -> Result<Self, NEVec<DraftingError>> {
-        let mut targets = HashMap::new();
-        let duplicates = sheets
+        let viewports = sheets
             .iter()
             .enumerate()
-            .flat_map(|(index, (key, sheet))| sheet.viewports.iter().enumerate().map(move |(position, (name, viewport))| (index, key, position, name, viewport)))
-            .filter_map(|(index, key, position, name, viewport)| {
-                targets
-                    .try_insert(
+            .flat_map(|(index, (key, sheet))| {
+                sheet.viewports.iter().enumerate().map(move |(position, (name, viewport))| {
+                    (
                         Arc::clone(name),
                         (
                             enum_map! {
@@ -76,8 +71,15 @@ impl Set {
                             Destination::Page { index, area: viewport.boundary.as_ref().map(Shape::bounding_box) },
                         ),
                     )
-                    .err()
-                    .map(|OccupiedError { entry, key: name, .. }| DraftingError::Duplicate { name, sheets: [Arc::clone(&entry.get().0[Mention::Sheet]), Arc::clone(key)] })
+                })
+            })
+            .collect::<Vec<_>>();
+        let targets = viewports.iter().rev().cloned().collect::<HashMap<_, _>>();
+        let duplicates = viewports
+            .iter()
+            .filter_map(|(name, (mentions, _))| {
+                let first = &targets[name].0[Mention::Sheet];
+                (*first != mentions[Mention::Sheet]).then(|| DraftingError::Duplicate { name: Arc::clone(name), sheets: [Arc::clone(first), Arc::clone(&mentions[Mention::Sheet])] })
             })
             .map(Err::<(), _>)
             .collect::<Validated<(), _>>();
@@ -157,45 +159,52 @@ pub fn raster(bytes: Arc<[u8]>, fit: Fit, unit: PositiveLength, opacity: Normali
 
 pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec<DraftingError>> {
     let Set { layers: table, sheets, targets } = set;
-    let visible_for = |usage| EnumMap::from_fn(|channel| if channel == usage { Visibility::Visible } else { Visibility::Hidden });
-    let mut occupied = table.keys().map(|name| name.to_lowercase()).collect::<HashSet<_>>();
-    let usage_names = table
+    let visible_for = |usage| EnumMap::from_fn(|channel| (channel == usage).then_some(Visibility::Visible).unwrap_or(Visibility::Hidden));
+    let usage_names = Iterator::try_collect::<HashMap<_, _>>(&mut table
         .iter()
         .filter(|(_, states)| states.values().all(|&state| state == Visibility::Visible))
-        .map(|(name, _)| {
-            let derived = EnumMap::from_fn(|usage| {
-                let base = format!("{name} ({usage})");
-                iter::once(base.clone())
-                    .chain((2..=usize::MAX).map(|ordinal| format!("{base} {ordinal}")))
-                    .find(|candidate| occupied.insert(candidate.to_lowercase()))
-                    .map(Arc::<str>::from)
-                    .ok_or(DraftingError::Geometry(Geometry::Domain))
-            })
-            .try_map(|_, name| name)?;
-            Ok::<_, DraftingError>((name, derived))
-        })
-        .collect::<Result<HashMap<_, _>, _>>()?;
-    let output_layers = table
+        .scan(table.keys().map(|name| name.to_lowercase()).collect::<HashSet<_>>(), |occupied, (name, _)| {
+            Some(
+                EnumMap::from_fn(|usage| {
+                    let base = format!("{name} ({usage})");
+                    iter::once(base.clone())
+                        .chain((2..=usize::MAX).map(|ordinal| format!("{base} {ordinal}")))
+                        .find(|candidate| occupied.insert(candidate.to_lowercase()))
+                        .map(Arc::<str>::from)
+                        .ok_or(DraftingError::Geometry(Geometry::Domain))
+                })
+                .try_map(|_, derived| derived)
+                .map(|derived| (name, derived)),
+            )
+        }))?;
+    let order = table
         .iter()
         .flat_map(|(name, states)| iter::once((name, *states)).chain(usage_names.get(name).into_iter().flat_map(|names| names.iter().map(|(usage, channel_name)| (channel_name, visible_for(usage))))))
-        .collect::<Vec<_>>();
-    let mut drawn = |style: &Style, viewport: Option<&pages::Viewport>, mut layers: BTreeMap<Arc<str>, Layer>| -> Result<_, NEVec<DraftingError>> {
+        .enumerate()
+        .map(|(index, (name, states))| (name, (index, states)))
+        .collect::<HashMap<_, _>>();
+    let mut drawn = |style: &Style, viewport: Option<&pages::Viewport>, layers: BTreeMap<Arc<str>, Layer>| -> Result<_, NEVec<DraftingError>> {
         let placement = viewport.map_or(Ok(Placement::default()), pages::affine).map_err(DraftingError::from)?;
         let boundary = viewport.and_then(|flat| flat.boundary.as_ref());
         let frame = boundary.map(Shape::bounding_box);
-        let marked = table
-            .iter()
-            .filter_map(|(name, states)| layers.remove(name).map(|layer| (name, states, layer)))
-            .map(|(name, states, Layer { elements: model, annotations, references })| {
-                let drawing = references
+        let marked = layers
+            .into_iter()
+            .filter_map(|(key, layer)| table.get_full(&key).map(|(index, name, states)| (index, name, states, layer)))
+            .sorted_by_key(|&(index, ..)| index)
+            .map(|(_, name, states, Layer { elements: model, annotations, references })| {
+                let drawing = Iterator::try_collect::<(Vec<_>, Vec<_>)>(&mut references
                     .into_iter()
-                    .map(|Reference { view, mut marker, mentions }| {
+                    .map(|Reference { view, marker, mentions }| {
                         let (texts, destination) = targets.get(&view).ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Viewport, name: Arc::clone(&view) })?;
-                        marker.slots.extend(mentions.into_iter().filter_map(|(mention, slot)| slot.map(|slot| (slot, Arc::clone(&texts[mention])))));
-                        Ok((Annotation::Symbol(marker), destination.clone()))
-                    })
-                    .collect::<Result<(Vec<_>, Vec<_>), DraftingError>>()
-                    .map_err(NEVec::new)
+                        Ok((
+                            Annotation::Symbol(Instance {
+                                slots: marker.slots.into_iter().chain(mentions.into_iter().filter_map(|(mention, slot)| slot.map(|slot| (slot, Arc::clone(&texts[mention]))))).collect(),
+                                ..marker
+                            }),
+                            destination.clone(),
+                        ))
+                    }))
+                    .map_err(NEVec::from)
                     .and_then(|(symbols, destinations)| draw(typesetter, style, placement, iter::chain(&annotations, &symbols)).map(|drawn| (drawn, destinations)));
                 within(&Subject::Named { lookup: Lookup::Layer, name: Arc::clone(name) }, drawing).map(|(Drawing { graphics, mask }, destinations)| {
                     let links =
@@ -208,7 +217,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         let trims = EnumMap::from_fn(|usage| {
             marked
                 .iter()
-                .filter(|(_, states, .., mask)| states[usage] == Visibility::Visible && !mask.contours().is_empty())
+                .filter(|(_, states, .., mask)| states[usage] == Visibility::Visible && !mask.contours.is_empty())
                 .map(|(.., mask)| mask)
                 .try_into_nonempty_iter()
                 .map(|masks| -> Result<_, DraftingError> {
@@ -280,21 +289,25 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                 .collect::<Validated<Vec<_>, _>>();
             let page = paper.map2(viewed, |(linework, annotation, derived), views| {
                 let (flat, framed, linked) = views.into_iter().collect::<(Vec<_>, Vec<_>, Vec<_>)>();
-                let mut merged = framed.into_iter().flatten().chain(linework).chain(annotation).map(|pages::Layer { name, elements, .. }| (name, elements)).into_group_map();
                 Page {
                     size,
                     unit: style.unit,
                     viewports: flat,
-                    layers: output_layers
-                        .iter()
-                        .filter_map(|&(name, states)| {
-                            merged.remove(name).map(|groups| pages::Layer {
-                                name: Arc::clone(name),
-                                print: states[Usage::Print],
-                                view: states[Usage::View],
-                                elements: groups.into_iter().flatten().collect(),
+                    layers: framed
+                        .into_iter()
+                        .flatten()
+                        .chain(linework)
+                        .chain(annotation)
+                        .map(|pages::Layer { name, elements, .. }| (name, elements))
+                        .into_group_map()
+                        .into_iter()
+                        .filter_map(|(name, groups)| {
+                            order.get(&name).map(|&(index, states)| {
+                                (index, pages::Layer { name, print: states[Usage::Print], view: states[Usage::View], elements: groups.into_iter().flatten().collect() })
                             })
                         })
+                        .sorted_by_key(|&(index, _)| index)
+                        .map(|(_, layer)| layer)
                         .collect(),
                     links: iter::chain(links, linked.into_iter().flatten()).chain(derived).collect(),
                     fields,

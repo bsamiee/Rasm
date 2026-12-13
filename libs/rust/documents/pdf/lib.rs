@@ -1,11 +1,23 @@
-#![feature(array_try_map, default_field_values, deref_patterns, error_reporter, float_conversions, gen_blocks, integer_casts, iterator_try_collect, try_blocks_heterogeneous)]
+#![feature(
+    array_try_map,
+    const_result_trait_fn,
+    const_trait_impl,
+    default_field_values,
+    deref_patterns,
+    error_reporter,
+    float_conversions,
+    integer_casts,
+    iterator_try_collect,
+    mut_restriction,
+    try_blocks_heterogeneous
+)]
 
 use core::borrow::Borrow;
 use core::cell::LazyCell;
-use core::fmt;
 use core::num::NonZero;
 use core::str::Utf8Error;
-use std::collections::{BTreeMap, HashSet};
+use core::{fmt, iter};
+use std::collections::BTreeMap;
 use std::error::Report;
 use std::sync::Arc;
 
@@ -13,6 +25,7 @@ use hayro::hayro_interpret::TransformExt as _;
 use hayro_syntax::object::dict::keys::{ID, KIDS, LAST_MODIFIED, PIECE_INFO, PRIVATE, STD_CF, USER_UNIT};
 use hayro_syntax::page::Page;
 use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use itertools::Either;
 use jiff::Timestamp;
 use krilla::configure::{Accessibility, Archival, ConfigurationError, Validators};
 use krilla::error::KrillaError;
@@ -29,17 +42,14 @@ use pdf_oxide::editor::{DocumentEditor, EncryptionAlgorithm, EncryptionConfig, S
 use pdf_oxide::encryption::generate_file_id;
 use pdf_oxide::ocr::OcrError;
 use rand::{CryptoRng, RngExt as _};
-use rasm_drawing::{LineworkError, Resolution, WidthError};
+use rasm_drawing::{LineworkError, Resolution};
 use rasn::error::{DecodeError, EncodeError};
 use rasn::types::Enumerated as _;
 use rasn_cms::tsp::PkiStatus;
 use secrecy::{ExposeSecret as _, SecretString};
+use typed_floats::InvalidNumber;
 use uom::si::linear_number_density::per_inch;
 use validated::Validated;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Fields = BTreeMap<Arc<str>, Arc<str>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,12 +78,10 @@ impl Document {
     }
 }
 
-#[derive(Debug, Clone, derive_more::AsRef)]
+#[derive(Debug, Clone)]
 pub struct OutputIntent {
-    #[as_ref([u8])]
-    data: Arc<[u8]>,
-    #[as_ref(ColorProfile)]
-    profile: Arc<ColorProfile>,
+    pub mut(self) data: Arc<[u8]>,
+    pub mut(self) profile: Arc<ColorProfile>,
     icc: ICCProfile<4>,
 }
 
@@ -169,7 +177,7 @@ pub enum PdfError {
     #[error(transparent)]
     Linework(#[from] LineworkError),
     #[error(transparent)]
-    Width(#[from] WidthError),
+    Width(InvalidNumber),
     #[error(transparent)]
     Svg(#[from] usvg::Error),
     #[error(transparent)]
@@ -276,7 +284,7 @@ where R: CryptoRng + ?Sized {
     }
 }
 
-pub fn fields(document: &Document, application: &str) -> Result<Vec<Fields>, PdfError> {
+pub fn fields(document: &Document, application: &str) -> Result<Vec<BTreeMap<Arc<str>, Arc<str>>>, PdfError> {
     let structure = structure(document)?;
     let path = [PIECE_INFO, application.as_bytes(), PRIVATE];
     let entry = |(key, value): (&Vec<u8>, &Object)| {
@@ -290,7 +298,7 @@ pub fn fields(document: &Document, application: &str) -> Result<Vec<Fields>, Pdf
             structure
                 .get_dictionary(page)
                 .and_then(|sheet| nested(&structure, sheet, &path))
-                .map_or_else(|error| Validated::fail(PdfError::from(error)), |found| found.into_iter().flat_map(Dictionary::iter).map(entry).collect::<Validated<Fields, _>>())
+                .map_or_else(|error| Validated::fail(PdfError::from(error)), |found| found.into_iter().flat_map(Dictionary::iter).map(entry).collect::<Validated<BTreeMap<_, _>, _>>())
                 .map_err(|errors| errors.into_nonempty_iter().map(|error| (Subject::Page(index), error)).collect())
         })
         .collect::<Validated<Vec<_>, _>>()
@@ -301,7 +309,7 @@ pub fn fields(document: &Document, application: &str) -> Result<Vec<Fields>, Pdf
 pub fn set_fields<I, F>(document: &Document, application: &str, pages: I, modified: Timestamp) -> Result<Document, PdfError>
 where
     I: IntoIterator<Item = (usize, F)>,
-    F: Borrow<Fields>,
+    F: Borrow<BTreeMap<Arc<str>, Arc<str>>>,
 {
     revised(document, |structure| {
         let sheets = structure.page_iter().collect::<Vec<_>>();
@@ -321,13 +329,14 @@ fn structure(document: &Document) -> Result<lopdf::Document, PdfError> {
 }
 
 fn plain(document: &Document) -> Result<Vec<u8>, PdfError> {
-    if lopdf::Document::load_metadata_mem(document.data().as_ref())?.encrypted {
-        let mut bytes = Vec::new();
-        structure(document)?.save_to(&mut bytes).map_err(lopdf::Error::from)?;
-        Ok(bytes)
-    } else {
-        Ok(document.data().as_ref().to_vec())
-    }
+    lopdf::Document::load_metadata_mem(document.data().as_ref())?
+        .encrypted
+        .then(|| {
+            let mut bytes = Vec::new();
+            structure(document)?.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+            Ok::<_, PdfError>(bytes)
+        })
+        .unwrap_or_else(|| Ok(document.data().as_ref().to_vec()))
 }
 
 fn engine(document: &Document) -> Result<PdfDocument, PdfError> { PdfDocument::from_bytes(plain(document)?).map_err(PdfError::from) }
@@ -408,57 +417,41 @@ fn nested<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, p
 
 fn leaves<K, F>(structure: &lopdf::Document, root: &Dictionary, list: &[u8], key: &F) -> Result<Vec<(K, Object)>, lopdf::Error>
 where F: Fn(&Object) -> Result<K, lopdf::Error> {
-    enum Step<'node> {
-        Node(&'node Dictionary),
-        Child(&'node Object),
-        Leave(ObjectId),
+    #[stacksafe::stacksafe]
+    fn walked<K, F>(structure: &lopdf::Document, node: &Dictionary, list: &[u8], key: &F, path: &imbl::HashSet<ObjectId>) -> Result<Vec<(K, Object)>, lopdf::Error>
+    where F: Fn(&Object) -> Result<K, lopdf::Error> {
+        let own = entry(structure, node, list)?
+            .map(Object::as_array)
+            .transpose()?
+            .into_iter()
+            .flat_map(|pairs| pairs.as_chunks::<2>().0)
+            .map(|[name, value]| key(name).map(|name| Either::Left(iter::once((name, value.clone())))));
+        let kids = entry(structure, node, KIDS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(|child| {
+            let id = child.as_reference()?;
+            (!path.contains(&id)).ok_or(lopdf::Error::ReferenceCycle(id))?;
+            walked(structure, structure.get_dictionary(id)?, list, key, &path.update(id)).map(|nested| Either::Right(nested.into_iter()))
+        });
+        itertools::Itertools::flatten_ok(own.chain(kids)).try_collect()
     }
-    let mut found = Vec::new();
-    let mut active = HashSet::new();
-    let mut pending = vec![Step::Node(root)];
-    while let Some(step) = pending.pop() {
-        match step {
-            Step::Node(node) => {
-                entry(structure, node, list)?
-                    .map(Object::as_array)
-                    .transpose()?
-                    .into_iter()
-                    .flat_map(|pairs| pairs.as_chunks::<2>().0)
-                    .try_for_each(|[name, value]| key(name).map(|name| found.push((name, value.clone()))))?;
-                pending.extend(entry(structure, node, KIDS)?.map(Object::as_array).transpose()?.into_iter().flatten().rev().map(Step::Child));
-            }
-            Step::Child(child) => {
-                let id = child.as_reference()?;
-                active.insert(id).ok_or(lopdf::Error::ReferenceCycle(id))?;
-                pending.extend([Step::Leave(id), Step::Node(structure.get_dictionary(id)?)]);
-            }
-            Step::Leave(id) => {
-                active.remove(&id);
-            }
-        }
-    }
-    Ok(found)
+    walked(structure, root, list, key, &imbl::HashSet::new())
 }
 
-fn write_fields(structure: &mut lopdf::Document, application: &str, page: ObjectId, fields: &Fields, modified: Timestamp) -> Result<(), lopdf::Error> {
+fn write_fields(structure: &mut lopdf::Document, application: &str, page: ObjectId, fields: &BTreeMap<Arc<str>, Arc<str>>, modified: Timestamp) -> Result<(), lopdf::Error> {
     let application = application.as_bytes();
     let stamp = || Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
-    let mut pieces = nested(structure, structure.get_dictionary(page)?, &[PIECE_INFO])?.cloned().unwrap_or_default();
+    let pieces = nested(structure, structure.get_dictionary(page)?, &[PIECE_INFO])?.cloned().unwrap_or_default();
     let written = (!fields.is_empty()).then(|| dictionary! { LAST_MODIFIED => stamp(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() });
-    if pieces.remove(application).is_none() && written.is_none() {
-        return Ok(());
+    match (pieces.has(application), written) {
+        (false, None) => Ok(()),
+        (true, written) | (false, written @ Some(_)) => {
+            let kept = pieces.into_iter().filter(|(key, _)| key.as_slice() != application).chain(written.map(|data| (application.to_vec(), Object::Dictionary(data)))).collect::<Dictionary>();
+            let sheet = structure.get_dictionary_mut(page)?;
+            sheet.remove(PIECE_INFO);
+            sheet.as_hashmap_mut().extend((!kept.is_empty()).then(|| (PIECE_INFO.to_vec(), Object::Dictionary(kept))));
+            sheet.set(LAST_MODIFIED, stamp());
+            Ok(())
+        }
     }
-    if let Some(data) = written {
-        pieces.set(application, data);
-    }
-    let sheet = structure.get_dictionary_mut(page)?;
-    if pieces.is_empty() {
-        sheet.remove(PIECE_INFO);
-    } else {
-        sheet.set(PIECE_INFO, pieces);
-    }
-    sheet.set(LAST_MODIFIED, stamp());
-    Ok(())
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

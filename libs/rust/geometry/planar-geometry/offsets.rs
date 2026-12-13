@@ -23,13 +23,12 @@ pub fn parallel(
 }
 
 pub fn region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
-    let shape = region.as_ref();
+    let shape = &region.shape;
     let Shape { ccw_plines: bodies, cw_plines: holes, .. } = shape;
     let (reach, signed) = (tolerance.get(), distance.get());
-    let (positive, negative): (Vec<_>, Vec<_>) = iter::chain(bodies, holes)
+    let (positive, negative): (Vec<_>, Vec<_>) = iter::chain(bodies.iter().map(|ring| (PlineOrientation::CounterClockwise, ring)), holes.iter().map(|ring| (PlineOrientation::Clockwise, ring)))
         .enumerate()
-        .flat_map(|(parent, ring)| {
-            let role = if parent < bodies.len() { PlineOrientation::CounterClockwise } else { PlineOrientation::Clockwise };
+        .flat_map(|(parent, (role, ring))| {
             let shrinking = (signed > 0.0) == (role == PlineOrientation::CounterClockwise);
             offset(ring, distance, tolerance, TouchingLoopBehavior::Separate, CoincidentSegmentBehavior::Preserve)
                 .into_iter()

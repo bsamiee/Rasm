@@ -4,7 +4,6 @@ use core::num::NonZero;
 use core::range::RangeInclusive;
 
 use approx::assert_abs_diff_eq;
-use nalgebra::convert;
 use ndarray::{Array1, Array2, Axis, arr1, arr2};
 use num_complex::Complex;
 use proptest::collection::vec;
@@ -19,7 +18,7 @@ use crate::{band, close, complex_close, rate, series};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn dft(samples: &[Complex<f64>], cycles: f64) -> Complex<f64> { samples.iter().enumerate().map(|(index, &sample)| sample * Complex::cis(-TAU * cycles * convert::<usize, f64>(index))).sum() }
+fn dft(samples: &[Complex<f64>], cycles: f64) -> Complex<f64> { samples.iter().enumerate().map(|(index, &sample)| sample * Complex::cis(-TAU * cycles * index as f64)).sum() }
 
 #[rstest]
 #[case(1)]
@@ -27,11 +26,11 @@ fn dft(samples: &[Complex<f64>], cycles: f64) -> Complex<f64> { samples.iter().e
 #[case(7)]
 #[case(8)]
 fn transforms_match_direct_dft_and_dct(#[case] length: usize) -> Result<(), SpectraError> {
-    let size = convert::<usize, f64>(length);
-    let input = Array1::from_shape_fn(length, |index| convert::<usize, f64>(index).sin() + 0.4);
+    let size = length as f64;
+    let input = Array1::from_shape_fn(length, |index| (index as f64).sin() + 0.4);
     let complex = input.mapv(Complex::from);
     let data = complex.to_vec();
-    let expected = Vec::from_fn(length, |bin| dft(&data, convert::<usize, f64>(bin) / size));
+    let expected = Vec::from_fn(length, |bin| dft(&data, bin as f64 / size));
     let full = fourier(&complex, [Axis(0)], Forward)?;
     complex_close(full.iter().copied(), expected.iter().copied(), 1.0e-11);
     complex_close(fourier(&full, [Axis(0)], Inverse)?, complex, 1.0e-11);
@@ -42,7 +41,7 @@ fn transforms_match_direct_dft_and_dct(#[case] length: usize) -> Result<(), Spec
     let dct = cosine(&input, [Axis(0)], Forward)?;
     close(
         dct.iter().copied(),
-        (0..length).map(|bin| 2.0 * input.iter().enumerate().map(|(sample, value)| value * (PI * (convert::<usize, f64>(sample) + 0.5) * convert::<usize, f64>(bin) / size).cos()).sum::<f64>()),
+        (0..length).map(|bin| 2.0 * input.iter().enumerate().map(|(sample, value)| value * (PI * (sample as f64 + 0.5) * bin as f64 / size).cos()).sum::<f64>()),
         1.0e-11,
     );
     close(cosine(&dct, [Axis(0)], Inverse)?, input, 1.0e-11);
@@ -57,7 +56,7 @@ fn real_fft_inversion_and_parseval(#[strategy = vec(-20.0_f64..20.0, 1..65)] val
     let reconstructed = signal(&bins, Axis(0), length, [])?;
     close(reconstructed, input.iter().copied(), 1.0e-11);
     let energy = bins.iter().enumerate().map(|(index, bin)| if index == 0 || index * 2 == length { bin.norm_sqr() } else { 2.0 * bin.norm_sqr() }).sum::<f64>();
-    assert_abs_diff_eq!(energy / convert::<usize, f64>(length), input.dot(&input), epsilon = 1.0e-10);
+    assert_abs_diff_eq!(energy / length as f64, input.dot(&input), epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -67,7 +66,7 @@ fn two_dimensional_fft_matches_separable_direct_transform() -> Result<(), Spectr
     let actual = spectrum(&real, Axis(1), [Axis(0)])?;
     let expected = Array2::from_shape_fn((2, 2), |(row, column)| {
         real.indexed_iter()
-            .map(|((sample_row, sample_column), &value)| value * Complex::cis(-TAU * (convert::<usize, f64>(row * sample_row) / 2.0 + convert::<usize, f64>(column * sample_column) / 3.0)))
+            .map(|((sample_row, sample_column), &value)| value * Complex::cis(-TAU * ((row * sample_row) as f64 / 2.0 + (column * sample_column) as f64 / 3.0)))
             .sum()
     });
     assert_eq!(actual.dim(), (2, 2), "half spectrum shape on axis 1");

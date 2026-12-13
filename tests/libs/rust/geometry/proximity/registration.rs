@@ -13,6 +13,7 @@ use proptest::{prop_assert, property_test};
 use rasm_proximity::{Assembly, Cloud, Icp, Kernel, Metric, Neighborhood, ProximityError, Shortfall, Target, fit, register};
 use rasm_stats::OpenUnitInterval;
 use rstest::rstest;
+use typed_floats::as_const;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
 use crate::{Failure, Missing};
@@ -41,7 +42,7 @@ fn kabsch_fit_recovers_exact_rigid_isometry_with_positive_determinant(
 ) -> Result<(), TestCaseError> {
     let source = sample_grid();
     let truth = Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::new(rx, ry, rz)));
-    let pairs = iter::zip(&source, weights).map(|(&pt, weight)| Ok((pt, truth * pt, StrictlyPositiveFinite::try_from(weight)?))).collect::<Result<Vec<_>, TestCaseError>>()?;
+    let pairs = iter::zip(&source, weights).map(|(&pt, weight)| StrictlyPositiveFinite::try_from(weight).map(|weight| (pt, truth * pt, weight))).collect::<Result<Vec<_>, _>>()?;
     let recovered = fit(&pairs).ok_or_else(|| TestCaseError::fail("nondegenerate cloud fits"))?;
     let det = recovered.rotation.to_rotation_matrix().matrix().determinant();
     prop_assert!((det - 1.0).abs() < 1.0e-12, "proper rotation determinant: {}", det);
@@ -59,7 +60,7 @@ fn kabsch_fit_recovers_exact_rigid_isometry_with_positive_determinant(
 #[case::coincident(vec![Point3::origin();4])]
 #[case::collinear(vec![Point3::origin(),Point3::new(1.0,0.0,0.0),Point3::new(2.0,0.0,0.0)])]
 fn kabsch_refuses_underconstrained_rigid_transform(#[case] points: Vec<Point3<f64>>) -> Result<(), Failure> {
-    let weight = StrictlyPositiveFinite::try_from(1.0)?;
+    let weight = as_const!(StrictlyPositiveFinite, 1.0);
     let translation = Vector3::new(0.5, 1.0, 2.0);
     assert_eq!(fit(points.into_iter().map(|point| (point, point + translation, weight))), None);
     Ok(())
@@ -67,7 +68,7 @@ fn kabsch_refuses_underconstrained_rigid_transform(#[case] points: Vec<Point3<f6
 
 #[test]
 fn kabsch_reflection_is_replaced_by_minimum_proper_rotation() -> Result<(), Failure> {
-    let weight = StrictlyPositiveFinite::try_from(1.0)?;
+    let weight = as_const!(StrictlyPositiveFinite, 1.0);
     let corners = [Point3::new(1.0, 0.0, 0.0), Point3::new(-1.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0), Point3::new(0.0, -2.0, 0.0), Point3::new(0.0, 0.0, 3.0), Point3::new(0.0, 0.0, -3.0)];
     let mirrored = corners.map(|point| (point, Point3::new(-point.x, point.y, point.z), weight));
     let proper = fit(mirrored).ok_or(Failure::Missing(Missing::ProperRotation))?;
@@ -87,19 +88,21 @@ fn icp_converges_on_first_iteration_for_exact_fit(#[case] kernel: Option<fn(Stri
     let truth = Isometry3::from_parts(Translation3::new(0.15, -0.1, 0.08), UnitQuaternion::from_scaled_axis(Vector3::new(0.05, -0.04, 0.03)));
     let target = source.iter().map(|point| truth * point).collect::<Vec<_>>();
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or(Failure::Missing(Missing::Target))?)?;
-    let scale = StrictlyPositiveFinite::try_from(1.0e-6)?;
-    let mut registrations = register(
+    let scale = as_const!(StrictlyPositiveFinite, 1.0e-6);
+    let [result]: [_; 1] = register(
         Target::Cloud(&target),
         NESlice::try_from_slice(&source).ok_or(Failure::Missing(Missing::Source))?,
         truth,
         Icp { iterations: NonZero::<usize>::MIN, tolerance: OpenUnitInterval::try_new(1.0e-6)?, kernel: kernel.map(|kernel| kernel(scale)), .. },
-    );
-    let result = registrations.next().ok_or(Failure::Missing(Missing::FirstRegistration))??;
+    )
+    .collect::<Vec<_>>()
+    .try_into()
+    .map_err(|_| Failure::Missing(Missing::FirstRegistration))?;
+    let result = result?;
     assert_eq!((result.iterations.get(), result.matched.get(), result.converged), (1, source.len(), true));
     assert_abs_diff_eq!(result.rms, 0.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!((result.pose.translation.vector - truth.translation.vector).norm(), 0.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(result.pose.rotation.angle_to(&truth.rotation), 0.0, epsilon = 1.0e-12);
-    assert_matches!(registrations.next(), None);
     Ok(())
 }
 
@@ -111,19 +114,17 @@ fn cloud_icp_recovers_pose_from_nearby_initial_guess(
     #[strategy = -0.05_f64..0.05] rx: f64,
     #[strategy = -0.05_f64..0.05] ry: f64,
     #[strategy = -0.05_f64..0.05] rz: f64,
-    #[strategy = proptest::bool::ANY] plane: bool,
+    #[strategy = proptest::sample::select(vec![Metric::Point, Metric::Plane(Neighborhood::Nearest { max_qty: const { NonZero::new(6).unwrap() } })])] metric: Metric,
 ) -> Result<(), TestCaseError> {
     let source = sample_grid();
     let truth = Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::new(rx, ry, rz)));
     let target = source.iter().map(|point| truth * point).collect::<Vec<_>>();
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or_else(|| TestCaseError::fail("target"))?)?;
-    let max_qty = NonZero::new(6).ok_or_else(|| TestCaseError::fail("nonzero neighbors"))?;
-    let metric = if plane { Metric::Plane(Neighborhood::Nearest { max_qty }) } else { Metric::Point };
     let results = register(
         Target::Cloud(&target),
         NESlice::try_from_slice(&source).ok_or_else(|| TestCaseError::fail("source"))?,
         Isometry3::identity(),
-        Icp { iterations: NonZero::new(40).ok_or_else(|| TestCaseError::fail("iterations"))?, tolerance: OpenUnitInterval::try_new(1.0e-10)?, metric, .. },
+        Icp { iterations: const { NonZero::new(40).unwrap() }, tolerance: OpenUnitInterval::try_new(1.0e-10)?, metric, .. },
     )
     .collect::<Result<Vec<_>, _>>()
     .map_err(Failure::from)?;
@@ -170,7 +171,7 @@ fn robust_icp_recovers_pose_despite_a_remote_outlier(#[case] overlap: f64, #[cas
     let target_points = source.iter().map(|point| truth * point).collect::<Vec<_>>();
     let target = Cloud::new(&NESlice::try_from_slice(&target_points).ok_or(Failure::Missing(Missing::Target))?)?;
     let contaminated = source.iter().copied().chain([Point3::new(50.0, 50.0, 50.0)]).collect::<Vec<_>>();
-    let scale = StrictlyPositiveFinite::try_from(0.5)?;
+    let scale = as_const!(StrictlyPositiveFinite, 0.5);
     let result = register(
         Target::Cloud(&target),
         NESlice::try_from_slice(&contaminated).ok_or(Failure::Missing(Missing::Source))?,
@@ -225,14 +226,14 @@ fn icp_reports_shortfall_in_iteration_one(#[case] initial: Isometry3<f64>, #[cas
     let points = [Point3::origin(), Point3::new(1.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)];
     let slice = NESlice::try_from_slice(&points).ok_or(Failure::Missing(Missing::Line))?;
     let cloud = Cloud::new(&slice)?;
-    let mut results = register(
+    let results = register(
         Target::Cloud(&cloud),
         slice,
         initial,
-        Icp { iterations: const { NonZero::new(3).unwrap() }, tolerance: OpenUnitInterval::try_new(1.0e-6)?, max_correspondence_distance: Some(PositiveFinite::try_from(0.01)?), .. },
-    );
-    assert_matches!(results.next(),Some(Err(errors)) if matches!(errors.as_ref(),[ProximityError::Unfitted {iteration,shortfall}] if iteration.get()==1 && *shortfall==expected));
-    assert_matches!(results.next(), None);
+        Icp { iterations: const { NonZero::new(3).unwrap() }, tolerance: OpenUnitInterval::try_new(1.0e-6)?, max_correspondence_distance: Some(as_const!(PositiveFinite, 0.01)), .. },
+    )
+    .collect::<Vec<_>>();
+    assert_matches!(results.as_slice(), [Err(errors)] if matches!(errors.as_ref(), [ProximityError::Unfitted { iteration, shortfall }] if iteration.get() == 1 && *shortfall == expected));
     Ok(())
 }
 
@@ -242,8 +243,7 @@ fn icp_rejects_nonfinite_initial_pose_before_correspondence() -> Result<(), Fail
     let slice = NESlice::try_from_slice(&points).ok_or(Failure::Missing(Missing::Points))?;
     let cloud = Cloud::new(&slice)?;
     let initial = Isometry3::translation(f64::INFINITY, 0.0, 0.0);
-    let mut result = register(Target::Cloud(&cloud), slice, initial, Icp { iterations: NonZero::<usize>::MIN, tolerance: OpenUnitInterval::try_new(1.0e-6)?, .. });
-    assert_matches!(result.next(),Some(Err(errors)) if matches!(errors.as_ref(),[ProximityError::Pose {pose}] if pose.translation.vector.x.is_infinite()));
-    assert_matches!(result.next(), None);
+    let results = register(Target::Cloud(&cloud), slice, initial, Icp { iterations: NonZero::<usize>::MIN, tolerance: OpenUnitInterval::try_new(1.0e-6)?, .. }).collect::<Vec<_>>();
+    assert_matches!(results.as_slice(), [Err(errors)] if matches!(errors.as_ref(), [ProximityError::Pose { pose }] if pose.translation.vector.x.is_infinite()));
     Ok(())
 }

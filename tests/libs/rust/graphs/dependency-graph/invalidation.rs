@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nonempty_collections::NEBTreeSet;
 use petgraph::Direction;
+use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use proptest::property_test;
 use rasm_dependency_graph::{DependencyError, Outcome, Refusal, evaluation, propagate, reach};
@@ -51,79 +52,76 @@ fn propagation_matches_reachability_lattice_with_requested_slice_dirty_and_outst
     let count = dirty.len();
     let pairs = (0..count).flat_map(|source| (source + 1..count).map(move |target| (source, target)));
     let linked = Vec::from_iter(pairs.zip(&edges).filter(|(_, linked)| **linked).map(|(pair, _)| pair));
-    let mut graph = StableDiGraph::<(), ()>::new();
-    let nodes = Vec::from_iter(iter::repeat_with(|| graph.add_node(())).take(count));
-    graph.extend_with_edges(linked.iter().map(|&(source, target)| (nodes[source], nodes[target])));
+    let graph = StableDiGraph::<(), ()>::from_elements(iter::repeat_n(Element::Node { weight: () }, count).chain(linked.iter().map(|&(source, target)| Element::Edge { source, target, weight: () })));
     let network = evaluation(graph)?;
-    let marked = Vec::from_iter(dirty.iter().enumerate().filter(|(_, flag)| **flag).map(|(node, _)| nodes[node]));
-    let requested_vec: Option<Vec<NodeIndex>> = requested_mask.as_ref().map(|mask| mask.iter().enumerate().filter(|(_, flag)| **flag).map(|(node, _)| nodes[node]).collect());
+    let marked = Vec::from_iter(dirty.iter().enumerate().filter(|(_, flag)| **flag).map(|(node, _)| NodeIndex::new(node)));
+    let requested_vec: Option<Vec<NodeIndex>> = requested_mask.as_ref().map(|mask| mask.iter().enumerate().filter(|(_, flag)| **flag).map(|(node, _)| NodeIndex::new(node)).collect());
     let (ran, deferred_dirty, outstanding_map) = propagate(&network, marked, requested_vec.as_deref(), |mut propagation, mut ready| {
-        let mut ran = Vec::new();
-        while let Some(next) = ready.pop() {
-            let node = next.node().index();
-            ran.push(node);
-            ready.extend(propagation.finish(next, outcomes[node]));
+        let ran = gen {
+            while let Some(next) = ready.pop() {
+                let node = next.node.index();
+                yield node;
+                ready.extend(propagation.finish(next, outcomes[node]));
+            }
         }
+        .collect::<Vec<_>>();
         let deferred: BTreeSet<usize> = propagation.dirty().map(NodeIndex::index).collect();
         let outstanding: BTreeMap<usize, Outcome> = propagation.outstanding().map(|(node, out)| (node.index(), out)).collect();
         (ran, deferred, outstanding)
     })?;
 
-    let mut downstream = vec![false; count];
-    for node in 0..count {
-        if dirty[node] || linked.iter().any(|&(source, target)| target == node && downstream[source]) {
-            downstream[node] = true;
-        }
-    }
+    let downstream = (0..count).fold(Vec::new(), |downstream: Vec<bool>, node| {
+        let reached = dirty[node] || linked.iter().any(|&(source, target)| target == node && downstream[source]);
+        downstream.into_iter().chain([reached]).collect()
+    });
     let upstream = requested_mask.as_ref().map(|mask| {
-        let mut up = mask.clone();
-        for node in (0..count).rev() {
-            if linked.iter().any(|&(source, target)| source == node && up[target]) {
-                up[node] = true;
-            }
-        }
-        up
+        (0..count).rev().fold(Vec::new(), |later: Vec<bool>, node| {
+            let reached = mask[node] || linked.iter().any(|&(source, target)| source == node && later[target - node - 1]);
+            iter::chain([reached], later).collect::<Vec<_>>()
+        })
     });
     let member = Vec::from_fn(count, |node| downstream[node] && upstream.as_ref().is_none_or(|up| up[node]));
 
-    let mut received: Vec<Option<Outcome>> = Vec::with_capacity(count);
-    let mut runs = Vec::with_capacity(count);
-    for node in 0..count {
-        if !member[node] {
-            runs.push(false);
-            received.push(None);
-            continue;
-        }
-        let inputs = linked.iter().filter(|&&(source, target)| target == node && member[source]).filter_map(|&(source, _)| received[source]);
-        let start = dirty[node].then_some(Outcome::Changed);
-        let reached = inputs.fold(start, |held, input| Some(held.map_or(input, |held| stronger(held, input))));
-        let run = reached == Some(Outcome::Changed);
-        runs.push(run);
-        received.push(reached.map(|reached| match reached {
-            Outcome::Changed => outcomes[node],
-            Outcome::Failed | Outcome::Unchanged => reached,
-        }));
-    }
+    let (runs, received): (Vec<bool>, Vec<Option<Outcome>>) = (0..count)
+        .fold(Vec::new(), |settled: Vec<(bool, Option<Outcome>)>, node| {
+            let reached = member[node]
+                .then(|| {
+                    linked
+                        .iter()
+                        .filter(|&&(source, target)| target == node && member[source])
+                        .filter_map(|&(source, _)| settled[source].1)
+                        .fold(dirty[node].then_some(Outcome::Changed), |held, input| Some(held.map_or(input, |held| stronger(held, input))))
+                })
+                .flatten();
+            let entry = (
+                reached == Some(Outcome::Changed),
+                reached.map(|reached| match reached {
+                    Outcome::Changed => outcomes[node],
+                    Outcome::Failed | Outcome::Unchanged => reached,
+                }),
+            );
+            settled.into_iter().chain([entry]).collect()
+        })
+        .into_iter()
+        .unzip();
 
     let expected_runs: BTreeSet<usize> = (0..count).filter(|&node| runs[node]).collect();
     proptest::prop_assert_eq!(BTreeSet::from_iter(ran.iter().copied()), expected_runs, "exact set of executed nodes");
     proptest::prop_assert_eq!(ran.len(), BTreeSet::from_iter(ran.iter().copied()).len(), "no node executes twice");
 
-    let mut expected_deferred: BTreeSet<usize> = (0..count).filter(|&node| dirty[node] && !member[node]).collect();
-    for &(source, target) in &linked {
-        if member[source] && !member[target] && received[source] == Some(Outcome::Changed) {
-            expected_deferred.insert(target);
-        }
-    }
+    let expected_deferred: BTreeSet<usize> = (0..count)
+        .filter(|&node| dirty[node] && !member[node])
+        .chain(linked.iter().filter(|&&(source, target)| member[source] && !member[target] && received[source] == Some(Outcome::Changed)).map(|&(_, target)| target))
+        .collect();
     proptest::prop_assert_eq!(deferred_dirty, expected_deferred, "deferred dirty boundary matches reference model");
 
     let expected_outstanding: BTreeMap<usize, Outcome> = (0..count).filter(|&node| member[node] && received[node] == Some(Outcome::Failed)).map(|node| (node, Outcome::Failed)).collect();
     proptest::prop_assert_eq!(outstanding_map, expected_outstanding, "outstanding failed nodes match reference model");
 
-    let mut below = vec![BTreeSet::<usize>::new(); count];
-    for node in (0..count).rev() {
-        below[node] = BTreeSet::from_iter(linked.iter().filter(|&&(source, _)| source == node).flat_map(|&(_, target)| iter::once(target).chain(below[target].iter().copied())));
-    }
+    let below = (0..count).rev().fold(Vec::new(), |later: Vec<BTreeSet<usize>>, node| {
+        let reached = BTreeSet::from_iter(linked.iter().filter(|&&(source, _)| source == node).flat_map(|&(_, target)| iter::once(target).chain(later[target - node - 1].iter().copied())));
+        iter::chain([reached], later).collect()
+    });
     let position = |node: usize| ran.iter().position(|&item| item == node);
     let ordered = (0..count)
         .flat_map(|above| below[above].iter().map(move |&under| (above, under)))

@@ -19,6 +19,7 @@ bench   = false
 
 [dependencies]
 papaya                             = { workspace = true, public = true }
+stacksafe                          = { workspace = true }
 rayon                              = { workspace = true, public = true }
 thiserror                          = { workspace = true }
 validated                          = { workspace = true, public = true }

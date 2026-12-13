@@ -43,22 +43,21 @@ fn main() -> ExitCode {
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }, mut signals| {
-            if fail_start {
+        async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }, mut signals| match fail_start {
+            true => {
                 tracing::error!("fixture refuses to start");
-                return Ok::<_, NEVec<CommandError>>(ExitCode::from(7));
+                Ok::<_, NEVec<CommandError>>(ExitCode::from(7))
             }
-            let running = match Fixture::new(speaks).serve(rmcp::transport::stdio()).await {
-                Ok(running) => running,
+            false => match Fixture::new(speaks).serve(rmcp::transport::stdio()).await {
                 Err(error) => {
                     tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");
-                    return Ok(ExitCode::from(4));
+                    Ok(ExitCode::from(4))
                 }
-            };
-            Ok(tokio::select! {
-                _ = signals.next() => ExitCode::SUCCESS,
-                () = running.waiting().then(|_| time::sleep(linger)) => ExitCode::SUCCESS,
-            })
+                Ok(running) => Ok(tokio::select! {
+                    _ = signals.next() => ExitCode::SUCCESS,
+                    () = running.waiting().then(|_| time::sleep(linger)) => ExitCode::SUCCESS,
+                }),
+            },
         },
     )
 }

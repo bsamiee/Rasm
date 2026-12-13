@@ -94,19 +94,19 @@ inline constexpr auto session_key_of = [](const rasm_rhino_session* _Nullable se
 auto pin_session(std::optional<Session_key> session) -> std::expected<std::shared_ptr<rasm_rhino_session>, Refusal>;
 
 template <typename Work>
-auto with_session(std::optional<Session_key> session, Work&& work [[clang::lifetimebound]]) noexcept {
-    return [session, &work](
-               auto&... inputs) { return pin_session(session).and_then([&](const std::shared_ptr<rasm_rhino_session>& held) { return std::invoke(std::forward<Work>(work), *held, inputs...); }); };
+auto with_session(const rasm_rhino_session* _Nullable session, Work&& work [[clang::lifetimebound]]) noexcept {
+    return [key = session_key_of(session), &work](
+               auto&... inputs) { return pin_session(key).and_then([&](const std::shared_ptr<rasm_rhino_session>& held) { return std::invoke(std::forward<Work>(work), *held, inputs...); }); };
 }
 
 template <typename... Lent, std::invocable<rasm_rhino_session&, Lent&...> Work>
-auto entry(std::optional<Session_key> session, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
+auto entry(const rasm_rhino_session* _Nullable session, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
     const Protected_region region;
     return boundary(with_session(session, std::forward<Work>(work)), lent...);
 }
 
 template <typename Out, typename... Lent, std::invocable<rasm_rhino_session&, Lent&...> Work>
-auto entry(std::optional<Session_key> session, std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
+auto entry(const rasm_rhino_session* _Nullable session, std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
     const Protected_region region;
     return boundary(out, with_session(session, std::forward<Work>(work)), lent...);
 }

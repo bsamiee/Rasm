@@ -1,3 +1,4 @@
+use core::num::NonZero;
 use core::{cmp, iter, mem};
 
 use calamine::{Data, Range};
@@ -25,10 +26,10 @@ pub fn fill(book: &mut Workbook, name: &str, block: &Range<Data>) -> Result<(), 
     let address = Some(defined.address()).filter(|address| is_address(address)).ok_or_else(|| refused(Refusal::Area))?;
     let mut lexer = Lexer::new(&address, LexerMode::A1, get_default_locale(), get_default_language());
     let (sheet_name, spans) = match (lexer.next_token(), lexer.next_token()) {
-        (TokenType::Reference { sheet: Some(sheet), row: row @ 1.., column, .. }, TokenType::EOF) => (sheet, [[row, row], [column, column]]),
-        (TokenType::Range { sheet: Some(sheet), left, right }, TokenType::EOF) if left.row.min(right.row) > 0 => (sheet, [[left.row, right.row], [left.column, right.column]]),
-        _ => return Err(refused(Refusal::Area)),
-    };
+        (TokenType::Reference { sheet: Some(sheet), row: row @ 1.., column, .. }, TokenType::EOF) => Ok((sheet, [[row, row], [column, column]])),
+        (TokenType::Range { sheet: Some(sheet), left, right }, TokenType::EOF) if left.row.min(right.row) > 0 => Ok((sheet, [[left.row, right.row], [left.column, right.column]])),
+        _ => Err(refused(Refusal::Area)),
+    }?;
     let [[first_row, last_row], [first_column, last_column]] = spans.map(|[start, end]| cmp::minmax(start, end).map(i32::cast_unsigned));
     let (row_span, column_span) = block.start().zip(block.end()).map_or_default(|((top, left), (bottom, right))| (bottom - top, right - left));
     (column_span <= last_column - first_column).ok_or_else(|| refused(Refusal::Width))?;
@@ -56,31 +57,34 @@ pub fn fill(book: &mut Workbook, name: &str, block: &Range<Data>) -> Result<(), 
     let extra = bottom - last_row;
     template.highest_row().max(last_row).checked_add(extra).filter(|row| is_valid_row(row.cast_signed())).ok_or_else(|| refused(Refusal::Height))?;
     let styles = (first_column..=last_column).filter_map(|column| template.cell((column, first_row)).map(|cell| (column, cell.style().clone()))).collect::<Vec<_>>();
-    if extra > 0 {
-        book.insert_new_row(&sheet_name, last_row, extra)?;
-    }
+    NonZero::new(extra)
+        .map(|grown| -> Result<(), WorkbooksError> {
+            book.insert_new_row(&sheet_name, last_row, grown.get())?;
+            let names = match scope {
+                Some(local_sheet) => book.sheet_mut(local_sheet)?.defined_names_mut(),
+                None => book.defined_names_mut(),
+            };
+            let renamed = names.get_mut(index).ok_or_else(|| refused(Refusal::Missing))?;
+            let stated = mem::take(renamed);
+            let corners = [(first_column, first_row), (last_column, bottom)].map(|(column, row)| coordinate_from_index_with_lock(column, row, true, true));
+            renamed.set_name(stated.name()).set_address(join_address(&sheet_name, &corners.join(":"))).set_hidden(stated.hidden());
+            stated.has_local_sheet_id().then(|| renamed.set_local_sheet_id(stated.local_sheet_id()));
+            Ok(())
+        })
+        .transpose()?;
     let sheet = book.sheet_by_name_mut(&sheet_name)?;
-    for (row, (column, style)) in (last_row..bottom).flat_map(|row| styles.iter().map(move |styled| (row, styled))) {
+    (last_row..bottom).flat_map(|row| styles.iter().map(move |styled| (row, styled))).for_each(|(row, (column, style))| {
         sheet.cell_mut((*column, row)).set_style(style.clone());
-    }
-    for (_, cell) in sheet.collection_to_hashmap_mut().iter_mut().filter(|&(&(row, column), _)| (first_row..=bottom).contains(&row) && (first_column..=last_column).contains(&column)) {
-        cell.set_blank();
-    }
-    for ((row, column), value) in values {
+    });
+    sheet
+        .collection_to_hashmap_mut()
+        .iter_mut()
+        .filter(|&(&(row, column), _)| (first_row..=bottom).contains(&row) && (first_column..=last_column).contains(&column))
+        .for_each(|(_, cell)| {
+            cell.set_blank();
+        });
+    values.into_iter().for_each(|((row, column), value)| {
         sheet.cell_mut((column, row)).set_cell_value(value);
-    }
-    if extra > 0 {
-        let names = match scope {
-            Some(local_sheet) => book.sheet_mut(local_sheet)?.defined_names_mut(),
-            None => book.defined_names_mut(),
-        };
-        let grown = names.get_mut(index).ok_or_else(|| refused(Refusal::Missing))?;
-        let stated = mem::take(grown);
-        let corners = [(first_column, first_row), (last_column, bottom)].map(|(column, row)| coordinate_from_index_with_lock(column, row, true, true));
-        grown.set_name(stated.name()).set_address(join_address(&sheet_name, &corners.join(":"))).set_hidden(stated.hidden());
-        if stated.has_local_sheet_id() {
-            grown.set_local_sheet_id(stated.local_sheet_id());
-        }
-    }
+    });
     Ok(())
 }

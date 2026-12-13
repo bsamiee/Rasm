@@ -123,7 +123,7 @@ where
     };
     let (head, head_bytes) = match main_layer {
         Some(layer) => (layer, None),
-        None => retrieved(0, main.clone()).await.map(|(.., layer, bytes)| (layer, Some(bytes))).map_err(NEVec::new)?,
+        None => retrieved(0, main.clone()).await.map(|(.., layer, bytes)| (layer, Some(bytes)))?,
     };
     let mut declared = IndexSet::from([main.clone()]);
     let (head_targets, head_refused) = imported(&mut declared, &main, &head.imports);

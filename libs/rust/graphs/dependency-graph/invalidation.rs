@@ -3,14 +3,13 @@ use core::marker::PhantomData;
 use std::collections::BTreeSet;
 
 use petgraph::Direction;
+use petgraph::acyclic::Acyclic;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use petgraph::visit::{Dfs, NodeIndexable as _, Reversed, VisitMap as _, Visitable, Walker as _};
 
-use crate::{DependencyError, Evaluation, acyclic, at, dense, entries, present};
+use crate::{DependencyError, acyclic, at, dense, entries, present};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Outcome {
@@ -23,13 +22,8 @@ pub enum Outcome {
 
 #[derive(Debug)]
 pub struct Ready<'id> {
-    node: NodeIndex,
-    brand: Brand<'id>,
-}
-
-impl Ready<'_> {
-    #[must_use]
-    pub const fn node(&self) -> NodeIndex { self.node }
+    pub mut(self) node: NodeIndex,
+    brand: PhantomData<fn(&'id ()) -> &'id ()>,
 }
 
 #[derive(Debug)]
@@ -37,7 +31,7 @@ pub struct Propagation<'graph, 'id, N, E> {
     graph: &'graph StableDiGraph<N, E>,
     pending: Vec<Option<(usize, Outcome)>>,
     dirty: BTreeSet<NodeIndex>,
-    brand: Brand<'id>,
+    brand: PhantomData<fn(&'id ()) -> &'id ()>,
 }
 
 impl<'id, N, E> Propagation<'_, 'id, N, E> {
@@ -51,9 +45,8 @@ impl<'id, N, E> Propagation<'_, 'id, N, E> {
     pub fn dirty(&self) -> impl Iterator<Item = NodeIndex> { self.dirty.iter().copied() }
 
     fn settle(&mut self, node: NodeIndex, outcome: Outcome) -> Vec<NodeIndex> {
-        if let Some(slot) = self.pending.get_mut(node.index()) {
-            *slot = slot.filter(|_| outcome == Outcome::Failed).map(|(inputs, _)| (inputs, outcome));
-        }
+        let slot = &mut self.pending[node.index()];
+        *slot = slot.filter(|_| outcome == Outcome::Failed).map(|(inputs, _)| (inputs, outcome));
         let graph = self.graph;
         graph
             .neighbors_directed(node, Direction::Outgoing)
@@ -72,21 +65,22 @@ impl<'id, N, E> Propagation<'_, 'id, N, E> {
     }
 
     fn advance(&mut self, mut released: Vec<NodeIndex>) -> Vec<Ready<'id>> {
-        let mut ready = Vec::new();
-        while let Some(node) = released.pop() {
-            match at(&self.pending, node) {
-                Some((_, Outcome::Changed)) => ready.push(Ready { node, brand: PhantomData }),
-                Some((_, received @ (Outcome::Unchanged | Outcome::Failed))) => released.extend(self.settle(node, received)),
-                None => {}
+        gen move {
+            while let Some(node) = released.pop() {
+                match at(&self.pending, node) {
+                    Some((_, Outcome::Changed)) => yield Ready { node, brand: PhantomData },
+                    Some((_, received @ (Outcome::Unchanged | Outcome::Failed))) => released.extend(self.settle(node, received)),
+                    None => {}
+                }
             }
         }
-        ready
+        .collect()
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn reach<N, E>(evaluation: &Evaluation<N, E>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> Result<Evaluation<&N, &E>, DependencyError> {
+pub fn reach<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> Result<Acyclic<StableDiGraph<&N, &E>>, DependencyError> {
     let nodes = nodes.into_iter().collect::<Vec<_>>();
     present(evaluation, nodes.iter().copied())?;
     let discovered = walk(evaluation, nodes, direction);
@@ -94,7 +88,7 @@ pub fn reach<N, E>(evaluation: &Evaluation<N, E>, nodes: impl IntoIterator<Item 
 }
 
 pub fn propagate<'graph, N, E, R>(
-    evaluation: &'graph Evaluation<N, E>,
+    evaluation: &'graph Acyclic<StableDiGraph<N, E>>,
     dirty: impl IntoIterator<Item = NodeIndex>,
     requested: Option<&[NodeIndex]>,
     run: impl for<'id> FnOnce(Propagation<'graph, 'id, N, E>, Vec<Ready<'id>>) -> R,
@@ -119,10 +113,9 @@ pub fn propagate<'graph, N, E, R>(
 }
 
 fn walk<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> <StableDiGraph<N, E> as Visitable>::Map {
-    let mut search = Dfs::from_parts(nodes.into_iter().collect(), graph.visit_map());
+    let search = Dfs::from_parts(nodes.into_iter().collect(), graph.visit_map());
     match direction {
-        Direction::Outgoing => (&mut search).iter(graph).for_each(drop),
-        Direction::Incoming => (&mut search).iter(Reversed(graph)).for_each(drop),
+        Direction::Outgoing => search.iter(graph).map(NodeIndex::index).collect(),
+        Direction::Incoming => search.iter(Reversed(graph)).map(NodeIndex::index).collect(),
     }
-    search.discovered
 }

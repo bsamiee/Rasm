@@ -197,10 +197,10 @@ template <std::invocable<scene::Interaction&> Change>
 auto update_interaction(scene::List& list, scene::Clock::time_point now, Change&& change) -> void {
     scene::Interaction next = list.interaction;
     std::invoke(std::forward<Change>(change), next);
-    if (next != list.interaction) {
-        scene::enter(list, next, now);
+    std::ranges::for_each(next == list.interaction ? std::nullopt : std::optional{next}, [&](const scene::Interaction& changed) {
+        scene::enter(list, changed, now);
         scene::redraw(list);
-    }
+    });
 }
 
 // --- [KEYS]

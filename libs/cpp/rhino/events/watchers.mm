@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <boost/scope/scope_exit.hpp>
 #include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum.hpp>
@@ -158,7 +154,7 @@ public:
         auto posted = std::ranges::any_of(notice.listeners->rows, receives_posted) ? contain(nullptr, [&] { return std::make_unique<Notice>(std::move(notice)); }) : nullptr;
         const auto& raised = posted ? *posted : notice;
         synchronous([&] {
-            // The main queue cannot consume the notice until the synchronous observers return.
+            // Main queue consumes the notice only after the synchronous observers return
             std::ranges::for_each(borrowed(posted.get()), [&](const Notice&) { enqueue(std::move(posted)); });
             raised.send(Audience::observers);
         });
@@ -223,7 +219,7 @@ private:
     }
 
     Pending pending_{};
-    Event_gate gate_;
+    Unfair_lock gate_;
     Phase phase_{Phase::idle};
 
     static constinit Posted_events queue;

@@ -138,17 +138,17 @@ Remove repetition by raising the form of a test, in table order. State mechanics
 |  [05]   | Assertion lines on one concept | Domain assertion or matcher                | Message names concept or law broken |
 
 - Split cases that differ in kind into separate tables or tests, a mode column turns into branches inside the loop
-- Read installed runner's documentation and use its features before writing a helper: parametrization, subtests, fixtures, matchers with diffs, traces
+- Read installed runner's documentation and use its features before writing an assertion of your own: parametrization, subtests, fixtures, matchers with diffs, traces
 - Start builder defaults empty and let each test opt in to what decides its result
 
-Keep a helper that performs action and assertion together when every condition holds:
+Keep a domain assertion that performs action and assertion together when every condition holds:
 - Distinguishing input and expected value are literal arguments at each call site
-- One helper serves one kind of expected outcome, with no boolean or mode parameter
+- One domain assertion serves one kind of expected outcome, with no boolean or mode parameter
 - Failures are attributed to its calling test's line
 - Failure output beats a generic assertion's: a diff, a named law, or its input
 - Arguments that pass trivially are refused (one object given as each side of an equality check)
 
-Remove a helper that takes a flag, reads fixture fields in place of parameters, returns a boolean, or must be opened to learn which input ran.
+Remove a domain assertion that takes a flag, reads fixture fields in place of parameters, returns a boolean, or must be opened to learn which input ran.
 
 ## [07]-[INDEPENDENCE]
 

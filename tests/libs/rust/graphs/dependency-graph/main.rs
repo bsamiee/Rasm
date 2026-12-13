@@ -1,9 +1,13 @@
+#![feature(gen_blocks, iterator_try_collect)]
+
 use rasm_dependency_graph::DependencyError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 enum Missing {
+    CyclePath,
+    CycleRefusal,
     DiamondEdge,
 }
 

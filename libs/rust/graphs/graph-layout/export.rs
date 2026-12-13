@@ -16,9 +16,9 @@ use uom::si::length::{inch, point_computer};
 
 use crate::{Drawing, LayoutError, Placed, Routed};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-pub type Attributes<'weight> = Vec<(Cow<'static, str>, Cow<'weight, str>)>;
+const DIRECTEDNESS: [(&str, &str, &str); 2] = [("undirected", "graph", "--"), ("directed", "digraph", "->")];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -32,22 +32,19 @@ pub enum Format {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn write<N, E, Ty, W>(format: Format, node: impl Fn(&N) -> Attributes<'_>, edge: impl Fn(&E) -> Attributes<'_>, drawing: &Drawing<N, E, Ty>, mut writer: W) -> Result<(), LayoutError>
+pub fn write<N, E, Ty, W>(format: Format, node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, drawing: &Drawing<N, E, Ty>, mut writer: W) -> Result<(), LayoutError>
 where
     Ty: EdgeType,
     W: io::Write,
 {
     match format {
         Format::GraphMl => graphml(node, edge, drawing, writer),
-        Format::Dot(unit) => {
-            let document = dot(unit, node, edge, drawing)?;
-            write!(writer, "{document}")
-        }
+        Format::Dot(unit) => write!(writer, "{}", dot(unit, node, edge, drawing)?),
     }
     .map_err(|source| LayoutError::Export { format, source })
 }
 
-fn graphml<N, E, Ty, W>(node: impl Fn(&N) -> Attributes<'_>, edge: impl Fn(&E) -> Attributes<'_>, drawing: &Drawing<N, E, Ty>, writer: W) -> io::Result<()>
+fn graphml<N, E, Ty, W>(node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, drawing: &Drawing<N, E, Ty>, writer: W) -> io::Result<()>
 where
     Ty: EdgeType,
     W: io::Write,
@@ -75,7 +72,7 @@ where
         .enumerate()
         .map(|(index, key)| (key, format!("d{index}")))
         .collect::<BTreeMap<_, _>>();
-    let data = |xml: &mut Writer<W>, scope: &str, attributes: &Attributes<'_>| {
+    let data = |xml: &mut Writer<W>, scope: &str, attributes: &[(Cow<'static, str>, Cow<'_, str>)]| {
         attributes.iter().try_for_each(|(name, value)| xml.create_element("data").with_attribute(("key", keys[&(scope, name.as_ref())].as_str())).write_text_content(BytesText::new(value)).map(|_| ()))
     };
     let mut xml = Writer::new_with_indent(writer, b' ', 2);
@@ -87,7 +84,7 @@ where
                 xml.create_element("key").with_attributes([("id", id.as_str()), ("for", scope), ("attr.name", name), ("attr.type", "string")]).write_empty().map(|_| ())
             })?;
             xml.create_element("graph")
-                .with_attribute(("edgedefault", if graph.is_directed() { "directed" } else { "undirected" }))
+                .with_attribute(("edgedefault", DIRECTEDNESS[usize::from(graph.is_directed())].0))
                 .write_inner_content(|xml| {
                     graph.node_references().try_for_each(|(index, attributes)| {
                         xml.create_element("node").with_attribute(("id", format!("n{}", index.index()).as_str())).write_inner_content(|xml| data(xml, "node", attributes)).map(|_| ())
@@ -108,16 +105,33 @@ where
         .map(|_| ())
 }
 
-fn merged(geometry: impl IntoIterator<Item = (&'static str, String)>, attributes: Attributes<'_>) -> Attributes<'_> {
-    let mut kept = geometry.into_iter().filter(|&(key, _)| attributes.iter().all(|(name, _)| *name != key)).map(|(key, value)| (Cow::Borrowed(key), Cow::Owned(value))).collect::<Vec<_>>();
-    kept.extend(attributes);
-    kept
+fn merged(geometry: impl IntoIterator<Item = (&'static str, String)>, attributes: Vec<(Cow<'static, str>, Cow<'_, str>)>) -> Vec<(Cow<'static, str>, Cow<'_, str>)> {
+    let kept = geometry.into_iter().filter(|&(key, _)| attributes.iter().all(|(name, _)| *name != key)).map(|(key, value)| (Cow::Borrowed(key), Cow::Owned(value))).collect::<Vec<_>>();
+    kept.into_iter().chain(attributes).collect()
 }
 
-fn dot<N, E, Ty>(unit: Length, node: impl Fn(&N) -> Attributes<'_>, edge: impl Fn(&E) -> Attributes<'_>, drawing: &Drawing<N, E, Ty>) -> Result<impl fmt::Display, LayoutError>
+fn dot<N, E, Ty>(unit: Length, node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, drawing: &Drawing<N, E, Ty>) -> Result<impl fmt::Display, LayoutError>
 where Ty: EdgeType {
+    const ARROW_GAP: (&str, f64) = ("none", 0.5);
     const ARROW_LENGTH: f64 = 10.0;
+    const ARROW_MODIFIERS: [&str; 5] = ["o", "l", "r", "e", "half"];
     const ARROW_NORMAL: (&str, f64) = ("normal", 1.0);
+    const ARROW_SHAPES: [(&str, f64); 14] = [
+        ("invempty", 1.0),
+        ARROW_NORMAL,
+        ("crow", 1.0),
+        ("tee", 0.5),
+        ("box", 1.0),
+        ("diamond", 1.2),
+        ("dot", 0.8),
+        ARROW_GAP,
+        ("inv", 1.0),
+        ("vee", 1.0),
+        ("pen", 1.0),
+        ("mpty", 1.0),
+        ("curve", 1.0),
+        ("icurve", 1.0),
+    ];
     const DIRECTIONS: [(&str, [bool; 2]); 4] = [("forward", [false, true]), ("back", [true, false]), ("both", [true, true]), ("none", [false, false])];
     const POS: &str = "pos";
     fn quoted(text: &str) -> impl fmt::Display {
@@ -139,67 +153,47 @@ where Ty: EdgeType {
             )
         })
     }
-    fn listed(attributes: &Attributes<'_>) -> impl fmt::Display { attributes.iter().format_with(", ", |(key, value), sink| sink(&format_args!("{}={}", quoted(key), quoted(value)))) }
-    fn arrow(name: &str) -> f64 {
-        const ARROW_GAP: (&str, f64) = ("none", 0.5);
-        const ARROW_MODIFIERS: [&str; 5] = ["o", "l", "r", "e", "half"];
-        const ARROW_SHAPES: [(&str, f64); 14] = [
-            ("invempty", 1.0),
-            ARROW_NORMAL,
-            ("crow", 1.0),
-            ("tee", 0.5),
-            ("box", 1.0),
-            ("diamond", 1.2),
-            ("dot", 0.8),
-            ARROW_GAP,
-            ("inv", 1.0),
-            ("vee", 1.0),
-            ("pen", 1.0),
-            ("mpty", 1.0),
-            ("curve", 1.0),
-            ("icurve", 1.0),
-        ];
-        iter::successors(Some((name, ("", 0.0))), |&(rest, _)| {
-            let unmodified = iter::successors(Some(rest), |rest| ARROW_MODIFIERS.into_iter().find_map(|modifier| rest.strip_prefix(modifier))).last()?;
-            ARROW_SHAPES
-                .into_iter()
-                .find_map(|(shape, factor)| Some((unmodified.strip_prefix(shape)?, (shape, factor))))
-                .or_else(|| (unmodified.len() < rest.len()).then_some((unmodified, ARROW_NORMAL)))
-        })
-        .skip(1)
-        .take(4)
-        .with_position()
-        .enumerate()
-        .map(|(position, (Position { is_last, .. }, (_, (shape, factor))))| match (shape == ARROW_GAP.0, position, is_last) {
-            (true, 3, _) | (true, 0, true) => 0.0,
-            _ => factor,
-        })
-        .sum()
-    }
+    fn listed(attributes: &[(Cow<'static, str>, Cow<'_, str>)]) -> impl fmt::Display { attributes.iter().format_with(", ", |(key, value), sink| sink(&format_args!("{}={}", quoted(key), quoted(value)))) }
     let directed = drawing.graph.is_directed();
     let (points, inches) = (unit.get::<point_computer>(), unit.get::<inch>());
     let arrow_unit = ARROW_LENGTH / points;
-    if !points.is_finite() || points <= 0.0 || !inches.is_finite() || inches <= 0.0 || !arrow_unit.is_finite() {
-        return Err(LayoutError::Export { format: Format::Dot(unit), source: io::Error::new(io::ErrorKind::InvalidInput, "DOT unit must be positive and finite") });
-    }
+    (points.is_finite() && points > 0.0 && inches.is_finite() && inches > 0.0 && arrow_unit.is_finite()).ok_or(LayoutError::Unit { unit })?;
     let Rect { y0, y1, .. } = drawing.canvas;
     let placement = Affine::FLIP_Y.then_translate(Vec2::new(0.0, y0 + y1)).then_scale(points);
     let coordinates = move |point: Point| {
         let Point { x, y } = placement * point;
         format!("{x},{y}")
     };
-    let arrows = |index: EdgeIndex, attributes: &Attributes<'_>| -> Result<[Option<f64>; 2], LayoutError> {
+    let arrows = |index: EdgeIndex, attributes: &[(Cow<'static, str>, Cow<'_, str>)]| -> Result<[Option<f64>; 2], LayoutError> {
         let value = |key: &str| attributes.iter().rev().find(|(name, _)| *name == key).map(|(_, value)| &**value);
         let text = value("arrowsize").unwrap_or("1");
         let refused = |source| LayoutError::Arrowsize { edge: index, value: text.to_owned(), source };
         let size = text.parse::<f64>().map_err(|source| refused(Some(source)))?;
         let length = size * arrow_unit;
-        if size < 0.0 || !length.is_finite() {
-            return Err(refused(None));
-        }
+        (size >= 0.0 && length.is_finite()).ok_or_else(|| refused(None))?;
         let [tail, head] = value("dir").and_then(|dir| DIRECTIONS.into_iter().find_map(|(name, drawn)| (name == dir).then_some(drawn))).unwrap_or([false, directed]);
-        let clips = [(tail, "arrowtail"), (head, "arrowhead")]
-            .map(|(drawn, key)| Some(length * arrow(value(key).filter(|name| !name.is_empty()).unwrap_or(ARROW_NORMAL.0))).filter(|&clip| drawn && clip > 0.0));
+        let clips = [(tail, "arrowtail"), (head, "arrowhead")].map(|(drawn, key)| {
+            drawn
+                .then(|| {
+                    length * iter::successors(Some((value(key).filter(|name| !name.is_empty()).unwrap_or(ARROW_NORMAL.0), ("", 0.0))), |&(rest, _)| {
+                        let unmodified = iter::successors(Some(rest), |rest| ARROW_MODIFIERS.into_iter().find_map(|modifier| rest.strip_prefix(modifier))).last()?;
+                        ARROW_SHAPES
+                            .into_iter()
+                            .find_map(|(shape, factor)| Some((unmodified.strip_prefix(shape)?, (shape, factor))))
+                            .or_else(|| (unmodified.len() < rest.len()).then_some((unmodified, ARROW_NORMAL)))
+                    })
+                    .skip(1)
+                    .take(4)
+                    .with_position()
+                    .enumerate()
+                    .map(|(position, (Position { is_last, .. }, (_, (shape, factor))))| match (shape == ARROW_GAP.0, position, is_last) {
+                        (true, 3, _) | (true, 0, true) => 0.0,
+                        _ => factor,
+                    })
+                    .sum::<f64>()
+                })
+                .filter(|&clip| clip > 0.0)
+        });
         clips.into_iter().flatten().sum::<f64>().is_finite().then_some(clips).ok_or_else(|| refused(None))
     };
     let spline = |segments: &NEVec<PathSeg>, [tail, head]: [Option<f64>; 2]| {
@@ -229,18 +223,20 @@ where Ty: EdgeType {
         .map(|reference| {
             let Routed { weight, path, label } = reference.weight();
             let given = edge(weight);
-            let [tail, head] = arrows(reference.id(), &given)?;
-            let pos = path
-                .subpaths()
-                .filter_map(|elements| kurbo::segments(elements.iter().copied()).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>))
-                .with_position()
-                .map(|(Position { is_first, is_last }, segments)| spline(&segments, [tail.filter(|_| is_first), head.filter(|_| is_last)]))
-                .join(";");
-            Ok((reference, merged(iter::chain(Some((POS, pos)).filter(|(_, pos)| !pos.is_empty()), label.map(|rect| ("lp", coordinates(rect.center())))), given)))
+            arrows(reference.id(), &given).map(|[tail, head]| {
+                let pos = path
+                    .subpaths()
+                    .filter_map(|elements| kurbo::segments(elements.iter().copied()).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>))
+                    .with_position()
+                    .map(|(Position { is_first, is_last }, segments)| spline(&segments, [tail.filter(|_| is_first), head.filter(|_| is_last)]))
+                    .join(";");
+                (reference, merged(iter::chain(Some((POS, pos)).filter(|(_, pos)| !pos.is_empty()), label.map(|rect| ("lp", coordinates(rect.center())))), given))
+            })
         })
-        .collect::<Result<Vec<_>, LayoutError>>()?;
+        .try_collect::<Vec<_>>()?;
+    let (_, keyword, connector) = DIRECTEDNESS[usize::from(directed)];
     Ok(fmt::from_fn(move |formatter| {
-        writeln!(formatter, "{} {{", if directed { "digraph" } else { "graph" })?;
+        writeln!(formatter, "{keyword} {{")?;
         writeln!(formatter, "    graph [bb=\"{},{},{},{}\"]", bounds.x0, bounds.y0, bounds.x1, bounds.y1)?;
         drawing.graph.node_references().sorted_by_cached_key(|&(_, placed)| depth(placed)).try_for_each(|(index, Placed { weight, frame, shape, .. })| {
             let attributes = merged(
@@ -256,7 +252,7 @@ where Ty: EdgeType {
             writeln!(formatter, "    {} [{}]", index.index(), listed(&attributes))
         })?;
         edges.iter().try_for_each(|(reference, attributes)| {
-            writeln!(formatter, "    {} {} {} [{}]", reference.source().index(), if directed { "->" } else { "--" }, reference.target().index(), listed(attributes))
+            writeln!(formatter, "    {} {connector} {} [{}]", reference.source().index(), reference.target().index(), listed(attributes))
         })?;
         formatter.write_str("}\n")
     }))

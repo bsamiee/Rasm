@@ -45,7 +45,7 @@ def affected($lane):
 def runs($lane; $affected; $family):
     $lane as {$targets, $root, $runtime, $configuration}
     | .graph.nodes as $nodes
-    | INDEX($affected[]; split(":")[:2] | join(":")) as $changed
+    | (reduce ($affected[] | split(":")[:2] | join(":")) as $key ({}; .[$key] = true)) as $changed
     | def touched: select($changed["\(.name):\(.target)"]);
     [$nodes[].data | select(.root != "." and qualified($lane))] as $eligible
     | [([($eligible | lane_tasks($nodes; $family; $targets; $configuration)),
@@ -59,13 +59,19 @@ def runs($lane; $affected; $family):
 
 # --- [HOSTS]
 
+def hosted($host): .metadata.host == $host and IN(platform; (.metadata.platforms // [platform])[]);
+
 def host_projects:
     $ENV as {TEST_HOST: $host, CONFIGURATION: $configuration}
-    | platform as $platform
     | [.graph.nodes[].data
-        | . as {$name, $metadata, targets: {"test-host": $test}}
-        | select($metadata.host == $host and $test and IN($platform; ($metadata.platforms // [$platform])[]))
-        | select($configuration == "" or $test.configurations[$configuration])
+        | . as {$name, targets: {"test-host": $test}}
+        | select(hosted($host) and $test and ($configuration == "" or $test.configurations[$configuration]))
         | $name]
-    | select(length > 0) // error("No \($host) host tests on \($platform) for \($configuration | select(length > 0) // "default")")
+    | select(length > 0) // error("No \($host) host tests on \(platform) for \($configuration | select(length > 0) // "default")")
+    | "PROJECTS=\(sort | join(","))";
+
+def host_benchmarks:
+    $ENV.TEST_HOST as $host
+    | [.graph.nodes[].data | select(hosted($host) and IN("bench:host"; .tags[]?)) | .name]
+    | select(length > 0) // error("No \($host) host benchmarks on \(platform)")
     | "PROJECTS=\(sort | join(","))";

@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -21,17 +17,15 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto match_perspective(std::uint32_t serial, const std::vector<ON_3dPoint>& world, std::span<const rasm_rhino_screen_point> screen) -> std::expected<ON_Viewport, Refusal> {
-    return require(screen.size() >= 6U, Refusal::out_of_range)
-        .and_then([serial] { return present(CRhinoView::FromRuntimeSerialNumber(serial), Refusal::missing); })
-        .and_then([&world, screen](CRhinoView& view) -> std::expected<ON_Viewport, Refusal> {
-            return build_from(
-                [&view](const ON_SimpleArray<POINT>& pixels, const ON_SimpleArray<ON_3dPoint>& world_points) -> std::expected<ON_Viewport, Refusal> {
-                    ON_3dmView matched;
-                    return RhinoPerspectiveMatch(&view, pixels, world_points, matched) ? std::expected<ON_Viewport, Refusal>{matched.m_vp} : std::unexpected{Refusal::declined};
-                },
-                simple_array_of(screen, [](const rasm_rhino_screen_point& point) { return POINT{.x = point.x, .y = point.y}; }),
-                simple_array_of(world));
-        });
+    return require(screen.size() >= 6U, Refusal::out_of_range).and_then([serial] { return view_of(serial); }).and_then([&world, screen](CRhinoView& view) -> std::expected<ON_Viewport, Refusal> {
+        return build_from(
+            [&view](const ON_SimpleArray<POINT>& pixels, const ON_SimpleArray<ON_3dPoint>& world_points) -> std::expected<ON_Viewport, Refusal> {
+                ON_3dmView matched;
+                return RhinoPerspectiveMatch(&view, pixels, world_points, matched) ? std::expected<ON_Viewport, Refusal>{matched.m_vp} : std::unexpected{Refusal::declined};
+            },
+            simple_array_of(screen, [](const rasm_rhino_screen_point& point) { return POINT{.x = point.x, .y = point.y}; }),
+            simple_array_of(world));
+    });
 }
 
 }

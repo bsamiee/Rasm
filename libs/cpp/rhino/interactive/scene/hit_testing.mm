@@ -1,10 +1,7 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -55,18 +52,6 @@ auto placed_context(const CRhinoPickContext& original, const ON_Xform& placed) -
 
 auto placed_parts(const Reader& reader) {
     return std::views::indices(reader.placement().copies) | std::views::transform([&placement = reader.placement()](std::uint32_t copy) { return placement.sized * copy_of(placement, copy); });
-}
-
-auto pick_rectangle(ON_2dPoint pointer, double radius) -> std::optional<ON_4iRect> {
-    const double left = std::floor(pointer.x - radius);
-    const double top = std::floor(pointer.y - radius);
-    const double right = std::ceil(pointer.x + radius);
-    const double bottom = std::ceil(pointer.y + radius);
-    constexpr auto maximum = static_cast<double>(std::numeric_limits<int>::max());
-    constexpr auto minimum = static_cast<double>(std::numeric_limits<int>::min());
-    return left >= minimum && top >= minimum && right <= maximum && bottom <= maximum && right - left <= maximum && bottom - top <= maximum
-               ? std::optional{ON_4iRect{static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom)}}
-               : std::nullopt;
 }
 
 auto clipped_context(CRhinoPickContext context) -> CRhinoPickContext {
@@ -134,8 +119,8 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
         };
         return !ON_IsValidPositiveNumber(pixels)                         ? std::nullopt
                : reader.row().frame_kind == rasm_rhino_frame_kind_screen ? screen_hit(reader, pixels)
-               : chord                                                   ? pick_rectangle(pointer, pixels).and_then(model)
-                                                                         : std::nullopt;
+               : chord ? pixels_of(std::array{std::floor(pointer.x - pixels), std::floor(pointer.y - pixels), std::ceil(pointer.x + pixels), std::ceil(pointer.y + pixels)}).and_then(model)
+                       : std::nullopt;
     };
     return nearest_of(selected(list, evaluation, selection), near_part);
 }

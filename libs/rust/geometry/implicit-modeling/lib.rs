@@ -1,4 +1,4 @@
-#![feature(array_try_map, const_convert, const_result_trait_fn, const_trait_impl, control_flow_into_value, default_field_values, float_conversions, iterator_try_collect)]
+#![feature(array_try_map, const_trait_impl, control_flow_into_value, default_field_values, float_conversions, impl_restriction, integer_casts, iterator_try_collect)]
 
 use core::borrow::Borrow;
 use core::num::{NonZero, TryFromIntError};
@@ -22,7 +22,7 @@ use rayon::slice::ParallelSlice as _;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub trait Sample: Sized + Send {
+pub impl(crate) trait Sample: Sized + Send {
     type Eval: BulkEvaluator<Data: Default + Transformable + Sync>;
     fn tape(shape: &Shape) -> &ShapeTape<<Self::Eval as BulkEvaluator>::Tape>;
     fn seed(position: Vector3<f32>) -> [<Self::Eval as BulkEvaluator>::Data; 3];
@@ -178,31 +178,41 @@ pub fn project(
         | ImplicitError::Capacity { .. }
         | ImplicitError::Mesh(_)) => unmapped,
     };
-    let mut steps = (0..iterations.get()).try_fold(points.into_iter().map(|point| ControlFlow::Continue(*point.borrow())).collect::<Vec<_>>(), |mut steps, _| {
-        let active = steps.iter().positions(ControlFlow::is_continue).collect::<Vec<_>>();
+    let steps = (0..iterations.get()).try_fold(points.into_iter().map(|point| ControlFlow::Continue(*point.borrow())).collect_vec(), |steps, _| {
+        let active = steps.iter().positions(ControlFlow::is_continue).collect_vec();
         let samples = (!active.is_empty())
-            .then(|| sample::<(f64, Vector3<f64>)>(shape, evaluation, active.iter().map(|&index| steps[index].into_value())).map_err(|error| map_error(&active, error)))
+            .then(|| sample::<(f64, Vector3<f64>)>(shape, evaluation, steps.iter().copied().filter_map(ControlFlow::continue_value)).map_err(|error| map_error(&active, error)))
             .transpose()?
             .unwrap_or_default();
-        iter::zip(active, samples).for_each(|(index, (value, gradient))| {
-            let point = steps[index].into_value();
-            steps[index] = if value.abs() <= tolerance {
-                ControlFlow::Break(point)
-            } else {
-                ControlFlow::Continue(Unit::try_new_and_get(gradient, 0.0).map_or(point, |(normal, norm)| point - normal.into_inner() * (value / norm)))
-            };
-        });
-        Ok::<_, ImplicitError>(steps)
+        Ok::<_, ImplicitError>(
+            steps
+                .into_iter()
+                .scan(samples.into_iter(), |samples, step| {
+                    Some(match step {
+                        ControlFlow::Continue(point) => samples.next().map_or(ControlFlow::Continue(point), |(value, gradient)| match value {
+                            residual if residual.abs() <= tolerance => ControlFlow::Break(point),
+                            residual => ControlFlow::Continue(Unit::try_new_and_get(gradient, 0.0).map_or(point, |(normal, norm)| point - normal.into_inner() * (residual / norm))),
+                        }),
+                        settled @ ControlFlow::Break(_) => settled,
+                    })
+                })
+                .collect_vec(),
+        )
     })?;
-    let remaining = steps.iter().positions(ControlFlow::is_continue).collect::<Vec<_>>();
+    let remaining = steps.iter().positions(ControlFlow::is_continue).collect_vec();
     let settled = (!remaining.is_empty())
-        .then(|| sample::<f64>(shape, evaluation, remaining.iter().map(|&index| steps[index].into_value())).map_err(|error| map_error(&remaining, error)))
+        .then(|| sample::<f64>(shape, evaluation, steps.iter().copied().filter_map(ControlFlow::continue_value)).map_err(|error| map_error(&remaining, error)))
         .transpose()?
         .unwrap_or_default();
-    iter::zip(remaining, settled).for_each(|(index, value)| {
-        steps[index] = (value.abs() <= tolerance).then_some(steps[index].into_value()).map_or(steps[index], ControlFlow::Break);
-    });
-    Ok(steps.into_iter().map(ControlFlow::break_value).collect())
+    Ok(steps
+        .into_iter()
+        .scan(settled.into_iter(), |settled, step| {
+            Some(match step {
+                ControlFlow::Continue(point) => settled.next().filter(|value: &f64| value.abs() <= tolerance).map(|_| point),
+                ControlFlow::Break(point) => Some(point),
+            })
+        })
+        .collect())
 }
 
 pub fn classify(shape: &Shape, evaluation: &Evaluation<'_>, domain: Domain) -> Result<Classification, ImplicitError> {
@@ -262,10 +272,11 @@ where S: Sample {
         evaluator.eval_with_vars(S::tape(shape), x, y, z, vars)?.iter().copied().zip(chunk * size..).map(|(value, index)| S::widen(value).ok_or(ImplicitError::NotFinite { index })).collect()
     };
     match evaluation.threads {
-        None => {
-            let mut evaluator = ShapeBulkEval::default();
-            izip!(xs.chunks(size), ys.chunks(size), zs.chunks(size)).enumerate().map(|(chunk, (x, y, z))| batch(&mut evaluator, chunk, x, y, z)).flatten_ok().collect()
-        }
+        None => izip!(xs.chunks(size), ys.chunks(size), zs.chunks(size))
+            .enumerate()
+            .scan(ShapeBulkEval::default(), |evaluator, (chunk, (x, y, z))| Some(batch(evaluator, chunk, x, y, z)))
+            .flatten_ok()
+            .collect(),
         Some(pool) => pool.run(|| {
             (xs.par_chunks(size), ys.par_chunks(size), zs.par_chunks(size))
                 .into_par_iter()
@@ -300,7 +311,7 @@ fn subdivide<A>(cancel: Option<&CancelToken>, depth: u8, cell: Cell, state: A, v
 }
 
 fn depth(extent: f32, size: f64) -> Result<u8, ImplicitError> {
-    const DEEPEST: u8 = u8::try_from(usize::MAX.ilog(8)).ok().unwrap();
+    const DEEPEST: u8 = usize::MAX.ilog(8).strict_cast::<u8>();
     let ratio = 2.0 * f64::from(extent) / size;
     (ratio > 0.0).then(|| ratio.log2().ceil().max(1.0)).and_then(f64::to_int_checked::<u8>).filter(|&levels| levels <= DEEPEST).ok_or(ImplicitError::Resolution { size, extent })
 }

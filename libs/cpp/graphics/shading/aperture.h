@@ -13,13 +13,13 @@ typedef struct rasm_metal_iris_parameters {
     float circumradius;
 } rasm_metal_iris_parameters;
 
-static_assert(sizeof(rasm_metal_iris_parameters) == 24U, "rasm_metal_iris_parameters size");
-static_assert(alignof(rasm_metal_iris_parameters) == 4U, "rasm_metal_iris_parameters alignment");
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, rotation) == 4U, "rasm_metal_iris_parameters.rotation offset");
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, roundness) == 8U, "rasm_metal_iris_parameters.roundness offset");
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, obstruction) == 12U, "rasm_metal_iris_parameters.obstruction offset");
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, squeeze) == 16U, "rasm_metal_iris_parameters.squeeze offset");
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, circumradius) == 20U, "rasm_metal_iris_parameters.circumradius offset");
+static_assert(sizeof(rasm_metal_iris_parameters) == 24U);
+static_assert(alignof(rasm_metal_iris_parameters) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, rotation) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, roundness) == 8U);
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, obstruction) == 12U);
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, squeeze) == 16U);
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, circumradius) == 20U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -86,11 +86,11 @@ static inline auto iris_mass(const rasm_metal_iris_parameters iris, const T radi
     const auto full = reach + slack <= radius && reach - slack >= obstructed;
     const auto integral = [&]() __attribute__((always_inline)) {
         const float sector = 2.0F * half_sector;
-        const float turned = -iris.rotation - 2.0F * M_PI_F * metal::floor(-iris.rotation / (2.0F * M_PI_F));
+        const float turned = -iris.rotation - math_tau * metal::floor(-iris.rotation / math_tau);
         const float phase = turned - sector * metal::floor(turned / sector);
         const float4 angles = metal::precise::atan2(squeezed.ywyw, squeezed.xxzz);
-        const float4 corners = metal::select(angles, angles + 2.0F * M_PI_F, angles < 0.0F);
-        const float4 axes = float4(M_PI_F / 2.0F, M_PI_F, 3.0F * M_PI_F / 2.0F, 2.0F * M_PI_F);
+        const float4 corners = metal::select(angles, angles + math_tau, angles < 0.0F);
+        const float4 axes = float4(M_PI_F / 2.0F, M_PI_F, 3.0F * M_PI_F / 2.0F, math_tau);
         const bool2 inside = squeezed.xy <= 0.0F && squeezed.zw >= 0.0F;
         const float4 parallel = float4(metal::select(float2(INFINITY), float2(0.0F), inside), metal::select(float2(-INFINITY), float2(INFINITY), inside));
         const float slope = ramp != 0.0F ? 1.0F / ramp : 0.0F;
@@ -141,7 +141,7 @@ static inline auto iris_mass(const rasm_metal_iris_parameters iris, const T radi
             const bool hit = !(range.y <= range.x);
             const float next = metal::select(mark, end, hit);
             const T total = hit ? sum + quadrature(middle, (end - start) / 2.0F, boundary(blade - half_sector)) : sum;
-            return next < 2.0F * M_PI_F ? self(self, next, total) : total;
+            return next < math_tau ? self(self, next, total) : total;
         };
         return metal::select(sweep(sweep, 0.0F, T(0.0F)) / (6.0F * iris.squeeze), T(NAN), metal::any(metal::isnan(corners)));
     };

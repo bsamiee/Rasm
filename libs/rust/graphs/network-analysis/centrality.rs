@@ -3,16 +3,16 @@ use core::num::NonZero;
 use core::{fmt, iter};
 use std::collections::{BTreeMap, BTreeSet};
 
-use petgraph::Direction::{self, Outgoing};
+use petgraph::Direction::{self, Incoming, Outgoing};
 use petgraph::EdgeType;
 use petgraph::graph::Graph;
-use petgraph::visit::{EdgeRef as _, IntoEdgesDirected};
+use petgraph::visit::{EdgeRef as _, IntoEdgesDirected, Reversed};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rustworkx_core::centrality::{eigenvector_centrality, katz_centrality};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
 use crate::paths::{Catchment, search};
-use crate::{Failure, Network, NetworkError, compact, present};
+use crate::{Network, NetworkError, compact, present};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ pub fn geodesic<G>(
     mass: impl Fn(G::NodeId) -> PositiveFinite + Sync,
     decay: impl Fn(f64) -> f64 + Sync,
     catchment: Catchment,
-) -> Result<BTreeMap<G::NodeId, Centrality>, Failure<G>>
+) -> Result<BTreeMap<G::NodeId, Centrality>, NetworkError<G::NodeId, G::EdgeId>>
 where
     G: Network + IntoEdgesDirected + Sync,
     G::NodeId: Send + Sync,
@@ -59,7 +59,12 @@ where
         let own = tree.iter().enumerate().skip(1).rev().fold(Centrality::default(), |own, (position, (&node, reached))| {
             let weight = held(node);
             let carried = weight.mul_add(counted(node), dependency[position]);
-            reached.predecessors.iter().filter_map(|edge| tree.get_full(&if edge.source() == node { edge.target() } else { edge.source() })).for_each(|(index, _, before)| {
+            reached.predecessors.iter().filter_map(|edge| {
+                tree.get_full(&match (edge.source(), edge.target()) {
+                    (source, target) if source == node => target,
+                    (source, _) => source,
+                })
+            }).for_each(|(index, _, before)| {
                 let share = &mut dependency[index];
                 *share = (before.paths / reached.paths).mul_add(carried, *share);
             });
@@ -80,12 +85,12 @@ where
     Ok(graph.node_identifiers().map(|node| (node, total[graph.to_index(node)])).collect())
 }
 
-pub fn eigenvector<G>(graph: G, weight: impl Fn(G::EdgeRef) -> PositiveFinite, direction: Direction, convergence: Convergence) -> Result<BTreeMap<G::NodeId, f64>, Failure<G>>
+pub fn eigenvector<G>(graph: G, weight: impl Fn(G::EdgeRef) -> PositiveFinite, direction: Direction, convergence: Convergence) -> Result<BTreeMap<G::NodeId, f64>, NetworkError<G::NodeId, G::EdgeId>>
 where G: Network {
-    let mut network = compact(graph, |edge| weight(edge).get());
-    if direction == Outgoing {
-        network.reverse();
-    }
+    let network = match direction {
+        Outgoing => compact(Reversed(graph), |edge| weight(edge.into_unreversed()).get()),
+        Incoming => compact(graph, |edge| weight(edge).get()),
+    };
     let scores = eigenvector_centrality(&network, |edge| Ok::<f64, !>(*edge.weight()), convergence.max_iter.map(NonZero::get), convergence.tol.map(f64::from)).into_ok();
     scored(&network, scores, convergence)
 }
@@ -97,29 +102,29 @@ pub fn katz<G>(
     alpha: PositiveFinite,
     direction: Direction,
     convergence: Convergence,
-) -> Result<BTreeMap<G::NodeId, f64>, Failure<G>>
+) -> Result<BTreeMap<G::NodeId, f64>, NetworkError<G::NodeId, G::EdgeId>>
 where
     G: Network,
 {
-    let mut network = compact(graph, |edge| weight(edge).get());
-    if direction == Outgoing {
-        network.reverse();
-    }
-    let masses = network.node_weights().map(|&node| mass(node).get()).collect::<Vec<_>>();
-    let scores = if masses.iter().all(|&held| held == 0.0) {
-        Some(vec![0.0; network.node_count()])
-    } else {
-        katz_centrality(
-            &network,
-            |edge| Ok::<f64, !>(*edge.weight()),
-            Some(alpha.get()),
-            Some(masses.into_iter().enumerate().collect()),
-            None,
-            convergence.max_iter.map(NonZero::get),
-            convergence.tol.map(f64::from),
-        )
-        .into_ok()
+    let network = match direction {
+        Outgoing => compact(Reversed(graph), |edge| weight(edge.into_unreversed()).get()),
+        Incoming => compact(graph, |edge| weight(edge).get()),
     };
+    let scores = Some(network.node_weights().map(|&node| mass(node).get()).collect::<Vec<_>>()).filter(|masses| masses.iter().any(|&held| held != 0.0)).map_or_else(
+        || Some(vec![0.0; network.node_count()]),
+        |masses| {
+            katz_centrality(
+                &network,
+                |edge| Ok::<f64, !>(*edge.weight()),
+                Some(alpha.get()),
+                Some(masses.into_iter().enumerate().collect()),
+                None,
+                convergence.max_iter.map(NonZero::get),
+                convergence.tol.map(f64::from),
+            )
+            .into_ok()
+        },
+    );
     scored(&network, scores, convergence)
 }
 

@@ -47,7 +47,7 @@ fn offset_case(runner: &mut Runner, count: u32) {
                 let partitions = result.polygons();
                 assert_eq!(partitions.len(), 1, "small outward offset must preserve the footprint topology");
                 assert!(partitions[0].1.is_empty(), "outward offset cannot introduce holes");
-                let shape: &cavalier_contours::shape_algorithms::Shape<f64> = result.as_ref();
+                let shape = &result.shape;
                 let area = iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| ring.polyline.area()).sum::<f64>();
                 close(area, expected_area, 1.0e-6 * expected_area);
                 digest_chunks([partitions.len() as u64, shape.ccw_plines[0].polyline.vertex_count() as u64, (area * 1.0e3).round().to_bits()].map(u64::to_le_bytes))
@@ -68,9 +68,9 @@ fn triangulation_case(runner: &mut Runner, grid: u32) {
         (
             move || must(Triangulation::new(black_box(&boundary), black_box(&sites), epsilon, None)),
             move |result: &Triangulation| {
-                let points: &[Point2<f64>] = result.as_ref();
-                let triangles: &[[usize; 3]] = result.as_ref();
-                let classified: &[Option<usize>] = result.as_ref();
+                let points = &result.vertices;
+                let triangles = &result.triangles;
+                let classified = &result.sites;
                 assert_eq!(points.len(), 18 * grid.pow(2) as usize, "every annulus has eight boundary vertices and one retained site");
                 assert_eq!(triangles.len(), 20 * grid.pow(2) as usize, "Euler face count for two constrained annuli per tile");
                 let area = triangles

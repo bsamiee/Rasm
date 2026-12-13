@@ -1,3 +1,4 @@
+use core::fmt::NumBuffer;
 use core::iter;
 use std::collections::{BTreeMap, HashMap};
 
@@ -105,13 +106,14 @@ where
         acyclicer: acyclicer.as_ref().map(ToString::to_string),
         ..defaults
     });
-    for (&index, &Node { extent, .. }) in &nodes {
+    nodes.iter().for_each(|(&index, &Node { extent, .. })| {
         let Size { width, height } = if is_cluster(&parents, index) { Size::ZERO } else { extent.into_inner() };
         layered.set_node(id(index), NodeLabel { width, height, ..NodeLabel::default() });
-    }
-    for (Size { width, height }, title) in iter::zip(titles.values(), title_ids.values()).map(|(extent, title)| (extent.into_inner(), title)) {
+    });
+    iter::zip(titles.values(), title_ids.values()).for_each(|(extent, title)| {
+        let Size { width, height } = extent.into_inner();
         layered.set_node(title.as_str(), NodeLabel { width, height, ..NodeLabel::default() });
-    }
+    });
     let assignments = parents
         .all_edges()
         .map(|(child, parent, ())| (id(child), id(parent)))
@@ -119,22 +121,22 @@ where
         .filter_map(|(child, parent)| layered.node_ix(&child).zip(layered.node_ix(&parent)))
         .collect::<Vec<_>>();
     layered.try_set_unparented_parents_ix(&assignments)?;
-    for (title, member) in
-        titled(&nodes, &parents, &titles).filter_map(|((cluster, _), (member, _))| title_ids.get(&cluster).map(|title| (title, title_ids.get(&member).cloned().unwrap_or_else(|| id(member)))))
-    {
-        layered.set_edge_with_label(title.as_str(), member, EdgeLabel { weight: 1.0, ..EdgeLabel::default() });
-    }
+    titled(&nodes, &parents, &titles)
+        .filter_map(|((cluster, _), (member, _))| title_ids.get(&cluster).map(|title| (title, title_ids.get(&member).cloned().unwrap_or_else(|| id(member)))))
+        .for_each(|(title, member)| {
+            layered.set_edge_with_label(title.as_str(), member, EdgeLabel { weight: 1.0, ..EdgeLabel::default() });
+        });
     let edge_label = |Label { extent, labelpos, labeloffset }: Label| {
         let (Size { width, height }, edge_defaults) = (extent.into_inner(), EdgeLabel::default());
         EdgeLabel { width, height, labelpos: labelpos.unwrap_or(edge_defaults.labelpos), labeloffset: labeloffset.map_or(edge_defaults.labeloffset, f64::from), ..edge_defaults }
     };
-    for &(index, source, target, Edge { label, minlen, weight, .. }) in &ranked {
+    ranked.iter().for_each(|&(index, source, target, Edge { label, minlen, weight, .. })| {
         layered.set_edge_named(id(non_cluster(source)), id(non_cluster(target)), Some(id(index)), Some(EdgeLabel { minlen, weight: f64::from(weight), ..label.map_or_default(edge_label) }));
-    }
+    });
     dugong::layout_controlled(&mut layered, work)?;
     let canvas = Size::new(layered.graph().width, layered.graph().height).to_rect();
     let placed = |name: &str| layered.node(name).and_then(|label| label.x.zip(label.y).map(|center| Rect::from_center_size(center, (label.width, label.height))));
-    let frames = nodes.keys().filter_map(|&index| placed(&id(index)).map(|frame| (index, (frame, title_ids.get(&index).and_then(|title| placed(title)))))).collect::<HashMap<_, _>>();
+    let frames = nodes.keys().filter_map(|&index| placed(index.index().format_into(&mut NumBuffer::new())).map(|frame| (index, (frame, title_ids.get(&index).and_then(|title| placed(title)))))).collect::<HashMap<_, _>>();
     let shaped = |member: NodeIndex| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape));
     let beside = |rect: Rect, label: &EdgeLabel| {
         let shift = match layered.graph().rankdir {
@@ -162,7 +164,7 @@ where
         .iter()
         .filter_map(|&(index, source, target, Edge { label, interpolation, .. })| {
             let (tail, head) = (non_cluster(source), non_cluster(target));
-            let laid = layered.edge(&id(tail), &id(head), Some(id(index).as_str()))?;
+            let laid = layered.edge(tail.index().format_into(&mut NumBuffer::new()), head.index().format_into(&mut NumBuffer::new()), Some(index.index().format_into(&mut NumBuffer::new())))?;
             let (((source_frame, source_shape), (target_frame, target_shape)), ((tail_frame, _), (head_frame, _))) = shaped(source).zip(shaped(target)).zip(shaped(tail).zip(shaped(head)))?;
             let bends = laid.points.iter().map(|&dugong::Point { x, y }| Point::new(x, y)).dropping(1).dropping_back(1);
             let points = iter::once(tail_frame.center()).chain(bends).chain(iter::once(head_frame.center())).collect::<Vec<_>>();

@@ -1,6 +1,5 @@
-#![feature(cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, gen_blocks, impl_trait_in_assoc_type)]
+#![feature(cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, float_conversions, impl_trait_in_assoc_type, iterator_try_collect, mut_restriction)]
 
-use core::f64::consts::PI;
 use core::iter;
 use core::range::Range;
 use std::sync::Arc;
@@ -16,9 +15,11 @@ use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as
 use parlance::{FontFamily, FontFeature, FontVariation};
 use stacksafe::StackSafe;
 use strict_num::NormalizedF64;
-use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
-use typed_floats::{InvalidNumber, tf32};
-use uom::si::f64::{Length, LinearNumberDensity};
+use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::{InvalidNumber, as_const, tf32};
+use uom::ConstZero as _;
+use uom::si::angle::{degree, radian};
+use uom::si::f64::{Angle, Length, LinearNumberDensity};
 use validated::Validated;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -80,9 +81,6 @@ pub struct PositiveLength(Length);
 #[nutype::nutype(validate(predicate = |density: &LinearNumberDensity| density.is_normal() && density.is_sign_positive()), derive(Debug, Clone, Copy, PartialEq, Deref))]
 pub struct Resolution(LinearNumberDensity);
 
-#[nutype::nutype(validate(finite, greater_or_equal = 0.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
-pub struct Width(f64);
-
 #[nutype::nutype(const_fn, validate(finite, greater_or_equal = 1.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
 pub struct MiterLimit(f64);
 
@@ -97,8 +95,8 @@ impl FontWeight {
     pub const NORMAL: Self = Self::try_new(parlance::FontWeight::NORMAL.value()).ok().unwrap();
 }
 
-#[nutype::nutype(validate(finite, greater_or_equal = -90.0, less_or_equal = 90.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
-pub struct Slant(f32);
+#[nutype::nutype(validate(predicate = |slant: &Angle| (-Angle::HALF_TURN / 2.0..=Angle::HALF_TURN / 2.0).contains(slant)), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
+pub struct Slant(Angle);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FontStyle {
@@ -112,7 +110,7 @@ impl From<FontStyle> for parlance::FontStyle {
         match value {
             FontStyle::Normal => Self::Normal,
             FontStyle::Italic => Self::Italic,
-            FontStyle::Oblique { angle } => Self::Oblique(angle.map(Slant::into_inner)),
+            FontStyle::Oblique { angle } => Self::Oblique(angle.map(|slant| slant.into_inner().get::<degree>().cast::<f32>())),
         }
     }
 }
@@ -121,8 +119,8 @@ impl From<FontWeight> for parlance::FontWeight {
     fn from(value: FontWeight) -> Self { Self::new(value.into_inner()) }
 }
 
-#[nutype::nutype(validate(finite, greater_or_equal = 0.0, less_or_equal = PI), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
-pub struct Deflection(f64);
+#[nutype::nutype(validate(predicate = |angle: &Angle| (Angle::ZERO..=Angle::HALF_TURN).contains(angle)), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
+pub struct Deflection(Angle);
 
 #[nutype::nutype(validate(with = invertible, error = LineworkError), default = Affine::IDENTITY, derive(Debug, Clone, Copy, PartialEq, Deref, Default))]
 pub struct Placement(Affine);
@@ -131,7 +129,10 @@ pub struct Placement(Affine);
 pub struct Path(BezPath);
 
 #[nutype::nutype(
-    sanitize(with = |pattern: NEVec<f64>| if pattern.len().get().is_multiple_of(2) { pattern } else { pattern.nonempty_iter().chain(pattern.iter()).copied().collect() }),
+    sanitize(with = |pattern: NEVec<f64>| match pattern {
+        pattern if pattern.len().get().is_multiple_of(2) => pattern,
+        pattern => pattern.nonempty_iter().chain(pattern.iter()).copied().collect(),
+    }),
     validate(predicate = |pattern: &NEVec<f64>| {
         let period = pattern.iter().sum::<f64>();
         pattern.iter().all(|dash| *dash >= 0.0_f64) && period.is_finite() && period > 0.0_f64
@@ -164,7 +165,7 @@ pub enum Color {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pen {
-    pub width: Width,
+    pub width: PositiveFinite,
     pub color: Color,
     pub opacity: NormalizedF64 = NormalizedF64::ONE,
     pub cap: Cap = Cap::Round,
@@ -181,7 +182,7 @@ pub struct Linetype {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Descriptor {
-    pub angle: f64,
+    pub angle: Angle,
     pub origin: Point,
     pub delta: Vec2,
     pub dashes: Option<Dashes>,
@@ -200,7 +201,9 @@ pub struct Pattern {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Region(Arc<[Contour]>);
+pub struct Region {
+    pub mut(self) contours: Arc<[Contour]>,
+}
 
 impl Region {
     pub fn new(shape: impl Shape, fill_rule: FillRule, tolerance: StrictlyPositiveFinite) -> Result<Self, LineworkError> {
@@ -210,23 +213,21 @@ impl Region {
             .flat_map(|elements| iter::chain(elements.iter().copied(), (!matches!(elements.last(), Some(PathEl::ClosePath))).then_some(PathEl::ClosePath)))
             .collect::<BezPath>();
         finite(&closed)?;
-        Ok(Self(Topology::from_path(&closed, tolerance.get()).map_err(Error::from)?.contours(|&winding| fill_rule.is_inside(winding)).into_contours().collect()))
+        Ok(Self { contours: Topology::from_path(&closed, tolerance.get()).map_err(Error::from)?.contours(|&winding| fill_rule.is_inside(winding)).into_contours().collect() })
     }
-
-    #[must_use]
-    pub fn contours(&self) -> &[Contour] { &self.0 }
 
     pub fn transform(&self, affine: Placement) -> Result<Self, LineworkError> {
         let mirrored = affine.determinant().is_sign_negative();
-        self.0
+        Iterator::try_collect::<Arc<[_]>>(&mut self.contours
             .iter()
             .map(|Contour { path: original, parent, outer }| {
-                let moved = *affine * original;
-                let path = if mirrored { moved.reverse_subpaths() } else { moved };
+                let path = match *affine * original {
+                    moved if mirrored => moved.reverse_subpaths(),
+                    moved => moved,
+                };
                 finite(&path).map(|()| Contour { path, parent: *parent, outer: *outer })
-            })
-            .collect::<Result<Arc<[_]>, _>>()
-            .map(Self)
+            }))
+            .map(|contours| Self { contours })
             .map_err(LineworkError::from)
     }
 }
@@ -234,18 +235,18 @@ impl Region {
 impl Shape for Region {
     type PathElementsIter<'iter> = impl Iterator<Item = PathEl> + 'iter;
 
-    fn path_elements(&self, _tolerance: f64) -> Self::PathElementsIter<'_> { self.0.iter().flat_map(|contour| contour.path.iter()) }
+    fn path_elements(&self, _tolerance: f64) -> Self::PathElementsIter<'_> { self.contours.iter().flat_map(|contour| contour.path.iter()) }
 
-    fn area(&self) -> f64 { self.0.iter().map(|contour| contour.path.area()).sum() }
+    fn area(&self) -> f64 { self.contours.iter().map(|contour| contour.path.area()).sum() }
 
-    fn perimeter(&self, accuracy: f64) -> f64 { self.0.iter().map(|contour| contour.path.perimeter(accuracy)).sum() }
+    fn perimeter(&self, accuracy: f64) -> f64 { self.contours.iter().map(|contour| contour.path.perimeter(accuracy)).sum() }
 
-    fn winding(&self, pt: Point) -> i32 { self.0.iter().map(|contour| contour.path.winding(pt)).sum() }
+    fn winding(&self, pt: Point) -> i32 { self.contours.iter().map(|contour| contour.path.winding(pt)).sum() }
 
-    fn bounding_box(&self) -> Rect { self.0.iter().map(|contour| contour.path.bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default() }
+    fn bounding_box(&self) -> Rect { self.contours.iter().map(|contour| contour.path.bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default() }
 
     fn as_rect(&self) -> Option<Rect> {
-        match self.0.as_ref() {
+        match &self.contours {
             [Contour { path, outer: true, .. }] => {
                 let bounds = path.bounding_box();
                 let sides = [
@@ -293,12 +294,12 @@ pub struct Text {
     pub size: StrictlyPositiveFinite,
     pub placement: Placement,
     pub weight: FontWeight = FontWeight::NORMAL,
-    pub width: tf32::StrictlyPositiveFinite = const { tf32::StrictlyPositiveFinite::new(parlance::FontWidth::NORMAL.ratio()).ok().unwrap() },
+    pub width: tf32::StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::NORMAL.ratio()),
     pub style: FontStyle = FontStyle::Normal,
     pub anchor: Anchor = Anchor::Start,
     pub baseline: Baseline = Baseline::Alphabetic,
-    pub max_advance: Option<Width> = None,
-    pub line_height: Option<Width> = None,
+    pub max_advance: Option<PositiveFinite> = None,
+    pub line_height: Option<PositiveFinite> = None,
     pub features: Vec<FontFeature> = Vec::new(),
     pub spans: Vec<Span> = Vec::new(),
     pub target: Target = Target::Model,
@@ -397,6 +398,10 @@ pub enum LineworkError {
     Layer { name: Arc<str>, errors: NEVec<StackSafe<Self>> },
 }
 
+impl From<LineworkError> for NEVec<LineworkError> {
+    fn from(error: LineworkError) -> Self { Self::new(error) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[stacksafe::stacksafe]
@@ -418,11 +423,7 @@ pub fn transform(elements: Vec<Element>, affine: Placement) -> Result<Vec<Elemen
         .enumerate()
         .map(|(index, element)| {
             match element {
-                Element::Stroke { path, pen, linetype } => Validated::from({
-                    let mut path = path.into_inner();
-                    path.apply_affine(*affine);
-                    Path::try_new(path).map_err(LineworkError::from)
-                })
+                Element::Stroke { path, pen, linetype } => Validated::from(Path::try_new(*affine * path.into_inner()).map_err(LineworkError::from))
                 .map2(linetype.map_or(Validated::Good(None), |linetype| lengthened(linetype).map(Some)), |path, linetype| Element::Stroke { path, pen, linetype }),
                 Element::Fill { region, color, opacity } => moved(&region).map(|region| Element::Fill { region, color, opacity }),
                 Element::Hatch { region, pattern, placement, pen } => moved(&region).map2(placed(placement, pattern.target), |region, placement| Element::Hatch { region, pattern, placement, pen }),
@@ -503,7 +504,7 @@ fn tangents(segment: &PathSeg) -> Option<(Vec2, Vec2)> {
     tangent([derivative.p0, derivative.p1, derivative.p2]).zip(tangent([derivative.p2, derivative.p1, derivative.p0]))
 }
 
-fn deflection(incoming: Vec2, outgoing: Vec2) -> f64 { incoming.cross(outgoing).atan2(incoming.dot(outgoing)).abs() }
+fn deflection(incoming: Vec2, outgoing: Vec2) -> Angle { Angle::new::<radian>(incoming.cross(outgoing).atan2(incoming.dot(outgoing)).abs()) }
 
 fn coord(point: Point) -> Coord<f64> { Coord::from(<(f64, f64)>::from(point)) }
 
@@ -519,14 +520,21 @@ fn flattened(elements: impl IntoIterator<Item = PathEl>, tolerance: StrictlyPosi
 
 fn polygons(region: &Region, tolerance: StrictlyPositiveFinite) -> MultiPolygon<f64> {
     let ring = |path: &BezPath| flattened(path.iter(), tolerance).into_iter().flat_map(|line| line.0).collect::<LineString<f64>>();
-    let holes = region.0.iter().fold(vec![Vec::new(); region.0.len()], |mut holes, contour| match contour {
-        Contour { path, parent: Some(ContourIdx(parent)), outer: false } => {
-            holes.get_mut(*parent).into_iter().for_each(|group| group.push(ring(path)));
-            holes
-        }
-        Contour { .. } => holes,
-    });
-    region.0.iter().zip(holes).filter_map(|(contour, holes)| contour.outer.then(|| Polygon::new(ring(&contour.path), holes))).collect()
+    let holes = region
+        .contours
+        .iter()
+        .filter_map(|contour| match contour {
+            Contour { path, parent: Some(ContourIdx(parent)), outer: false } => Some((*parent, path)),
+            Contour { .. } => None,
+        })
+        .into_group_map();
+    region
+        .contours
+        .iter()
+        .enumerate()
+        .filter(|(_, contour)| contour.outer)
+        .map(|(index, contour)| Polygon::new(ring(&contour.path), holes.get(&index).into_iter().flatten().map(|path| ring(path)).collect()))
+        .collect()
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

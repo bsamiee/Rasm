@@ -10,10 +10,10 @@ typedef struct rasm_metal_seed_parameters {
     uint32_t stream;
 } rasm_metal_seed_parameters;
 
-static_assert(sizeof(rasm_metal_seed_parameters) == 12U, "rasm_metal_seed_parameters size");
-static_assert(alignof(rasm_metal_seed_parameters) == 4U, "rasm_metal_seed_parameters alignment");
-static_assert(__builtin_offsetof(rasm_metal_seed_parameters, period) == 4U, "rasm_metal_seed_parameters.period offset");
-static_assert(__builtin_offsetof(rasm_metal_seed_parameters, stream) == 8U, "rasm_metal_seed_parameters.stream offset");
+static_assert(sizeof(rasm_metal_seed_parameters) == 12U);
+static_assert(alignof(rasm_metal_seed_parameters) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_seed_parameters, period) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_seed_parameters, stream) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

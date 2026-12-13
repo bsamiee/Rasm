@@ -11,6 +11,7 @@ use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_proximity::{Cloud, Neighborhood, ProximityError, nearest, neighbors, normals};
 use rstest::rstest;
+use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
 
 use crate::{Failure, Missing};
@@ -34,19 +35,21 @@ fn kd_tree_nearest_and_every_neighborhood_match_direct_euclidean_distance(
     let within = neighbors(&cloud, &queries, Neighborhood::Within { radius })?;
     let both = neighbors(&cloud, &queries, Neighborhood::NearestWithin { max_qty, radius })?;
     prop_assert_eq!([nearest.len(), closest.len(), within.len(), both.len()], [queries.len(); 4]);
-    for (idx, &query) in queries.iter().enumerate() {
+    queries.iter().enumerate().try_for_each(|(idx, &query)| {
         let brute: Vec<_> = points.iter().map(|pt| (pt - query).norm()).sorted_by(f64::total_cmp).collect();
         let all = brute.iter().copied();
         let inside = all.clone().take_while(|dist| *dist <= radius.get());
-        for (actual, expected) in [
+        [
             (core::slice::from_ref(&nearest[idx]), all.clone().take(1).collect::<Vec<_>>()),
             (closest[idx].as_slice(), all.take(qty).collect()),
             (within[idx].as_slice(), inside.clone().collect()),
             (both[idx].as_slice(), inside.take(qty).collect()),
-        ] {
+        ]
+        .into_iter()
+        .try_for_each(|(actual, expected)| {
             prop_assert_eq!(actual.len(), expected.len(), "query {:?}, qty {}, radius {}", query, qty, radius.get());
             prop_assert_eq!(actual.iter().map(|neighbor| neighbor.item).collect::<BTreeSet<_>>().len(), actual.len(), "duplicate neighbors {:?}", actual);
-            for (neighbor, distance) in iter::zip(actual, expected) {
+            iter::zip(actual, expected).try_for_each(|(neighbor, distance)| {
                 prop_assert_eq!(neighbor.point, points[neighbor.item]);
                 prop_assert!(
                     (neighbor.distance - distance).abs() < 1.0e-10 && (neighbor.distance - (neighbor.point - query).norm()).abs() < 1.0e-10,
@@ -55,10 +58,10 @@ fn kd_tree_nearest_and_every_neighborhood_match_direct_euclidean_distance(
                     neighbor,
                     distance
                 );
-            }
-        }
-    }
-    Ok(())
+                Ok(())
+            })
+        })
+    })
 }
 
 #[rstest]
@@ -101,7 +104,7 @@ fn pca_normal_of_symmetric_spherical_cap_is_radial() -> Result<(), Failure> {
         .chain([Point3::new(1.0, 0.0, 0.0)])
         .collect();
     let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Failure::Missing(Missing::SphereCap))?)?;
-    let normal = normals(&cloud, &[Point3::new(1.0, 0.0, 0.0)], Neighborhood::Within { radius: PositiveFinite::try_from(0.3)? }, Some(Point3::new(3.0, 0.0, 0.0)))?[0]
+    let normal = normals(&cloud, &[Point3::new(1.0, 0.0, 0.0)], Neighborhood::Within { radius: as_const!(PositiveFinite, 0.3) }, Some(Point3::new(3.0, 0.0, 0.0)))?[0]
         .ok_or(Failure::Missing(Missing::SphericalNormal))?;
     assert_abs_diff_eq!(normal.as_slice(), [1.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-9);
     Ok(())
@@ -126,7 +129,7 @@ fn cloud_and_query_batches_accumulate_nonfinite_and_overflowing_indices() -> Res
     let valid = [Point3::origin()];
     let cloud = Cloud::new(&NESlice::try_from_slice(&valid).ok_or(Failure::Missing(Missing::CloudPoint))?)?;
     assert_matches!(nearest(&cloud, &points), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2]);
-    let hood = Neighborhood::Within { radius: PositiveFinite::try_from(1.0)? };
+    let hood = Neighborhood::Within { radius: as_const!(PositiveFinite, 1.0) };
     assert_matches!(neighbors(&cloud, &points, hood), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2]);
     assert_matches!(normals(&cloud, &points, hood, Some(Point3::new(0.0,0.0,f64::INFINITY))), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2, 3]);
     Ok(())

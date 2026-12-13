@@ -7,7 +7,7 @@ use itertools::EitherOrBoth;
 use nonempty_collections::nev;
 use proptest::prelude::*;
 use proptest::property_test;
-use rasm_bcf::{BcfError, Coloring, Component, Components, IfcGuid, Presentation, Reference, Uuid, ViewSetupHint, Visibility, presentation, read, visibility};
+use rasm_bcf::{BcfError, Coloring, Component, Components, IfcGuid, Presentation, Text, Uuid, ViewSetupHint, Visibility, presentation, read, visibility};
 use rstest::rstest;
 
 use crate::{Failure, text, topic_uuid, viewpoint_uuid, zip_bytes};
@@ -18,7 +18,7 @@ const VERSION_3: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Version Versio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn guid_ref(raw: u128) -> Reference { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(raw))) }
+fn guid_ref(raw: u128) -> EitherOrBoth<IfcGuid, Text> { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(raw))) }
 
 fn component(raw: u128) -> Component { Component { originating_system: None, reference: guid_ref(raw) } }
 
@@ -48,7 +48,7 @@ fn presentation_applies_selection_and_first_coloring_precedence() -> Result<(), 
     let blue = AlphaColor::<Srgb>::from_rgb8(0, 0, 255);
     let id = IfcGuid::from(Uuid::from_u128(10));
     let tool = text("revit-10")?;
-    let both: Reference = EitherOrBoth::Both(id, tool.clone());
+    let both: EitherOrBoth<IfcGuid, Text> = EitherOrBoth::Both(id, tool.clone());
     let components = Components {
         selection: vec![Component { originating_system: None, reference: EitherOrBoth::Right(tool) }],
         visibility: None,
@@ -75,17 +75,19 @@ fn visibility_builder_roundtrips_through_presentation(
         3 => Some(ViewSetupHint::Openings),
         _ => None,
     };
-    let visible: Vec<_> = vis_hints.iter().enumerate().map(|(index, &hint)| (component((index + 1) as u128), decode_hint(hint))).collect();
-    let hidden: Vec<_> = hid_hints.iter().enumerate().map(|(index, &hint)| (component((index + 100) as u128), decode_hint(hint))).collect();
+    let visible: Vec<_> = vis_hints.iter().enumerate().map(|(index, &hint)| (component((index + 1).strict_cast::<u128>()), decode_hint(hint))).collect();
+    let hidden: Vec<_> = hid_hints.iter().enumerate().map(|(index, &hint)| (component((index + 100).strict_cast::<u128>()), decode_hint(hint))).collect();
     let built = visibility(default, visible.clone(), hidden.clone());
     let components = Components { selection: Vec::new(), visibility: Some(built), coloring: Vec::new() };
     let present = presentation(&components);
-    for (comp, hint) in &visible {
+    visible.iter().try_for_each(|(comp, hint)| {
         prop_assert!(present(Some(&comp.reference), *hint).is_some(), "visible item missing: default={} hint={:?}", default, hint);
-    }
-    for (comp, hint) in &hidden {
+        Ok(())
+    })?;
+    hidden.iter().try_for_each(|(comp, hint)| {
         prop_assert!(present(Some(&comp.reference), *hint).is_none(), "hidden item shown: default={} hint={:?}", default, hint);
-    }
+        Ok(())
+    })?;
 }
 
 #[rstest]

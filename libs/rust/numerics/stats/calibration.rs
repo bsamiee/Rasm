@@ -53,7 +53,7 @@ struct Posterior<'call, K, F> {
 impl<K, F> HasDims for Posterior<'_, K, F>
 where F: Fn(&[f64], &mut [f64]) -> f64
 {
-    fn dim_sizes(&self) -> HashMap<String, u64> { HashMap::from([(String::from("unconstrained_parameter"), nalgebra::convert(self.dim()))]) }
+    fn dim_sizes(&self) -> HashMap<String, u64> { HashMap::from([(String::from("unconstrained_parameter"), self.dim().strict_cast::<u64>())]) }
 }
 
 impl<K, F> CpuLogpFunc for Posterior<'_, K, F>
@@ -107,7 +107,7 @@ where
     M: Debug + Default + Copy + Serialize,
     NutsSettings<EuclideanAdaptOptions<M>>: Settings,
 {
-    Settings::validate(settings).map_err(|source| NEVec::new(StatsError::Settings(source)))?;
+    Settings::validate(settings).map_err(StatsError::Settings)?;
     let dimensions = space.len().get();
     [(dimensions, starts.nrows()), (settings.num_chains(), starts.ncols())]
         .map(|(expected, found)| (expected == found).ok_or(StatsError::Shape { expected, found }))
@@ -163,8 +163,8 @@ where K: Ord {
     (half >= 2).ok_or(StatsError::Degenerate { found: length, sample: Sample::Draws })?;
     let chains = traces.len() * 2;
     let padded = (half * 2 - 1).next_power_of_two();
-    let stages = nalgebra::convert::<u32, usize>(padded.ilog2());
-    let [split_length, size, bins] = [half, half * chains, padded].map(nalgebra::convert::<usize, f64>);
+    let stages = padded.ilog2().strict_cast::<usize>();
+    let [split_length, size, bins] = [half, half * chains, padded].map(|count| count as f64);
     let normal = Normal::standard();
     let scores = |data: &mut Data<Vec<f64>>| data.ranks(RankTieBreaker::Average).into_iter().map(|rank| normal.inverse_cdf((rank - 0.375) / (size + 0.25))).collect::<Vec<_>>();
     let split = |values: Vec<f64>| {
@@ -205,7 +205,7 @@ where K: Ord {
                 .enumerate()
                 .cartesian_product(iter::chain(0..half, length - half..length))
                 .map(|((trace, Trace { draws, .. }), draw)| Some(draws[(dimension, draw)]).filter(|value| value.is_finite()).ok_or(StatsError::Draw { trace, dimension, draw }))
-                .collect::<Result<Vec<_>, _>>()?;
+                .try_collect::<Vec<_>>()?;
             let mut ordered = Data::new(values.clone());
             let (rhat, bulk) = split(scores(&mut ordered));
             let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| ordered.quantile(tail));
@@ -227,9 +227,9 @@ pub fn fit(pairs: impl IntoIterator<Item = (f64, f64)>, parameters: u32) -> Resu
     (measurements.len() > u64::from(parameters)).ok_or(StatsError::Pairs { found: measurements.len(), parameters })?;
     let scale = measurements.mean().abs();
     (scale > 0.0).ok_or(StatsError::Zero(Moment::Mean))?;
-    let count = nalgebra::convert::<u64, f64>(measurements.len());
+    let count = measurements.len() as f64;
     let correction = count / (count - f64::from(parameters));
-    Ok(Fit { nmbe: residuals.mean() / scale * correction, cv_rmse: squares.mean().sqrt() / scale * correction.sqrt(), non_finite: nalgebra::convert::<usize, u64>(skipped.len()) })
+    Ok(Fit { nmbe: residuals.mean() / scale * correction, cv_rmse: squares.mean().sqrt() / scale * correction.sqrt(), non_finite: skipped.len().strict_cast::<u64>() })
 }
 
 #[must_use]

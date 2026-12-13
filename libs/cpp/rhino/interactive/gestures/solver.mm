@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>

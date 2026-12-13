@@ -1,7 +1,6 @@
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
-use nalgebra::convert;
 use ndarray_conv::{ConvMode, PaddingMode};
 use proptest::collection::vec;
 use proptest::property_test;
@@ -16,12 +15,12 @@ use crate::{close, series};
 
 fn direct(data: &[f64], kernel: &[f64], product: Product, start: i32, count: usize, stride: usize) -> Vec<f64> {
     Vec::from_fn(count, |output_index| {
-        let index = i64::from(start) + convert::<usize, i64>(output_index * stride);
+        let index = i64::from(start) + (output_index * stride).strict_cast::<i64>();
         kernel
             .iter()
             .enumerate()
             .filter_map(|(kernel_index, value)| {
-                let shift = convert::<usize, i64>(kernel_index);
+                let shift = kernel_index.strict_cast::<i64>();
                 let at = match product {
                     Product::Convolution => index - shift,
                     Product::Correlation => index + shift,
@@ -45,7 +44,7 @@ fn product_matches_direct_discrete_sum(#[case] mode: ConvMode<1>, #[case] produc
     let kernel = [-2.0, 0.5, 3.0];
     let result = convolve(&series(100.0, data)?, &series(100.0, kernel)?, product, Boundary { mode, .. })?;
     assert_abs_diff_eq!(result.lag.get::<second>(), f64::from(start) / 100.0);
-    assert_abs_diff_eq!(result.series.rate.get::<hertz>(), 100.0 / convert::<usize, f64>(stride));
+    assert_abs_diff_eq!(result.series.rate.get::<hertz>(), 100.0 / stride as f64);
     close(result.series.samples.iter().copied(), direct(&data, &kernel, product, start, count, stride), 1.0e-11);
     Ok(())
 }

@@ -29,10 +29,7 @@ impl io::Write for Capture {
 }
 
 impl Capture {
-    pub(super) fn records(&self) -> Result<Vec<Value>, Failure> {
-        let bytes = self.0.lock();
-        bytes.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(crate::json).collect()
-    }
+    pub(super) fn records(&self) -> Result<Vec<Value>, Failure> { self.0.lock().split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(crate::json).collect() }
 }
 
 pub(super) fn format(capture: &Capture) -> impl tracing_subscriber::Layer<tracing_subscriber::Registry> + use<> {
@@ -59,17 +56,13 @@ fn json_has_otlp_severity_body_resource_and_typed_attributes(#[case] level: Leve
     let output = Capture::default();
     subscriber::with_default(tracing_subscriber::registry().with(format(&output)), || {
         macro_rules! emit {
-            ($level:expr) => {
-tracing::event!(target: "fixture::scope", $level, signed = -3_i64, unsigned = 31_u64, ratio = 0.125_f64, enabled = true, label = "café", "a line\nwith escapes")
+            ($($level:ident),+) => {
+                match level {
+                    $(Level::$level => tracing::event!(target: "fixture::scope", Level::$level, signed = -3_i64, unsigned = 31_u64, ratio = 0.125_f64, enabled = true, label = "café", "a line\nwith escapes"),)+
+                }
             };
         }
-        match level {
-            Level::TRACE => emit!(Level::TRACE),
-            Level::DEBUG => emit!(Level::DEBUG),
-            Level::INFO => emit!(Level::INFO),
-            Level::WARN => emit!(Level::WARN),
-            Level::ERROR => emit!(Level::ERROR),
-        }
+        emit!(TRACE, DEBUG, INFO, WARN, ERROR);
     });
     let records = output.records()?;
     assert_eq!(records.len(), 1);

@@ -1,3 +1,4 @@
+use core::iter;
 use core::num::NonZero;
 use core::time::Duration;
 use std::fs::File;
@@ -51,25 +52,29 @@ impl Pty {
 
     fn awaited(&mut self, description: &str, reached: impl Fn(&Screen) -> bool) -> io::Result<()> {
         let deadline = Instant::now() + LIMIT;
-        while !reached(self.parser.screen()) {
-            let wait = deadline.saturating_duration_since(Instant::now());
-            if wait.is_zero() {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, format!("waiting for {description}; screen:\n{}", self.screen())));
-            }
-            let mut descriptors = [PollFd::new(self.master.as_fd(), PollFlags::POLLIN)];
-            let ready = poll(&mut descriptors, PollTimeout::try_from(wait).map_err(io::Error::other)?)?;
-            if ready == 0 {
-                continue;
-            }
-            let mut bytes = [0; 4096];
-            let size = self.master.read(&mut bytes)?;
-            if size == 0 {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, format!("waiting for {description}; screen:\n{}", self.screen())));
-            }
-            self.transcript.extend_from_slice(&bytes[..size]);
-            self.parser.process(&bytes[..size]);
-        }
-        Ok(())
+        let stalled = |kind, screen: String| io::Error::new(kind, format!("waiting for {description}; screen:\n{screen}"));
+        iter::from_fn(|| {
+            (!reached(self.parser.screen())).then(|| -> io::Result<()> {
+                let wait = deadline.saturating_duration_since(Instant::now());
+                (!wait.is_zero()).ok_or_else(|| stalled(io::ErrorKind::TimedOut, self.screen()))?;
+                let mut descriptors = [PollFd::new(self.master.as_fd(), PollFlags::POLLIN)];
+                match poll(&mut descriptors, PollTimeout::try_from(wait).map_err(io::Error::other)?)? {
+                    0 => Ok(()),
+                    _ => {
+                        let mut bytes = [0; 4096];
+                        match self.master.read(&mut bytes)? {
+                            0 => Err(stalled(io::ErrorKind::UnexpectedEof, self.screen())),
+                            size => {
+                                self.transcript.extend_from_slice(&bytes[..size]);
+                                self.parser.process(&bytes[..size]);
+                                Ok(())
+                            }
+                        }
+                    }
+                }
+            })
+        })
+        .collect()
     }
 
     fn ready(&mut self) -> io::Result<()> {
@@ -235,9 +240,9 @@ async fn log_paging_moves_into_history_then_returns_to_newest() -> io::Result<()
     let history_bounds = |screen: &Screen| -> Option<(u16, u16)> {
         let records = screen.contents();
         let words = records.split_whitespace().collect::<Vec<_>>();
-        let indices = words.array_windows::<2>().filter_map(|&[label, digits]| {
-            (label == "history:" && !digits.is_empty())
-                .then(|| digits.bytes().try_fold(0_u16, |acc, byte| byte.is_ascii_digit().then(|| acc.checked_mul(10)?.checked_add(u16::from(byte - b'0')))?))?
+        let indices = words.array_windows::<2>().filter_map(|&[label, digits]| match label {
+            "history:" => digits.parse::<u16>().ok(),
+            _ => None,
         });
         Some((indices.clone().min()?, indices.max()?))
     };

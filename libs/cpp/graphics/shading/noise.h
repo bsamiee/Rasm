@@ -88,38 +88,38 @@ typedef struct rasm_metal_tiled_parameters {
     rasm_metal_seed_parameters seed;
 } rasm_metal_tiled_parameters;
 
-static_assert(sizeof(rasm_metal_octaves_parameters) == 12U, "rasm_metal_octaves_parameters size");
-static_assert(alignof(rasm_metal_octaves_parameters) == 4U, "rasm_metal_octaves_parameters alignment");
-static_assert(__builtin_offsetof(rasm_metal_octaves_parameters, roughness) == 4U, "rasm_metal_octaves_parameters.roughness offset");
-static_assert(__builtin_offsetof(rasm_metal_octaves_parameters, lacunarity) == 8U, "rasm_metal_octaves_parameters.lacunarity offset");
-static_assert(sizeof(rasm_metal_noise_source_parameters) == 64U, "rasm_metal_noise_source_parameters size");
-static_assert(alignof(rasm_metal_noise_source_parameters) == 4U, "rasm_metal_noise_source_parameters alignment");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, scale_y) == 4U, "rasm_metal_noise_source_parameters.scale_y offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, drift_x) == 8U, "rasm_metal_noise_source_parameters.drift_x offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, drift_y) == 12U, "rasm_metal_noise_source_parameters.drift_y offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, evolution) == 16U, "rasm_metal_noise_source_parameters.evolution offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, octaves) == 20U, "rasm_metal_noise_source_parameters.octaves offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, distortion) == 32U, "rasm_metal_noise_source_parameters.distortion offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, first) == 36U, "rasm_metal_noise_source_parameters.first offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, second) == 40U, "rasm_metal_noise_source_parameters.second offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, third) == 44U, "rasm_metal_noise_source_parameters.third offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, basis) == 48U, "rasm_metal_noise_source_parameters.basis offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, dimensions) == 52U, "rasm_metal_noise_source_parameters.dimensions offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, variant) == 56U, "rasm_metal_noise_source_parameters.variant offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, profile) == 60U, "rasm_metal_noise_source_parameters.profile offset");
-static_assert(sizeof(rasm_metal_noise_parameters) == 100U, "rasm_metal_noise_parameters size");
-static_assert(alignof(rasm_metal_noise_parameters) == 4U, "rasm_metal_noise_parameters alignment");
-static_assert(__builtin_offsetof(rasm_metal_noise_parameters, frame) == 64U, "rasm_metal_noise_parameters.frame offset");
-static_assert(__builtin_offsetof(rasm_metal_noise_parameters, seed) == 88U, "rasm_metal_noise_parameters.seed offset");
-static_assert(sizeof(rasm_metal_normals_parameters) == 20U, "rasm_metal_normals_parameters size");
-static_assert(alignof(rasm_metal_normals_parameters) == 4U, "rasm_metal_normals_parameters alignment");
-static_assert(__builtin_offsetof(rasm_metal_normals_parameters, has_lines) == 12U, "rasm_metal_normals_parameters.has_lines offset");
-static_assert(__builtin_offsetof(rasm_metal_normals_parameters, lines) == 16U, "rasm_metal_normals_parameters.lines offset");
-static_assert(sizeof(rasm_metal_tiled_parameters) == 48U, "rasm_metal_tiled_parameters size");
-static_assert(alignof(rasm_metal_tiled_parameters) == 8U, "rasm_metal_tiled_parameters alignment");
-static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, frame) == 8U, "rasm_metal_tiled_parameters.frame offset");
-static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, has_seed) == 32U, "rasm_metal_tiled_parameters.has_seed offset");
-static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, seed) == 36U, "rasm_metal_tiled_parameters.seed offset");
+static_assert(sizeof(rasm_metal_octaves_parameters) == 12U);
+static_assert(alignof(rasm_metal_octaves_parameters) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_octaves_parameters, roughness) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_octaves_parameters, lacunarity) == 8U);
+static_assert(sizeof(rasm_metal_noise_source_parameters) == 64U);
+static_assert(alignof(rasm_metal_noise_source_parameters) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, scale_y) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, drift_x) == 8U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, drift_y) == 12U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, evolution) == 16U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, octaves) == 20U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, distortion) == 32U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, first) == 36U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, second) == 40U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, third) == 44U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, basis) == 48U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, dimensions) == 52U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, variant) == 56U);
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, profile) == 60U);
+static_assert(sizeof(rasm_metal_noise_parameters) == 100U);
+static_assert(alignof(rasm_metal_noise_parameters) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_noise_parameters, frame) == 64U);
+static_assert(__builtin_offsetof(rasm_metal_noise_parameters, seed) == 88U);
+static_assert(sizeof(rasm_metal_normals_parameters) == 20U);
+static_assert(alignof(rasm_metal_normals_parameters) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_normals_parameters, has_lines) == 12U);
+static_assert(__builtin_offsetof(rasm_metal_normals_parameters, lines) == 16U);
+static_assert(sizeof(rasm_metal_tiled_parameters) == 48U);
+static_assert(alignof(rasm_metal_tiled_parameters) == 8U);
+static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, frame) == 8U);
+static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, has_seed) == 32U);
+static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, seed) == 36U);
 
 #ifdef __METAL_VERSION__
 struct Noise_sample {
@@ -351,12 +351,11 @@ static inline auto gabor(const int dimensions, const float4 point, const float f
 // --- [MAGIC]
 
 static inline auto magic_sample(const float3 point, const uint depth, const float distortion) -> float3 {
-    constexpr float period = 2.0F * M_PI_F;
     constexpr uint4 negated = uint4(0b0100111100U, 0b1100000111U, 0b0010001110U, 0b1100111001U);
     constexpr uint3 written = uint3(0b0101001010U, 0b1000110001U, 0b0010000100U);
     constexpr uint sine = 0b1010010100U;
-    const float3 turn = metal::fmod(point, float3(period));
-    const float3 wrapped = metal::select(turn, turn + period, turn < 0.0F);
+    const float3 turn = metal::fmod(point, float3(math_tau));
+    const float3 wrapped = metal::select(turn, turn + math_tau, turn < 0.0F);
     const float3 seed =
         float3(metal::sin((wrapped.x + wrapped.y + wrapped.z) * 5.0F), metal::cos((-wrapped.x + wrapped.y - wrapped.z) * 5.0F), -metal::cos((-wrapped.x - wrapped.y + wrapped.z) * 5.0F))
         * metal::select(distortion, 1.0F, depth == 0U);
@@ -510,10 +509,10 @@ static inline auto basis_sample(const rasm_metal_noise_source_parameters source,
     const auto wave = [&]() -> float {
         const float2 travel = float2(metal::select(point.x, metal::length(point.xy), source.variant == rasm_metal_wave_type_code_rings), point.z);
         const float2 phase = travel - metal::rint(travel);
-        const float periods = phase.x - phase.y + source.first / (2.0F * M_PI_F);
+        const float periods = phase.x - phase.y + source.first / math_tau;
         const auto bent = [&]() -> float {
-            const float detail = fbm(source.dimensions, float4(point.xy, 0.0F, 0.0F) * (2.0F * M_PI_F / 20.0F * source.second), source.octaves, branch(field, 0U));
-            return periods + source.distortion * detail / (2.0F * M_PI_F);
+            const float detail = fbm(source.dimensions, float4(point.xy, 0.0F, 0.0F) * (math_tau / 20.0F * source.second), source.octaves, branch(field, 0U));
+            return periods + source.distortion * detail / math_tau;
         };
         return wave_level(source.profile, source.distortion == 0.0F ? periods : bent());
     };

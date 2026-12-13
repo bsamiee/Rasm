@@ -10,7 +10,7 @@ async fn csv_flattens_named_nested_values_and_keeps_null_cells_empty() -> Result
     assert_eq!(got.status.code(), Some(0));
     let mut reader = csv::ReaderBuilder::new().has_headers(false).from_reader(got.stdout.as_slice());
     assert_eq!(
-        reader.records().collect::<Result<Vec<_>, _>>()?,
+        reader.records().try_collect::<Vec<_>>()?,
         [csv::StringRecord::from(vec!["title", "dimension.height", "dimension.units", "absent", "state.Ready.code", "labels.zone"]), csv::StringRecord::from(vec!["梁", "42", "mm", "", "7", "🟢"]),]
     );
     Ok(())
@@ -71,7 +71,7 @@ async fn csv_preserves_quoted_multiline_unicode_text() -> Result<(), Failure> {
     let got = output(&["--format", "csv", "rows", &format!("--text={text}")]).await?;
     let mut reader = csv::Reader::from_reader(got.stdout.as_slice());
     let headers = reader.headers()?.clone();
-    let rows = reader.records().collect::<Result<Vec<_>, _>>()?;
+    let rows = reader.records().try_collect::<Vec<_>>()?;
     assert_eq!((got.status.code(), headers, rows), (Some(0), csv::StringRecord::from(vec!["id", "label"]), vec![csv::StringRecord::from(vec!["0", text])]));
     Ok(())
 }

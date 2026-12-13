@@ -29,7 +29,21 @@ use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Answer = Result<Report, ToolError<DerangError>>;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Ending {
+    #[default]
+    #[schemars(description = "Leave an attached program running")]
+    Detach,
+    #[schemars(description = "End an attached program in place of leaving it running")]
+    Terminate,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Notices {
+    Shown,
+    Withheld,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -250,8 +264,7 @@ pub(crate) enum Lifecycle {
     Detach {
         session: SessionId,
         #[serde(default)]
-        #[schemars(description = "End an attached program in place of leaving it running")]
-        terminate: bool,
+        ending: Ending,
     },
 }
 
@@ -424,13 +437,12 @@ impl Derang {
         ),
         annotations(open_world_hint = false)
     )]
-    async fn session(&self, Parameters(lifecycle): Parameters<Lifecycle>, Extension(progress): Extension<Progress>, cancelled: CancellationToken) -> Answer {
+    async fn session(&self, Parameters(lifecycle): Parameters<Lifecycle>, Extension(progress): Extension<Progress>, cancelled: CancellationToken) -> Result<Report, ToolError<DerangError>> {
         match lifecycle {
             Lifecycle::List => {
                 let listed = self.sessions.list();
                 let rows = listed.iter().map(|(id, session)| {
-                    let facts = [session.start.target.to_string(), session.read(|held| held.phase.to_string())];
-                    Row::new(["session".to_owned(), id.to_string()]).value(session.start.language).facts(facts)
+                    Row::new([format_args!("session {id}")]).value(session.start.language).facts([&session.start.target]).facts([session.read(|held| held.phase.to_string())])
                 });
                 Ok(rows.chain(listed.is_empty().then(|| Row::new(["sessions"]).value("none"))).collect())
             }
@@ -439,16 +451,16 @@ impl Derang {
             Lifecycle::Restart { session: id } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
                 let kept = session.read(|held| held.registry.clone());
-                session.release(false).await;
+                session.release(Ending::Detach).await;
                 let started = session.start.clone();
                 let asked = Start { language: Some(started.language), ..started };
                 self.start(id, asked, Some(kept), &progress, &cancelled).await
             }
-            Lifecycle::Detach { session: id, terminate } => {
+            Lifecycle::Detach { session: id, ending } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
                 drop(self.sessions.close(id));
-                let outcome = session.release(terminate).await;
-                let rows = [Row::new(["session".to_owned(), id.to_string()]).value("detached"), Row::new(["program"]).value(outcome)];
+                let outcome = session.release(ending).await;
+                let rows = [Row::new([format_args!("session {id}")]).value("detached"), Row::new(["program"]).value(outcome)];
                 Ok(rows.into_iter().chain(session.listener()).collect())
             }
         }
@@ -459,45 +471,50 @@ impl Derang {
             Conditions, hit counts, logpoints, function and data breakpoints require adapter support",
         annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn breakpoints(&self, Parameters(edit): Parameters<Edit>) -> Answer { self.within(edit.session, None, true, async |session| breakpoints::edit(&session, edit).await).await }
+    async fn breakpoints(&self, Parameters(edit): Parameters<Edit>) -> Result<Report, ToolError<DerangError>> { self.within(edit.session, None, Notices::Shown, async |session| breakpoints::edit(&session, edit).await).await }
 
     #[tool(
         description = "Continue, step, run until or jump to a line, rerun a frame, or pause, then answer the next stop, the exit, or that the program runs; wait answers the stop held or the next",
         annotations(destructive_hint = false, open_world_hint = false)
     )]
-    async fn resume(&self, Parameters(resume): Parameters<Resume>, Extension(progress): Extension<Progress>) -> Answer {
-        self.within(resume.session, resume.program, true, async |session| stops::resume(&session, resume, &progress).await).await
+    async fn resume(&self, Parameters(resume): Parameters<Resume>, Extension(progress): Extension<Progress>) -> Result<Report, ToolError<DerangError>> {
+        self.within(resume.session, resume.program, Notices::Shown, async |session| stops::resume(&session, resume, &progress).await).await
     }
 
     #[tool(
         description = "Read the stopped program: frames, scopes and their values, children of a value, threads, modules with symbol status, loaded sources and their text, the exception, or output",
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn read(&self, Parameters(read): Parameters<Read>) -> Answer {
-        let notices = !matches!(read.of, Subject::Output { .. });
+    async fn read(&self, Parameters(read): Parameters<Read>) -> Result<Report, ToolError<DerangError>> {
+        let notices = match read.of {
+            Subject::Output { .. } => Notices::Withheld,
+            Subject::Frames { .. } | Subject::Scopes { .. } | Subject::Value { .. } | Subject::Threads | Subject::Modules { .. } | Subject::Sources | Subject::Source { .. } | Subject::Exception { .. } => Notices::Shown,
+        };
         self.within(read.session, read.program, notices, async |session| inspection::read(&session, read).await).await
     }
 
     #[tool(description = "Evaluate an expression, run a debugger console command, or set a variable, and answer the result and what the program printed", annotations(open_world_hint = false))]
-    async fn evaluate(&self, Parameters(evaluate): Parameters<Evaluate>, cancelled: CancellationToken) -> Answer {
-        self.within(evaluate.session, evaluate.program, true, async |session| cancelled.run_until_cancelled(inspection::evaluate(&session, evaluate)).await.unwrap_or(Err(Fault::Cancelled.into())))
+    async fn evaluate(&self, Parameters(evaluate): Parameters<Evaluate>, cancelled: CancellationToken) -> Result<Report, ToolError<DerangError>> {
+        self.within(evaluate.session, evaluate.program, Notices::Shown, async |session| cancelled.run_until_cancelled(inspection::evaluate(&session, evaluate)).await.unwrap_or(Err(Fault::Cancelled.into())))
             .await
     }
 
-    async fn start<T>(&self, id: SessionId, asked: Start<T, Option<Language>>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Answer
+    async fn start<T>(&self, id: SessionId, asked: Start<T, Option<Language>>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Result<Report, ToolError<DerangError>>
     where Target: From<T> {
-        if let Some(watch) = asked.breakpoints.iter().find_map(|spec| match spec {
+        let unwatched = asked.breakpoints.iter().find_map(|spec| match spec {
             BreakpointSpec::Data { watch, .. } => Some(watch),
             BreakpointSpec::Number { .. } | BreakpointSpec::Statement { .. } | BreakpointSpec::Function { .. } => None,
-        }) {
-            return Err(DerangError::from(Fault::Unwatched { watch: watch.clone() }).into());
-        }
+        });
+        unwatched.map_or(Ok(()), |watch| Err(DerangError::from(Fault::Unwatched { watch: watch.clone() })))?;
         let target = Target::from(asked.target);
         let derived = match asked.language {
             Some(language) => Some(language),
             None => Language::of(&target).await?,
         };
-        let Some(language) = derived else { return Err(DerangError::from(Fault::Language { target: Box::new(target) }).into()) };
+        let (language, target) = match derived {
+            Some(language) => Ok((language, target)),
+            None => Err(DerangError::from(Fault::Language { target: Box::new(target) })),
+        }?;
         let start = Start { language, target, ..asked };
         let default = match start.target {
             Target::Launch(_) => 10,
@@ -530,9 +547,12 @@ impl Derang {
         Ok(head.chain(rows).chain(rebound).collect())
     }
 
-    async fn within(&self, id: SessionId, program: Option<usize>, notices: bool, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Answer {
+    async fn within(&self, id: SessionId, program: Option<usize>, notices: Notices, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Result<Report, ToolError<DerangError>> {
         let session = self.sessions.get(id).map_err(DerangError::from)?;
-        let rows = if notices { stops::notified(session, call).await.map(Iterator::collect) } else { call(session).await.map(|rows| rows.into_iter().collect()) };
+        let rows = match notices {
+            Notices::Shown => stops::notified(session, call).await.map(Iterator::collect),
+            Notices::Withheld => call(session).await.map(|rows| rows.into_iter().collect()),
+        };
         Ok(rows.map_err(|source| DerangError::Session { session: id, program, source: Box::new(source) })?)
     }
 }

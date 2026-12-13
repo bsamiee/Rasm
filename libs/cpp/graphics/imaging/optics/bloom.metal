@@ -6,11 +6,7 @@
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-namespace {
-
 constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_zero);
-
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

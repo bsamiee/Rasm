@@ -19,7 +19,7 @@ use sysexits::ExitCode;
 use tracing_indicatif::{IndicatifWriter, suspend_tracing_indicatif, writer};
 use tracing_subscriber::fmt::writer::EitherWriter;
 
-use crate::cells::{self, Columns, Field, Row};
+use crate::cells::{self, Columns, Field, Kind, Row};
 use crate::{OutputError, theme};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -98,7 +98,10 @@ where
             }
             Sink::Csv { writer, columns, width } => {
                 let Row { named, fields } = cells::flattened(&value, columns).map_err(unencoded)?;
-                let labels = if width.is_none() && named { writer.write_record(columns.names.values().map(Box::as_ref)) } else { Ok(()) };
+                let labels = match (*width, named) {
+                    (None, true) => writer.write_record(columns.names.values().map(Box::as_ref)),
+                    (None, false) | (Some(_), _) => Ok(()),
+                };
                 let width = *width.get_or_insert(columns.names.len());
                 let stray = columns.names.values().zip(&fields).skip(width).find_map(|(name, field)| field.as_ref().map(|_| name.to_string()));
                 stray.map_or(Ok(()), |name| Err(OutputError::Column { row, name })).inspect_err(|_| columns.names.truncate(width))?;
@@ -112,7 +115,10 @@ where
                 let Row { named: labeled, fields } = cells::flattened(&value, columns).map_err(unencoded)?;
                 *named |= labeled;
                 table.add_row(fields.into_iter().map(|field| match field {
-                    Some(Field { text, numeric }) => cell(&text).set_alignment(if numeric { CellAlignment::Right } else { CellAlignment::Left }),
+                    Some(Field { text, kind }) => cell(&text).set_alignment(match kind {
+                        Kind::Number => CellAlignment::Right,
+                        Kind::Text => CellAlignment::Left,
+                    }),
                     None => Cell::new(""),
                 }));
                 Ok(Ok(()))
@@ -141,14 +147,14 @@ where
         (Some(Format::Jsonl), _) | (None, false) => Sink::Jsonl,
     };
     let flow = executor::block_on_stream(items.by_ref().enumerate().ready_chunks(BATCH)).try_for_each(|batch| {
-        for (row, item) in batch {
+        batch.into_iter().try_for_each(|(row, item)| {
             let mark = scratch.len();
             appended(&mut sink, &mut scratch, row, item).unwrap_or_else(|failure| {
                 scratch.truncate(mark);
                 failures.push(failure);
                 Ok(())
-            })?;
-        }
+            })
+        })?;
         if let Sink::Csv { writer, .. } = &mut sink {
             scratch = mem::replace(&mut **writer, csv::Writer::from_writer(mem::take(&mut scratch))).into_inner().map_err(IntoInnerError::into_error)?;
         }

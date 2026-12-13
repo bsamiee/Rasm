@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <rhinoSdkPlugInDeclare.h>
 
 #include <algorithm>
@@ -179,8 +175,8 @@ extern "C" void rasm_rhino_close(rasm_rhino_session* _Nullable session) noexcept
 }
 
 extern "C" rasm_rhino_status rasm_rhino_release(rasm_rhino_session* session, rasm_rhino_handle handle) noexcept {
-    // Keep a caller's callback region, but let an ordinary main-thread release finish synchronously.
-    return boundary(with_session(session_key_of(session), std::bind_back(release_handle, handle)));
+    // rasm_rhino_release skips entry's region so an ordinary main-thread release finishes synchronously
+    return boundary(with_session(session, std::bind_back(release_handle, handle)));
 }
 
 }

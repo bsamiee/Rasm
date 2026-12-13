@@ -20,7 +20,7 @@ bench   = false
 [features]
 http  = ["rmcp/transport-streamable-http-server"]
 stdio = ["dep:rasm-process", "dep:sysexits", "rmcp/transport-io"]
-app   = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:strsim", "rmcp/elicitation"]
+app   = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:strsim", "dep:strum", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -37,6 +37,7 @@ derive-where                       = { workspace = true, optional = true }
 derive_more                        = { workspace = true }
 itertools                          = { workspace = true }
 strsim                             = { workspace = true, optional = true }
+strum                              = { workspace = true, optional = true }
 bytes                              = { workspace = true, optional = true, public = true }
 data-encoding                      = { workspace = true, optional = true }
 serde                              = { workspace = true, public = true }

@@ -75,7 +75,6 @@ jobs:
             NX_PLAN: ${{ toJSON(matrix.projects) }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }}
             CMAKE_FAMILY: ${{ case(matrix.presets == true, matrix.cmake, '') }}
-            NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.dotnet == true }}
             NX_SWIFT_REQUIRE_PROJECT_GRAPH: ${{ matrix.env == 'ci-apple' }}
             NX_BATCH_MODE: ${{ matrix.batch }}
         steps:
@@ -114,7 +113,7 @@ jobs:
               uses: actions/cache@v6.1.0
               with:
                   path: .cache/nuget/packages
-                  key: nuget-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', 'global.json', 'NuGet.config') }}
+                  key: nuget-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', 'global.json', 'NuGet.config', '**/packages.lock.json', 'flake.lock') }}
                   restore-keys: nuget-v2-${{ runner.os }}-${{ runner.arch }}-
             - id: vcpkg
               name: Cache vcpkg binary archives
@@ -192,7 +191,7 @@ jobs:
               if: ${{ failure() && matrix.dotnet == true && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
               run: |-
                   find .artifacts/dotnet -type f -name '*.dmp' -exec sh -c '
-                      for dump; do dotnet tool exec dotnet-dump --yes -- analyze "${dump}" -c clrthreads -c "clrstack -all" -c exit > "${dump}.txt" 2>&1; done
+                      for dump; do dotnet-dump analyze "${dump}" -c clrthreads -c "clrstack -all" -c exit > "${dump}.txt" 2>&1; done
                   ' _ {} +
             - &reports
               name: Upload lane reports
@@ -302,7 +301,6 @@ jobs:
                 NIX_JOB_TEMP: ${{ vars.UNREAL_RUNNER_TEMP }}
             volumes:
                 - /nix:/nix:ro
-                - /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket
                 - ${{ vars.UNREAL_RUNNER_TEMP }}:${{ vars.UNREAL_RUNNER_TEMP }}
         env:
             NX_PLAN: '{"targets":["check","test","build"],"require":{"technologies":["unreal"]}}'
@@ -317,8 +315,6 @@ jobs:
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               with:
-                  cache-access-key: *cache-access-key
-                  cache-secret-key: *cache-secret-key
                   install: skip
                   dev-shell: ci-unreal
             - name: Install JavaScript packages

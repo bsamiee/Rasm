@@ -25,7 +25,7 @@ pub fn events(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Result
     let transits = iter::successors(Some(next(interval.start)), |previous| previous.as_ref().ok().copied().flatten().map(next))
         .map_while(Result::transpose)
         .map(|transit| transit.map(zoned).map_err(positioning(Operation::Search(interval))))
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     let (rises, sets) = crossings.into_iter().partition_map(|(at, rising)| if rising { Either::Left(zoned(at)) } else { Either::Right(zoned(at)) });
     Ok(Events { start: zoned(interval.start), end: zoned(interval.end), state_at_start: if lit { HorizonState::Above } else { HorizonState::Below }, rises, transits, sets })
 }
@@ -43,30 +43,32 @@ pub fn windows(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Resul
 pub fn sampled<I>(sun: &Sun, cells: I, rule: &GaussLegendre) -> Result<Vec<(usize, PreparedPositions, SolarPosition, Time)>, SolarError>
 where I: IntoIterator<Item = Range<Timestamp>> {
     let cells = cells.into_iter().collect_vec();
-    let Some((start, end)) = cells.iter().map(|cell| cell.start).min().zip(cells.iter().map(|cell| cell.end).max()) else {
-        return Ok(Vec::new());
-    };
-    let lit = windows(sun, Range { start, end }, Angle::default())?;
-    cells
-        .into_iter()
-        .enumerate()
-        .flat_map(|(index, cell)| {
-            lit.iter()
-                .skip(lit.partition_point(|window| window.end <= cell.start))
-                .take_while(move |window| window.start < cell.end)
-                .map(move |window| (index, Range { start: window.start.max(cell.start), end: window.end.min(cell.end) }))
-        })
-        .cartesian_product(rule.as_node_weight_pairs())
-        .map(|((index, part), &(node, weight))| -> Result<_, SolarError> {
-            let (prepared, sampled) = position(sun, at(part, node.midpoint(1.0))?)?;
-            Ok((index, prepared, sampled, Time::new::<second>(part.end.duration_since(part.start).as_secs_f64() * weight / 2.0)))
-        })
-        .collect()
+    cells.iter().map(|cell| cell.start).min().zip(cells.iter().map(|cell| cell.end).max()).map_or_else(
+        || Ok(Vec::new()),
+        |(start, end)| {
+            let lit = windows(sun, Range { start, end }, Angle::default())?;
+            cells
+                .into_iter()
+                .enumerate()
+                .flat_map(|(index, cell)| {
+                    lit.iter()
+                        .skip(lit.partition_point(|window| window.end <= cell.start))
+                        .take_while(move |window| window.start < cell.end)
+                        .map(move |window| (index, Range { start: window.start.max(cell.start), end: window.end.min(cell.end) }))
+                })
+                .cartesian_product(rule.as_node_weight_pairs())
+                .map(|((index, part), &(node, weight))| -> Result<_, SolarError> {
+                    let (prepared, sampled) = position(sun, at(part, node.midpoint(1.0))?)?;
+                    Ok((index, prepared, sampled, Time::new::<second>(part.end.duration_since(part.start).as_secs_f64() * weight / 2.0)))
+                })
+                .try_collect::<Vec<_>>()
+        },
+    )
 }
 
 pub fn path(sun: &Sun, north: UnitQuaternion<f64>, interval: Range<Timestamp>, step: SignedDuration) -> Result<Vec<(UnitVector3<f64>, Time)>, SolarError> {
     step.is_positive().ok_or(nev![Input::Step(step)])?;
-    let cells = interval.start.series(Span::try_from(step)?).take_while(|at| *at < interval.end).chain([interval.end]).tuple_windows().map(|(start, end)| Range { start, end });
+    let cells = interval.start.series(Span::try_from(step)?).take_while(|at| *at < interval.end).chain([interval.end]).array_windows::<2>().map(|[start, end]| Range { start, end });
     Ok(sampled(sun, cells, &GaussLegendre::new(NonZero::<usize>::MIN))?
         .into_iter()
         .map(|(_, _, sampled, duration)| (direction(Angle::new::<degree>(sampled.azimuth()), Angle::new::<degree>(sampled.elevation_angle()), north), duration))
@@ -86,6 +88,6 @@ fn crossings(sun: &Sun, interval: Range<Timestamp>, elevation: Angle, delta_t: f
     iter::successors(Some(step((interval.start, !lit))), |previous| previous.as_ref().ok().copied().flatten().map(step))
         .map_while(Result::transpose)
         .map(|crossing| crossing.map(|(at, rising)| (at, !rising)).map_err(searched))
-        .collect::<Result<Vec<_>, _>>()
+        .try_collect::<Vec<_>>()
         .map(|crossings| (lit, crossings))
 }

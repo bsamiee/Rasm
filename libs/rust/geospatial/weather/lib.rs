@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, float_conversions, once_cell_try, type_changing_struct_update)]
+#![feature(array_try_map, default_field_values, float_conversions, integer_casts, iterator_try_collect, mut_restriction, once_cell_try, try_blocks_heterogeneous, type_changing_struct_update)]
 
 use core::f64::consts::PI;
 use core::marker::PhantomData;
@@ -35,10 +35,6 @@ use uom::si::velocity::{meter_per_second, speed_of_light_in_vacuum};
 use uom::si::{self, ISQ, Quantity, SI};
 use uom::typenum::{N3, N4, P1, P2, P3, P4, Z0};
 use validated::Validated;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Measure<D> = Quantity<D, SI<f64>, f64>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -94,9 +90,10 @@ pub struct Hours<S = Place> {
 impl<S> Hours<S> {
     pub fn try_new(site: S, hours: Vec<Hour>) -> Result<Self, WeatherError> {
         macro_rules! values {
-            ($hour:ident: $($field:ident),*) => {
-                [$($hour.$field.map(|quantity| quantity.value)),*]
-            };
+            ($hour:ident: $($field:ident),*) => {{
+                let Hour { interval: _, flags: _, ceiling: _, present_weather: _, $($field),* } = $hour;
+                [$($field.map(|quantity| quantity.value)),*]
+            }};
         }
         refused(
             hours
@@ -249,7 +246,7 @@ impl From<NEVec<(Record, Malformed)>> for WeatherError {
 
 pub fn resampled<S>(hours: &Hours<S>, step: SignedDuration, gap: SignedDuration) -> Result<Hours<S>, WeatherError>
 where S: Clone {
-    fn received<D>(run: &[Hour], gap: SignedDuration, field: impl Fn(&Hour) -> Option<Measure<D>> + Copy) -> impl FnMut(Range<Timestamp>) -> Option<Measure<D>>
+    fn received<D>(run: &[Hour], gap: SignedDuration, field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>> + Copy) -> impl FnMut(Range<Timestamp>) -> Option<Quantity<D, SI<f64>, f64>>
     where D: si::Dimension + ?Sized {
         let mut midpoint = instant(run, |hour| hour.interval.start.as_nanosecond() + hour.interval.end.as_nanosecond(), gap, field);
         move |interval| {
@@ -268,7 +265,7 @@ where S: Clone {
             $(let mut $flux = received($run, gap, |hour| hour.$flux);)*
             let toward = |component: fn(Vector2<f64>) -> f64| instant($run, ending, gap, move |hour| hour.wind_direction.map(|direction| Ratio::new::<ratio>(component(heading(direction)))));
             let (mut east, mut north) = (toward(|vector| vector.x), toward(|vector| vector.y));
-            $intervals.map(|(start, end)| {
+            $intervals.map(|[start, end]| {
                 let interval = Range { start, end };
                 let to = end.as_nanosecond() * 2;
                 let span = Time::new::<second>(length(interval).as_secs_f64());
@@ -293,7 +290,7 @@ where S: Clone {
     let runs = runs(&hours.records)
         .map(|(run, interval)| {
             (step.is_positive() && aligned(length(interval), step)).ok_or(Refusal::Resolution { start: interval.start, step }).map(|()| {
-                resample!(run, interval.start.series(period).take_while(|at| *at < interval.end).chain(iter::once(interval.end)).tuple_windows();
+                resample!(run, interval.start.series(period).take_while(|at| *at < interval.end).chain(iter::once(interval.end)).array_windows::<2>();
                     dry_bulb, dew_point, relative_humidity, pressure, wind_speed, total_sky_cover, opaque_sky_cover, visibility,
                     precipitable_water, aerosol_optical_depth, snow_depth, since_snowfall, albedo;
                     extraterrestrial_horizontal, extraterrestrial_normal, infrared, global_irradiance, direct_irradiance, diffuse_irradiance, global_illuminance, direct_illuminance,
@@ -306,7 +303,7 @@ where S: Clone {
     Ok(Hours { site: hours.site.clone(), records: runs.into_iter().flatten().collect() })
 }
 
-fn instant<D>(run: &[Hour], node: impl Fn(&Hour) -> i128, gap: SignedDuration, field: impl Fn(&Hour) -> Option<Measure<D>>) -> impl FnMut(i128) -> Option<Measure<D>>
+fn instant<D>(run: &[Hour], node: impl Fn(&Hour) -> i128, gap: SignedDuration, field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>>) -> impl FnMut(i128) -> Option<Quantity<D, SI<f64>, f64>>
 where D: si::Dimension + ?Sized {
     let mut following = run.iter().enumerate().filter_map(move |(index, hour)| field(hour).map(|quantity| (index, node(hour), quantity))).peekable();
     let mut earlier = None;
@@ -318,7 +315,7 @@ where D: si::Dimension + ?Sized {
             (None, None) => None,
             (_, Some((_, time, later))) if time <= at => Some(later),
             (Some((before, earlier_time, earlier)), Some((after, later_time, later))) => (after == before + 1 || later_time - earlier_time <= gap).then(|| {
-                let share = nalgebra::convert::<i128, f64>(at - earlier_time) / nalgebra::convert::<i128, f64>(later_time - earlier_time);
+                let share = (at - earlier_time) as f64 / (later_time - earlier_time) as f64;
                 measure((later.value - earlier.value).mul_add(share, earlier.value))
             }),
             (Some((index, time, value)), None) => (index + 1 == run.len() || near(time)).then_some(value),
@@ -439,7 +436,7 @@ pub fn completed(hours: &Hours<Sun>) -> Result<Hours<Sun>, WeatherError> {
                 ..hour.clone()
             })
         })
-        .collect::<Result<Vec<_>, WeatherError>>()?;
+        .try_collect::<Vec<_>>()?;
     Ok(Hours { site: hours.site.clone(), records })
 }
 
@@ -458,7 +455,7 @@ where S: AsRef<Place> + Clone {
             };
             Ok(Hour { dry_bulb, dew_point, pressure: hour.pressure.zip(lifted).map(|(stated, (_, scale))| stated * scale), ..hour.clone() })
         })
-        .collect::<Result<Vec<_>, WeatherError>>()?;
+        .try_collect::<Vec<_>>()?;
     Ok(Hours { site: hours.site.clone(), records })
 }
 
@@ -475,7 +472,7 @@ fn extraterrestrial(prepared: &PreparedPositions) -> HeatFluxDensity {
 
 fn cos_zenith(solar: &SolarPosition) -> f64 { solar.elevation_angle().to_radians().sin().max(0.0) }
 
-fn stefan_boltzmann() -> Measure<ISQ<Z0, P1, N3, Z0, N4, Z0, Z0>> {
+fn stefan_boltzmann() -> Quantity<ISQ<Z0, P1, N3, Z0, N4, Z0, Z0>, SI<f64>, f64> {
     let (boltzmann, planck, light) = (HeatCapacity::new::<boltzmann_constant>(1.0), Action::new::<planck_constant>(1.0), Velocity::new::<speed_of_light_in_vacuum>(1.0));
     boltzmann.powi(P4::new()) / (planck.powi(P3::new()) * light.powi(P2::new())) * (2.0 * PI.powi(5) / 15.0)
 }
@@ -497,12 +494,12 @@ fn heading(direction: Angle) -> Vector2<f64> {
 
 fn bearing(toward: Vector2<f64>) -> Angle { Angle::new::<radian>(toward.x.atan2(toward.y).rem_euclid(Angle::FULL_TURN.get::<radian>())) }
 
-const fn measure<D>(value: f64) -> Measure<D>
+const fn measure<D>(value: f64) -> Quantity<D, SI<f64>, f64>
 where D: si::Dimension + ?Sized {
     Quantity { dimension: PhantomData, units: PhantomData, value }
 }
 
-fn positive<D>(quantity: Measure<D>) -> bool
+fn positive<D>(quantity: Quantity<D, SI<f64>, f64>) -> bool
 where D: si::Dimension + ?Sized {
     quantity.value.is_normal() && quantity.value.is_sign_positive()
 }
@@ -525,7 +522,7 @@ mod sky;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use climate::{DegreeDayMethod, DegreeDays, Profile, Rose, Statistic, Terrain, degree_days, integral, rose, running_mean, summary, typical, wind};
+pub use climate::{DegreeDayMethod, DegreeDays, Profile, Rose, Statistic, Terrain, wind};
 pub use comfort::{Adaptive, Conditions, Exposure, Index, Limit, Limits, Psychrometrics, Standard, adaptive, dew_point, equivalent, outdoor, pmv, psychrometrics, relative_humidity, utci};
 pub use design::{Annual, Cooling, Design, Edition, Extremes, Heating, Humidification, computed, profile};
 #[cfg(feature = "proximity")]

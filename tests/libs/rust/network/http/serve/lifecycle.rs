@@ -6,8 +6,7 @@ use core::time::Duration;
 use axum::Router;
 use axum::routing::get;
 use bytes::Bytes;
-use futures::future::join_all;
-use futures::stream;
+use futures::{FutureExt as _, future, stream};
 use http::{StatusCode, Uri, Version};
 use http_body_util::{BodyExt as _, Empty};
 use hyper_util::client::legacy::Client;
@@ -22,7 +21,7 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
 use validated::Validated;
 
-use super::GRACE;
+use super::{DRAIN, GRACE};
 use crate::Failure;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,6 +31,10 @@ enum Trigger {
     Request,
     Ended,
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TIMER_RESOLUTION: Duration = Duration::from_millis(1);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,7 +79,7 @@ async fn every_bound_address_serves_the_router() -> Result<(), Failure> {
     let server = serve(listeners, |_| Gate::default().router(), ended.cancelled(), async {}, stream::empty::<()>(), GRACE);
     let exercise = async {
         let _ended = ended.drop_guard_ref();
-        join_all(addresses.into_iter().map(async |address| {
+        future::join_all(addresses.into_iter().map(async |address| {
             assert_eq!(exchange(&client, address, "/probe").await?, (Version::HTTP_11, StatusCode::OK, Bytes::from_static(b"still serving")), "{address}");
             Ok::<_, Failure>(())
         }))
@@ -86,10 +89,8 @@ async fn every_bound_address_serves_the_router() -> Result<(), Failure> {
         .ok()
         .map_err(Failure::from)
     };
-    let (outcome, verified) = time::timeout(GRACE, async { tokio::join!(server, exercise) }).await?;
-    verified?;
-    outcome?;
-    Ok(())
+    let (outcome, verified) = time::timeout(GRACE, future::join(server, exercise)).await?;
+    verified.and(outcome.map_err(Failure::from))
 }
 
 #[rstest]
@@ -107,30 +108,26 @@ async fn drain_precedes_closing_and_in_flight_request_completes(#[case] version:
     let (requests, receive) = mpsc::unbounded_channel();
     let (send_closing, receive_closing) = oneshot::channel();
     let client = client(version);
-    let server = async {
-        let result = serve(
-            listeners,
-            |closing| {
-                assert_matches!(send_closing.send(closing), Ok(()));
-                gate.router()
-            },
-            ended.cancelled(),
-            async {
-                drain_entered.cancel();
-                drain_completed.cancelled().await;
-            },
-            UnboundedReceiverStream::new(receive),
-            GRACE,
-        )
-        .await;
-        finished.cancel();
-        result
-    };
+    let server = serve(
+        listeners,
+        |closing| {
+            assert_matches!(send_closing.send(closing), Ok(()));
+            gate.router()
+        },
+        ended.cancelled(),
+        async {
+            drain_entered.cancel();
+            drain_completed.cancelled().await;
+        },
+        UnboundedReceiverStream::new(receive),
+        GRACE,
+    )
+    .inspect(|_| finished.cancel());
     let exercise = async {
         let _ended = ended.drop_guard_ref();
         let _drain = drain_completed.drop_guard_ref();
         let _release = gate.release.drop_guard_ref();
-        let closing: CancellationToken = receive_closing.await?;
+        let closing = receive_closing.await?;
         let mut request = pin!(exchange(&client, address, "/held"));
         let premature = tokio::select! {
             answered = &mut request => Some(answered?),
@@ -151,15 +148,12 @@ async fn drain_precedes_closing_and_in_flight_request_completes(#[case] version:
         gate.release.cancel();
         request.await
     };
-    let (served, response) = time::timeout(GRACE, async { tokio::join!(server, exercise) }).await?;
+    let (served, response) = time::timeout(GRACE, future::join(server, exercise)).await?;
     assert_eq!(response?, (version, StatusCode::ACCEPTED, Bytes::from_static(b"held request completed")));
-    served?;
-    Ok(())
+    Ok(served?)
 }
 
 async fn abandoned_server(version: Version, after_drain: impl FnOnce(&mpsc::UnboundedSender<()>) -> Result<(), Failure>) -> Result<(Result<(), HttpError>, Duration, Duration), Failure> {
-    const DRAIN: Duration = Duration::from_secs(7);
-    const TIMER_RESOLUTION: Duration = Duration::from_millis(1);
     let listeners = bind("127.0.0.1".parse()?, 0).await?;
     let address = listeners.first().0;
     let gate = Gate::default();
@@ -182,7 +176,7 @@ async fn abandoned_server(version: Version, after_drain: impl FnOnce(&mpsc::Unbo
     let mut request = pin!(exchange(&client, address, "/held"));
     let coordination = async {
         let _ended = ended.drop_guard_ref();
-        let closing: CancellationToken = receive_closing.await?;
+        let closing = receive_closing.await?;
         let premature = tokio::select! {
             answered = &mut request => Some(answered?),
             () = gate.entered.cancelled() => None,
@@ -197,16 +191,15 @@ async fn abandoned_server(version: Version, after_drain: impl FnOnce(&mpsc::Unbo
         after_drain(&requests)?;
         Ok::<_, Failure>((started, drained))
     };
-    let (result, coordinated) = time::timeout(GRACE * 3, async { tokio::join!(server, coordination) }).await?;
-    let (started, drained) = coordinated?;
-    Ok((result, started.elapsed(), drained))
+    let (result, coordinated) = time::timeout(GRACE * 3, future::join(server, coordination)).await?;
+    coordinated.map(|(started, drained)| (result, started.elapsed(), drained))
 }
 
 #[tokio::test]
 async fn server_stage_expires_after_the_remaining_grace() -> Result<(), Failure> {
     let (result, elapsed, _) = abandoned_server(Version::HTTP_11, |_| Ok(())).await?;
     assert_matches!(&result, Err(HttpError::Expired { stage: Stage::Server, grace }) if *grace == GRACE);
-    assert!((GRACE..=GRACE + Duration::from_millis(1)).contains(&elapsed), "shutdown spent {elapsed:?}; the deadline {GRACE:?} bounds both phases combined");
+    assert!((GRACE..=GRACE + TIMER_RESOLUTION).contains(&elapsed), "shutdown spent {elapsed:?}; the deadline {GRACE:?} bounds both phases combined");
     assert_eq!(result.map_err(ExitCode::from), Err(ExitCode::TempFail));
     Ok(())
 }

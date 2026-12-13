@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { Clock, Duration, Effect, Option, Schema } from 'effect';
-import { Wasm } from '#/suites/typography/wasm';
+import { Wasm } from '#/typography/wasm';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

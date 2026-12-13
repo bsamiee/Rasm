@@ -1,5 +1,5 @@
 use itertools::EitherOrBoth;
-use rasm_bcf::{Components, IfcGuid, Presentation, Reference, ViewSetupHint, presentation};
+use rasm_bcf::{Components, IfcGuid, Presentation, Text, ViewSetupHint, presentation};
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
@@ -15,19 +15,16 @@ pub fn node_presentation(components: &Components) -> impl Fn(&Composed) -> Resul
 }
 
 #[must_use]
-pub fn reference(path: &Path) -> Option<Reference> {
+pub fn reference(path: &Path) -> Option<EitherOrBoth<IfcGuid, Text>> {
     let head = path.head();
     match head.len() {
-        IfcGuid::LENGTH | Hyphenated::LENGTH => match head.parse() {
-            Ok(guid) => Some(EitherOrBoth::Left(guid)),
-            Err(_) => None,
-        },
+        IfcGuid::LENGTH | Hyphenated::LENGTH => head.parse().ok().map(EitherOrBoth::Left),
         _ => None,
     }
 }
 
 #[must_use]
-pub fn referent<'model>(model: &'model Model, reference: &Reference) -> Option<&'model Composed> {
+pub fn referent<'model>(model: &'model Model, reference: &EitherOrBoth<IfcGuid, Text>) -> Option<&'model Composed> {
     let &identity = reference.as_ref().left()?;
     let mut text = [0; Hyphenated::LENGTH];
     model.head(Uuid::from(identity).hyphenated().encode_lower(&mut text)).or_else(|| model.head(&identity.to_string()))

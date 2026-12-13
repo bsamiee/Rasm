@@ -22,7 +22,7 @@ pub struct Projection {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn project(assembly: &Assembly, points: &[Point3<f64>], max_distance: Option<PositiveFinite>) -> Result<Vec<Option<Projection>>, NEVec<ProximityError>> {
-    crate::bounded(points).map_err(NEVec::new)?;
+    crate::bounded(points)?;
     points
         .par_iter()
         .enumerate()
@@ -56,5 +56,13 @@ pub(crate) fn surface(shape: &SharedShape, pose: &Pose, target: Vector, bound: f
 }
 
 pub(crate) fn signed(element: usize, projection: PointProjection, distance: f64, inside: bool) -> Projection {
-    Projection { element, subshape: projection.subshape, point: Point3::from(projection.point), distance: if inside { -distance } else { distance } }
+    Projection {
+        element,
+        subshape: projection.subshape,
+        point: Point3::from(projection.point),
+        distance: match distance {
+            magnitude if inside => -magnitude,
+            magnitude => magnitude,
+        },
+    }
 }

@@ -23,9 +23,8 @@ use crate::{Failure, Missing, black_pen, default_style, fill_region, glyph_run, 
 #[track_caller]
 fn assert_wiped(elements: &[Element], y: f64, expected: &[(f64, f64)]) {
     fn line_intervals(elements: &[Element], y: f64) -> Vec<(f64, f64)> {
-        let mut intervals = elements
-            .iter()
-            .flat_map(|element| match element {
+        itertools::Itertools::sorted_by(
+            elements.iter().flat_map(|element| match element {
                 Element::Stroke { path, .. } => path
                     .segments()
                     .filter_map(|segment| {
@@ -35,17 +34,17 @@ fn assert_wiped(elements: &[Element], y: f64, expected: &[(f64, f64)]) {
                     .collect(),
                 Element::Clip { elements: nested, .. } => line_intervals(nested, y),
                 Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => Vec::new(),
-            })
-            .collect::<Vec<_>>();
-        intervals.sort_by(|left, right| left.0.total_cmp(&right.0));
-        intervals
+            }),
+            |left, right| left.0.total_cmp(&right.0),
+        )
+        .collect()
     }
     let got = line_intervals(elements, y);
     assert_eq!(got.len(), expected.len(), "line y={y}, got {got:?}, expected {expected:?}");
-    for ((low, high), &(want_low, want_high)) in iter::zip(got, expected) {
+    iter::zip(got, expected).for_each(|((low, high), &(want_low, want_high))| {
         assert_abs_diff_eq!(low, want_low, epsilon = 1.0e-3);
         assert_abs_diff_eq!(high, want_high, epsilon = 1.0e-3);
-    }
+    });
 }
 
 #[test]
@@ -58,18 +57,20 @@ fn raster_places_png_by_contain_and_density_and_refuses_corrupt_bytes() -> Resul
     let style = default_style()?;
     let png = Arc::<[u8]>::from(ONE_BY_ONE_PNG);
     let contained = raster(Arc::clone(&png), Fit::Contain(Rect::new(0.0, 0.0, 20.0, 10.0)), style.unit, NormalizedF64::ONE)?;
-    let Element::Placed { placement, .. } = contained else {
-        return Err(Failure::Missing(Missing::PlacedRaster));
-    };
+    let placement = match contained {
+        Element::Placed { placement, .. } => Ok(placement),
+        Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PlacedRaster)),
+    }?;
     let box_contain = placement.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
     assert_abs_diff_eq!(box_contain.width(), 10.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(box_contain.height(), 10.0, epsilon = 1.0e-6);
 
     let density = Resolution::try_new(LinearNumberDensity::new::<per_millimeter>(0.5))?;
     let sized = raster(png, Fit::Density { origin: Point::new(5.0, 6.0), density }, style.unit, NormalizedF64::ONE)?;
-    let Element::Placed { placement: dens_place, .. } = sized else {
-        return Err(Failure::Missing(Missing::PlacedRaster));
-    };
+    let dens_place = match sized {
+        Element::Placed { placement, .. } => Ok(placement),
+        Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PlacedRaster)),
+    }?;
     let box_dens = dens_place.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
     assert_abs_diff_eq!(box_dens.width(), 2.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(box_dens.x0, 5.0, epsilon = 1.0e-6);
@@ -112,19 +113,11 @@ fn sheet_set_validates_duplicate_viewports_unknown_layers_and_unknown_references
             },
         ),
     ]);
-    let Err(errors) = Set::new(layers, sheets) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
+    let errors = Set::new(layers, sheets).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_eq!(errors.len().get(), 3, "all three independent set defects: {errors:?}");
     assert!(errors.iter().any(|err| matches!(err, DraftingError::Duplicate { name, sheets: owners } if name.as_ref() == "plan" && owners[0].as_ref() == "A101" && owners[1].as_ref() == "A102")));
-    assert!(
-        errors.iter().any(|err| matches!(err, DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Unknown { lookup: Lookup::Layer, name } if name.as_ref() == "ghost")))
-    );
-    assert!(
-        errors
-            .iter()
-            .any(|err| matches!(err, DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Unknown { lookup: Lookup::Viewport, name } if name.as_ref() == "missing_view")))
-    );
+    assert!(errors.iter().any(|err| matches!(err, DraftingError::Within { source: DraftingError::Unknown { lookup: Lookup::Layer, name }, .. } if name.as_ref() == "ghost")));
+    assert!(errors.iter().any(|err| matches!(err, DraftingError::Within { source: DraftingError::Unknown { lookup: Lookup::Viewport, name }, .. } if name.as_ref() == "missing_view")));
     Ok(())
 }
 
@@ -222,17 +215,17 @@ fn compose_resolves_cross_sheet_references_and_wipes_model_behind_visible_annota
     assert!(!names.contains("model (Print)"), "generated usage names must not collide with declared layer names");
     let view_intervals = [(0.0, view_only_mask.x0), (view_only_mask.x1, 40.0)];
     let print_intervals = [(0.0, print_only_mask.x0), (print_only_mask.x1, 40.0)];
-    for &usage in usages {
-        let matching = model
-            .iter()
-            .filter(|layer| match usage {
-                Usage::Print => layer.print == Visibility::Visible,
-                Usage::View => layer.view == Visibility::Visible,
-            })
-            .collect::<Vec<_>>();
-        let [model_layer] = &matching else {
-            return Err(Failure::Missing(Missing::ModelLayer));
-        };
+    usages.iter().try_for_each(|&usage| {
+        let [model_layer] = <[_; 1]>::try_from(
+            model
+                .iter()
+                .filter(|layer| match usage {
+                    Usage::Print => layer.print == Visibility::Visible,
+                    Usage::View => layer.view == Visibility::Visible,
+                })
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|_| Failure::Missing(Missing::ModelLayer))?;
         let intact = [(0.0, 40.0)];
         let (expected_visibility, expected_view_intervals, expected_print_intervals) = match usage {
             Usage::Print => ((Visibility::Visible, Visibility::Hidden), intact.as_slice(), print_intervals.as_slice()),
@@ -243,25 +236,25 @@ fn compose_resolves_cross_sheet_references_and_wipes_model_behind_visible_annota
         assert_wiped(&model_layer.elements, 50.0, &[(0.0, 40.0)]);
         assert_wiped(&model_layer.elements, 80.0, expected_view_intervals);
         assert_wiped(&model_layer.elements, 95.0, expected_print_intervals);
-    }
+        Ok::<_, Failure>(())
+    })?;
 
-    let [link] = &pages[0].links else {
-        return Err(Failure::Missing(Missing::CrossSheetLink));
-    };
+    let [link] = <&[_; 1]>::try_from(pages[0].links.as_slice()).map_err(|_| Failure::Missing(Missing::CrossSheetLink))?;
     assert_matches!(link.destination, Destination::Page { index: 1, area: None });
 
     let notes_layer = pages[0].layers.iter().find(|layer| layer.name.as_ref() == "notes").ok_or(Failure::Missing(Missing::NotesLayer))?;
-    let mut note_texts: Vec<&str> = notes_layer
-        .elements
-        .iter()
-        .flat_map(|el| match el {
-            Element::Clip { elements: inner, .. } => inner.as_slice(),
-            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => core::slice::from_ref(el),
-        })
-        .filter_map(glyph_run)
-        .map(|run| run.text.as_ref())
-        .collect();
-    note_texts.sort_unstable();
+    let note_texts = itertools::Itertools::sorted_unstable(
+        notes_layer
+            .elements
+            .iter()
+            .flat_map(|el| match el {
+                Element::Clip { elements: inner, .. } => inner.as_slice(),
+                Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => core::slice::from_ref(el),
+            })
+            .filter_map(glyph_run)
+            .map(|run| run.text.as_ref()),
+    )
+    .collect::<Vec<&str>>();
     assert_eq!(note_texts, ["1", "A201", "WIPE"]);
     Ok(())
 }
@@ -304,23 +297,15 @@ fn wipeout_is_rebased_to_model_space_and_does_not_leak_between_viewports() -> Re
         ..
     };
     let pages = compose(&mut typesetter, Set::new(declared, IndexMap::from([(Arc::from("A"), sheet)]))?)?;
-    let [page] = &pages else {
-        return Err(Failure::Missing(Missing::Sheet));
-    };
-    let [half, full] = &page.viewports else {
-        return Err(Failure::Missing(Missing::Viewports));
-    };
-    let [half_model] = &half.layers else {
-        return Err(Failure::Missing(Missing::ModelLayer));
-    };
-    let [full_model] = &full.layers else {
-        return Err(Failure::Missing(Missing::ModelLayer));
-    };
+    let [page] = <&[_; 1]>::try_from(pages.as_slice()).map_err(|_| Failure::Missing(Missing::Sheet))?;
+    let [half, full] = <&[_; 2]>::try_from(page.viewports.as_slice()).map_err(|_| Failure::Missing(Missing::Viewports))?;
+    let [half_model] = <&[_; 1]>::try_from(half.layers.as_slice()).map_err(|_| Failure::Missing(Missing::ModelLayer))?;
+    let [full_model] = <&[_; 1]>::try_from(full.layers.as_slice()).map_err(|_| Failure::Missing(Missing::ModelLayer))?;
     assert_eq!((half_model.name.as_ref(), full_model.name.as_ref()), ("model", "model"));
     assert_eq!((half_model.print, half_model.view), (Visibility::Visible, Visibility::Visible));
     assert_wiped(&half_model.elements, 20.0, &[(0.0, 2.0 * (mask.x0 - 10.0)), (2.0 * (mask.x1 - 10.0), 80.0)]);
     assert_wiped(&full_model.elements, 20.0, &[(0.0, 80.0)]);
-    let viewport_elements = page.viewports.iter().map(|viewport| pages::paper(viewport.clone())).collect::<Result<Vec<_>, _>>()?;
+    let viewport_elements = page.viewports.iter().map(|viewport| pages::paper(viewport.clone())).try_collect::<Vec<_>>()?;
     let model_paths = viewport_elements.iter().flatten().flat_map(|layer| layer.elements.iter()).filter_map(stroke_path).map(|path| format!("stroke: {}", path.to_svg()));
     let page_elements = page.layers.iter().flat_map(|layer| layer.elements.iter().cloned()).collect();
     let outlined = typesetter.shape(page_elements, rasm_drafting::Output::Outlines(accuracy))?;

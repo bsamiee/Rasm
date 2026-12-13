@@ -1,4 +1,3 @@
-use core::iter;
 use std::sync::OnceLock;
 
 use itertools::Itertools as _;
@@ -31,24 +30,26 @@ pub fn decompose(solid: &Solid) -> Vec<Solid> {
         .map(|shell| (shell.as_impl().get_property(Property::Volume), shell, OnceLock::new()))
         .sorted_by(|(left, _, _), (right, _, _)| left.total_cmp(right))
         .partition(|&(volume, _, _)| volume > 0.0_f64);
-    let mut enclosed = voids
+    let enclosed = voids
         .into_par_iter()
         .filter_map(|(_, void, _)| {
             let probe = R3::from_vec3(void.as_impl().vert_pos[0]);
             bodies.iter().position(|(_, body, surface)| body.as_impl().bbox.contains_box(&void.as_impl().bbox) && winding(body.as_impl(), surface, &probe) != 0_i32).map(|owner| (owner, void))
         })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .into_group_map();
+        .collect::<Vec<_>>();
     bodies
         .into_iter()
+        .map(|(_, shell, _)| shell)
         .enumerate()
-        .map(|(body, (_, shell, _))| (shell, enclosed.remove(&body)))
+        .chain(enclosed)
+        .into_group_map()
+        .into_iter()
+        .sorted_unstable_by_key(|&(body, _)| body)
         .collect::<Vec<_>>()
         .into_par_iter()
-        .map(|(shell, cavities)| match cavities {
-            None => shell,
-            Some(cavities) => Manifold::compose(&iter::once(shell).chain(cavities).collect::<Vec<_>>()),
+        .map(|(_, parts)| match <[Manifold; 1]>::try_from(parts) {
+            Ok([shell]) => shell,
+            Err(parts) => Manifold::compose(&parts),
         })
         .map(Solid)
         .collect()

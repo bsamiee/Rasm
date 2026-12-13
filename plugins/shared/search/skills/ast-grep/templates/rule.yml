@@ -1,4 +1,3 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: <language>
 severity: error
 utils:
@@ -15,7 +14,6 @@ rule:
         - pattern: <$NODE binding the matched node for a transform, item omitted otherwise>
 transform:
     <TRANSFORMED>: <string transform of a binding, key omitted otherwise>
-fix: <replacement, key omitted otherwise>
 labels:
     <CAPTURE>:
         style: secondary

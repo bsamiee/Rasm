@@ -4,20 +4,17 @@ use core::hash::Hash;
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
+use itertools::Itertools as _;
 use nalgebra::{SVector, Unit};
 use petgraph::Direction::{self, Incoming, Outgoing};
 use petgraph::algo::astar;
 use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::StableGraph;
-use petgraph::visit::{Control, EdgeRef as _, GraphBase, IntoEdgeReferences, IntoEdges, IntoEdgesDirected, Reversed, ReversedEdgeReference, Visitable};
+use petgraph::visit::{Control, EdgeRef as _, IntoEdges, IntoEdgesDirected, Reversed, ReversedEdgeReference, Visitable};
 use rustworkx_core::traversal::{DijkstraEvent, dijkstra_search};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
-use crate::{Failure, Network, NetworkError, present};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Tree<G> = IndexMap<<G as GraphBase>::NodeId, Reached<<G as IntoEdgeReferences>::EdgeRef>>;
+use crate::{Network, NetworkError, present};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,14 +47,14 @@ pub fn catchment<G>(
     cost: impl Fn(G::EdgeRef) -> PositiveFinite,
     extent: impl Fn(G::EdgeRef, PositiveFinite) -> PositiveFinite,
     catchment: Catchment,
-) -> Result<Tree<G>, Failure<G>>
+) -> Result<IndexMap<G::NodeId, Reached<G::EdgeRef>>, NetworkError<G::NodeId, G::EdgeId>>
 where
     G: Network + IntoEdgesDirected,
 {
     present(graph, [source]).ok().map_err(NetworkError::Refused).map(|_| search(graph, source, cost, extent, catchment))
 }
 
-pub(crate) fn search<G>(graph: G, source: G::NodeId, cost: impl Fn(G::EdgeRef) -> PositiveFinite, extent: impl Fn(G::EdgeRef, PositiveFinite) -> PositiveFinite, catchment: Catchment) -> Tree<G>
+pub(crate) fn search<G>(graph: G, source: G::NodeId, cost: impl Fn(G::EdgeRef) -> PositiveFinite, extent: impl Fn(G::EdgeRef, PositiveFinite) -> PositiveFinite, catchment: Catchment) -> IndexMap<G::NodeId, Reached<G::EdgeRef>>
 where G: Network + IntoEdgesDirected {
     fn settle<H, R>(
         graph: H,
@@ -87,17 +84,10 @@ where G: Network + IntoEdgesDirected {
             },
             |event| match event {
                 DijkstraEvent::Discover(node, distance) => {
-                    let tied = frontier.remove(&node).into_iter().flatten().filter(|&(_, arrival, _, _)| arrival <= distance || arrival - distance <= tolerance * distance);
-                    let reached = tied.fold(None, |reached, (edge, _, spanned, paths)| match reached {
-                        None => Some(Reached { distance, extent: spanned, paths, predecessors: vec![edge] }),
-                        Some(Reached { extent: least, paths: counted, mut predecessors, .. }) => {
-                            predecessors.push(edge);
-                            Some(Reached { distance, extent: least.min(spanned), paths: counted + paths, predecessors })
-                        }
-                    });
-                    match reached {
-                        Some(reached) => {
-                            settled.insert(node, reached);
+                    let tied = frontier.remove(&node).unwrap_or_default().into_iter().filter(|&(_, arrival, _, _)| arrival <= distance || arrival - distance <= tolerance * distance).collect::<Vec<_>>();
+                    match tied.iter().map(|&(_, _, spanned, _)| spanned).reduce(f64::min) {
+                        Some(extent) => {
+                            settled.insert(node, Reached { distance, extent, paths: tied.iter().map(|&(_, _, _, paths)| paths).sum(), predecessors: tied.into_iter().map(|(edge, ..)| edge).collect() });
                             Control::<()>::Continue
                         }
                         None if node == source => Control::Continue,
@@ -132,7 +122,7 @@ pub fn route<G>(
     goal: impl Fn(G::NodeId) -> bool,
     cost: impl Fn(G::EdgeRef) -> PositiveFinite,
     estimate: impl Fn(G::NodeId) -> PositiveFinite,
-) -> Result<Option<Route<G::EdgeRef>>, Failure<G>>
+) -> Result<Option<Route<G::EdgeRef>>, NetworkError<G::NodeId, G::EdgeId>>
 where
     G: Network + IntoEdges,
 {
@@ -143,17 +133,17 @@ where
     })
 }
 
-pub fn segments<G, const D: usize>(graph: G, tangents: impl Fn(G::EdgeRef) -> [Unit<SVector<f64, D>>; 2]) -> Result<StableGraph<G::EdgeId, PositiveFinite, G::EdgeType>, Failure<G>>
+pub fn segments<G, const D: usize>(graph: G, tangents: impl Fn(G::EdgeRef) -> [Unit<SVector<f64, D>>; 2]) -> Result<StableGraph<G::EdgeId, PositiveFinite, G::EdgeType>, NetworkError<G::NodeId, G::EdgeId>>
 where G: Network {
-    let mut ends = graph
+    let ends = graph
         .edge_references()
         .enumerate()
         .flat_map(|(line, edge)| {
             let [start, end] = tangents(edge);
             [(edge.source(), Outgoing, line, edge.id(), start), (edge.target(), Incoming, line, edge.id(), -end)]
         })
+        .sorted_by_key(|&(node, ..)| node)
         .collect::<Vec<_>>();
-    ends.sort_by_key(|&(node, ..)| node);
     let turns = ends
         .chunk_by(|left, right| left.0 == right.0)
         .flat_map(|meeting| {
@@ -161,7 +151,7 @@ where G: Network {
                 meeting
                     .iter()
                     .enumerate()
-                    .filter(move |&(other, &(_, departure, _, ahead, _))| behind != ahead && if graph.is_directed() { (arrival, departure) == (Incoming, Outgoing) } else { order < other })
+                    .filter(move |&(other, &(_, departure, _, ahead, _))| behind != ahead && ((graph.is_directed() && (arrival, departure) == (Incoming, Outgoing)) || (!graph.is_directed() && order < other)))
                     .map(move |(_, &(_, _, to, ahead, entering))| {
                         PositiveFinite::new((PI - leaving.angle(&*entering)) / FRAC_PI_2).map(|weight| Element::Edge { source: from, target: to, weight }).map_err(|source| NetworkError::Turn {
                             edges: [behind, ahead],

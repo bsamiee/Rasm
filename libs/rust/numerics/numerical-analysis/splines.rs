@@ -5,16 +5,17 @@ use core::range::RangeInclusive;
 
 use csaps::CubicSmoothingSpline;
 use itertools::{Itertools as _, izip};
-use nalgebra::{DMatrixView, DVector, convert};
+use nalgebra::{DMatrixView, DVector};
 use ndarray::{Array1, Array2, ArrayD, ArrayRef1, ArrayView, ArrayView1, ArrayView2, Axis, Dimension, IxDyn, Zip, concatenate};
 use nonempty_collections::{NESlice, NEVec};
 use rasm_stats::Bounds;
 use strict_num::NormalizedF64;
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
 use crate::roots::{minimum, real};
-use crate::{AnalysisError, Input, Observations, Placement, RootSource, SearchHooks, finite, joined, refused_sites, refused_weights};
+use crate::{AnalysisError, Input, Observations, Placement, RootSource, finite, joined, refused_sites, refused_weights};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,27 +60,25 @@ pub struct SplineAxis {
     pub freedom: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, derive_more::AsRef)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Spline {
-    #[as_ref([SplineAxis])]
-    axes: Vec<SplineAxis>,
-    #[as_ref]
-    coefficients: ArrayD<f64>,
+    pub mut(self) axes: Vec<SplineAxis>,
+    pub mut(self) coefficients: ArrayD<f64>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FITS]
 
-pub fn grid<D>(axes: NESlice<'_, GridAxis<'_>>, values: ArrayView<'_, f64, D>, hooks: SearchHooks<'_>) -> Result<Spline, NEVec<AnalysisError>>
+pub fn grid<D>(axes: NESlice<'_, GridAxis<'_>>, values: ArrayView<'_, f64, D>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Spline, NEVec<AnalysisError>>
 where D: Dimension {
     let smoothed = |sites: ArrayView1<'_, f64>, weights: Option<ArrayView1<'_, f64>>, lanes: ArrayView2<'_, f64>, smooth: Option<f64>| -> Result<(Array2<f64>, Option<f64>), AnalysisError> {
         let fitted = CubicSmoothingSpline::new(sites, lanes).with_optional_weights(weights).with_optional_smooth(smooth).make()?;
         fitted.spline().map(|spline| (spline.coeffs().to_owned(), fitted.smooth())).ok_or(AnalysisError::Underdetermined { found: sites.len(), needed: 2 })
     };
-    let monotone = |sites: ArrayView1<'_, f64>, lane: ArrayView1<'_, f64>| -> Vec<f64> {
-        let widths = sites.iter().tuple_windows().map(|(start, last)| last - start).collect::<Vec<_>>();
-        let secants = iter::zip(&widths, lane.iter().tuple_windows()).map(|(width, (start, last))| (last - start) / width).collect::<Vec<_>>();
+    let monotone = |sites: &[f64], lane: ArrayView1<'_, f64>| -> Vec<f64> {
+        let widths = sites.array_windows().map(|&[start, last]| last - start).collect::<Vec<_>>();
+        let secants = iter::zip(&widths, lane.iter().array_windows()).map(|(width, [start, last])| (last - start) / width).collect::<Vec<_>>();
         let edge = |near: f64, far: f64, width: f64, next: f64| {
             let slope = 2.0_f64.mul_add(width, next).mul_add(near, -width * far) / (width + next);
             if near == 0.0 || slope.is_sign_negative() != near.is_sign_negative() {
@@ -90,7 +89,7 @@ where D: Dimension {
                 slope
             }
         };
-        let interior = widths.iter().tuple_windows().zip(secants.iter().tuple_windows()).map(|((&before, &after), (&left, &right))| {
+        let interior = iter::zip(widths.array_windows(), secants.array_windows()).map(|(&[before, after], &[left, right])| {
             let (first, second) = (2.0_f64.mul_add(after, before), 2.0_f64.mul_add(before, after));
             if left == 0.0 || right == 0.0 || left.is_sign_negative() != right.is_sign_negative() { 0.0 } else { (first + second) / (first / left + second / right) }
         });
@@ -99,15 +98,15 @@ where D: Dimension {
                 iter::once(edge(near, far, width, next)).chain(interior).chain(iter::once(edge(last_near, last_far, last_width, last_next))).collect::<Vec<_>>(),
             _ => vec![secants[0]; 2],
         };
-        let rows = izip!(&widths, &secants, slopes.iter().tuple_windows(), lane.iter())
-            .map(|(&width, &secant, (&start, &last), &value)| {
+        let rows = izip!(&widths, &secants, slopes.array_windows(), lane.iter())
+            .map(|(&width, &secant, &[start, last], &value)| {
                 [2.0_f64.mul_add(-secant, start + last) / (width * width), 3.0_f64.mul_add(secant, -(2.0_f64.mul_add(start, last))) / width, start, value]
             })
             .collect::<Vec<_>>();
         (0..4).flat_map(|block| rows.iter().map(move |row| row[block])).collect()
     };
     let cross_validated = |sites: ArrayView1<'_, f64>, weights: Option<ArrayView1<'_, f64>>, lanes: ArrayView2<'_, f64>| -> Result<(Array2<f64>, Option<f64>, f64), AnalysisError> {
-        let points = convert::<usize, f64>(sites.len());
+        let points = sites.len() as f64;
         let unit = Array2::<f64>::eye(sites.len());
         let readings = |responses: ArrayView2<'_, f64>, smooth: f64| {
             CubicSmoothingSpline::new(sites, responses).with_optional_weights(weights).with_smooth(smooth).make().and_then(|fitted| fitted.evaluate(sites)).map_err(AnalysisError::from)
@@ -123,7 +122,7 @@ where D: Dimension {
         let bracket = RangeInclusive { start: -reach, last: reach };
         let interval = Bounds::try_new(bracket).map_err(|source| AnalysisError::Root { bracket, source: RootSource::Bounds(source) })?;
         let smoothing = |exponent: f64| (1.0 + exponent.exp()).recip();
-        let tolerance = const { StrictlyPositiveFinite::new(f64::from(almost::F32_TOLERANCE)).ok().unwrap() };
+        let tolerance = as_const!(StrictlyPositiveFinite, f64::from(almost::F32_TOLERANCE));
         let (exponent, _) = minimum(|exponent| scores(smoothing(exponent)).map(|(score, _)| score), interval, tolerance, hooks)?;
         let smooth = smoothing(exponent);
         let (_, freedom) = scores(smooth)?;
@@ -144,8 +143,8 @@ where D: Dimension {
         .chain(
             axis.sites
                 .iter()
-                .tuple_windows()
-                .positions(|(earlier, later)| later <= earlier || almost::equal(*later, *earlier))
+                .array_windows()
+                .positions(|[earlier, later]| later <= earlier || almost::equal(*later, *earlier))
                 .map(move |window| Err(AnalysisError::Site { dimension, point: window + 1, placement: Placement::Unordered })),
         )
         .chain(refused_weights(Some(dimension), axis.weights.into_iter().flatten()))
@@ -158,7 +157,7 @@ where D: Dimension {
         .collect::<Validated<(), _>>()
         .ok()?;
     let last = values.ndim() - 1;
-    let fitted = axes.into_iter().enumerate().rev().try_fold((values.to_owned(), Vec::new()), |(current, mut fitted), (dimension, axis)| -> Result<_, AnalysisError> {
+    let (coefficients, axes) = axes.into_iter().enumerate().rev().try_fold((values.to_owned(), Vec::new()), |(current, fitted), (dimension, axis)| -> Result<_, AnalysisError> {
         let (sites, weights, current) = match axis.period {
             Some(period) => (
                 [-period, 0.0, period].into_iter().flat_map(|offset| axis.sites.iter().map(move |site| site + offset)).collect::<Box<[_]>>(),
@@ -177,7 +176,7 @@ where D: Dimension {
             Method::Gcv =>
                 cross_validated(ArrayView1::from(&*sites), weights.as_deref().map(ArrayRef1::view), lanes.view()).map(|(coefficients, smooth, freedom)| (coefficients, smooth, Some(freedom)))?,
             Method::Monotone =>
-                (Array2::from_shape_vec((lanes.nrows(), 4_usize * (sites.len() - 1)), lanes.rows().into_iter().flat_map(|lane| monotone(ArrayView1::from(&*sites), lane)).collect())?, None, None),
+                (Array2::from_shape_vec((lanes.nrows(), 4_usize * (sites.len() - 1)), lanes.rows().into_iter().flat_map(|lane| monotone(&sites, lane)).collect())?, None, None),
         };
         let shape = outer.iter().copied().chain(iter::once(coefficients.ncols())).collect::<Vec<_>>();
         let restored = (0..=last)
@@ -189,13 +188,13 @@ where D: Dimension {
             .collect::<Vec<_>>();
         let reshaped = coefficients.as_standard_layout().into_owned().into_shape_with_order(IxDyn(&shape))?.permuted_axes(IxDyn(&restored));
         let (&start, &end) = axis.sites.first().zip(axis.sites.last()).ok_or(AnalysisError::Underdetermined { found: axis.sites.len(), needed: 2 })?;
-        fitted.push(SplineAxis { breaks: sites, span: RangeInclusive { start, last: axis.period.map_or(end, |period| start + period) }, period: axis.period, smooth, freedom });
-        Ok((reshaped, fitted))
-    });
-    fitted.map(|(coefficients, fitted)| Spline { axes: fitted.into_iter().rev().collect(), coefficients }).map_err(NEVec::new)
+        let fitted_axis = SplineAxis { breaks: sites, span: RangeInclusive { start, last: axis.period.map_or(end, |period| start + period) }, period: axis.period, smooth, freedom };
+        Ok((reshaped, iter::once(fitted_axis).chain(fitted).collect()))
+    })?;
+    Ok(Spline { axes, coefficients })
 }
 
-pub fn curve(observations: &Observations, method: Method, period: Option<f64>, hooks: SearchHooks<'_>) -> Result<Spline, NEVec<AnalysisError>> {
+pub fn curve(observations: &Observations, method: Method, period: Option<f64>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Spline, NEVec<AnalysisError>> {
     let Observations { sites, values, weights } = observations;
     [
         (sites.nrows() == 1).ok_or(AnalysisError::Shape { input: Input::Sites, expected: 1, found: sites.nrows() }),
@@ -210,14 +209,14 @@ pub fn curve(observations: &Observations, method: Method, period: Option<f64>, h
 
 // --- [READINGS]
 
-fn falling(exponent: usize, times: usize) -> f64 { (exponent - times + 1..=exponent).map(convert::<usize, f64>).product() }
+fn falling(exponent: usize, times: usize) -> f64 { (exponent - times + 1..=exponent).map(|factor| factor as f64).product() }
 
 pub fn evaluate(spline: &Spline, sites: DMatrixView<'_, f64>, readings: &[Reading], extrapolation: Extrapolation) -> Result<DVector<f64>, NEVec<AnalysisError>> {
     let dimensions = spline.axes.len();
     let functional = |breaks: &[f64], width: usize, reading: &Reading, at: f64| -> Vec<(usize, f64)> {
         let pieces = breaks.len() - 1;
         let order = width / pieces;
-        let raised = |base: f64, exponent: usize| base.powi(convert::<usize, i32>(exponent));
+        let raised = |base: f64, exponent: usize| base.powi(exponent.strict_cast::<i32>());
         let local = |power: usize| {
             let piece = breaks[..pieces].partition_point(|&start| start <= at).saturating_sub(1);
             (0..order)
@@ -230,14 +229,13 @@ pub fn evaluate(spline: &Spline, sites: DMatrixView<'_, f64>, readings: &[Readin
             Reading::Value => local(0),
             Reading::Derivative(times) => local(usize::from(times.get())),
             Reading::Integral(interval) => breaks
-                .iter()
-                .tuple_windows()
+                .array_windows()
                 .enumerate()
-                .flat_map(|(piece, (&start, &last))| {
+                .flat_map(|(piece, &[start, last])| {
                     let (lower, upper) = (interval.start.max(start) - start, interval.last.min(last) - start);
                     (0..order).filter(move |_| upper > lower).map(move |block| {
                         let exponent = order - block;
-                        (block * pieces + piece, (raised(upper, exponent) - raised(lower, exponent)) / convert::<usize, f64>(exponent))
+                        (block * pieces + piece, (raised(upper, exponent) - raised(lower, exponent)) / exponent as f64)
                     })
                 })
                 .collect(),
@@ -298,17 +296,15 @@ pub fn evaluate(spline: &Spline, sites: DMatrixView<'_, f64>, readings: &[Readin
 }
 
 pub fn crossings(spline: &Spline, level: f64, derivative: u8) -> Result<Vec<f64>, NEVec<AnalysisError>> {
-    let [axis] = &spline.axes else {
-        return Err(NEVec::new(AnalysisError::Shape { input: Input::Axes, expected: 1, found: spline.axes.len() }));
-    };
+    let [axis] = spline.axes.as_array::<1>().ok_or(AnalysisError::Shape { input: Input::Axes, expected: 1, found: spline.axes.len() })?;
     let pieces = axis.breaks.len() - 1;
     let order = spline.coefficients.len() / pieces;
     let times = usize::from(derivative);
-    let found = axis.breaks.iter().tuple_windows().enumerate().map(|(piece, (&start, &last))| {
+    let found = axis.breaks.array_windows().enumerate().map(|(piece, &[start, last])| {
         let shifted = (times..order)
             .map(|exponent| Some(spline.coefficients.get([(order - 1 - exponent) * pieces + piece])?.mul_add(falling(exponent, times), -level * f64::from(exponent == times))))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| NEVec::new(AnalysisError::Shape { input: Input::Coefficients, expected: order * pieces, found: spline.coefficients.len() }))?;
+            .try_collect::<Vec<_>>()
+            .ok_or_else(|| AnalysisError::Shape { input: Input::Coefficients, expected: order * pieces, found: spline.coefficients.len() })?;
         match real(&shifted, RangeInclusive { start: 0.0, last: last - start }) {
             Ok(roots) => Ok(roots.into_iter().map(|root| root + start).collect::<Vec<_>>()),
             Err(errors) if errors.iter().all(AnalysisError::is_zero) => Ok(Vec::new()),

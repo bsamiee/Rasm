@@ -5,11 +5,12 @@ use enum_map::EnumMap;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEBTreeSet, NEVec, NonEmptyIterator as _};
 use num_traits::{CheckedAdd, CheckedSub, Zero};
 use petgraph::Direction;
-use petgraph::stable_graph::{EdgeIndex, NodeIndex};
+use petgraph::acyclic::Acyclic;
+use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use validated::Validated;
 
-use crate::{DependencyError, Evaluation, Refusal, at, entries, pass};
+use crate::{DependencyError, Refusal, at, entries, pass};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,7 +59,7 @@ pub struct Schedule<T> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn schedule<N, E, T>(
-    evaluation: &Evaluation<N, E>,
+    evaluation: &Acyclic<StableDiGraph<N, E>>,
     duration: impl Fn(&N) -> T,
     constraint: impl Fn(&N) -> EnumMap<Event, Constraint<T>>,
     precedence: impl Fn(&E) -> Precedence<T>,

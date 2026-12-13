@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use hayro_syntax::object::dict::keys::{FORM, RESOURCES, SUBTYPE, XOBJECT};
 use lopdf::{Dictionary, Object, ObjectId};
 use pdf_oxide::editor::DocumentEditor;
@@ -14,23 +12,13 @@ fn edited<T>(document: &Document, edit: impl FnOnce(&mut DocumentEditor) -> pdf_
     Ok((crate::sealed(document, editor.save_to_bytes()?)?, outcome))
 }
 
-fn forms<'document>(structure: &'document lopdf::Document, resources: &'document Dictionary, mut found: BTreeSet<ObjectId>) -> Result<BTreeSet<ObjectId>, lopdf::Error> {
-    let entries = |holder: &'document Dictionary, path: &[&[u8]]| crate::nested(structure, holder, path).map(|held| held.into_iter().flat_map(Dictionary::iter));
-    let mut pending = vec![entries(resources, &[XOBJECT])?];
-    while let Some(siblings) = pending.last_mut() {
-        let Some((_, object)) = siblings.next() else {
-            pending.pop();
-            continue;
-        };
-        if let (Some(id), Object::Stream(form)) = structure.dereference(object)?
-            && !found.contains(&id)
-            && matches!(crate::entry(structure, &form.dict, SUBTYPE)?, Some(Object::Name(subtype)) if subtype == FORM)
-        {
-            found.insert(id);
-            pending.push(entries(&form.dict, &[RESOURCES, XOBJECT])?);
-        }
-    }
-    Ok(found)
+#[stacksafe::stacksafe]
+fn forms(structure: &lopdf::Document, resources: &Dictionary, found: imbl::OrdSet<ObjectId>) -> Result<imbl::OrdSet<ObjectId>, lopdf::Error> {
+    crate::nested(structure, resources, &[XOBJECT])?.into_iter().flat_map(Dictionary::iter).try_fold(found, |found, (_, object)| match structure.dereference(object)? {
+        (Some(id), Object::Stream(form)) if !found.contains(&id) && matches!(crate::entry(structure, &form.dict, SUBTYPE)?, Some(Object::Name(subtype)) if subtype == FORM) =>
+            crate::nested(structure, &form.dict, &[RESOURCES])?.into_iter().try_fold(found.update(id), |found, held| forms(structure, held, found)),
+        _ => Ok(found),
+    })
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

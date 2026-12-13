@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLPixelFormat.h>
 #include <boost/scope/scope_exit.hpp>
@@ -184,14 +180,7 @@ auto push(CRhinoDisplayPipeline& pipeline,
                     target.PushColorWriting(enabled);
                     pushed.color_write = true;
                 });
-                switch (depth) {
-                case Depth_buffer::clear_and_restore:
-                case Depth_buffer::clear_in_place:
-                    target.ClearDepthBuffer();
-                    break;
-                case Depth_buffer::unchanged:
-                    break;
-                }
+                std::ranges::for_each(depth == Depth_buffer::unchanged ? std::nullopt : borrowed(&target), [](CRhinoDisplayEngine& held) static { held.ClearDepthBuffer(); });
                 rollback.set_active(false);
                 return std::move(pushed);
             });

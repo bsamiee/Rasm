@@ -75,23 +75,21 @@ impl Instrumentation {
             { ERROR_TYPE } = Empty,
             { RPC_RESPONSE_STATUS_CODE } = Empty,
         );
-        for attribute in &attributes {
+        attributes.iter().for_each(|attribute| {
             span.record(attribute.key.as_str(), attribute.value.as_str().as_ref());
-        }
+        });
         let call = Call::start(span, Some(&Carrier(&context.meta)), attributes);
-        if context.meta.get_traceparent().is_some() {
-            call.span.follows_from(Span::current());
-        }
+        call.span.follows_from(context.meta.get_traceparent().and(Span::current().id()));
         Self { call, cancelled: context.ct.clone(), version: context.protocol_version(), failed: false }
     }
 
     pub(crate) fn finish(self, refused: Option<&ErrorData>) {
         static OPERATION: LazyLock<Histogram<f64>> = LazyLock::new(|| rasm_telemetry::duration(env!("CARGO_PKG_NAME"), MCP_SERVER_OPERATION_DURATION, BOUNDARIES.to_vec()));
         let Self { mut call, cancelled, version, failed } = self;
-        if let Some(version) = version {
+        call.attributes.extend(version.map(|version| {
             call.span.record(MCP_PROTOCOL_VERSION, version.as_str());
-            call.attributes.push(KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned()));
-        }
+            KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned())
+        }));
         let named = |kind: &'static str| Some((StringValue::from(kind), Cow::Borrowed(kind)));
         let failure = match refused {
             _ if cancelled.is_cancelled() => named("cancelled"),
@@ -113,8 +111,6 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         static SESSION: LazyLock<Histogram<f64>> = LazyLock::new(|| rasm_telemetry::duration(env!("CARGO_PKG_NAME"), MCP_SERVER_SESSION_DURATION, BOUNDARIES.to_vec()));
-        if let Some((opened, version)) = self.0.take() {
-            SESSION.record(opened.elapsed().as_secs_f64(), &[KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned())]);
-        }
+        self.0.take().into_iter().for_each(|(opened, version)| SESSION.record(opened.elapsed().as_secs_f64(), &[KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned())]));
     }
 }

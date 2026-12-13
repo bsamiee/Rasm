@@ -54,11 +54,15 @@ static_assert(Same_layout<rasm_rhino_xform, ON_Xform> && offsetof(rasm_rhino_xfo
 
 inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Refusal> { return present(CRhinoDoc::FromRuntimeSerialNumber(serial), Refusal::missing); }
 
+inline auto view_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoView>, Refusal> { return present(CRhinoView::FromRuntimeSerialNumber(serial), Refusal::missing); }
+
 inline auto object_of(const rasm_rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
     return present(object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id)), Refusal::missing);
 }
 
 inline auto identity_of(const CRhinoObject& object) -> rasm_rhino_object { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())}; }
+
+inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) static { return ON_UuidCompare(left, right) < 0; };
 
 // --- [ELEMENTS]
 
@@ -201,6 +205,11 @@ inline auto cylinder_of(const rasm_rhino_cylinder& cylinder) -> std::expected<ON
 inline auto color_of(rasm_rhino_color color) -> ON_Color {
     const auto channel = [argb = color.argb](std::uint32_t shift) { return static_cast<int>((argb >> shift) & 0xFFU); };
     return ON_Color{channel(16U), channel(8U), channel(0U), 255 - channel(24U)};
+}
+
+inline auto argb_of(const ON_Color& color) -> std::uint32_t {
+    const auto channel = [](int value, std::uint32_t shift) static { return static_cast<std::uint32_t>(value) << shift; };
+    return channel(255 - color.Alpha(), 24U) | channel(color.Red(), 16U) | channel(color.Green(), 8U) | channel(color.Blue(), 0U);
 }
 
 }

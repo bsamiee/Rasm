@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -148,19 +144,8 @@ auto cache_digest_of(const Reader& reader, std::uint32_t primitive) -> ON_SHA1_H
     const auto read = [&](const rasm_rhino_scalar& scalar) { sha1.AccumulateDouble(evaluate(reader, scalar)); };
     const auto run = [&](rasm_rhino_range range) { std::ranges::for_each(slice(rows.scalars, range), read); };
     const auto place = [&](const rasm_rhino_place& at) { std::ranges::for_each(std::array{at.x, at.y, at.z}, read); };
-    const rasm_rhino_primitive_kind kind = row.shape.visit(Overloaded{
-        [](const rasm_rhino_geometry_primitive&) { return rasm_rhino_primitive_kind_geometry; },
-        [](const rasm_rhino_place&) { return rasm_rhino_primitive_kind_point; },
-        [](const rasm_rhino_sector&) { return rasm_rhino_primitive_kind_sector; },
-        [](const rasm_rhino_path&) { return rasm_rhino_primitive_kind_path; },
-        [](const rasm_rhino_ruler&) { return rasm_rhino_primitive_kind_ruler; },
-        [](const rasm_rhino_shape&) { return rasm_rhino_primitive_kind_shape; },
-        [](const rasm_rhino_label&) { return rasm_rhino_primitive_kind_label; },
-        [](const rasm_rhino_image&) { return rasm_rhino_primitive_kind_image; },
-        [](const rasm_rhino_uuid&) { return rasm_rhino_primitive_kind_object; },
-    });
     sha1.AccumulateUnsigned64(reader.list().defined);
-    sha1.AccumulateUnsigned32(std::to_underlying(kind));
+    sha1.AccumulateUnsigned32(static_cast<std::uint32_t>(row.shape.index()));
     std::ranges::for_each(slice(rows.gradients, row.fill), [&](const rasm_rhino_gradient& gradient) {
         place(gradient.from);
         place(gradient.to);
@@ -401,12 +386,8 @@ auto build_path(const Reader& reader, const rasm_rhino_path& path, rasm_rhino_ra
 auto build_label(const Reader& reader, const rasm_rhino_label& label) -> Primitive_cache {
     const rasm_rhino_style& style = style_of(reader, reader.row().style);
     ON_wString text = readout_text_of(reader, label.readout, document_of(reader.evaluation()));
-    std::vector<Run> runs;
-    auto label_text = text.IsNotEmpty() ? std::optional{std::move(text)} : std::nullopt;
-    std::ranges::for_each(label_text, [&](ON_wString& written) {
-        runs.push_back(measure(std::move(written), reader.rows(), style, evaluate(reader, std::span{style.states}[reader.placement().state].font_size), reader.evaluation().dpi));
-    });
-    return Primitive_cache{.runs = std::move(runs)};
+    const auto measured = [&] { return measure(std::move(text), reader.rows(), style, evaluate(reader, std::span{style.states}[reader.placement().state].font_size), reader.evaluation().dpi); };
+    return Primitive_cache{.runs = std::vector<Run>{std::from_range, text.IsNotEmpty() ? std::optional{measured()} : std::nullopt}};
 }
 
 auto cache_of(const Reader& reader, std::uint32_t primitive) -> Primitive_cache {

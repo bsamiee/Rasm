@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, error_reporter, integer_casts, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous, type_changing_struct_update)]
+#![feature(default_field_values, deref_patterns, error_reporter, integer_casts, iter_order_by, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous, type_changing_struct_update)]
 
 use core::fmt;
 use core::net::SocketAddr;
@@ -24,7 +24,7 @@ use tracing_subscriber::layer::Identity;
 
 use crate::adapter::{CODE, DebugpyFailure, InspectorFailure, Invocation, Language};
 use crate::session::{DetachOutcome, Suspension};
-use crate::tools::{Action, Derang, Lifecycle, Read, Resume, SessionId, Subject, Target};
+use crate::tools::{Action, Derang, Ending, Lifecycle, Read, Resume, SessionId, Subject, Target};
 use crate::uxp::UxpError;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -101,6 +101,10 @@ enum Fault {
     Refused { command: &'static str, message: Option<String>, detail: Option<String> },
     #[error("answer to {command} undecodable")]
     Answer { command: &'static str, source: serde_path_to_error::Error<serde_json::Error> },
+    #[error("adapter frame header states no {}: {header}", dap::LENGTH)]
+    Frame { header: String },
+    #[error("adapter frame length {length} past offset {start} overflows")]
+    Overflow { start: usize, length: usize },
     #[error("frame source {path} unparsable")]
     Source { path: String, source: url::ParseError },
     #[error(
@@ -177,7 +181,7 @@ impl Remedy for DerangError {
         let lifecycle = |asked: Lifecycle| Call::new(Derang::session_tool_attr, &asked);
         let read = |of: Subject| session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of, program }));
         let call = match failed {
-            Self::Held { holder, .. } => Some(lifecycle(Lifecycle::Detach { session: *holder, terminate: false })),
+            Self::Held { holder, .. } => Some(lifecycle(Lifecycle::Detach { session: *holder, ending: Ending::Detach })),
             Self::Handle(_) => Some(lifecycle(Lifecycle::List)),
             Self::Exited { .. } | Self::Failed { .. } | Self::Detached => session.map(|session| lifecycle(Lifecycle::Restart { session })),
             Self::Thread | Self::Frame { .. } | Self::Unthrown => read(Subject::Frames { .. }),

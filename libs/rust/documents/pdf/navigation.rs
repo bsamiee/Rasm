@@ -78,7 +78,7 @@ where I: IntoIterator<Item = (&'part Navigation, &'part [usize])> {
             .iter()
             .flat_map(|(navigation, pages)| {
                 let sources = pages.clone().into_grouping_map().min();
-                map_outline(&navigation.outline, |item, children| {
+                map_outline(&navigation.outline, &mut |item, children| {
                     let children = children.into_iter().flatten().collect::<Vec<_>>();
                     let dest = match &item.dest {
                         Some(Destination::PageIndex(source)) => sources.get(source).copied().map(Destination::PageIndex),
@@ -90,24 +90,24 @@ where I: IntoIterator<Item = (&'part Navigation, &'part [usize])> {
                 .flatten()
             })
             .collect(),
-        labels: if placed.iter().any(|(navigation, _)| !navigation.labels.is_empty()) {
-            numbering
-                .map(|range| {
-                    let last = range.start_value;
-                    (range, last)
-                })
-                .coalesce(|(earlier, last), (later, end)| {
-                    if earlier.style == later.style && earlier.prefix == later.prefix && (earlier.style == PageLabelStyle::None || last.checked_add(1) == Some(later.start_value)) {
-                        Ok((earlier, end))
-                    } else {
-                        Err(((earlier, last), (later, end)))
-                    }
-                })
-                .map(|(range, _)| range)
-                .collect()
-        } else {
-            Vec::new()
-        },
+        labels: placed
+            .iter()
+            .any(|(navigation, _)| !navigation.labels.is_empty())
+            .then(|| {
+                numbering
+                    .map(|range| {
+                        let last = range.start_value;
+                        (range, last)
+                    })
+                    .coalesce(|(earlier, last), (later, end)| match earlier {
+                        earlier if earlier.style == later.style && earlier.prefix == later.prefix && (earlier.style == PageLabelStyle::None || last.checked_add(1) == Some(later.start_value)) =>
+                            Ok((earlier, end)),
+                        earlier => Err(((earlier, last), (later, end))),
+                    })
+                    .map(|(range, _)| range)
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -126,7 +126,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
     let destination = |page: ObjectId| Object::Array(vec![page.into(), "XYZ".into(), Object::Null, Object::Null, Object::Null]);
     let place = |dictionary: &mut Dictionary, key: &[u8], value: Option<Object>| match value {
         Some(value) => dictionary.set(key, value),
-        None => drop(dictionary.remove(key)),
+        None => _ = dictionary.remove(key),
     };
     let pages = structure.page_iter().collect::<Vec<_>>();
     navigation
@@ -183,7 +183,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
             (false, false, false) => Err(PdfError::Named { name: Arc::from(item.title.as_str()), refusal: Refusal::Destination }),
         },
     };
-    let outline = map_outline(&navigation.outline, |item, children| {
+    let outline = map_outline(&navigation.outline, &mut |item, children| {
         match Validated::from(item.dest.as_ref().map(|dest| target(item, dest)).transpose()).map2(children.into_iter().collect::<Validated<Vec<_>, _>>(), |dest, children| (dest, children)) {
             Validated::Good((dest, children)) => Validated::from(
                 structure
@@ -232,47 +232,40 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
         (None, [_, ..]) => Some(structure.try_new_object_id()?),
         (None, []) => None,
     };
-    if let Some(root) = root {
+    root.map(|root| {
         let (count, ends) = linked(structure, &outline, root)?;
         structure.set_object(
             root,
             present([(TYPE, Some(Object::Name(OUTLINES.to_vec()))), (FIRST, ends.map(|[first, _]| first.into())), (LAST, ends.map(|[_, last]| last.into())), (COUNT, ends.map(|_ends| count.into()))])
                 .collect::<Dictionary>(),
         );
-    }
+        Ok::<_, lopdf::Error>(())
+    })
+    .transpose()?;
     let written = structure.catalog_mut()?;
-    for (key, value) in [
+    [
         (OUTLINES, root.map(Object::Reference)),
         (PAGE_LABELS, (!nums.is_empty()).then(|| dictionary! { NUMS => nums }.into())),
         (NAMES, Some(directory).filter(|names| !names.is_empty()).map(Object::from)),
         (DESTS, (!legacy.is_empty()).then(|| legacy.into())),
-    ] {
-        place(written, key, value);
-    }
+    ]
+    .into_iter()
+    .for_each(|(key, value)| place(written, key, value));
     Ok(())
 }
 
 fn indexed_labels(labels: &[PageLabelRange]) -> BTreeMap<usize, &PageLabelRange> { iter::chain(labels.first().map(|_first| &*UNCOVERED), labels).map(|range| (range.start_page, range)).collect() }
 
-fn map_outline<T>(items: &[OutlineItem], mut map: impl FnMut(&OutlineItem, Vec<T>) -> T) -> Vec<T> {
-    let mut remaining = items.iter();
-    let mut mapped = Vec::new();
-    let mut ancestors = Vec::new();
-    loop {
-        match remaining.next() {
-            Some(item) => {
-                ancestors.push((item, remaining, mapped));
-                (remaining, mapped) = (item.children.iter(), Vec::new());
-            }
-            None => match ancestors.pop() {
-                Some((item, siblings, mut preceding)) => {
-                    preceding.push(map(item, mapped));
-                    (remaining, mapped) = (siblings, preceding);
-                }
-                None => return mapped,
-            },
-        }
-    }
+#[stacksafe::stacksafe]
+fn map_outline<T, F>(items: &[OutlineItem], map: &mut F) -> Vec<T>
+where F: FnMut(&OutlineItem, Vec<T>) -> T {
+    items
+        .iter()
+        .map(|item| {
+            let children = map_outline(&item.children, map);
+            map(item, children)
+        })
+        .collect()
 }
 
 fn numbered(range: &PageLabelRange, page: usize) -> Option<u32> { range.start_value.checked_add(u32::try_from(page.checked_sub(range.start_page)?).ok()?) }

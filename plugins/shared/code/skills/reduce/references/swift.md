@@ -135,7 +135,7 @@ Command outputs read by their own rules:
 - Readers: no reference index runs outside SourceKit, `rg -nw` finds candidate sites, and a build of the narrowed or removed form names each reader
 - Families: type and value sharing a word (`kind: Kind`) follow Swift convention and print nothing, and each group is one concept spelled apart
 - Outline: tree-sitter fails on constructs (`where` on an `associatedtype`, `catch` pattern lists) and prints an `ERROR` name, its span read whole
-- Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
+- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Nesting: swiftlint `nesting` counts nested declarations alone and measures no logic depth
 - Blocks: `{}` blocks below a member body count one level each (branch, `guard` else, loop, `do`, `catch`, `switch` case), an `else if` chain one
 - Closures: single-expression closures count no level unless their own body holds a branch, as a branch in a closure nested inside counts there

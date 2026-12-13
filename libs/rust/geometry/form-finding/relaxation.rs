@@ -52,7 +52,10 @@ pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPos
                 .par_row_iter()
                 .zip(members.par_iter())
                 .map(|(span, &Member { stiffness, rest, response })| {
-                    let stretch = if rest > 0.0 { 1.0 - rest / span.norm_l2() } else { 1.0 };
+                    let stretch = match rest {
+                        slack if slack > 0.0 => 1.0 - slack / span.norm_l2(),
+                        _ => 1.0,
+                    };
                     let [compression, tension] = cmp::minmax_by(stretch, 0.0, f64::total_cmp);
                     stiffness
                         * match response {
@@ -96,12 +99,15 @@ pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPos
             let stiffness = iter::zip(members, densities.iter()).map(|(member, density)| member.stiffness + density.abs()).collect::<Vec<_>>();
             let masses = unsigned.transpose() * ColRef::from_slice(&stiffness);
             let accelerations = Mat::from_fn(residual.nrows(), 3, |row, axis| residual[(row, axis)] / masses[row]);
-            let velocity = velocity + if previous > 0.0 { 1.0 } else { 0.5 } * &accelerations;
+            let gain = match previous {
+                moving if moving > 0.0 => 1.0,
+                _ => 0.5,
+            };
+            let velocity = velocity + gain * &accelerations;
             let energy = iter::zip(velocity.row_iter(), masses.iter()).map(|(motion, &mass)| mass * motion.squared_norm_l2()).sum::<f64>();
-            ControlFlow::<Result<Form, FormError>, _>::Continue(if energy < previous {
-                (positions - 0.5 * (velocity - accelerations), Mat::zeros(masses.nrows(), 3), 0.0)
-            } else {
-                (positions + &velocity, velocity, energy)
+            ControlFlow::<Result<Form, FormError>, _>::Continue(match energy {
+                falling if falling < previous => (positions - 0.5 * (velocity - accelerations), Mat::zeros(masses.nrows(), 3), 0.0),
+                rising => (positions + &velocity, velocity, rising),
             })
         })?;
         let (.., residual) = settle(steps.get(), &positions)?;

@@ -1,10 +1,13 @@
 use core::iter;
 use std::collections::BTreeSet;
 
+use itertools::Itertools as _;
 use nonempty_collections::nev;
 use petgraph::Direction;
+use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use proptest::property_test;
+use proptest::test_runner::TestCaseError;
 use rasm_dependency_graph::{evaluation, layers, redundant, topological};
 use rstest::rstest;
 
@@ -13,19 +16,19 @@ use crate::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn reachability(graph: &StableDiGraph<(), ()>) -> BTreeSet<(NodeIndex, NodeIndex)> {
-    let nodes: Vec<NodeIndex> = graph.node_indices().collect();
-    let mut pairs = BTreeSet::new();
-    for &start in &nodes {
-        let mut stack: Vec<NodeIndex> = graph.neighbors_directed(start, Direction::Outgoing).collect();
-        let mut seen = BTreeSet::new();
-        while let Some(next) = stack.pop() {
-            if seen.insert(next) {
-                pairs.insert((start, next));
-                stack.extend(graph.neighbors_directed(next, Direction::Outgoing));
+    graph
+        .node_indices()
+        .flat_map(|start| {
+            gen move {
+                let mut seen = graph.neighbors_directed(start, Direction::Outgoing).collect::<BTreeSet<_>>();
+                let mut stack = seen.iter().copied().collect::<Vec<_>>();
+                while let Some(next) = stack.pop() {
+                    yield (start, next);
+                    stack.extend(graph.neighbors_directed(next, Direction::Outgoing).filter(|&after| seen.insert(after)));
+                }
             }
-        }
-    }
-    pairs
+        })
+        .collect()
 }
 
 #[rstest]
@@ -39,20 +42,9 @@ fn layers_group_activities_by_longest_predecessor_chain(
     #[case] expected_out: Vec<Vec<usize>>,
     #[case] expected_in: Vec<Vec<usize>>,
 ) -> Result<(), Failure> {
-    let mut graph = StableDiGraph::<(), ()>::new();
-    let nodes: Vec<NodeIndex> = iter::repeat_with(|| graph.add_node(())).take(count).collect();
-    graph.extend_with_edges(edges.iter().map(|&(source, target)| (nodes[source], nodes[target])));
+    let graph = StableDiGraph::<(), ()>::from_elements(iter::repeat_n(Element::Node { weight: () }, count).chain(edges.iter().map(|&(source, target)| Element::Edge { source, target, weight: () })));
     let network = evaluation(graph)?;
-    let unpack = |found: Vec<nonempty_collections::NEVec<NodeIndex>>| {
-        found
-            .into_iter()
-            .map(|layer| {
-                let mut indices = layer.into_iter().map(NodeIndex::index).collect::<Vec<_>>();
-                indices.sort_unstable();
-                indices
-            })
-            .collect::<Vec<_>>()
-    };
+    let unpack = |found: Vec<nonempty_collections::NEVec<NodeIndex>>| found.into_iter().map(|layer| layer.into_iter().map(NodeIndex::index).sorted_unstable().collect::<Vec<_>>()).collect::<Vec<_>>();
     assert_eq!(unpack(layers(&network, Direction::Outgoing)), expected_out, "outgoing layers");
     assert_eq!(unpack(layers(&network, Direction::Incoming)), expected_in, "incoming layers");
     Ok(())
@@ -77,29 +69,27 @@ fn topological_orders_every_edge_and_breaks_ties_by_key(
     ))]
     (keys, edge_flags): (Vec<u32>, Vec<bool>),
 ) {
-    let mut graph = StableDiGraph::<u32, ()>::new();
-    let nodes: Vec<NodeIndex> = keys.iter().map(|&key| graph.add_node(key)).collect();
     let pairs = (0..keys.len()).flat_map(|source| (source + 1..keys.len()).map(move |target| (source, target)));
-    for ((source, target), linked) in iter::zip(pairs, edge_flags) {
-        if linked {
-            graph.add_edge(nodes[source], nodes[target], ());
-        }
-    }
+    let graph = StableDiGraph::<u32, ()>::from_elements(
+        keys.iter()
+            .map(|&weight| Element::Node { weight })
+            .chain(iter::zip(pairs, edge_flags).filter(|&(_, linked)| linked).map(|((source, target), _)| Element::Edge { source, target, weight: () })),
+    );
     let network = evaluation(graph)?;
-    for direction in [Direction::Outgoing, Direction::Incoming] {
-        let ordered = topological(&network, |node| (network[node], node.index()), direction).map_err(|err| proptest::test_runner::TestCaseError::fail(format!("{err:?}")))?;
-        let mut remaining = nodes.iter().copied().collect::<BTreeSet<_>>();
-        for node in ordered {
+    [Direction::Outgoing, Direction::Incoming].into_iter().try_for_each(|direction| {
+        let ordered = topological(&network, |node| (network[node], node.index()), direction).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
+        let remaining = ordered.into_iter().try_fold((0..keys.len()).map(NodeIndex::new).collect::<BTreeSet<_>>(), |remaining, node| {
             let expected = remaining
                 .iter()
                 .copied()
                 .filter(|&candidate| network.neighbors_directed(candidate, direction.opposite()).all(|prior| !remaining.contains(&prior)))
                 .min_by_key(|candidate| (network[*candidate], candidate.index()));
             proptest::prop_assert_eq!(Some(node), expected, "next vertex is the least key among ready vertices in {:?}", direction);
-            remaining.remove(&node);
-        }
+            Ok(remaining.into_iter().filter(|&held| held != node).collect::<BTreeSet<_>>())
+        })?;
         proptest::prop_assert!(remaining.is_empty(), "every vertex occurs in the ordering");
-    }
+        Ok(())
+    })?;
 }
 
 #[property_test]
@@ -111,32 +101,24 @@ fn redundant_edges_preserve_reachability_and_reduce_idempotently(
     (multiplicities, drop_flags): (Vec<u8>, Vec<bool>),
 ) {
     let count = drop_flags.len();
-    let mut graph = StableDiGraph::<(), ()>::new();
-    let nodes: Vec<NodeIndex> = iter::repeat_with(|| graph.add_node(())).take(count).collect();
     let pairs = (0..count).flat_map(|source| (source + 1..count).map(move |target| (source, target)));
-    for ((source, target), copies) in iter::zip(pairs, multiplicities) {
-        for _ in 0..copies {
-            graph.add_edge(nodes[source], nodes[target], ());
-        }
-    }
-    for (node, remove_node) in iter::zip(nodes, drop_flags) {
-        if remove_node {
-            graph.remove_node(node);
-        }
-    }
+    let graph = StableDiGraph::<(), ()>::from_elements(
+        iter::repeat_n(Element::Node { weight: () }, count).chain(
+            iter::zip(pairs, multiplicities).flat_map(|((source, target), copies)| iter::repeat_n(Element::Edge { source, target, weight: () }, usize::from(copies))),
+        ),
+    )
+    .filter_map(|node, &()| (!drop_flags[node.index()]).then_some(()), |_, &()| Some(()));
     let before = reachability(&graph);
     let network = evaluation(graph.clone())?;
     let extra = redundant(&network);
-    for edge in extra {
-        graph.remove_edge(edge);
-    }
-    let after = reachability(&graph);
+    let reduced = graph.filter_map(|_, &()| Some(()), |edge, &()| (!extra.contains(&edge)).then_some(()));
+    let after = reachability(&reduced);
     proptest::prop_assert_eq!(&after, &before, "removing redundant edges preserves exact transitive reachability");
-    for edge in graph.edge_indices() {
-        let mut without_edge = graph.clone();
-        without_edge.remove_edge(edge);
+    reduced.edge_indices().try_for_each(|edge| {
+        let without_edge = reduced.filter_map(|_, &()| Some(()), |other, &()| (other != edge).then_some(()));
         proptest::prop_assert_ne!(&reachability(&without_edge), &before, "retained edge {:?} is necessary", edge);
-    }
-    let reduced = evaluation(graph)?;
+        Ok(())
+    })?;
+    let reduced = evaluation(reduced)?;
     proptest::prop_assert!(redundant(&reduced).is_empty(), "transitive reduction is idempotent");
 }

@@ -128,7 +128,7 @@ fn sensitivity(batch_size: u16, batch_count: u32) -> Case {
                 .into_par_iter()
                 .map(|batch| {
                     let design = Saltelli::new(space, *window, 2024 + batch);
-                    let points = design.as_ref();
+                    let points = &design.points;
                     let outputs = DMatrix::from_iterator(
                         RESPONSES.len(),
                         points.ncols(),

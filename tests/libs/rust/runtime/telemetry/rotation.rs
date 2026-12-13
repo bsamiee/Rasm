@@ -1,7 +1,9 @@
 use core::num::NonZero;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BinaryHeap};
+use std::ffi::OsString;
 use std::fs::FileTimes;
 use std::io::{self, Write as _};
+use std::panic;
 use std::sync::Barrier;
 use std::thread;
 use std::time::SystemTime;
@@ -17,16 +19,16 @@ use crate::{Failure, Missing, directory, utf8};
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn rotation(bytes: u64, files: usize) -> Result<Rotation, Failure> {
-    Ok(Rotation { bytes: NonZero::new(bytes).ok_or(Failure::Missing(Missing::PositiveSize))?, files: NonZero::new(files).ok_or(Failure::Missing(Missing::PositiveCount))?, ..Rotation::default() })
+    Ok(Rotation { bytes: NonZero::new(bytes).ok_or(Failure::Missing(Missing::PositiveSize))?, files: NonZero::new(files).ok_or(Failure::Missing(Missing::PositiveCount))?, .. })
 }
 
-fn logs(path: &Utf8Path) -> io::Result<BTreeMap<String, String>> {
+fn logs(path: &Utf8Path) -> Result<BTreeMap<String, String>, Failure> {
     fs_err::read_dir(path)?
         .map(|entry| {
             let entry = entry?;
-            let name = entry.file_name().into_string().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-Unicode log file name"))?;
+            let name = entry.file_name().into_string().map_err(|_: OsString| Failure::Missing(Missing::Utf8LogName))?;
             (name == "fixture.log" || name.strip_prefix("fixture.log.").is_some_and(|suffix| suffix.parse::<usize>().is_ok()))
-                .then(|| fs_err::read_to_string(entry.path()).map(|text| (name, text)))
+                .then(|| fs_err::read_to_string(entry.path()).map(|text| (name, text)).map_err(Failure::from))
                 .transpose()
         })
         .filter_map(Result::transpose)
@@ -135,11 +137,10 @@ fn concurrent_writers_do_not_lose_or_duplicate_records() -> Result<(), Failure> 
                 })
             })
             .collect::<Vec<_>>();
-        writers.into_iter().try_for_each(|worker| worker.join().map_err(|_| io::Error::other("writer panicked"))?)
+        writers.into_iter().try_for_each(|worker| worker.join().unwrap_or_else(|failure| panic::resume_unwind(failure)))
     })?;
     let files = logs(path)?;
-    let mut actual = files.values().flat_map(|text| text.lines().map(str::to_owned)).collect::<Vec<_>>();
-    actual.sort_unstable();
+    let actual = files.values().flat_map(|text| text.lines().map(str::to_owned)).collect::<BinaryHeap<_>>().into_sorted_vec();
     let expected = (0..4).flat_map(|worker| (0..80).map(move |row| format!("{worker}-{row:02}"))).collect::<Vec<_>>();
     assert_eq!(actual, expected);
     assert!(files.values().all(|text| text.len() <= 40), "a rotation exceeded the byte limit");

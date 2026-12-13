@@ -10,6 +10,8 @@ use std::error::Report;
 use std::sync::nonpoison::Mutex;
 use std::sync::{Arc, OnceLock, Weak};
 
+#[cfg(feature = "stdio")]
+use futures::future;
 use futures::{FutureExt as _, Stream, StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
 use itertools::Either;
 #[cfg(feature = "http")]
@@ -21,9 +23,9 @@ use rmcp::model::{
     GetPromptResponse, GetPromptResult, GetSkillRequestMethod, GetSkillRequestParams, GetSkillResult, GetTaskMethod, GetTaskParams, GetTaskResult, InitializeRequestParams, InitializeResult,
     InitializeResultMethod, InputRequiredResult, ListPromptsRequestMethod, ListPromptsResult, ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesRequestMethod,
     ListResourcesResult, ListSkillsRequestMethod, ListSkillsResult, ListToolsRequestMethod, ListToolsResult, MetaObject, PaginatedRequestParams, PingRequestMethod, ProgressNotificationParam,
-    PromptListChangedNotification, ProtocolVersion, ReadResourceDirectoryRequestMethod, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestMethod,
+    PromptListChangedNotification, ReadResourceDirectoryRequestMethod, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestMethod,
     ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ResourceListChangedNotification, ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ResourcesCapability,
-    ServerConfig, ServerNotification, SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, Tool, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams,
+    ServerNotification, SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams,
     UpdateTaskMethod, UpdateTaskParams,
 };
 #[cfg(feature = "stdio")]
@@ -48,10 +50,6 @@ use crate::Attachment;
 use crate::StdioError;
 use crate::telemetry::{Instrumentation, Session, Target};
 use crate::{HubService, McpError, uses_legacy_lifecycle};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type SubscriptionTasks = BTreeMap<String, Arc<AbortOnDropHandle<()>>>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -119,13 +117,12 @@ where S: HubService
                 Err(source) => Err(StdioError::Initialize { source: Box::new(source) }),
             }
         };
-        let mut serving = pin!(serving);
-        let served = tokio::select! {
-            () = stop => {
+        let served = match future::select(pin!(stop), pin!(serving)).await {
+            future::Either::Left(((), serving)) => {
                 stopping.cancel();
                 serving.await
             }
-            served = &mut serving => served,
+            future::Either::Right((served, _)) => served,
         };
         self.drain().await;
         served
@@ -155,13 +152,13 @@ where S: HubService
         })
     }
 
-    fn subscribe_all<'uri>(&self, uris: impl IntoIterator<Item = &'uri String>) -> SubscriptionTasks {
+    fn subscribe_all<'uri>(&self, uris: impl IntoIterator<Item = &'uri String>) -> BTreeMap<String, Arc<AbortOnDropHandle<()>>> {
         uris.into_iter()
             .filter_map(|uri| self.subscribe(uri).map(|held| (uri.clone(), held)).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "subscription refused")).ok())
             .collect()
     }
 
-    fn listen(&self, filter: SubscriptionFilter, held: watch::Receiver<SubscriptionTasks>) -> impl Stream<Item = ServerNotification> + Send + 'static {
+    fn listen(&self, filter: SubscriptionFilter, held: watch::Receiver<BTreeMap<String, Arc<AbortOnDropHandle<()>>>>) -> impl Stream<Item = ServerNotification> + Send + 'static {
         BroadcastStream::new(self.notifier.subscribe()).flat_map(move |received| {
             let selected = match received {
                 Ok(ServerNotification::ResourceUpdatedNotification(updated)) if held.borrow().contains_key(&updated.params.uri) => Either::Left(Some(updated.into())),
@@ -179,8 +176,8 @@ where S: HubService
 #[derive(Debug)]
 pub struct Connection<S> {
     hub: Arc<Hub<S>>,
-    subscribed: watch::Sender<SubscriptionTasks>,
-    accepted: Mutex<SubscriptionTasks>,
+    subscribed: watch::Sender<BTreeMap<String, Arc<AbortOnDropHandle<()>>>>,
+    accepted: Mutex<BTreeMap<String, Arc<AbortOnDropHandle<()>>>>,
     relay: OnceLock<AbortOnDropHandle<()>>,
     tasks: Mutex<HashSet<String>>,
     session: Session,
@@ -204,18 +201,22 @@ where S: ServerHandler + HubService
             call(context).await
         };
         let mut result = admitted.instrument(measured.call.span.clone()).await;
-        if let Some(meta) = result.as_mut().ok().and_then(|answer| answered(answer, &mut measured)) {
-            meta.get_or_insert_default().insert("io.modelcontextprotocol/serverInfo".to_owned(), json!(ServerHandler::get_info(&self.hub.service).server_info));
-        }
+        drop(result.as_mut().ok().and_then(|answer| answered(answer, &mut measured)).and_then(|meta| {
+            meta.get_or_insert_default().insert("io.modelcontextprotocol/serverInfo".to_owned(), json!(ServerHandler::get_info(&self.hub.service).server_info))
+        }));
         measured.finish(result.as_ref().err());
         result
     }
 }
 
 macro_rules! serve {
-    ($($method:ident($($request:ident: $params:ty)?) -> $answer:ty = $name:expr, $target:expr, $answered:expr $(, owner $owner:ident . $task:ident)?;)*) => {$(
+    (@target) => { None };
+    (@target $target:expr) => { Some($target) };
+    (@answered) => { |answer, _| Some(&mut answer.meta) };
+    (@answered $answered:expr) => { $answered };
+    ($($method:ident($($request:ident: $params:ty)?) -> $answer:ty = $name:expr $(, target $target:expr)? $(, answered $answered:expr)? $(, owner $owner:ident . $task:ident)?;)*) => {$(
         async fn $method(&self, $($request: $params,)? context: RequestContext<RoleServer>) -> Result<$answer, ErrorData> {
-            self.serve::<$answer>(Cow::from($name), $target, context, $answered, async |context| {
+            self.serve::<$answer>(Cow::from($name), serve!(@target $($target)?), context, serve!(@answered $($answered)?), async |context| {
                 $(
                     let owned = !uses_legacy_lifecycle(&context) || self.tasks.lock().contains(&$owner.$task);
                     owned.ok_or_else(|| McpError::Task { task: $owner.$task.clone() })?;
@@ -231,35 +232,31 @@ impl<S> ServerHandler for Connection<S>
 where S: ServerHandler + HubService
 {
     serve! {
-        ping() -> () = PingRequestMethod::VALUE, None, |(), _| None;
-        discover() -> DiscoverResult = DiscoverRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
-        complete(request: CompleteRequestParams) -> CompleteResult = CompleteRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
-        get_prompt(request: GetPromptRequestParams) -> GetPromptResponse = GetPromptRequestMethod::VALUE, Some(Target::Prompt(request.name.clone())), |answer, _| match answer {
+        ping() -> () = PingRequestMethod::VALUE, answered |(), _| None;
+        discover() -> DiscoverResult = DiscoverRequestMethod::VALUE;
+        complete(request: CompleteRequestParams) -> CompleteResult = CompleteRequestMethod::VALUE;
+        get_prompt(request: GetPromptRequestParams) -> GetPromptResponse = GetPromptRequestMethod::VALUE, target Target::Prompt(request.name.clone()), answered |answer, _| match answer {
             GetPromptResponse::Complete(GetPromptResult { meta, .. }) | GetPromptResponse::InputRequired(InputRequiredResult { meta, .. }) => Some(meta),
             _ => None,
         };
-        list_prompts(request: Option<PaginatedRequestParams>) -> ListPromptsResult = ListPromptsRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
-        list_resources(request: Option<PaginatedRequestParams>) -> ListResourcesResult = ListResourcesRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
-        list_resource_templates(request: Option<PaginatedRequestParams>) -> ListResourceTemplatesResult = ListResourceTemplatesRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
-        read_resource(request: ReadResourceRequestParams) -> ReadResourceResponse = ReadResourceRequestMethod::VALUE, Some(Target::Resource(request.uri.clone())), |answer, _| match answer {
+        list_prompts(request: Option<PaginatedRequestParams>) -> ListPromptsResult = ListPromptsRequestMethod::VALUE;
+        list_resources(request: Option<PaginatedRequestParams>) -> ListResourcesResult = ListResourcesRequestMethod::VALUE;
+        list_resource_templates(request: Option<PaginatedRequestParams>) -> ListResourceTemplatesResult = ListResourceTemplatesRequestMethod::VALUE;
+        read_resource(request: ReadResourceRequestParams) -> ReadResourceResponse = ReadResourceRequestMethod::VALUE, target Target::Resource(request.uri.clone()), answered |answer, _| match answer {
             ReadResourceResponse::Complete(ReadResourceResult { meta, .. }) | ReadResourceResponse::InputRequired(InputRequiredResult { meta, .. }) => Some(meta),
             _ => None,
         };
-        list_tools(request: Option<PaginatedRequestParams>) -> ListToolsResult = ListToolsRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
-        on_custom_request(request: CustomRequest) -> CustomResult = request.method.clone(), None, |_, _| None;
-        get_task(request: GetTaskParams) -> GetTaskResult = GetTaskMethod::VALUE, None, |answer, _| Some(&mut answer.meta), owner request.task_id;
-        update_task(request: UpdateTaskParams) -> () = UpdateTaskMethod::VALUE, None, |(), _| None, owner request.task_id;
-        cancel_task(request: CancelTaskParams) -> () = CancelTaskMethod::VALUE, None, |(), _| None, owner request.task_id;
-        list_skills(request: Option<PaginatedRequestParams>) -> ListSkillsResult = ListSkillsRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
-        get_skill(request: GetSkillRequestParams) -> GetSkillResult = GetSkillRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
-        read_resource_directory(request: ReadResourceDirectoryRequestParams) -> ReadResourceDirectoryResult = ReadResourceDirectoryRequestMethod::VALUE, None, |answer, _| Some(&mut answer.meta);
+        list_tools(request: Option<PaginatedRequestParams>) -> ListToolsResult = ListToolsRequestMethod::VALUE;
+        on_custom_request(request: CustomRequest) -> CustomResult = request.method.clone(), answered |_, _| None;
+        get_task(request: GetTaskParams) -> GetTaskResult = GetTaskMethod::VALUE, owner request.task_id;
+        update_task(request: UpdateTaskParams) -> () = UpdateTaskMethod::VALUE, answered |(), _| None, owner request.task_id;
+        cancel_task(request: CancelTaskParams) -> () = CancelTaskMethod::VALUE, answered |(), _| None, owner request.task_id;
+        list_skills(request: Option<PaginatedRequestParams>) -> ListSkillsResult = ListSkillsRequestMethod::VALUE;
+        get_skill(request: GetSkillRequestParams) -> GetSkillResult = GetSkillRequestMethod::VALUE;
+        read_resource_directory(request: ReadResourceDirectoryRequestParams) -> ReadResourceDirectoryResult = ReadResourceDirectoryRequestMethod::VALUE;
     }
 
-    fn get_info(&self) -> ServerConfig { ServerHandler::get_info(&self.hub.service) }
-
-    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { ServerHandler::supported_protocol_versions(&self.hub.service) }
-
-    fn get_tool(&self, name: &str) -> Option<Tool> { self.hub.service.get_tool(name) }
+    reuse ServerHandler::{get_info, supported_protocol_versions, get_tool} { &self.hub.service }
 
     async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
         self.serve::<InitializeResult>(

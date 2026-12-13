@@ -150,6 +150,8 @@ public:
 
     auto list_of(rasm_rhino_handle list) const -> std::shared_ptr<scene::List>;
 
+    auto end_typed(bool ends) -> void;
+
     std::weak_ptr<scene::State> display;
     Binding binding;
     std::vector<rasm_rhino_handle> lists;

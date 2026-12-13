@@ -167,10 +167,10 @@ pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition
         let solar = if sun.is_sun_up() {
             let (direct, diffuse) = (hour.direct_irradiance?, hour.diffuse_irradiance?);
             let (sine, cosine) = (Angle::new::<degree>(sun.azimuth()) - facing).sin_cos();
-            let gain = |altitude: f64, sharp: Angle, radiation: f64, f_svv: f64, f_bes: f64, occupant: SolarGainOptions| {
+            let gain = |altitude: Angle, sharp: Angle, radiation: f64, f_svv: f64, f_bes: f64, occupant: SolarGainOptions| {
                 solar_gain(
                     SolarGainInputs {
-                        sol_altitude: thermalcomfort::Angle::from_degrees(altitude),
+                        sol_altitude: thermalcomfort::Angle::from_radians(altitude.get::<radian>()),
                         sharp: thermalcomfort::Angle::from_radians(sharp.get::<radian>()),
                         sol_radiation_dir: thermalcomfort::HeatFluxDensity::from_watts_per_square_meter(radiation),
                         sol_transmittance: transmittance,
@@ -184,10 +184,9 @@ pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition
             };
             let scattered = (direct * cos_zenith(&sun) + diffuse).get::<watt_per_square_meter>().mul_add(options.floor_reflectance, diffuse.get::<watt_per_square_meter>());
             let reflected = SolarGainOptions { posture: SolarGainPosture::Standing, floor_reflectance: 1.0, ..options };
-            let zenith = Angle::HALF_TURN.get::<degree>() / 2.0;
-            gain(sun.elevation_angle(), Angle::new::<radian>(sine.abs().atan2(cosine).get::<radian>()), direct.get::<watt_per_square_meter>(), 0.0, sunlit.get::<ratio>(), options)
-                + gain(zenith, Angle::ZERO, scattered, sky_view.get::<ratio>(), 0.0, reflected)
-                - gain(0.0, Angle::ZERO, scattered, sky_view.get::<ratio>(), 0.0, reflected)
+            gain(Angle::new::<degree>(sun.elevation_angle()), sine.abs().atan2(cosine), direct.get::<watt_per_square_meter>(), 0.0, sunlit.get::<ratio>(), options)
+                + gain(Angle::HALF_TURN / 2.0, Angle::ZERO, scattered, sky_view.get::<ratio>(), 0.0, reflected)
+                - gain(Angle::ZERO, Angle::ZERO, scattered, sky_view.get::<ratio>(), 0.0, reflected)
         } else {
             0.0
         };

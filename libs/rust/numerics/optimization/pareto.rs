@@ -32,15 +32,20 @@ pub fn rank(objectives: DMatrixView<'_, f64>, constraints: Option<DMatrixView<'_
         Ordering::Greater => false,
     };
     let crowding = |members: &[(usize, f64)]| {
-        let mut sorted = Vec::new();
         objectives.row_iter().fold(vec![0.0; members.len()], |mut crowding, row| {
-            sorted.clear();
-            sorted.extend(members.iter().enumerate().map(|(slot, &(point, _))| (slot, row[point])).filter(|&(_, value)| !value.is_nan()));
-            sorted.sort_unstable_by(|&(left, value), &(right, against)| value.total_cmp(&against).then_with(|| left.cmp(&right)));
-            let mut finite = sorted.iter().map(|&(_, value)| value).filter(|value| value.is_finite());
-            let span = finite
-                .next()
-                .zip(finite.next_back())
+            let sorted = members
+                .iter()
+                .enumerate()
+                .map(|(slot, &(point, _))| (slot, row[point]))
+                .filter(|&(_, value)| !value.is_nan())
+                .sorted_unstable_by(|&(left, value), &(right, against)| value.total_cmp(&against).then_with(|| left.cmp(&right)))
+                .collect::<Vec<_>>();
+            let span = sorted
+                .iter()
+                .map(|&(_, value)| value)
+                .filter(|value| value.is_finite())
+                .minmax()
+                .into_option()
                 .filter(|(low, high)| low < high)
                 .map(|(low, high)| (if (high - low).is_finite() { 1.0 } else { 0.5 }, low, high))
                 .map(|(scale, low, high)| (scale, low.mul_add(-scale, high * scale)));

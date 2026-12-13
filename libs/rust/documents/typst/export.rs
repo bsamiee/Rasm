@@ -10,7 +10,7 @@ use jiff::tz::TimeZone;
 use png::{ColorType, Compression, Encoder, PixelDimensions, SrgbRenderingIntent, Unit};
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator as _, ParallelIterator as _};
 use typst::foundations::{Bytes, Datetime};
-use typst::layout::{Abs, Axes, Sides, Size};
+use typst::layout::{Abs, Axes, Size};
 use typst::model::PagedFormat;
 use typst::syntax::VirtualPath;
 use typst::utils::hash128;
@@ -60,11 +60,6 @@ pub fn paged(
     prior: &IndexMap<VirtualPath, u128>,
 ) -> Validated<Export<impl IndexedParallelIterator<Item = Result<File, TypesetError>>>, TypesetError> {
     let main = world.main().get().vpath();
-    let (extension, identity, whole) = match format {
-        PagedFormat::Pdf => ("pdf", hash128(&(document, &options.pdf)), true),
-        PagedFormat::Png => ("png", hash128(&mem::discriminant(&raster.compression)), false),
-        PagedFormat::Svg => ("svg", hash128(&options.svg), false),
-    };
     let scaled = move |page: &Page| {
         let extent = extent(page, &options.png);
         let pixel_per_pt = options.png.pixel_per_pt.get();
@@ -75,67 +70,68 @@ pub fn paged(
         .pages()
         .par_iter()
         .enumerate()
-        .map(|(index, page)| (NonZero::<usize>::MIN.saturating_add(index), page))
+        .map(|(index, page)| (NonZero::<usize>::MIN.strict_add(index), page))
         .filter(|(number, _)| options.pdf.page_ranges.as_ref().is_none_or(|ranges| ranges.includes_page(*number)))
         .collect::<Vec<_>>();
-    if format == PagedFormat::Png
-        && let Validated::Fail(errors) = within_budget(main, selected.iter().map(|&(number, page)| pixel_count(main, number, page, &scaled(page))), raster.budget)
-    {
-        return Validated::Fail(errors);
+    let numbered: fn(&VirtualPath, &str, NonZero<usize>) -> VirtualPath = |main, extension, number| main.with_extension(&format!("{number}.{extension}"));
+    let (extension, identity, limit, named): (&str, u128, usize, fn(&VirtualPath, &str, NonZero<usize>) -> VirtualPath) = match format {
+        PagedFormat::Pdf => ("pdf", hash128(&(document, &options.pdf)), 1, |main, extension, _| main.with_extension(extension)),
+        PagedFormat::Png => ("png", hash128(&mem::discriminant(&raster.compression)), selected.len(), numbered),
+        PagedFormat::Svg => ("svg", hash128(&options.svg), selected.len(), numbered),
+    };
+    match format {
+        PagedFormat::Png => within_budget(main, selected.iter().map(|&(number, page)| pixel_count(main, number, page, &scaled(page))), raster.budget),
+        PagedFormat::Pdf | PagedFormat::Svg => Validated::Good(()),
     }
-    let limit = if whole { 1 } else { selected.len() };
-    let (hashes, changed) = selected
-        .into_par_iter()
-        .take(limit)
-        .map(|(number, page)| {
-            let path = if whole { main.with_extension(extension) } else { main.with_extension(&format!("{number}.{extension}")) };
-            let hash = match format {
-                PagedFormat::Pdf => identity,
-                PagedFormat::Svg => hash128(&(page, identity)),
-                PagedFormat::Png => hash128(&(page, scaled(page), identity)),
-            };
-            (path, hash, number, page)
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .fold((IndexMap::new(), Vec::new()), |(mut hashes, mut changed), (path, hash, number, page)| {
-            if prior.get(&path) != Some(&hash) {
-                changed.push((path.clone(), number, page));
-            }
-            hashes.insert(path, hash);
-            (hashes, changed)
-        });
-    let removed = prior.keys().filter(|path| !hashes.contains_key(*path)).cloned().collect();
-    Validated::Good(Export {
-        cache: hashes,
-        removed,
-        files: changed.into_par_iter().map(move |(path, number, page)| {
-            match format {
-                PagedFormat::Pdf => typst_pdf::pdf(document, &options.pdf).map(Bytes::new).map_err(|diagnostics| typst_error(world, &diagnostics)),
-                PagedFormat::Svg => Ok(Bytes::from_string(typst_svg::svg(page, &options.svg))),
-                PagedFormat::Png => {
-                    let rendering = scaled(page);
-                    let pixmap = typst_render::render(page, &rendering);
-                    let density = NonZero::new((rendering.pixel_per_pt.get() * Abs::cm(100.0).to_pt()).round().to_int_saturating::<u32>()).map(|ppu| PixelDimensions {
-                        xppu: ppu.get(),
-                        yppu: ppu.get(),
-                        unit: Unit::Meter,
-                    });
-                    let mut data = Vec::new();
-                    let mut encoder = Encoder::new(&mut data, pixmap.width(), pixmap.height());
-                    encoder.set_color(ColorType::Rgba);
-                    encoder.set_source_srgb(SrgbRenderingIntent::RelativeColorimetric);
-                    encoder.set_pixel_dims(density);
-                    encoder.set_compression(raster.compression);
-                    encoder
-                        .write_header()
-                        .and_then(|mut writer| writer.write_image_data(&pixmap.take_demultiplied()).and_then(|()| writer.finish()))
-                        .map(|()| Bytes::new(data))
-                        .map_err(|source| TypesetError::Encode { path: main.clone(), page: number, source })
+    .ok()
+    .map_or_else(Validated::Fail, |()| {
+        let entries = selected
+            .into_par_iter()
+            .take(limit)
+            .map(|(number, page)| {
+                let path = named(main, extension, number);
+                let hash = match format {
+                    PagedFormat::Pdf => identity,
+                    PagedFormat::Svg => hash128(&(page, identity)),
+                    PagedFormat::Png => hash128(&(page, scaled(page), identity)),
+                };
+                (path, hash, number, page)
+            })
+            .collect::<Vec<_>>();
+        let changed = entries.iter().filter(|(path, hash, ..)| prior.get(path) != Some(hash)).map(|(path, _, number, page)| (path.clone(), *number, *page)).collect::<Vec<_>>();
+        let hashes = entries.into_iter().map(|(path, hash, ..)| (path, hash)).collect::<IndexMap<_, _>>();
+        let removed = prior.keys().filter(|path| !hashes.contains_key(*path)).cloned().collect();
+        Validated::Good(Export {
+            cache: hashes,
+            removed,
+            files: changed.into_par_iter().map(move |(path, number, page)| {
+                match format {
+                    PagedFormat::Pdf => typst_pdf::pdf(document, &options.pdf).map(Bytes::new).map_err(|diagnostics| typst_error(world, &diagnostics)),
+                    PagedFormat::Svg => Ok(Bytes::from_string(typst_svg::svg(page, &options.svg))),
+                    PagedFormat::Png => {
+                        let rendering = scaled(page);
+                        let pixmap = typst_render::render(page, &rendering);
+                        let density = NonZero::new((rendering.pixel_per_pt.get() * Abs::cm(100.0).to_pt()).round().to_int_saturating::<u32>()).map(|ppu| PixelDimensions {
+                            xppu: ppu.get(),
+                            yppu: ppu.get(),
+                            unit: Unit::Meter,
+                        });
+                        let mut data = Vec::new();
+                        let mut encoder = Encoder::new(&mut data, pixmap.width(), pixmap.height());
+                        encoder.set_color(ColorType::Rgba);
+                        encoder.set_source_srgb(SrgbRenderingIntent::RelativeColorimetric);
+                        encoder.set_pixel_dims(density);
+                        encoder.set_compression(raster.compression);
+                        encoder
+                            .write_header()
+                            .and_then(|mut writer| writer.write_image_data(&pixmap.take_demultiplied()).and_then(|()| writer.finish()))
+                            .map(|()| Bytes::new(data))
+                            .map_err(|source| TypesetError::Encode { path: main.clone(), page: number, source })
+                    }
                 }
-            }
-            .map(|bytes| File { path, bytes })
-        }),
+                .map(|bytes| File { path, bytes })
+            }),
+        })
     })
 }
 
@@ -152,7 +148,7 @@ pub fn bundle(world: &dyn DiagnosticWorld, bundle: &Bundle, options: &BundleOpti
             BundleFile::Document(BundleDocument::Paged(document, PagedExtras { format: PagedFormat::Png, .. })) => Some((path, document)),
             BundleFile::Document(BundleDocument::Paged(_, PagedExtras { format: PagedFormat::Pdf | PagedFormat::Svg, .. }) | BundleDocument::Html(_)) | BundleFile::Asset(_) => None,
         })
-        .flat_map(|(path, document)| document.pages().iter().enumerate().map(move |(index, page)| pixel_count(path, NonZero::<usize>::MIN.saturating_add(index), page, &options.png)));
+        .flat_map(|(path, document)| document.pages().iter().enumerate().map(move |(index, page)| pixel_count(path, NonZero::<usize>::MIN.strict_add(index), page, &options.png)));
     within_budget(world.main().get().vpath(), pixels, budget)
         .ok()
         .map_or_else(Validated::Fail, |()| typst_bundle::export(bundle, options).map_err(|diagnostics| typst_error(world, &diagnostics)).into())
@@ -163,9 +159,7 @@ pub fn write<I>(directory: &Dir, files: I) -> Validated<(), TypesetError>
 where I: IntoParallelIterator<Item = Result<File, TypesetError>> {
     let written = |path: &VirtualPath, bytes: &Bytes| -> io::Result<()> {
         let target = Path::new(path.get_without_slash());
-        if let Some(parent) = target.parent() {
-            directory.create_dir_all(parent)?;
-        }
+        target.parent().map(|parent| directory.create_dir_all(parent)).transpose()?;
         directory.write(target, bytes)
     };
     files
@@ -187,7 +181,7 @@ pub fn timestamp(now: &ZonedDateTime) -> Option<Timestamp> {
 // --- [RASTER]
 
 fn extent(page: &Page, options: &RenderOptions) -> Size {
-    let bleed = if options.render_bleed { page.bleed } else { Sides::default() };
+    let bleed = options.render_bleed.then_some(page.bleed).unwrap_or_default();
     page.frame.size() + bleed.sum_by_axis()
 }
 

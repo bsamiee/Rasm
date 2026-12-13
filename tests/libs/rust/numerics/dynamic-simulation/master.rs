@@ -22,7 +22,7 @@ fn initialization_exchanges_boundary_inputs_and_balances_massless_nodes() -> Res
     let probes = [0, 1, 2].map(|reference| Endpoint { subsystem: 1, reference });
     let grid = grid(&[0.0, 1.0])?;
     let (trajectory, late) = master::trajectory(vec![source.into(), target.into()], &[Connection { source: output, target: probes[0] }], &grid, &probes, &AtomicBool::new(false))?;
-    let values: &nalgebra::DMatrix<f64> = trajectory.as_ref();
+    let values = &trajectory.values;
     assert_eq!(late, []);
     assert_abs_diff_eq!(values[(0, 0)], 330.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(values[(1, 0)], 315.0, epsilon = 1.0e-8);
@@ -44,12 +44,12 @@ fn coupled_rc_networks_converge_to_monolithic_energy_balance() -> Result<(), Fai
                 let network = thermal_network(&[Node::Boundary, capacity(heat_capacity)], &[(0, 1, 2.0)])?;
                 Ok::<_, Failure>(instance(network, temperatures(&values), Method::Bdf, precise())?.into())
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .try_collect::<Vec<_>>()?;
         let instants = (0..=samples).map(|index| 1.5 * f64::from(index) / f64::from(samples)).collect::<Vec<_>>();
         let (trajectory, late) = master::trajectory(subsystems, &links, &grid(&instants)?, &probes, &AtomicBool::new(false))?;
         assert_eq!(late.len(), 1, "a two-vertex directed cycle needs precisely one delayed connection");
         assert!(links.contains(&late[0]));
-        let values: &nalgebra::DMatrix<f64> = trajectory.as_ref();
+        let values = &trajectory.values;
         assert_eq!(values.shape(), (2, instants.len()));
         assert_abs_diff_eq!(values[(0, 0)], 300.0, epsilon = 1.0e-10);
         assert_abs_diff_eq!(values[(1, 0)], 330.0, epsilon = 1.0e-10);
@@ -72,9 +72,9 @@ fn cancellation_keeps_initial_outputs_without_advancing() -> Result<(), Failure>
     subsystem.set([(0, 330.0)])?;
     let probes = [0, 1].map(|reference| Endpoint { subsystem: 0, reference });
     let (result, late) = master::trajectory(vec![subsystem], &[], &grid(&[2.0, 3.0, 4.0])?, &probes, &AtomicBool::new(true))?;
-    let stop: &Option<Stop> = result.as_ref();
-    let times: &[Time] = result.as_ref();
-    let values: &nalgebra::DMatrix<f64> = result.as_ref();
+    let stop = &result.stop;
+    let times = &result.times;
+    let values = &result.values;
     assert_eq!(*stop, Some(Stop::Cancelled));
     assert_eq!(times, &[Time::new::<second>(2.0)]);
     assert_eq!(late, []);
@@ -116,7 +116,7 @@ fn invalid_reference_batch_does_not_apply_valid_inputs() -> Result<(), Failure> 
     let refused = subsystem.set([(0, 350.0), (2, 99.0), (99, 0.0)]);
     assert_matches!(refused, Err(errors) if matches!(errors.as_ref(), [DynamicsError::Reference { reference: 2 }, DynamicsError::Reference { reference: 99 }]));
     let (result, _) = master::trajectory(vec![subsystem], &[], &grid(&[0.0, 1.0])?, &[Endpoint { subsystem: 0, reference: 0 }], &AtomicBool::new(true))?;
-    let values: &nalgebra::DMatrix<f64> = result.as_ref();
+    let values = &result.values;
     assert_abs_diff_eq!(values[(0, 0)], 330.0, epsilon = 1.0e-10);
     Ok(())
 }
@@ -126,10 +126,7 @@ fn stepping_failure_identifies_subsystem_and_communication_instant() -> Result<(
     let network = thermal_network(&[Node::Boundary, capacity(0.0), capacity(5.0)], &[(0, 1, 2.0), (1, 2, 2.0)])?;
     let subsystem = instance(network, temperatures(&[330.0, 315.0, 300.0]), Method::Tsit45, Options::default())?;
     let grid = grid(&[2.0, 3.0])?;
-    let result = master::trajectory(vec![subsystem.into()], &[], &grid, &[], &AtomicBool::new(false));
-    let Err(errors) = result else {
-        return Err(Failure::Missing(Missing::ExplicitMethodRefusalThroughMaster));
-    };
+    let errors = master::trajectory(vec![subsystem.into()], &[], &grid, &[], &AtomicBool::new(false)).err().ok_or(Failure::Missing(Missing::ExplicitMethodRefusalThroughMaster))?;
     assert_matches!(errors.first(), DynamicsError::Subsystem { subsystem: 0, time, source } if *time == Time::new::<second>(2.0) &&
         matches!(source, DynamicsError::Solver(diffsol::DiffsolError::OdeSolverError(diffsol::error::OdeSolverError::MassMatrixNotSupported))));
     Ok(())

@@ -9,9 +9,10 @@ use parlance::{FontFamily, FontFamilyName, GenericFamily};
 use proptest::prelude::*;
 use proptest::property_test;
 use rasm_drafting::{Annotation, DraftingError, Frame, Geometry, Label, Lookup, Note, Output, Typesetter, draw};
-use rasm_drawing::{Element, Placement, Text, Width};
+use rasm_drawing::{Element, Placement, Text};
 use rstest::rstest;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::as_const;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
@@ -22,9 +23,9 @@ use crate::{Failure, Missing, default_style, glyph_run, test_typesetter};
 #[test]
 fn typesetter_reports_corrupt_fonts_and_unknown_generic_or_fallback_families() -> Result<(), Failure> {
     let bad_blob = Blob::new(Arc::new(b"not a valid font".to_vec()));
-    let Err(errors) = Typesetter::new([bad_blob], [(GenericFamily::Serif, Arc::from("MissingFont"))], [(parlance::Script::from_bytes(*b"Latn"), Arc::from("MissingFallback"))]) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
+    let errors = Typesetter::new([bad_blob], [(GenericFamily::Serif, Arc::from("MissingFont"))], [(parlance::Script::from_bytes(*b"Latn"), Arc::from("MissingFallback"))])
+        .err()
+        .ok_or(Failure::Missing(Missing::Refusal))?;
     assert_eq!(errors.len().get(), 3);
     assert_matches!(errors[0], DraftingError::Font { position: 0 });
     assert_matches!(&errors[1], DraftingError::Unknown { lookup: Lookup::Family, name } if name.as_ref() == "MissingFont");
@@ -36,11 +37,9 @@ fn typesetter_reports_corrupt_fonts_and_unknown_generic_or_fallback_families() -
 fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failure> {
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
-    let text = Text { content: Arc::from("H"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: StrictlyPositiveFinite::new(5.0)?, placement: Placement::default(), .. };
+    let text = Text { content: Arc::from("H"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 5.0), placement: Placement::default(), .. };
     let block = typesetter.typeset(&text)?;
-    let [run] = &block.runs else {
-        return Err(Failure::Missing(Missing::GlyphRun));
-    };
+    let [run] = <&[_; 1]>::try_from(block.runs.as_slice()).map_err(|_| Failure::Missing(Missing::GlyphRun))?;
     assert_eq!(run.text.as_ref(), "H");
     assert_eq!(run.glyphs.len(), 1);
 
@@ -49,9 +48,10 @@ fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failu
     assert_matches!(&as_glyphs, [Element::Glyphs { run: shaped, .. }] if shaped.text.as_ref() == "H" && shaped.glyphs.len() == 1);
 
     let as_outlines = typesetter.shape(vec![element], Output::Outlines(style.tolerance))?;
-    let [Element::Fill { region, .. }] = &as_outlines else {
-        return Err(Failure::Missing(Missing::GlyphOutline));
-    };
+    let region = match as_outlines.as_slice() {
+        [Element::Fill { region, .. }] => Ok(region),
+        _ => Err(Failure::Missing(Missing::GlyphOutline)),
+    }?;
     assert_eq!(run.family.as_ref(), "Libertinus Serif");
     let face = ttf_parser::Face::parse(run.font.data.data(), run.font.index)?;
     let glyph = face.glyph_index('H').ok_or(Failure::Missing(Missing::FontMetric))?;
@@ -63,16 +63,12 @@ fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failu
     assert!(region.area().abs() > 1.0, "H ink area at 5 mm ISO cap height");
 
     let unknown_text =
-        Text { content: Arc::from("X"), family: FontFamily::Single(FontFamilyName::Named("NoSuchFamily".into())), size: StrictlyPositiveFinite::new(5.0)?, placement: Placement::default(), .. };
-    let Err(unknown_errs) = typesetter.typeset(&unknown_text) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
+        Text { content: Arc::from("X"), family: FontFamily::Single(FontFamilyName::Named("NoSuchFamily".into())), size: as_const!(StrictlyPositiveFinite, 5.0), placement: Placement::default(), .. };
+    let unknown_errs = typesetter.typeset(&unknown_text).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_matches!(unknown_errs.first(), DraftingError::Unknown { lookup: Lookup::Family, .. });
 
-    let no_cap_text = Text { content: Arc::from("X"), family: FontFamily::Single(GenericFamily::Monospace.into()), size: StrictlyPositiveFinite::new(5.0)?, placement: Placement::default(), .. };
-    let Err(cap_errs) = typesetter.typeset(&no_cap_text) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
+    let no_cap_text = Text { content: Arc::from("X"), family: FontFamily::Single(GenericFamily::Monospace.into()), size: as_const!(StrictlyPositiveFinite, 5.0), placement: Placement::default(), .. };
+    let cap_errs = typesetter.typeset(&no_cap_text).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_matches!(cap_errs.first(), DraftingError::Face { defect: rasm_drafting::Defect::CapHeight, .. });
     Ok(())
 }
@@ -104,11 +100,9 @@ fn note_orientation_keeps_iso_right_reading_across_all_octants(#[case] angle_rad
 fn label_with_zero_fit_width_refuses_with_geometry_extent_not_singular_placement() -> Result<(), Failure> {
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
-    let note = Note { at: Point::ORIGIN, label: Label { content: Arc::from("FIT"), fit: Some(Width::try_new(0.0)?), .. }, .. };
-    let Err(errors) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Note(note)]) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
-    assert_matches!(errors.first(), DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Geometry(Geometry::Extent)));
+    let note = Note { at: Point::ORIGIN, label: Label { content: Arc::from("FIT"), fit: Some(as_const!(PositiveFinite, 0.0)), .. }, .. };
+    let errors = draw(&mut typesetter, &style, Placement::default(), [Annotation::Note(note)]).err().ok_or(Failure::Missing(Missing::Refusal))?;
+    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. });
     Ok(())
 }
 
@@ -120,7 +114,7 @@ fn every_label_frame_encloses_its_padded_extent(
     let err = |error: Failure| TestCaseError::fail(error.to_string());
     let mut typesetter = test_typesetter().map_err(err)?;
     let style = default_style().map_err(err)?;
-    let style = rasm_drafting::Style { gap: Width::try_new(gap).map_err(Failure::from).map_err(err)?, ..style };
+    let style = rasm_drafting::Style { gap: PositiveFinite::new(gap).map_err(Failure::from).map_err(err)?, ..style };
     let content = Arc::<str>::from("TAG");
     let block = typesetter
         .typeset(&Text { content: Arc::clone(&content), family: style.lettering.family.clone(), size: style.lettering.size, placement: Placement::default(), .. })

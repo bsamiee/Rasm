@@ -11,10 +11,6 @@ use validated::Validated;
 
 use crate::{Assembly, ProximityError};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Leaf<'assembly> = (usize, &'assembly Pose, &'assembly SharedShape, Aabb);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,17 +87,20 @@ pub fn separations(assembly: &Assembly, other: Option<&Assembly>, max_distance: 
         .ok()
 }
 
-fn leaf(owner: &Assembly, index: u32) -> Option<Leaf<'_>> { owner.element(index).zip(owner.bvh.leaf_node(index).map(BvhNode::aabb)).map(|((element, pose, shape), aabb)| (element, pose, shape, aabb)) }
+fn leaf(owner: &Assembly, index: u32) -> Option<(usize, &Pose, &SharedShape, Aabb)> {
+    owner.element(index).zip(owner.bvh.leaf_node(index).map(BvhNode::aabb)).map(|((element, pose, shape), aabb)| (element, pose, shape, aabb))
+}
 
-fn clash(element: Leaf<'_>, candidate: Leaf<'_>, contact: Option<Contact>) -> Option<Clash> {
+fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, &SharedShape, Aabb), contact: Option<Contact>) -> Option<Clash> {
     let witness = |Contact { point1, point2, normal1, dist, subshape1, subshape2, .. }: Contact| Interference::Contact {
         points: [point1, point2].map(Point3::from),
         normal: Vector3::from(normal1),
         dist,
         subshapes: [subshape1, subshape2],
     };
-    let nested =
-        |(inner, inner_pose, inner_shape, _): Leaf<'_>, outer: Leaf<'_>| enclosed_witness(inner_pose, &**inner_shape, outer).map(|point| Interference::Nested { point: Point3::from(point), inner });
+    let nested = |(inner, inner_pose, inner_shape, _): (usize, &Pose, &SharedShape, Aabb), outer: (usize, &Pose, &SharedShape, Aabb)| {
+        enclosed_witness(inner_pose, &**inner_shape, outer).map(|point| Interference::Nested { point: Point3::from(point), inner })
+    };
     contact
         .filter(|contact| contact.dist <= 0.0)
         .map(witness)
@@ -111,24 +110,26 @@ fn clash(element: Leaf<'_>, candidate: Leaf<'_>, contact: Option<Contact>) -> Op
         .map(|interference| Clash { left: element.0, right: candidate.0, interference })
 }
 
-fn enclosed_witness(pose: &Pose, shape: &dyn Shape, outer: Leaf<'_>) -> Option<Vector> {
-    let (_, outer_pose, outer_shape, outer_aabb) = outer;
-    if let Some(parts) = shape.as_composite_shape() {
-        let local = outer_aabb.transform_by(&pose.inverse());
-        parts.bvh().leaves(|node| local.intersects(&node.aabb())).find_map(|part| {
-            parts
-                .map_untyped_part_at(part, |placement, part, _| {
-                    let world = placement.map_or(*pose, |offset| *pose * *offset);
-                    enclosed_witness(&world, part, outer)
-                })
-                .flatten()
-        })
-    } else {
-        let bounds = shape.compute_aabb(pose);
-        outer_aabb.contains(&bounds).then(|| shape.project_point(pose, bounds.maxs, false).point).filter(|&point| outer_shape.contains_point(outer_pose, point))
+fn enclosed_witness(pose: &Pose, shape: &dyn Shape, outer @ (_, outer_pose, outer_shape, outer_aabb): (usize, &Pose, &SharedShape, Aabb)) -> Option<Vector> {
+    match shape.as_composite_shape() {
+        Some(parts) => {
+            let local = outer_aabb.transform_by(&pose.inverse());
+            parts.bvh().leaves(|node| local.intersects(&node.aabb())).find_map(|part| {
+                parts
+                    .map_untyped_part_at(part, |placement, part, _| {
+                        let world = placement.map_or(*pose, |offset| *pose * *offset);
+                        enclosed_witness(&world, part, outer)
+                    })
+                    .flatten()
+            })
+        }
+        None => Some(shape.compute_aabb(pose))
+            .filter(|bounds| outer_aabb.contains(bounds))
+            .map(|bounds| shape.project_point(pose, bounds.maxs, false).point)
+            .filter(|&point| outer_shape.contains_point(outer_pose, point)),
     }
 }
 
-fn unsupported((left, _, shape, _): Leaf<'_>, (right, _, candidate, _): Leaf<'_>) -> ProximityError {
+fn unsupported((left, _, shape, _): (usize, &Pose, &SharedShape, Aabb), (right, _, candidate, _): (usize, &Pose, &SharedShape, Aabb)) -> ProximityError {
     ProximityError::Unsupported { left, right, shapes: [shape.shape_type(), candidate.shape_type()] }
 }

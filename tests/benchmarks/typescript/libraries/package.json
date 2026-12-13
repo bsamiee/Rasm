@@ -7,7 +7,6 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
-        "@duckdb/node-api": "catalog:",
         "@effect/platform-node": "catalog:",
         "@fontsource-variable/inter": "catalog:",
         "@fontsource-variable/noto-naskh-arabic": "catalog:",
@@ -38,7 +37,6 @@
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "acorn": "catalog:",
-        "apache-arrow": "catalog:",
         "asn1js": "catalog:",
         "colorjs.io": "catalog:",
         "effect": "catalog:",

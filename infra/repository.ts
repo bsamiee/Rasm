@@ -1,16 +1,17 @@
 import { join, relative } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
-import { DnsRecord, getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2BucketLifecycle, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
+import { AccountToken, DnsRecord, getAccountApiTokenPermissionGroupsListOutput, getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2BucketLifecycle, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization, ZoneDnssec } from '@pulumi/cloudflare';
 import { iam, projects, serviceaccount } from '@pulumi/gcp';
 import github from '@pulumi/github';
-import { getVaultOutput, Item, Provider } from '@pulumi/onepassword';
-import { type Input, interpolate, type Output, jsonStringify, secret } from '@pulumi/pulumi';
-import { Acl, DeviceKey, DnsPreferences, getDevices, TailnetSettings } from '@pulumi/tailscale';
-import { Config, Environment, getSecretsOutput, Project, Secret, SecretsSyncGithubActions, type SecretsSyncGithubActionsArgs, Webhook } from '@pulumi/doppler';
-import { run } from '@rasm/process/child/run';
+import { getItem, getVault, Item, type ItemArgs, Provider } from '@pulumi/onepassword';
+import { getOrganization, getProject, type Input, interpolate, type Output, jsonStringify, StackReference, secret } from '@pulumi/pulumi';
+import { Acl, DeviceKey, DnsConfiguration, getDevices, getUsers, TailnetSettings, Webhook as TailnetWebhook } from '@pulumi/tailscale';
+import { Config, Environment, getSecretsOutput, Project, Secret, SecretsSyncGithubActions, type SecretsSyncGithubActionsArgs, ServiceToken, Webhook } from '@pulumi/doppler';
 import { R2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
+import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Array, Data, Duration, Effect, FileSystem, Option, Record, Schema, Struct } from 'effect';
 import { InfraError } from '#/errors';
+import { Fleet } from '#/fleet';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -23,6 +24,8 @@ const baseSettings = {
     squashMergeCommitMessage: 'PR_BODY',
 } as const;
 const mainBranch = { branchPattern: 'main' } as const;
+// Hooks app's production hosting stack and the route its Tailscale receiver mounts
+const tailnetReceiver = { stack: 'hooks.cloudflare', path: '/tailscale' } as const;
 const identities = {
     release: { accountId: 'chrome-web-store', displayName: 'Chrome Web Store publishing', roles: [], variables: { CHROME_WEB_STORE_PUBLISHER: 'ead12e33-919c-497e-b162-59d21db1294a' } },
     deploy: { accountId: 'deploy', displayName: 'Stack deploys', roles: ['roles/browser', 'roles/serviceusage.serviceUsageAdmin', 'roles/iam.workloadIdentityPoolAdmin', 'roles/iam.serviceAccountAdmin'], variables: {} },
@@ -34,25 +37,9 @@ const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyStri
 const Feed = Schema.TemplateLiteralParser(['SPARKLE_FEED_URL = ', Schema.URLFromString]);
 const Policy = Schema.fromJsonString(Schema.Struct({ bindings: Schema.Struct({ role: Schema.String, members: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) }));
 const Pins = Schema.Struct({ PINS_APP_CLIENT_ID: Schema.NonEmptyString, PINS_APP_PRIVATE_KEY: Schema.NonEmptyString });
-const Doppler = Schema.Struct({ project: Schema.NonEmptyString, config: Schema.NonEmptyString });
-const CiRunners = Schema.Record(Schema.NonEmptyString, Schema.Struct({ runner: Schema.NonEmptyString, timeout: Schema.Int }));
-const CiRunnersJson = Schema.fromJsonString(CiRunners);
-const Fleet = Schema.fromJsonString(
-    Schema.Struct({
-        domain: Schema.NonEmptyString,
-        hosts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ records: Schema.Struct(Struct.Record(['A', 'AAAA'], Schema.Array(Schema.NonEmptyString))), cnames: Schema.Array(Schema.NonEmptyString) })),
-        runners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ repository: Schema.NonEmptyString, tempDir: Schema.NonEmptyString })),
-        serverTags: Schema.NonEmptyArray(Schema.NonEmptyString),
-        tokenVault: Schema.NonEmptyString,
-        nxCache: Schema.NonEmptyString,
-        ciRunners: CiRunners,
-        ciRepositories: Schema.StructWithRest(Schema.Struct({ Parametric_Forge: Schema.Struct({ doppler: Doppler }) }), [Schema.Record(Schema.NonEmptyString, Schema.Struct({ doppler: Schema.NullOr(Doppler) }))]),
-    }),
-);
+const CiRunnersJson = Schema.fromJsonString(Fleet.fields.ciRunners);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const readFleet = Effect.flatMap(run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', 'platform#lib.infrastructure'], { cwd: workspaceRoot }), ({ stdout }) => Schema.decodeEffect(Fleet)(stdout));
 
 const abortUploads = (age: Duration.Duration) => ({
     id: 'abort-incomplete-multipart-uploads',
@@ -133,16 +120,16 @@ class Repository extends Data.Class<{
     readonly description: string;
     readonly name: string;
     readonly feed: { readonly domain: string; readonly zone: string };
-    readonly fleet: typeof Fleet.Type;
+    readonly fleet: Fleet;
 }> {
     // --- [IDENTITY]
 
     static readonly configs = ['dev', 'ci', 'release', 'deploy'] as const;
-    static readonly secrets = ['CLOUDFLARE_ACCOUNT_ID', 'GITHUB_TOKEN', 'NIX_CACHE_SIGNING_KEY', 'OP_SERVICE_ACCOUNT_TOKEN'] as const;
+    static readonly secrets = ['GITHUB_TOKEN', 'NIX_CACHE_SIGNING_KEY', 'OP_SERVICE_ACCOUNT_TOKEN'] as const;
     static readonly read = Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const sparkle = '.config/xcode/app.xcconfig';
-        const [manifest, xcconfig, fleet] = yield* Effect.all([Effect.flatMap(fs.readFileString(join(workspaceRoot, 'package.json')), Schema.decodeEffect(Manifest)), fs.readFileString(join(workspaceRoot, sparkle)), readFleet], { concurrency: 'unbounded' });
+        const [manifest, xcconfig, fleet] = yield* Effect.all([Effect.flatMap(fs.readFileString(join(workspaceRoot, 'package.json')), Schema.decodeEffect(Manifest)), fs.readFileString(join(workspaceRoot, sparkle)), Fleet.read], { concurrency: 'unbounded' });
         const [, { hostname }] = yield* Effect.fromOption(
             Array.findFirst(xcconfig.split(/\r?\n/u), (line) => Schema.decodeUnknownOption(Feed)(line.replace('/$()/', '//'))),
             () => InfraError.of({ _tag: 'Missing' }, `${sparkle}: SPARKLE_FEED_URL`),
@@ -152,21 +139,50 @@ class Repository extends Data.Class<{
 
     // --- [STACK]
 
-    stack({ CLOUDFLARE_ACCOUNT_ID: accountId, GITHUB_TOKEN: token, NIX_CACHE_SIGNING_KEY: signingKey, OP_SERVICE_ACCOUNT_TOKEN: serviceAccountToken }: Readonly<Record<(typeof Repository.secrets)[number], string>>) {
+    stack({ GITHUB_TOKEN: token, NIX_CACHE_SIGNING_KEY: signingKey, OP_SERVICE_ACCOUNT_TOKEN: serviceAccountToken }: Readonly<Record<(typeof Repository.secrets)[number], string>>) {
         const {
             name,
             project,
             description,
             feed,
-            fleet: { domain, hosts, runners, serverTags, tokenVault, nxCache, ciRunners, ciRepositories },
+            fleet: {
+                domain,
+                platform: platformName,
+                cloudflare: { accountId, buckets },
+                hosts,
+                runners,
+                serverTags,
+                tokenVault,
+                secrets,
+                nxCache,
+                ciRunners,
+                repositories,
+            },
         } = this;
         const cloud = [project, 'release' satisfies (typeof Repository.configs)[number]].join('-');
-        const program = Effect.all([Schema.encodeEffect(CiRunnersJson)(ciRunners), Effect.tryPromise({ try: () => getDevices(), catch: InfraError.from({ _tag: 'Missing' }, 'tailnet devices') })]).pipe(
-            Effect.map(([runnersJson, { devices = [] }]) => {
+        const repositoryNames = { rasm: name, platform: platformName, zirbana: 'zirbana' } as const;
+        // Doppler scopes come from the platform's repository rows
+        const scopes = Effect.all(
+            Record.map(repositoryNames, (repository) =>
+                Effect.fromOption(
+                    Option.flatMap(Record.get(repositories, repository), ({ doppler }) => Option.fromNullishOr(doppler)),
+                    () => InfraError.of({ _tag: 'Missing' }, `${repository} Doppler scope`),
+                ),
+            ),
+        );
+        // Items a hand step created join state by title instead of duplicating it
+        const tokens = Effect.gen(function* () {
+            const provider = new Provider('tokens', { serviceAccountToken: secret(serviceAccountToken) });
+            const { uuid: vault } = yield* Effect.tryPromise({ try: () => getVault({ name: tokenVault }, { provider }), catch: InfraError.from({ _tag: 'Missing' }, tokenVault) });
+            const held = yield* Effect.all(Record.map(secrets, ({ item }) => Effect.option(Effect.tryPromise(() => getItem({ vault, title: item }, { provider })))));
+            return { provider, vault, held: Record.map(held, Option.map(Struct.get('id'))) };
+        });
+        const program = Effect.all([Schema.encodeEffect(CiRunnersJson)(ciRunners), Effect.tryPromise({ try: () => getDevices(), catch: InfraError.from({ _tag: 'Missing' }, 'tailnet devices') }), Effect.tryPromise({ try: () => getUsers({ role: 'owner' }), catch: InfraError.from({ _tag: 'Missing' }, 'tailnet owner') }), scopes, tokens]).pipe(
+            Effect.map(([runnersJson, { devices = [] }, { users = [] }, scope, { provider: onePassword, vault, held: adoptable }]) => {
                 const organization = getZeroTrustOrganizationOutput({ accountId });
                 const rasm = managed(name, {
                     description,
-                    project,
+                    project: scope.rasm.project,
                     configs: Repository.configs,
                     deployments: {
                         release: mainBranch,
@@ -174,6 +190,8 @@ class Repository extends Data.Class<{
                     },
                 });
                 const { repository, fullName, repoId, alerts, workflowPermissions, doppler, held, environments } = rasm;
+                // Deploy environment reads its config through a token the stack mints
+                const deployReader = new ServiceToken(`${project}-deploy-github`, { project: doppler, config: held.deploy, name: 'github-actions', access: 'read' });
                 const synced = { integration: '51df65fc-7097-4d4d-a4ca-308ce2a5918a', project: doppler, syncTarget: 'repo', repoName: repository, deleteBehavior: 'delete_from_target' };
                 const sync = (key: string, args: SecretsSyncGithubActionsArgs) => new SecretsSyncGithubActions(key, args, { aliases: [{ type: 'doppler:secretsSync/githubActions:GithubActions' }] }).config;
                 const bucket = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
@@ -185,10 +203,14 @@ class Repository extends Data.Class<{
                     grants: [
                         { src: ['autogroup:member'], dst: ['*'], ip: ['*'] },
                         { src: [...serverTags], dst: [...serverTags], ip: ['tcp:443', 'udp:443'] },
-                        { src: [...serverTags], dst: [...serverTags], app: { 'tailscale.com/cap/relay': [] } },
+                        // Public-uplink servers relay for NATed members and servers, and are reached directly themselves
+                        { src: ['autogroup:member', ...serverTags], dst: [...serverTags], app: { 'tailscale.com/cap/relay': [] } },
                     ],
                     ssh: [{ action: 'accept', src: ['autogroup:member'], dst: [...serverTags], users: ['autogroup:nonroot', 'root'] }],
                     nodeAttrs: [{ target: ['autogroup:member'], attr: ['funnel'] }],
+                    // Control rejects a policy that breaks owner SSH and HTTPS to servers, or opens server-to-server SSH that remote builds rely on being closed
+                    tests: [...users.map(({ loginName }) => ({ src: loginName, accept: serverTags.flatMap((tag) => [`${tag}:22`, `${tag}:443`]) })), ...serverTags.map((tag) => ({ src: tag, accept: [`${tag}:443`], deny: [`${tag}:22`] }))],
+                    sshTests: users.map(({ loginName }) => ({ src: loginName, dst: [...serverTags], accept: ['root'] })),
                 };
                 const tailnet = new Acl('tailnet', { acl: interpolate`${jsonStringify(policy, undefined, '\t')}\n`, overwriteExistingContent: true });
                 const personal = Record.fromIterableWith(
@@ -219,17 +241,17 @@ class Repository extends Data.Class<{
                         ),
                     };
                 });
-                const forge = managed('Parametric_Forge', {
+                const platform = managed(platformName, {
                     description: 'My Nix based repo for nix-darwin configuration, dotfiles, and more',
-                    project: ciRepositories.Parametric_Forge.doppler.project,
+                    project: scope.platform.project,
                     secrets: 'macOS machine and Home Manager toolchain secrets',
                     configs: ['dev', 'ci'],
-                    branches: { [ciRepositories.Parametric_Forge.doppler.config]: 'dev' },
+                    branches: { [scope.platform.config]: 'dev' },
                     deployments: { pins: mainBranch },
                 });
-                const zirbana = managed('zirbana', {
+                const zirbana = managed(repositoryNames.zirbana, {
                     description: 'Declare whole backends: machines, networking, parts, apps, daemons, workers',
-                    project: 'zirbana',
+                    project: scope.zirbana.project,
                     secrets: 'Zirbana development and CI secrets',
                     configs: ['dev', 'ci'],
                     deployments: {
@@ -244,24 +266,52 @@ class Repository extends Data.Class<{
                     return [
                         host,
                         {
-                            addresses: Record.toEntries(records).flatMap(([type, contents]) => contents.map((content) => new DnsRecord(`${host}/${content}`, { zoneId, name: host, type, content, ttl: 1, proxied: false }).content)),
+                            addresses: Record.toEntries(records).flatMap(([type, contents]) => contents.map((content, index) => new DnsRecord(`${host}/${content}`, { zoneId, name: host, type, content, ttl: 1, proxied: false }, { aliases: type === 'A' && index === 0 ? [{ name: host }] : [] }).content)),
                             cnames: cnames.map((cname) => new DnsRecord(cname, { zoneId, name: cname, type: 'CNAME', content: host, ttl: 1, proxied: false }).name),
                         },
                     ];
                 });
-                const onePassword = new Provider('tokens', { serviceAccountToken: secret(serviceAccountToken) });
-                const vault = getVaultOutput({ name: tokenVault }, { provider: onePassword }).uuid;
-                const vaulted = (title: string, keys: ReturnType<typeof R2Credentials>) => new Item(title, { vault, title, category: 'login', username: keys.accessKeyId, password: keys.secretAccessKey, url: keys.endpoint.origin }, { provider: onePassword }).title;
-                const nixCacheBucket = new R2Bucket('nix-cache', { accountId, name: 'nix-cache' }, { protect: true });
-                const nixCacheKeys = R2Credentials('nix-cache-r2', { buckets: [nixCacheBucket], access: ['Read', 'Write'], title: 'nix-cache R2' });
+                const stored = (row: keyof typeof secrets, args: Omit<ItemArgs, 'vault' | 'title'>) =>
+                    new Item(secrets[row].item, { vault, title: secrets[row].item, ...args }, { provider: onePassword, ...Option.match(adoptable[row], { onNone: () => ({}), onSome: (id) => ({ import: id }) }) }).title;
+                const vaulted = (row: keyof typeof secrets, keys: ReturnType<typeof R2Credentials>) => stored(row, { category: 'login', username: keys.accessKeyId, password: keys.secretAccessKey, url: keys.endpoint.origin });
+                // Protected cache store, adopted when created outside state
+                const store = (bucket: string) => new R2Bucket(bucket, { accountId, name: bucket }, { protect: true, import: `${accountId}/${bucket}/default` });
+                const dnssec = new ZoneDnssec(domain, { zoneId, status: 'active' }).status;
+                // Zone token for ACME DNS-01 on the servers
+                const zoneScope = 'com.cloudflare.api.account.zone';
+                const dnsToken = new AccountToken(secrets.CLOUDFLARE_DNS_TOKEN.item, {
+                    accountId,
+                    name: `${domain} DNS edit`,
+                    policies: [
+                        {
+                            effect: 'allow',
+                            permissionGroups: getAccountApiTokenPermissionGroupsListOutput({ accountId, scope: zoneScope }).results.apply((groups) => groups.filter(({ name: group }) => ['DNS Write', 'Zone Read'].includes(group)).map(({ id }) => ({ id }))),
+                            resources: jsonStringify(zoneId.apply((id) => ({ [`${zoneScope}.${id}`]: '*' }))),
+                        },
+                    ],
+                });
+                const dnsItem = stored('CLOUDFLARE_DNS_TOKEN', { category: 'password', password: dnsToken.value });
+                // Hooks receiver takes every event type its payload schema decodes; Tailscale issues the signing secret
+                const tailnetEvents = new TailnetWebhook('hooks', {
+                    endpointUrl: new StackReference(`${getOrganization()}/${getProject()}/${tailnetReceiver.stack}`).requireOutput('url').apply((url) => new URL(tailnetReceiver.path, String(url)).href),
+                    subscriptions: Record.values(Tailscale.payload.value.cases)
+                        .flatMap(({ fields: { type } }) => ('literals' in type ? [...type.literals] : 'literal' in type ? [type.literal] : []))
+                        .filter((event) => event !== 'test'),
+                });
+                const receiver = {
+                    item: stored('TAILSCALE_WEBHOOK_SECRET', { category: 'password', password: tailnetEvents.secret }),
+                    binding: new Secret(`${project}-deploy-${secrets.TAILSCALE_WEBHOOK_SECRET.item}`, { project: doppler, config: held.deploy, name: secrets.TAILSCALE_WEBHOOK_SECRET.item, value: tailnetEvents.secret }).name,
+                };
+                const nixCacheBucket = store(buckets.nixCache);
+                const nixCacheKeys = R2Credentials(`${buckets.nixCache}-r2`, { buckets: [nixCacheBucket], access: ['Read', 'Write'], title: `${buckets.nixCache} R2` });
                 const ciSecrets = { NIX_CACHE_R2_ACCESS_KEY: nixCacheKeys.accessKeyId, NIX_CACHE_R2_SECRET_KEY: nixCacheKeys.secretAccessKey, NIX_CACHE_SIGNING_KEY: secret(signingKey) };
                 const nixCache = {
                     bucket: nixCacheBucket.name,
-                    lifecycle: new R2BucketLifecycle('nix-cache-lifecycle', { accountId, bucketName: nixCacheBucket.name, rules: [abortUploads(Duration.days(2))] }).id,
+                    lifecycle: new R2BucketLifecycle(`${buckets.nixCache}-lifecycle`, { accountId, bucketName: nixCacheBucket.name, rules: [abortUploads(Duration.days(2))] }).id,
                     endpoint: nixCacheKeys.endpoint.origin,
-                    item: vaulted('NIX_CACHE_R2', nixCacheKeys),
+                    item: vaulted('NIX_CACHE_R2_ACCESS_KEY', nixCacheKeys),
                     repositories: Record.fromIterableWith(
-                        [forge, rasm, zirbana].filter((managedRepository) => managedRepository.name in ciRepositories),
+                        [platform, rasm, zirbana],
                         ({ project: key, repository: target }) => [
                             key,
                             {
@@ -271,44 +321,40 @@ class Repository extends Data.Class<{
                         ],
                     ),
                 };
-                const nxCacheBucket = new R2Bucket('nx-cache', { accountId, name: 'nx-cache' }, { protect: true });
-                const nxCacheKeys = R2Credentials('nx-cache-r2', { buckets: [nxCacheBucket], access: ['Read', 'Write'], title: 'nx-cache R2' });
+                const nxCacheBucket = store(buckets.nxCache);
+                const nxCacheKeys = R2Credentials(`${buckets.nxCache}-r2`, { buckets: [nxCacheBucket], access: ['Read', 'Write'], title: `${buckets.nxCache} R2` });
                 const nxCacheStore = {
                     bucket: nxCacheBucket.name,
-                    lifecycle: new R2BucketLifecycle('nx-cache-lifecycle', { accountId, bucketName: nxCacheBucket.name, rules: [abortUploads(Duration.days(1)), expireObjects(Duration.days(30))] }).id,
+                    lifecycle: new R2BucketLifecycle(`${buckets.nxCache}-lifecycle`, { accountId, bucketName: nxCacheBucket.name, rules: [abortUploads(Duration.days(1)), expireObjects(Duration.days(30))] }).id,
                     endpoint: nxCacheKeys.endpoint.origin,
-                    item: vaulted('NX_CACHE_R2', nxCacheKeys),
-                    secrets: Record.map(
-                        { NX_CACHE_S3_ACCESS_KEY: nxCacheKeys.accessKeyId, NX_CACHE_S3_SECRET_KEY: nxCacheKeys.secretAccessKey },
-                        (value, secretName) => new Secret(`parametric-forge-nx-cache-${secretName}`, { project: forge.doppler, config: Option.getOrThrow(Record.get(forge.branched, ciRepositories.Parametric_Forge.doppler.config)), name: secretName, value }).name,
-                    ),
+                    item: vaulted('NX_CACHE_S3_ACCESS_KEY', nxCacheKeys),
                 };
                 const runnerTemps = Record.map(
                     Record.filter(runners, (runner) => runner.repository === name),
                     ({ tempDir }, runner) => new github.ActionsVariable(`${runner}-runner-temp`, { repository, variableName: `${runner.toUpperCase()}_RUNNER_TEMP`, value: tempDir }).variableName,
                 );
                 const nxCacheServer = new github.ActionsVariable(`${project}-NX_SELF_HOSTED_REMOTE_CACHE_SERVER`, { repository, variableName: 'NX_SELF_HOSTED_REMOTE_CACHE_SERVER', value: nxCache }).variableName;
-                const cacheBucket = new R2Bucket('rasm-ci-cache', { accountId, name: 'rasm-ci-cache' });
-                const { endpoint: cacheEndpoint, accessKeyId: cacheKey, secretAccessKey: cacheSecret } = R2Credentials('rasm-ci-cache-r2', { buckets: [cacheBucket], access: ['Read', 'Write'], title: 'rasm-ci-cache R2' });
+                const cacheBucket = new R2Bucket('ci-cache', { accountId, name: 'ci-cache', forceDestroy: true });
+                const { endpoint: cacheEndpoint, accessKeyId: cacheKey, secretAccessKey: cacheSecret } = R2Credentials('ci-cache-r2', { buckets: [cacheBucket], access: ['Read', 'Write'], title: 'ci-cache R2' });
                 const cache = {
                     bucket: cacheBucket.name,
-                    lifecycle: new R2BucketLifecycle('rasm-ci-cache-lifecycle', {
+                    lifecycle: new R2BucketLifecycle('ci-cache-lifecycle', {
                         accountId,
                         bucketName: cacheBucket.name,
                         rules: [abortUploads(Duration.days(1)), expireObjects(Duration.days(14))],
                     }).id,
                     secrets: {
-                        zirbana: Record.map({ AWS_ACCESS_KEY_ID: cacheKey, AWS_SECRET_ACCESS_KEY: cacheSecret }, (value, secretName) => new Secret(`zirbana-ci-cache-${secretName}`, { project: zirbana.doppler, config: zirbana.held.ci, name: secretName, value }).name),
+                        zirbana: Record.map({ AWS_ACCESS_KEY_ID: cacheKey, AWS_SECRET_ACCESS_KEY: cacheSecret }, (value, secretName) => new Secret(`${zirbana.project}-ci-cache-${secretName}`, { project: zirbana.doppler, config: zirbana.held.ci, name: secretName, value }).name),
                     },
                     variables: {
                         zirbana: Record.map(
                             { RUNS_ON_S3_BUCKET_CACHE: cacheBucket.name, RUNS_ON_S3_BUCKET_ENDPOINT: cacheEndpoint.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: 'auto' },
-                            (value, variableName) => new github.ActionsVariable(`zirbana-cargo-${variableName}`, { repository: zirbana.repository, variableName, value }).variableName,
+                            (value, variableName) => new github.ActionsVariable(`${zirbana.name}-cargo-${variableName}`, { repository: zirbana.repository, variableName, value }).variableName,
                         ),
                     },
                 };
                 const owners = projects.getIamPolicyOutput({ project: cloud }, { dependsOn: apis }).policyData.apply(Schema.decodeUnknownPromise(Policy));
-                const pins = getSecretsOutput({ project: forge.doppler, config: forge.held.ci }).map.apply(Schema.decodeUnknownPromise(Pins));
+                const pins = getSecretsOutput({ project: platform.doppler, config: platform.held.ci }).map.apply(Schema.decodeUnknownPromise(Pins));
                 const syncPins = (targetRepo: Input<string>, environment: Input<string>, key: string) =>
                     Record.map(
                         Struct.Record(Struct.keys(Pins.fields), undefined),
@@ -323,16 +369,16 @@ class Repository extends Data.Class<{
                 return {
                     repository: fullName,
                     adopted: {
-                        forge: {
-                            ...forge,
-                            configs: { pins: syncPins(forge.repository, forge.environments.pins.environment, 'parametric-forge') },
-                            environments: Record.map(forge.environments, Struct.get('pattern')),
+                        platform: {
+                            ...platform,
+                            configs: { pins: syncPins(platform.repository, platform.environments.pins.environment, platform.project) },
+                            environments: Record.map(platform.environments, Struct.get('pattern')),
                         },
                         zirbana: {
                             ...zirbana,
                             configs: {
-                                ci: sync('zirbana-ci', { ...synced, project: zirbana.doppler, repoName: zirbana.repository, config: zirbana.held.ci }),
-                                pins: syncPins(zirbana.repository, zirbana.environments.pins.environment, 'zirbana'),
+                                ci: sync(`${zirbana.project}-ci`, { ...synced, project: zirbana.doppler, repoName: zirbana.repository, config: zirbana.held.ci }),
+                                pins: syncPins(zirbana.repository, zirbana.environments.pins.environment, zirbana.project),
                             },
                             environments: Record.map(zirbana.environments, Struct.get('pattern')),
                         },
@@ -340,12 +386,16 @@ class Repository extends Data.Class<{
                     configs: {
                         ci: sync(`${project}-ci`, { ...synced, config: held.ci }),
                         release: sync(`${project}-release`, { ...synced, config: held.release, environmentName: environments.release.environment }),
+                        reader: new github.ActionsEnvironmentSecret(`${name}-deploy-DOPPLER_TOKEN`, { repository, environment: environments.deploy.environment, secretName: 'DOPPLER_TOKEN', value: deployReader.key }).secretName,
                         dispatch: new Webhook(`${project}-deploy`, { project: doppler, url: interpolate`https://api.github.com/repos/${fullName}/dispatches`, authentication: { type: 'Bearer', token: secret(token) }, payload: '{"event_type":"deploy"}', enabledConfigs: [held.deploy] }).slug,
                     },
                     environments: Record.map(environments, Struct.get('pattern')),
                     feed: new R2CustomDomain(feed.domain, { accountId, bucketName: bucket.name, domain: feed.domain, enabled: true, zoneId: feed.zone === domain ? zoneId : getZoneOutput({ filter: { name: feed.zone } }).zoneId }).domain,
                     feedSecrets,
                     fleet,
+                    dnsToken: dnsItem,
+                    dnssec,
+                    receiver,
                     nixCache,
                     runnerTemps,
                     nxCacheServer,
@@ -356,7 +406,8 @@ class Repository extends Data.Class<{
                     tailnet: tailnet.id,
                     personal,
                     updates: new TailnetSettings('tailnet', { devicesApprovalOn: false, devicesAutoUpdatesOn: true, httpsEnabled: true, usersApprovalOn: false, aclsExternallyManagedOn: true, aclsExternalLink: interpolate`https://github.com/${fullName}/blob/HEAD/${relative(workspaceRoot, import.meta.filename)}` }).devicesAutoUpdatesOn,
-                    magicDns: new DnsPreferences('tailnet', { magicDns: true }).magicDns,
+                    // Whole DNS configuration at defaults: MagicDNS on, no override resolvers or split domains, so tailscale0 never becomes a host's default DNS route
+                    magicDns: new DnsConfiguration('tailnet', {}, { retainOnDelete: true, aliases: [{ type: 'tailscale:index/dnsPreferences:DnsPreferences' }] }).magicDns,
                     assets: new github.Repository(`${name}-Assets`, { name: `${name}-Assets`, description: `Binary assets ${name} holds as a private submodule`, visibility: 'private', ...Struct.pick(baseSettings, ['allowMergeCommit', 'deleteBranchOnMerge']) }, { protect: true }).fullName,
                     access: new ZeroTrustOrganization('access', { accountId, name: organization.name, authDomain: organization.authDomain, strictServiceTokenAuth: true }, { protect: true, aliases: [{ name: organization.name }] }).authDomain,
                     google: {

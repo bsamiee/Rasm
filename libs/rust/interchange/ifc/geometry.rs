@@ -17,7 +17,7 @@ use serde_with::{DeserializeAs, serde_as};
 use strict_num::NormalizedF32;
 use validated::Validated;
 
-use crate::schemas::{Attribute, attribute, encoded};
+use crate::schemas::{Attribute, attribute, encoded, id};
 use crate::{Composed, Fault, IfcError, Model, Path, Value, distinct};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -83,6 +83,7 @@ pub struct Instance {
     pub placement: Placement,
 }
 
+#[id("gltf::material")]
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Material {
@@ -94,10 +95,6 @@ pub struct Material {
     pub alpha_mode: Option<AlphaMode>,
     pub alpha_cutoff: Option<f32>,
     pub double_sided: Option<bool>,
-}
-
-impl Attribute for Material {
-    const ID: &'static str = "gltf::material";
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -119,15 +116,13 @@ pub struct TextureInfo {
 
 // --- [ATTRIBUTES]
 
+#[id("usd::xformop")]
 #[derive(Serialize, Deserialize)]
 struct Transform {
     transform: [[f64; 4]; 4],
 }
 
-impl Attribute for Transform {
-    const ID: &'static str = "usd::xformop";
-}
-
+#[id("usd::usdgeom::mesh")]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Mesh {
@@ -135,10 +130,7 @@ struct Mesh {
     face_vertex_indices: Vec<u32>,
 }
 
-impl Attribute for Mesh {
-    const ID: &'static str = "usd::usdgeom::mesh";
-}
-
+#[id("usd::usdgeom::basiscurves")]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Curves {
@@ -147,28 +139,18 @@ struct Curves {
     curve_vertex_counts: Option<Vec<u32>>,
 }
 
-impl Attribute for Curves {
-    const ID: &'static str = "usd::usdgeom::basiscurves";
-}
-
+#[id("usd::usdgeom::visibility")]
 #[derive(Deserialize)]
 struct Visibility {
     visibility: VisibilityToken,
 }
 
-impl Attribute for Visibility {
-    const ID: &'static str = "usd::usdgeom::visibility";
-}
-
+#[id("points::array")]
 #[derive(Serialize, Deserialize)]
 struct PointArray {
     positions: Vec<[f64; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     colors: Option<Vec<[f32; 3]>>,
-}
-
-impl Attribute for PointArray {
-    const ID: &'static str = "points::array";
 }
 
 struct BlobBytes;
@@ -201,6 +183,7 @@ impl<'de> DeserializeAs<'de, Vec<u8>> for BlobBytes {
     }
 }
 
+#[id("points::base64")]
 #[serde_as]
 #[derive(Deserialize)]
 struct PointBase64 {
@@ -210,40 +193,25 @@ struct PointBase64 {
     colors: Option<Vec<u8>>,
 }
 
-impl Attribute for PointBase64 {
-    const ID: &'static str = "points::base64";
-}
-
 #[cfg(feature = "pcd")]
+#[id("pcd::base64")]
 #[serde_as]
 #[derive(Deserialize)]
 struct PointCloud(#[serde_as(as = "BlobBytes")] Vec<u8>);
 
-#[cfg(feature = "pcd")]
-impl Attribute for PointCloud {
-    const ID: &'static str = "pcd::base64";
-}
-
+#[id("bsi::ifc::presentation::diffuseColor")]
 #[derive(Deserialize)]
 struct DiffuseColor([NormalizedF32; 3]);
 
-impl Attribute for DiffuseColor {
-    const ID: &'static str = "bsi::ifc::presentation::diffuseColor";
-}
-
+#[id("bsi::ifc::presentation::opacity")]
 #[derive(Deserialize)]
 struct Opacity(NormalizedF32);
-
-impl Attribute for Opacity {
-    const ID: &'static str = "bsi::ifc::presentation::opacity";
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DECODING]
 
 pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> Result<Vec<Instance>, NEVec<IfcError>> {
-    type Decode<'form> = &'form dyn Fn(&Composed) -> Validated<Option<Shape>, IfcError>;
     fn form<T>(node: &Composed, shape: impl FnOnce(T) -> Validated<Option<Shape>, IfcError>) -> Validated<Option<Shape>, IfcError>
     where T: Attribute {
         attribute::<T>(node).map_or_else(Validated::fail, |record| record.map_or(Validated::Good(None), shape))
@@ -262,8 +230,10 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
     };
     let triples = |node: &Composed, bytes: &[u8]| -> Result<Vec<[f32; 3]>, IfcError> {
         let refused = |reason| IfcError::Attribute { node: node.path.clone(), attribute: PointBase64::ID.into(), reason };
-        let (words, []) = bytes.as_chunks::<4>() else { return Err(refused(Fault::Partial { count: bytes.len() })) };
-        let (vectors, []) = words.as_chunks::<3>() else { return Err(refused(Fault::Partial { count: words.len() })) };
+        let (words, rest) = bytes.as_chunks::<4>();
+        rest.is_empty().ok_or_else(|| refused(Fault::Partial { count: bytes.len() }))?;
+        let (vectors, rest) = words.as_chunks::<3>();
+        rest.is_empty().ok_or_else(|| refused(Fault::Partial { count: words.len() }))?;
         vectors
             .iter()
             .map(|vector| vector.map(f32::from_le_bytes))
@@ -275,41 +245,40 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         form::<PointCloud>(node, |PointCloud(bytes)| {
             let failed = |source| IfcError::Cloud { node: node.path.clone(), source };
             let absent = |field| IfcError::Attribute { node: node.path.clone(), attribute: PointCloud::ID.into(), reason: Fault::Column(field) };
-            let reader = match DynReader::from_bytes(&bytes) {
-                Ok(reader) => reader,
-                Err(source) => return Validated::fail(failed(source)),
-            };
-            let located = |field: Column| reader.meta().field_defs.iter().position(|definition| definition.name == <&str>::from(field)).map(|index| (field, index));
-            let column = |field: Column| Validated::from(located(field).ok_or_else(|| absent(field)));
-            let rgb = located(Column::Rgb);
-            let coordinate = |fields: &[Field], (name, index): (Column, usize)| {
-                Validated::from(fields.get(index).and_then(|field| field.to_value::<f32>().map(f64::from).or_else(|| field.to_value::<f64>())).ok_or_else(|| absent(name)))
-            };
-            let color = |field: &Field| {
-                let Rgb { r, g, b } = Rgb::from_packed(field.to_value::<f32>().or_else(|| field.to_value::<u32>().map(f32::from_bits))?);
-                Some(OpaqueColor::<Srgb>::from_rgb8(r, g, b).components)
-            };
-            let point = |DynRecord(fields): DynRecord, [x, y, z]: [(Column, usize); 3]| {
-                let tint = Validated::from(rgb.map(|(name, index)| fields.get(index).and_then(color).ok_or_else(|| absent(name))).transpose());
-                coordinate(&fields, x).map4(coordinate(&fields, y), coordinate(&fields, z), tint, |east, north, up, shade| (Point3::new(east, north, up), shade))
-            };
-            column(Column::East).map3(column(Column::North), column(Column::Up), |x, y, z| [x, y, z]).ok().map_or_else(Validated::Fail, |axes| {
-                let records = reader.map(|record| record.map_err(failed).map_or_else(Validated::fail, |fields| point(fields, axes))).collect::<Validated<(Vec<_>, Vec<_>), _>>();
-                records.ok().map_or_else(Validated::Fail, |(positions, colors)| Validated::from(cloud(node, PointCloud::ID, positions, colors.into_iter().collect())))
-            })
+            match DynReader::from_bytes(&bytes) {
+                Err(source) => Validated::fail(failed(source)),
+                Ok(reader) => {
+                    let located = |field: Column| reader.meta().field_defs.iter().position(|definition| definition.name == <&str>::from(field)).map(|index| (field, index));
+                    let column = |field: Column| Validated::from(located(field).ok_or_else(|| absent(field)));
+                    let rgb = located(Column::Rgb);
+                    let coordinate = |fields: &[Field], (name, index): (Column, usize)| {
+                        Validated::from(fields.get(index).and_then(|field| field.to_value::<f32>().map(f64::from).or_else(|| field.to_value::<f64>())).ok_or_else(|| absent(name)))
+                    };
+                    let color = |field: &Field| {
+                        let Rgb { r, g, b } = Rgb::from_packed(field.to_value::<f32>().or_else(|| field.to_value::<u32>().map(f32::from_bits))?);
+                        Some(OpaqueColor::<Srgb>::from_rgb8(r, g, b).components)
+                    };
+                    let point = |DynRecord(fields): DynRecord, [x, y, z]: [(Column, usize); 3]| {
+                        let tint = Validated::from(rgb.map(|(name, index)| fields.get(index).and_then(color).ok_or_else(|| absent(name))).transpose());
+                        coordinate(&fields, x).map4(coordinate(&fields, y), coordinate(&fields, z), tint, |east, north, up, shade| (Point3::new(east, north, up), shade))
+                    };
+                    column(Column::East).map3(column(Column::North), column(Column::Up), |x, y, z| [x, y, z]).ok().map_or_else(Validated::Fail, |axes| {
+                        let records = reader.map(|record| record.map_err(failed).map_or_else(Validated::fail, |fields| point(fields, axes))).collect::<Validated<(Vec<_>, Vec<_>), _>>();
+                        records.ok().map_or_else(Validated::Fail, |(positions, colors)| Validated::from(cloud(node, PointCloud::ID, positions, colors.into_iter().collect())))
+                    })
+                }
+            }
         })
     };
-    let forms: [(&str, Decode<'_>); 4] = [
+    let forms: [(&str, &dyn Fn(&Composed) -> Validated<Option<Shape>, IfcError>); 4] = [
         (Mesh::ID, &|node: &Composed| {
             form::<Mesh>(node, |Mesh { points, face_vertex_indices }| {
                 let refused = |reason| IfcError::Attribute { node: node.path.clone(), attribute: Mesh::ID.into(), reason };
-                let (_, []) = face_vertex_indices.as_chunks::<3>() else { return Validated::fail(refused(Fault::Partial { count: face_vertex_indices.len() })) };
-                if let Some(&index) = face_vertex_indices.iter().find(|index| !usize::try_from(**index).is_ok_and(|vertex| vertex < points.len())) {
-                    return Validated::fail(refused(Fault::Face { index, points: points.len() }));
-                }
-                match &face_vertex_indices {
-                    [] => Validated::Good(None),
-                    [_, ..] => Validated::from(
+                match (face_vertex_indices.as_chunks::<3>(), face_vertex_indices.iter().find(|index| !usize::try_from(**index).is_ok_and(|vertex| vertex < points.len()))) {
+                    ((_, [_, ..]), _) => Validated::fail(refused(Fault::Partial { count: face_vertex_indices.len() })),
+                    (_, Some(&index)) => Validated::fail(refused(Fault::Face { index, points: points.len() })),
+                    ((&[], _), None) => Validated::Good(None),
+                    ((&[_, ..], _), None) => Validated::from(
                         TriMesh::new(points.into_iter().map(Vector::from_array).collect(), face_vertex_indices.into_chunks::<3>())
                             .and_then(|mut mesh| mesh.set_flags(flags).map_err(TriMeshBuilderError::TopologyError).map(|()| Some(Shape::Mesh(Arc::new(mesh)))))
                             .map_err(|source| IfcError::Mesh { node: node.path.clone(), source }),
@@ -321,10 +290,10 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             form::<Curves>(node, |Curves { points, curve_vertex_counts }| {
                 let vertices = points.into_iter().map(Vector::from_array).collect::<Vec<_>>();
                 let indices = match curve_vertex_counts {
-                    None => None,
+                    None => Ok(None),
                     Some(counts)
                         if counts.iter().try_fold(0_u32, |stated, &count| stated.checked_add(count)).is_some_and(|stated| usize::try_from(stated).is_ok_and(|stated| stated == vertices.len())) =>
-                        Some(
+                        Ok(Some(
                             counts
                                 .iter()
                                 .scan(0_u32, |start, &count| {
@@ -335,10 +304,10 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
                                 .flatten()
                                 .map(|from| [from, from + 1])
                                 .collect::<Vec<_>>(),
-                        ),
-                    Some(_) => return Validated::fail(IfcError::Attribute { node: node.path.clone(), attribute: Curves::ID.into(), reason: Fault::Counts { points: vertices.len() } }),
+                        )),
+                    Some(_) => Err(IfcError::Attribute { node: node.path.clone(), attribute: Curves::ID.into(), reason: Fault::Counts { points: vertices.len() } }),
                 };
-                Validated::Good(indices.as_ref().map_or(vertices.len() > 1, |segments| !segments.is_empty()).then(|| Shape::Curve(Arc::new(Polyline::new(vertices, indices)))))
+                Validated::from(indices.map(|indices| indices.as_ref().map_or(vertices.len() > 1, |segments| !segments.is_empty()).then(|| Shape::Curve(Arc::new(Polyline::new(vertices, indices))))))
             })
         }),
         (PointArray::ID, &|node: &Composed| {
@@ -357,7 +326,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
     let forms = iter::chain(
         forms,
         cfg_select! {
-            feature = "pcd" => Some((PointCloud::ID, &point_cloud as Decode<'_>)),
+            feature = "pcd" => Some((PointCloud::ID, &point_cloud as &dyn Fn(&Composed) -> Validated<Option<Shape>, IfcError>)),
             _ => None,
         },
     )

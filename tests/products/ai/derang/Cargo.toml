@@ -41,13 +41,13 @@ clap = { workspace = true }
 [dev-dependencies]
 backon               = { workspace = true }
 derang               = { workspace = true }
+derive_more          = { workspace = true }
 fs-err               = { workspace = true, features = ["tokio"] }
 nonempty-collections = { workspace = true }
 rasm-testing         = { workspace = true }
 rmcp                 = { workspace = true, features = ["client", "transport-child-process"] }
 rstest               = { workspace = true }
 serde_json           = { workspace = true }
-strum                = { workspace = true }
 sysinfo              = { workspace = true }
 thiserror            = { workspace = true }
 tokio                = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "time"] }

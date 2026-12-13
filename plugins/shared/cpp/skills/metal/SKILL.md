@@ -100,9 +100,9 @@ Metal scalar and vector layouts map to these host types:
 
 ## [03]-[SHADING_LANGUAGE]
 
-Shading code is functional and expression-oriented, with transforms in value-returning helpers and entry points performing resource reads, collectives, and writes. Use `[[stitchable]]` for functions that a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`. Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy.
+Shading code is functional and expression-oriented, with transforms in value-returning functions and entry points performing resource reads, collectives, and writes. Use `[[stitchable]]` for functions that a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`. Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy.
 
-Use generic references for helpers shared across mutable address spaces. Pass constant-buffer records by value to pure helpers or use an explicit `constant T&` parameter. Use `const device T&` when a fast rejection test needs only the first few fields of a device record.
+Use generic references for library functions shared across mutable address spaces. Pass constant-buffer records by value to pure functions or use an explicit `constant T&` parameter. Use `const device T&` when a fast rejection test needs only the first few fields of a device record.
 
 Protect error-free transformations from reassociation at the start of the function body. TwoSum returns the rounded sum and its rounding error under round-to-nearest arithmetic with no overflow or flushing of subnormals.
 
@@ -205,7 +205,7 @@ xcrun -sdk macosx metal --config "$metal_config" -gline-tables-only "$shader" -o
 ```
 
 - Use `<CFGDIR>` in a config path relative to the config file. Compile runtime source offline with options matching its `MTLCompileOptions`
-- Use `static inline` for unexported helpers. Inspect AIR with `-S -emit-llvm` for surviving self-calls in runtime folds
+- Use `static inline` for unexported functions. Inspect AIR with `-S -emit-llvm` for surviving self-calls in runtime folds
 
 Inspect target GPU code with `metal-tt`. Compare the same specialization and architecture, and measure execution time separately.
 

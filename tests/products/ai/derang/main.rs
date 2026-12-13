@@ -17,12 +17,12 @@ use serde_json::{Value, json};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::{task, time};
+use tokio::time;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, strum::Display)]
-#[strum(serialize_all = "lowercase")]
+#[derive(Debug, Clone, Copy, derive_more::Display)]
+#[display(rename_all = "lowercase")]
 enum Language {
     Javascript,
     Python,
@@ -30,44 +30,6 @@ enum Language {
     Cpp,
     Rust,
     Swift,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-enum TestError {
-    #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error(transparent)]
-    Utf8(#[from] FromUtf8Error),
-    #[error(transparent)]
-    Initialize(#[from] Box<ClientInitializeError>),
-    #[error(transparent)]
-    Service(#[from] ServiceError),
-    #[error(transparent)]
-    Join(#[from] task::JoinError),
-    #[error(transparent)]
-    Elapsed(#[from] time::error::Elapsed),
-    #[error(transparent)]
-    ParsePid(#[from] ParseIntError),
-    #[error(transparent)]
-    Sysinfo(#[from] sysinfo::Error),
-    #[error("statement {statement} absent from {}", file.display())]
-    Statement { file: PathBuf, statement: &'static str },
-    #[error("evaluate result absent")]
-    EvaluateResult,
-    #[error("child stdin absent")]
-    ChildStdin,
-    #[error("child stdout absent")]
-    ChildStdout,
-    #[error("inspector address absent")]
-    InspectorAddress,
-    #[error("paced output line absent")]
-    PacedOutput,
-    #[error("session id absent")]
-    SessionId,
-    #[error("{language}: closed server left processes: {left:?}")]
-    Leftover { language: Language, left: NEVec<(Pid, Option<PathBuf>)> },
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -123,18 +85,52 @@ impl Fixture {
         Ok(Self { language, file, statement, program, launcher })
     }
 
-    fn session(&self, action: &str, mut target: Value) -> Value {
-        target["action"] = json!(action);
-        target["language"] = json!(self.language.to_string());
-        target["breakpoints"] = json!([{ "file": self.file, "statement": self.statement }]);
-        target
+    fn session(&self, action: &str, target: Value) -> Value {
+        let fields = json!({ "action": action, "language": self.language.to_string(), "breakpoints": [{ "file": self.file, "statement": self.statement }] });
+        Value::Object(target.as_object().into_iter().chain(fields.as_object()).flatten().map(|(name, value)| (name.clone(), value.clone())).collect())
     }
 
     async fn location(&self) -> Result<String, TestError> {
         let text = fs_err::tokio::read_to_string(&self.file).await?;
         let index = text.lines().position(|line| line.trim() == self.statement).ok_or_else(|| TestError::Statement { file: self.file.clone(), statement: self.statement })?;
-        Ok(format!("{}:{}", self.file.display(), index + 1))
+        Ok(format!("{}:{}", self.file.display(), index.strict_add(1)))
     }
+}
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+enum TestError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Utf8(#[from] FromUtf8Error),
+    #[error(transparent)]
+    Initialize(#[from] Box<ClientInitializeError>),
+    #[error(transparent)]
+    Service(#[from] ServiceError),
+    #[error(transparent)]
+    Elapsed(#[from] time::error::Elapsed),
+    #[error(transparent)]
+    ParsePid(#[from] ParseIntError),
+    #[error(transparent)]
+    Sysinfo(#[from] sysinfo::Error),
+    #[error("statement {statement} absent from {}", file.display())]
+    Statement { file: PathBuf, statement: &'static str },
+    #[error("evaluate result absent")]
+    EvaluateResult,
+    #[error("child stdin absent")]
+    ChildStdin,
+    #[error("child stdout absent")]
+    ChildStdout,
+    #[error("inspector address absent")]
+    InspectorAddress,
+    #[error("paced output line absent")]
+    PacedOutput,
+    #[error("session id absent")]
+    SessionId,
+    #[error("{language}: closed server left processes: {left:?}")]
+    Leftover { language: Language, left: NEVec<(Pid, Option<PathBuf>)> },
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -240,7 +236,7 @@ async fn launched_program_stops_at_its_statement_continues_and_restarts(#[case] 
         let restarted = agent.call("session", json!({ "session": session, "action": "restart" })).await?;
         assert!(stopped(&restarted), "{location} of a new run under the same id:\n{}", restarted.0);
         assert_eq!(agent.evaluated(&session).await?, "0", "a restarted program counts from 0");
-        drop(agent.call("session", json!({ "session": session, "action": "detach", "terminate": true })).await?);
+        drop(agent.call("session", json!({ "session": session, "action": "detach", "ending": "terminate" })).await?);
         drop(agent.0.cancel().await?);
         Ok(())
     })

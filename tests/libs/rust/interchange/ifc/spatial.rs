@@ -84,7 +84,7 @@ fn relations_classifications_and_georeference_extract_typed_graphs() -> Result<(
 
     let geo = georeference(b_node)?;
     assert_eq!(geo.keys().map(|key| key.get()).collect::<std::collections::BTreeSet<_>>(), std::collections::BTreeSet::from([4326, 32631, 5703]));
-    let g4326 = geo.get(&core::num::NonZero::new(4326).ok_or(Failure::Missing(Missing::NonZero))?).ok_or(Failure::Missing(Missing::Epsg4326))?;
+    let g4326 = geo.get(&const { core::num::NonZero::new(4326).unwrap() }).ok_or(Failure::Missing(Missing::Epsg4326))?;
     let Coordinates::Geographic { latitude, longitude, height: geographic_height } = *g4326 else { return Err(Failure::Missing(Missing::Geographic)) };
     assert_abs_diff_eq!(latitude.get::<degree>(), 51.5, epsilon = 1.0e-12);
     assert_abs_diff_eq!(longitude.get::<degree>(), -0.1, epsilon = 1.0e-12);
@@ -94,12 +94,12 @@ fn relations_classifications_and_georeference_extract_typed_graphs() -> Result<(
     bad_epsg.attributes.insert("epsgBAD".into(), Some(json!({ "height": 1.0 })));
     let bad_model = composed(layer("bg", definitions, vec![bad_epsg]))?;
     assert_matches!(georeference(bad_model.get(&path("BadGeo")?)?), Err(errors) if matches!(errors.first(), IfcError::Epsg { .. }));
-    let projected = geo[&core::num::NonZero::new(32631).ok_or(Failure::Missing(Missing::EpsgProjectionCode))?];
+    let projected = geo[&const { core::num::NonZero::new(32631).unwrap() }];
     let Coordinates::Projected { eastings, northings, height: projected_height } = projected else { return Err(Failure::Missing(Missing::ProjectedCoordinates)) };
     assert_abs_diff_eq!(eastings.get::<meter>(), 500_000.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(northings.get::<meter>(), 5_700_000.0, epsilon = 1.0e-12);
     assert_eq!(projected_height, None);
-    let vertical = geo[&core::num::NonZero::new(5703).ok_or(Failure::Missing(Missing::EpsgVerticalCode))?];
+    let vertical = geo[&const { core::num::NonZero::new(5703).unwrap() }];
     let Coordinates::Vertical { height: vertical_height } = vertical else { return Err(Failure::Missing(Missing::VerticalCoordinate)) };
     assert_abs_diff_eq!(vertical_height.get::<meter>(), 12.0, epsilon = 1.0e-12);
     Ok(())

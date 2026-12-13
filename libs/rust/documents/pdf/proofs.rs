@@ -1,5 +1,5 @@
 use core::alloc;
-use core::num::{NonZero, TryFromIntError};
+use core::num::NonZero;
 
 use color::{AlphaColor, Srgb, palette};
 use derive_where::derive_where;
@@ -46,18 +46,16 @@ pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<Rgba
     let (frame, paper) = crate::frame(page);
     let density = crate::per_point(raster.resolution);
     let [width, height] = [paper.width, paper.height].map(|side| (side * density).ceil().to_int_saturating::<u64>());
-    let (columns, rows) = match (u32::try_from(width), u32::try_from(height)) {
-        (Ok(columns), Ok(rows)) => alloc::Layout::array::<Rgba<u8>>((u64::from(columns) * u64::from(rows)).saturating_cast())
-            .map(|_| (columns, rows))
-            .map_err(|alloc::LayoutError { .. }| PdfError::Raster { width, height })?,
-        (Ok(_), Err(TryFromIntError { .. })) | (Err(TryFromIntError { .. }), Ok(_) | Err(TryFromIntError { .. })) => return Err(PdfError::Raster { width, height }),
-    };
+    let [columns, rows] = [width, height]
+        .try_map(|side| u32::try_from(side).ok())
+        .filter(|&[columns, rows]| alloc::Layout::array::<Rgba<u8>>((u64::from(columns) * u64::from(rows)).saturating_cast()).is_ok())
+        .ok_or(PdfError::Raster { width, height })?;
     let (background, proof) = match &raster.appearance {
         None => (palette::css::WHITE, None),
         Some(Appearance::Screen { background }) => (*background, None),
         Some(Appearance::Press { intent, rendering }) => {
             let screen = ColorProfile::new_srgb();
-            let press: &ColorProfile = intent.as_ref();
+            let press = &*intent.profile;
             let options = TransformOptions { rendering_intent: *rendering, ..TransformOptions::default() };
             let display = TransformOptions { rendering_intent: RenderingIntent::RelativeColorimetric, ..options };
             (
@@ -84,15 +82,16 @@ pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<Rgba
         context.flush();
         pixmap.resize(across, down);
         context.render_with(&mut pixmap, &mut resources, RasterizerSettings { target_init: TargetInit::Clear(background), ..RasterizerSettings::default() });
-        if pixmap.may_have_transparency() {
-            unpremultiply_rgba8(pixmap.data_as_u8_slice_mut());
-        }
+        pixmap.may_have_transparency().then(|| unpremultiply_rgba8(pixmap.data_as_u8_slice_mut()));
         let pixels = pixmap.data_as_u8_slice_mut();
-        if let Some([forward, back]) = &proof {
-            press_samples.resize(pixels.len(), 0);
-            forward.transform(pixels, &mut press_samples)?;
-            back.transform(&press_samples, pixels)?;
-        }
+        proof
+            .as_ref()
+            .map(|[forward, back]| {
+                press_samples.resize(pixels.len(), 0);
+                forward.transform(pixels, &mut press_samples)?;
+                back.transform(&press_samples, pixels)
+            })
+            .transpose()?;
         let samples = FlatSamples { samples: pixels, layout: SampleLayout::row_major_packed(<Rgba<u8> as Pixel>::CHANNEL_COUNT, across.into(), down.into()), color_hint: None };
         image.copy_from(&samples.as_view::<Rgba<u8>>().map_err(ImageError::from)?, x, y).map_err(PdfError::from)
     })?;

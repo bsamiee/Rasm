@@ -61,11 +61,12 @@ fn correlations_are_symmetric_bounded_and_spearman_is_monotone_invariant(#[strat
         DMatrix::from_iterator(3, rows.len() + 2, iter::chain([[-40.0, 50.0, 0.0], [40.0, -50.0, 1.0]], rows.into_iter().map(|(x, y, z)| [f64::from(x), f64::from(y), f64::from(z)])).flatten());
     let pearson = dependence(observations.as_view(), Dependence::Pearson);
     let spearman = dependence(observations.as_view(), Dependence::Spearman);
-    for matrix in [&pearson, &spearman] {
+    [&pearson, &spearman].into_iter().try_for_each(|matrix| {
         proptest::prop_assert!(matrix.iter().all(|value| (-1.0..=1.0).contains(value)), "correlation bounds: {matrix}");
         proptest::prop_assert_eq!(matrix, &matrix.transpose(), "correlation symmetry");
         proptest::prop_assert!(matrix.diagonal().iter().all(|diagonal| (diagonal - 1.0).abs() < 1.0e-12), "nonconstant variables correlate with themselves: {matrix}");
-    }
+        Ok(())
+    })?;
     let transformed = observations.map(|value| value.powi(3) + 10.0);
     let transformed_ranks = dependence(transformed.as_view(), Dependence::Spearman);
     proptest::prop_assert!((&spearman - transformed_ranks).norm() < 1.0e-12, "strictly increasing cubic preserves rank correlation");

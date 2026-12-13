@@ -6,10 +6,12 @@ use std::process;
 use std::sync::{Arc, OnceLock};
 
 use opentelemetry::logs::Severity;
-use opentelemetry::trace::TraceContextExt as _;
+use opentelemetry::trace::{SpanId, TraceContextExt as _, TraceId};
 use opentelemetry::{Context, Key};
 use opentelemetry_semantic_conventions::attribute::{CODE_FILE_PATH, CODE_LINE_NUMBER, EXCEPTION_STACKTRACE, PROCESS_PID, SERVICE_NAME, SERVICE_VERSION};
+use serde::Serialize;
 use serde_json::{Map, Value};
+use serde_with::{DisplayFromStr, serde_as, skip_serializing_none};
 use tracing::dispatcher::WeakDispatch;
 use tracing::field::{self, Field, Visit};
 use tracing::{Dispatch, Event, Level, Subscriber};
@@ -40,25 +42,42 @@ impl Fields {
     }
 }
 
+macro_rules! held {
+    ($($method:ident: $value:ty),+) => {$(
+        fn $method(&mut self, field: &Field, value: $value) { self.held(field, value.into()); }
+    )+};
+}
+
 impl Visit for Fields {
-    fn record_f64(&mut self, field: &Field, value: f64) { self.held(field, value.into()); }
-
-    fn record_i64(&mut self, field: &Field, value: i64) { self.held(field, value.into()); }
-
-    fn record_u64(&mut self, field: &Field, value: u64) { self.held(field, value.into()); }
-
-    fn record_bool(&mut self, field: &Field, value: bool) { self.held(field, value.into()); }
-
-    fn record_str(&mut self, field: &Field, value: &str) { self.held(field, value.into()); }
+    held!(record_f64: f64, record_i64: i64, record_u64: u64, record_bool: bool, record_str: &str);
 
     fn record_error(&mut self, field: &Field, value: &(dyn Error + 'static)) {
-        if value.source().is_some() || error::request_ref::<Backtrace>(value).is_some() {
-            drop(self.attributes.insert(EXCEPTION_STACKTRACE.to_owned(), Report::new(value).pretty(true).show_backtrace(true).to_string().into()));
-        }
+        self.attributes.extend(
+            (value.source().is_some() || error::request_ref::<Backtrace>(value).is_some())
+                .then(|| (EXCEPTION_STACKTRACE.to_owned(), Value::from(Report::new(value).pretty(true).show_backtrace(true).to_string()))),
+        );
         self.record_debug(field, &field::display(value));
     }
 
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) { self.held(field, fmt::from_fn(|formatter| value.fmt(formatter)).to_string().into()); }
+}
+
+#[skip_serializing_none]
+#[serde_as]
+#[derive(Serialize)]
+struct Record<'event> {
+    timestamp: String,
+    severity_text: &'static str,
+    severity_number: u8,
+    body: Option<Value>,
+    scope: &'event str,
+    #[serde_as(as = "Option<DisplayFromStr>")]
+    trace_id: Option<TraceId>,
+    #[serde_as(as = "Option<DisplayFromStr>")]
+    span_id: Option<SpanId>,
+    trace_flags: Option<String>,
+    attributes: Option<Map<String, Value>>,
+    resource: &'event Value,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -114,30 +133,26 @@ where
             Level::WARN => Severity::Warn,
             Level::ERROR => Severity::Error,
         };
-        if severity != Severity::Fatal && *metadata.level() <= Level::WARN {
-            let located = [(CODE_FILE_PATH, metadata.file().map(Value::from)), (CODE_LINE_NUMBER, metadata.line().map(Value::from))];
-            fields.attributes.extend(located.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))));
-        }
+        let located = (severity != Severity::Fatal && *metadata.level() <= Level::WARN).then(|| [(CODE_FILE_PATH, metadata.file().map(Value::from)), (CODE_LINE_NUMBER, metadata.line().map(Value::from))]);
+        fields.attributes.extend(located.into_iter().flatten().filter_map(|(key, value)| Some((key.to_owned(), value?))));
         let context = ctx
             .parent_span()
             .and_then(|parent| tracing_opentelemetry::get_otel_context(&parent.id(), &self.dispatch.get()?.upgrade()?))
             .unwrap_or_else(Context::current);
         let span = context.span();
-        let held = span.span_context();
-        let ids = held.is_valid().then(|| [held.trace_id().to_string(), held.span_id().to_string(), format!("{:02x}", held.trace_flags())].map(Value::from));
-        let [trace_id, span_id, trace_flags] = ids.map_or([const { None }; 3], |ids| ids.map(Some));
-        let record = [
-            ("timestamp", Some(Value::from(timestamp))),
-            ("severity_text", Some(Value::from(severity.name()))),
-            ("severity_number", Some(Value::from(severity as u8))),
-            ("body", fields.body),
-            ("scope", Some(Value::from(metadata.target()))),
-            ("trace_id", trace_id),
-            ("span_id", span_id),
-            ("trace_flags", trace_flags),
-            ("attributes", Some(fields.attributes).filter(|attributes| !attributes.is_empty()).map(Value::Object)),
-            ("resource", Some(self.json.resource.clone())),
-        ];
-        writeln!(writer, "{}", Value::Object(record.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect()))
+        let held = span.span_context().is_valid().then(|| span.span_context());
+        let record = Record {
+            timestamp,
+            severity_text: severity.name(),
+            severity_number: severity as u8,
+            body: fields.body,
+            scope: metadata.target(),
+            trace_id: held.map(|held| held.trace_id()),
+            span_id: held.map(|held| held.span_id()),
+            trace_flags: held.map(|held| format!("{:02x}", held.trace_flags())),
+            attributes: Some(fields.attributes).filter(|attributes| !attributes.is_empty()),
+            resource: &self.json.resource,
+        };
+        writeln!(writer, "{}", serde_json::to_string(&record).map_err(|serde_json::Error { .. }| fmt::Error)?)
     }
 }

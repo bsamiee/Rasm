@@ -5,11 +5,7 @@
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-namespace {
-
-constant float crest_share = 0.9F;
-
-}
+constexpr constant float crest_share = 0.9F;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

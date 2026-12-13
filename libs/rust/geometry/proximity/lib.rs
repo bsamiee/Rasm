@@ -1,4 +1,4 @@
-#![feature(default_field_values, float_conversions, trait_alias, try_blocks_heterogeneous)]
+#![feature(default_field_values, float_conversions, integer_casts, try_blocks_heterogeneous)]
 
 use core::borrow::Borrow;
 use core::num::{NonZero, TryFromIntError};
@@ -69,7 +69,7 @@ impl Assembly {
     }
 
     fn element(&self, leaf: u32) -> Option<(usize, &Pose, &SharedShape)> {
-        let index = leaf as usize;
+        let index = leaf.strict_cast::<usize>();
         self.elements[index].as_ref().map(|(pose, shape)| (index, pose, shape))
     }
 }
@@ -100,6 +100,10 @@ pub enum ProximityError {
     Unfitted { iteration: NonZero<usize>, shortfall: Shortfall },
     #[error(transparent)]
     Tree(#[from] ConstructionError),
+}
+
+impl From<ProximityError> for NEVec<ProximityError> {
+    fn from(error: ProximityError) -> Self { Self::new(error) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -134,5 +138,5 @@ mod registration;
 pub use containment::containing;
 pub use distances::{Projection, project};
 pub use pairs::{Clash, Interference, clashes, separations};
-pub use points::{Cloud, Item, Neighbor, Neighborhood, nearest, neighbors, normals};
+pub use points::{Cloud, Item, Neighborhood, nearest, neighbors, normals};
 pub use registration::{Icp, Kernel, Metric, Registration, Target, fit, register};

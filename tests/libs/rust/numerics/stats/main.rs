@@ -1,6 +1,7 @@
+#![feature(const_result_trait_fn, const_trait_impl, integer_casts, iterator_try_collect)]
+
 use nonempty_collections::NEVec;
 use rasm_stats::{BoundsError, LevelsError, OpenUnitIntervalError, StatsError, WindowError};
-use typed_floats::InvalidNumber;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,8 +34,6 @@ enum Failure {
     Confidence(#[from] OpenUnitIntervalError),
     #[error(transparent)]
     Window(#[from] WindowError),
-    #[error(transparent)]
-    Float(#[from] InvalidNumber),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]

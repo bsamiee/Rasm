@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns)]
+#![feature(cmp_minmax, default_field_values, deref_patterns, iterator_try_collect)]
 
 use core::cmp::{self, Ordering};
 use core::num::ParseFloatError;
@@ -17,6 +17,7 @@ use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableGraph};
 use petgraph::visit::{Dfs, EdgeRef as _, IntoEdgeReferences as _, IntoNodeReferences as _, Reversed, Walker as _};
 use petgraph::{Directed, Direction, EdgeType};
 use strict_num::NormalizedF64;
+use uom::si::f64::Length;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -117,6 +118,8 @@ pub enum LayoutError {
     Arrowsize { edge: EdgeIndex, value: String, source: Option<ParseFloatError> },
     #[error("export {format}")]
     Export { format: Format, source: io::Error },
+    #[error("DOT unit {unit:?} is not positive and finite")]
+    Unit { unit: Length },
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -187,7 +190,7 @@ fn linked(parents: &DiGraphMap<NodeIndex, ()>, source: NodeIndex, target: NodeIn
 fn titled(nodes: &BTreeMap<NodeIndex, Node>, parents: &DiGraphMap<NodeIndex, ()>, titles: &BTreeMap<NodeIndex, Extent>) -> impl Iterator<Item = ((NodeIndex, Extent), (NodeIndex, Extent))> {
     nodes
         .iter()
-        .filter_map(move |(&member, &Node { extent, .. })| if is_cluster(parents, member) { titles.get(&member).map(|&title| (member, title)) } else { Some((member, extent)) })
+        .filter_map(move |(&member, &Node { extent, .. })| titles.get(&member).copied().or_else(|| (!is_cluster(parents, member)).then_some(extent)).map(|extent| (member, extent)))
         .flat_map(move |(member, extent)| ancestors(parents, member).filter_map(move |cluster| titles.get(&cluster).map(|&title| ((cluster, title), (member, extent)))))
 }
 
@@ -219,7 +222,10 @@ fn offsets<S>(step: f64, edges: &[(EdgeIndex, NodeIndex, NodeIndex, S)]) -> Hash
         .into_group_map_by(|&&(_, source, target, _)| cmp::minmax(source, target))
         .into_iter()
         .flat_map(|([low, high], group)| {
-            let (base, skipped) = if group.len().is_multiple_of(2) { (step / 2.0, 0) } else { (0.0, 1) };
+            let (base, skipped) = match group.len() % 2 {
+                0 => (step / 2.0, 0),
+                _ => (0.0, 1),
+            };
             let fanned = series(base).flat_map(|offset| [offset, -offset]).skip(skipped);
             iter::zip(group, iter::zip(fanned, series(step))).map(move |(&(index, source, _, _), (offset, extra))| match (low == high, source == low) {
                 (true, _) => (index, extra),
@@ -338,16 +344,16 @@ fn path(interpolation: Interpolation, points: &[Point]) -> BezPath {
                     .iter()
                     .copied()
                     .chain(points.last().copied())
-                    .tuple_windows()
-                    .map(|(before, control, after)| PathEl::CurveTo(before.lerp(control, 1.0 / 3.0), before.lerp(control, 2.0 / 3.0), before.midpoint(after).lerp(control, 2.0 / 3.0))),
+                    .array_windows()
+                    .map(|[before, control, after]| PathEl::CurveTo(before.lerp(control, 1.0 / 3.0), before.lerp(control, 2.0 / 3.0), before.midpoint(after).lerp(control, 2.0 / 3.0))),
             )
             .chain(points.last().copied().map(PathEl::LineTo))
             .collect(),
         (Interpolation::Cardinal(tension), &[first, _, _, ..]) => {
             let scale = (1.0 - tension.get()) / 6.0;
-            let tangents = iter::once(Vec2::ZERO).chain(points.iter().tuple_windows().map(|(&before, _, &after)| (after - before) * scale)).chain(iter::once(Vec2::ZERO));
+            let tangents = iter::once(Vec2::ZERO).chain(points.array_windows().map(|&[before, _, after]| (after - before) * scale)).chain(iter::once(Vec2::ZERO));
             iter::once(PathEl::MoveTo(first))
-                .chain(iter::zip(points.iter().copied(), tangents).tuple_windows().map(|((start, outgoing), (finish, incoming))| PathEl::CurveTo(start + outgoing, finish - incoming, finish)))
+                .chain(iter::zip(points.iter().copied(), tangents).array_windows().map(|[(start, outgoing), (finish, incoming)]| PathEl::CurveTo(start + outgoing, finish - incoming, finish)))
                 .collect()
         }
         (Interpolation::Linear | Interpolation::Basis | Interpolation::Cardinal(_), [first, rest @ ..]) => iter::once(PathEl::MoveTo(*first)).chain(rest.iter().copied().map(PathEl::LineTo)).collect(),
@@ -396,4 +402,4 @@ pub mod layered;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use export::{Attributes, Format, write};
+pub use export::{Format, write};

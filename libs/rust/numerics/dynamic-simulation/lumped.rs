@@ -33,7 +33,12 @@ use crate::{BaseUnit, Causality, DynamicsError, Grid, Kind, Port};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Drive<'network, Value> = Box<dyn Fn(Time, &mut [Value]) + 'network>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+#[display(rename_all = "lowercase")]
+pub enum Quantity {
+    State,
+    Sensitivity,
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -58,10 +63,9 @@ pub struct Options<Sensors = Option<NEVec<NodeIndex>>> {
     pub sensors: Sensors,
 }
 
-#[derive(Debug, Clone, derive_more::AsRef)]
+#[derive(Debug, Clone)]
 pub struct Network {
-    #[as_ref]
-    graph: UnGraph<Node, ThermalConductance>,
+    pub mut(self) graph: UnGraph<Node, ThermalConductance>,
     incidence: SparseColMat<usize, f64>,
     rows: Vec<Option<usize>>,
 }
@@ -185,10 +189,10 @@ impl Scratch {
 pub enum Setting {
     #[error("initial temperature of node {} is not finite", node.index())]
     InitialTemperature { node: NodeIndex },
-    #[error("{}relative tolerance {value} is negative or not finite", if *sensitivity { "sensitivity " } else { "" })]
-    RelativeTolerance { sensitivity: bool, value: f64 },
-    #[error("{}absolute tolerance {} is not a positive normal number", if *sensitivity { "sensitivity " } else { "" }, value.into_format_args(temperature_interval::kelvin, Abbreviation))]
-    AbsoluteTolerance { sensitivity: bool, value: TemperatureInterval },
+    #[error("{quantity} relative tolerance {value} is negative or not finite")]
+    RelativeTolerance { quantity: Quantity, value: f64 },
+    #[error("{quantity} absolute tolerance {} is not a positive normal number", value.into_format_args(temperature_interval::kelvin, Abbreviation))]
+    AbsoluteTolerance { quantity: Quantity, value: TemperatureInterval },
     #[error("sensor node {} lies outside a network of {nodes} nodes", sensor.index())]
     Sensor { sensor: NodeIndex, nodes: usize },
 }
@@ -212,8 +216,8 @@ struct Sparsity {
 struct Equations<'network> {
     network: Cow<'network, Network>,
     sensors: Vec<NodeIndex>,
-    temperature: Drive<'network, ThermodynamicTemperature>,
-    heat: Drive<'network, Power>,
+    temperature: Box<dyn Fn(Time, &mut [ThermodynamicTemperature]) + 'network>,
+    heat: Box<dyn Fn(Time, &mut [Power]) + 'network>,
     initial: Vec<f64>,
     parameters: Vec<f64>,
     scales: Vec<f64>,
@@ -624,14 +628,14 @@ fn settings(network: &Network, initial: &[ThermodynamicTemperature], options: Op
     };
     iter::chain(
         initial.iter().positions(|start_temperature| !start_temperature.is_finite()).map(|node| Setting::InitialTemperature { node: NodeIndex::new(node) }),
-        [(false, rtol), (true, sens_rtol)]
+        [(Quantity::State, rtol), (Quantity::Sensitivity, sens_rtol)]
             .into_iter()
-            .filter_map(|(sensitivity, tolerance)| tolerance.filter(|value| !(value.is_finite() && *value >= 0.0)).map(|value| Setting::RelativeTolerance { sensitivity, value })),
+            .filter_map(|(quantity, tolerance)| tolerance.filter(|value| !(value.is_finite() && *value >= 0.0)).map(|value| Setting::RelativeTolerance { quantity, value })),
     )
     .chain(
-        [(false, atol), (true, sens_atol)]
+        [(Quantity::State, atol), (Quantity::Sensitivity, sens_atol)]
             .into_iter()
-            .filter_map(|(sensitivity, tolerance)| tolerance.filter(|value| !(value.is_normal() && value.is_sign_positive())).map(|value| Setting::AbsoluteTolerance { sensitivity, value })),
+            .filter_map(|(quantity, tolerance)| tolerance.filter(|value| !(value.is_normal() && value.is_sign_positive())).map(|value| Setting::AbsoluteTolerance { quantity, value })),
     )
     .map(Err)
     .collect::<Validated<(), _>>()
@@ -644,8 +648,8 @@ fn transient<'network>(
     network: Cow<'network, Network>,
     initial: &[ThermodynamicTemperature],
     start: Time,
-    temperature: Drive<'network, ThermodynamicTemperature>,
-    heat: Drive<'network, Power>,
+    temperature: Box<dyn Fn(Time, &mut [ThermodynamicTemperature]) + 'network>,
+    heat: Box<dyn Fn(Time, &mut [Power]) + 'network>,
     options: Options<Vec<NodeIndex>>,
 ) -> Result<OdeSolverProblem<Equations<'network>>, DynamicsError> {
     fn pattern(nrows: usize, ncols: usize, entries: impl IntoIterator<Item = (usize, usize)>) -> Result<SymbolicSparseColMat<usize>, CreationError> {

@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, trait_alias, try_blocks, try_blocks_heterogeneous)]
+#![feature(default_field_values, deref_patterns, mut_restriction, try_blocks, try_blocks_heterogeneous)]
 
 #[cfg(feature = "conic")]
 use clarabel::{
@@ -11,6 +11,7 @@ use good_lp::{ResolutionError, solvers::MipGapError};
 use nalgebra::DVector;
 #[cfg(feature = "nonlinear")]
 use nlopt::{Algorithm, FailState, SuccessState};
+use nonempty_collections::NEVec;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -107,6 +108,10 @@ pub enum OptimizeError {
     Nonlinear { point: DVector<f64>, objective: f64, termination: Option<FailState> },
 }
 
+impl From<OptimizeError> for NEVec<OptimizeError> {
+    fn from(error: OptimizeError) -> Self { Self::new(error) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[cfg(feature = "nonlinear")]
@@ -139,5 +144,5 @@ pub use linear::{Allocation, Coverage, CoverageError, Duals, Integrality, Resour
 #[cfg(feature = "nonlinear")]
 pub use nlopt::Target;
 #[cfg(feature = "nonlinear")]
-pub use nonlinear::{Constraint, Maxtime, MaxtimeError, Objective, Optimizer, Relation, Settings, optimize};
+pub use nonlinear::{Constraint, Maxtime, MaxtimeError, Optimizer, Relation, Settings, optimize};
 pub use pareto::{Rank, rank};

@@ -8,7 +8,7 @@ use faer::MatRef;
 use faer::linalg::evd::EvdError;
 use itertools::Itertools as _;
 use nalgebra::linalg::balancing::balance_parlett_reinsch;
-use nalgebra::{DMatrix, DVector, DVectorView, Point1, convert};
+use nalgebra::{DMatrix, DVector, DVectorView, Point1};
 use nonempty_collections::NEVec;
 use num_complex::Complex;
 use num_dual::{Dual, DualDVec64, DualNum, DualStruct, implicit_derivative, jacobian};
@@ -18,7 +18,7 @@ use rayon::slice::ParallelSlice as _;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use crate::{AnalysisError, Input, RootSource, SearchHooks, TOLERANCE, refused_sites};
+use crate::{AnalysisError, Input, RootSource, TOLERANCE, refused_sites};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ fn finite(value: f64, at: f64) -> Result<f64, AnalysisError> { value.is_finite()
 
 fn resolution(bracket: RangeInclusive<f64>) -> f64 { (f64::EPSILON * bracket.start.abs().max(bracket.last.abs())).max(f64::MIN_POSITIVE * f64::EPSILON).next_up() }
 
-pub fn minimum<F>(cost: F, interval: Bounds, tolerance: StrictlyPositiveFinite, hooks: SearchHooks<'_>) -> Result<(f64, f64), AnalysisError>
+pub fn minimum<F>(cost: F, interval: Bounds, tolerance: StrictlyPositiveFinite, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&PointState<f64>, &Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<(f64, f64), AnalysisError>
 where F: Fn(f64) -> Result<f64, AnalysisError> {
     let bracket = *interval;
     let problem = Constrained::new(Equation(cost), ConstraintSet::new().with_bounds(BoxBounds::new(Some(interval.start), Some(interval.last))));
@@ -80,12 +80,12 @@ where F: Fn(f64) -> Result<f64, AnalysisError> {
         })
 }
 
-pub fn bracketed<F>(function: F, interval: Bounds, steps: NonZero<usize>, tolerance: Option<StrictlyPositiveFinite>, hooks: SearchHooks<'_>) -> Result<Vec<f64>, NEVec<AnalysisError>>
+pub fn bracketed<F>(function: F, interval: Bounds, steps: NonZero<usize>, tolerance: Option<StrictlyPositiveFinite>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&PointState<f64>, &Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Vec<f64>, NEVec<AnalysisError>>
 where F: Fn(f64) -> f64 + Sync {
-    let count = convert::<usize, f64>(steps.get());
+    let count = steps.get() as f64;
     let nodes = (0..steps.get())
         .into_par_iter()
-        .map(|step| Point1::new(interval.start).lerp(&Point1::new(interval.last), convert::<usize, f64>(step) / count).x)
+        .map(|step| Point1::new(interval.start).lerp(&Point1::new(interval.last), step as f64 / count).x)
         .chain(once(interval.last))
         .map(|at| finite(function(at), at).map(|value| (at, value)))
         .collect::<Validated<Vec<_>, _>>()
@@ -146,7 +146,7 @@ pub fn polynomial(coefficients: &[f64]) -> Result<Vec<Root>, NEVec<AnalysisError
         .minmax()
         .into_option()
         .and_then(|(origin, highest)| coefficients.get(origin..=highest).and_then(|significant| significant.last().map(|&leading| (origin, significant, leading))))
-        .ok_or_else(|| NEVec::new(AnalysisError::Zero))?;
+        .ok_or(AnalysisError::Zero)?;
     significant
         .iter()
         .enumerate()
@@ -158,7 +158,7 @@ pub fn polynomial(coefficients: &[f64]) -> Result<Vec<Root>, NEVec<AnalysisError
     let scale = (DVectorView::from_slice(significant, significant.len()).amax() / leading.abs()).log2().ceil().min(f64::from(f64::MAX_EXP) - 1.0).exp2();
     let mut companion = DMatrix::from_fn(degree, degree, |row, column| if row == 0 { -significant[degree - column - 1] / leading } else { f64::from(row - 1 == column) }) / scale;
     balance_parlett_reinsch(&mut companion);
-    let order = convert::<usize, f64>(degree);
+    let order = degree as f64;
     let horner = |at: Complex<f64>| significant.iter().rev().fold((Complex::<f64>::ZERO, Complex::<f64>::ZERO), |(value, slope), &coefficient| (value * at + coefficient, slope * at + value));
     MatRef::from_column_major_slice(companion.as_slice(), degree, degree)
         .eigenvalues()
@@ -177,7 +177,7 @@ pub fn polynomial(coefficients: &[f64]) -> Result<Vec<Root>, NEVec<AnalysisError
                 .chain(iter::repeat_n(Root { value: Complex::ZERO, error: 0.0 }, origin))
                 .collect()
         })
-        .map_err(|EvdError::NoConvergence| NEVec::new(AnalysisError::NoConvergence))
+        .map_err(|EvdError::NoConvergence| NEVec::from(AnalysisError::NoConvergence))
 }
 
 pub fn real(coefficients: &[f64], interval: RangeInclusive<f64>) -> Result<Vec<f64>, NEVec<AnalysisError>> {
@@ -197,7 +197,7 @@ pub fn real(coefficients: &[f64], interval: RangeInclusive<f64>) -> Result<Vec<f
 pub fn system<F>(equations: F, start: DVector<f64>, newton: Newton) -> Result<DVector<f64>, AnalysisError>
 where F: Fn(DVector<DualDVec64>) -> DVector<DualDVec64> {
     fn magnitude(values: impl Iterator<Item = f64>) -> f64 { values.map(f64::abs).fold(0.0_f64, f64::maximum) }
-    let finite = |point: &DVector<f64>| refused_sites(point, |coordinate: &f64| coordinate.is_finite()).collect::<Result<(), _>>();
+    let finite = |point: &DVector<f64>| refused_sites(point, |coordinate: &f64| coordinate.is_finite()).try_collect::<()>();
     finite(&start)?;
     let dimensions = start.len();
     let tolerance = newton.tolerance.get();
@@ -206,33 +206,29 @@ where F: Fn(DVector<DualDVec64>) -> DVector<DualDVec64> {
         (values.len() == dimensions).ok_or(AnalysisError::Shape { input: Input::Equations, expected: dimensions, found: values.len() }).map(|()| values)
     };
     let residual = |point: &DVector<f64>| evaluate(point.map(DualDVec64::from_re)).map(|values| magnitude(values.iter().map(|value| value.re)));
-    let outcome = (0..newton.limit.get()).try_fold(start, |point, _| {
-        let (mut direction, slopes) = match jacobian(evaluate, &point) {
-            Ok(linearization) => linearization,
-            Err(error) => return ControlFlow::Break(Err(error)),
-        };
-        let current = magnitude(direction.iter().copied());
-        match (current <= tolerance, current.is_finite() && slopes.iter().all(|slope| slope.is_finite())) {
-            (true, _) => ControlFlow::Break(Ok(point)),
-            (false, false) => ControlFlow::Break(Err(AnalysisError::System { residual: current, point })),
-            (false, true) if !slopes.lu().solve_mut(&mut direction) => ControlFlow::Break(Err(AnalysisError::System { residual: current, point })),
-            (false, true) => {
-                let descended = iter::successors(Some(1.0_f64), |&damping| Some(damping / 2.0).filter(|&next| next >= f64::EPSILON))
-                    .map(|damping| &point - &direction * damping)
-                    .filter(|trial| finite(trial).is_ok())
-                    .find_map(|trial| match residual(&trial) {
-                        Ok(next) if next < current => Some(Ok(trial)),
-                        Ok(_) => None,
-                        Err(error) => Some(Err(error)),
-                    });
-                descended.unwrap_or(Err(AnalysisError::System { residual: current, point })).map_or_else(|error| ControlFlow::Break(Err(error)), ControlFlow::Continue)
+    (0..newton.limit.get())
+        .try_fold(start, |point, _| {
+            let (mut direction, slopes) = jacobian(evaluate, &point).map_or_else(|error| ControlFlow::Break(Err(error)), ControlFlow::Continue)?;
+            let current = magnitude(direction.iter().copied());
+            match (current <= tolerance, current.is_finite() && slopes.iter().all(|slope| slope.is_finite())) {
+                (true, _) => ControlFlow::Break(Ok(point)),
+                (false, false) => ControlFlow::Break(Err(AnalysisError::System { residual: current, point })),
+                (false, true) if !slopes.lu().solve_mut(&mut direction) => ControlFlow::Break(Err(AnalysisError::System { residual: current, point })),
+                (false, true) => {
+                    let descended = iter::successors(Some(1.0_f64), |&damping| Some(damping / 2.0).filter(|&next| next >= f64::EPSILON))
+                        .map(|damping| &point - &direction * damping)
+                        .filter(|trial| finite(trial).is_ok())
+                        .find_map(|trial| match residual(&trial) {
+                            Ok(next) if next < current => Some(Ok(trial)),
+                            Ok(_) => None,
+                            Err(error) => Some(Err(error)),
+                        });
+                    descended.unwrap_or(Err(AnalysisError::System { residual: current, point })).map_or_else(|error| ControlFlow::Break(Err(error)), ControlFlow::Continue)
+                }
             }
-        }
-    });
-    match outcome {
-        ControlFlow::Break(solved) => solved,
-        ControlFlow::Continue(point) => residual(&point).and_then(|current| if current <= tolerance { Ok(point) } else { Err(AnalysisError::System { residual: current, point }) }),
-    }
+        })
+        .map_continue(|point| residual(&point).and_then(|current| if current <= tolerance { Ok(point) } else { Err(AnalysisError::System { residual: current, point }) }))
+        .into_value()
 }
 
 pub fn sensitivity<G, D, A>(equation: G, finite: impl Fn(&D) -> bool, roots: &[f64], parameters: &A::Inner) -> Result<Vec<D>, NEVec<AnalysisError>>

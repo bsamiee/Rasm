@@ -52,6 +52,7 @@
         "@rasm/vite": "workspace:*",
         "@rasm/web-extension": "workspace:*",
         "@rasm/web-ui": "workspace:*",
+        "@types/css-tree": "catalog:",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
         "@vitest/ui": "catalog:",

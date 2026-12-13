@@ -15,7 +15,7 @@ use crate::fixtures::{Failure, Missing, make_box};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn polygon_area(ring: &[Point2<f64>]) -> f64 { ring.iter().circular_tuple_windows().map(|(current, next)| current.x.mul_add(next.y, -(next.x * current.y))).sum::<f64>().abs() * 0.5 }
+fn polygon_area(ring: &[Point2<f64>]) -> f64 { ring.iter().circular_array_windows().map(|[current, next]| current.x.mul_add(next.y, -(next.x * current.y))).sum::<f64>().abs() * 0.5 }
 
 #[test]
 fn trim_on_fully_retained_side_borrows_without_cap() -> Result<(), Failure> {
@@ -41,7 +41,7 @@ fn trim_across_solid_exports_owned_cut_with_outward_tagged_cap() -> Result<(), F
     let cap_area = iter::zip(mesh.indices(), &sources)
         .filter(|(_, source)| source.original == Some(cap_id))
         .map(|(triangle, _)| {
-            let [first, second, third] = triangle.map(|index| mesh.vertices()[index as usize]);
+            let [first, second, third] = triangle.map(|index| mesh.vertices()[index.strict_cast::<usize>()]);
             assert_abs_diff_eq!([first.z, second.z, third.z].as_slice(), [0.3; 3].as_slice(), epsilon = 1.0e-10);
             let cross = (second - first).cross(third - first);
             assert!(cross.z < 0.0, "new bottom face must face outward");
@@ -112,14 +112,15 @@ fn split_returns_meshes_on_their_named_halfspaces() -> Result<(), Failure> {
     let unit = make_box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)?;
     let (trimesh, _) = export(&unit)?;
     let cut_plane = Isometry3::translation(0.0, 0.0, 0.5);
-    let SplitResult::Pair(negative, positive) = split(&trimesh, &cut_plane, None) else {
-        return Err(Failure::Missing(Missing::SplitPair));
-    };
-    for (part, expected_interval) in [(negative, (0.0, 0.5)), (positive, (0.5, 1.0))] {
+    let (negative, positive) = match split(&trimesh, &cut_plane, None) {
+        SplitResult::Pair(negative, positive) => Ok((negative, positive)),
+        SplitResult::Negative | SplitResult::Positive => Err(Failure::Missing(Missing::SplitPair)),
+    }?;
+    [(negative, (0.0, 0.5)), (positive, (0.5, 1.0))].into_iter().for_each(|(part, (lowest, highest))| {
         let (low, high) = part.vertices().iter().map(|vertex| vertex.z).fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), z| (low.min(z), high.max(z)));
-        assert_abs_diff_eq!(low, expected_interval.0, epsilon = 1.0e-10);
-        assert_abs_diff_eq!(high, expected_interval.1, epsilon = 1.0e-10);
-    }
+        assert_abs_diff_eq!(low, lowest, epsilon = 1.0e-10);
+        assert_abs_diff_eq!(high, highest, epsilon = 1.0e-10);
+    });
     Ok(())
 }
 

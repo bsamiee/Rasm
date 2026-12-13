@@ -16,6 +16,7 @@ use crate::Failure;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const GRACE: Duration = Duration::from_secs(20);
+const DRAIN: Duration = Duration::from_secs(7);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +52,7 @@ async fn request_stream_eof_before_ended_is_not_polled_again() -> Result<(), Fai
         listeners,
         |_| Router::new(),
         exhausted.notified(),
-        time::sleep(Duration::from_secs(1)),
+        time::sleep(DRAIN),
         stream::unfold((), async |()| {
             exhausted.notify_one();
             None::<((), ())>
@@ -97,7 +98,7 @@ async fn ended_does_not_count_as_the_first_shutdown_request() -> Result<(), Fail
         async {},
         async {
             draining.notify_one();
-            time::sleep(Duration::from_secs(1)).await;
+            time::sleep(DRAIN).await;
         },
         stream::once(draining.notified()),
         GRACE,
@@ -145,7 +146,7 @@ async fn dropping_the_server_future_cancels_router_token() -> Result<(), Failure
             GRACE,
         ));
         assert_matches!(poll!(&mut service), Poll::Pending);
-        let closing: tokio_util::sync::CancellationToken = receive.await?;
+        let closing = receive.await?;
         assert!(!closing.is_cancelled(), "the server remains open while its future is pending");
         closing
     };

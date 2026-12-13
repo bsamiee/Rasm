@@ -61,25 +61,24 @@ Large removals come from deleting jobs the goal does not need and hand copies of
 
 Each edit takes its rebuild over its bad form:
 
-| [INDEX] | [FOUND]                                                              | [REBUILD]                                                     |
-| :-----: | :------------------------------------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | Lines trimmed around a hand-written decoder, parser, or codec        | Copy deleted with its tests, owner member called              |
-|  [02]   | Hand copy kept as faster or more convenient than its owner           | Owner called, a copy staying for a measured requirement       |
-|  [03]   | Hand copy differing from its owner on some input                     | Owner's behavior, kept difference naming source and input     |
-|  [04]   | Grammar, schema, protocol list, or enumeration beside its owner's    | Owner member generating it, custom files and steps deleted    |
-|  [05]   | `sd` or a script reshaping code a pass rebuilds                      | Write of a reshaped file, Edit per hunk                       |
-|  [06]   | `sd -F` over sites no read covered                                   | `sd -F` for one literal after each site was read              |
-|  [07]   | Form a compiler or host validator refused, base restored             | Language skill's form for it, else next form it accepts       |
-|  [08]   | Export, constant, row, helper, type, or table added with no reader   | Reader in the same change, code it replaces removed           |
-|  [09]   | Helper, member, constant, or export added for defect fix or new case | Fix or case inside existing member holding it                 |
-|  [10]   | Shared member changed for every consumer, consumers named after      | Every consumer read and rebuilt in the diff, or change scoped |
-|  [11]   | Probe file in a tracked folder                                       | Probe in scratch                                              |
-|  [12]   | Hook patching a host call the code itself made with short input      | Call made once with the full input its member takes           |
-|  [13]   | Lock, shared reference, or text match tying a call to its own hook   | Result read from the call, the state deleted                  |
-|  [14]   | Private symbol or key bound where read (`@_silgen_name`, literal)    | One declaration in the module stating private host API        |
-|  [15]   | Connection, watch, or handle opened beside a sibling owning one      | Sibling's member extended and called                          |
-|  [16]   | Job moved unchanged to a new package, module, or helper              | Job deleted, or fixed where it stood                          |
-|  [17]   | Consumer working around a value its producer could state             | Producer states the value, the workaround deleted             |
+| [INDEX] | [FOUND]                                                            | [REBUILD]                                                     |
+| :-----: | :----------------------------------------------------------------- | :------------------------------------------------------------ |
+|  [01]   | Lines trimmed around a hand-written decoder, parser, or codec      | Copy deleted with its tests, owner member called              |
+|  [02]   | Hand copy kept as faster or more convenient than its owner         | Owner called, a copy staying for a measured requirement       |
+|  [03]   | Hand copy differing from its owner on some input                   | Owner's behavior, kept difference naming source and input     |
+|  [04]   | Grammar, schema, protocol list, or enumeration beside its owner's  | Owner member generating it, custom files and steps deleted    |
+|  [05]   | `sd` or a script reshaping code a pass rebuilds                    | Write of a reshaped file, Edit per hunk                       |
+|  [06]   | `sd -F` over sites no read covered                                 | `sd -F` for one literal after each site was read              |
+|  [07]   | Form a compiler or host validator refused, base restored           | Language skill's form for it, else next form it accepts       |
+|  [08]   | Export, constant, row, type, or table added with no reader         | Reader in the same change, code it replaces removed           |
+|  [09]   | Member, constant, or export added for defect fix or new case       | Fix or case inside existing member holding it                 |
+|  [10]   | Shared member changed for every consumer, consumers named after    | Every consumer read and rebuilt in the diff, or change scoped |
+|  [11]   | Probe file in a tracked folder                                     | Probe in scratch                                              |
+|  [12]   | Hook patching a host call the code itself made with short input    | Call made once with the full input its member takes           |
+|  [13]   | Lock, shared reference, or text match tying a call to its own hook | Result read from the call, the state deleted                  |
+|  [14]   | Private symbol or key bound where read (`@_silgen_name`, literal)  | One declaration in the module stating private host API        |
+|  [15]   | Connection, watch, or handle opened beside a sibling owning one    | Sibling's member extended and called                          |
+|  [16]   | Consumer working around a value its producer could state           | Producer states the value, the workaround deleted             |
 
 ## [04]-[OWNERS]
 
@@ -135,24 +134,24 @@ Library code names no product, field library code names no vendor or host, and a
 
 Each kind goes on its criterion and takes its replacement:
 
-| [INDEX] | [KIND]                 | [GOES_WHEN]                                                     | [REPLACED_BY]                         |
-| :-----: | :--------------------- | :-------------------------------------------------------------- | :------------------------------------ |
-|  [01]   | Struct, record, class  | Repeats fields without adding a contract or behavior            | Owner's type or inference             |
-|  [02]   | Enum, union            | Repeats the same cases, fields, and invariants                  | Owner's type or inference             |
-|  [03]   | Alias                  | Renames a type, instantiation, or function type                 | Type at its use, or a declared record |
-|  [04]   | Constant, string row   | Owner states the value, or one site reads it                    | Read from the owner, inline value     |
-|  [05]   | Bool pair, flag        | Selects among cases, or holds a fact the target derives         | One enum, derivation from target      |
-|  [06]   | Wrapper, adapter       | Forwards a call unchanged, or converts as a package member does | Direct call, package's conversion     |
-|  [07]   | Helper                 | Born of the pass, one reader, or dodges a name clash            | Body at the reader, renamed owner     |
-|  [08]   | Interface              | One implementation and no seam a caller fills                   | Concrete type                         |
-|  [09]   | Parameter              | Private and passed alike or never, or target derives it         | Folded into owner, derivation         |
-|  [10]   | Re-export              | Forwards a whole crate or a member no public signature exposes  | Own capability, exposed type, import  |
-|  [11]   | Error variant          | Repeats the same failure contract and behavior                  | Owner's error                         |
-|  [12]   | Guard, fallback, retry | Proves own state, no reader reaches it, or hides a cause        | Construction refusing it, cause fixed |
-|  [13]   | File                   | Alone in or named for its folder, or one helper                 | Sibling file, fact at its owner       |
-|  [14]   | Generator              | Output equals input                                             | Source read directly                  |
-|  [15]   | Dependency row         | No code imports it and no capability of the pass wants it       | Nothing, catalog row stays            |
-|  [16]   | CLI flag, subcommand   | Tool derives the value from its target or state                 | Derivation, one name per operation    |
+| [INDEX] | [KIND]                 | [GOES_WHEN]                                                     | [REPLACED_BY]                                |
+| :-----: | :--------------------- | :-------------------------------------------------------------- | :------------------------------------------- |
+|  [01]   | Struct, record, class  | Repeats fields without adding a contract or behavior            | Owner's type or inference                    |
+|  [02]   | Enum, union            | Repeats the same cases, fields, and invariants                  | Owner's type or inference                    |
+|  [03]   | Alias                  | Renames a type, instantiation, or function type                 | Type at its use, or a declared record        |
+|  [04]   | Constant, string row   | Owner states the value, or one site reads it                    | Read from the owner, inline value            |
+|  [05]   | Bool pair, flag        | Selects among cases, or holds a fact the target derives         | One enum, derivation from target             |
+|  [06]   | Wrapper, adapter       | Forwards a call unchanged, or converts as a package member does | Direct call, package's conversion            |
+|  [07]   | Helper                 | Any reader count, its need a consumer or upstream               | Callers and upstream rebuilt, helper deleted |
+|  [08]   | Interface              | One implementation and no seam a caller fills                   | Concrete type                                |
+|  [09]   | Parameter              | Private and passed alike or never, or target derives it         | Folded into owner, derivation                |
+|  [10]   | Re-export              | Forwards a whole crate or a member no public signature exposes  | Own capability, exposed type, import         |
+|  [11]   | Error variant          | Repeats the same failure contract and behavior                  | Owner's error                                |
+|  [12]   | Guard, fallback, retry | Proves own state, no reader reaches it, or hides a cause        | Construction refusing it, cause fixed        |
+|  [13]   | File                   | Alone in or named for its folder, or one helper                 | Sibling file, fact at its owner              |
+|  [14]   | Generator              | Output equals input                                             | Source read directly                         |
+|  [15]   | Dependency row         | No code imports it and no capability of the pass wants it       | Nothing, catalog row stays                   |
+|  [16]   | CLI flag, subcommand   | Tool derives the value from its target or state                 | Derivation, one name per operation           |
 
 Criteria deciding a row:
 - Public API: exports, capabilities a plan names, setting rows, suite exports, and host entry points stay without readers, in their owner's shape
@@ -182,7 +181,7 @@ Hand code performs a job a platform member, package, or tool performs:
 |  [06]   | Text test on path, version, file name, or identifier (prefix, split)  | Relation member or glob of its type, shared by every site     |
 |  [07]   | String joined into path, URL, key, or command line                    | Package builder (path join, URL, argument vector)             |
 |  [08]   | Build-time file read and decoded at run time (manifest, bundled data) | Build-time import or embed the build tracks                   |
-|  [09]   | Helper copied into each sibling project, exclusion hiding it          | One member in their shared library, each reader rebuilt       |
+|  [09]   | Logic copied into each sibling project, exclusion hiding it           | Shared library extended in general form, each copy deleted    |
 |  [10]   | State cells and lock kept consistent by hand                          | One record in one transactional or atomic cell                |
 
 ### [05.2]-[RESTATED_SHAPES]
@@ -207,10 +206,9 @@ Members route a step through a copy, a parameter, or a second pass:
 
 | [INDEX] | [FOUND]                                                                  | [REBUILD]                                                 |
 | :-----: | :----------------------------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | Helper taking as parameters what its caller's scope holds                | Logic inside scope holding its inputs                     |
-|  [02]   | Copy of general member fixed to one argument (combinator per condition)  | General member taking argument, each copy deleted         |
-|  [03]   | Input parsed or walked again (check then split, pass per rule or output) | One read yielding parts, row per item serving each output |
-|  [04]   | Value fixed at construction converted or built again on each call        | Converted once where it is constructed                    |
+|  [01]   | Copy of general member fixed to one argument (combinator per condition)  | General member taking argument, each copy deleted         |
+|  [02]   | Input parsed or walked again (check then split, pass per rule or output) | One read yielding parts, row per item serving each output |
+|  [03]   | Value fixed at construction converted or built again on each call        | Converted once where it is constructed                    |
 
 ### [05.4]-[CHECKER_FORCED]
 
@@ -244,7 +242,7 @@ Rewrites keep every behavior of the base and change its shape:
 Nesting counts levels of logic, each a scope a reader holds open through the next:
 - Levels: each nested callback, branch, arm body, and loop scope, read from syntax at any print width
 - Data: value literals, schema and table declarations, markup, test group bodies, and API builder chains count none, their callbacks counted
-- Limit: nesting limit of the project instructions, and each checker's own count from its configuration
+- Limit: a level a checker or the project instructions report goes into one flat chain, never into a one-caller function
 - Ragged: depth rising, falling, and rising again in one member is a chain written as a tree, a defect under the limit
 - Binds: bind operators (`?`, `yield*`, `try`) chain and stay
 
@@ -257,15 +255,14 @@ Members rebuild deepest first, each step taking the earliest form that holds:
 
 Fixes that keep shape and add a name, or change what a member returns or raises, are no rebuild:
 
-| [INDEX] | [FORBIDDEN]                                                                 | [REBUILD]                                               |
-| :-----: | :-------------------------------------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | Lines joined, packed body or chain, tuple binding, print width raised       | Level removed from logic, one step and binding per line |
-|  [02]   | Value lifted into a wrapper to skip a map                                   | Plain value read in the map                             |
-|  [03]   | Helper, local function, private member, or file holding moved level or body | Sequence restated in place, owner member called         |
-|  [04]   | Closure bound to a name for an inline callback                              | Callback inline in one flat chain                       |
-|  [05]   | Type born of the pass naming an inner value                                 | Value inferred at its reader                            |
-|  [06]   | Caller locals routing around a callee's signature                           | Callee's signature rebuilt with every consumer          |
-|  [07]   | Traversal swapped for one stopping sooner, presented as flattening          | Same items run, same failures raised                    |
+| [INDEX] | [FORBIDDEN]                                                           | [REBUILD]                                               |
+| :-----: | :-------------------------------------------------------------------- | :------------------------------------------------------ |
+|  [01]   | Lines joined, packed body or chain, tuple binding, print width raised | Level removed from logic, one step and binding per line |
+|  [02]   | Value lifted into a wrapper to skip a map                             | Plain value read in the map                             |
+|  [03]   | Closure bound to a name for an inline callback                        | Callback inline in one flat chain                       |
+|  [04]   | Type born of the pass naming an inner value                           | Value inferred at its reader                            |
+|  [05]   | Caller locals routing around a callee's signature                     | Callee's signature rebuilt with every consumer          |
+|  [06]   | Traversal swapped for one stopping sooner, presented as flattening    | Same items run, same failures raised                    |
 
 Each shape replaces one repeated or nested form:
 
@@ -292,7 +289,7 @@ Algebraic forms hold where a relation is real and are never forced:
 - Relation: quantities a caller computes from each other are one derivation solvable for any of them, a member or file per quantity fails
 - Deliberate: an enum, struct, or nesting stays when a caller branches per variant or it names a real relation, a type naming neither goes
 - Catalog: a standard set callers extend is the generated enumeration beside one validated custom case, never a hand list beside a constructor
-- Helper kept: a generic parameter relating types, a host constraint, or a recursion holds a helper, any other body at its reader
+- Named function kept: a recursion or a signature its host calls, genericity and call count keeping none
 
 Strings hold text a reader receives or a host's or wire's fixed token:
 - Logic reading text shape, order, or spelling (a message pattern, a split index, a prefix test) -> the typed source or package predicate
@@ -319,7 +316,7 @@ Rows no edit table holds:
 |  [03]   | Narrowed input    | Predicate, level, class, or grammar narrowed, rows lost           | Same inputs, or narrowing per consumer  |
 |  [04]   | Changed identity  | Resource name, cache key, stored key, or label renamed            | Identity kept, or outside state moved   |
 |  [05]   | Host compiler     | Newer language form in a file a host's own compiler builds        | Form host's compiler accepts            |
-|  [06]   | Weakened check    | Lint lowered, rule narrowed, suppression, `files` exclusion       | Finding fixed at its cause              |
+|  [06]   | Weakened check    | Lint lowered, rule narrowed, suppression, exclusion, extraction   | Finding fixed at its cause              |
 |  [07]   | Hidden cause      | Lock, wait, retry, guard, hidden launch, kill, or flag over cause | Cause fixed at its owner                |
 |  [08]   | Snapshot gate     | Check comparing output with a pre-change copy                     | Gate deleted                            |
 |  [09]   | False safety      | Test that cannot fail on its machine, guard over excluded state   | Test deleted, guard cut                 |

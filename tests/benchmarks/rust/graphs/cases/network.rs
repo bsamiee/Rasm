@@ -2,12 +2,13 @@ use core::hint::black_box;
 use core::iter;
 use std::collections::{BTreeMap, BTreeSet};
 
+use indexmap::IndexMap;
 use leiden_rs::LeidenConfig;
 use petgraph::algo::dijkstra;
 use petgraph::stable_graph::{EdgeReference, NodeIndex, StableUnGraph};
 use petgraph::visit::{EdgeRef, IntoEdgeReferences as _};
 use rasm_bench::{SeededRng, assert_digest, digest_chunks, must};
-use rasm_network_analysis::{Catchment, Centrality, Flow, Route, Tree, catchment, communities, geodesic, maximum, route};
+use rasm_network_analysis::{Catchment, Centrality, Flow, Reached, Route, catchment, communities, geodesic, maximum, route};
 use typed_floats::tf64::PositiveFinite;
 
 use super::{Case, prepared};
@@ -66,7 +67,7 @@ fn distance_reference(graph: &Graph, source: NodeIndex) -> Vec<u32> {
 }
 
 fn dijkstra_case(shape: Shape, count: usize) -> Case {
-    fn catchments<'graph>(graph: &'graph Graph, sources: &'graph [NodeIndex]) -> impl Iterator<Item = Tree<&'graph Graph>> {
+    fn catchments<'graph>(graph: &'graph Graph, sources: &'graph [NodeIndex]) -> impl Iterator<Item = IndexMap<NodeIndex, Reached<EdgeReference<'graph, u16>>>> {
         sources.iter().map(move |&source| must(catchment(black_box(graph), source, |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, Catchment { .. })))
     }
     Case::new(format!("network/{}/dijkstra-8-origins/{count}", shape.label()), move || {

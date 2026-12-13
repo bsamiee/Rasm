@@ -8,19 +8,20 @@ use nonempty_collections::nev;
 use parlance::{FontFamily, GenericFamily};
 use proptest::prelude::*;
 use proptest::property_test;
-use rasm_drawing::{Color, Content, Descriptor, Element, Family, Path, Pattern, Pen, Placement, Region, Side, Target, Text, Width, cleanup};
+use rasm_drawing::{Color, Content, Descriptor, Element, Family, Path, Pattern, Pen, Placement, Region, Side, Target, Text, cleanup};
 use rstest::rstest;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::as_const;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use uom::si::angle::radian;
+use uom::si::f64::Angle;
 
-use crate::{Failure, Missing, sample_glyph_run};
+use crate::{Failure, Missing, TOLERANCE, sample_glyph_run};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn tol(value: f64) -> Result<StrictlyPositiveFinite, Failure> { Ok(StrictlyPositiveFinite::new(value)?) }
+fn pen(red: f32) -> Pen { Pen { width: as_const!(PositiveFinite, 0.25), color: Color::Srgb(OpaqueColor::<Srgb>::new([red, 0.0, 0.0])), .. } }
 
-fn pen(red: f32) -> Result<Pen, Failure> { Ok(Pen { width: Width::try_new(0.25)?, color: Color::Srgb(OpaqueColor::<Srgb>::new([red, 0.0, 0.0])), .. }) }
-
-fn stroke_line(p0: (f64, f64), p1: (f64, f64), red: f32) -> Result<Element, Failure> { Ok(Element::Stroke { path: Path::try_new(Line::new(p0, p1).to_path(1.0e-4))?, pen: pen(red)?, linetype: None }) }
+fn stroke_line(p0: (f64, f64), p1: (f64, f64), red: f32) -> Result<Element, Failure> { Ok(Element::Stroke { path: Path::try_new(Line::new(p0, p1).to_path(1.0e-4))?, pen: pen(red), linetype: None }) }
 
 #[stacksafe::stacksafe]
 fn total_stroke_length(elements: &[Element]) -> f64 {
@@ -39,37 +40,37 @@ fn total_stroke_length(elements: &[Element]) -> f64 {
 #[case::outside(Side::Outside, 6.0, 84.0, 2.0)]
 #[stacksafe::stacksafe]
 fn clip_trims_strokes_fills_hatches_and_wraps_maskable_elements(#[case] side: Side, #[case] want_stroke: f64, #[case] want_fill_area: f64, #[case] want_nested: f64) -> Result<(), Failure> {
-    let tolerance = tol(1.0e-4)?;
+    let tolerance = TOLERANCE;
     let mask = Region::new(Rect::new(3.0, 3.0, 7.0, 7.0), FillRule::NonZero, tolerance)?;
     let full_square = Region::new(Rect::new(0.0, 0.0, 10.0, 10.0), FillRule::NonZero, tolerance)?;
-    let pattern = Pattern { families: nev![Family::try_new(Descriptor { angle: 0.0, origin: Point::ORIGIN, delta: Vec2::new(0.0, 2.0), dashes: None })?], target: Target::Model };
-    let text = Text { content: Arc::from("NOTE"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: StrictlyPositiveFinite::new(2.5)?, placement: Placement::default(), .. };
+    let pattern = Pattern { families: nev![Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::ORIGIN, delta: Vec2::new(0.0, 2.0), dashes: None })?], target: Target::Model };
+    let text = Text { content: Arc::from("NOTE"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 2.5), placement: Placement::default(), .. };
     let nested_mask = Region::new(Rect::new(2.0, 4.0, 8.0, 6.0), FillRule::NonZero, tolerance)?;
     let maskable = vec![
-        Element::Text { text, color: pen(0.0)?.color, .. },
-        Element::Glyphs { run: sample_glyph_run(Target::Model, Placement::default())?, color: pen(0.0)?.color, .. },
+        Element::Text { text, color: pen(0.0).color, .. },
+        Element::Glyphs { run: sample_glyph_run(Target::Model, Placement::default()), color: pen(0.0).color, .. },
         Element::Placed { content: Content::Svg(Arc::from(b"<svg/>".as_slice())), placement: Placement::default(), .. },
     ];
     let elements = vec![
         stroke_line((0.0, 5.0), (10.0, 5.0), 1.0)?,
-        Element::Fill { region: full_square.clone(), color: pen(0.5)?.color, .. },
-        Element::Hatch { region: full_square, pattern, placement: Placement::default(), pen: pen(0.2)? },
+        Element::Fill { region: full_square.clone(), color: pen(0.5).color, .. },
+        Element::Hatch { region: full_square, pattern, placement: Placement::default(), pen: pen(0.2) },
         maskable[0].clone(),
         maskable[1].clone(),
         maskable[2].clone(),
         Element::Clip { region: nested_mask.clone(), keep: Side::Inside, elements: vec![stroke_line((2.0, 5.0), (8.0, 5.0), 0.0)?].into() },
     ];
     let clipped = cleanup::clip(elements, &mask, side, tolerance)?;
-    let [
-        Element::Stroke { path, .. },
-        Element::Fill { region: fill, .. },
-        Element::Hatch { region: hatch, .. },
-        Element::Clip { region: wrapping_mask, keep, elements: inner },
-        Element::Clip { region: existing_mask, keep: existing_side, elements: nested },
-    ] = &clipped
-    else {
-        return Err(Failure::Missing(Missing::ClippedElements));
-    };
+    let (path, [fill, hatch], (wrapping_mask, keep, inner), (existing_mask, existing_side, nested)) = match &clipped {
+        [
+            Element::Stroke { path, .. },
+            Element::Fill { region: fill, .. },
+            Element::Hatch { region: hatch, .. },
+            Element::Clip { region: wrapping_mask, keep, elements: inner },
+            Element::Clip { region: existing_mask, keep: existing_side, elements: nested },
+        ] => Ok((path, [fill, hatch], (wrapping_mask, keep, inner), (existing_mask, existing_side, nested))),
+        _ => Err(Failure::Missing(Missing::ClippedElements)),
+    }?;
     assert_abs_diff_eq!(path.perimeter(1.0e-4), want_stroke, epsilon = 1.0e-2);
     assert_abs_diff_eq!([fill, hatch].map(|area| area.area().abs()), [want_fill_area; 2], epsilon = 1.0e-2);
     assert_eq!((wrapping_mask, *keep, inner.as_slice()), (&mask, side, maskable.as_slice()));
@@ -80,7 +81,7 @@ fn clip_trims_strokes_fills_hatches_and_wraps_maskable_elements(#[case] side: Si
 
 #[test]
 fn clip_against_empty_region_short_circuits_by_side() -> Result<(), Failure> {
-    let tolerance = tol(1.0e-4)?;
+    let tolerance = TOLERANCE;
     let empty = Region::default();
     let elems = vec![stroke_line((0.0, 0.0), (5.0, 0.0), 1.0)?];
     assert_eq!(cleanup::clip(elems.clone(), &empty, Side::Inside, tolerance)?, Vec::<Element>::new());
@@ -90,7 +91,7 @@ fn clip_against_empty_region_short_circuits_by_side() -> Result<(), Failure> {
 
 #[test]
 fn coincident_keeps_higher_priority_stroke_and_trims_overlap_only() -> Result<(), Failure> {
-    let tolerance = tol(1.0e-3)?;
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
     let high = stroke_line((2.0, 0.0), (6.0, 0.0), 1.0)?;
     let low = stroke_line((0.0, 0.0), (10.0, 0.0), 0.0)?;
     let cleaned = cleanup::coincident(
@@ -115,7 +116,7 @@ fn coincident_keeps_higher_priority_stroke_and_trims_overlap_only() -> Result<()
 
 #[test]
 fn coincident_handles_subnormal_segment_without_whisker_nan_panic() -> Result<(), Failure> {
-    let tolerance = tol(1.0e-2)?;
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-2);
     let subnormal = stroke_line((0.0, 0.0), (1.0e-315, 0.0), 0.0)?;
     let normal = stroke_line((0.0, 0.0), (10.0, 0.0), 1.0)?;
     let cleaned = cleanup::coincident(vec![subnormal, normal], |_| 0_u8, tolerance)?;
@@ -125,7 +126,7 @@ fn coincident_handles_subnormal_segment_without_whisker_nan_panic() -> Result<()
 
 #[test]
 fn chain_prefers_straight_continuation_at_t_junction() -> Result<(), Failure> {
-    let tolerance = tol(1.0e-3)?;
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
     let t_junction = [PathSeg::Line(Line::new((0.0, 0.0), (5.0, 0.0))), PathSeg::Line(Line::new((5.0, 0.0), (5.0, 5.0))), PathSeg::Line(Line::new((5.0, 0.0), (10.0, 0.0)))];
     let chained = cleanup::chain(t_junction, tolerance);
     assert_eq!(chained.len(), 2);
@@ -136,8 +137,8 @@ fn chain_prefers_straight_continuation_at_t_junction() -> Result<(), Failure> {
 
 #[property_test]
 fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = prop::collection::vec((0_u32..10, 1_u32..6), 1..8)] spans: Vec<(u32, u32)>) {
-    let tolerance = StrictlyPositiveFinite::new(1.0e-3)?;
-    let elements = spans.iter().map(|&(origin_x, len)| stroke_line((f64::from(origin_x), 0.0), (f64::from(origin_x + len), 0.0), 0.0)).collect::<Result<Vec<_>, Failure>>()?;
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
+    let elements = spans.iter().map(|&(origin_x, len)| stroke_line((f64::from(origin_x), 0.0), (f64::from(origin_x + len), 0.0), 0.0)).try_collect::<Vec<_>>()?;
     let once = cleanup::coincident(elements, |_| 0_u8, tolerance).map_err(Failure::from)?;
     let twice = cleanup::coincident(once.clone(), |_| 0_u8, tolerance).map_err(Failure::from)?;
     let expected = (0_u32..15).map(|cell| usize::from(spans.iter().any(|&(start, len)| (start..start + len).contains(&cell)))).collect::<Vec<_>>();
@@ -171,7 +172,7 @@ fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = prop
 
 #[property_test]
 fn chain_preserves_undirected_cycle_under_shuffle_and_reversal(flips: [bool; 4], #[strategy = Just([0_usize, 1, 2, 3]).prop_shuffle()] order: [usize; 4]) {
-    let tolerance = StrictlyPositiveFinite::new(1.0e-3)?;
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
     let base = [
         PathSeg::Line(Line::new((0.0, 0.0), (3.0, 0.0))),
         PathSeg::Line(Line::new((3.0, 0.0), (6.0, 2.0))),
@@ -180,9 +181,7 @@ fn chain_preserves_undirected_cycle_under_shuffle_and_reversal(flips: [bool; 4],
     ];
     let permuted = order.into_iter().map(|idx| if flips[idx] { base[idx].reverse() } else { base[idx] });
     let chained = cleanup::chain(permuted, tolerance);
-    let [looped] = &chained else {
-        return Err(Failure::Missing(Missing::OneConnectedCycle).into());
-    };
+    let [looped] = <&[_; 1]>::try_from(chained.as_slice()).map_err(|_| Failure::Missing(Missing::OneConnectedCycle))?;
     assert_eq!(looped.elements().last(), Some(&PathEl::ClosePath));
     let got = looped.segments().collect::<Vec<_>>();
     assert_eq!(got.len(), base.len());

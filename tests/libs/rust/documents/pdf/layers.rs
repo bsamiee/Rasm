@@ -10,7 +10,7 @@ use rasm_drawing::{Element, Visibility};
 use rasm_pdf::{Group, PdfError, Refusal, Standards, author, groups, paths, set};
 use rstest::rstest;
 
-use crate::{Failure, Missing, base_options, rect_fill, simple_page, tolerance};
+use crate::{Failure, Missing, TOLERANCE, base_options, rect_fill, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,9 +57,7 @@ fn updating_one_layer_preserves_other_group_and_refuses_unknown_id() -> Result<(
     )?;
     let doc = author(nev![page], &base_options()?)?;
     let found = groups(&doc)?;
-    let [(walls, _), (guides, _)] = &found else {
-        return Err(Failure::Missing(Missing::WallsAndGuides));
-    };
+    let [(walls, _), (guides, _)] = found.as_array::<2>().ok_or(Failure::Missing(Missing::WallsAndGuides))?;
     let updated = Group { name: Arc::from("Construction"), print: Visibility::Visible, view: Visibility::Hidden };
     let changed = set(&doc, "rasm-test", [(*walls, updated.clone())])?;
     assert_eq!(groups(&changed)?, vec![(*walls, updated), (*guides, Group { name: Arc::from("Guides"), print: Visibility::Hidden, view: Visibility::Visible })]);
@@ -91,7 +89,7 @@ fn empty_layer_does_not_shift_content_associations(#[case] insertion: usize) -> 
     let pdf = author(nev![simple_page(Size::new(100.0, 100.0), layers)?], &base_options()?)?;
     let found = groups(&pdf)?.into_iter().map(|(_, group)| group.name).collect::<BTreeSet<_>>();
     assert_eq!(found, ["Walls", "Doors", "Empty"].into_iter().map(Arc::<str>::from).collect::<BTreeSet<_>>());
-    let extracted = paths(&pdf, [0], None, tolerance()?)?;
+    let extracted = paths(&pdf, [0], None, TOLERANCE)?;
     let page = extracted.first().ok_or(Failure::Missing(Missing::ExtractedPage))?;
     let actual = page
         .layers

@@ -1,13 +1,15 @@
 #pragma once
 
+#include <array>
 #include <functional>
+#include <optional>
 #include <span>
 
 #include "rhino/interactive/scene/model.hpp"
 
 namespace rasm::rhino::scene {
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 inline constexpr Correspondence point_styles{
     Row{.encoded = rasm_rhino_point_style{0}, .decoded = RPS_SQUARE},
@@ -33,7 +35,7 @@ inline constexpr Correspondence point_styles{
     Row{.encoded = rasm_rhino_point_style{1000}, .decoded = RPS_SQUARE},
 };
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 
@@ -50,6 +52,8 @@ auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, dou
 inline auto dpi_of(const CRhinoDisplayPipeline& pipeline) -> double { return static_cast<double>(pipeline.DpiScale()); }
 
 auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect;
+
+auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect>;
 
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect;
 

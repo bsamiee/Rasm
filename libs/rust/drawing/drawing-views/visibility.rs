@@ -72,8 +72,8 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
             let corners = triangle.map(|corner| (corner, normal.dot(&(corner - anchor))));
             corners
                 .iter()
-                .circular_tuple_windows()
-                .filter_map(|(&(from, before), &(to, after))| {
+                .circular_array_windows()
+                .filter_map(|[&(from, before), &(to, after)]| {
                     (before.abs() <= flush).then_some(from).or_else(|| (before * after < 0.0 && after.abs() > flush).then(|| from.lerp(&to, before / (before - after))))
                 })
                 .collect_array::<2>()
@@ -91,7 +91,7 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
         .into_iter()
         .map(|(left, right)| cmp::minmax(left, right))
         .chain(assembly.leaves(|node| overlapping(node, node)).map(|leaf| [leaf, leaf]))
-        .map(|[left, right]| (left, &scene.bodies[left as usize].mesh, right, &scene.bodies[right as usize].mesh))
+        .map(|[left, right]| (left, &scene.bodies[left.strict_cast::<usize>()].mesh, right, &scene.bodies[right.strict_cast::<usize>()].mesh))
         .collect::<Vec<_>>()
         .into_par_iter()
         .flat_map_iter(|(left, near, right, far)| {
@@ -110,13 +110,13 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
             let along = move |node: &BvhNode| node.aabb().intersects_local_ray(&probe, length);
             let piercings = assembly
                 .leaves(along)
-                .map(|leaf| &scene.bodies[leaf as usize])
+                .map(|leaf| &scene.bodies[leaf.strict_cast::<usize>()])
                 .flat_map(|Prepared { mesh, .. }| mesh.bvh().leaves(along).filter_map(|face| mesh.triangle(face).cast_local_ray(&probe, length, false)))
                 .filter(|&time| tolerance < time && time < length - tolerance)
                 .sorted_by(f64::total_cmp)
                 .dedup_by(|&kept, &next| next - kept <= tolerance)
                 .map(move |time| start + direction.scale(time));
-            iter::once(start).chain(piercings).chain([end]).tuple_windows::<(_, _)>().map(move |ends| Feature { ends: ends.into(), kind })
+            iter::once(start).chain(piercings).chain([end]).array_windows().map(move |ends| Feature { ends, kind })
         })
         .filter_map(|feature @ Feature { ends: [start, end], .. }| {
             let [head, tail] = [start, end].map(|point| clip(frame, &point));
@@ -159,14 +159,14 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
             let reach = bounds(line).loosened(tolerance);
             contours
                 .leaves(move |node| node.aabb().intersects(&reach))
-                .map(|leaf| contour_indices[leaf as usize])
+                .map(|leaf| contour_indices[leaf.strict_cast::<usize>()])
                 .filter(move |&other| other != index && (!contour(feature) || index < other))
                 .map(move |other| (other, &segments[other]))
                 .flat_map(move |(other, crossed @ (_, _, over))| {
                     let node = move |point: Point| Some((point, placed(index, line, point)?, placed(other, over, point)?));
-                    let mut contacts = [line.p0, line.p1, over.p0, over.p1].into_iter().filter_map(node).peekable();
-                    let crossing = if contacts.peek().is_none() { line.crossing_point(*over).and_then(node) } else { None };
-                    contacts.chain(crossing).filter_map(move |(point, (near, here), (far, there))| match (here, there) {
+                    let contacts = [line.p0, line.p1, over.p0, over.p1].map(node);
+                    let crossing = contacts.iter().all(Option::is_none).then(|| line.crossing_point(*over).and_then(node)).flatten();
+                    contacts.into_iter().flatten().chain(crossing).filter_map(move |(point, (near, here), (far, there))| match (here, there) {
                         (None, None) => {
                             let [own, opposite] = [depth(frame, &position(segment, near)), depth(frame, &position(crossed, far))];
                             (opposite <= own + tolerance || (contour(feature) && own <= opposite + tolerance)).then_some(Either::Right(([(index, near), (other, far)], point)))
@@ -200,8 +200,8 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
                         .dedup_by(move |&(kept, _), &(next, _)| (next - kept) * length <= tolerance),
                 )
                 .chain([(1.0, last)])
-                .tuple_windows()
-                .map(move |((from, tail), (to, head))| {
+                .array_windows()
+                .map(move |[(from, tail), (to, head)]| {
                     (Piece { ends: [tail, head], depths: [from, to].map(|station| depth(frame, &point(station))), kind, visibility: Visibility::Visible }, point(f64::midpoint(from, to)))
                 })
         })
@@ -215,7 +215,7 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
     let verdicts = rays::occluded(&scene.assembly, far.par_iter().map(|&(_, cast)| cast))?;
     Ok(Lines {
         vertices,
-        pieces: iter::chain(near, iter::zip(far, verdicts).map(|((piece, _), occluded)| Piece { visibility: if occluded { Visibility::Hidden } else { Visibility::Visible }, ..piece })).collect(),
+        pieces: iter::chain(near, iter::zip(far, verdicts).map(|((piece, _), occluded)| Piece { visibility: occluded.then_some(Visibility::Hidden).unwrap_or(Visibility::Visible), ..piece })).collect(),
     })
 }
 

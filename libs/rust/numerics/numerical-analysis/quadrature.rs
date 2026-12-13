@@ -12,7 +12,7 @@ use dashu::float::{Context, FBig, Repr};
 use dashu::integer::IBig;
 use itertools::{Either, Itertools as _};
 use libm::frexp;
-use nalgebra::{DVector, DVectorView, MatrixXx3, Rotation3, UnitVector3, Vector3, convert};
+use nalgebra::{DVector, DVectorView, MatrixXx3, Rotation3, UnitVector3, Vector3};
 use nonempty_collections::{IntoNonEmptyIterator, NEVec, NonEmptyIterator as _, nev};
 use num_dual::DualNum;
 use num_traits::Float as _;
@@ -33,7 +33,7 @@ pub enum Domain {
     Sphere,
 }
 
-#[nutype::nutype(validate(finite, greater = -1.0), derive(Debug, Clone, Copy, PartialEq))]
+#[nutype::nutype(const_fn, validate(finite, greater = -1.0), derive(Debug, Clone, Copy, PartialEq))]
 pub struct Exponent(f64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -126,7 +126,7 @@ where
             .and_then(|()| magnitude(&output, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() }))
             .map(|()| {
                 sum + iter::successors(Some(weight), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(output, |values, (mantissa, rest)| {
-                    let factor = mantissa * convert::<isize, f64>(rest.clamp(low, high)).exp2();
+                    let factor = mantissa * (rest.clamp(low, high) as f64).exp2();
                     values.apply_into(|value| *value *= factor)
                 })
             })
@@ -226,7 +226,7 @@ where
                 });
                 let (first, second) = (affine.column(1), affine.column(2));
                 let determinant = first.dot(&first) * second.dot(&second) - first.dot(&second).sqr();
-                let context = Context::<HalfEven>::new(convert(f64::MANTISSA_DIGITS));
+                let context = Context::<HalfEven>::new(f64::MANTISSA_DIGITS.strict_cast::<usize>());
                 let area = context.unwrap_fp(context.sqrt(determinant.repr()));
                 let exponent = area.repr().exponent() + area.repr().significand().bit_len().strict_cast::<isize>();
                 let area = ((area >> exponent).to_f64().value(), exponent);
@@ -241,13 +241,13 @@ where
             Domain::Sphere => (Chart::Spherical(None), nev![RangeInclusive { start: 0.0, last: PI }, RangeInclusive { start: 0.0, last: TAU }]),
         })
         .unzip();
-    let rule = GaussLegendre::new(settings.degree.get()).map_err(|source| NEVec::new(source.into()))?;
+    let rule = GaussLegendre::new(settings.degree.get()).map_err(AnalysisError::from)?;
     let outputs = {
         let (mapping, bounds) = (charts.first(), spans.first());
         let nodes = bounds.iter().map(|range| (f64::midpoint(range.start, range.last), (1.0, 0))).collect::<Vec<_>>();
-        let (origin, _) = chart(mapping, &nodes).map_err(NEVec::new)?;
+        let (origin, _) = chart(mapping, &nodes)?;
         let probe = integrand(origin.column(0));
-        magnitude(&probe, &norm).is_finite().ok_or_else(|| NEVec::new(AnalysisError::Function { interval: bounds.iter().copied().collect() }))?;
+        magnitude(&probe, &norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: bounds.iter().copied().collect() })?;
         probe.len()
     };
     let measured = |mapping: &Chart, bounds: &NEVec<RangeInclusive<f64>>| -> Result<(DVector<T>, usize), AnalysisError> {
@@ -264,25 +264,24 @@ where
             .map(|sum| (sum, iter::repeat_n(rule.order(), bounds.len().get()).fold(1, usize::saturating_mul)))
     };
     let refinement = joined(iter::zip(&charts, spans).map(|(mapping, bounds)| {
-        let (estimate, whole) = measured(mapping, &bounds).map_err(NEVec::new)?;
+        let (estimate, whole) = measured(mapping, &bounds)?;
         split(&Piece { chart: mapping, bounds, depth: 0, estimate }, &measured, &norm).map(|(halves, part)| (halves, Integral { evaluations: part.evaluations.saturating_add(whole), ..part }))
     }))?
     .into_iter()
     .enumerate()
     .try_fold(Refinement { pieces: BTreeMap::new(), integral: Integral { estimate: DVector::zeros(outputs), error: 0.0, evaluations: 1 } }, |state, (index, subdivision)| {
         insert(state, index, subdivision, None, &norm)
-    })
-    .map_err(NEVec::new)?;
+    })?;
     let Refinement { integral, .. } = (refinement.pieces.len()..settings.limit.get())
         .try_fold(refinement, |mut state, index| match state.pieces.pop_last() {
             Some(((share, ..), piece)) if !converged(&state.integral, settings, &norm) => split(&piece, &measured, &norm)
-                .and_then(|subdivision| insert(state, index, subdivision, Some((share, piece)), &norm).map_err(NEVec::new))
+                .and_then(|subdivision| insert(state, index, subdivision, Some((share, piece)), &norm).map_err(NEVec::from))
                 .map_or_else(|errors| ControlFlow::Break(Err(errors)), ControlFlow::Continue),
             Some(_) | None => ControlFlow::Break(Ok(state)),
         })
         .map_continue(Ok)
         .into_value()?;
-    accepted(integral, settings, &norm).map_err(NEVec::new)
+    accepted(integral, settings, &norm).map_err(NEVec::from)
 }
 
 pub fn weighted<F, T>(integrand: F, weighting: Weight, settings: Settings, norm: impl Fn(&T) -> f64) -> Result<Integral<T>, AnalysisError>

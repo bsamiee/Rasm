@@ -3,7 +3,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::Arc;
 
-use futures::StreamExt as _;
+use futures::{StreamExt as _, TryStreamExt as _, stream};
 use rasm_mcp::{Hub, ResourceRouter, Routers, Server, Settings, resync};
 use rmcp::model::{ClientCapabilities, ErrorCode, Implementation, Resource, SubscriptionFilter};
 use rmcp::transport::StreamableHttpServerConfig;
@@ -56,12 +56,11 @@ impl SharedApp {
     json!({"method":"notifications/resources/list_changed"}),
     json!({"method":"notifications/resources/updated","params":{"uri":"a://1"}}),
 ])]
-fn resync_emits_only_enabled_list_notifications_and_every_uri(#[case] filter: Value, #[case] uris: &[&str], #[case] mut expected: Vec<Value>) -> Result<(), Failure> {
+fn resync_emits_only_enabled_list_notifications_and_every_uri(#[case] filter: Value, #[case] uris: &[&str], #[case] expected: Vec<Value>) -> Result<(), Failure> {
     let filter: SubscriptionFilter = serde_path_to_error::deserialize(filter).map_err(serde_path_to_error::Error::into_inner)?;
-    let mut actual = resync(&filter, uris.iter().map(|&uri| uri.to_owned())).map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
-    actual.sort_by_cached_key(Value::to_string);
-    expected.sort_by_cached_key(Value::to_string);
-    assert_eq!(actual, expected, "{filter:?}, {uris:?}");
+    let actual = resync(&filter, uris.iter().map(|&uri| uri.to_owned())).map(serde_json::to_value).try_collect::<Vec<_>>()?;
+    let ordered = |values: Vec<Value>| Vec::from_iter(itertools::Itertools::sorted_by_cached_key(values.into_iter(), Value::to_string));
+    assert_eq!(ordered(actual), ordered(expected), "{filter:?}, {uris:?}");
     Ok(())
 }
 
@@ -96,17 +95,11 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     assert_eq!(sub_starts.load(Ordering::SeqCst), 1, "two subscribers share one subscription task");
     drop(second.asked(2, "resources/unsubscribe", json!({ "uri": "shared://item" })).await?);
 
-    for _ in 0..80 {
-        app.routers.notify_resource_list_changed();
-    }
-    let mut saw_resync_uri = false;
-    for _ in 0..10 {
-        let msg = first.next().await?;
-        if msg["method"] == "notifications/resources/updated" && msg["params"]["uri"] == "shared://item" {
-            saw_resync_uri = true;
-            break;
-        }
-    }
+    (0..80).for_each(|_| app.routers.notify_resource_list_changed());
+    let saw_resync_uri = stream::unfold(&mut first, async |client| Some((client.next().await, client)))
+        .take(10)
+        .try_any(|msg| ready(msg["method"] == "notifications/resources/updated" && msg["params"]["uri"] == "shared://item"))
+        .await?;
     assert!(saw_resync_uri, "lagged broadcast triggers resync for subscribed URI");
 
     let task_caps = serde_json::to_value(ClientCapabilities::builder().enable_tasks().build())?;

@@ -3,7 +3,6 @@
 use nonempty_collections::NEVec;
 use rasm_numerical_analysis::{AnalysisError, ExponentError};
 use rasm_stats::BoundsError;
-use typed_floats::InvalidNumber;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,8 +27,6 @@ enum Failure {
     Bounds(#[from] BoundsError),
     #[error(transparent)]
     Exponent(#[from] ExponentError),
-    #[error(transparent)]
-    Float(#[from] InvalidNumber),
     #[error("missing expected {0:?}")]
     Missing(Missing),
 }

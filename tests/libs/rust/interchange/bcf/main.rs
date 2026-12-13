@@ -1,3 +1,5 @@
+#![feature(deref_patterns, integer_casts)]
+
 use std::io::{Cursor, Read as _, Write as _};
 
 use enum_map::EnumMap;
@@ -8,7 +10,7 @@ use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion};
 use newtype_uuid::GenericUuid as _;
 use nonempty_collections::NEVec;
 use rasm_bcf::{
-    AspectRatio, BcfError, Camera, Components, DateTime, Document, DocumentUuid, Extension, FieldOfView, Image, Issues, Project, Text, Topic, TopicUuid, Uuid, Viewpoint, ViewpointUuid, Visualization,
+    AspectRatio, BcfError, Camera, Components, Document, DocumentUuid, Extension, FieldOfView, Image, Issues, Project, Text, Topic, TopicUuid, Uuid, Viewpoint, ViewpointUuid, Visualization,
 };
 use rasm_drawing::{PositiveLength, PositiveLengthError};
 use uom::si::angle::degree;
@@ -127,7 +129,7 @@ fn sample_topic(title: &str) -> Result<Topic, Failure> {
         priority: None,
         index: None,
         labels: IndexSet::new(),
-        creation_date: DateTime::Left("2026-03-15T10:30:00Z".parse::<Timestamp>()?),
+        creation_date: Either::Left("2026-03-15T10:30:00Z".parse::<Timestamp>()?),
         creation_author: text("architect@example.com")?,
         modified_date: None,
         modified_author: None,
@@ -169,7 +171,7 @@ fn extension_map() -> Result<EnumMap<Extension, IndexSet<Text>>, Failure> {
     Ok(map)
 }
 
-fn timestamp(value: &str) -> Result<DateTime, Failure> { Ok(Either::Left(value.parse::<Timestamp>()?)) }
+fn timestamp(value: &str) -> Result<Either<Timestamp, jiff::civil::DateTime>, Failure> { Ok(Either::Left(value.parse::<Timestamp>()?)) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

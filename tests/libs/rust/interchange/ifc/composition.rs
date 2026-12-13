@@ -141,9 +141,9 @@ fn compose_partial_collects_missing_targets_and_deep_chain_eq_and_drop_are_itera
             if index + 1 < depth {
                 node.children.insert(name("next")?, Some(path(&format!("N{}", index + 1))?));
             }
-            Ok(node)
+            Ok::<_, Failure>(node)
         })
-        .collect::<Result<Vec<_>, Failure>>()?;
+        .try_collect::<Vec<_>>()?;
     let m1 = composed(layer("deep1", IndexMap::new(), nodes.clone()))?;
     let m2 = composed(layer("deep2", IndexMap::new(), nodes))?;
     let root = m1.head("N0").ok_or(Failure::Missing(Missing::ChainRoot))?;

@@ -1,6 +1,9 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(default_field_values, deref_patterns, iterator_try_collect)]
 
-use kurbo::{BezPath, Rect, Shape as _, Size};
+use core::iter;
+
+use kurbo::{BezPath, ParamCurve as _, Point, Rect, Shape as _, Size};
+use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::StableDiGraph;
 use rasm_graph_layout::{Drawing, Extent, LayoutError, Node};
 use typed_floats::InvalidNumber;
@@ -68,45 +71,29 @@ fn extent(width: f64, height: f64) -> Result<Extent, Failure> { Extent::try_new(
 
 fn node(width: f64, height: f64) -> Result<Node, Failure> { Ok(Node { extent: extent(width, height)?, .. }) }
 
-fn graph(count: usize) -> Result<StableDiGraph<Node, ()>, Failure> {
-    let mut graph = StableDiGraph::new();
-    let weight = node(20.0, 10.0)?;
-    for _ in 0..count {
-        graph.add_node(weight);
-    }
-    Ok(graph)
-}
+fn graph(count: usize) -> Result<StableDiGraph<Node, ()>, Failure> { Ok(StableDiGraph::from_elements(iter::repeat_n(Element::Node { weight: node(20.0, 10.0)? }, count))) }
 
 #[track_caller]
-fn encloses(outer: Rect, inner: Rect) {
+fn encloses(outer: Rect, inner: impl IntoIterator<Item = Rect>) {
     const EPSILON: f64 = 1.0e-7;
-    assert!(
-        outer.is_finite() && inner.is_finite() && outer.x0 <= inner.x0 + EPSILON && outer.y0 <= inner.y0 + EPSILON && outer.x1 >= inner.x1 - EPSILON && outer.y1 >= inner.y1 - EPSILON,
-        "{outer:?} must enclose {inner:?}"
-    );
+    let outside = inner.into_iter().filter(|&inner| !(outer.is_finite() && inner.is_finite() && outer.inflate(EPSILON, EPSILON).contains_rect(inner))).collect::<Vec<_>>();
+    assert!(outside.is_empty(), "{outer:?} must enclose {outside:?}");
 }
 
 #[track_caller]
 fn canvas_encloses<N, E>(drawing: &Drawing<N, E>) {
-    for placed in drawing.graph.node_weights() {
-        encloses(drawing.canvas, placed.frame);
-        if let Some(label) = placed.label {
-            encloses(drawing.canvas, label);
-        }
-    }
-    for routed in drawing.graph.edge_weights() {
-        encloses(drawing.canvas, routed.path.bounding_box());
-        if let Some(label) = routed.label {
-            encloses(drawing.canvas, label);
-        }
-    }
+    encloses(
+        drawing.canvas,
+        drawing
+            .graph
+            .node_weights()
+            .flat_map(|placed| iter::once(placed.frame).chain(placed.label))
+            .chain(drawing.graph.edge_weights().flat_map(|routed| iter::once(routed.path.bounding_box()).chain(routed.label))),
+    );
 }
 
-fn endpoints(path: &BezPath) -> Result<(kurbo::Point, kurbo::Point), Failure> {
-    use kurbo::ParamCurve as _;
-    let mut segments = path.segments();
-    let first = segments.next().ok_or(Failure::Missing(Missing::FirstPathSegment))?;
-    Ok((first.start(), segments.last().unwrap_or(first).end()))
+fn endpoints(path: &BezPath) -> Result<(Point, Point), Failure> {
+    path.segments().map(|segment| (segment.start(), segment.end())).reduce(|(start, _), (_, end)| (start, end)).ok_or(Failure::Missing(Missing::FirstPathSegment))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

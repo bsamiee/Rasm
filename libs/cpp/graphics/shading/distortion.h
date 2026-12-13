@@ -15,13 +15,13 @@ typedef struct rasm_metal_lens_distortion_parameters {
     float fold;
 } rasm_metal_lens_distortion_parameters;
 
-static_assert(sizeof(rasm_metal_lens_distortion_parameters) == 24U, "rasm_metal_lens_distortion_parameters size");
-static_assert(alignof(rasm_metal_lens_distortion_parameters) == 4U, "rasm_metal_lens_distortion_parameters alignment");
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, k2) == 4U, "rasm_metal_lens_distortion_parameters.k2 offset");
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, p1) == 8U, "rasm_metal_lens_distortion_parameters.p1 offset");
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, p2) == 12U, "rasm_metal_lens_distortion_parameters.p2 offset");
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, k3) == 16U, "rasm_metal_lens_distortion_parameters.k3 offset");
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, fold) == 20U, "rasm_metal_lens_distortion_parameters.fold offset");
+static_assert(sizeof(rasm_metal_lens_distortion_parameters) == 24U);
+static_assert(alignof(rasm_metal_lens_distortion_parameters) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, k2) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, p1) == 8U);
+static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, p2) == 12U);
+static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, k3) == 16U);
+static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, fold) == 20U);
 
 #ifdef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------

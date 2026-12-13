@@ -36,8 +36,6 @@ where
         })
         .filter_map(Result::transpose)
         .try_collect::<Vec<_>>()?;
-    for (at, moment) in moments {
-        range.set_value(at, moment);
-    }
+    moments.into_iter().for_each(|(at, moment)| range.set_value(at, moment));
     headers.from_range(&range).map_err(calamine::Error::De)?.enumerate().map(|(index, record)| record.map_err(|source| WorkbooksError::Record { index, source })).collect()
 }

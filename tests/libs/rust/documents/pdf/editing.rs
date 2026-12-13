@@ -242,8 +242,8 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
             let form = structure.dereference(forms.get(op.operands[0].as_name()?)?)?.1.as_stream()?;
             lopdf::content::Content::decode(&form.decompressed_content()?)
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let appearances = invoked.iter().flat_map(|content| &content.operations).filter(|op| op.operator == "Tj").flat_map(|op| &op.operands).map(Object::as_str).collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
+    let appearances = invoked.iter().flat_map(|content| &content.operations).filter(|op| op.operator == "Tj").flat_map(|op| &op.operands).map(Object::as_str).try_collect::<Vec<_>>()?;
     assert_eq!(appearances, [b"Locked".as_slice()], "flattened page operators: {page_ops:?}, invoked forms: {invoked:?}");
     let pixels = render(&flattened, 0, &raster_72()?)?;
     let source = render(&doc, 0, &raster_72()?)?;
@@ -273,9 +273,7 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
     let signed_once = sign(&doc, &credentials, SignOptions::default(), &Level::Basic)?;
     let mut engine_1 = pdf_oxide::PdfDocument::from_bytes(signed_once.data().as_ref().to_vec())?;
     let first = enumerate_signatures(&mut engine_1)?;
-    let [signature] = &first else {
-        return Err(Failure::Missing(Missing::OneSignature));
-    };
+    let [signature] = first.as_array::<1>().ok_or(Failure::Missing(Missing::OneSignature))?;
     let range = signature.byte_range().as_array::<4>().ok_or(Failure::Missing(Missing::FourByteRangeValues))?;
     let data = ByteRangeCalculator::extract_signed_bytes(signed_once.data().as_ref(), range)?;
     assert_eq!(range[0], 0);
@@ -303,7 +301,7 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
             let widget = structure.dereference(field)?.1.as_dict()?;
             lopdf::decode_text_string(widget.get(b"T")?)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(names, ["Signature1", "Signature2"]);
 
     let mut rng = StdRng::seed_from_u64(99);
@@ -362,9 +360,7 @@ async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failur
         let stamped = sign(&doc, &credentials, SignOptions::default(), &Level::Timestamp(authority("valid")?))?;
         let mut engine = pdf_oxide::PdfDocument::from_bytes(stamped.data().as_ref().to_vec())?;
         let signatures = enumerate_signatures(&mut engine)?;
-        let [signature] = &signatures else {
-            return Err(Failure::Missing(Missing::TimestampedSignature));
-        };
+        let [signature] = signatures.as_array::<1>().ok_or(Failure::Missing(Missing::TimestampedSignature))?;
         assert_eq!(classify_pades_level(signature, None), PadesLevel::BT);
         let contents = signature.contents().ok_or(Failure::Missing(Missing::TimestampedCmsContents))?;
         let (cms, _padding) = der::decode_with_remainder::<ContentInfo>(contents)?;

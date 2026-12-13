@@ -29,7 +29,7 @@ fn tails(confidence: OpenUnitInterval) -> [f64; 2] {
 }
 
 pub fn interval(moments: &Variance, confidence: OpenUnitInterval) -> Result<RangeInclusive<f64>, StatsError> {
-    let distribution = StudentsT::new(0.0, 1.0, nalgebra::convert::<u64, f64>(moments.len()) - 1.0).map_err(|source| StatsError::Observations { found: moments.len(), source })?;
+    let distribution = StudentsT::new(0.0, 1.0, moments.len() as f64 - 1.0).map_err(|source| StatsError::Observations { found: moments.len(), source })?;
     let [start, last] = tails(confidence).map(|tail| distribution.inverse_cdf(tail).mul_add(moments.error(), moments.mean()));
     Ok(RangeInclusive { start, last })
 }
@@ -110,7 +110,7 @@ where
             let normal = Normal::standard();
             let bias = normal.inverse_cdf(below);
             let moments = jackknife.into_iter().collect::<Skewness>();
-            let acceleration = if moments.is_empty() { 0.0 } else { -moments.skewness() / (6.0 * nalgebra::convert::<u64, f64>(moments.len()).sqrt()) };
+            let acceleration = if moments.is_empty() { 0.0 } else { -moments.skewness() / (6.0 * (moments.len() as f64).sqrt()) };
             let critical = -normal.inverse_cdf(tails(confidence)[0]);
             let [start, last] = [-critical, critical].map(|quantile| {
                 let shifted = bias + quantile;

@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "rhino/interactive/scene/screen.hpp"
 
 #include <magic_enum/magic_enum_flags.hpp>
@@ -146,18 +142,18 @@ auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, dou
 
 auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
 
-auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
-    const auto rounded = [](float coordinate) static { return std::round(static_cast<double>(coordinate)); };
-    const double left = rounded(rectangle.left);
-    const double top = rounded(rectangle.top);
-    const double right = rounded(rectangle.right);
-    const double bottom = rounded(rectangle.bottom);
+auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect> {
     constexpr auto minimum = static_cast<double>(std::numeric_limits<int>::min());
     constexpr auto maximum = static_cast<double>(std::numeric_limits<int>::max());
-    const auto fits = [](double coordinate) static { return coordinate >= minimum && coordinate <= maximum; };
-    return fits(left) && fits(top) && fits(right) && fits(bottom) && std::abs(right - left) <= maximum && std::abs(bottom - top) <= maximum
-               ? ON_4iRect{static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom)}
-               : ON_4iRect::Zero;
+    const auto [left, top, right, bottom] = edges;
+    return std::ranges::all_of(edges, [](double coordinate) static { return coordinate >= minimum && coordinate <= maximum; }) && std::abs(right - left) <= maximum && std::abs(bottom - top) <= maximum
+               ? std::optional{ON_4iRect{static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom)}}
+               : std::nullopt;
+}
+
+auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
+    const auto rounded = [](float coordinate) static { return std::round(static_cast<double>(coordinate)); };
+    return pixels_of(std::array{rounded(rectangle.left), rounded(rectangle.top), rounded(rectangle.right), rounded(rectangle.bottom)}).value_or(ON_4iRect::Zero);
 }
 
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }

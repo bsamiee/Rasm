@@ -1,5 +1,6 @@
-#![feature(deref_patterns)]
-#![cfg_attr(feature = "fmu", feature(float_conversions))]
+#![feature(deref_patterns, mut_restriction)]
+#![cfg_attr(feature = "fmu", feature(float_conversions, macro_metavar_expr_concat))]
+#![cfg_attr(feature = "ode", feature(option_get_or_try_insert_with))]
 #![cfg_attr(any(feature = "fmu", feature = "ode"), feature(try_blocks))]
 
 use core::{fmt, iter};
@@ -145,14 +146,11 @@ pub enum Stop {
     Cancelled,
 }
 
-#[derive(Debug, Clone, derive_more::AsRef)]
+#[derive(Debug, Clone)]
 pub struct Trajectory {
-    #[as_ref([Time])]
-    times: Vec<Time>,
-    #[as_ref]
-    values: DMatrix<f64>,
-    #[as_ref]
-    stop: Option<Stop>,
+    pub mut(self) times: Vec<Time>,
+    pub mut(self) values: DMatrix<f64>,
+    pub mut(self) stop: Option<Stop>,
 }
 
 #[cfg(feature = "fmu")]
@@ -239,6 +237,12 @@ pub enum DynamicsError {
     #[cfg(feature = "fmu")]
     #[error("cannot {operation}")]
     Fmi { operation: Operation, source: fmi::Error },
+    #[cfg(feature = "fmu")]
+    #[error(
+        "values {} do not fit the type of their variables",
+        values.iter().format_with(", ", |(reference, value), write| write(&format_args!("{value} for value reference {reference}")))
+    )]
+    Narrowed { values: NEVec<(u32, f64)> },
     #[error("port {reference} is no parameter or input")]
     Reference { reference: usize },
     #[error("{endpoint} names no {causality} port")]
@@ -249,6 +253,10 @@ pub enum DynamicsError {
     Start { connection: Connection },
     #[error("subsystem {subsystem} failed at {}", time.into_format_args(second, Abbreviation))]
     Subsystem { subsystem: usize, time: Time, source: Box<Self> },
+}
+
+impl From<DynamicsError> for NEVec<DynamicsError> {
+    fn from(error: DynamicsError) -> Self { Self::new(error) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -267,4 +275,4 @@ pub mod ode;
 #[cfg(feature = "fmu")]
 pub use cosimulation::{Fmu, fmu};
 #[cfg(feature = "ode")]
-pub use lumped::{Instance, Network, Node, Options, Parameter, Setting, instance, parameters, problem, steady};
+pub use lumped::{Instance, Network, Node, Options, Parameter, Quantity, Setting, instance, parameters, problem, steady};

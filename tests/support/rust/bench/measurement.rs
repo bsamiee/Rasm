@@ -20,7 +20,6 @@ impl Measurement for InstructionMeasurement {
 
     fn zero(&self) -> Self::Value { 0 }
 
-    #[expect(clippy::cast_precision_loss, reason = "Criterion's Measurement interface requires f64 while hardware counters are u64")]
     fn to_f64(&self, value: &Self::Value) -> f64 { *value as f64 }
 
     fn formatter(&self) -> &dyn ValueFormatter { self }
@@ -29,7 +28,6 @@ impl Measurement for InstructionMeasurement {
 impl ValueFormatter for InstructionMeasurement {
     fn scale_values(&self, _typical_value: f64, _values: &mut [f64]) -> &'static str { "instructions" }
 
-    #[expect(clippy::cast_precision_loss, reason = "Criterion represents throughput and counter samples as f64")]
     fn scale_throughputs(&self, _typical_value: f64, throughput: &Throughput, values: &mut [f64]) -> &'static str {
         let (quantity, unit) = match *throughput {
             Throughput::Bits(bits) => (bits, "bits/instruction"),

@@ -2,6 +2,7 @@ use core::num::NonZero;
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::Stdio;
 
+use futures::{StreamExt as _, TryStreamExt as _, stream};
 use rasm_process::{exited, grouped};
 use tempfile::TempDir;
 use tokio::process::Command;
@@ -13,12 +14,15 @@ use crate::{BOUND, Failure, GRACE, Missing, peer, pids};
 
 #[tokio::test]
 async fn immediately_exiting_children_can_join_owned_groups() -> Result<(), Failure> {
-    for attempt in 0..50 {
-        let mut child = grouped(Command::new("/usr/bin/true"), GRACE)?;
-        let status = timeout(BOUND, child.wait()).await??;
-        assert_eq!(status.code(), Some(0), "fast child {attempt}");
-    }
-    Ok(())
+    stream::iter(0..50)
+        .map(Ok::<_, Failure>)
+        .try_for_each(async |attempt| {
+            let mut child = grouped(Command::new("/usr/bin/true"), GRACE)?;
+            let status = timeout(BOUND, child.wait()).await??;
+            assert_eq!(status.code(), Some(0), "fast child {attempt}");
+            Ok(())
+        })
+        .await
 }
 
 #[tokio::test]

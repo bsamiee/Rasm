@@ -43,8 +43,7 @@ Parameter types state every value a function accepts, and its return type every 
 - Facts a dependency, crate table, or the build states come from it (a version constant, a unit ratio, its `Display` text, `env!("CARGO_PKG_NAME")`)
 - Strings hold text a reader receives or a wire's fixed token, and a kind, key, or name derives from its owner (a type, a variant, a field)
 - Tokens parsed under aliases are one variant, `#[strum(to_string = "<token>", serialize = "<alias>")]` printing its token and parsing both
-- Closures more than one site calls bind by `let`, the function's lifetime on each parameter they return, and a body called once stays at its call
-- Nested `fn` items hold a helper more than one type calls, one whose output names an argument's lifetime, or one that is `const` or recursive
+- A closure read at two sites is one decision written twice, rebuilt as one pipeline over both inputs; a `let` closure stays where a returned parameter needs the function's lifetime, and a nested `fn` stays for recursion, `const`, or a returned borrow
 - Lints wrong for one site take `#[expect(<lint>, reason = "<fact>")]`, and a lint wrong for a whole crate leaves its manifest with that reason
 
 ### [01.1]-[TOTAL_FUNCTIONS]

@@ -1,8 +1,5 @@
 #pragma once
 
-#include <boost/scope/scope_exit.hpp>
-#include <os/lock.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -31,6 +28,10 @@ struct Watch {
     ON_UUID product;
     ON_UUID subject;
     rasm_rhino_headless_flags headless;
+
+    auto headless_documents() const noexcept -> bool { return (headless & rasm_rhino_headless_flags_documents) != 0U; }
+
+    auto headless_application() const noexcept -> bool { return (headless & rasm_rhino_headless_flags_application) != 0U; }
 
     friend auto operator==(const Watch&, const Watch&) -> bool = default;
 };
@@ -92,18 +93,6 @@ enum class Delivery : std::uint8_t {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Event_gate {
-public:
-    auto run(std::invocable auto work) {
-        os_unfair_lock_lock(&lock_);
-        const auto unlock = boost::scope::make_scope_exit([this] noexcept { os_unfair_lock_unlock(&lock_); });
-        return std::invoke(work);
-    }
-
-private:
-    os_unfair_lock lock_{OS_UNFAIR_LOCK_INIT};
-};
-
 class Subscription {
 public:
     Subscription(std::uint64_t kinds, rasm_rhino_event_watcher_callbacks callbacks, std::shared_ptr<const std::atomic<bool>> open)
@@ -161,9 +150,11 @@ public:
     auto has_subscriptions() const -> bool;
 
 protected:
-    auto allows_headless_documents() const noexcept -> bool { return (watch_.headless & rasm_rhino_headless_flags_documents) != 0U; }
+    auto shows_application() const -> bool { return watch_.headless_application() || !RhinoApp().IsHeadless(); }
 
-    auto allows_headless_application() const noexcept -> bool { return (watch_.headless & rasm_rhino_headless_flags_application) != 0U; }
+    auto shows_document(std::uint32_t serial) const -> bool {
+        return watch_.headless_documents() || !borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).transform(&CRhinoDoc::IsHeadless).value_or(false);
+    }
 
     auto interested(rasm_rhino_event_kind kind) const -> bool;
 

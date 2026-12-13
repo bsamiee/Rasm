@@ -65,18 +65,30 @@ jobs:
             - name: Install JavaScript packages
               run: dev-setup pnpm
             - id: cloud
-              name: Select cloud changes since CI last passed
-              if: ${{ github.event_name == 'push' }}
-              run: '{ printf projects=; nx show projects --affected -t deploy -p @rasm/infra; } >> "${GITHUB_OUTPUT}"'
+              name: Select cloud stacks, affected ones on push and every one otherwise
+              env:
+                  AFFECTED: ${{ case(github.event_name == 'push', '--affected', '') }}
+              run: |-
+                  nx show projects -t deploy --json ${AFFECTED} | jq -r '
+                    "projects=\(join(","))", "infra=\(any(. == "@rasm/infra"))", "apps=\(map(select(. != "@rasm/infra")) | join(","))"
+                  ' >> "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
-              if: &changed ${{ steps.cloud.outcome == 'skipped' || steps.cloud.outputs.projects != '' }}
+              if: &changed ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
+            # Infrastructure applies first, so the secrets and webhooks hosted apps bind exist before they deploy
             - name: Apply the cloud stack
-              if: ${{ !inputs.preview && (steps.cloud.outcome == 'skipped' || steps.cloud.outputs.projects != '') }}
+              if: ${{ !inputs.preview && steps.cloud.outputs.infra == 'true' }}
               run: nx deploy @rasm/infra
-            - name: Preview the cloud stack
+            - name: Apply the hosted app stacks
+              if: ${{ !inputs.preview && steps.cloud.outputs.apps != '' }}
+              env:
+                  APPS: ${{ steps.cloud.outputs.apps }}
+              run: nx run-many --targets=deploy --projects="${APPS}"
+            - name: Preview the cloud stacks
               if: *changed
-              run: nx dry-run @rasm/infra
+              env:
+                  PROJECTS: ${{ steps.cloud.outputs.projects }}
+              run: nx run-many --targets=dry-run --projects="${PROJECTS}"

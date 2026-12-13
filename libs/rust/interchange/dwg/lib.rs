@@ -1,5 +1,5 @@
 #![feature(const_trait_impl, default_field_values, deref_patterns)]
-#![cfg_attr(feature = "drawing", feature(const_result_trait_fn, f128, float_conversions, float_mul_add_relaxed))]
+#![cfg_attr(feature = "drawing", feature(const_result_trait_fn, f128, float_conversions, float_mul_add_relaxed, iterator_try_collect))]
 
 #[cfg(feature = "drawing")]
 use core::num::TryFromIntError;
@@ -21,65 +21,67 @@ use uom::si::length::{
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::FromRepr)]
-#[repr(i16)]
-pub enum Unit {
-    Inches = 1,
-    Feet,
-    Miles,
-    Millimeters,
-    Centimeters,
-    Meters,
-    Kilometers,
-    Microinches,
-    Mils,
-    Yards,
-    Angstroms,
-    Nanometers,
-    Microns,
-    Decimeters,
-    Dekameters,
-    Hectometers,
-    Gigameters,
-    AstronomicalUnits,
-    LightYears,
-    Parsecs,
-    UsSurveyFeet,
-    UsSurveyInches,
-    UsSurveyYards,
-    UsSurveyMiles,
+macro_rules! unit {
+    (@scale) => { 1.0 };
+    (@scale $scale:expr) => { $scale };
+    ($($variant:ident $(= $code:literal)? => $system:ident $unit:ident $(* $scale:expr)?),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::FromRepr)]
+        #[repr(i16)]
+        pub enum Unit {
+            $($variant $(= $code)?),+
+        }
+
+        impl Unit {
+            #[must_use]
+            pub const fn measurement(self) -> Measurement {
+                match self {
+                    $(Self::$variant => Measurement::$system),+
+                }
+            }
+        }
+
+        impl From<Unit> for Length {
+            fn from(value: Unit) -> Self {
+                match value {
+                    $(Unit::$variant => Self::new::<$unit>(unit!(@scale $($scale)?))),+
+                }
+            }
+        }
+    };
 }
 
-impl From<Unit> for Length {
-    fn from(value: Unit) -> Self {
-        let survey_foot = Self::new::<meter>(1200.0 / 3937.0);
-        match value {
-            Unit::Inches => Self::new::<inch>(1.0),
-            Unit::Feet => Self::new::<foot>(1.0),
-            Unit::Miles => Self::new::<mile>(1.0),
-            Unit::Millimeters => Self::new::<millimeter>(1.0),
-            Unit::Centimeters => Self::new::<centimeter>(1.0),
-            Unit::Meters => Self::new::<meter>(1.0),
-            Unit::Kilometers => Self::new::<kilometer>(1.0),
-            Unit::Microinches => Self::new::<microinch>(1.0),
-            Unit::Mils => Self::new::<mil>(1.0),
-            Unit::Yards => Self::new::<yard>(1.0),
-            Unit::Angstroms => Self::new::<angstrom>(1.0),
-            Unit::Nanometers => Self::new::<nanometer>(1.0),
-            Unit::Microns => Self::new::<micron>(1.0),
-            Unit::Decimeters => Self::new::<decimeter>(1.0),
-            Unit::Dekameters => Self::new::<decameter>(1.0),
-            Unit::Hectometers => Self::new::<hectometer>(1.0),
-            Unit::Gigameters => Self::new::<gigameter>(1.0),
-            Unit::AstronomicalUnits => Self::new::<astronomical_unit>(1.0),
-            Unit::LightYears => Self::new::<light_year>(1.0),
-            Unit::Parsecs => Self::new::<parsec>(1.0),
-            Unit::UsSurveyFeet => survey_foot,
-            Unit::UsSurveyInches => survey_foot / 12.0,
-            Unit::UsSurveyYards => survey_foot * 3.0,
-            Unit::UsSurveyMiles => survey_foot * 5280.0,
-        }
-    }
+unit! {
+    Inches = 1 => English inch,
+    Feet => English foot,
+    Miles => English mile,
+    Millimeters => Metric millimeter,
+    Centimeters => Metric centimeter,
+    Meters => Metric meter,
+    Kilometers => Metric kilometer,
+    Microinches => English microinch,
+    Mils => English mil,
+    Yards => English yard,
+    Angstroms => Metric angstrom,
+    Nanometers => Metric nanometer,
+    Microns => Metric micron,
+    Decimeters => Metric decimeter,
+    Dekameters => Metric decameter,
+    Hectometers => Metric hectometer,
+    Gigameters => Metric gigameter,
+    AstronomicalUnits => English astronomical_unit,
+    LightYears => English light_year,
+    Parsecs => English parsec,
+    UsSurveyFeet => English meter * (1200.0 / 3937.0),
+    UsSurveyInches => English meter * (100.0 / 3937.0),
+    UsSurveyYards => English meter * (3600.0 / 3937.0),
+    UsSurveyMiles => English meter * (6_336_000.0 / 3937.0),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i16)]
+pub enum Measurement {
+    English,
+    Metric,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
@@ -152,6 +154,11 @@ pub enum Subject {
     Viewport { layout: Arc<str>, index: usize },
 }
 
+// --- [CONSTANTS] ----------------------------------------------------------------------
+
+#[cfg(feature = "drawing")]
+pub(crate) const NOISE: f64 = f64::EPSILON * 64.0;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone)]
@@ -187,6 +194,10 @@ pub enum CadError {
     #[cfg(feature = "drawing")]
     #[error("{subject}")]
     Geometry { subject: Subject, source: LineworkError },
+}
+
+impl From<CadError> for NEVec<CadError> {
+    fn from(error: CadError) -> Self { Self::new(error) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

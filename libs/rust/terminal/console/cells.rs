@@ -9,6 +9,13 @@ use serde_content::{Data, Enum, Number, Serializer, Struct, Value};
 
 use crate::EncodingError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+pub(crate) enum Kind {
+    Number,
+    Text,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -20,7 +27,7 @@ pub(crate) enum Segment {
 
 pub(crate) struct Field {
     pub(crate) text: String,
-    pub(crate) numeric: bool,
+    pub(crate) kind: Kind,
 }
 
 #[derive(Default)]
@@ -44,13 +51,13 @@ fn rendered(value: Value<'static>) -> Result<Option<Field>, serde_json::Error> {
         Value::Unit | Value::Option(None) | Value::Struct(Struct { data: Data::Unit, .. }) => Ok(None),
         Value::Number(Number::F32(number)) if !number.is_finite() => Ok(None),
         Value::Number(Number::F64(number)) if !number.is_finite() => Ok(None),
-        Value::Number(number) => serde_json::to_string(&number).map(|text| Some(Field { text, numeric: true })),
-        Value::Bool(flag) => Ok(Some(Field { text: flag.to_string(), numeric: false })),
-        Value::Char(character) => Ok(Some(Field { text: String::from(character), numeric: false })),
-        Value::String(text) => Ok(Some(Field { text: text.into_owned(), numeric: false })),
-        Value::Bytes(bytes) => Ok(Some(Field { text: String::from_utf8_lossy_owned(bytes.into_owned()), numeric: false })),
-        Value::Enum(Enum { variant, data: Data::Unit, .. }) => Ok(Some(Field { text: variant.into_owned(), numeric: false })),
-        compound @ (Value::Seq(_) | Value::Map(_) | Value::Struct(_) | Value::Enum(_) | Value::Tuple(_)) => serde_json::to_string(&compound).map(|text| Some(Field { text, numeric: false })),
+        Value::Number(number) => serde_json::to_string(&number).map(|text| Some(Field { text, kind: Kind::Number })),
+        Value::Bool(flag) => Ok(Some(Field { text: flag.to_string(), kind: Kind::Text })),
+        Value::Char(character) => Ok(Some(Field { text: String::from(character), kind: Kind::Text })),
+        Value::String(text) => Ok(Some(Field { text: text.into_owned(), kind: Kind::Text })),
+        Value::Bytes(bytes) => Ok(Some(Field { text: String::from_utf8_lossy_owned(bytes.into_owned()), kind: Kind::Text })),
+        Value::Enum(Enum { variant, data: Data::Unit, .. }) => Ok(Some(Field { text: variant.into_owned(), kind: Kind::Text })),
+        compound @ (Value::Seq(_) | Value::Map(_) | Value::Struct(_) | Value::Enum(_) | Value::Tuple(_)) => serde_json::to_string(&compound).map(|text| Some(Field { text, kind: Kind::Text })),
     }
 }
 
@@ -62,41 +69,22 @@ fn walked(value: Value<'static>, columns: &mut Columns, row: &mut Row) -> Result
         columns.path.truncate(depth);
         walked
     }
-    fn keyed(key: Value<'static>) -> Result<Segment, serde_json::Error> {
-        let Value::String(name) = key else {
-            let (kind, json) = (mem::discriminant(&key), serde_json::to_string(&key)?);
-            return rendered(key).map(|field| Segment::Key { kind, label: field.map_or_else(|| json.clone(), |Field { text, .. }| text), json });
-        };
-        Ok(Segment::Name(name))
-    }
-    fn cell(value: Value<'static>, Columns { names, path }: &mut Columns, Row { named, fields }: &mut Row) -> Result<(), serde_json::Error> {
-        let field = rendered(value)?;
-        *named |= path.iter().any(|segment| !matches!(segment, Segment::Index(_)));
-        let entry = names.raw_entry_mut_v1().from_key(path.as_slice());
-        let index = entry.index();
-        entry.or_insert_with(|| {
-            let joined = path.iter().format_with(".", |segment, emit| match segment {
-                Segment::Name(name) => emit(name),
-                Segment::Key { label, .. } => emit(label),
-                Segment::Index(position) => emit(position),
-            });
-            (path.clone().into_boxed_slice(), joined.to_string().into_boxed_str())
-        });
-        if let Some(slot) = fields.get_mut(index) {
-            *slot = field;
-        } else {
-            fields.resize_with(index, || None);
-            fields.push(field);
-        }
-        Ok(())
-    }
     match value {
         Value::Option(Some(inner)) => walked(*inner, columns, row),
         Value::Struct(Struct { data: Data::NewType { value }, .. }) => walked(value, columns, row),
         Value::Seq(values) | Value::Tuple(values) | Value::Struct(Struct { data: Data::Tuple { values }, .. }) if columns.path.is_empty() =>
             values.into_iter().enumerate().try_for_each(|(index, element)| entered(Segment::Index(index), element, columns, row)),
         Value::Struct(Struct { data: Data::Struct { fields }, .. }) => fields.into_iter().try_for_each(|(name, field)| entered(Segment::Name(name), field, columns, row)),
-        Value::Map(entries) => entries.into_iter().try_for_each(|(key, entry)| entered(keyed(key)?, entry, columns, row)),
+        Value::Map(entries) => entries.into_iter().try_for_each(|(key, entry)| {
+            let segment = match key {
+                Value::String(name) => Segment::Name(name),
+                key => {
+                    let (kind, json, field) = (mem::discriminant(&key), serde_json::to_string(&key)?, rendered(key)?);
+                    Segment::Key { kind, label: field.map_or_else(|| json.clone(), |Field { text, .. }| text), json }
+                }
+            };
+            entered(segment, entry, columns, row)
+        }),
         Value::Enum(Enum { name, variant, data: data @ (Data::NewType { .. } | Data::Tuple { .. } | Data::Struct { .. }), .. }) =>
             entered(Segment::Name(variant), Value::Struct(Box::new(Struct { name, data })), columns, row),
         leaf @ (Value::Unit
@@ -109,7 +97,23 @@ fn walked(value: Value<'static>, columns: &mut Columns, row: &mut Row) -> Result
         | Value::Seq(_)
         | Value::Tuple(_)
         | Value::Struct(_)
-        | Value::Enum(_)) => cell(leaf, columns, row),
+        | Value::Enum(_)) => {
+            let (field, Columns { names, path }, Row { named, fields }) = (rendered(leaf)?, columns, row);
+            *named |= path.iter().any(|segment| !matches!(segment, Segment::Index(_)));
+            let entry = names.raw_entry_mut_v1().from_key(path.as_slice());
+            let index = entry.index();
+            entry.or_insert_with(|| {
+                let joined = path.iter().format_with(".", |segment, emit| match segment {
+                    Segment::Name(name) => emit(name),
+                    Segment::Key { label, .. } => emit(label),
+                    Segment::Index(position) => emit(position),
+                });
+                (path.clone().into_boxed_slice(), joined.to_string().into_boxed_str())
+            });
+            fields.resize_with(fields.len().max(index + 1), || None);
+            fields[index] = field;
+            Ok(())
+        }
     }
 }
 

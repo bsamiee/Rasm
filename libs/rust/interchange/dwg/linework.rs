@@ -22,18 +22,19 @@ use linesweeper::FillRule;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use parlance::{FontFamily, FontFamilyName, GenericFamily};
 use rasm_drawing::{
-    Alignment, Dash, Dashes, DashesError, Descriptor, Element, Family, FamilyError, Linetype, LineworkError, Path, Pattern, Pen, Placement, PositiveLength, Region, Side, Target, Visibility, Width,
-    WidthError, cleanup, pages,
+    Alignment, Dash, Dashes, DashesError, Descriptor, Element, Family, FamilyError, Linetype, LineworkError, Path, Pattern, Pen, Placement, PositiveLength, Region, Side, Target, Visibility, cleanup,
+    pages,
 };
 use strict_num::NormalizedF64;
 use typed_floats::InvalidNumber;
-use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
-use uom::si::f64::{Length, Ratio};
+use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
+use uom::si::angle::radian;
+use uom::si::f64::{Angle, Length, Ratio};
 use uom::si::length::millimeter;
 use uom::si::ratio::{percent, ratio};
 use validated::Validated;
 
-use crate::{CadError, Operation, Refusal, Subject, Unit};
+use crate::{CadError, NOISE, Operation, Refusal, Subject, Unit};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -102,32 +103,7 @@ pub(crate) fn insertion_unit(document: &CadDocument, projection: &Projection) ->
 pub(crate) fn authored(authoring: &Authoring) -> CadDocument {
     let mut document = CadDocument::with_version(authoring.version);
     document.header.insertion_units = authoring.unit as i16;
-    document.header.measurement = match authoring.unit {
-        Unit::Millimeters
-        | Unit::Centimeters
-        | Unit::Meters
-        | Unit::Kilometers
-        | Unit::Angstroms
-        | Unit::Nanometers
-        | Unit::Microns
-        | Unit::Decimeters
-        | Unit::Dekameters
-        | Unit::Hectometers
-        | Unit::Gigameters => 1,
-        Unit::Inches
-        | Unit::Feet
-        | Unit::Miles
-        | Unit::Microinches
-        | Unit::Mils
-        | Unit::Yards
-        | Unit::AstronomicalUnits
-        | Unit::LightYears
-        | Unit::Parsecs
-        | Unit::UsSurveyFeet
-        | Unit::UsSurveyInches
-        | Unit::UsSurveyYards
-        | Unit::UsSurveyMiles => 0,
-    };
+    document.header.measurement = authoring.unit.measurement() as i16;
     document
 }
 
@@ -296,7 +272,8 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 Transparency::ByBlock | Transparency::Explicit(_) => common.transparency,
             };
             let width = stated.or_else(|| weight.millimeters()).map(Length::new::<millimeter>).or(projection.lineweight).unwrap_or_else(|| Length::new::<millimeter>(0.25));
-            let width = Width::try_new((width / *context.unit).get::<ratio>()).map_err(|(WidthError::FiniteViolated | WidthError::GreaterOrEqualViolated)| Refusal::Unsupported)?;
+            let width = PositiveFinite::new((width / *context.unit).get::<ratio>())
+                .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| Refusal::Unsupported)?;
             NormalizedF64::new(1.0 - transparency.as_percent()).map(|opacity| Pen { width, color: rasm_drawing::Color::Srgb(color), opacity, .. }).ok_or(Refusal::Unsupported)
         };
 
@@ -341,7 +318,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 .get(&insert.block_name)
                 .ok_or(Refusal::Undefined)
                 .and_then(|record| (!chain.contains(&block_key)).then_some(record).ok_or(Refusal::Cycle))
-                .map_err(|reason| NEVec::new(refusing(reason)))?;
+                .map_err(refusing)?;
             let base = match document.get_entity(record.block_entity_handle) {
                 Some(EntityType::Block(block)) => block.base_point,
                 _ => record.base_point,
@@ -355,7 +332,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 })
                 .collect::<Vec<_>>();
             match (insert.explode(&block), &block) {
-                ([], [_, ..]) => Err(NEVec::new(refusing(Refusal::Unsupported))),
+                ([], [_, ..]) => Err(refusing(Refusal::Unsupported).into()),
                 (parts, _) => {
                     let entities = parts
                         .into_iter()
@@ -393,10 +370,10 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 })
                 .ok()
         };
-        let outlined = || curves::path(entity, frame, tolerance).map_err(|reason| NEVec::new(refusing(reason))).and_then(stroked);
+        let outlined = || curves::path(entity, frame, tolerance).map_err(|reason| refusing(reason).into()).and_then(stroked);
         let polygon = |corners: &[Vector3], plane: Affine| {
             let mut points = corners.iter().map(|corner| plane * Point::new(corner.x, corner.y));
-            Region::new(iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).collect::<BezPath>(), FillRule::NonZero, tolerance).map_err(|source| NEVec::new(misshapen(source)))
+            Region::new(iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).collect::<BezPath>(), FillRule::NonZero, tolerance).map_err(|source| misshapen(source).into())
         };
         let hidden = layer.flags.frozen || common.invisible || context.viewport.is_some_and(|viewport| viewport.frozen_layers.contains(&layer.handle));
         match entity {
@@ -405,14 +382,14 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Polyline(_) | EntityType::Polyline3D(_) => match curves::band(entity, frame, tolerance) {
                 Ok(Some(region)) => filled(region),
                 Ok(None) => outlined(),
-                Err(source) => Err(NEVec::new(misshapen(source))),
+                Err(source) => Err(misshapen(source).into()),
             },
             EntityType::Text(text) => lettered(Either::Left(text)),
             EntityType::MText(mtext) => lettered(Either::Right(&**mtext)),
             EntityType::AttributeEntity(attribute) if !attribute.is_visible() => Ok(Vec::new()),
             EntityType::AttributeEntity(attribute) => attribute.embedded_mtext.as_deref().map_or_else(|| lettered(Either::Left(&attributed(attribute))), |mtext| lettered(Either::Right(mtext))),
             EntityType::AttributeDefinition(definition) => lettered(Either::Left(&attributed(&AttributeEntity::from_definition(definition, Some(definition.tag.clone()))))),
-            EntityType::Hatch(hatch) if hatch.gradient_color.is_enabled() => Err(NEVec::new(refusing(Refusal::Gradient))),
+            EntityType::Hatch(hatch) if hatch.gradient_color.is_enabled() => Err(refusing(Refusal::Gradient).into()),
             EntityType::Hatch(hatch) if hatch.is_solid =>
                 Validated::from(curves::boundary(hatch, frame, tolerance, subject)).map2(penned(), |region, pen| piece(vec![Element::Fill { region, color: pen.color, opacity: pen.opacity }])).ok(),
             EntityType::Hatch(hatch) => {
@@ -421,7 +398,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                     let delta = (Affine::rotate(-line.angle) * Point::new(line.offset.x, line.offset.y)).to_vec2();
                     let shift = dashed.as_ref().map_or_default(|&(_, offset)| offset);
                     Family::try_new(Descriptor {
-                        angle: line.angle,
+                        angle: Angle::new::<radian>(line.angle),
                         origin: Point::new(line.base_point.x, line.base_point.y) - Vec2::from_angle(line.angle) * shift,
                         delta,
                         dashes: dashed.map(|(dashes, _)| dashes),
@@ -493,7 +470,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             | EntityType::Solid3D(_)
             | EntityType::Body(_)
             | EntityType::Surface(_) => match document.explode_entity(entity) {
-                [] => Err(NEVec::new(refusing(Refusal::Unsupported))),
+                [] => Err(refusing(Refusal::Unsupported).into()),
                 parts => return Ok(ControlFlow::Break(Expansion { entities: parts, name: None })),
             },
             EntityType::Light(_) | EntityType::Viewport(_) | EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => Ok(Vec::new()),
@@ -507,7 +484,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             | EntityType::Extended(_)
             | EntityType::Unknown(_)
             | EntityType::Ray(_)
-            | EntityType::XLine(_) => Err(NEVec::new(refusing(Refusal::Unsupported))),
+            | EntityType::XLine(_) => Err(refusing(Refusal::Unsupported).into()),
         }
         .map(ControlFlow::Continue)
     };
@@ -523,22 +500,16 @@ pub(crate) fn written(document: &mut CadDocument, space: &str, layers: Vec<pages
         .into_iter()
         .map(|pages::Layer { name, print, view, elements }| -> Result<Handle, NEVec<CadError>> {
             let (off, is_plottable) = (matches!(view, Visibility::Hidden), matches!(print, Visibility::Visible));
-            let handle = if let Some(layer) = document.layers.get_mut(&name) {
-                layer.flags.off = off;
-                layer.is_plottable = is_plottable;
-                layer.handle
-            } else {
-                let handle = document.allocate_handle();
-                document.layers.add_or_replace(Layer { handle, flags: LayerFlags { off, ..LayerFlags::new() }, is_plottable, ..Layer::new(&*name) });
-                handle
-            };
+            let base = document.layers.get(&name).cloned().unwrap_or_else(|| Layer { handle: document.allocate_handle(), ..Layer::new(&*name) });
+            let handle = base.handle;
+            document.layers.add_or_replace(Layer { flags: LayerFlags { off, ..base.flags }, is_plottable, ..base });
             elements
                 .into_iter()
                 .enumerate()
                 .map(|(index, element)| -> Result<(), NEVec<CadError>> {
                     let subject = Subject::Element { space: Arc::clone(&space), layer: Arc::clone(&name), index };
                     entities(document, element, &name, (frame, unit), authoring.tolerance, &subject)?.into_iter().try_for_each(|entity| {
-                        document.add_entity_to_layout(entity, &space).map(|_| ()).map_err(|source| NEVec::new(CadError::Drawing { operation: Operation::Layout(Arc::clone(&space)), source }))
+                        document.add_entity_to_layout(entity, &space).map(|_| ()).map_err(|source| CadError::Drawing { operation: Operation::Layout(Arc::clone(&space)), source }.into())
                     })
                 })
                 .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
@@ -577,10 +548,10 @@ fn entities(
         }
         rasm_drawing::Color::Cmyk(_) | rasm_drawing::Color::Spot { .. } => Err(refusing(Refusal::DeviceColor)),
     };
-    let weighted = |width: Width| {
+    let weighted = |width: PositiveFinite| {
         (u8::MIN..=LineWeight::Default.to_dwg_index())
             .map(LineWeight::from_dwg_index)
-            .filter_map(|weight| weight.millimeters().map(|millimeters| (weight, (millimeters - (*unit * width.into_inner()).get::<millimeter>()).abs())))
+            .filter_map(|weight| weight.millimeters().map(|millimeters| (weight, (millimeters - (*unit * width.get()).get::<millimeter>()).abs())))
             .min_by(|(_, left), (_, right)| left.total_cmp(right))
             .map_or(LineWeight::Default, |(weight, _)| weight)
     };
@@ -614,25 +585,23 @@ fn entities(
                     };
                     let scale = frame.determinant().abs().sqrt();
                     let lengths = curves::signed(&linetype.dashes, offset).into_iter().map(|length| length * scale).collect::<Vec<_>>();
-                    if let Some(entry) = document.line_types.iter().find(|entry| entry.elements.iter().map(|dash| dash.length).eq(lengths.iter().copied())) {
-                        Ok(entry.name.clone())
-                    } else {
-                        let name = lengths.iter().join(" ");
-                        let handle = document.allocate_handle();
-                        let entry = LineType {
-                            handle,
-                            elements: lengths.iter().map(|&length| LineTypeElement { length, complex: None }).collect(),
-                            pattern_length: lengths.iter().map(|length| length.abs()).sum(),
-                            ..LineType::new(name.clone())
-                        };
-                        document.line_types.add(entry).map(|()| name.clone()).map_err(|source| NEVec::new(CadError::Drawing { operation: Operation::Table(name), source }))
+                    match document.line_types.iter().find(|entry| entry.elements.iter().map(|dash| dash.length).eq(lengths.iter().copied())) {
+                        Some(entry) => Ok(entry.name.clone()),
+                        None => {
+                            let name = lengths.iter().join(" ");
+                            let entry = LineType {
+                                handle: document.allocate_handle(),
+                                elements: lengths.iter().map(|&length| LineTypeElement { length, complex: None }).collect(),
+                                pattern_length: lengths.iter().map(|length| length.abs()).sum(),
+                                ..LineType::new(name.clone())
+                            };
+                            document.line_types.add(entry).map(|()| name.clone()).map_err(|source| CadError::Drawing { operation: Operation::Table(name), source }.into())
+                        }
                     }
                 })
                 .transpose()?;
             let weight = weighted(pen.width);
-            let mut path = path.into_inner();
-            path.apply_affine(frame);
-            Ok(curves::curves(&path).into_iter().map(|entity| styled(entity, colored, weight, named.clone())).collect())
+            Ok(curves::curves(&(frame * path.into_inner())).into_iter().map(|entity| styled(entity, colored, weight, named.clone())).collect())
         }
         Element::Fill { region, color, opacity } => {
             let colored = dxf_color(&color, opacity)?;
@@ -643,15 +612,15 @@ fn entities(
             let drawing = frame * *placement;
             let [across_x, across_y, up_x, up_y, _, _] = drawing.as_coeffs();
             let (across, up) = (Vec2::new(across_x, across_y), Vec2::new(up_x, up_y));
-            let reach = f64::EPSILON * 64.0 * across.hypot2();
-            let similar = across.dot(up).abs() <= reach && (across.hypot2() - up.hypot2()).abs() <= reach;
+            let similar = across.dot(up).abs() <= NOISE * across.hypot2() && almost::equal_with(across.hypot2(), up.hypot2(), NOISE);
             let (linear, scale) = similar.then(|| (drawing.with_translation(Vec2::ZERO), drawing.determinant().abs().sqrt())).ok_or_else(|| refusing(Refusal::Skew))?;
             let lines = pattern
                 .families
                 .iter()
                 .map(|family| {
-                    let along = (linear * Point::new(family.angle.cos(), family.angle.sin())).to_vec2();
-                    let (origin, offset) = (drawing * family.origin, linear * (Affine::rotate(family.angle) * family.delta.to_point()));
+                    let angle = family.angle.get::<radian>();
+                    let along = (linear * Point::new(angle.cos(), angle.sin())).to_vec2();
+                    let (origin, offset) = (drawing * family.origin, linear * (Affine::rotate(angle) * family.delta.to_point()));
                     HatchPatternLine {
                         angle: along.atan2(),
                         base_point: Vector2::new(origin.x, origin.y),

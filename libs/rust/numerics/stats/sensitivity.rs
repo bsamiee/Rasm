@@ -14,10 +14,6 @@ use crate::descriptive::symmetric;
 use crate::sampling::{Window, place, sobol};
 use crate::{Bounds, Moment, Sample, StatsError};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Outputs<'space, K, E> = Vec<Result<Sensitivity<'space, K, E>, StatsError>>;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -33,11 +29,10 @@ pub struct Indices {
     pub variance: Variance,
 }
 
-#[derive(Debug, derive_more::AsRef)]
+#[derive(Debug)]
 pub struct Saltelli<'space, K> {
     space: &'space NEBTreeMap<K, Bounds>,
-    #[as_ref]
-    points: DMatrix<f64>,
+    pub mut(self) points: DMatrix<f64>,
 }
 
 impl<'space, K> Saltelli<'space, K> {
@@ -62,7 +57,7 @@ impl<'space, K> Saltelli<'space, K> {
         }
     }
 
-    pub fn indices(&self, outputs: DMatrixView<'_, f64>) -> Result<Outputs<'space, K, Indices>, StatsError>
+    pub fn indices(&self, outputs: DMatrixView<'_, f64>) -> Result<Vec<Result<Sensitivity<'space, K, Indices>, StatsError>>, StatsError>
     where K: Ord + Sync {
         let width = self.space.len().get() + 2;
         grouped(&self.points, outputs, width, &iter::repeat(()), |runs, _| {
@@ -98,11 +93,10 @@ pub struct Effects {
 #[nutype::nutype(validate(greater_or_equal = 2, predicate = |levels| levels.is_multiple_of(2)), derive(Debug, Clone, Copy, PartialEq, Eq))]
 pub struct Levels(u16);
 
-#[derive(Debug, derive_more::AsRef)]
+#[derive(Debug)]
 pub struct Morris<'space, K> {
     space: &'space NEBTreeMap<K, Bounds>,
-    #[as_ref]
-    points: DMatrix<f64>,
+    pub mut(self) points: DMatrix<f64>,
     steps: Box<[(usize, f64)]>,
 }
 
@@ -163,7 +157,7 @@ impl<'space, K> Morris<'space, K> {
         }
     }
 
-    pub fn effects(&self, outputs: DMatrixView<'_, f64>) -> Result<Outputs<'space, K, Effects>, StatsError>
+    pub fn effects(&self, outputs: DMatrixView<'_, f64>) -> Result<Vec<Result<Sensitivity<'space, K, Effects>, StatsError>>, StatsError>
     where K: Ord + Sync {
         let dimensions = self.space.len().get();
         grouped(&self.points, outputs, dimensions + 1, &self.steps.chunks_exact(dimensions), |runs, steps| {
@@ -184,7 +178,7 @@ impl<'space, K> Morris<'space, K> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn grouped<'space, K, X, E, P, M>(points: &DMatrix<f64>, outputs: DMatrixView<'_, f64>, width: usize, partners: &P, estimate: M) -> Result<Outputs<'space, K, E>, StatsError>
+fn grouped<'space, K, X, E, P, M>(points: &DMatrix<f64>, outputs: DMatrixView<'_, f64>, width: usize, partners: &P, estimate: M) -> Result<Vec<Result<Sensitivity<'space, K, E>, StatsError>>, StatsError>
 where
     K: Sync,
     X: Send,
@@ -204,7 +198,7 @@ where
             (!columns.is_empty()).ok_or(StatsError::Degenerate { found: failed, sample: Sample::Groups })?;
             Ok(Sensitivity {
                 dimensions: estimate(&DMatrix::from_iterator(width, columns.len(), columns.iter().flat_map(|&group| runs(group).into_iter().copied())), &paired)?,
-                non_finite: nalgebra::convert::<usize, u64>(failed),
+                non_finite: failed.strict_cast::<u64>(),
             })
         })
         .collect())

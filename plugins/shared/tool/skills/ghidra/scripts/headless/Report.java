@@ -8,62 +8,7 @@ import org.apache.commons.lang3.StringUtils;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public final class Report {
-
-    // --- [RESULTS]
-
-    public sealed interface Result<T> {
-        default <R> Result<R> map(Function<? super T, ? extends R> mapper) {
-            return switch (this) {
-                case Success(var value) -> new Success<>(mapper.apply(value));
-                case Failure(var cause) -> new Failure<>(cause);
-            };
-        }
-
-        default <R> Result<R> flatMap(Function<? super T, Result<R>> mapper) {
-            return switch (this) {
-                case Success(var value) -> mapper.apply(value);
-                case Failure(var cause) -> new Failure<>(cause);
-            };
-        }
-
-        default <U, R> Result<R> zip(
-                Result<U> other, BiFunction<? super T, ? super U, ? extends R> combine) {
-            return switch (this) {
-                case Success(var value) -> other.map(each -> combine.apply(value, each));
-                case Failure(var cause) ->
-                        new Failure<>(
-                                Stream.concat(Stream.of(cause), other.failures())
-                                        .collect(Collectors.joining("\n")));
-            };
-        }
-
-        default Stream<T> values() {
-            return switch (this) {
-                case Success(var value) -> Stream.of(value);
-                case Failure<T> _ -> Stream.empty();
-            };
-        }
-
-        default Stream<String> failures() {
-            return switch (this) {
-                case Success<T> _ -> Stream.empty();
-                case Failure(var cause) -> Stream.of(cause);
-            };
-        }
-    }
-
-    public record Success<T>(T value) implements Result<T> {}
-
-    public record Failure<T>(String cause) implements Result<T> {}
-
-    public static <T> Result<List<T>> all(Stream<Result<T>> results) {
-        List<Result<T>> collected = results.toList();
-        List<String> failures = collected.stream().flatMap(Result::failures).toList();
-        return failures.isEmpty()
-                ? new Success<>(collected.stream().flatMap(Result::values).toList())
-                : new Failure<>(String.join("\n", failures));
-    }
+public record Report(Program program, List<Report.Section> sections, List<String> arguments) {
 
     // --- [SECTIONS]
 
@@ -80,6 +25,13 @@ public final class Report {
                     written.stream().flatMap(String::lines).map("// "::concat).toList());
         }
 
+        public static List<Section> outcomes(
+                String name, String failed, List<? extends Result<String>> results) {
+            return List.of(
+                    rows(name, results.stream().flatMap(Result::values).toList()),
+                    comments(failed, results.stream().flatMap(Result::failures).toList()));
+        }
+
         String counter() {
             return name.toLowerCase(Locale.ROOT) + "=" + count;
         }
@@ -88,8 +40,6 @@ public final class Report {
             return Stream.concat(Stream.of(divider(name)), lines.stream());
         }
     }
-
-    private Report() {}
 
     // --- [LINES]
 
@@ -101,9 +51,7 @@ public final class Report {
         return "// --- [" + name + "]";
     }
 
-    public static String write(
-            Path out, Program program, List<Section> sections, List<String> arguments)
-            throws IOException {
+    public String write(Path out) throws IOException {
         String counts =
                 Stream.concat(
                                 sections.stream().map(Section::counter),
@@ -111,13 +59,20 @@ public final class Report {
                                         .filter(Predicate.not(List::isEmpty))
                                         .map(each -> "args=" + String.join(" ", each)))
                         .collect(Collectors.joining(" "));
-        var index =
-                Stream.of(
-                        divider("INDEX"),
-                        "// %s %s %s"
-                                .formatted(program.getName(), program.getLanguageID(), counts));
+        Iterable<String> lines =
+                () ->
+                        Stream.concat(
+                                        Stream.of(
+                                                divider("INDEX"),
+                                                "// %s %s %s"
+                                                        .formatted(
+                                                                program.getName(),
+                                                                program.getLanguageID(),
+                                                                counts)),
+                                        sections.stream().flatMap(Section::text))
+                                .iterator();
         Files.createDirectories(out.toAbsolutePath().getParent());
-        Files.write(out, Stream.concat(index, sections.stream().flatMap(Section::text)).toList());
+        Files.write(out, lines);
         return "Wrote %s %s".formatted(out, counts);
     }
 }

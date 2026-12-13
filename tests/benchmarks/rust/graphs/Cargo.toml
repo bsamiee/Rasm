@@ -33,6 +33,7 @@ harness = false
 clap                  = { workspace = true }
 criterion             = { workspace = true }
 dugong                = { workspace = true }
+indexmap              = { workspace = true }
 kurbo                 = { workspace = true }
 leiden-rs             = { workspace = true }
 manatee               = { workspace = true }

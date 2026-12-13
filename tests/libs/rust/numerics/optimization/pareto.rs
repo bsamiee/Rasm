@@ -2,6 +2,7 @@ use core::cmp::Ordering;
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
+use itertools::Itertools as _;
 use nalgebra::DMatrix;
 use proptest::prelude::{Just, Strategy, prop_assert, prop_assert_eq, prop_oneof};
 use proptest::property_test;
@@ -32,33 +33,42 @@ fn reference(objectives: &DMatrix<f64>, constraints: &DMatrix<f64>) -> Vec<Rank>
         }
     };
     let predecessors = Vec::from_fn(points, |point| (0..points).filter(|&other| dominates(other, point)).collect::<Vec<_>>());
-    let mut order = (0..points).collect::<Vec<_>>();
-    order.sort_by_key(|&point| predecessors[point].len());
-    let mut fronts = vec![0; points];
-    for point in order {
-        fronts[point] = predecessors[point].iter().map(|&other| fronts[other] + 1).max().unwrap_or_default();
-    }
-    let mut result = Vec::from_fn(points, |point| Rank { point, front: fronts[point], violation: violations[point], crowding: 0.0 });
-    for front in 0..=fronts.iter().copied().max().unwrap_or_default() {
-        let members = (0..points).filter(|&point| fronts[point] == front).collect::<Vec<_>>();
-        for row in 0..objectives.nrows() {
-            let mut sorted = members.iter().copied().filter(|&point| !objectives[(row, point)].is_nan()).collect::<Vec<_>>();
-            sorted.sort_by(|&left, &right| objective_order(objectives[(row, left)], objectives[(row, right)]).then_with(|| tie_break(left, right)).then(left.cmp(&right)));
-            let scale = sorted.iter().map(|&point| objectives[(row, point)].abs()).filter(|magnitude| magnitude.is_finite()).fold(f64::MIN_POSITIVE, f64::max);
-            let normalized = sorted.iter().map(|&point| objectives[(row, point)] / scale).collect::<Vec<_>>();
-            let finite = normalized.iter().copied().filter(|value| value.is_finite());
-            let span = finite.clone().fold(f64::NEG_INFINITY, f64::max) - finite.fold(f64::INFINITY, f64::min);
-            for (slot, &point) in sorted.iter().enumerate() {
-                result[point].crowding += match slot {
-                    0 => f64::INFINITY,
-                    last if last == sorted.len() - 1 => f64::INFINITY,
-                    interior if span > 0.0 => (normalized[interior + 1] - normalized[interior - 1]) / span,
-                    _ => 0.0,
-                };
-            }
-        }
-    }
-    result
+    let fronts = (0..points).sorted_by_key(|&point| predecessors[point].len()).fold(vec![0; points], |fronts, point| {
+        let front = predecessors[point].iter().map(|&other| fronts[other] + 1).max().unwrap_or_default();
+        Vec::from_fn(points, |slot| if slot == point { front } else { fronts[slot] })
+    });
+    let crowding = (0..=fronts.iter().copied().max().unwrap_or_default())
+        .flat_map(|front| {
+            let members = (0..points).filter(|&point| fronts[point] == front).collect::<Vec<_>>();
+            (0..objectives.nrows()).flat_map(move |row| {
+                let sorted = members
+                    .iter()
+                    .copied()
+                    .filter(|&point| !objectives[(row, point)].is_nan())
+                    .sorted_by(|&left, &right| objective_order(objectives[(row, left)], objectives[(row, right)]).then_with(|| tie_break(left, right)).then(left.cmp(&right)))
+                    .collect::<Vec<_>>();
+                let scale = sorted.iter().map(|&point| objectives[(row, point)].abs()).filter(|magnitude| magnitude.is_finite()).fold(f64::MIN_POSITIVE, f64::max);
+                let normalized = sorted.iter().map(|&point| objectives[(row, point)] / scale).collect::<Vec<_>>();
+                let finite = normalized.iter().copied().filter(|value| value.is_finite());
+                let span = finite.clone().fold(f64::NEG_INFINITY, f64::max) - finite.fold(f64::INFINITY, f64::min);
+                sorted
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, &point)| {
+                        let share = match slot {
+                            0 => f64::INFINITY,
+                            last if last == sorted.len() - 1 => f64::INFINITY,
+                            interior if span > 0.0 => (normalized[interior + 1] - normalized[interior - 1]) / span,
+                            _ => 0.0,
+                        };
+                        (point, share)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+        .into_grouping_map()
+        .fold(0.0, |total, _, share| total + share);
+    Vec::from_fn(points, |point| Rank { point, front: fronts[point], violation: violations[point], crowding: crowding.get(&point).copied().unwrap_or_default() })
 }
 
 fn population() -> impl Strategy<Value = (DMatrix<f64>, DMatrix<f64>)> {
@@ -76,12 +86,12 @@ fn ranking_matches_pairwise_domination_dag(#[strategy = population()] population
     let expected = reference(&objectives, &constraints);
     let mut found = rank(objectives.as_view(), Some(constraints.as_view()))?;
     prop_assert!(
-        found.windows(2).all(|pair| pair[0].front < pair[1].front || (pair[0].front == pair[1].front && pair[0].crowding >= pair[1].crowding)),
+        found.array_windows().all(|[before, after]| before.front < after.front || (before.front == after.front && before.crowding >= after.crowding)),
         "ranks must appear by front, then decreasing crowding: {found:?}"
     );
     found.sort_by_key(|member| member.point);
     prop_assert_eq!(found.len(), expected.len());
-    for (got, want) in iter::zip(&found, expected) {
+    iter::zip(&found, expected).try_for_each(|(got, want)| {
         prop_assert_eq!((got.point, got.front, got.violation), (want.point, want.front, want.violation));
         prop_assert!(
             got.crowding.total_cmp(&want.crowding).is_eq() || (got.crowding - want.crowding).abs() <= 1.0e-10,
@@ -90,7 +100,8 @@ fn ranking_matches_pairwise_domination_dag(#[strategy = population()] population
             got.crowding,
             want.crowding
         );
-    }
+        Ok(())
+    })?;
 }
 
 #[test]

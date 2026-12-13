@@ -5,13 +5,13 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use arrow::array::{AsArray as _, BooleanArray};
-use arrow::compute::{CastOptions, cast_with_options};
+use arrow::compute::cast_with_options;
 use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
 use arrow_schema::extension::Uuid;
 use futures::future::OptionFuture;
 use futures::{Stream, StreamExt as _, TryStream, TryStreamExt as _, stream};
-use itertools::Itertools as _;
+use itertools::process_results;
 use newtype_uuid::{TypedUuid, TypedUuidKind};
 use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
 use parquet::arrow::arrow_reader::{ArrowPredicate, ArrowPredicateFn, RowFilter, RowSelection, RowSelector};
@@ -22,12 +22,12 @@ use parquet::basic::{LogicalType, SortOrder};
 use parquet::bloom_filter::Sbbf;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::ParquetMetaData;
-use parquet::file::properties::WriterProperties;
+use parquet::file::properties::{DEFAULT_COERCE_TYPES, WriterProperties};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_arrow::ArrayBuilder;
 
-use crate::{Record, TablesError, rows};
+use crate::{Record, STRICT, TablesError, rows};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -43,18 +43,19 @@ pub struct Scan {
 // --- [WRITES]
 
 pub fn properties(schema: &Schema, settings: Option<&WriterProperties>) -> Result<WriterProperties, TablesError> {
-    let settings = match settings {
-        Some(settings) => return Ok(settings.clone()),
-        None => WriterProperties::default(),
-    };
-    Ok(ArrowSchemaConverter::new()
-        .with_coerce_types(settings.coerce_types())
-        .convert(schema)?
-        .columns()
-        .iter()
-        .filter(|column| column.logical_type_ref() == Some(&LogicalType::Uuid))
-        .fold(settings.into_builder(), |builder, column| builder.set_column_bloom_filter_enabled(column.path().clone(), true))
-        .build())
+    settings.cloned().map_or_else(
+        || {
+            Ok(ArrowSchemaConverter::new()
+                .with_coerce_types(DEFAULT_COERCE_TYPES)
+                .convert(schema)?
+                .columns()
+                .iter()
+                .filter(|column| column.logical_type_ref() == Some(&LogicalType::Uuid))
+                .fold(WriterProperties::builder(), |builder, column| builder.set_column_bloom_filter_enabled(column.path().clone(), true))
+                .build())
+        },
+        Ok,
+    )
 }
 
 pub async fn write<T, W, S, E>(async_writer: W, rows: S, settings: Option<&WriterProperties>) -> Result<ParquetMetaData, E>
@@ -100,55 +101,58 @@ where
 {
     let schema = T::schema();
     let field = schema.fields().find(column).map(|(_, field)| field).filter(|field| field.try_extension_type::<Uuid>().is_ok()).ok_or_else(|| TablesError::KeyColumn { column: column.to_owned() })?;
-    let Some((leaf, _)) = parquet_column(builder.parquet_schema(), builder.schema(), column) else {
-        return read(builder.with_row_groups(Vec::new()));
-    };
-    let metadata = Arc::clone(builder.metadata());
-    let groups = scan.row_groups.unwrap_or_else(|| (0..metadata.num_row_groups()).collect());
-    let row_groups = groups.iter().map(|group| metadata.row_groups().get(*group).ok_or(ParquetError::IndexOutOfBound(*group, metadata.num_row_groups()))).collect::<Result<Vec<_>, _>>()?;
-    let keys = keys.into_iter().map(|key| *key.borrow().as_bytes()).collect::<BTreeSet<_>>();
-    let statistics = StatisticsConverter::from_column_index(leaf, field, metadata.file_metadata().schema_descr())?;
-    let ordered = metadata.file_metadata().column_order(leaf).sort_order() == SortOrder::UNSIGNED;
-    let held = |min: Option<&[u8]>, max: Option<&[u8]>, bloom: Option<&Sbbf>| {
-        let [min, max] = [min, max].map(|bound| bound.filter(|_| ordered));
-        keys.range::<[u8], _>((min.map_or(Bound::Unbounded, Bound::Included), Bound::Unbounded))
-            .take_while(|key| max.is_none_or(|max| key.as_slice() <= max))
-            .any(|key| bloom.is_none_or(|bloom| bloom.check(key.as_slice())))
-    };
-    let [mins, maxes] = [StatisticsConverter::row_group_mins, StatisticsConverter::row_group_maxes].try_map(|bounds| bounds(&statistics, row_groups.iter().copied()))?;
-    let pages = metadata.page_index().map(Arc::as_ref);
-    let (builder, selectors) = stream::iter(iter::zip(iter::zip(&groups, &row_groups), iter::zip(mins.as_fixed_size_binary(), maxes.as_fixed_size_binary())))
-        .map(Ok::<_, TablesError>)
-        .try_fold((builder, Vec::new()), async |(mut reader, mut selectors), ((group, row_group), (min, max))| {
-            let rows = usize::try_from(row_group.num_rows()).map_err(ParquetError::from)?;
-            let bloom = OptionFuture::from(held(min, max, None).then(|| reader.get_row_group_column_bloom_filter(*group, leaf))).await.transpose()?;
-            match (bloom.filter(|bloom| held(min, max, bloom.as_ref())), pages) {
-                (Some(bloom), Some(pages))
-                    if pages.offset_index(*group, leaf).is_some()
-                        && let Some(counts) = statistics.data_page_row_counts(pages, metadata.row_groups(), iter::once(group))? =>
-                {
-                    let [page_mins, page_maxes] = [StatisticsConverter::data_page_mins, StatisticsConverter::data_page_maxes].try_map(|bounds| bounds(&statistics, pages, iter::once(group)))?;
-                    iter::zip(iter::zip(page_mins.as_fixed_size_binary(), page_maxes.as_fixed_size_binary()), counts.values())
-                        .map(|((page_min, page_max), count)| usize::try_from(*count).map(|row_count| RowSelector { row_count, skip: !held(page_min, page_max, bloom.as_ref()) }))
-                        .process_results(|spans| selectors.extend(spans))
-                        .map_err(ParquetError::from)?;
-                }
-                (bloom, _) => selectors.push(RowSelector { row_count: rows, skip: bloom.is_none() }),
-            }
-            Ok((reader, selectors))
-        })
-        .await?;
-    let selection = RowSelection::from(selectors);
-    let keys = keys.into_iter().collect::<HashSet<_>>();
-    let target = field.data_type().clone();
-    let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [leaf]), move |batch: RecordBatch| {
-        let options = CastOptions { safe: false, ..CastOptions::default() };
-        Ok(cast_with_options(batch.column(0), &target, &options)?.as_fixed_size_binary().iter().map(|key| key.map(|key| keys.contains(key))).collect::<BooleanArray>())
-    });
-    read(
-        builder
-            .with_row_groups(groups)
-            .with_row_selection(scan.selection.map(|caller| caller.intersection(&selection)).unwrap_or(selection))
-            .with_row_filter(RowFilter::new(iter::once::<Box<dyn ArrowPredicate>>(Box::new(predicate)).chain(scan.filter.into_iter().flat_map(RowFilter::into_predicates)).collect())),
-    )
+    match parquet_column(builder.parquet_schema(), builder.schema(), column) {
+        None => read(builder.with_row_groups(Vec::new())),
+        Some((leaf, _)) => {
+            let metadata = Arc::clone(builder.metadata());
+            let groups = scan.row_groups.unwrap_or_else(|| (0..metadata.num_row_groups()).collect());
+            let row_groups = groups.iter().map(|group| metadata.row_groups().get(*group).ok_or(ParquetError::IndexOutOfBound(*group, metadata.num_row_groups()))).try_collect::<Vec<_>>()?;
+            let keys = keys.into_iter().map(|key| *key.borrow().as_bytes()).collect::<BTreeSet<_>>();
+            let statistics = StatisticsConverter::from_column_index(leaf, field, metadata.file_metadata().schema_descr())?;
+            let ordered = metadata.file_metadata().column_order(leaf).sort_order() == SortOrder::UNSIGNED;
+            let held = |min: Option<&[u8]>, max: Option<&[u8]>, bloom: Option<&Sbbf>| {
+                let [min, max] = [min, max].map(|bound| bound.filter(|_| ordered));
+                keys.range::<[u8], _>((min.map_or(Bound::Unbounded, Bound::Included), Bound::Unbounded))
+                    .take_while(|key| max.is_none_or(|max| key.as_slice() <= max))
+                    .any(|key| bloom.is_none_or(|bloom| bloom.check(key.as_slice())))
+            };
+            let [mins, maxes] = [StatisticsConverter::row_group_mins, StatisticsConverter::row_group_maxes].try_map(|bounds| bounds(&statistics, row_groups.iter().copied()))?;
+            let pages = metadata.page_index().map(Arc::as_ref);
+            let (builder, selectors) = stream::iter(iter::zip(iter::zip(&groups, &row_groups), iter::zip(mins.as_fixed_size_binary(), maxes.as_fixed_size_binary())))
+                .map(Ok::<_, TablesError>)
+                .try_fold((builder, Vec::new()), async |(mut reader, mut selectors), ((group, row_group), (min, max))| {
+                    let rows = usize::try_from(row_group.num_rows()).map_err(ParquetError::from)?;
+                    let bloom = OptionFuture::from(held(min, max, None).then(|| reader.get_row_group_column_bloom_filter(*group, leaf))).await.transpose()?;
+                    match (bloom.filter(|bloom| held(min, max, bloom.as_ref())), pages) {
+                        (Some(bloom), Some(pages))
+                            if pages.offset_index(*group, leaf).is_some()
+                                && let Some(counts) = statistics.data_page_row_counts(pages, metadata.row_groups(), iter::once(group))? =>
+                        {
+                            let [page_mins, page_maxes] = [StatisticsConverter::data_page_mins, StatisticsConverter::data_page_maxes].try_map(|bounds| bounds(&statistics, pages, iter::once(group)))?;
+                            process_results(
+                                iter::zip(iter::zip(page_mins.as_fixed_size_binary(), page_maxes.as_fixed_size_binary()), counts.values())
+                                    .map(|((page_min, page_max), count)| usize::try_from(*count).map(|row_count| RowSelector { row_count, skip: !held(page_min, page_max, bloom.as_ref()) })),
+                                |spans| selectors.extend(spans),
+                            )
+                            .map_err(ParquetError::from)?;
+                        }
+                        (bloom, _) => selectors.push(RowSelector { row_count: rows, skip: bloom.is_none() }),
+                    }
+                    Ok((reader, selectors))
+                })
+                .await?;
+            let selection = RowSelection::from(selectors);
+            let keys = keys.into_iter().collect::<HashSet<_>>();
+            let target = field.data_type().clone();
+            let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [leaf]), move |batch: RecordBatch| {
+                Ok(cast_with_options(batch.column(0), &target, &STRICT)?.as_fixed_size_binary().iter().map(|key| key.map(|key| keys.contains(key))).collect::<BooleanArray>())
+            });
+            read(
+                builder
+                    .with_row_groups(groups)
+                    .with_row_selection(scan.selection.map(|caller| caller.intersection(&selection)).unwrap_or(selection))
+                    .with_row_filter(RowFilter::new(iter::once::<Box<dyn ArrowPredicate>>(Box::new(predicate)).chain(scan.filter.into_iter().flat_map(RowFilter::into_predicates)).collect())),
+            )
+        }
+    }
 }

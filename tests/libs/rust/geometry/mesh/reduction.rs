@@ -9,6 +9,7 @@ use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use rasm_mesh::{Cloud, MeshError, Operation, Reduction, Refinement, Simplifier, export, measure, reduce, reduce_points, refine, simplify};
 use rstest::rstest;
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::fixtures::{Failure, Missing, make_box};
@@ -22,7 +23,7 @@ fn simplify_collapses_subdivided_flat_cube_preserving_exact_volume() -> Result<(
     let (dense_mesh, _) = export(&dense)?;
     assert!(dense_mesh.indices().len() > 12, "subdivided cube has more than the minimum 12 triangles");
 
-    let cleaned = simplify(&dense, Some(StrictlyPositiveFinite::try_from(1.0e-4)?), None)?.ok_or(Failure::Missing(Missing::Simplified))?;
+    let cleaned = simplify(&dense, Some(as_const!(StrictlyPositiveFinite, 1.0e-4)), None)?.ok_or(Failure::Missing(Missing::Simplified))?;
     let (clean_mesh, _) = export(&cleaned)?;
     assert_eq!(clean_mesh.indices().len(), 12, "flat cube simplifies back to 12 triangles");
     assert_abs_diff_eq!(measure(&cleaned).mass_properties.mass(), 8.0, epsilon = 1.0e-9);
@@ -40,8 +41,9 @@ fn reduce_respects_locked_vertex_and_error_bound(#[case] simplifier: Simplifier,
         dense_mesh.vertices().iter().enumerate().find(|(_, vertex)| vertex.x > 0.1 && vertex.x < 1.9 && vertex.y > 0.1 && vertex.y < 1.9).ok_or(Failure::Missing(Missing::InteriorFaceVertex))?;
     let (reduced, error) = reduce(
         Reduction { target_error: Some(StrictlyPositiveFinite::try_from(limit)?), triangles: 24, simplifier },
-        |index| {
-            if index == locked { SimplifyVertex::Lock } else { SimplifyVertex::None }
+        |index| match index {
+            vertex if vertex == locked => SimplifyVertex::Lock,
+            _ => SimplifyVertex::None,
         },
         &dense_mesh,
     )?

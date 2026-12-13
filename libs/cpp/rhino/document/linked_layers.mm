@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <bit>
 #include <expected>
 #include <functional>
@@ -20,9 +16,8 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto look_of(const ON_Layer& layer) -> rasm_rhino_layer_look {
-    const auto color = layer.Color();
     return {
-        .color = {.argb = 0xFF000000U | (static_cast<std::uint32_t>(color.Red()) << 16U) | (static_cast<std::uint32_t>(color.Green()) << 8U) | static_cast<std::uint32_t>(color.Blue())},
+        .color = {.argb = argb_of(layer.Color()) | 0xFF000000U},
         .linetype_index = layer.LinetypeIndex(),
         .visible = static_cast<std::uint8_t>(layer.IsVisible()),
         .reserved = {},

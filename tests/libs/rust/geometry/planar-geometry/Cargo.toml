@@ -19,7 +19,6 @@ geo                  = { workspace = true }
 geo-types            = { workspace = true }
 itertools            = { workspace = true }
 nalgebra             = { workspace = true }
-nonempty-collections = { workspace = true }
 proptest             = { workspace = true }
 rasm-planar-geometry = { workspace = true }
 rstest               = { workspace = true }

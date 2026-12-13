@@ -43,19 +43,20 @@
 <style>
 /* Layout: one reading column of 72rem, figures break out to full width inside overflow-x scrollers */
 :root {
-    --bg: #f3f4f7;
-    --surface: #ffffff;
-    --sunk: #e9ebf0;
-    --fg: #15171c;
-    --muted: #596070;
-    --line: #d3d7df;
-    --person: #b8532f;
-    --person-soft: #f6e4dc;
-    --model: #4b44d6;
-    --model-soft: #e4e3fb;
-    --engine: #6b7383;
-    --engine-soft: #e6e8ec;
-    --stage: #dfe2e8;
+    color-scheme: light dark;
+    --bg: light-dark(#f3f4f7, #0e1014);
+    --surface: light-dark(#ffffff, #161920);
+    --sunk: light-dark(#e9ebf0, #1d2129);
+    --fg: light-dark(#15171c, #e6e8ed);
+    --muted: light-dark(#596070, #9aa1af);
+    --line: light-dark(#d3d7df, #2a2f3a);
+    --person: light-dark(#b8532f, #ec9373);
+    --person-soft: light-dark(#f6e4dc, #3a241c);
+    --model: light-dark(#4b44d6, #9690ff);
+    --model-soft: light-dark(#e4e3fb, #252347);
+    --engine: light-dark(#6b7383, #8d96a7);
+    --engine-soft: light-dark(#e6e8ec, #232832);
+    --stage: light-dark(#dfe2e8, #262b35);
     --term-bg: #13151a;
     --term-panel: #1b1e25;
     --term-line: #2c303a;
@@ -77,40 +78,8 @@
     --step-3: 2.125rem;
     --radius: 6px;
 }
-@media (prefers-color-scheme: dark) {
-    :root:not([data-theme='light']) {
-        --bg: #0e1014;
-        --surface: #161920;
-        --sunk: #1d2129;
-        --fg: #e6e8ed;
-        --muted: #9aa1af;
-        --line: #2a2f3a;
-        --person: #ec9373;
-        --person-soft: #3a241c;
-        --model: #9690ff;
-        --model-soft: #252347;
-        --engine: #8d96a7;
-        --engine-soft: #232832;
-        --stage: #262b35;
-        color-scheme: dark;
-    }
-}
-:root[data-theme='dark'] {
-    --bg: #0e1014;
-    --surface: #161920;
-    --sunk: #1d2129;
-    --fg: #e6e8ed;
-    --muted: #9aa1af;
-    --line: #2a2f3a;
-    --person: #ec9373;
-    --person-soft: #3a241c;
-    --model: #9690ff;
-    --model-soft: #252347;
-    --engine: #8d96a7;
-    --engine-soft: #232832;
-    --stage: #262b35;
-    color-scheme: dark;
-}
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
 body {
     background: var(--bg);
     color: var(--fg);

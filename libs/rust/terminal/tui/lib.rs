@@ -1,4 +1,4 @@
-#![feature(control_flow_into_value, error_reporter, integer_casts, lock_value_accessors, nonpoison_mutex, panic_update_hook, sync_nonpoison, try_blocks_heterogeneous)]
+#![feature(control_flow_into_value, current_thread_id, error_reporter, integer_casts, lock_value_accessors, nonpoison_mutex, panic_update_hook, sync_nonpoison, try_blocks_heterogeneous)]
 
 use core::num::NonZero;
 use core::ops::ControlFlow;
@@ -40,8 +40,6 @@ use crate::session::{Held, Session};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub type Effects<P> = UnboundedSender<LocalBoxStream<'static, Result<<P as Program>::Item, <P as Program>::Error>>>;
-
 pub trait Program {
     type Action: Clone + fmt::Display;
     type Item: 'static;
@@ -53,7 +51,7 @@ pub trait Program {
 
     fn keys(&self) -> &[Binding<Self::Action>] { &[] }
 
-    fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &Effects<Self>) -> ControlFlow<Result<(), Self::Error>>;
+    fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &UnboundedSender<LocalBoxStream<'static, Result<Self::Item, Self::Error>>>) -> ControlFlow<Result<(), Self::Error>>;
 
     fn view(&mut self, frame: &mut Frame<'_>, area: Rect, styles: &Styles);
 }
@@ -132,79 +130,71 @@ where
         tui_logger::set_buffer_depth(P::HISTORY.get());
         task::spawn_blocking(move || {
             io::stdout().is_terminal().ok_or_else(|| NEVec::new(P::Error::from(ScreenError::Detached)))?;
-            let Either::Left((started, _)) = executor::block_on(select(pin!(start(invocation)), signals.next())) else {
-                return Ok(ExitCode::TempFail);
-            };
-            let (program, items) = started?;
-            let mut ticks = time::interval(
-                const {
-                    assert!(!P::REFRESH.is_zero(), "refresh period is zero, set `Program::REFRESH` to a nonzero duration");
-                    P::REFRESH
-                },
-            );
-            ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            let owner = thread::current().id();
-            let hooked = Arc::clone(&held);
-            panic::update_hook(move |hook, info| {
-                (cfg!(panic = "abort") || thread::current().id() == owner)
-                    .then(|| session::left(P::MODES, &hooked))
-                    .into_iter()
-                    .flatten()
-                    .for_each(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "terminal release failed"));
-                hook(info);
-            });
-            let entering = try bikeshed io::Result<Terminal<CrosstermBackend<io::Stdout>>> {
-                session::entered(P::MODES, &held)?;
-                Terminal::new(CrosstermBackend::new(io::stdout()))?
-            };
-            let (effects, requested) = mpsc::unbounded();
-            let delivered = |item: Result<P::Item, P::Error>| item.map(Input::Item).map_err(Either::Right);
-            let mut inputs = pin!(
-                stream::select(
-                    EventStream::new().map(|event| event.map(Input::Event).map_err(Either::Left)),
-                    stream::select(
-                        stream::select(items.map(delivered).chain(stream::once(future::ready(Ok(Input::End)))), requested.flatten_unordered(None).map(delivered)),
-                        IntervalStream::new(ticks).map(|instant| Ok(Input::Tick(instant.into_std()))),
-                    ),
-                )
-                .take_until(signals.next())
-                .ready_chunks(BATCH)
-            );
-            let (failures, stepped, filter) = match entering {
-                Err(source) => (vec![P::Error::from(session::failed(Operation::Enter)(source))], level, filter),
-                Ok(terminal) => {
-                    let Session {
-                        level: stepped,
-                        filter,
-                        #[cfg(unix)]
-                        held: _,
-                        failures,
-                        ..
-                    } = executor::block_on_stream(inputs.as_mut())
-                        .try_fold(
-                            Session {
-                                terminal,
-                                program,
-                                pane: None,
-                                level,
-                                logs: TuiWidgetState::new().set_default_display_level(level),
-                                filter,
-                                effects,
-                                #[cfg(unix)]
-                                held: Arc::clone(&held),
-                                failures: Vec::new(),
-                            },
-                            |session, batch| session::batched(session, batch, &styles),
+            match executor::block_on(select(pin!(start(invocation)), signals.next())) {
+                Either::Right(_) => Ok(ExitCode::TempFail),
+                Either::Left((started, _)) => {
+                    let (program, items) = started?;
+                    let mut ticks = time::interval(
+                        const {
+                            assert!(!P::REFRESH.is_zero(), "refresh period is zero, set `Program::REFRESH` to a nonzero duration");
+                            P::REFRESH
+                        },
+                    );
+                    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                    let owner = thread::current_id();
+                    let hooked = Arc::clone(&held);
+                    panic::update_hook(move |hook, info| {
+                        (cfg!(panic = "abort") || thread::current_id() == owner)
+                            .then(|| session::left(P::MODES, &hooked))
+                            .into_iter()
+                            .flatten()
+                            .for_each(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "terminal release failed"));
+                        hook(info);
+                    });
+                    let entering = try bikeshed io::Result<Terminal<CrosstermBackend<io::Stdout>>> {
+                        session::entered(P::MODES, &held)?;
+                        Terminal::new(CrosstermBackend::new(io::stdout()))?
+                    };
+                    let (effects, requested) = mpsc::unbounded();
+                    let delivered = |item: Result<P::Item, P::Error>| item.map(Input::Item).map_err(Either::Right);
+                    let mut inputs = pin!(
+                        stream::select(
+                            EventStream::new().map(|event| event.map(Input::Event).map_err(Either::Left)),
+                            stream::select(
+                                stream::select(items.map(delivered).chain(stream::once(future::ready(Ok(Input::End)))), requested.flatten_unordered(None).map(delivered)),
+                                IntervalStream::new(ticks).map(|instant| Ok(Input::Tick(instant.into_std()))),
+                            ),
                         )
-                        .into_value();
-                    (failures, stepped, filter)
+                        .take_until(signals.next())
+                        .ready_chunks(BATCH)
+                    );
+                    let failures = match entering {
+                        Err(source) => vec![P::Error::from(session::failed(Operation::Enter)(source))],
+                        Ok(terminal) =>
+                            executor::block_on_stream(inputs.as_mut())
+                                .try_fold(
+                                    Session {
+                                        terminal,
+                                        program,
+                                        pane: None,
+                                        level,
+                                        logs: TuiWidgetState::new().set_default_display_level(level),
+                                        filter: filter.clone(),
+                                        effects,
+                                        #[cfg(unix)]
+                                        held: Arc::clone(&held),
+                                        failures: Vec::new(),
+                                    },
+                                    |session, batch| session::batched(session, batch, &styles),
+                                )
+                                .into_value()
+                                .failures,
+                    };
+                    session::reloaded(&filter, level);
+                    let status = if inputs.get_ref().is_stopped() { ExitCode::TempFail } else { ExitCode::Ok };
+                    iter::chain(failures, session::left(P::MODES, &held).map(P::Error::from)).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(status), Err)
                 }
-            };
-            if stepped != level {
-                session::reloaded(&filter, level);
             }
-            let status = if inputs.get_ref().is_stopped() { ExitCode::TempFail } else { ExitCode::Ok };
-            iter::chain(failures, session::left(P::MODES, &held).map(P::Error::from)).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(status), Err)
         })
         .await
         .unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()))

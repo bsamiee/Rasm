@@ -344,7 +344,7 @@ where C: Column
     fn serialize_as<S>(source: &C::Quantity, serializer: S) -> Result<S::Ok, S::Error>
     where S: Serializer {
         let value = C::value(*source);
-        let exact = (DECIMALS..=f64::DIGITS as usize).map(|places| format!("{value:.places$}")).find(|text| text.parse().is_ok_and(|stated| C::quantity(stated) == *source));
+        let exact = (DECIMALS..=f64::DIGITS.strict_cast::<usize>()).map(|places| format!("{value:.places$}")).find(|text| text.parse().is_ok_and(|stated| C::quantity(stated) == *source));
         serializer.serialize_str(&exact.unwrap_or_else(|| value.to_string()))
     }
 }
@@ -483,7 +483,7 @@ where R: io::Read {
     let (years, records) = if runs(&records).nth(1).is_none() {
         (None, records)
     } else {
-        let years = records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).collect::<Result<_, _>>()?;
+        let years = records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).try_collect::<Vec<_>>()?;
         let start = |record: &Hour| zone.to_datetime(record.interval.start);
         let within = |record: &Hour| {
             let local = start(record);
@@ -492,7 +492,7 @@ where R: io::Read {
         let cycles = records
             .chunk_by(|earlier, later| within(earlier) <= within(later))
             .scan(None, |previous: &mut Option<i16>, cycle| {
-                let first = previous.map_or_else(|| start(&cycle[0]).year(), |year| year.saturating_add(1));
+                let first = previous.map_or_else(|| start(&cycle[0]).year(), |year| year + 1);
                 let year = if cycle.iter().any(|record| matches!(within(record), (2, 29, _))) {
                     (first..=civil::Date::MAX.year()).find(|&year| civil::Date::new(year, 2, 29).is_ok()).unwrap_or(first)
                 } else {
@@ -502,7 +502,7 @@ where R: io::Read {
                 Some((year, cycle.len()))
             })
             .collect_vec();
-        let normalized = iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).collect::<Result<_, _>>()?;
+        let normalized = iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).try_collect::<Vec<_>>()?;
         (Some(years), normalized)
     };
     Ok(Epw { station, design, periods, ground, daylight_saving, holidays, comments, weekday, years, hours: Hours::try_new(Place { position, elevation, zone }, records)? })
@@ -534,7 +534,7 @@ where W: io::Write {
     .ok()?;
     refused(years.as_ref().filter(|years| years.len() != series.len()).map(|years| Refusal::Years { stated: years.len(), hours: series.len() }))?;
     let rows = iter::zip(series, years.iter().flatten().copied().map(Some).chain(iter::repeat(None)))
-        .map(|(record, year)| {
+        .map(|(record, year)| -> Result<_, jiff::Error> {
             let before = offset.to_datetime(record.interval.end).checked_sub(minute)?;
             Ok(transferred!(Row {
                 year: year.unwrap_or_else(|| before.year()),
@@ -547,7 +547,7 @@ where W: io::Write {
                 present_weather: record.present_weather.unwrap_or([9; 9]).iter().join(""),
             } from record))
         })
-        .collect::<Result<Vec<_>, jiff::Error>>()?;
+        .try_collect::<Vec<_>>()?;
     let date: fn(&Row) -> String = match runs(series).exactly_one() {
         Ok(([first, .., last], _)) if offset.to_datetime(first.interval.start).year() != offset.to_datetime(last.interval.start).year() =>
             |Row { year, month, day, .. }| format!("{month}/{day}/{year}"),

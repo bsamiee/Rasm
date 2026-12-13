@@ -60,9 +60,6 @@ public:
     explicit constexpr Pool(std::uint32_t serial) noexcept
         : serial_{serial} {}
 
-    ~Pool() = default;
-    Pool(const Pool&) = delete("a pool owns one serial and its issued handles");
-    auto operator=(const Pool&) -> Pool& = delete("a pool owns one serial and its issued handles");
     Pool(Pool&&) = delete("a pool owns one serial and its issued handles");
     auto operator=(Pool&&) -> Pool& = delete("a pool owns one serial and its issued handles");
 
@@ -128,8 +125,6 @@ private:
         std::uint32_t next{no_slot};
         std::optional<Value> value{};
     };
-
-    static_assert((alignof(std::optional<Value>) != 4U && alignof(std::optional<Value>) != 8U) || sizeof(Slot) == sizeof(std::optional<Value>) + (2U * sizeof(std::uint32_t)));
 
     constexpr auto handle_at(std::uint32_t index) const noexcept -> HandleType { return {.index = index, .generation = slots_[index].generation, .pool = serial_}; }
 

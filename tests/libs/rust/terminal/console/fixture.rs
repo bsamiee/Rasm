@@ -80,10 +80,6 @@ enum Row {
     Partial(Partial),
 }
 
-impl Row {
-    fn named(id: usize, text: &str) -> Self { Self::Named { id, label: text.to_owned() } }
-}
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -112,8 +108,9 @@ fn main() -> ExitCode {
         |_| Builder::new_current_thread(),
         async |invocation| {
             let Arguments { scenario, count, text } = invocation.args;
+            let named = |id, label: &str| Row::Named { id, label: label.to_owned() };
             let rows = match scenario {
-                Scenario::Rows | Scenario::Held => Vec::from_fn(count, |id| Ok(Row::named(id, &text))),
+                Scenario::Rows | Scenario::Held => Vec::from_fn(count, |id| Ok(named(id, &text))),
                 Scenario::Nested => vec![Ok(Row::Nested(Nested {
                     title: "梁",
                     dimension: Detail { height: 42, units: "mm" },
@@ -132,8 +129,8 @@ fn main() -> ExitCode {
                 .into_iter()
                 .map(|values| Ok(Row::Map(values)))
                 .collect(),
-                Scenario::Partial => vec![Ok(Row::named(1, "before")), Ok(Row::Partial(Partial)), Ok(Row::named(3, "after"))],
-                Scenario::ItemFailure => vec![Ok(Row::named(1, "before")), Err(Failure::Item), Ok(Row::named(3, "after"))],
+                Scenario::Partial => vec![Ok(named(1, "before")), Ok(Row::Partial(Partial)), Ok(named(3, "after"))],
+                Scenario::ItemFailure => vec![Ok(named(1, "before")), Err(Failure::Item), Ok(named(3, "after"))],
             };
             Ok(stream::iter(rows).chain(stream::pending().take(usize::from(matches!(scenario, Scenario::Held)))))
         },

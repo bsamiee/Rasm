@@ -2,6 +2,7 @@
 
 #include <CoreFoundation/CFRunLoop.h>
 #include <dispatch/dispatch.h>
+#include <os/lock.h>
 
 #include <atomic>
 #include <concepts>
@@ -10,6 +11,8 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <type_traits>
 #include <utility>
 
 #include "rhino/core/boundary.hpp"
@@ -18,6 +21,22 @@
 namespace rasm::rhino {
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+struct Unfair_lock {
+    template <typename Work>
+        requires std::invocable<Work&>
+    auto run(Work work) const noexcept(std::is_nothrow_invocable_v<Work&>) {
+        const std::scoped_lock guard{*this};
+        return work();
+    }
+
+    auto lock() const noexcept -> void { os_unfair_lock_lock(&gate_); }
+
+    auto unlock() const noexcept -> void { os_unfair_lock_unlock(&gate_); }
+
+private:
+    mutable os_unfair_lock gate_{OS_UNFAIR_LOCK_INIT};
+};
 
 class Protected_region {
 public:
@@ -28,11 +47,8 @@ public:
 
     public:
         Retire_node() noexcept = default;
-        Retire_node(const Retire_node&) = delete("Retire_node sits in the intrusive retirement queue by address");
         Retire_node(Retire_node&&) = delete("Retire_node sits in the intrusive retirement queue by address");
-        auto operator=(const Retire_node&) -> Retire_node& = delete("Retire_node sits in the intrusive retirement queue by address");
         auto operator=(Retire_node&&) -> Retire_node& = delete("Retire_node sits in the intrusive retirement queue by address");
-        ~Retire_node() noexcept = default;
 
     private:
         std::shared_ptr<Retire_node> held_{};

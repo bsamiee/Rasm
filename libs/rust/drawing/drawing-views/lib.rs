@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, default_field_values, deref_patterns)]
+#![feature(cmp_minmax, default_field_values, deref_patterns, integer_casts, iterator_try_collect)]
 
 use core::cmp::Ordering;
 use core::iter;
@@ -92,7 +92,7 @@ impl View {
         tolerance: StrictlyPositiveFinite,
         token: Option<&CancelToken>,
     ) -> Result<Self, NEVec<ViewsError>> {
-        let frame = Frame::new(eye, projection).map_err(NEVec::new)?;
+        let frame = Frame::new(eye, projection)?;
         let prepare = |index: usize, body: Body| -> Result<Option<Prepared>, ViewsError> {
             (!cancel::is_cancelled(token)).ok_or(ViewsError::Cancelled)?;
             let refused = move |source| ViewsError::Mesh { body: index, source };
@@ -119,16 +119,21 @@ impl View {
         };
         let bodies = bodies.into_par_iter().enumerate().filter(|_| !cancel::is_cancelled(token)).filter_map(|(index, body)| prepare(index, body).transpose()).collect::<Validated<Vec<_>, _>>().ok()?;
         let renumbered = |error: ProximityError| {
-            let ProximityError::NonFinite { indices } = error else {
-                return ViewsError::from(error);
-            };
-            ViewsError::from(ProximityError::NonFinite { indices: indices.into_nonempty_iter().map(|index| bodies[index].body).collect() })
+            ViewsError::from(match error {
+                ProximityError::NonFinite { indices } => ProximityError::NonFinite { indices: indices.into_nonempty_iter().map(|index| bodies[index].body).collect() },
+                error @ (ProximityError::Capacity { .. }
+                | ProximityError::Pose { .. }
+                | ProximityError::Compound { .. }
+                | ProximityError::Unsupported { .. }
+                | ProximityError::Unfitted { .. }
+                | ProximityError::Tree(_)) => error,
+            })
         };
         let assembly = Assembly::new(BvhBuildStrategy::Ploc, bodies.iter().map(|prepared| (Isometry3::identity(), SharedShape(Arc::<TriMesh>::clone(&prepared.mesh)))))
             .map_err(|errors| errors.into_nonempty_iter().map(renumbered).collect::<NEVec<_>>())?;
         let scene = Scene { bodies, assembly: Arc::new(assembly) };
-        (!cancel::is_cancelled(token)).ok_or(NEVec::new(ViewsError::Cancelled))?;
-        outline(&frame, &scene, crease, tolerance).map(|lines| Self { frame, scene, lines, crease, tolerance }).map_err(NEVec::new)
+        (!cancel::is_cancelled(token)).ok_or(ViewsError::Cancelled)?;
+        Ok(Self { lines: outline(&frame, &scene, crease, tolerance)?, frame, scene, crease, tolerance })
     }
 }
 
@@ -168,6 +173,10 @@ pub enum ViewsError {
     Cancelled,
 }
 
+impl From<ViewsError> for NEVec<ViewsError> {
+    fn from(error: ViewsError) -> Self { Self::new(error) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
@@ -195,7 +204,10 @@ fn depth(frame: &Frame, point: &Point3<f64>) -> f64 { frame.plane.inverse_transf
 fn outline(frame: &Frame, scene: &Scene, crease: Deflection, tolerance: StrictlyPositiveFinite) -> Result<Lines, ViewsError> {
     let cuts = |prepared: &Prepared| -> Vec<Feature> {
         let reach = tolerance.get();
-        let side = |offset: f64| if offset.abs() <= reach { Ordering::Equal } else { offset.total_cmp(&0.0) };
+        let side = |offset: f64| match offset {
+            offset if offset.abs() <= reach => Ordering::Equal,
+            offset => offset.total_cmp(&0.0),
+        };
         prepared
             .mesh
             .bvh()
@@ -210,8 +222,8 @@ fn outline(frame: &Frame, scene: &Scene, crease: Deflection, tolerance: Strictly
                 });
                 corners
                     .iter()
-                    .circular_tuple_windows()
-                    .filter_map(|(&(from, before), &(to, after))| match (side(before), side(after)) {
+                    .circular_array_windows()
+                    .filter_map(|[&(from, before), &(to, after)]| match (side(before), side(after)) {
                         (Ordering::Equal, _) => Some(from),
                         (Ordering::Less, Ordering::Greater) => Some(from.lerp(&to, before / (before - after))),
                         (Ordering::Greater, Ordering::Less) => Some(to.lerp(&from, after / (after - before))),

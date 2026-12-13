@@ -1,7 +1,9 @@
-use core::{assert_matches, iter};
+use core::cmp::Ordering;
+use core::iter;
 use std::collections::BTreeSet;
 
 use itertools::{Either, Itertools as _};
+use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use proptest::prelude::Just;
@@ -9,69 +11,53 @@ use proptest::property_test;
 use rasm_dependency_graph::{DependencyError, cycles, evaluation};
 use rstest::rstest;
 
+use crate::{Failure, Missing};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn canonical_cycle(cycle: &[NodeIndex]) -> Vec<usize> {
-    let raw: Vec<usize> = cycle.iter().copied().map(NodeIndex::index).collect();
-    let Some(min_pos) = raw.iter().enumerate().min_by_key(|&(_, &val)| val).map(|(pos, _)| pos) else {
-        return Vec::new();
-    };
-    iter::chain(&raw[min_pos..], &raw[..min_pos]).copied().collect()
+    cycle.iter().position_min().map_or_else(Vec::new, |start| iter::chain(&cycle[start..], &cycle[..start]).map(|node| node.index()).collect())
 }
 
 fn brute_force_simple_cycles(graph: &StableDiGraph<(), ()>) -> BTreeSet<Vec<usize>> {
-    fn dfs(graph: &StableDiGraph<(), ()>, start: usize, current: usize, path: &mut Vec<usize>, out: &mut BTreeSet<Vec<usize>>) {
-        for next in graph.neighbors(NodeIndex::new(current)) {
-            let next_id = next.index();
-            match next_id.cmp(&start) {
-                core::cmp::Ordering::Equal => {
-                    out.insert(path.clone());
-                }
-                core::cmp::Ordering::Greater if !path.contains(&next_id) => {
-                    path.push(next_id);
-                    dfs(graph, start, next_id, path, out);
-                    path.pop();
-                }
-                _ => (),
-            }
-        }
+    fn closed(graph: &StableDiGraph<(), ()>, path: &[usize], current: usize) -> Vec<Vec<usize>> {
+        graph
+            .neighbors(NodeIndex::new(current))
+            .map(NodeIndex::index)
+            .flat_map(|next| match next.cmp(&path[0]) {
+                Ordering::Equal => vec![path.to_vec()],
+                Ordering::Greater if !path.contains(&next) => closed(graph, &[path, &[next]].concat(), next),
+                Ordering::Greater | Ordering::Less => Vec::new(),
+            })
+            .collect()
     }
-    let mut found = BTreeSet::new();
-    for node in graph.node_indices() {
-        let start = node.index();
-        let mut path = vec![start];
-        dfs(graph, start, start, &mut path, &mut found);
-    }
-    found
+    graph.node_indices().map(NodeIndex::index).flat_map(|start| closed(graph, &[start], start)).collect()
 }
 
 #[rstest]
 #[case::self_loop(1, &[(0, 0)], vec![vec![0]])]
 #[case::three_cycle(3, &[(0, 1), (1, 2), (2, 0)], vec![vec![0, 1, 2]])]
 #[case::two_disjoint_cyclic_sccs(5, &[(0, 1), (1, 0), (2, 3), (3, 4), (4, 2)], vec![vec![0, 1], vec![2, 3, 4]])]
-fn evaluation_refuses_every_cyclic_component_with_closed_paths(#[case] count: usize, #[case] edges: &[(usize, usize)], #[case] expected: Vec<Vec<usize>>) {
-    let mut graph = StableDiGraph::<(), ()>::new();
-    let nodes: Vec<NodeIndex> = iter::repeat_with(|| graph.add_node(())).take(count).collect();
-    graph.extend_with_edges(edges.iter().map(|&(source, target)| (nodes[source], nodes[target])));
-    let outcome = evaluation(graph.clone());
-    let Err(DependencyError::Cycle { paths }) = outcome else {
-        assert_matches!(outcome, Err(DependencyError::Cycle { .. }), "cyclic graph must be refused");
-        return;
-    };
-    let mut reported = BTreeSet::new();
+fn evaluation_refuses_every_cyclic_component_with_closed_paths(#[case] count: usize, #[case] edges: &[(usize, usize)], #[case] expected: Vec<Vec<usize>>) -> Result<(), Failure> {
+    let graph = StableDiGraph::<(), ()>::from_elements(iter::repeat_n(Element::Node { weight: () }, count).chain(edges.iter().map(|&(source, target)| Element::Edge { source, target, weight: () })));
+    let paths = match evaluation(graph.clone()) {
+        Err(DependencyError::Cycle { paths }) => Ok(paths),
+        _ => Err(Failure::Missing(Missing::CycleRefusal)),
+    }?;
     assert_eq!(paths.len().get(), expected.len(), "one reported cycle per cyclic SCC");
-    for cycle in paths {
-        let Either::Left(vertices) = cycle else {
-            assert_matches!(cycle, Either::Left(_), "cycle reports concrete path");
-            return;
-        };
-        reported.insert(vertices.iter().map(|node| node.index()).collect::<BTreeSet<_>>());
-        for (source, target) in vertices.iter().circular_tuple_windows() {
-            assert!(graph.contains_edge(*source, *target), "edge {source:?} -> {target:?} exists in graph");
-        }
-    }
+    let reported = paths
+        .into_iter()
+        .map(|cycle| match cycle {
+            Either::Left(vertices) => {
+                vertices.iter().circular_array_windows().for_each(|[source, target]| assert!(graph.contains_edge(*source, *target), "edge {source:?} -> {target:?} exists in graph"));
+                Ok(vertices.iter().map(|node| node.index()).collect::<BTreeSet<_>>())
+            }
+            Either::Right(_) => Err(Failure::Missing(Missing::CyclePath)),
+        })
+        .try_collect::<BTreeSet<_>>()?;
     let expected = expected.into_iter().map(|members| members.into_iter().collect::<BTreeSet<_>>()).collect::<BTreeSet<_>>();
     assert_eq!(reported, expected, "every distinct cyclic component is reported");
+    Ok(())
 }
 
 #[test]
@@ -113,15 +99,10 @@ fn tear_prefers_keeping_high_cost_edges_over_low_cost_edges() {
 fn simple_cycles_match_brute_force_enumeration(
     #[strategy = (1_usize..=5).prop_flat_map(|count| (Just(count), proptest::collection::vec(proptest::bool::weighted(0.35), count * count)))] (count, adj): (usize, Vec<bool>),
 ) {
-    let mut graph = StableDiGraph::<(), ()>::new();
-    let nodes: Vec<NodeIndex> = iter::repeat_with(|| graph.add_node(())).take(count).collect();
-    for source in 0..count {
-        for target in 0..count {
-            if adj[source * count + target] {
-                graph.add_edge(nodes[source], nodes[target], ());
-            }
-        }
-    }
+    let graph = StableDiGraph::<(), ()>::from_elements(
+        iter::repeat_n(Element::Node { weight: () }, count)
+            .chain((0..count).cartesian_product(0..count).zip(&adj).filter(|&(_, &linked)| linked).map(|((source, target), _)| Element::Edge { source, target, weight: () })),
+    );
     let found = cycles::simple(&graph).map(|cycle| canonical_cycle(&cycle)).sorted().collect_vec();
     let expected = brute_force_simple_cycles(&graph).into_iter().collect::<Vec<_>>();
     proptest::prop_assert_eq!(found, expected, "Johnson simple cycles match brute-force oracle");
@@ -131,15 +112,10 @@ fn simple_cycles_match_brute_force_enumeration(
 fn tear_preserves_edges_and_partitions_nodes_by_original_scc(
     #[strategy = (1_usize..=7).prop_flat_map(|count| (Just(count), proptest::collection::vec(proptest::option::weighted(0.3, 1_u32..100), count * count)))] (count, weights): (usize, Vec<Option<u32>>),
 ) {
-    let mut graph = StableDiGraph::<(), u32>::new();
-    let nodes: Vec<NodeIndex> = iter::repeat_with(|| graph.add_node(())).take(count).collect();
-    for source in 0..count {
-        for target in 0..count {
-            if let Some(weight) = weights[source * count + target] {
-                graph.add_edge(nodes[source], nodes[target], weight);
-            }
-        }
-    }
+    let graph = StableDiGraph::<(), u32>::from_elements(
+        iter::repeat_n(Element::Node { weight: () }, count)
+            .chain((0..count).cartesian_product(0..count).zip(&weights).filter_map(|((source, target), &weight)| weight.map(|weight| Element::Edge { source, target, weight }))),
+    );
     let stored = graph.edge_references().map(|edge| (edge.source(), edge.target(), *edge.weight())).sorted().collect_vec();
     let reachable = (0..count)
         .map(|source| {
@@ -149,7 +125,7 @@ fn tear_preserves_edges_and_partitions_nodes_by_original_scc(
         })
         .collect_vec();
     let expected = (0..count)
-        .map(|source| (0..count).filter(|&target| reachable[source] & (1 << target) != 0 && reachable[target] & (1 << source) != 0).map(|target| nodes[target]).collect::<BTreeSet<_>>())
+        .map(|source| (0..count).filter(|&target| reachable[source] & (1 << target) != 0 && reachable[target] & (1 << source) != 0).map(NodeIndex::new).collect::<BTreeSet<_>>())
         .collect::<BTreeSet<_>>();
     let torn = cycles::tear(graph, |&cost| cost);
     let partitioned = torn.blocks.iter().map(|block| block.members.iter().copied().collect::<BTreeSet<_>>()).collect::<BTreeSet<_>>();
@@ -158,10 +134,11 @@ fn tear_preserves_edges_and_partitions_nodes_by_original_scc(
     let restored =
         torn.evaluation.edge_references().map(|edge| (edge.source(), edge.target(), *edge.weight())).chain(torn.blocks.iter().flat_map(|block| block.torn.iter().copied())).sorted().collect_vec();
     proptest::prop_assert_eq!(restored, stored, "every weighted edge is either kept or torn");
-    for block in &torn.blocks {
+    torn.blocks.iter().try_for_each(|block| {
         let members: BTreeSet<NodeIndex> = block.members.iter().copied().collect();
-        for &(source, target, _) in &block.torn {
+        block.torn.iter().try_for_each(|&(source, target, _)| {
             proptest::prop_assert!(members.contains(&source) && members.contains(&target), "every torn edge lies inside its SCC block");
-        }
-    }
+            Ok(())
+        })
+    })?;
 }

@@ -13,6 +13,7 @@ import { Argument, Command, Flag } from 'effect/cli';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { InfraError } from '#/errors';
+import { Fleet } from '#/fleet';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -90,15 +91,16 @@ const stacks = Command.make(
         const { stackName, program, env } = yield* Option.match(config, {
             onNone: () => infrastructureStacks[action],
             onSome: Effect.fnUntraced(function* (file) {
-                const [{ hostingStack }, published, rows] = yield* Effect.all(
+                const [{ hostingStack }, published, rows, { cloudflare }] = yield* Effect.all(
                     [
                         Effect.tryPromise({ try: () => import('#/hosting'), catch: InfraError.from({ _tag: 'Unloadable' }, 'hosting program') }),
                         deploy ? Effect.asSome(readPublished) : Effect.succeedNone,
                         deploy ? Effect.flatMap(read('deploy'), Schema.decodeEffect(Hosted)).pipe(Effect.map(cloudEnv)) : Effect.flatMap(read('dev'), Schema.decodeEffect(Rows([]))),
+                        Fleet.read,
                     ],
                     { concurrency: 'unbounded' },
                 );
-                const plan = yield* hostingStack(resolve(file), published, rows);
+                const plan = yield* hostingStack(resolve(file), published, { ...rows, CLOUDFLARE_ACCOUNT_ID: cloudflare.accountId });
                 return { ...plan, env: deploy ? rows : yield* localBackend };
             }),
         });

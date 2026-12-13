@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(default_field_values, deref_patterns, iterator_try_collect)]
 
 use std::sync::Arc;
 
@@ -8,10 +8,10 @@ use nonempty_collections::NEVec;
 use parlance::{FontFamily, GenericFamily};
 use rasm_drafting::notation::{Decimal, Increment, Subdivision};
 use rasm_drafting::{Arrowhead, DraftingError, Head, IncludedAngle, IncludedAngleError, Lettering, Style, Terminator, Typesetter, leaders};
-use rasm_drawing::{Color, Element, GlyphRun, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError, Width, WidthError};
+use rasm_drawing::{Color, Element, GlyphRun, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError};
 use rust_decimal::Decimal as Dec;
-use typed_floats::InvalidNumber;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::{InvalidNumber, as_const};
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::millimeter;
@@ -67,8 +67,6 @@ enum Failure {
     #[error(transparent)]
     FontFace(#[from] ttf_parser::FaceParsingError),
     #[error(transparent)]
-    Width(#[from] WidthError),
-    #[error(transparent)]
     PositiveLength(#[from] PositiveLengthError),
     #[error(transparent)]
     Resolution(#[from] ResolutionError),
@@ -119,27 +117,27 @@ fn test_typesetter() -> Result<Typesetter, Failure> {
     Ok(Typesetter::new(blobs, generics, [])?)
 }
 
-fn black_pen(width: f64) -> Result<Pen, Failure> { Ok(Pen { width: Width::try_new(width)?, color: Color::Srgb(OpaqueColor::<Srgb>::new([0.0, 0.0, 0.0])), .. }) }
+fn black_pen(width: f64) -> Result<Pen, Failure> { Ok(Pen { width: PositiveFinite::new(width)?, color: Color::Srgb(OpaqueColor::<Srgb>::new([0.0, 0.0, 0.0])), .. }) }
 
 fn default_style() -> Result<Style, Failure> {
     let pen = black_pen(0.25)?;
     let head = Head::Arrow { angle: IncludedAngle::try_new(Angle::new::<degree>(20.0))?, arrowhead: Arrowhead::Filled };
-    let terminator = Terminator { size: Width::try_new(2.5)?, head, pen: pen.clone() };
-    let lettering = Lettering { family: FontFamily::Single(GenericFamily::SansSerif.into()), size: StrictlyPositiveFinite::new(2.5)?, color: pen.color.clone(), .. };
+    let terminator = Terminator { size: as_const!(PositiveFinite, 2.5), head, pen: pen.clone() };
+    let lettering = Lettering { family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 2.5), color: pen.color.clone(), .. };
     let linear =
         rasm_drafting::notation::Linear::Decimal { unit: rasm_drafting::notation::Unit::<Length>::new::<millimeter>(), decimal: Decimal { increment: Increment::try_new(Dec::new(1, 1))?, .. }, .. };
     let angular = rasm_drafting::notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: Decimal { increment: Increment::try_new(Dec::ONE)?, .. } };
     Ok(Style {
         pen,
         lettering,
-        gap: Width::try_new(0.75)?,
+        gap: as_const!(PositiveFinite, 0.75),
         linear,
         angular,
-        dimension: rasm_drafting::dimensions::Style { terminator: terminator.clone(), overshoot: Width::try_new(1.5)?, .. },
-        leader: leaders::Style { terminator: terminator.clone(), landing: Width::try_new(3.0)? },
+        dimension: rasm_drafting::dimensions::Style { terminator: terminator.clone(), overshoot: as_const!(PositiveFinite, 1.5), .. },
+        leader: leaders::Style { terminator: terminator.clone(), landing: as_const!(PositiveFinite, 3.0) },
         arrow: terminator,
         unit: PositiveLength::try_new(Length::new::<millimeter>(1.0))?,
-        tolerance: StrictlyPositiveFinite::new(1.0e-3)?,
+        tolerance: as_const!(StrictlyPositiveFinite, 1.0e-3),
     })
 }
 

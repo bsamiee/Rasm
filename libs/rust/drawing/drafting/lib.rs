@@ -1,21 +1,21 @@
-#![feature(array_try_map, cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, float_conversions, integer_casts, map_try_insert)]
+#![feature(array_try_map, cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, float_conversions, integer_casts, iterator_try_collect, mut_restriction)]
 
 use core::borrow::Borrow;
 use core::f64::consts::FRAC_1_SQRT_2;
-use core::iter;
+use core::{fmt, iter};
 use std::sync::Arc;
 
 use color::{AlphaColor, Srgb};
 use imagesize::{ImageError, ImageSize};
 use kurbo::{Affine, BezPath, Circle, Line, ParamCurve as _, ParamCurveArclen as _, ParamCurveDeriv as _, PathEl, PathSeg, Point, Rect, Shape, Size, Triangle, Vec2};
 use linesweeper::{BinaryOp, FillRule};
-use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _, nev};
+use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use parlance::{FontFamily, FontFeature, ParseFontFamilyError};
-use rasm_drawing::{Anchor, Baseline, Color, Element, FontStyle, FontWeight, Linetype, LineworkError, Path, Pen, Placement, PositiveLength, Region, Width, regions, transform};
+use rasm_drawing::{Anchor, Baseline, Color, Element, FontStyle, FontWeight, Linetype, LineworkError, Path, Pen, Placement, PositiveLength, Region, regions, transform};
 use skrifa::ScaleError;
 use strict_num::NormalizedF64;
-use typed_floats::tf64::StrictlyPositiveFinite;
-use typed_floats::{InvalidNumber, tf32};
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::{InvalidNumber, as_const, tf32};
 use uom::si::angle::radian;
 use uom::si::f64::{Angle, Length};
 use uom::si::ratio::ratio;
@@ -108,7 +108,7 @@ pub enum Head {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Terminator {
-    pub size: Width,
+    pub size: PositiveFinite,
     pub head: Head,
     pub pen: Pen,
 }
@@ -118,9 +118,9 @@ pub struct Lettering {
     pub family: FontFamily<'static>,
     pub size: StrictlyPositiveFinite,
     pub weight: FontWeight = FontWeight::NORMAL,
-    pub width: tf32::StrictlyPositiveFinite = const { tf32::StrictlyPositiveFinite::new(parlance::FontWidth::NORMAL.ratio()).ok().unwrap() },
+    pub width: tf32::StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::NORMAL.ratio()),
     pub style: FontStyle = FontStyle::Normal,
-    pub line_height: Option<Width> = None,
+    pub line_height: Option<PositiveFinite> = None,
     pub features: Vec<FontFeature> = Vec::new(),
     pub color: Color,
     pub opacity: NormalizedF64 = NormalizedF64::ONE,
@@ -130,7 +130,7 @@ pub struct Lettering {
 pub struct Style {
     pub pen: Pen,
     pub lettering: Lettering,
-    pub gap: Width,
+    pub gap: PositiveFinite,
     pub linear: notation::Linear,
     pub angular: notation::Angular,
     pub dimension: dimensions::Style,
@@ -168,13 +168,8 @@ pub struct Graphics {
 impl FromIterator<Self> for Graphics {
     fn from_iter<I>(iter: I) -> Self
     where I: IntoIterator<Item = Self> {
-        iter.into_iter()
-            .reduce(|Self { mut elements, mut masks }, part| {
-                elements.extend(part.elements);
-                masks.extend(part.masks);
-                Self { elements, masks }
-            })
-            .unwrap_or_default()
+        let (elements, masks): (Vec<_>, Vec<_>) = iter.into_iter().map(|Self { elements, masks }| (elements, masks)).unzip();
+        Self { elements: elements.into_iter().flatten().collect(), masks: masks.into_iter().flatten().collect() }
     }
 }
 
@@ -219,7 +214,7 @@ pub enum DraftingError {
 }
 
 impl From<DraftingError> for NEVec<DraftingError> {
-    fn from(value: DraftingError) -> Self { nev![value] }
+    fn from(value: DraftingError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -291,7 +286,7 @@ fn terminated(terminator: &Terminator, head: Head, tip: Point, toward: Vec2, tol
     (toward.is_finite() && toward != Vec2::ZERO).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
     let basis = oriented(tip, toward);
     let Terminator { size, pen, .. } = terminator;
-    let length = size.into_inner();
+    let length = size.get();
     let accuracy = tolerance.get();
     let solid = |shape: BezPath| filled(basis * shape, FillRule::NonZero, pen.color.clone(), pen.opacity, tolerance);
     let outlined = |shape: BezPath| stroked(basis * shape, pen, None);
@@ -325,7 +320,7 @@ fn tangent(segment: PathSeg, parameter: f64) -> Option<Vec2> {
         PathSeg::Quad(_) | PathSeg::Cubic(_) => {
             let first = segment.to_cubic().deriv();
             let second = first.deriv();
-            let side = if parameter >= 1.0 { -1.0 } else { 1.0 };
+            let side = (parameter >= 1.0).then_some(-1.0).unwrap_or(1.0);
             [first.eval(parameter).to_vec2(), second.eval(parameter).to_vec2() * side, (second.p1 - second.p0)].into_iter().find(|direction| *direction != Vec2::ZERO)?
         }
     };
@@ -352,7 +347,7 @@ fn tipped(terminator: &Terminator, head: Head, segments: impl IntoIterator<Item 
     let accuracy = tolerance.get();
     let measured = measured(segments, accuracy);
     let length = measured.last().map_or_default(|&(_, _, to)| to);
-    let [tip, base] = [0.0, terminator.size.into_inner().max(accuracy).min(length)].map(|at| station(&measured, at, accuracy).map(|(segment, parameter)| segment.eval(parameter)));
+    let [tip, base] = [0.0, terminator.size.get().max(accuracy).min(length)].map(|at| station(&measured, at, accuracy).map(|(segment, parameter)| segment.eval(parameter)));
     let (tip, base) = tip.zip(base).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
     terminated(terminator, head, tip, tip - base, tolerance)
 }
@@ -375,10 +370,13 @@ pub fn bounds(graphics: &Graphics, frame: Affine) -> Rect {
         .unwrap_or_default()
 }
 
-fn graduated<I>(typesetter: &mut Typesetter, style: &Style, basis: Affine, size: Size, ticks: I, (direction, anchor, baseline): (Vec2, Anchor, Baseline)) -> Result<Graphics, NEVec<DraftingError>>
-where I: IntoIterator<Item = (f64, Option<String>)> {
+fn graduated<I, T>(typesetter: &mut Typesetter, style: &Style, basis: Affine, size: Size, ticks: I, (direction, anchor, baseline): (Vec2, Anchor, Baseline)) -> Result<Graphics, NEVec<DraftingError>>
+where
+    I: IntoIterator<Item = (f64, Option<T>)>,
+    T: fmt::Display,
+{
     let accuracy = style.tolerance.get();
-    let gap = style.gap.into_inner();
+    let gap = style.gap.get();
     let Size { width: length, height: thickness } = size;
     let ticks = ticks.into_iter().collect::<Vec<_>>();
     let outline = iter::chain(
@@ -389,7 +387,7 @@ where I: IntoIterator<Item = (f64, Option<String>)> {
     let labels = ticks
         .into_iter()
         .filter_map(|(position, content)| {
-            content.map(|content| text::labelled(typesetter, style, &Label { content: content.into(), .. }, basis * Point::new(position, gap.mul_add(2.0, thickness)), direction, anchor, baseline))
+            content.map(|content| text::labelled(typesetter, style, &Label { content: content.to_string().into(), .. }, basis * Point::new(position, gap.mul_add(2.0, thickness)), direction, anchor, baseline))
         })
         .map(validated)
         .collect::<Validated<Graphics, _>>();
@@ -406,8 +404,12 @@ fn located(placement: Placement, at: Point, angle: Angle) -> (Point, Vec2) { (*p
 fn oriented(origin: Point, direction: Vec2) -> Affine { Affine::rotate(direction.atan2()).then_translate(origin.to_vec2()) }
 
 fn readable(direction: Vec2) -> Vec2 {
-    let upright = if direction.x.abs() <= direction.y.abs() * (f64::EPSILON * 64.0) { direction.y <= 0.0 } else { direction.x > 0.0 };
-    if upright { direction } else { -direction }
+    let vertical = direction.x.abs() <= direction.y.abs() * (f64::EPSILON * 64.0);
+    match direction {
+        Vec2 { y, .. } if vertical && y <= 0.0 => direction,
+        Vec2 { x, .. } if !vertical && x > 0.0 => direction,
+        flipped => -flipped,
+    }
 }
 
 const fn fraction(anchor: Anchor) -> f64 {
@@ -419,8 +421,14 @@ const fn fraction(anchor: Anchor) -> f64 {
 }
 
 fn polyline(points: impl IntoIterator<Item = Point>) -> BezPath {
-    let mut points = points.into_iter();
-    iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).collect()
+    points
+        .into_iter()
+        .enumerate()
+        .map(|(index, point)| match index {
+            0 => PathEl::MoveTo(point),
+            _ => PathEl::LineTo(point),
+        })
+        .collect()
 }
 
 fn edges(sizes: impl IntoIterator<Item = f64>) -> impl Iterator<Item = f64> {

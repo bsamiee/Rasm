@@ -7,7 +7,6 @@ use core::range::RangeInclusive;
 
 use biquad::{Biquad as _, Coefficients, DirectForm2Transposed, Errors, Hertz, ToHertz as _, Type};
 use itertools::Itertools as _;
-use nalgebra::convert;
 use ndarray::{Array1, Axis, Slice};
 use num_complex::Complex;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
@@ -92,7 +91,7 @@ where I: IntoIterator<Item: Borrow<Stage>> {
                 Some(_) => f64::INFINITY,
                 None => 0.0,
             };
-            let pad = (decay + convert::<usize, f64>(sections.len() * 2)).to_int_saturating::<usize>().min(length - 1);
+            let pad = (decay + (sections.len() * 2) as f64).to_int_saturating::<usize>().min(length - 1);
             let extended = signal
                 .first()
                 .into_iter()
@@ -148,7 +147,7 @@ pub fn bank(series: &Series, fraction: NonZero<u8>, span: Band, order: NonZero<u
                 series,
             })
         })
-        .collect::<Result<Vec<_>, _>>()
+        .collect()
 }
 
 fn gain<'section, I>(sections: I, cycles: f64) -> Complex<f64>
@@ -187,7 +186,7 @@ where I: IntoIterator<Item: Borrow<Stage>> {
             let odd = |order: NonZero<u8>| !order.get().is_multiple_of(2);
             let prototype = |pair: Type<f64>, cutoff: Frequency, order: NonZero<u8>, real: fn(Coefficients<f64>) -> Coefficients<f64>| {
                 let f0 = cutoff.get::<hertz>();
-                poles(order).map(|pole| designed(pair, f0, -0.5 / pole.re, 1.0)).chain(odd(order).then(|| designed(Type::SinglePoleLowPass, f0, 0.5, 1.0).map(real))).collect::<Result<Vec<_>, _>>()
+                poles(order).map(|pole| designed(pair, f0, -0.5 / pole.re, 1.0)).chain(odd(order).then(|| designed(Type::SinglePoleLowPass, f0, 0.5, 1.0).map(real))).try_collect::<Vec<_>>()
             };
             let resonances = |band: Band, order: NonZero<u8>, mapped: fn(Complex<f64>) -> Complex<f64>| {
                 let [low, high] = [band.start, band.last].map(|edge| bilinear * (PI * edge.get::<hertz>() / fs).tan());
@@ -236,7 +235,7 @@ where I: IntoIterator<Item: Borrow<Stage>> {
                     let base = designed(Type::HighPass, low, 0.5, 1.0)?;
                     let rest = iter::once(designed(Type::LowPass, high, 0.5, 1.0))
                         .chain(singles.iter().map(|&pole| designed(Type::SinglePoleLowPass, pole, 0.5, 1.0).map(complement)))
-                        .collect::<Result<Vec<_>, _>>()?;
+                        .try_collect::<Vec<_>>()?;
                     Ok(iter::once(scaled(base, gain(iter::once(&base).chain(&rest), REFERENCE / fs).norm().recip())).chain(rest).collect())
                 }
             }

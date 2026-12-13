@@ -1,3 +1,5 @@
+use core::num::FpCategory;
+
 use average::{Estimate as _, Merge, Variance};
 use datasketches::tdigest::{TDigest, TDigestMut};
 use rayon::iter::{FromParallelIterator, IntoParallelIterator, ParallelIterator as _};
@@ -32,14 +34,13 @@ impl From<Summary> for TDigest {
 impl Extend<f64> for Summary {
     fn extend<T>(&mut self, iter: T)
     where T: IntoIterator<Item = f64> {
-        for value in iter {
-            if value.is_finite() {
+        iter.into_iter().for_each(|value| match value.classify() {
+            FpCategory::Nan | FpCategory::Infinite => self.non_finite += 1,
+            FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
                 self.moments.add(value);
                 self.digest.update(value);
-            } else {
-                self.non_finite += 1;
             }
-        }
+        });
     }
 }
 

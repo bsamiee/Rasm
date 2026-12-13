@@ -9,7 +9,7 @@
 
 namespace rasm::rhino::scene {
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Margin {
     ON_2dPoint at;
@@ -18,7 +18,7 @@ struct Margin {
     double reach;
 };
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto sample(const Reader& reader, const rasm_rhino_rail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
 

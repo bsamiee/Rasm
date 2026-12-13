@@ -15,7 +15,6 @@ path = "main.rs"
 [dev-dependencies]
 approx                 = { workspace = true }
 biquad                 = { workspace = true }
-nalgebra               = { workspace = true }
 ndarray                = { workspace = true }
 ndarray-conv           = { workspace = true }
 num-complex            = { workspace = true }

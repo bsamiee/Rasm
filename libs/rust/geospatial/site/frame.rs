@@ -40,18 +40,13 @@ pub enum Anchor {
     Site { position: Position, elevation: Elevation },
 }
 
-#[derive(Debug, Clone, PartialEq, derive_more::AsRef)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
-    #[as_ref]
-    crs: Crs,
-    #[as_ref]
-    isometry: Isometry3<f64>,
-    #[as_ref]
-    scale: Vector3<f64>,
-    #[as_ref]
-    factors: Factors,
-    #[as_ref]
-    elevation: Elevation,
+    pub mut(self) crs: Crs,
+    pub mut(self) isometry: Isometry3<f64>,
+    pub mut(self) scale: Vector3<f64>,
+    pub mut(self) factors: Factors,
+    pub mut(self) elevation: Elevation,
 }
 
 impl Frame {

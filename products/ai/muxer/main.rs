@@ -1,6 +1,7 @@
-#![feature(default_field_values, deref_patterns, error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
+#![feature(default_field_values, deref_patterns, error_reporter, iterator_try_collect, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
 #![cfg_attr(windows, feature(windows_by_handle))]
 
+use core::future::ready;
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::collections::BTreeMap;
@@ -16,7 +17,8 @@ use axum::extract::{Request, State};
 use axum::response::{IntoResponse as _, Json};
 use axum::routing::get;
 use clap::Parser;
-use futures::{StreamExt as _, stream};
+use futures::future::OptionFuture;
+use futures::{FutureExt as _, Stream, StreamExt as _, stream};
 use http::Method;
 use http::uri::Authority;
 use jiff::Timestamp;
@@ -25,7 +27,7 @@ use moka::future::Cache;
 use nonempty_collections::NEVec;
 use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rasm_cli::{CommandError, CommandOperation, Invocation, Signals};
+use rasm_cli::{CommandError, CommandOperation, Invocation};
 use rasm_http::HttpError;
 use rasm_telemetry::metrics;
 use rasm_telemetry::process::Program;
@@ -120,65 +122,11 @@ struct Daemon {
     tasks: TaskTracker,
 }
 
-impl Daemon {
-    fn router(self: Arc<Self>, closing: CancellationToken) -> Router {
-        let snapshot = async |State(daemon): State<Arc<Self>>| {
-            let readings = daemon.memory.as_ref().map_or_default(|read| read());
-            let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
-            let servers = BTreeMap::from_iter(daemon.proxies.iter()).into_values().map(|proxy| {
-                let status = proxy.status();
-                let memory = memory(status.launch.pid);
-                Server { status, memory }
-            });
-            let own = process::id();
-            Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
-        };
-        let forward = async move |State(daemon): State<Arc<Self>>, command: Command, request: Request| {
-            let created = async {
-                let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
-                let proxy = Proxy::new(command.clone(), daemon.idle, daemon.bound, daemon.stopping.child_token()).await;
-                drop(daemon.tasks.spawn(Arc::clone(&proxy).run().instrument(span)));
-                proxy
-            };
-            let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
-            let proxy = entry.value();
-            daemon.requested.notify_one();
-            let method = request.method().clone();
-            let response = proxy.http.handle(request).await.map(Body::new);
-            if entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0 {
-                daemon.proxies.invalidate(&command).await;
-                proxy.stopping.cancel();
-            }
-            match method {
-                Method::GET => response.map(|stream| Body::from_stream(stream.into_data_stream().take_until(closing.cancelled_owned()))),
-                _ => response,
-            }
-        };
-        Router::new().route("/", get(snapshot)).fallback(forward).with_state(self)
-    }
-
-    async fn superseded(&self) {
-        const CHECK: Duration = Duration::from_secs(5);
-        loop {
-            self.requested.notified().await;
-            let servers = stream::iter(self.proxies.iter()).for_each_concurrent(None, async |(_, proxy)| proxy.refresh().await);
-            let ((), current) = tokio::join!(servers, Binary::read(self.build.path.clone()));
-            match current {
-                Ok(current) if current != self.build => {
-                    return tracing::info!("executable replaced, exiting for the service manager to start the new build");
-                }
-                Ok(_) => {}
-                Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "executable unread"),
-            }
-            time::sleep(CHECK).await;
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn run(invocation: Invocation<Cli>, signals: Signals) -> Result<(), MuxerError> {
+async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), MuxerError> {
     const GRACE: Duration = Duration::from_secs(10);
+    const CHECK: Duration = Duration::from_secs(5);
     let Invocation { args: Cli { listen, idle }, executable, .. } = invocation;
     let build = Binary::read(executable).await.map_err(|source| CommandError::Io { operation: CommandOperation::Executable, source })?;
     let home = dirs::home_dir().ok_or(MuxerError::Home)?;
@@ -211,7 +159,53 @@ async fn run(invocation: Invocation<Cli>, signals: Signals) -> Result<(), MuxerE
         daemon.tasks.close();
         daemon.tasks.wait().await;
     };
-    Ok(rasm_http::serve(listeners, |closing| Arc::clone(&daemon).router(closing), daemon.superseded(), drain, signals, GRACE).await?)
+    let router = |closing: CancellationToken| {
+        let snapshot = async |State(daemon): State<Arc<Daemon>>| {
+            let readings = daemon.memory.as_ref().map_or_default(|read| read());
+            let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
+            let servers = BTreeMap::from_iter(daemon.proxies.iter()).into_values().map(|proxy| {
+                let status = proxy.status();
+                let memory = memory(status.launch.pid);
+                Server { status, memory }
+            });
+            let own = process::id();
+            Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
+        };
+        let forward = async move |State(daemon): State<Arc<Daemon>>, command: Command, request: Request| {
+            let created = async {
+                let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
+                let proxy = Proxy::new(command.clone(), daemon.idle, daemon.bound, daemon.stopping.child_token()).await;
+                drop(daemon.tasks.spawn(Arc::clone(&proxy).run().instrument(span)));
+                proxy
+            };
+            let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
+            let proxy = entry.value();
+            daemon.requested.notify_one();
+            let method = request.method().clone();
+            let response = proxy.http.handle(request).await.map(Body::new);
+            let refused = entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0;
+            OptionFuture::from(refused.then(|| async {
+                daemon.proxies.invalidate(&command).await;
+                proxy.stopping.cancel();
+            }))
+            .await;
+            match method {
+                Method::GET => response.map(|stream| Body::from_stream(stream.into_data_stream().take_until(closing.cancelled_owned()))),
+                _ => response,
+            }
+        };
+        Router::new().route("/", get(snapshot)).fallback(forward).with_state(Arc::clone(&daemon))
+    };
+    let round = async |()| {
+        daemon.requested.notified().await;
+        let servers = stream::iter(daemon.proxies.iter()).for_each_concurrent(None, async |(_, proxy)| proxy.refresh().await);
+        let ((), current) = tokio::join!(servers, Binary::read(daemon.build.path.clone()));
+        let replaced = current.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "executable unread")).is_ok_and(|current| current != daemon.build);
+        replaced.then(|| tracing::info!("executable replaced, exiting for the service manager to start the new build"));
+        replaced
+    };
+    let rounds = stream::once(ready(Duration::ZERO)).chain(stream::repeat(CHECK)).then(time::sleep);
+    Ok(rasm_http::serve(listeners, router, rounds.then(round).any(ready).map(drop), drain, signals, GRACE).await?)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

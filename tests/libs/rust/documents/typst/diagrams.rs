@@ -88,7 +88,6 @@ totally_invalid_mermaid_keyword ???
         })
         .collect::<String>();
     assert!(text.contains("totally_invalid_mermaid_keyword ???"), "invalid Mermaid must remain raw, got {text}");
-    assert_matches!(&compilation.errors, [TypesetError::Diagram { path, source }]
-        if path.get_without_slash().starts_with("main.") && matches!(source.as_ref(), RenderError::Parse(_) | RenderError::NoDiagram));
+    assert_matches!(&compilation.errors, [TypesetError::Diagram { path, source: RenderError::Parse(_) | RenderError::NoDiagram }] if path.get_without_slash().starts_with("main."));
     Ok(())
 }

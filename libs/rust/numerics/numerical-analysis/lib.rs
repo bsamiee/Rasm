@@ -1,4 +1,4 @@
-#![feature(const_convert, const_result_trait_fn, const_trait_impl, control_flow_into_value, default_field_values, deref_patterns, float_minimum_maximum, integer_casts)]
+#![feature(const_convert, const_trait_impl, control_flow_into_value, default_field_values, deref_patterns, float_minimum_maximum, integer_casts, iterator_try_collect, mut_restriction)]
 
 use core::borrow::Borrow;
 use core::range::RangeInclusive;
@@ -14,15 +14,11 @@ use num_dual::DualNum;
 use rasm_stats::BoundsError;
 use serde::{Deserialize, Serialize};
 use spade::InsertionError;
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-pub type SearchHooks<'hooks> = (
-    Option<&'hooks basin::CancellationToken>,
-    Option<&'hooks (dyn Fn() -> (Box<dyn for<'state, 'solver, 'event> FnMut(&'state basin::PointState<f64>, &'solver basin::Brent, basin::ObservationEvent<'event>)>, basin::ObserverMode) + Sync)>,
-);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "lowercase")]
@@ -70,15 +66,15 @@ pub enum Placement {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TOLERANCE: StrictlyPositiveFinite = StrictlyPositiveFinite::new(almost::F64_TOLERANCE).ok().unwrap();
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Observations {
-    sites: DMatrix<f64>,
-    values: DMatrix<f64>,
-    weights: DVector<f64>,
+    pub mut(self) sites: DMatrix<f64>,
+    pub mut(self) values: DMatrix<f64>,
+    pub mut(self) weights: DVector<f64>,
 }
 
 impl Observations {
@@ -98,15 +94,6 @@ impl Observations {
         .ok()
         .map(|()| Self { sites, values, weights })
     }
-
-    #[must_use]
-    pub const fn sites(&self) -> &DMatrix<f64> { &self.sites }
-
-    #[must_use]
-    pub const fn values(&self) -> &DMatrix<f64> { &self.values }
-
-    #[must_use]
-    pub const fn weights(&self) -> &DVector<f64> { &self.weights }
 
     pub fn determines(&self, parameters: usize) -> Result<(), AnalysisError> {
         (self.sites.ncols() > parameters).ok_or(AnalysisError::Underdetermined { found: self.sites.ncols(), needed: parameters.saturating_add(1) })
@@ -186,6 +173,10 @@ pub enum AnalysisError {
     Reshape(#[from] ShapeError),
 }
 
+impl From<AnalysisError> for NEVec<AnalysisError> {
+    fn from(error: AnalysisError) -> Self { Self::new(error) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
@@ -234,5 +225,5 @@ mod splines;
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use quadrature::{Domain, Exponent, ExponentError, Integral, Settings, Weight, integrate, weighted};
-pub use scattered::{Constrained, Delaunay, Interpolant, Kernel, Kriging, Observation, Sites, barycentric, constrain, gradients, interpolate, krige, predict, triangulate};
+pub use scattered::{Interpolant, Kernel, Kriging, Observation, barycentric, constrain, gradients, interpolate, krige, predict, triangulate};
 pub use splines::{Extrapolation, GridAxis, Method, Reading, Spline, SplineAxis, crossings, curve, evaluate, grid};

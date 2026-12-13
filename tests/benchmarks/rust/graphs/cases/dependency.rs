@@ -2,11 +2,12 @@ use core::iter;
 use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::Direction;
+use petgraph::acyclic::Acyclic;
 use petgraph::algo::tarjan_scc;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use rasm_bench::{assert_digest, digest_chunks, must};
-use rasm_dependency_graph::{Evaluation, Outcome, cycles, evaluation, propagate, topological};
+use rasm_dependency_graph::{Outcome, cycles, evaluation, propagate, topological};
 
 use super::{Case, prepared};
 
@@ -108,11 +109,11 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             ordered.into_iter().flat_map(|members| iter::once(must(u64::try_from(members.len()))).chain(members.into_iter().map(|node| must(u64::try_from(node.index()))))).map(u64::to_le_bytes),
         )
     }
-    fn invalidate(graph: &Evaluation<(), ()>, seeds: &[NodeIndex]) -> (Vec<NodeIndex>, usize, usize) {
+    fn invalidate(graph: &Acyclic<StableDiGraph<(), ()>>, seeds: &[NodeIndex]) -> (Vec<NodeIndex>, usize, usize) {
         must(propagate(graph, seeds.iter().copied(), None, |mut state, mut ready| {
             let completed = iter::from_fn(|| {
                 let handle = ready.pop()?;
-                let node = handle.node();
+                let node = handle.node;
                 ready.extend(state.finish(handle, Outcome::Changed));
                 Some(node)
             })

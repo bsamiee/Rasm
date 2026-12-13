@@ -57,8 +57,8 @@ jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format <for
 
 Command outputs read by their own rules:
 - <Step>: <exit code, output shape, or limit a reader needs>
-- Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
-- Nesting: <levels the checker counts, its exit code on a site past the limit>
+- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
+- Nesting: <levels the checker counts, its exit code on a reported site>
 
 ## [04]-[MECHANISMS]
 

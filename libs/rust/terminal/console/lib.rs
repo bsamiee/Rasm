@@ -94,7 +94,7 @@ where
             let header = *styles.get_header();
             task::spawn_blocking(move || {
                 let outcome = match executor::block_on(select(pin!(work(Invocation { args, executable, styles, folders, filter, parent, settings, export })), signals.next())) {
-                    Either::Left((started, next)) => started.and_then(|items| formats::written(options, header, stdout, Box::pin(items).take_until(next))),
+                    Either::Left((started, next)) => started.and_then(|items| formats::written(options, header, stdout, pin!(items).take_until(next))),
                     Either::Right(_) => Ok(ExitCode::TempFail),
                 };
                 let cooked = cfg_select! {

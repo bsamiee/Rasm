@@ -163,9 +163,10 @@ fn ashrae_55_adaptive_acceptability(#[case] air: f64, #[case] wind: f64, #[case]
         .ok_or(Failure::Missing(Missing::AdaptiveComfort))?;
     assert_abs_diff_eq!(got.comfort.get::<degree_celsius>(), 24.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(got.operative.get::<degree_celsius>(), air, epsilon = 1.0e-10);
-    let Limits::Ashrae { acceptability_80, acceptability_90 } = got.limits else {
-        return Err(Failure::Missing(Missing::AshraeLimits));
-    };
+    let (acceptability_80, acceptability_90) = match got.limits {
+        Limits::Ashrae { acceptability_80, acceptability_90 } => Ok((acceptability_80, acceptability_90)),
+        Limits::En { .. } => Err(Failure::Missing(Missing::AshraeLimits)),
+    }?;
     assert_limit(acceptability_80, [20.5, 27.5 + cooling], ok_80);
     assert_limit(acceptability_90, [21.5, 26.5 + cooling], ok_90);
     Ok(())
@@ -182,9 +183,10 @@ fn en_16798_asymmetric_acceptability(#[case] air: f64, #[case] acceptance: [bool
         .ok_or(Failure::Missing(Missing::AdaptiveComfort))?;
     assert_abs_diff_eq!(got.comfort.get::<degree_celsius>(), 25.4, epsilon = 1.0e-10);
     assert_abs_diff_eq!(got.operative.get::<degree_celsius>(), air, epsilon = 1.0e-10);
-    let Limits::En { category_i, category_ii, category_iii } = got.limits else {
-        return Err(Failure::Missing(Missing::EnLimits));
-    };
+    let (category_i, category_ii, category_iii) = match got.limits {
+        Limits::En { category_i, category_ii, category_iii } => Ok((category_i, category_ii, category_iii)),
+        Limits::Ashrae { .. } => Err(Failure::Missing(Missing::EnLimits)),
+    }?;
     assert_limit(category_i, [22.4, 27.4], ok_i);
     assert_limit(category_ii, [21.4, 28.4], ok_ii);
     assert_limit(category_iii, [20.4, 29.4], ok_iii);

@@ -26,6 +26,8 @@ use std::os::unix::net::UnixStream as Socket;
 use std::os::windows::ffi::OsStringExt as _;
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+#[cfg(windows)]
+use std::panic;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 #[cfg(windows)]
@@ -426,7 +428,12 @@ pub async fn login(directory: &Path, limit: Duration, grace: Duration) -> Result
                 unsafe { DestroyEnvironmentBlock(block) }?;
                 Ok::<_, io::Error>(variables)
             });
-            timeout(limit, read).await.map_err(io::Error::from).and_then(|joined| joined.map_err(io::Error::from)).flatten().map_err(|source| ProcessError { program: "user".into(), source })
+            timeout(limit, read)
+                .await
+                .map(|joined| joined.unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic())))
+                .map_err(io::Error::from)
+                .flatten()
+                .map_err(|source| ProcessError { program: "user".into(), source })
         }}
     }
 }

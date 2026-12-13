@@ -27,7 +27,7 @@ fn confidence_excludes_the_closed_boundary(#[case] value: f64, #[case] expected:
 #[case::single(&[9.0])]
 fn student_interval_refuses_insufficient_observations(#[case] observations: &[f64]) -> Result<(), Failure> {
     let moments = observations.iter().copied().collect::<Variance>();
-    assert_matches!(interval(&moments, OpenUnitInterval::try_new(0.95)?), Err(StatsError::Observations { found, .. }) if found == moments.len());
+    assert_matches!(interval(&moments, const { OpenUnitInterval::try_new(0.95).ok().unwrap() }), Err(StatsError::Observations { found, .. }) if found == moments.len());
     Ok(())
 }
 
@@ -47,7 +47,7 @@ fn student_interval_uses_tabulated_four_degree_of_freedom_critical_values(#[case
 #[case::bias_corrected(Interval::Bca, 3.0)]
 fn bootstrap_skewed_mean_matches_the_exact_binomial_quantiles(#[case] method: Interval, #[case] upper: f64) -> Result<(), Failure> {
     let sample = nev![0.0, 0.0, 0.0, 4.0];
-    let confidence = OpenUnitInterval::try_new(0.86)?;
+    let confidence = const { OpenUnitInterval::try_new(0.86).ok().unwrap() };
     let actual = bootstrap(
         &sample.as_nonempty_slice(),
         |draws| draws.iter().sum::<f64>() / 4.0,
@@ -67,11 +67,11 @@ fn a_constant_sample_has_no_bca_interval_width() -> Result<(), Failure> {
     let sample = nev![7.0, 7.0, 7.0, 7.0];
     let actual = bootstrap(
         &sample.as_nonempty_slice(),
-        |draws| draws.iter().sum::<f64>() / nalgebra::convert::<usize, f64>(draws.len()),
+        |draws| draws.iter().sum::<f64>() / draws.len() as f64,
         NonZero::<usize>::MIN,
         const { NonZero::new(128).unwrap() },
         Interval::Bca,
-        OpenUnitInterval::try_new(0.95)?,
+        const { OpenUnitInterval::try_new(0.95).ok().unwrap() },
         &mut StdRng::seed_from_u64(2024),
     )?;
     assert_abs_diff_eq!(actual.start, 7.0, epsilon = 1.0e-12);
@@ -84,11 +84,11 @@ fn circular_block_bootstrap_preserves_within_block_successors() -> Result<(), Fa
     let sample = nev![1, 2, 4, 8];
     let actual = bootstrap(
         &sample.as_nonempty_slice(),
-        |draws| nalgebra::convert::<usize, f64>(draws.as_chunks::<2>().0.iter().filter(|chunk| matches!(chunk, [1, 2] | [2, 4] | [4, 8] | [8, 1])).count()),
+        |draws| draws.as_chunks::<2>().0.iter().filter(|chunk| matches!(chunk, [1, 2] | [2, 4] | [4, 8] | [8, 1])).count() as f64,
         const { NonZero::new(2).unwrap() },
         const { NonZero::new(256).unwrap() },
         Interval::Percentile,
-        OpenUnitInterval::try_new(1.0 - f64::EPSILON)?,
+        const { OpenUnitInterval::try_new(1.0 - f64::EPSILON).ok().unwrap() },
         &mut StdRng::seed_from_u64(87),
     )?;
     assert_abs_diff_eq!(actual.start, 2.0, epsilon = 1.0e-12);
@@ -104,12 +104,12 @@ fn bca_rejects_bias_when_every_resample_falls_on_one_side() -> Result<(), Failur
         &sample,
         |draws| {
             draws.sort_unstable();
-            nalgebra::convert::<usize, f64>(draws.chunk_by(|left, right| left == right).count())
+            draws.chunk_by(|left, right| left == right).count() as f64
         },
         NonZero::<usize>::MIN,
         const { NonZero::new(16).unwrap() },
         Interval::Bca,
-        OpenUnitInterval::try_new(0.95)?,
+        const { OpenUnitInterval::try_new(0.95).ok().unwrap() },
         &mut StdRng::seed_from_u64(8),
     );
     assert_matches!(result, Err(StatsError::Degenerate { found: 16, sample: Sample::Bias }));
@@ -124,7 +124,7 @@ fn bootstrap_refuses_nonfinite_statistic_estimates() -> Result<(), Failure> {
         NonZero::<usize>::MIN,
         const { NonZero::new(12).unwrap() },
         Interval::Percentile,
-        OpenUnitInterval::try_new(0.9)?,
+        const { OpenUnitInterval::try_new(0.9).ok().unwrap() },
         &mut StdRng::seed_from_u64(22),
     );
     assert_matches!(result, Err(StatsError::Degenerate { found: 12, sample: Sample::Resamples }));
@@ -138,7 +138,7 @@ fn bca_rejects_confidence_interval_crossing_the_adjustment_pole() -> Result<(), 
     let estimate = |confidence| {
         bootstrap(
             &sample,
-            |draws| draws.iter().sum::<f64>() / nalgebra::convert::<usize, f64>(draws.len()),
+            |draws| draws.iter().sum::<f64>() / draws.len() as f64,
             NonZero::<usize>::MIN,
             const { NonZero::new(4096).unwrap() },
             Interval::Bca,
@@ -146,8 +146,8 @@ fn bca_rejects_confidence_interval_crossing_the_adjustment_pole() -> Result<(), 
             &mut StdRng::seed_from_u64(4),
         )
     };
-    let ordinary = estimate(OpenUnitInterval::try_new(0.9)?)?;
-    let extreme = estimate(OpenUnitInterval::try_new(1.0 - f64::EPSILON)?);
+    let ordinary = estimate(const { OpenUnitInterval::try_new(0.9).ok().unwrap() })?;
+    let extreme = estimate(const { OpenUnitInterval::try_new(1.0 - f64::EPSILON).ok().unwrap() });
     assert!(ordinary.start < ordinary.last, "a nonsingular 90% interval has positive width");
     assert_matches!(extreme, Err(StatsError::Degenerate { found: 4096, sample: Sample::Adjustment }));
     Ok(())

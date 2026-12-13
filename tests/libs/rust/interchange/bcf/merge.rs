@@ -5,7 +5,7 @@ use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
 use jiff::civil;
 use newtype_uuid::GenericUuid as _;
-use rasm_bcf::{BcfError, Comment, CommentUuid, Document, Extension, Guid, Issues, Project, Text, Topic, Uuid, merge, newest};
+use rasm_bcf::{BcfError, Comment, CommentUuid, Extension, Guid, Issues, Project, Text, Topic, Uuid, merge, newest};
 
 use crate::{Failure, doc_uuid, doc_with, minimal_camera, sample_issues, sample_topic, sample_viewpoint, text, timestamp, topic_uuid, viewpoint_uuid};
 
@@ -90,12 +90,12 @@ fn merge_preserves_topic_order_and_unions_documents_and_extensions() -> Result<(
         IndexMap::from([(tid1, sample_topic("One updated")?), (tid2, sample_topic("Two")?)]),
     )?;
     let merged = merge(left, right, |_, incoming| incoming)?;
-    assert_eq!(AsRef::<Option<Project>>::as_ref(&merged).as_ref().map(|project| project.id.as_str()), Some("P2"));
-    assert_eq!(AsRef::<IndexMap<_, Document>>::as_ref(&merged), &IndexMap::from([(did1, doc_with("a.pdf", b"a")?), (did2, doc_with("b.pdf", b"b")?)]));
-    assert_eq!(AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&merged)[Extension::Stage], IndexSet::from([text("SD")?, text("CD")?]));
-    let keys: Vec<_> = AsRef::<IndexMap<_, Topic>>::as_ref(&merged).keys().copied().collect();
+    assert_eq!(merged.project.as_ref().map(|project| project.id.as_str()), Some("P2"));
+    assert_eq!(&merged.documents, &IndexMap::from([(did1, doc_with("a.pdf", b"a")?), (did2, doc_with("b.pdf", b"b")?)]));
+    assert_eq!(merged.extensions[Extension::Stage], IndexSet::from([text("SD")?, text("CD")?]));
+    let keys: Vec<_> = merged.topics.keys().copied().collect();
     assert_eq!(keys, vec![tid1, tid2]);
-    assert_eq!(AsRef::<IndexMap<_, Topic>>::as_ref(&merged)[&tid1].title.as_str(), "One updated");
+    assert_eq!(merged.topics[&tid1].title.as_str(), "One updated");
     Ok(())
 }
 

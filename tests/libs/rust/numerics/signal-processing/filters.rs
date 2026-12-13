@@ -5,7 +5,6 @@ use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use biquad::{Errors, Type};
-use nalgebra::convert;
 use rasm_signal_processing::{Direction, Pass, SpectraError, Stage, Weighting, bands, bank, filter, response};
 use rstest::rstest;
 use uom::si::f64::Frequency;
@@ -55,11 +54,11 @@ fn zero_phase_impulse_is_symmetric_and_has_squared_butterworth_response() -> Res
     close(zero.samples.iter().copied(), zero.samples.iter().rev().copied(), 1.0e-11);
     assert_abs_diff_eq!(zero.samples.sum(), 1.0, epsilon = 1.0e-11);
     let expected_gain = |frequency: f64| 1.0 / (1.0 + ((PI * frequency / 8000.0).tan() / (PI / 8.0).tan()).powi(8));
-    for frequency in [250.0, 500.0, 1000.0, 1700.0, 2500.0] {
+    [250.0, 500.0, 1000.0, 1700.0, 2500.0].into_iter().for_each(|frequency| {
         let omega = TAU * frequency / 8000.0;
-        let gain: f64 = zero.samples.iter().enumerate().map(|(index, value)| value * (omega * (convert::<usize, f64>(index) - convert::<usize, f64>(midpoint))).cos()).sum();
+        let gain: f64 = zero.samples.iter().enumerate().map(|(index, value)| value * (omega * (index as f64 - midpoint as f64)).cos()).sum();
         assert_abs_diff_eq!(gain, expected_gain(frequency), epsilon = 1.0e-11);
-    }
+    });
     Ok(())
 }
 
@@ -103,7 +102,7 @@ fn fractional_octave_edges_follow_iec_61260_base_ten(#[case] fraction: u8, #[cas
 fn filter_bank_reports_physical_energy_and_selects_frequency_band() -> Result<(), SpectraError> {
     let fs = 8000.0;
     let input = series(fs, (0..8000).map(|index| 2.0 * (TAU * f64::from(index) / 8.0).sin()))?;
-    let outputs = bank(&input, const { NonZero::new(1).unwrap() }, band(500.0, 2000.0)?, const { NonZero::new(4).unwrap() }, Direction::ZeroPhase)?;
+    let outputs = bank(&input, NonZero::<u8>::MIN, band(500.0, 2000.0)?, const { NonZero::new(4).unwrap() }, Direction::ZeroPhase)?;
     assert_eq!(outputs.len(), 3, "500, 1000, 2000 Hz bands");
     assert_abs_diff_eq!(outputs[1].energy, 2.0, epsilon = 0.02);
     assert!(outputs[0].energy < 0.002, "500 Hz band leakage {}", outputs[0].energy);

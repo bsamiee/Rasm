@@ -1,16 +1,17 @@
-#![feature(adt_const_params, cmp_minmax)]
+#![feature(cmp_minmax, min_adt_const_params, mut_restriction)]
 
 use core::borrow::Borrow;
+use core::cmp::Ordering;
 use core::marker::ConstParamTy;
 use core::{convert, fmt, iter};
 
 use cavalier_contours::core::math::Vector2;
+use cavalier_contours::polyline::internal::pline_intersects;
 use cavalier_contours::polyline::{
-    self, BooleanOp, BooleanResult, PlineBasicIntersect, PlineBooleanOptions, PlineContainsOptions, PlineContainsResult, PlineCreation as _, PlineIntersect, PlineOrientation,
-    PlineOverlappingIntersect, PlineSelfIntersectOptions, PlineSource as _, PlineSourceMut as _, PlineVertex, SelfIntersectsInclude,
+    self, BooleanOp, BooleanResult, PlineBasicIntersect, PlineBooleanOptions, PlineContainsOptions, PlineContainsResult, PlineCreation as _, PlineOrientation, PlineSource as _, PlineSourceMut as _,
+    PlineVertex,
 };
 use cavalier_contours::shape_algorithms::{IndexedPolyline, Shape};
-use cavalier_contours::static_aabb2d_index::Control;
 use geo_types::{LineString, MultiPolygon, Polygon};
 use itertools::{Either, Itertools as _};
 use nalgebra::{Point2, Reflection2, Similarity2};
@@ -28,12 +29,10 @@ pub enum Closure {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, derive_more::AsRef)]
+#[derive(Debug, Clone)]
 pub struct Polyline<const CLOSURE: Closure> {
-    #[as_ref]
-    outline: IndexedPolyline<f64>,
-    #[as_ref]
-    lengths: NEVec<f64>,
+    pub mut(self) outline: IndexedPolyline<f64>,
+    pub mut(self) lengths: NEVec<f64>,
 }
 
 impl<const CLOSURE: Closure> Polyline<CLOSURE> {
@@ -47,12 +46,9 @@ impl<const CLOSURE: Closure> Polyline<CLOSURE> {
     pub fn points(&self, tolerance: StrictlyPositiveFinite) -> Result<Vec<Point2<f64>>, PlanarError> { flattened(&self.outline.polyline, tolerance).map(|points| points.map(Point2::from).collect()) }
 
     pub fn to_line_string(&self, tolerance: StrictlyPositiveFinite) -> Result<LineString<f64>, PlanarError> {
-        flattened(&self.outline.polyline, tolerance).map(|points| {
-            let mut line = points.collect::<LineString<_>>();
-            if CLOSURE == Closure::Closed {
-                line.close();
-            }
-            line
+        flattened(&self.outline.polyline, tolerance).map(|points| match CLOSURE {
+            Closure::Open => points.collect(),
+            Closure::Closed => points.chain(iter::once(self.outline.polyline.at(0)).map(|first| [first.x, first.y])).collect(),
         })
     }
 
@@ -61,10 +57,9 @@ impl<const CLOSURE: Closure> Polyline<CLOSURE> {
     }
 }
 
-#[derive(Debug, Clone, derive_more::AsRef)]
+#[derive(Debug, Clone)]
 pub struct Region {
-    #[as_ref]
-    shape: Shape<f64>,
+    pub mut(self) shape: Shape<f64>,
     owners: Vec<usize>,
 }
 
@@ -177,24 +172,23 @@ pub fn boolean(left: &Polyline<{ Closure::Closed }>, right: &Polyline<{ Closure:
 }
 
 fn checked<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f64>>, tolerance: StrictlyPositiveFinite) -> Result<IndexedPolyline<f64>, Defect> {
-    let source = polyline::Polyline::from_iter(vertices, CLOSURE == Closure::Closed);
+    let source = polyline::Polyline::from_iter(
+        vertices,
+        match CLOSURE {
+            Closure::Open => false,
+            Closure::Closed => true,
+        },
+    );
     source.iter_vertexes().position(|vertex| ![vertex.x, vertex.y, vertex.bulge].into_iter().all(f64::is_finite)).map_or(Ok(()), |vertex| Err(Defect::NonFinite { vertex }))?;
     let distinct = source.remove_repeat_pos(tolerance.get()).unwrap_or(source);
     (distinct.vertex_count() > 1).ok_or(Defect::Collapsed)?;
     let outline = IndexedPolyline::new(distinct);
     let crossings = || {
-        let mut points = Vec::new();
-        outline.polyline.visit_self_intersects_opt::<Control<()>, _>(
-            &mut |intersect: PlineIntersect<f64>| {
-                match intersect {
-                    PlineIntersect::Basic(PlineBasicIntersect { point, .. }) => points.push(point),
-                    PlineIntersect::Overlapping(PlineOverlappingIntersect { point1, point2, .. }) => points.extend([point1, point2]),
-                }
-                Control::Continue
-            },
-            &PlineSelfIntersectOptions { aabb_index: Some(&outline.spatial_index), pos_equal_eps: tolerance.get(), include: SelfIntersectsInclude::All },
-        );
-        points.into_iter().map(|point| Point2::new(point.x, point.y)).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>)
+        pline_intersects::all_self_intersects_as_basic(&outline.polyline, &outline.spatial_index, true, tolerance.get())
+            .into_iter()
+            .map(|PlineBasicIntersect { point, .. }| Point2::new(point.x, point.y))
+            .try_into_nonempty_iter()
+            .map(NonEmptyIterator::collect::<NEVec<_>>)
     };
     match CLOSURE {
         Closure::Closed if collapsed(&outline.polyline, tolerance) => Err(Defect::Collapsed),
@@ -227,36 +221,6 @@ fn surviving<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<
         Ok(outline) => Ok(Some(outline)),
         Err(Defect::Collapsed) => Ok(None),
         Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(PlanarError::Invalid { defect }),
-    }
-}
-
-fn separated(vertices: &[PlineVertex<f64>], tolerance: StrictlyPositiveFinite) -> Result<Vec<IndexedPolyline<f64>>, Defect> {
-    let reach = tolerance.get();
-    let pieces = |points: NEVec<Point2<f64>>| {
-        let revisited = |vertex: &PlineVertex<f64>| points.iter().any(|point| Vector2::new(point.x, point.y).fuzzy_eq_eps(vertex.pos(), reach));
-        let (rest, lobes) = vertices.iter().fold((Vec::new(), Vec::new()), |(mut path, mut lobes), vertex| {
-            if revisited(vertex)
-                && let Some(start) = path.iter().rposition(|earlier: &PlineVertex<f64>| earlier.pos().fuzzy_eq_eps(vertex.pos(), reach))
-            {
-                lobes.push(path.split_off(start));
-            }
-            path.push(*vertex);
-            (path, lobes)
-        });
-        (!lobes.is_empty()).ok_or(Defect::SelfIntersecting { points })?;
-        iter::chain(lobes, [rest])
-            .filter_map(|piece| match checked::<{ Closure::Closed }>(piece.into_iter(), tolerance) {
-                Ok(outline) => Some(Ok(outline)),
-                Err(Defect::Collapsed) => None,
-                Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Some(Err(defect)),
-            })
-            .collect()
-    };
-    match checked::<{ Closure::Closed }>(vertices.iter().copied(), tolerance) {
-        Ok(outline) => Ok(vec![outline]),
-        Err(Defect::Collapsed) => Ok(Vec::new()),
-        Err(Defect::SelfIntersecting { points }) => pieces(points),
-        Err(defect @ (Defect::NonFinite { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(defect),
     }
 }
 
@@ -299,8 +263,8 @@ where
                 Ok(outline) => Either::Left((ring, outline)),
                 Err(defect) => Either::Right(([polygon, ring], defect)),
             });
-            let mut valid = valid.into_iter();
-            (valid.next().and_then(|(ring, exterior)| (ring == 0).then(|| (polygon, exterior, valid.collect_vec()))), refused)
+            let (exterior, holes): (Vec<_>, Vec<_>) = valid.into_iter().partition(|&(ring, _)| ring == 0);
+            (exterior.into_iter().next().map(|(_, exterior)| (polygon, exterior, holes)), refused)
         })
         .unzip();
     enclosed(
@@ -326,15 +290,45 @@ where
         .enumerate()
         .map(|(index, role)| {
             let body = role.is_left();
-            let pieces = separated(&role.into_inner().into_iter().collect_vec(), tolerance).map_err(|defect| (index, defect))?;
+            let vertices = role.into_inner().into_iter().collect_vec();
+            let reach = tolerance.get();
+            let pieces = match checked::<{ Closure::Closed }>(vertices.iter().copied(), tolerance) {
+                Ok(outline) => Ok(vec![outline]),
+                Err(Defect::Collapsed) => Ok(Vec::new()),
+                Err(Defect::SelfIntersecting { points }) => {
+                    let revisited = |vertex: &PlineVertex<f64>| points.iter().any(|point| Vector2::new(point.x, point.y).fuzzy_eq_eps(vertex.pos(), reach));
+                    let (rest, lobes) = vertices.iter().fold((imbl::Vector::new(), imbl::Vector::new()), |(path, lobes), vertex| {
+                        match revisited(vertex).then(|| path.iter().rposition(|earlier: &PlineVertex<f64>| earlier.pos().fuzzy_eq_eps(vertex.pos(), reach))).flatten() {
+                            Some(start) => {
+                                let (kept, lobe) = path.split_at(start);
+                                (kept + imbl::Vector::unit(*vertex), lobes + imbl::Vector::unit(lobe))
+                            }
+                            None => (path + imbl::Vector::unit(*vertex), lobes),
+                        }
+                    });
+                    (!lobes.is_empty()).ok_or(Defect::SelfIntersecting { points }).and_then(|()| {
+                        iter::chain(lobes, [rest])
+                            .filter_map(|piece| match checked::<{ Closure::Closed }>(piece.into_iter(), tolerance) {
+                                Ok(outline) => Some(Ok(outline)),
+                                Err(Defect::Collapsed) => None,
+                                Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Some(Err(defect)),
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                }
+                Err(defect @ (Defect::NonFinite { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(defect),
+            }
+            .map_err(|defect| (index, defect))?;
             let whole = pieces.iter().map(|piece| piece.polyline.area()).sum::<f64>() < 0.0;
             Ok::<Vec<_>, (usize, Defect)>(
                 pieces
                     .into_iter()
                     .map(|piece| {
                         let along = (piece.polyline.area() < 0.0) == whole;
-                        let subject = ((index, None), piece);
-                        if along == body { Either::Left(subject) } else { Either::Right(subject) }
+                        match ((index, None), piece) {
+                            subject if along == body => Either::Left(subject),
+                            subject => Either::Right(subject),
+                        }
                     })
                     .collect(),
             )
@@ -388,7 +382,13 @@ where
     let enclosure = subjects.iter().enumerate().flat_map(|(index, (_, owner))| {
         let outer = containers.get(&index).map_or(&[][..], Vec::as_slice);
         let body = index < solid;
-        let depth = outer.iter().map(|outer| if *outer < solid { 1 } else { -1 }).sum::<i32>();
+        let depth = outer
+            .iter()
+            .map(|outer| match outer.cmp(&solid) {
+                Ordering::Less => 1,
+                Ordering::Equal | Ordering::Greater => -1,
+            })
+            .sum::<i32>();
         let owned = owner.is_none_or(|owner| outer.contains(&owner));
         match (!body && (!owned || outer.is_empty()), depth == i32::from(!body)) {
             (true, _) => [Some((index, Defect::Unenclosed)), None],
@@ -398,10 +398,9 @@ where
     });
     let defects =
         enclosure.flatten().chain(overlapping.into_iter().flatten().map(|index| (index, Defect::Overlapping))).unique_by(|(index, _)| *index).map(|(index, defect)| (subjects[index].0, defect));
-    if let Some(defects) = iter::chain(refused, defects).sorted_by_key(|(subject, _)| *subject).dedup().try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>) {
-        Err(defects)
-    } else {
-        let owners = (solid..subjects.len())
+    match iter::chain(refused, defects).sorted_by_key(|(subject, _)| *subject).dedup().try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>) {
+        Some(defects) => Err(defects),
+        None => (solid..subjects.len())
             .map(|hole| {
                 containers
                     .get(&hole)
@@ -412,8 +411,8 @@ where
                     .copied()
                     .ok_or_else(|| NEVec::new((subjects[hole].0, Defect::Unenclosed)))
             })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Region { shape, owners })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|owners| Region { shape, owners }),
     }
 }
 
@@ -423,11 +422,12 @@ where
     H: IntoIterator<Item = IndexedPolyline<f64>>,
 {
     let turned = |role: PlineOrientation| {
-        move |IndexedPolyline { polyline: mut outline, .. }: IndexedPolyline<f64>| {
-            if outline.orientation() != role {
-                outline.invert_direction_mut();
+        move |IndexedPolyline { polyline: outline, .. }: IndexedPolyline<f64>| match outline {
+            mut reversed if reversed.orientation() != role => {
+                reversed.invert_direction_mut();
+                reversed
             }
-            outline
+            kept => kept,
         }
     };
     Shape::from_plines(bodies.into_iter().map(turned(PlineOrientation::CounterClockwise)).chain(holes.into_iter().map(turned(PlineOrientation::Clockwise))))
@@ -435,8 +435,8 @@ where
 
 fn rings(region: &Region) -> impl Iterator<Item = (&IndexedPolyline<f64>, Vec<&IndexedPolyline<f64>>)> {
     let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &region.shape;
-    let mut owned = iter::zip(region.owners.iter().copied(), holes).into_group_map();
-    bodies.iter().enumerate().map(move |(body, outline)| (outline, owned.remove(&body).unwrap_or_default()))
+    let owned = iter::zip(region.owners.iter().copied(), holes).into_group_map();
+    bodies.iter().enumerate().map(move |(body, outline)| (outline, owned.get(&body).cloned().unwrap_or_default()))
 }
 
 fn position(point: impl Into<[f64; 2]>) -> spade::Point2<f64> { spade::mitigate_underflow(point.into().into()) }

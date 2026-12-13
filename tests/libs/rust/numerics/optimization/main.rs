@@ -1,4 +1,4 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, iterator_try_collect)]
 
 use nonempty_collections::NEVec;
 use rasm_optimization::OptimizeError;
@@ -24,8 +24,6 @@ enum Failure {
     Bounds(#[from] rasm_stats::BoundsError),
     #[error(transparent)]
     Coverage(#[from] rasm_optimization::CoverageError),
-    #[error(transparent)]
-    Float(#[from] typed_floats::InvalidNumber),
     #[error("expected {0:?}")]
     Missing(Missing),
     #[error("unexpected optimizer outcome {0:?}")]

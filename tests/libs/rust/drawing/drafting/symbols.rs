@@ -46,14 +46,10 @@ fn symbol_definition_parses_slots_anchors_by_base_and_substitutes_on_instance() 
     assert_abs_diff_eq!(region.area().abs(), 32.0 * 12.0 * (25.4_f64 / 96.0 * 1.5).powi(2), epsilon = 1.0e-3);
 
     let bad_slot = Instance { definition: def, at: Point::ORIGIN, slots: BTreeMap::from([(Arc::from("absent"), Arc::from("X"))]), .. };
-    let Err(slot_errs) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Symbol(bad_slot)]) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
-    assert_matches!(slot_errs.first(), DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Unknown { lookup: Lookup::Slot, name } if name.as_ref() == "absent"));
+    let slot_errs = draw(&mut typesetter, &style, Placement::default(), [Annotation::Symbol(bad_slot)]).err().ok_or(Failure::Missing(Missing::Refusal))?;
+    assert_matches!(slot_errs.first(), DraftingError::Within { source: DraftingError::Unknown { lookup: Lookup::Slot, name }, .. } if name.as_ref() == "absent");
 
-    let Err(id_errs) = Definition::new(&mut typesetter, svg, &Base::Id(Arc::from("missing_id")), style.unit, style.tolerance) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
+    let id_errs = Definition::new(&mut typesetter, svg, &Base::Id(Arc::from("missing_id")), style.unit, style.tolerance).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_matches!(id_errs.first(), DraftingError::Unknown { lookup: Lookup::Element, name } if name.as_ref() == "missing_id");
     Ok(())
 }
@@ -98,9 +94,7 @@ fn symbol_definition_parses_slots_anchors_by_base_and_substitutes_on_instance() 
 fn symbol_definition_refuses_every_unsupported_svg_feature(#[case] svg: &[u8], #[case] want: Feature) -> Result<(), Failure> {
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
-    let Err(errors) = Definition::new(&mut typesetter, svg, &Base::Origin, style.unit, style.tolerance) else {
-        return Err(Failure::Missing(Missing::Refusal));
-    };
+    let errors = Definition::new(&mut typesetter, svg, &Base::Origin, style.unit, style.tolerance).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_eq!(errors.len().get(), 1, "isolated unsupported SVG feature {want:?}: {errors:?}");
     assert_matches!(errors.first(), DraftingError::Unsupported(feature) if *feature == want);
     Ok(())

@@ -1,5 +1,5 @@
-#![feature(error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison)]
-#![cfg_attr(feature = "app", feature(associated_type_defaults, default_field_values, deref_patterns, integer_casts, once_cell_try))]
+#![feature(default_field_values, error_reporter, fn_delegation, lock_value_accessors, nonpoison_mutex, sync_nonpoison)]
+#![cfg_attr(feature = "app", feature(associated_type_defaults, deref_patterns, integer_casts, once_cell_try))]
 
 use core::future::{Ready, ready};
 
@@ -48,13 +48,7 @@ pub struct Progress(watch::Sender<Option<Update>>);
 
 impl Progress {
     pub fn report(&self, progress: f64, total: Option<f64>, message: Option<String>) {
-        self.0.send_if_modified(|latest| {
-            let advanced = progress.is_finite() && latest.as_ref().is_none_or(|held| progress > held.progress);
-            if advanced {
-                *latest = Some(Update { progress, total, message });
-            }
-            advanced
-        });
+        self.0.send_if_modified(|latest| (progress.is_finite() && latest.as_ref().is_none_or(|held| progress > held.progress)).then(|| latest.replace(Update { progress, total, message })).is_some());
     }
 
     pub fn relay<F>(&self, context: &RequestContext<RoleServer>, call: F) -> impl Future<Output = F::Output> + Send

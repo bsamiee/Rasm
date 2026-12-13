@@ -28,6 +28,7 @@ nix = { workspace = true, features = ["fs", "ioctl", "process", "term"] }
 
 [dev-dependencies]
 fs-err       = { workspace = true, features = ["tokio"] }
+futures      = { workspace = true }
 proptest     = { workspace = true }
 rasm-testing = { workspace = true }
 rstest       = { workspace = true }

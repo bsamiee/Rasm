@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kurbo::{Affine, Rect, Size};
-use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _, nev};
+use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use stacksafe::StackSafe;
 use validated::Validated;
 
@@ -62,7 +62,7 @@ pub fn affine(viewport: &Viewport) -> Result<Placement, LineworkError> {
 }
 
 pub fn paper(viewport: Viewport) -> Result<Vec<Layer>, NEVec<LineworkError>> {
-    let model = affine(&viewport).map_err(|error| nev![error])?;
+    let model = affine(&viewport)?;
     let Viewport { boundary, layers, .. } = viewport;
     layers
         .into_iter()

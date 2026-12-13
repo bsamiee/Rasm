@@ -11,6 +11,7 @@ use proptest::property_test;
 use rasm_numerical_analysis::{AnalysisError, Domain, Exponent, ExponentError, Input, Settings, Weight, integrate, weighted};
 use rasm_stats::Bounds;
 use rstest::rstest;
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::Failure;
@@ -123,7 +124,7 @@ impl WeightSpec {
 #[case::hermite_odd_zero(WeightSpec::Hermite, 1, 0.0)]
 #[case::hermite_second(WeightSpec::Hermite, 2, PI.sqrt() / 2.0)]
 fn weighted_quadrature_matches_exact_moments(#[case] spec: WeightSpec, #[case] power: i32, #[case] expected: f64) -> Result<(), Failure> {
-    let absolute = (expected == 0.0).then(|| StrictlyPositiveFinite::new(1.0e-12)).transpose()?;
+    let absolute = (expected == 0.0).then_some(as_const!(StrictlyPositiveFinite, 1.0e-12));
     let found = moment(spec.build()?, power, absolute)?;
     assert_relative_eq!(found, expected, epsilon = 1.0e-12, max_relative = 1.0e-12);
     Ok(())
@@ -156,7 +157,7 @@ fn integrate_refuses_non_finite_triangle_integrand_mismatch_and_non_convergence(
     let varying_shape = integrate(|point| DVector::from_element(1 + usize::from(point[0] >= 0.5), 1.0), [Domain::Box(nev![interval])], Settings { .. }, |value: &f64| value.abs());
     assert_matches!(varying_shape, Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Shape { input: Input::Integrand, expected: 2, found: 1 })), "mismatched output vector length refused");
 
-    let tight = Settings { degree: const { NonZero::new(2).unwrap() }, relative: StrictlyPositiveFinite::new(1.0e-14)?, limit: NonZero::<usize>::MIN, .. };
+    let tight = Settings { degree: const { NonZero::new(2).unwrap() }, relative: as_const!(StrictlyPositiveFinite, 1.0e-14), limit: NonZero::<usize>::MIN, .. };
     let non_convergent = integrate(|point| DVector::from_element(1, (point[0] - 0.314_159).abs()), [Domain::Box(nev![interval])], tight, |value: &f64| value.abs());
     assert_matches!(non_convergent, Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Integral { .. })), "exceeded subdivision limit refused");
     Ok(())

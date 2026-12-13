@@ -16,6 +16,7 @@ path = "main.rs"
 approx           = { workspace = true }
 geo-types        = { workspace = true }
 geographiclib-rs = { workspace = true }
+itertools        = { workspace = true }
 nalgebra         = { workspace = true }
 proptest         = { workspace = true }
 rasm-site        = { workspace = true }

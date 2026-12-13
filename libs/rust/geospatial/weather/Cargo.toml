@@ -22,10 +22,7 @@ rayon                = { workspace = true }
 nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
-strict-num           = { workspace = true, public = true, optional = true }
-typed_floats         = { workspace = true, public = true, optional = true }
 derive_more          = { workspace = true }
-indexmap             = { workspace = true }
 itertools            = { workspace = true, public = true }
 csv                  = { workspace = true, public = true }
 serde                = { workspace = true, public = true }
@@ -42,7 +39,6 @@ uom                  = { workspace = true, public = true }
 grib                 = { workspace = true, public = true }
 solar-positioning    = { workspace = true, public = true }
 thermalcomfort       = { workspace = true, public = true }
-rasm-proximity       = { workspace = true, public = true, optional = true }
 rasm-site            = { workspace = true, public = true }
 rasm-solar-geometry  = { workspace = true, public = true }
 
@@ -50,7 +46,7 @@ rasm-solar-geometry  = { workspace = true, public = true }
 
 [features]
 default   = ["proximity"]
-proximity = ["dep:rasm-proximity", "dep:typed_floats", "dep:strict-num", "rasm-solar-geometry/proximity"]
+proximity = ["rasm-solar-geometry/proximity"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

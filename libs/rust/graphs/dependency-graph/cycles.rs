@@ -3,32 +3,32 @@ use core::iter;
 
 use itertools::{Either, Itertools as _};
 use nonempty_collections::{IntoIteratorExt as _, IntoNonEmptyIterator as _, NEVec, NonEmptyIterator};
-use petgraph::acyclic::AcyclicEdgeError;
+use petgraph::acyclic::{Acyclic, AcyclicEdgeError};
 use petgraph::algo::{astar, condensation, kosaraju_scc};
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _, NodeFiltered, NodeIndexable as _};
 use rustworkx_core::connectivity::johnson_simple_cycles;
 
-use crate::{DependencyError, Edges, Evaluation, acyclic, at, compact, dense, unweighted};
+use crate::{DependencyError, acyclic, at, compact, dense, unweighted};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Block<E> {
     pub members: NEVec<NodeIndex>,
-    pub torn: Edges<E>,
+    pub torn: Vec<(NodeIndex, NodeIndex, E)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Torn<N, E> {
-    pub evaluation: Evaluation<N, E>,
+    pub evaluation: Acyclic<StableDiGraph<N, E>>,
     pub blocks: Vec<Block<E>>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
-pub fn condensed<N, E>(graph: &StableDiGraph<N, E>) -> Evaluation<NEVec<NodeIndex>, EdgeIndex> {
+pub fn condensed<N, E>(graph: &StableDiGraph<N, E>) -> Acyclic<StableDiGraph<NEVec<NodeIndex>, EdgeIndex>> {
     let mut components = StableDiGraph::from(condensation(compact(graph), false));
     components.retain_edges(|retained, edge| retained.edge_endpoints(edge).is_some_and(distinct));
     acyclic(components.filter_map_owned(|_, members| NEVec::try_from_vec(members), |_, edge| Some(edge)))
@@ -82,7 +82,7 @@ pub(crate) fn cycle<N, E>(graph: &StableDiGraph<N, E>) -> Option<DependencyError
         .map(|paths| DependencyError::Cycle { paths })
 }
 
-pub(crate) fn refused<N, E>(evaluation: &Evaluation<N, E>, edges: NEVec<(NodeIndex, NodeIndex)>) -> DependencyError {
+pub(crate) fn refused<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, edges: NEVec<(NodeIndex, NodeIndex)>) -> DependencyError {
     DependencyError::Cycle {
         paths: edges
             .into_nonempty_iter()

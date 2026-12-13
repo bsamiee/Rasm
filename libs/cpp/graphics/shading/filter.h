@@ -20,11 +20,6 @@ static inline auto karis_weight(const float4 color) -> float {
 
 static inline auto blur_average(const metal::float2x4 sum) -> float4 { return sum[0] / metal::max(sum[1].x, FLT_MIN); }
 
-template <typename Sample>
-static inline auto weighted_blur_samples(const Sample sample) {
-    return [=](const float2 point, const float weight) __attribute__((always_inline)) { return metal::float2x4(float4(sample(point)) * weight, float4(weight)); };
-}
-
 template <typename Tap, typename Weight>
 [[gnu::always_inline]] static inline auto blur_karis(const Tap tap, const float2 position, const float2 spacing, const Weight response) -> float4 {
     const auto at = [&](const float x, const float y) { return tap(position + float2(x, y) * spacing, 0.25F); };
@@ -51,21 +46,6 @@ template <bool Upsample, typename Tap>
     };
     const auto neighbors = ring(int2(-1, -1), int2(1, -1), int2(1, 1), int2(-1, 1));
     return blur_average(Upsample ? neighbors : neighbors + tap(position, 4.0F));
-}
-
-template <typename Sampler>
-[[gnu::always_inline]] static inline auto karis_downsample_13(const Sampler sample, const float2 uv, const float2 texel_size, const bool apply_karis) -> float4 {
-    return blur_karis(weighted_blur_samples(sample), uv, texel_size, [&](const float4 group) { return apply_karis ? karis_weight(group) : 1.0F; });
-}
-
-template <typename Sampler>
-[[gnu::always_inline]] static inline auto kawase_downsample_5(const Sampler sample, const float2 uv, const float2 halfpixel, const float offset) -> float4 {
-    return blur_kawase<false>(weighted_blur_samples(sample), uv, halfpixel * (1.0F + offset));
-}
-
-template <typename Sampler>
-[[gnu::always_inline]] static inline auto kawase_upsample_8(const Sampler sample, const float2 uv, const float2 halfpixel, const float offset) -> float4 {
-    return blur_kawase<true>(weighted_blur_samples(sample), uv, halfpixel * (1.0F + offset));
 }
 
 template <typename Sum, typename Spoke, typename Term>

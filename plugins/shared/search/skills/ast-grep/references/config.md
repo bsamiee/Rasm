@@ -50,6 +50,7 @@ File-to-language resolution:
 
 `customLanguages` rows claim their extensions from built-in languages, and a rule naming the built-in language matches none of those files:
 - `libraryPath` takes one path or a map keyed by target triple (`aarch64-apple-darwin`), a triple the map lacks fails the load
+- One cache path per grammar (`<cache>/<grammar>.so`) that each host's setup writes serves every platform as one string
 - Native libraries load under `--custom-languages allow` or a trust store listing the canonical config path
 - Default `ignore` warns on stderr, exits 0, and parses with built-in languages
 - No config field or variable sets the policy, `AST_GREP_TRUST_DIR` names the folder holding the store
@@ -60,9 +61,7 @@ File-to-language resolution:
 - Missing libraries then fail every command at exit 79
 - Missing stores fail `scan` at exit 1 on a util naming a custom language, `run` and `outline` parse with built-in parsers
 - Rules over a claimed extension name the custom language, `--inspect entity` printing `appliedRuleCount=0` for one naming the built-in language
-- `libraryPath` names the npm prebuild of a grammar package, `node_modules/<package>/prebuilds/<platform>/<package>.node`
-- Grammars without a prebuild take a library `tree-sitter build --output <library>` compiles
-  - Extended `grammar.js` files run `tree-sitter generate` first
+- `tree-sitter build --output <library>` compiles each grammar into that path, an extended `grammar.js` running `tree-sitter generate` first
 - Custom rows parsing `.ts` files with the TSX grammar read an angle-bracket assertion (`<T>x`) as JSX, an `ERROR` that can swallow the lines after it
 
 ## [03]-[YAML]

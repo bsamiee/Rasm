@@ -8,7 +8,7 @@ use nonempty_collections::nev;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_dynamic_simulation::ode::{self, Method};
-use rasm_dynamic_simulation::{DynamicsError, Node, Options, Parameter, Setting, Stop, parameters, problem, steady};
+use rasm_dynamic_simulation::{DynamicsError, Node, Options, Parameter, Quantity, Setting, Stop, parameters, problem, steady};
 use rstest::rstest;
 use uom::si::f64::{Power, TemperatureInterval, ThermodynamicTemperature, Time};
 use uom::si::power::watt;
@@ -34,13 +34,13 @@ fn rc_step_response_and_parameter_derivatives(#[case] method: Method) -> Result<
     let problem = problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, gains| gains[1] = Power::new::<watt>(4.0), sensors)?;
     let (trajectory, sensitivities) = ode::sensitivities(&problem, method, &grid)?;
     let output = ode::trajectory(&problem, method, &grid)?;
-    let stop: &Option<Stop> = trajectory.as_ref();
-    let values: &DMatrix<f64> = trajectory.as_ref();
-    let temperatures: &DMatrix<f64> = output.as_ref();
+    let stop = &trajectory.stop;
+    let values = &trajectory.values;
+    let temperatures = &output.values;
     assert_eq!(*stop, None);
     assert_eq!(values.shape(), (2, 4));
     assert_eq!(sensitivities.len(), 2);
-    for (column, &instant) in times.iter().enumerate() {
+    times.iter().enumerate().for_each(|(column, &instant)| {
         let decay = f64::exp(-0.4 * instant);
         let expected = 42.0_f64.mul_add(-decay, 332.0);
         let d_g = (42.0 * instant / 5.0).mul_add(decay, -(1.0 - decay));
@@ -52,7 +52,7 @@ fn rc_step_response_and_parameter_derivatives(#[case] method: Method) -> Result<
         assert_abs_diff_eq!(sensitivities[1][(0, column)], d_c, epsilon = 1.0e-4);
         assert_abs_diff_eq!(sensitivities[0][(1, column)], 0.0, epsilon = 1.0e-10);
         assert_abs_diff_eq!(sensitivities[1][(1, column)], 0.0, epsilon = 1.0e-10);
-    }
+    });
     Ok(())
 }
 
@@ -89,16 +89,16 @@ fn series_dae_preserves_flux_balance(#[case] method: Method) -> Result<(), Failu
     let instants = [0.0, 0.25, 1.0, 2.0];
     let problem = problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), precise())?;
     let result = ode::trajectory(&problem, method, &grid(&instants)?)?;
-    let values: &DMatrix<f64> = result.as_ref();
+    let values = &result.values;
     assert_eq!(values.shape(), (3, 4));
-    for (column, &instant) in instants.iter().enumerate() {
+    instants.iter().enumerate().for_each(|(column, &instant)| {
         let expected = 40.0_f64.mul_add(-f64::exp(-0.25 * instant), 320.0);
         let (mass, junction, boundary) = (values[(0, column)], values[(1, column)], values[(2, column)]);
         assert_abs_diff_eq!(mass, expected, epsilon = 5.0e-5);
         assert_abs_diff_eq!(junction, 0.25_f64.mul_add(expected, 240.0), epsilon = 5.0e-5);
         assert_abs_diff_eq!(boundary, 320.0, epsilon = 1.0e-9);
         assert_abs_diff_eq!(6.0_f64.mul_add(boundary - junction, 2.0 * (mass - junction)), 0.0, epsilon = 1.0e-5);
-    }
+    });
     Ok(())
 }
 
@@ -112,12 +112,12 @@ fn stiff_separated_time_scales(#[case] method: Method) -> Result<(), Failure> {
     let times = [0.0, 0.0001, 0.01, 10.0, 100.0];
     let problem = problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), precise())?;
     let result = ode::trajectory(&problem, method, &grid(&times)?)?;
-    let values: &DMatrix<f64> = result.as_ref();
+    let values = &result.values;
     assert_eq!(values.shape(), (3, 5));
-    for (column, &instant) in times.iter().enumerate() {
+    times.iter().enumerate().for_each(|(column, &instant)| {
         assert_abs_diff_eq!(values[(0, column)], 50.0_f64.mul_add(-f64::exp(-instant / 0.0001), 330.0), epsilon = 1.0e-4);
         assert_abs_diff_eq!(values[(2, column)], 40.0_f64.mul_add(-f64::exp(-instant / 100.0), 330.0), epsilon = 1.0e-4);
-    }
+    });
     Ok(())
 }
 
@@ -131,7 +131,7 @@ fn sweep_preserves_design_order_and_rebuilds_capacity_scaling() -> Result<(), Fa
     assert_eq!(outputs.len(), 4);
     outputs.into_iter().zip([0.4, 0.5, 3.0, 0.7]).try_for_each(|(output, rate)| {
         let result = output?;
-        let values: &DMatrix<f64> = result.as_ref();
+        let values = &result.values;
         assert_abs_diff_eq!(values[(1, 1)], 40.0_f64.mul_add(-f64::exp(-rate), 330.0), epsilon = 1.0e-4);
         Ok::<(), Failure>(())
     })
@@ -142,9 +142,7 @@ fn steady_series_conduction_with_nonzero_heat() -> Result<(), Failure> {
     let network = thermal_network(&[Node::Boundary, capacity(2.0), capacity(0.0), Node::Boundary], &[(0, 1, 2.0), (1, 2, 4.0), (2, 3, 2.0)])?;
     let result = steady(&network, Time::new::<second>(3.0), |_, values| values.copy_from_slice(&temperatures(&[300.0, 0.0, 0.0, 340.0])), |_, gains| gains[1] = Power::new::<watt>(20.0))?;
     assert_eq!(result.len(), 4);
-    for (value, expected) in iter::zip(&result, [300.0, 322.0, 328.0, 340.0]) {
-        assert_abs_diff_eq!(value.get::<kelvin>(), expected, epsilon = 1.0e-10);
-    }
+    iter::zip(&result, [300.0, 322.0, 328.0, 340.0]).for_each(|(value, expected)| assert_abs_diff_eq!(value.get::<kelvin>(), expected, epsilon = 1.0e-10));
     Ok(())
 }
 
@@ -241,15 +239,16 @@ fn invalid_settings_are_accumulated() -> Result<(), Failure> {
         sensors: Some(nev![NodeIndex::new(2)]),
     };
     let refused = problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), options);
-    let Err(DynamicsError::Settings { settings }) = refused else {
-        return Err(Failure::Missing(Missing::InvalidSettingsError));
-    };
+    let settings = match refused {
+        Err(DynamicsError::Settings { settings }) => Ok(settings),
+        _ => Err(Failure::Missing(Missing::InvalidSettingsError)),
+    }?;
     assert_eq!(settings.len().get(), 6);
     assert!(settings.iter().any(|setting| matches!(setting, Setting::InitialTemperature { node } if node.index() == 1)));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { sensitivity: false, .. })));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { sensitivity: false, .. })));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { sensitivity: true, .. })));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { sensitivity: true, .. })));
+    assert!(settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity: Quantity::State, .. })));
+    assert!(settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity: Quantity::State, .. })));
+    assert!(settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity: Quantity::Sensitivity, .. })));
+    assert!(settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity: Quantity::Sensitivity, .. })));
     assert!(settings.iter().any(|setting| matches!(setting, Setting::Sensor { sensor, nodes: 2 } if sensor.index() == 2)));
     Ok(())
 }
@@ -258,9 +257,10 @@ fn invalid_settings_are_accumulated() -> Result<(), Failure> {
 fn steady_requires_boundary_in_each_component() -> Result<(), Failure> {
     let network = thermal_network(&[Node::Boundary, capacity(1.0), capacity(2.0), capacity(3.0)], &[(0, 1, 1.0), (2, 3, 2.0)])?;
     let result = steady(&network, Time::new::<second>(0.0), |_, _| (), |_, _| ());
-    let Err(DynamicsError::Floating { components }) = result else {
-        return Err(Failure::Missing(Missing::FloatingComponentError));
-    };
+    let components = match result {
+        Err(DynamicsError::Floating { components }) => Ok(components),
+        _ => Err(Failure::Missing(Missing::FloatingComponentError)),
+    }?;
     assert_eq!(components.len().get(), 1);
     assert_eq!(components.first().iter().map(|node| node.index()).collect::<std::collections::BTreeSet<_>>(), [2, 3].into_iter().collect());
     Ok(())
@@ -301,11 +301,12 @@ fn sweep_reports_invalid_design_lanes_without_discarding_other_scenarios() -> Re
     let design = DMatrix::from_column_slice(2, 3, &[f64::NAN, 5.0, 3.0, 6.0, f64::INFINITY, f64::NAN]);
     let grid = grid(&[0.0, 1.0])?;
     let outputs = ode::sweep(|| problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), precise()), |scenario| ode::trajectory(scenario, Method::Bdf, &grid), design.as_view());
-    let [Err(DynamicsError::Design { column: 0, rows: first }), Ok(result), Err(DynamicsError::Design { column: 2, rows: last })] = &outputs else {
-        return Err(Failure::Missing(Missing::ValidScenarioBetweenRejectedDesignColumns));
-    };
+    let (first, result, last) = match &outputs {
+        [Err(DynamicsError::Design { column: 0, rows: first }), Ok(result), Err(DynamicsError::Design { column: 2, rows: last })] => Ok((first, result, last)),
+        _ => Err(Failure::Missing(Missing::ValidScenarioBetweenRejectedDesignColumns)),
+    }?;
     assert!(first.iter().copied().eq([0]) && last.iter().copied().eq([0, 1]));
-    let values: &DMatrix<f64> = result.as_ref();
+    let values = &result.values;
     assert_abs_diff_eq!(values[(1, 1)], 40.0_f64.mul_add(-f64::exp(-0.5), 330.0), epsilon = 1.0e-4);
     Ok(())
 }
@@ -351,21 +352,21 @@ fn adjoint_quadratic_cost_derivative_agrees_with_perturbed_trajectories() -> Res
     adjoint.adjoint_rtol = Some(1.0e-12);
     adjoint.param_atol = Some(FaerVec::from_vec(vec![1.0e-12; 2], *adjoint.context()));
     let (trajectory, gradient) = ode::gradient(&adjoint, Method::Bdf, &grid, None, |trajectory| {
-        let values: &DMatrix<f64> = trajectory.as_ref();
+        let values = &trajectory.values;
         vec![DMatrix::from_row_slice(2, 3, &[0.0, 0.0, 0.0, 0.0, 2.0 * (values[(1, 1)] - 315.0), 4.0 * (values[(1, 2)] - 330.0)])]
     })?;
-    let outputs: &DMatrix<f64> = forward.as_ref();
-    let adjoint_values: &DMatrix<f64> = trajectory.as_ref();
+    let outputs = &forward.values;
+    let adjoint_values = &trajectory.values;
     assert_abs_diff_eq!(outputs[(1, 2)], adjoint_values[(1, 2)], epsilon = 1.0e-6);
     let cost = |values: &DMatrix<f64>| 2.0_f64.mul_add((values[(1, 2)] - 330.0).powi(2), (values[(1, 1)] - 315.0).powi(2));
     let perturbation = 0.001;
     let design = DMatrix::from_column_slice(2, 4, &[3.0 + perturbation, 4.0, 3.0 - perturbation, 4.0, 3.0, 4.0 + perturbation, 3.0, 4.0 - perturbation]);
-    let costs = ode::sweep(make_problem, |scenario| ode::trajectory(scenario, Method::Bdf, &grid).map(|result| cost(result.as_ref())), design.as_view()).into_iter().collect::<Result<Vec<_>, _>>()?;
-    for parameter in 0..2 {
+    let costs = ode::sweep(make_problem, |scenario| ode::trajectory(scenario, Method::Bdf, &grid).map(|result| cost(&result.values)), design.as_view()).into_iter().try_collect::<Vec<_>>()?;
+    (0..2).for_each(|parameter| {
         let derivative = (2.0 * (outputs[(1, 1)] - 315.0)).mul_add(sensitivity[parameter][(1, 1)], 4.0 * (outputs[(1, 2)] - 330.0) * sensitivity[parameter][(1, 2)]);
         let finite_difference = (costs[2 * parameter] - costs[2 * parameter + 1]) / (2.0 * perturbation);
         assert_relative_eq!(gradient[(parameter, 0)], derivative, max_relative = 1.0e-6);
         assert_abs_diff_eq!(gradient[(parameter, 0)], finite_difference, epsilon = 3.0e-3);
-    }
+    });
     Ok(())
 }

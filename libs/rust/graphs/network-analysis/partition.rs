@@ -5,7 +5,7 @@ use leiden_rs::{GraphDataBuilder, HierarchicalOutput, Leiden, LeidenConfig, Leid
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
-use crate::{Failure, Network, NetworkError, compact, locate};
+use crate::{Network, NetworkError, compact, locate};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ pub fn communities<G>(
     weight: impl Fn(G::EdgeRef) -> PositiveFinite,
     mass: impl Fn(G::NodeId) -> PositiveFinite,
     config: LeidenConfig,
-) -> Result<Communities<G::NodeId>, Failure<G>>
+) -> Result<Communities<G::NodeId>, NetworkError<G::NodeId, G::EdgeId>>
 where
     G: Network,
 {
@@ -43,13 +43,15 @@ where
     let data = builder.build()?;
     let leiden = Leiden::new(config);
     let membership = |communities: &[usize]| network.node_weights().copied().zip(communities.iter().copied()).collect::<BTreeMap<_, _>>();
-    Ok(if initial.is_empty() {
-        let HierarchicalOutput { levels, partition, quality, .. } = leiden.run_hierarchical(&data)?;
-        Communities { membership: membership(partition.as_slice()), quality, trace: Trace::Levels(levels.iter().map(|level| (membership(&level.membership), level.quality)).collect()) }
-    } else {
-        let mut labels = IndexSet::new();
-        let seed = network.node_weights().map(|&node| labels.insert_full(initial.get(&node).copied().ok_or(node)).0).collect::<Vec<_>>();
-        let LeidenOutput { partition, quality, quality_history, .. } = leiden.run_with_initial_partition(&data, Partition::from_membership(seed))?;
-        Communities { membership: membership(partition.as_slice()), quality, trace: Trace::History(quality_history) }
+    Ok(match initial.first_key_value() {
+        None => {
+            let HierarchicalOutput { levels, partition, quality, .. } = leiden.run_hierarchical(&data)?;
+            Communities { membership: membership(partition.as_slice()), quality, trace: Trace::Levels(levels.iter().map(|level| (membership(&level.membership), level.quality)).collect()) }
+        }
+        Some(_) => {
+            let seed = network.node_weights().scan(IndexSet::new(), |labels, &node| Some(labels.insert_full(initial.get(&node).copied().ok_or(node)).0)).collect::<Vec<_>>();
+            let LeidenOutput { partition, quality, quality_history, .. } = leiden.run_with_initial_partition(&data, Partition::from_membership(seed))?;
+            Communities { membership: membership(partition.as_slice()), quality, trace: Trace::History(quality_history) }
+        }
     })
 }

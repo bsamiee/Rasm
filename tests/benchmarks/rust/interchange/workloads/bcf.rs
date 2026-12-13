@@ -36,7 +36,7 @@ fn verify(count: u32, views: u32, regime: Regime, issues: &Issues) -> u64 {
             actual.update(&((got * 1.0e6).round() + 0.0).to_bits().to_le_bytes());
         }
     }
-    let topics: &IndexMap<TopicUuid, Topic> = issues.as_ref();
+    let topics: &IndexMap<TopicUuid, Topic> = &issues.topics;
     assert_eq!(topics.len(), must(usize::try_from(count)), "archive topic count");
     let (mut expected, mut actual) = (Xxh3::new(), Xxh3::new());
     for index in 0..count {

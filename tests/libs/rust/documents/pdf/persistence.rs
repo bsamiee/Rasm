@@ -12,7 +12,7 @@ use rand::SeedableRng as _;
 use rand::rngs::StdRng;
 use rasm_drawing::Visibility;
 use rasm_drawing::pages::Layer;
-use rasm_pdf::{Document, Fields, Group, PdfError, Subject, author, fields, groups, save, set, set_fields};
+use rasm_pdf::{Document, Group, PdfError, Subject, author, fields, groups, save, set, set_fields};
 use rstest::rstest;
 use secrecy::SecretString;
 
@@ -113,13 +113,14 @@ fn set_fields_removes_only_requested_application_and_accumulates_invalid_page_in
     let with_fields = set_fields(&doc, "app", [(0, initial.clone())], now)?;
     assert_eq!(fields(&with_fields, "app")?, vec![initial]);
     let with_both = set_fields(&with_fields, "other", [(0, retained.clone())], now)?;
-    let cleared = set_fields(&with_both, "app", [(0, Fields::new())], now)?;
-    assert_eq!(fields(&cleared, "app")?, vec![Fields::new()]);
+    let cleared = set_fields(&with_both, "app", [(0, BTreeMap::new())], now)?;
+    assert_eq!(fields(&cleared, "app")?, vec![BTreeMap::new()]);
     assert_eq!(fields(&cleared, "other")?, vec![retained]);
 
-    let Err(PdfError::Refused(errors)) = set_fields(&doc, "app", [(3, Fields::new()), (5, Fields::new())], now) else {
-        return Err(Failure::Missing(Missing::InvalidPageRefusals));
-    };
+    let errors = match set_fields(&doc, "app", [(3, BTreeMap::new()), (5, BTreeMap::new())], now) {
+        Err(PdfError::Refused(errors)) => Ok(errors),
+        _ => Err(Failure::Missing(Missing::InvalidPageRefusals)),
+    }?;
     assert_eq!(errors.len().get(), 2);
     assert_matches!(&errors[0], (Subject::Page(3), PdfError::Page { index: 3, count: 1 }));
     assert_matches!(&errors[1], (Subject::Page(5), PdfError::Page { index: 5, count: 1 }));

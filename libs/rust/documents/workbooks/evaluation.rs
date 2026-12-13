@@ -63,13 +63,14 @@ pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<
             let mut rebuilt = ZipWriter::new(Cursor::new(Vec::new()));
             (0..archive.len()).try_for_each(|index| {
                 let entry = archive.by_index_raw(index)?;
-                if entry.name()? == STYLES {
-                    let options = SimpleFileOptions::default().compression_method(entry.compression());
-                    drop(entry);
-                    rebuilt.start_file(STYLES, options)?;
-                    rebuilt.write_all(normal.as_bytes()).map_err(ZipError::Io)
-                } else {
-                    rebuilt.raw_copy_file(entry)
+                match entry.name()? {
+                    STYLES => {
+                        let options = SimpleFileOptions::default().compression_method(entry.compression());
+                        drop(entry);
+                        rebuilt.start_file(STYLES, options)?;
+                        rebuilt.write_all(normal.as_bytes()).map_err(ZipError::Io)
+                    }
+                    _ => rebuilt.raw_copy_file(entry),
                 }
             })?;
             rebuilt.finish()?.into_inner()

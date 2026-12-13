@@ -16,11 +16,11 @@ use clap::{Parser, builder::Styles};
 #[cfg(unix)]
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 #[cfg(unix)]
-use futures::stream;
+use futures::{channel::mpsc::UnboundedSender, stream::{self, LocalBoxStream}};
 #[cfg(unix)]
 use rasm_bench::must;
 #[cfg(unix)]
-use rasm_tui::{Action, Binding, Effects, Input, Program, ScreenError};
+use rasm_tui::{Action, Binding, Input, Program, ScreenError};
 #[cfg(unix)]
 use ratatui::{Frame, layout::Rect, widgets::Paragraph};
 #[cfg(unix)]
@@ -48,7 +48,7 @@ impl Program for Session {
 
     fn keys(&self) -> &[Binding<Self::Action>] { &self.keys }
 
-    fn update(&mut self, input: Input<Self::Action, Self::Item>, _effects: &Effects<Self>) -> ControlFlow<Result<(), Self::Error>> {
+    fn update(&mut self, input: Input<Self::Action, Self::Item>, _effects: &UnboundedSender<LocalBoxStream<'static, Result<Self::Item, Self::Error>>>) -> ControlFlow<Result<(), Self::Error>> {
         match input {
             Input::Action(0) => {
                 self.result.store(self.dispatched.digest(), Ordering::Relaxed);

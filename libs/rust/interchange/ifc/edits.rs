@@ -20,7 +20,7 @@ use crate::{Composed, DataType, Header, IfcError, Import, Layer, Model, Name, No
 
 pub fn overlay<I>(model: &Model, header: Header, schemas: &IndexMap<Box<str>, Schema>, imports: Vec<Import>, nodes: I) -> Result<Layer, NEVec<IfcError>>
 where I: IntoIterator<Item = Node<Value>> {
-    let described = iter::chain(model.schemas(), schemas).map(|(id, schema)| (&**id, schema)).collect::<IndexMap<_, _>>();
+    let described = iter::chain(&model.schemas, schemas).map(|(id, schema)| (&**id, schema)).collect::<IndexMap<_, _>>();
     let decode = schemas::decoder(described.iter().map(|(&id, &schema)| (id, schema)));
     let (data, refused) = composition::transcoded(composition::flatten(nodes), |node, id, value: Value| {
         serde_path_to_error::serialize(&value, Serializer)
@@ -113,14 +113,12 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
         .flat_map(|path| {
             let (stated, restated) = (base.get(path), revised.get(path));
             let children = changed(stated.map(|node| &node.children), restated.map(|node| &node.children));
-            let mut inherits = changed(stated.map(|node| &node.inherits), restated.map(|node| &node.inherits));
             let attributes = changed(stated.map(|node| &node.attributes), restated.map(|node| &node.attributes));
             let (held, listed) = (stated.map(|node| &node.inherits), restated.map(|node| &node.inherits));
             let kept = iter::zip(held.into_iter().flatten(), listed.into_iter().flatten()).take_while(|((left, _), (right, _))| left == right).count();
             let moved = listed.into_iter().flatten().skip(kept).map(|(name, target)| (name.clone(), target.clone())).collect::<IndexMap<_, _>>();
             let cleared = moved.keys().filter(|name| held.is_some_and(|names| names.contains_key(*name))).map(|name| (name.clone(), None)).collect::<IndexMap<_, _>>();
-            inherits.retain(|name, _| !moved.contains_key(name));
-            inherits.extend(moved);
+            let inherits = changed(held, listed).into_iter().filter(|(name, _)| !moved.contains_key(name)).chain(moved).collect::<IndexMap<_, _>>();
             [Node { inherits: cleared, ..Node::new(path.clone()) }, Node { children, inherits, attributes, ..Node::new(path.clone()) }]
         })
         .filter(|node| !(node.children.is_empty() && node.inherits.is_empty() && node.attributes.is_empty()))
@@ -138,7 +136,7 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
 
 #[must_use]
 pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
-    fn shared(model: &Model, child: &Arc<Composed>) -> bool { descend(&model.heads, &child.path).is_some_and(|definition| Arc::ptr_eq(definition, child)) }
+    let shared = |model: &Model, child: &Arc<Composed>| descend(&model.heads, &child.path).is_some_and(|definition| Arc::ptr_eq(definition, child));
     let none = (IndexMap::<Box<str>, Arc<Value>>::new(), IndexMap::<Name, Arc<Composed>>::new());
     let none = &none;
     gen move {
@@ -193,9 +191,8 @@ fn owned(Node { path, children, inherits, attributes }: Node<&serde_json::Value>
 
 fn reachable<'held, V>(schemas: &IndexMap<&'held str, &'held Schema>, data: &'held [Node<V>], restated: impl IntoIterator<Item = &'held str>) -> IndexMap<Box<str>, Schema> {
     gen fn referenced(description: &ValueDescription) -> &str {
-        let mut pending = Vec::new();
-        let mut description = description;
-        loop {
+        let mut pending = vec![description];
+        while let Some(description) = pending.pop() {
             match &description.data_type {
                 DataType::Array { restrictions } => pending.push(&restrictions.value),
                 DataType::Object { restrictions } => pending.extend(restrictions.iter().flat_map(|restrictions| restrictions.values.values())),
@@ -204,8 +201,6 @@ fn reachable<'held, V>(schemas: &IndexMap<&'held str, &'held Schema>, data: &'he
             for id in &description.inherits {
                 yield &**id;
             }
-            let Some(next) = pending.pop() else { break };
-            description = next;
         }
     }
     let references = schemas.iter().flat_map(|(&id, schema)| referenced(&schema.value).map(move |named| (id, named))).collect::<DiGraphMap<&str, ()>>();

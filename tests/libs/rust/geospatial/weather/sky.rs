@@ -7,17 +7,17 @@ use approx::assert_abs_diff_eq;
 use bounded_integer::BoundedU8;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use nalgebra::{Point3, UnitQuaternion, UnitVector3, Vector3};
+use nalgebra::{Point3, UnitQuaternion, Vector3};
 use ndarray::Array2;
 use nonempty_collections::{NEVec, nev};
 use parry3d_f64::partitioning::BvhBuildStrategy;
 use rasm_proximity::{Assembly, ProximityError};
 use rasm_site::{Elevation, ElevationError, Place, Position, SiteError};
-use rasm_solar_geometry::{Sensor, SolarError, Sun, at, patches, position};
+use rasm_solar_geometry::{Occlusion, Sensor, SolarError, Sun, at, patches, position};
 use rasm_weather::{Defect, Hour, Hours, Light, Matrix, Model, Refusal, Sky, Spectrum, WeatherError, irradiance, matrix};
 use rstest::rstest;
 use strict_num::NormalizedF64;
-use typed_floats::InvalidNumber;
+use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, HeatFluxDensity, Illuminance, Length, Ratio, Time};
@@ -30,6 +30,7 @@ use uom::si::time::second;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const OFFSET: PositiveFinite = as_const!(PositiveFinite, 1.0e-6);
 const SPA_UNREFRACTED_ZENITH: f64 = 50.127_954;
 const DIFFUSE: f64 = 100.0;
 const RADIANCE_PEREZ_NREL_RATIOS: [[f64; 3]; 8] = [
@@ -59,8 +60,6 @@ enum Failure {
     Time(#[from] jiff::Error),
     #[error("invalid assembly: {0:?}")]
     Assembly(NEVec<ProximityError>),
-    #[error(transparent)]
-    Float(#[from] InvalidNumber),
     #[error("missing fixture global horizontal irradiance")]
     FixtureGhi,
     #[error("invalid test sky {0}")]
@@ -101,8 +100,8 @@ fn stated(sun: &Sun, interval: Range<Timestamp>, diffuse: f64, normal: f64) -> R
 fn cie(kind: u8) -> Result<Model, Failure> { Ok(Model::Cie(BoundedU8::<1, 15>::new(kind).ok_or(Failure::Kind(kind))?)) }
 
 fn diffuse_horizontal(sky: &Matrix, column: usize) -> f64 {
-    let configuration: &Sky = sky.as_ref();
-    let radiance: &Array2<f64> = sky.as_ref();
+    let configuration = &sky.sky;
+    let radiance = &sky.radiance;
     radiance
         .column(column)
         .iter()
@@ -113,10 +112,10 @@ fn diffuse_horizontal(sky: &Matrix, column: usize) -> f64 {
 }
 
 fn horizontal_received(sky: &Matrix) -> Result<Vec<f64>, Failure> {
-    let configuration: &Sky = sky.as_ref();
+    let configuration = &sky.sky;
     let scene = Assembly::new(BvhBuildStrategy::default(), [])?;
     let sensor = Sensor { point: Point3::origin(), normal: Vector3::z_axis() };
-    let received = irradiance(sky, UnitQuaternion::identity(), &scene, &HashMap::<usize, NormalizedF64>::new(), PositiveFinite::new(1.0e-6)?, &[sensor])?;
+    let received = irradiance(sky, UnitQuaternion::identity(), &Occlusion { assembly: &scene, translucent: &HashMap::<usize, NormalizedF64>::new(), offset: OFFSET }, &[sensor])?;
     match configuration.spectrum {
         Spectrum::Solar => received.left().map(|found| found.row(0).iter().map(HeatFluxDensity::get::<watt_per_square_meter>).collect()).ok_or(Failure::Spectrum(Spectrum::Solar)),
         Spectrum::Visible => received.right().map(|found| found.row(0).iter().map(Illuminance::get::<lux>).collect()).ok_or(Failure::Spectrum(Spectrum::Visible)),
@@ -125,7 +124,7 @@ fn horizontal_received(sky: &Matrix) -> Result<Vec<f64>, Failure> {
 
 #[track_caller]
 fn assert_distribution(sky: &Matrix, expected: [f64; 3]) {
-    let radiance: &Array2<f64> = sky.as_ref();
+    let radiance = &sky.radiance;
     assert_eq!(radiance.dim(), (146, 1));
     let zenith = radiance[(145, 0)];
     iter::zip([1, 16, 97], expected).for_each(|(patch, expected_ratio)| assert_abs_diff_eq!(radiance[(patch, 0)] / zenith, expected_ratio, epsilon = 3.0e-6));
@@ -156,7 +155,7 @@ fn perez_1993_distribution_and_horizontal_energy(#[case] clearness: f64, #[case]
     assert_distribution(&sky, RADIANCE_PEREZ_NREL_RATIOS[bin]);
     assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), DIFFUSE, epsilon = 1.0e-9);
     assert_abs_diff_eq!(horizontal_received(&sky)?[0], global, epsilon = 1.0e-9);
-    let radiance: &Array2<f64> = sky.as_ref();
+    let radiance = &sky.radiance;
     assert_abs_diff_eq!(radiance[(0, 0)], 0.25 * global / PI, epsilon = 1.0e-9);
     Ok(())
 }
@@ -175,7 +174,7 @@ fn perez_1990_efficacy_uses_measured_brightness(#[case] clearness: f64, #[case] 
     let hour = stated(&sun, interval()?, DIFFUSE, clearness_to_dni(clearness, DIFFUSE))?;
     let hours = Hours::try_new(sun, vec![hour])?;
     let (_, sky) = matrix(&hours, Sky { spectrum: Spectrum::Visible, .. }, |_, _| Some(0))?;
-    let beams: &[(usize, UnitVector3<f64>, f64)] = sky.as_ref();
+    let beams = &sky.sun;
     assert_eq!(beams.len(), 1);
     assert_eq!(beams[0].0, 0);
     assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), diffuse, epsilon = 1.0e-3);
@@ -294,7 +293,7 @@ fn lambertian_ground_uses_explicit_reflectance_before_record_albedo(#[case] refl
     let hour = Hour { albedo: albedo.map(Ratio::new::<ratio>), ..stated(&sun, interval()?, DIFFUSE, 400.0)? };
     let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
     let (_, sky) = matrix(&Hours::try_new(sun, vec![hour])?, Sky { model: cie(5)?, reflectance: reflectance.map(Ratio::new::<ratio>), .. }, |_, _| Some(0))?;
-    let radiance: &Array2<f64> = sky.as_ref();
+    let radiance = &sky.radiance;
     assert_abs_diff_eq!(radiance[(0, 0)], expected * global / PI, epsilon = 1.0e-9);
     Ok(())
 }
@@ -308,9 +307,9 @@ fn nighttime_beam_is_not_distributed_to_sky_or_sensor() -> Result<(), Failure> {
     let hour = stated(&sun, night, 0.0, 400.0)?;
     assert_eq!(hour.global_irradiance, Some(HeatFluxDensity::new::<watt_per_square_meter>(0.0)));
     let (_, sky) = matrix(&Hours::try_new(sun, vec![hour])?, Sky { .. }, |_, _| Some(0))?;
-    let beams: &[(usize, UnitVector3<f64>, f64)] = sky.as_ref();
+    let beams = &sky.sun;
     assert!(beams.is_empty(), "sun below the horizon must emit no beam tuple");
-    let radiance: &Array2<f64> = sky.as_ref();
+    let radiance = &sky.radiance;
     assert_eq!(radiance, &Array2::<f64>::zeros((146, 1)));
     assert_abs_diff_eq!(horizontal_received(&sky)?[0], 0.0, epsilon = 1.0e-9);
     Ok(())

@@ -9,6 +9,8 @@ use parry3d_f64::shape::TriMesh;
 use rasm_bench::must;
 use rasm_drawing::{Deflection, EdgeKind, Visibility};
 use rasm_drawing_views::{Body, Projection, View, edges, shadows};
+use uom::si::angle::radian;
+use uom::si::f64::Angle;
 
 use super::{Case, Measurement, Prepared, checked_keys, coordinate, segment_key, tolerance, value};
 
@@ -106,7 +108,7 @@ fn bay(index: u32) -> Point { Point::new(f64::from(index % 128) * 16.0, f64::fro
 
 fn projection(bays: u32) -> Projection { Projection::Parallel { volume: Orthographic3::new(-1.0, 2048.0, -1.0, 16.0 * f64::from(bays.div_ceil(128)), 1.0, 32.0), .. } }
 
-fn view(bodies: Vec<Body>, projection: Projection) -> View { value(View::new(Isometry3::identity(), projection, bodies, must(Deflection::try_new(0.35)), tolerance(), None)) }
+fn view(bodies: Vec<Body>, projection: Projection) -> View { value(View::new(Isometry3::identity(), projection, bodies, must(Deflection::try_new(Angle::new::<radian>(0.35))), tolerance(), None)) }
 
 fn sunward(bays: u32) -> Prepared {
     let bodies = (0..bays)

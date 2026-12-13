@@ -1,4 +1,4 @@
-use core::f64::consts::{FRAC_PI_2, PI, TAU};
+use core::f64::consts::{FRAC_PI_2, PI};
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
@@ -11,6 +11,8 @@ use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use rasm_mesh::{Defect, Extrusion, Import, MeshError, Operation, Solid, Taper, as_original, export, measure, original, warp};
 use rstest::rstest;
+use uom::si::angle::radian;
+use uom::si::f64::Angle;
 
 use crate::fixtures::{Failure, Missing, make_box, rect_profile};
 
@@ -29,10 +31,11 @@ fn extruded_box_matches_analytic_mass_area_com_and_inertia_tensor() -> Result<()
     let com = props.mass_properties.local_com;
     assert_abs_diff_eq!([com.x, com.y, com.z].as_slice(), [1.0, 1.5, 2.0].as_slice(), epsilon = 1.0e-10);
     let inertia = props.mass_properties.principal_inertia();
-    let mut got = [inertia.x, inertia.y, inertia.z];
-    let mut want = [mass * depth.mul_add(depth, width * width) / 12.0, mass * height.mul_add(height, width * width) / 12.0, mass * height.mul_add(height, depth * depth) / 12.0];
-    got.sort_by(f64::total_cmp);
-    want.sort_by(f64::total_cmp);
+    let got = [inertia.x, inertia.y, inertia.z].into_iter().sorted_by(f64::total_cmp).collect_vec();
+    let want = [mass * depth.mul_add(depth, width * width) / 12.0, mass * height.mul_add(height, width * width) / 12.0, mass * height.mul_add(height, depth * depth) / 12.0]
+        .into_iter()
+        .sorted_by(f64::total_cmp)
+        .collect_vec();
     assert_abs_diff_eq!(got.as_slice(), want.as_slice(), epsilon = 1.0e-9);
     Ok(())
 }
@@ -50,8 +53,8 @@ fn tapered_extrusion_matches_frustum_volume_formula(#[case] factor: f64, #[case]
 #[test]
 fn twisted_extrusion_converges_to_cavalieri_volume() -> Result<(), Failure> {
     let centered = [Point2::new(-1.0, -0.5), Point2::new(1.0, -0.5), Point2::new(1.0, 0.5), Point2::new(-1.0, 0.5)];
-    let coarse = Solid::extrude([centered], 3.0, Extrusion { n_divisions: 24, twist: FRAC_PI_2, .. }, None)?.ok_or(Failure::Missing(Missing::CoarseTwist))?;
-    let fine = Solid::extrude([centered], 3.0, Extrusion { n_divisions: 96, twist: FRAC_PI_2, .. }, None)?.ok_or(Failure::Missing(Missing::FineTwist))?;
+    let coarse = Solid::extrude([centered], 3.0, Extrusion { n_divisions: 24, twist: Angle::new::<radian>(FRAC_PI_2), .. }, None)?.ok_or(Failure::Missing(Missing::CoarseTwist))?;
+    let fine = Solid::extrude([centered], 3.0, Extrusion { n_divisions: 96, twist: Angle::new::<radian>(FRAC_PI_2), .. }, None)?.ok_or(Failure::Missing(Missing::FineTwist))?;
     let err_coarse = (measure(&coarse).mass_properties.mass() - 6.0).abs();
     let err_fine = (measure(&fine).mass_properties.mass() - 6.0).abs();
     assert!(err_fine < 0.05 && err_fine < err_coarse / 3.0, "twisted prism converges to Cavalieri volume 6.0: coarse_err={err_coarse} fine_err={err_fine}");
@@ -76,7 +79,7 @@ fn clockwise_profile_without_positive_area_is_refused() {
 #[test]
 fn revolved_torus_matches_pappus_theorem_and_genus_one() -> Result<(), Failure> {
     let section = [Point2::new(2.0, -0.5), Point2::new(3.0, -0.5), Point2::new(3.0, 0.5), Point2::new(2.0, 0.5)];
-    let torus = Solid::revolve([section], BoundedU16::const_new::<64>(), TAU, None)?.ok_or(Failure::Missing(Missing::Torus))?;
+    let torus = Solid::revolve([section], BoundedU16::const_new::<64>(), Angle::FULL_TURN, None)?.ok_or(Failure::Missing(Missing::Torus))?;
     let props = measure(&torus);
     assert_eq!(props.genus, 1);
     assert_abs_diff_eq!(props.mass_properties.mass(), 5.0 * PI, epsilon = 0.05);
@@ -171,7 +174,7 @@ fn export_preserves_face_id_provenance() -> Result<(), Failure> {
     let solid = Solid::new(&mesh, Import { face_id: Some(&ids), .. }, None, None)?.ok_or(Failure::Missing(Missing::TaggedTetrahedron))?;
     let (exported, sources) = export(&solid)?;
     assert_eq!(sources.len(), exported.indices().len());
-    let face_key = |surface: &TriMesh, triangle: [u32; 3]| triangle.map(|vertex| surface.vertices()[vertex as usize].to_array().map(f64::to_bits)).into_iter().sorted().collect_vec();
+    let face_key = |surface: &TriMesh, triangle: [u32; 3]| triangle.map(|vertex| surface.vertices()[vertex.strict_cast::<usize>()].to_array().map(f64::to_bits)).into_iter().sorted().collect_vec();
     let actual = iter::zip(exported.indices(), sources).map(|(&triangle, source)| (face_key(&exported, triangle), source.face)).sorted().collect_vec();
     let expected = iter::zip(mesh.indices(), ids).map(|(&triangle, id)| (face_key(&mesh, triangle), id.get())).sorted().collect_vec();
     assert_eq!(actual, expected);

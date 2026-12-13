@@ -44,7 +44,7 @@ fn key_event_preserves_the_intended_chord(#[case] code: KeyCode, #[case] modifie
 fn shifted_ascii_letters_preserve_all_other_modifiers(#[strategy = b'a'..=b'z'] letter: u8, #[strategy = 0_u8..64] flags: u8) {
     let others = KeyModifiers::from_bits_truncate(flags).difference(KeyModifiers::SHIFT);
     let binding = Binding { code: KeyCode::Char(char::from(letter)), modifiers: others | KeyModifiers::SHIFT, action: Action::Quit::<Command> };
-    proptest::prop_assert_eq!(KeyEvent::from(&binding), KeyEvent::new(KeyCode::Char(char::from(letter - b'a' + b'A')), others));
+    proptest::prop_assert_eq!(KeyEvent::from(&binding), KeyEvent::new(KeyCode::Char(char::from(letter.to_ascii_uppercase())), others));
 }
 
 #[test]

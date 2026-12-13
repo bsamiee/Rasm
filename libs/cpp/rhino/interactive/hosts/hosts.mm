@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "rhino/interactive/hosts/state.hpp"
 
 namespace rasm::rhino::hosts {

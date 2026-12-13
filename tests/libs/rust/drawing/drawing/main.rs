@@ -1,15 +1,17 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(default_field_values, deref_patterns, iterator_try_collect)]
 
 use std::sync::Arc;
 
 use kurbo::Vec2;
 use linebender_resource_handle::{Blob, FontData};
 use nonempty_collections::NEVec;
-use rasm_drawing::{
-    DashesError, DeflectionError, FamilyError, FontWeightError, Glyph, GlyphRun, LineworkError, MiterLimitError, Placement, PositiveLengthError, ResolutionError, SlantError, Target, WidthError,
-};
-use typed_floats::InvalidNumber;
+use rasm_drawing::{DashesError, DeflectionError, FamilyError, FontWeightError, Glyph, GlyphRun, LineworkError, MiterLimitError, Placement, PositiveLengthError, ResolutionError, SlantError, Target};
 use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::{InvalidNumber, as_const};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-4);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +20,6 @@ enum Missing {
     ClippedElements,
     OneConnectedCycle,
     SpacingErrors,
-    NonZero,
     BoundaryClip,
     TransformedStroke,
     OneTransformedViewportSegment,
@@ -61,8 +62,6 @@ enum Failure {
     Resolution(#[from] ResolutionError),
     #[error(transparent)]
     Slant(#[from] SlantError),
-    #[error(transparent)]
-    Width(#[from] WidthError),
     #[error("missing expected {0:?}")]
     Missing(Missing),
 }
@@ -73,17 +72,17 @@ impl From<NEVec<LineworkError>> for Failure {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn sample_glyph_run(target: Target, placement: Placement) -> Result<GlyphRun, Failure> {
-    Ok(GlyphRun {
+fn sample_glyph_run(target: Target, placement: Placement) -> GlyphRun {
+    GlyphRun {
         font: FontData::new(Blob::from(Vec::new()), 0),
         family: Arc::from("fixture"),
-        size: StrictlyPositiveFinite::new(3.5)?,
+        size: as_const!(StrictlyPositiveFinite, 3.5),
         variations: Arc::from([]),
         glyphs: vec![Glyph { id: 17, cluster: (0..1).into(), advance: Vec2::new(2.0, 0.0), offset: Vec2::ZERO }],
         text: Arc::from("A"),
         placement,
         target,
-    })
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

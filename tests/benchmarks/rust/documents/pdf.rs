@@ -1,6 +1,7 @@
 use core::cell::OnceCell;
 use core::iter;
 use core::num::TryFromIntError;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use color::OpaqueColor;
@@ -20,7 +21,7 @@ use rand::rngs::StdRng;
 use rasm_bench::{assert_digest, digest_chunks, must};
 use rasm_drawing::pages::{Layer, Page};
 use rasm_drawing::{Color, Element, LineworkError, PositiveLength, PositiveLengthError, Region, Resolution, ResolutionError};
-use rasm_pdf::{Document, Fields, Options, Part, PdfError, Raster, Standard, Standards, Verdict, assemble, author, claims, extract, fields, overlay, render, save, set_fields, validate};
+use rasm_pdf::{Document, Options, Part, PdfError, Raster, Standard, Standards, Verdict, assemble, author, claims, extract, fields, overlay, render, save, set_fields, validate};
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::f64::{Length, LinearNumberDensity};
@@ -163,7 +164,7 @@ pub(crate) fn benchmarks(profile: &mut Runner<'_>) {
             },
         );
 
-        let edits = indices.clone().map(|page| (page, Fields::from([(Arc::from("sheet"), Arc::from(format!("A-{page:03}"))), (Arc::from("status"), Arc::from("issued"))]))).collect::<Vec<_>>();
+        let edits = indices.clone().map(|page| (page, BTreeMap::<Arc<str>, Arc<str>>::from([(Arc::from("sheet"), Arc::from(format!("A-{page:03}"))), (Arc::from("status"), Arc::from("issued"))]))).collect::<Vec<_>>();
         let stamp = must("2026-06-15T12:00:00Z".parse::<jiff::Timestamp>());
         profile.case(
             "pdf/incremental-save",

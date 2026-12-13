@@ -92,15 +92,15 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
 ) -> Result<(), TestCaseError> {
     let cells = (0..height).flat_map(|row| (0..width).map(move |column| (row, column))).zip(&pool);
     let mut block = Range::new((7, 9), (6 + height, 8 + width));
-    for ((row, column), cell) in cells.clone() {
+    cells.clone().for_each(|((row, column), cell)| {
         block.set_value((7 + row, 9 + column), cell.clone());
-    }
+    });
     let mut book = Workbook::new();
     writing::block(book.add_worksheet(), (row_origin, col_origin), &block).map_err(|error| TestCaseError::fail(error.to_string()))?;
     let bytes = book.save_to_buffer().map_err(|error| TestCaseError::fail(error.to_string()))?;
     let mut reopened = open(bytes, None).map_err(|error| TestCaseError::fail(error.to_string()))?;
     let loaded = reopened.worksheet_range_at(0).ok_or_else(|| TestCaseError::fail("missing sheet"))?.map_err(|error| TestCaseError::fail(error.to_string()))?;
-    for ((row, column), expected) in cells {
+    cells.try_for_each(|((row, column), expected)| {
         let target = (row_origin + row, u32::from(col_origin) + column);
         let actual = loaded.get_value(target).ok_or_else(|| TestCaseError::fail(format!("missing cell ({}, {})", target.0, target.1)))?;
         match (expected, actual) {
@@ -111,8 +111,8 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
             (Data::Float(expected), Data::Float(actual)) => prop_assert!((actual - expected).abs() < 1.0e-9, "cell ({}, {}): {} != {}", target.0, target.1, actual, expected),
             (expected, actual) => prop_assert_eq!(actual, expected, "cell ({}, {})", target.0, target.1),
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 #[rstest]

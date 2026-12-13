@@ -18,6 +18,7 @@ fs-err               = { workspace = true }
 hayro-syntax         = { workspace = true }
 indexmap             = { workspace = true }
 insta                = { workspace = true }
+itertools            = { workspace = true }
 jiff                 = { workspace = true }
 merman               = { workspace = true }
 nonempty-collections = { workspace = true }

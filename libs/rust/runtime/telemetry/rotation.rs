@@ -1,4 +1,5 @@
 use core::num::NonZero;
+use std::collections::BTreeSet;
 #[cfg(windows)]
 use std::fs::FileTimes;
 use std::fs::Metadata;
@@ -12,13 +13,6 @@ use std::time::SystemTime;
 use camino::{Utf8Path, Utf8PathBuf};
 use fs_err::{File, OpenOptions};
 use jiff::{SignedDuration, Timestamp};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Identity = cfg_select! {
-    unix => { (u64, u64) }
-    windows => { (Option<u32>, Option<u64>) }
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,7 +32,7 @@ pub struct Rotation {
 pub struct RotatingFile {
     path: Utf8PathBuf,
     rotation: Rotation,
-    identity: Identity,
+    identity: (Option<u64>, Option<u64>),
     file: File,
 }
 
@@ -55,25 +49,9 @@ impl RotatingFile {
         Ok(held)
     }
 
-    fn backup(&self, index: usize) -> Utf8PathBuf {
-        match index {
-            0 => self.path.clone(),
-            index => Utf8PathBuf::from(format!("{}.{index}", self.path)),
-        }
-    }
-
-    fn due(&self, held: &Metadata, bytes: u64, now: Timestamp) -> io::Result<bool> {
-        let born = match held.created() {
-            Ok(created) => age(created, now).map(Some),
-            Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(None),
-            Err(error) => Err(error),
-        }?;
-        Ok(held.len() > 0 && (held.len().saturating_add(bytes) > self.rotation.bytes.get() || born.is_some_and(|born| born >= *self.rotation.age)))
-    }
-
-    fn retained(&self, count: usize, now: Timestamp) -> io::Result<Vec<usize>> {
+    fn retained(&self, count: usize, now: Timestamp) -> io::Result<BTreeSet<usize>> {
         let directory = self.path.parent().filter(|directory| !directory.as_str().is_empty()).unwrap_or_else(|| Utf8Path::new("."));
-        let name = self.path.file_name().ok_or_else(|| io::Error::other("log has no file name"))?;
+        let name = self.path.file_name().ok_or(io::ErrorKind::InvalidFilename)?;
         let prefix = format!("{name}.");
         let named = fs_err::read_dir(directory)?
             .map(|entry| {
@@ -88,26 +66,23 @@ impl RotatingFile {
                 Ok::<_, io::Error>(index.map(|index| (index, entry)))
             })
             .filter_map(Result::transpose);
-        let mut backups = named
+        named
             .map(|entry| {
                 let (index, entry) = entry?;
                 let modified = age(entry.metadata()?.modified()?, now)?;
-                if index <= count && modified < *self.rotation.age { Ok(Some(index)) } else { fs_err::remove_file(entry.path()).map(|()| None) }
+                (index <= count && modified < *self.rotation.age).then_some(Some(index)).map_or_else(|| fs_err::remove_file(entry.path()).map(|()| None), Ok)
             })
             .filter_map(Result::transpose)
-            .collect::<io::Result<Vec<_>>>()?;
-        backups.sort_unstable();
-        Ok(backups)
+            .collect()
     }
 
     fn reopened(&mut self, now: Timestamp) -> io::Result<()> {
         self.file = opened(&self.path)?;
         let held = self.file.metadata()?;
         cfg_select! {
-            windows =>
-                if held.len() == 0 {
-                    self.file.set_times(FileTimes::new().set_created(SystemTime::try_from(now).map_err(io::Error::other)?))?;
-                },
+            windows => {
+                (held.len() == 0).then(|| SystemTime::try_from(now).map_err(io::Error::other).and_then(|created| self.file.set_times(FileTimes::new().set_created(created)))).transpose()?;
+            }
             _ => {
                 let _: Timestamp = now;
             }
@@ -117,8 +92,11 @@ impl RotatingFile {
     }
 
     fn rotated(&mut self, now: Timestamp) -> io::Result<()> {
-        let backups = self.retained(self.rotation.files.get() - 1, now)?;
-        backups.into_iter().rev().chain([0]).try_for_each(|index| fs_err::rename(self.backup(index), self.backup(index + 1)))?;
+        let backup = |index: usize| match index {
+            0 => self.path.clone(),
+            index => Utf8PathBuf::from(format!("{}.{index}", self.path)),
+        };
+        self.retained(self.rotation.files.get() - 1, now)?.into_iter().rev().chain([0]).try_for_each(|index| fs_err::rename(backup(index), backup(index + 1)))?;
         self.reopened(now)
     }
 }
@@ -126,7 +104,7 @@ impl RotatingFile {
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let lock = locked(&self.path)?;
-        let (now, bytes) = (Timestamp::now(), buf.len().saturating_cast());
+        let (now, bytes) = (Timestamp::now(), buf.len().saturating_cast::<u64>());
         let located = match cfg_select! {
             unix => fs_err::metadata(&self.path),
             windows => File::open(&self.path).and_then(|file| file.metadata()),
@@ -135,12 +113,14 @@ impl Write for RotatingFile {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }?;
-        if located != Some(self.identity) {
-            self.reopened(now)?;
-        }
-        if self.due(&self.file.metadata()?, bytes, now)? {
-            self.rotated(now)?;
-        }
+        (located != Some(self.identity)).then(|| self.reopened(now)).transpose()?;
+        let held = self.file.metadata()?;
+        let born = match held.created() {
+            Ok(created) => age(created, now).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(None),
+            Err(error) => Err(error),
+        }?;
+        (held.len() > 0 && (held.len().saturating_add(bytes) > self.rotation.bytes.get() || born.is_some_and(|born| born >= *self.rotation.age))).then(|| self.rotated(now)).transpose()?;
         let written = self.file.write_all(buf).map(|()| buf.len());
         drop(lock);
         written
@@ -160,9 +140,9 @@ fn opened(path: &Utf8Path) -> io::Result<File> { OpenOptions::new().create(true)
 
 fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }
 
-fn identity(file: &Metadata) -> Identity {
+fn identity(file: &Metadata) -> (Option<u64>, Option<u64>) {
     cfg_select! {
-        unix => (file.dev(), file.ino()),
-        windows => (file.volume_serial_number(), file.file_index()),
+        unix => (Some(file.dev()), Some(file.ino())),
+        windows => (file.volume_serial_number().map(u64::from), file.file_index()),
     }
 }

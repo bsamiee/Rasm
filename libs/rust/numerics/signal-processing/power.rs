@@ -3,7 +3,6 @@ use core::iter;
 use core::num::NonZero;
 
 use apodize::{blackman_iter, cosine_iter, hamming_iter, hanning_iter, nuttall_iter, triangular_iter};
-use nalgebra::convert;
 use ndarray::{Array1, Array2, Axis, Slice, Zip};
 use num_complex::Complex;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
@@ -99,9 +98,9 @@ pub fn estimate(series: &Series, welch: Welch) -> Result<Spectrum, SpectraError>
 
 pub fn spectrogram(series: &Series, welch: Welch) -> Result<Spectrogram, SpectraError> {
     let Frames { values: [mut powers], factors, frequencies, hop } = frames(series.rate, [&series.samples], welch, Complex::norm_sqr)?;
-    let centre = convert::<usize, f64>(welch.segment.get()) / 2.0;
+    let centre = welch.segment.get() as f64 / 2.0;
     powers.zip_mut_with(&factors, |power, &factor| *power *= factor);
-    Ok(Spectrogram { times: Array1::from_shape_fn(powers.nrows(), |frame| (convert::<usize, f64>(frame * hop.get()) + centre) / *series.rate), frequencies, powers })
+    Ok(Spectrogram { times: Array1::from_shape_fn(powers.nrows(), |frame| ((frame * hop.get()) as f64 + centre) / *series.rate), frequencies, powers })
 }
 
 pub fn transfer(input: &Series, output: &Series, welch: Welch) -> Result<Transfer, SpectraError> {
@@ -136,7 +135,7 @@ where I: IntoIterator<Item: Borrow<Band>> {
         Scaling::Density => spectrum.frequencies.get(1).map_or_default(Frequency::get::<hertz>),
         Scaling::Spectrum => 1.0,
     };
-    bands.into_iter().map(|band| iter::zip(&spectrum.frequencies, &spectrum.powers).filter(|(frequency, _)| band.borrow().contains(*frequency)).map(|(_, power)| power).sum::<f64>() * width).collect()
+    bands.into_iter().map(|band| iter::zip(&spectrum.frequencies, &spectrum.powers).filter(|(frequency, _)| band.borrow().contains(*frequency)).map(|(_, power)| *power).fold(0.0, f64::algebraic_add) * width).collect()
 }
 
 fn frames<T, const N: usize>(rate: Rate, series: [&Samples; N], welch: Welch, value: impl Fn(&Complex<f64>) -> T + Sync) -> Result<Frames<T, N>, SpectraError>
@@ -157,7 +156,7 @@ where T: Default + Clone + Send {
     let weights = weights.slice_axis_move(Axis(0), Slice::from(..length));
     let hop = hop.unwrap_or_else(|| segment.div_ceil(overlap));
     let count = (samples - length) / hop + 1;
-    let width = convert::<usize, f64>(length);
+    let width = length as f64;
     let ramp = Array1::linspace(-(width - 1.0) / 2.0, (width - 1.0) / 2.0, length);
     let (spread, handler) = (ramp.dot(&ramp), RealFftPlanner::<f64>::new().plan_fft_forward(transform.get()));
     let bins = handler.complex_len();
@@ -202,9 +201,9 @@ where T: Sync {
     let count = values.nrows();
     let lanes = Zip::from(values.columns()).and(factors);
     match average {
-        Average::Mean => lanes.par_map_collect(|lane, &factor| factor * (lane.fold(0.0, |sum, entry| sum + project(entry)) / convert::<usize, f64>(count))),
+        Average::Mean => lanes.par_map_collect(|lane, &factor| factor * (lane.fold(0.0, |sum, entry| sum.algebraic_add(project(entry))) / count as f64)),
         Average::Median => {
-            let bias = (1..=(count - 1) / 2).map(|term| convert::<usize, f64>(term * 2)).map(|even| (even + 1.0).recip() - even.recip()).sum::<f64>() + 1.0;
+            let bias = (1..=(count - 1) / 2).map(|term| (term * 2) as f64).map(|even| (even + 1.0).recip() - even.recip()).sum::<f64>() + 1.0;
             let mut powers = Array1::zeros(factors.len());
             lanes.and(&mut powers).into_par_iter().for_each_init(
                 || Vec::with_capacity(count),

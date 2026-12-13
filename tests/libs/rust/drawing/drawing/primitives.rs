@@ -12,23 +12,24 @@ use proptest::prelude::*;
 use proptest::property_test;
 use rasm_drawing::{
     Alignment, Color, Content, Dash, Dashes, DashesError, Deflection, DeflectionError, Descriptor, Element, Family, FamilyError, FontWeight, FontWeightError, Linetype, LineworkError, MiterLimit,
-    MiterLimitError, Path, Pattern, Pen, Placement, PositiveLength, PositiveLengthError, Region, Resolution, ResolutionError, Side, Slant, SlantError, Target, Text, Width, WidthError, rebase,
-    transform,
+    MiterLimitError, Path, Pattern, Pen, Placement, PositiveLength, PositiveLengthError, Region, Resolution, ResolutionError, Side, Slant, SlantError, Target, Text, rebase, transform,
 };
 use rstest::rstest;
-use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
-use uom::si::f64::{Length, LinearNumberDensity};
+use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::{InvalidNumber, as_const};
+use uom::si::angle::{degree, radian};
+use uom::si::f64::{Angle, Length, LinearNumberDensity};
 use uom::si::length::millimeter;
 use uom::si::linear_number_density::per_millimeter;
 
-use crate::{Failure, Missing, sample_glyph_run};
+use crate::{Failure, Missing, TOLERANCE, sample_glyph_run};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn sample_pen() -> Result<Pen, Failure> { Ok(Pen { width: Width::try_new(0.25)?, color: Color::Srgb(OpaqueColor::<Srgb>::new([0.1, 0.2, 0.3])), .. }) }
+fn sample_pen() -> Pen { Pen { width: as_const!(PositiveFinite, 0.25), color: Color::Srgb(OpaqueColor::<Srgb>::new([0.1, 0.2, 0.3])), .. } }
 
 fn sample_pattern(target: Target) -> Result<Pattern, Failure> {
-    Ok(Pattern { families: nev![Family::try_new(Descriptor { angle: 0.0, origin: Point::ORIGIN, delta: Vec2::new(0.0, 2.0), dashes: None })?], target })
+    Ok(Pattern { families: nev![Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::ORIGIN, delta: Vec2::new(0.0, 2.0), dashes: None })?], target })
 }
 
 fn sample_linetype(target: Target) -> Result<Linetype, Failure> {
@@ -79,23 +80,23 @@ fn scalar_newtypes_enforce_their_exact_bounds() -> Result<(), Failure> {
     assert_eq!(PositiveLength::try_new(Length::new::<millimeter>(-1.0)), Err(PositiveLengthError::PredicateViolated));
     let _res = Resolution::try_new(LinearNumberDensity::new::<per_millimeter>(10.0))?;
     assert_eq!(Resolution::try_new(LinearNumberDensity::new::<per_millimeter>(0.0)), Err(ResolutionError::PredicateViolated));
-    let _width = Width::try_new(0.0)?;
-    assert_eq!(Width::try_new(-f64::MIN_POSITIVE), Err(WidthError::GreaterOrEqualViolated));
+    let _width = PositiveFinite::new(0.0)?;
+    assert_eq!(PositiveFinite::new(-f64::MIN_POSITIVE), Err(InvalidNumber::Negative));
     let _miter = MiterLimit::try_new(1.0)?;
     assert_eq!(MiterLimit::try_new(0.999_999), Err(MiterLimitError::GreaterOrEqualViolated));
     let _weight_min = FontWeight::try_new(1.0)?;
     let _weight_max = FontWeight::try_new(1000.0)?;
     assert_eq!(FontWeight::try_new(0.5), Err(FontWeightError::GreaterOrEqualViolated));
     assert_eq!(FontWeight::try_new(1000.5), Err(FontWeightError::LessOrEqualViolated));
-    let _slant_min = Slant::try_new(-90.0)?;
-    let _slant_max = Slant::try_new(90.0)?;
-    assert_eq!(Slant::try_new(90.1), Err(SlantError::LessOrEqualViolated));
-    let _defl_min = Deflection::try_new(0.0)?;
-    let _defl_max = Deflection::try_new(PI)?;
-    assert_eq!(Deflection::try_new(-0.01), Err(DeflectionError::GreaterOrEqualViolated));
-    assert_eq!(Deflection::try_new(PI + 0.01), Err(DeflectionError::LessOrEqualViolated));
-    assert_eq!(Family::try_new(Descriptor { angle: 0.0, origin: Point::ORIGIN, delta: Vec2::new(1.0, 0.0), dashes: None }), Err(FamilyError::PredicateViolated));
-    let _family = Family::try_new(Descriptor { angle: 0.0, origin: Point::ORIGIN, delta: Vec2::new(1.0, 1.0), dashes: None })?;
+    let _slant_min = Slant::try_new(Angle::new::<degree>(-90.0))?;
+    let _slant_max = Slant::try_new(Angle::new::<degree>(90.0))?;
+    assert_eq!(Slant::try_new(Angle::new::<degree>(90.1)), Err(SlantError::PredicateViolated));
+    let _defl_min = Deflection::try_new(Angle::new::<radian>(0.0))?;
+    let _defl_max = Deflection::try_new(Angle::new::<radian>(PI))?;
+    assert_eq!(Deflection::try_new(Angle::new::<radian>(-0.01)), Err(DeflectionError::PredicateViolated));
+    assert_eq!(Deflection::try_new(Angle::new::<radian>(PI + 0.01)), Err(DeflectionError::PredicateViolated));
+    assert_eq!(Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::ORIGIN, delta: Vec2::new(1.0, 0.0), dashes: None }), Err(FamilyError::PredicateViolated));
+    let _family = Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::ORIGIN, delta: Vec2::new(1.0, 1.0), dashes: None })?;
     Ok(())
 }
 
@@ -105,14 +106,13 @@ fn transform_accumulates_overflowing_dash_and_offset_errors() -> Result<(), Fail
     let huge = Placement::try_new(Affine::scale(1.0e100))?;
     let path = Path::try_new(Line::new((0.0, 0.0), (1.0, 0.0)).to_path(0.01))?;
     let linetype = Linetype { dashes: Dashes::try_new(nev![1.0e220, 1.0e220])?, alignment: Alignment::Start { dash_offset: NonNaNFinite::new(1.0e220)? }, target: Target::Model };
-    let element = Element::Stroke { path, pen: sample_pen()?, linetype: Some(linetype) };
-    let Err(errors) = transform(vec![element], huge) else {
-        return Err(Failure::Missing(Missing::OverflowError));
-    };
+    let element = Element::Stroke { path, pen: sample_pen(), linetype: Some(linetype) };
+    let errors = transform(vec![element], huge).err().ok_or(Failure::Missing(Missing::OverflowError))?;
     assert_eq!(errors.len().get(), 1);
-    let LineworkError::Element { index: 0, errors: inner } = errors.first() else {
-        return Err(Failure::Missing(Missing::ElementError));
-    };
+    let inner = match errors.first() {
+        LineworkError::Element { index: 0, errors } => Ok(errors),
+        _ => Err(Failure::Missing(Missing::ElementError)),
+    }?;
     assert_eq!(inner.len().get(), 2);
     assert_matches!(&*inner[0], LineworkError::Scaled(Dash::Array));
     assert_matches!(&*inner[1], LineworkError::Scaled(Dash::Offset));
@@ -126,19 +126,18 @@ fn viewport_strategy() -> impl Strategy<Value = (Affine, f64)> {
 #[stacksafe::stacksafe]
 fn check_transform_rebase(matrix: Affine, scale: f64, target: Target) -> Result<(), Failure> {
     let viewport = Placement::try_new(matrix)?;
-    let tolerance = StrictlyPositiveFinite::new(1.0e-4)?;
-    let pen = sample_pen()?;
-    let region = Region::new(Rect::new(0.0, 0.0, 4.0, 3.0), FillRule::NonZero, tolerance)?;
+    let pen = sample_pen();
+    let region = Region::new(Rect::new(0.0, 0.0, 4.0, 3.0), FillRule::NonZero, TOLERANCE)?;
     let path = Path::try_new(Line::new((0.0, 0.0), (5.0, 2.0)).to_path(1.0e-4))?;
     let base_place = Placement::try_new(Affine::translate((1.0, 2.0)))?;
-    let text = Text { content: Arc::from("A1"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: StrictlyPositiveFinite::new(3.5)?, placement: base_place, target, .. };
+    let text = Text { content: Arc::from("A1"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 3.5), placement: base_place, target, .. };
     let stroke = Element::Stroke { path, pen: pen.clone(), linetype: Some(sample_linetype(target)?) };
     let elements = vec![
         stroke.clone(),
         Element::Fill { region: region.clone(), color: pen.color.clone(), .. },
         Element::Hatch { region: region.clone(), pattern: sample_pattern(target)?, placement: base_place, pen: pen.clone() },
         Element::Text { text, color: pen.color.clone(), .. },
-        Element::Glyphs { run: sample_glyph_run(target, base_place)?, color: pen.color.clone(), .. },
+        Element::Glyphs { run: sample_glyph_run(target, base_place), color: pen.color.clone(), .. },
         Element::Placed { content: Content::Svg(Arc::from(b"<svg/>".as_slice())), placement: base_place, .. },
         Element::Clip { region, keep: Side::Inside, elements: vec![stroke].into() },
     ];
@@ -149,43 +148,40 @@ fn check_transform_rebase(matrix: Affine, scale: f64, target: Target) -> Result<
         Target::Drafting => 1.0,
     };
     let check = |drawn: &[Element], expected_target: Target| -> Result<(), Failure> {
-        let [
-            Element::Stroke { path: moved_path, pen: stroke_pen, linetype: Some(linetype) },
-            Element::Fill { region: fill, .. },
-            Element::Hatch { region: hatch, pattern, placement: hatch_place, .. },
-            Element::Text { text: moved_text, .. },
-            Element::Glyphs { run, .. },
-            Element::Placed { placement: placed, .. },
-            Element::Clip { region: clip, keep: Side::Inside, elements: inner },
-        ] = drawn
-        else {
-            return Err(Failure::Missing(Missing::TransformedElementsInPaintOrder));
-        };
-        let segments = moved_path.segments().collect::<Vec<_>>();
-        let [segment] = &segments else {
-            return Err(Failure::Missing(Missing::OneTransformedSegment));
-        };
-        assert_abs_diff_eq!(segment.start().distance(matrix * Point::ORIGIN), 0.0, epsilon = 1.0e-9);
-        assert_abs_diff_eq!(segment.end().distance(matrix * Point::new(5.0, 2.0)), 0.0, epsilon = 1.0e-9);
-        assert_eq!(stroke_pen, &pen);
-        assert_eq!([linetype.target, pattern.target, moved_text.target, run.target], [expected_target; 4]);
-        let [on, off] = linetype.dashes.as_ref() else {
-            return Err(Failure::Missing(Missing::TwoDashLengths));
-        };
-        let Alignment::Start { dash_offset } = linetype.alignment else {
-            return Err(Failure::Missing(Missing::StartAlignment));
-        };
-        assert_relative_eq!(*on, 4.0 * mark_scale, epsilon = 1.0e-9);
-        assert_relative_eq!(*off, 2.0 * mark_scale, epsilon = 1.0e-9);
-        assert_relative_eq!(dash_offset.get(), 0.5 * mark_scale, epsilon = 1.0e-9);
-        let areas = [fill, hatch, clip];
-        assert_relative_eq!(areas.map(|area| area.area().abs()), [12.0 * scale * scale; 3], epsilon = 1.0e-8);
-        assert_eq!(areas.map(|area| area.winding(matrix * Point::new(2.0, 1.5)).abs()), [1; 3]);
-        let placements = [*hatch_place, moved_text.placement, run.placement, *placed];
-        assert_abs_diff_eq!(placements.map(|placement| (*placement * Point::ORIGIN).distance(matrix * Point::new(1.0, 2.0))), [0.0; 4], epsilon = 1.0e-9);
-        assert_relative_eq!(placements.map(|placement| (*placement * Point::new(1.0, 0.0)).distance(*placement * Point::ORIGIN)), [mark_scale, mark_scale, mark_scale, scale], epsilon = 1.0e-9);
-        assert_eq!(inner.as_slice(), &drawn[..1]);
-        Ok(())
+        match drawn {
+            [
+                Element::Stroke { path: moved_path, pen: stroke_pen, linetype: Some(linetype) },
+                Element::Fill { region: fill, .. },
+                Element::Hatch { region: hatch, pattern, placement: hatch_place, .. },
+                Element::Text { text: moved_text, .. },
+                Element::Glyphs { run, .. },
+                Element::Placed { placement: placed, .. },
+                Element::Clip { region: clip, keep: Side::Inside, elements: inner },
+            ] => {
+                let [segment] = <[_; 1]>::try_from(moved_path.segments().collect::<Vec<_>>()).map_err(|_| Failure::Missing(Missing::OneTransformedSegment))?;
+                assert_abs_diff_eq!(segment.start().distance(matrix * Point::ORIGIN), 0.0, epsilon = 1.0e-9);
+                assert_abs_diff_eq!(segment.end().distance(matrix * Point::new(5.0, 2.0)), 0.0, epsilon = 1.0e-9);
+                assert_eq!(stroke_pen, &pen);
+                assert_eq!([linetype.target, pattern.target, moved_text.target, run.target], [expected_target; 4]);
+                let [on, off] = <&[_; 2]>::try_from(linetype.dashes.as_ref().as_slice()).map_err(|_| Failure::Missing(Missing::TwoDashLengths))?;
+                let dash_offset = match linetype.alignment {
+                    Alignment::Start { dash_offset } => Ok(dash_offset),
+                    Alignment::Center | Alignment::Corners { .. } => Err(Failure::Missing(Missing::StartAlignment)),
+                }?;
+                assert_relative_eq!(*on, 4.0 * mark_scale, epsilon = 1.0e-9);
+                assert_relative_eq!(*off, 2.0 * mark_scale, epsilon = 1.0e-9);
+                assert_relative_eq!(dash_offset.get(), 0.5 * mark_scale, epsilon = 1.0e-9);
+                let areas = [fill, hatch, clip];
+                assert_relative_eq!(areas.map(|area| area.area().abs()), [12.0 * scale * scale; 3], epsilon = 1.0e-8);
+                assert_eq!(areas.map(|area| area.winding(matrix * Point::new(2.0, 1.5)).abs()), [1; 3]);
+                let placements = [*hatch_place, moved_text.placement, run.placement, *placed];
+                assert_abs_diff_eq!(placements.map(|placement| (*placement * Point::ORIGIN).distance(matrix * Point::new(1.0, 2.0))), [0.0; 4], epsilon = 1.0e-9);
+                assert_relative_eq!(placements.map(|placement| (*placement * Point::new(1.0, 0.0)).distance(*placement * Point::ORIGIN)), [mark_scale, mark_scale, mark_scale, scale], epsilon = 1.0e-9);
+                assert_eq!(inner.as_slice(), &drawn[..1]);
+                Ok(())
+            }
+            _ => Err(Failure::Missing(Missing::TransformedElementsInPaintOrder)),
+        }
     };
     check(&direct, target)?;
     check(&via_rebase, Target::Model)

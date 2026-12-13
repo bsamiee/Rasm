@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "rhino/interactive/hosts/overlay/cells.hpp"
 
 #include <boost/scope/scope_exit.hpp>
@@ -132,6 +128,11 @@ public:
 
     auto release_keyboard_focus(CRhinoDoc& document) -> void override { this->ReleaseKeyboardFocus(&document); }
 
+protected:
+    auto show_placeholder(const ON_wString& placeholder) -> void {
+        std::ranges::for_each(borrowed(this->PlaceholderText() != placeholder ? &placeholder : nullptr), [this](const ON_wString& shown) { this->SetPlaceholderText(shown.Array()); });
+    }
+
 private:
     auto draw_field(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void {
         const std::optional<Field_style> styled = refresh();
@@ -192,12 +193,12 @@ public:
                 if (sized) {
                     Defined_user_interface_object::Draw(pipeline);
                 }
-                if (row.caption.count != 0U) {
+                std::ranges::for_each(row.caption.count == 0U ? std::nullopt : borrowed(&scene::text_of(*found.rows, row.caption)), [&](const ON_wString& caption) {
                     const scene::Look look = scene::style_look_of(list, scene::evaluation_of(list, pipeline, now), row.style, state_of(list, false));
                     const rasm_rhino_style& style = look.row;
-                    const scene::Run run = scene::measure(scene::text_of(*found.rows, row.caption), *found.rows, style, look.font_size, dpi);
+                    const scene::Run run = scene::measure(caption, *found.rows, style, look.font_size, dpi);
                     scene::write(pipeline, run, ON_2dPoint{port.left + (style.inset.x * dpi), (0.5 * (port.top + port.bottom)) + std::midpoint(run.min.y, run.max.y)}, 0.0, look);
-                }
+                });
             });
         });
     }
@@ -227,14 +228,9 @@ public:
         commit_.visit(Overloaded{
             [&](const Cell& cell) {
                 std::ranges::for_each(cell_row_of(overlay_.lock(), cell), [&](const Cell_row& held) {
-                    const auto& placeholder = scene::text_of(*held.rows, held.row.get().placeholder);
-                    if (PlaceholderText() != placeholder) {
-                        SetPlaceholderText(placeholder.Array());
-                    }
+                    show_placeholder(scene::text_of(*held.rows, held.row.get().placeholder));
                     const auto& text = scene::text_of(*held.rows, held.row.get().text);
-                    if (!HasKeyboardFocus() && Text() != text) {
-                        SetText(text.Array());
-                    }
+                    std::ranges::for_each(borrowed(!HasKeyboardFocus() && Text() != text ? &text : nullptr), [this](const ON_wString& shown) { SetText(shown.Array()); });
                 });
             },
             [](const Part&) {},
@@ -265,7 +261,7 @@ public:
             Typed_entry::OnEditCanceled();
             const Protected_region region;
             const auto overlay = overlay_.lock();
-            std::ranges::for_each(borrowed(overlay.get()), [&](Overlay& shown) { end(shown); });
+            std::ranges::for_each(borrowed(overlay.get()), [this](Overlay& shown) { shown.end_typed(shown.typed.get() == this); });
             refused_ = false;
         });
     }
@@ -289,9 +285,7 @@ private:
                         return value && commit(*overlay, event, part.list, part.part, component, *value, now);
                     };
                     refused_ = !borrowed(list == nullptr ? nullptr : event.Document()).transform(entered).value_or(true);
-                    if (!refused_) {
-                        end(*overlay);
-                    }
+                    overlay->end_typed(!refused_ && overlay->typed.get() == this);
                 },
             });
         });
@@ -306,13 +300,6 @@ private:
                 return list == nullptr ? std::nullopt : std::optional{Field_style{.list = list, .style = list->rows->parts[part.part].readout_style, .refused = refused_}};
             },
         });
-    }
-
-    auto end(Overlay& overlay) noexcept -> void {
-        if (overlay.typed.get() == this) {
-            retire(*this);
-            Protected_region::end(std::exchange(overlay.typed, nullptr));
-        }
     }
 
     auto decorate(const scene::Look& look) -> void override {
@@ -341,15 +328,13 @@ public:
             const auto items = scene::slice(found.rows->texts, found.rows->formats[found.rows->components[row.component].format].items)
                                | std::views::transform([&found](rasm_rhino_range text) -> const ON_wString& { return scene::text_of(*found.rows, text); });
             const auto current = std::views::indices(ItemCount()) | std::views::transform([this](int index) { return Item(index); });
-            if (!std::ranges::equal(items, current)) {
-                const auto restored = boost::scope::make_scope_exit([this, prior = std::exchange(syncing_, true)] { syncing_ = prior; });
-                RemoveAllItems();
-                std::ranges::for_each(items, [&](const ON_wString& item) { AddItem(item.Array()); });
-            }
-            const auto& placeholder = scene::text_of(*found.rows, row.placeholder);
-            if (PlaceholderText() != placeholder) {
-                SetPlaceholderText(placeholder.Array());
-            }
+            std::ranges::for_each(borrowed(std::ranges::equal(items, current) ? nullptr : &items), [this](const auto& listed) {
+                synced([&] {
+                    RemoveAllItems();
+                    std::ranges::for_each(listed, [this](const ON_wString& item) { AddItem(item.Array()); });
+                });
+            });
+            show_placeholder(scene::text_of(*found.rows, row.placeholder));
         });
     }
 
@@ -362,13 +347,11 @@ public:
             const std::optional<Cell_row> found = cell_row_of(overlay, cell_);
             const std::optional<CRhinoMouseEventArgs> mouse = overlay == nullptr ? std::nullopt : mouse_at(*overlay, this->DocumentRuntimeSerialNumber());
             const int selected = SelectedIndex();
-            if (syncing_ || !found || !mouse || selected < 0) {
-                return;
-            }
-            overlay->last_at = now;
-            if (!commit(*overlay, *mouse, cell_.list, std::nullopt, found->row.get().component, selected, now)) {
-                scene::redraw(*found->list);
-            }
+            std::ranges::for_each(!syncing_ && mouse && selected >= 0 ? found : std::nullopt, [&](const Cell_row& chosen) {
+                overlay->last_at = now;
+                const bool committed = commit(*overlay, *mouse, cell_.list, std::nullopt, chosen.row.get().component, selected, now);
+                std::ranges::for_each(borrowed(committed ? nullptr : chosen.list.get()), [](scene::List& list) { scene::redraw(list); });
+            });
         });
     }
 
@@ -378,12 +361,14 @@ private:
             const rasm_rhino_cell& row = found.row;
             const double rounded = std::round(found.list->values[row.component].current);
             const int chosen = rounded >= 0.0 && rounded < static_cast<double>(ItemCount()) ? static_cast<int>(rounded) : -1;
-            if (!IsListOpen() && chosen != SelectedIndex()) {
-                const auto restored = boost::scope::make_scope_exit([this, prior = std::exchange(syncing_, true)] { syncing_ = prior; });
-                SetSelectedIndex(chosen);
-            }
+            std::ranges::for_each(!IsListOpen() && chosen != SelectedIndex() ? std::optional{chosen} : std::nullopt, [this](int index) { synced([&] { SetSelectedIndex(index); }); });
             return Field_style{.list = found.list, .style = row.style};
         });
+    }
+
+    auto synced(std::invocable auto work) -> void {
+        const auto restored = boost::scope::make_scope_exit([this, prior = std::exchange(syncing_, true)] noexcept { syncing_ = prior; });
+        std::invoke(work);
     }
 
     std::weak_ptr<Overlay> overlay_;

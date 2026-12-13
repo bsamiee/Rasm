@@ -23,9 +23,9 @@ pub enum Scope {
 pub async fn scoped<T>(within: &Path, test: impl AsyncFnOnce(&Path) -> T) -> Result<(), Scope>
 where T: Termination {
     let folder = TempDir::new_in(within)?;
-    match AssertUnwindSafe(test(folder.path())).catch_unwind().await.map(Termination::report) {
+    match AssertUnwindSafe(async { test(folder.path()).await }).catch_unwind().await.map(Termination::report) {
         Ok(ExitCode::SUCCESS) => Ok(folder.close()?),
-        Ok(_) | Err(_) => Err(Scope::Kept { kept: folder.keep() }),
+        _ => Err(Scope::Kept { kept: folder.keep() }),
     }
 }
 
@@ -34,17 +34,14 @@ where T: Termination {
     let folder = TempDir::new_in(within)?;
     match panic::catch_unwind(AssertUnwindSafe(|| test(folder.path()))).map(Termination::report) {
         Ok(ExitCode::SUCCESS) => Ok(folder.close()?),
-        Ok(_) | Err(_) => Err(Scope::Kept { kept: folder.keep() }),
+        _ => Err(Scope::Kept { kept: folder.keep() }),
     }
 }
 
 #[must_use]
 pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> Command {
     let mut command = Command::new(program);
-    command.env_clear().current_dir(dir).env("HOME", dir).env("TMPDIR", dir).kill_on_drop(true);
     #[expect(clippy::disallowed_methods, reason = "isolated forwards host PATH so child executables resolve after env_clear")]
-    if let Some(path) = env::var_os("PATH") {
-        command.env("PATH", path);
-    }
+    command.env_clear().current_dir(dir).env("HOME", dir).env("TMPDIR", dir).envs(env::var_os("PATH").map(|path| ("PATH", path))).kill_on_drop(true);
     command
 }

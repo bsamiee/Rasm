@@ -73,8 +73,8 @@ impl Usage {
 
     fn cpu(self, spent: Duration) -> Result<[Duration; 2], Duration> {
         let split = || {
-            let ticks = self.ticks?;
-            let whole = u128::from(ticks[0]).checked_add(u128::from(ticks[1]))?;
+            let ticks @ [user, system] = self.ticks?;
+            let whole = u128::from(user).checked_add(u128::from(system))?;
             ticks.try_map(|part| u64::try_from(spent.as_nanos().checked_mul(u128::from(part))?.checked_div(whole)?).ok().map(Duration::from_nanos))
         };
         self.cpu.or_else(split).ok_or(spent)
@@ -85,18 +85,17 @@ impl Usage {
 
 pub fn process<I>(provider: &dyn MeterProvider, pids: impl Fn() -> I + Send + Sync + 'static) -> Result<impl Fn() -> BTreeMap<u32, u64> + Send + Sync + 'static, sysinfo::Error>
 where I: IntoIterator<Item = u32> {
-    fn measured<I, T>(read: &(impl Fn() -> I, Mutex<(System, Vec<(Pid, Usage)>, Option<Instant>)>), measure: impl Fn(&Process, Usage) -> T) -> Vec<(KeyValue, T)>
+    fn measured<I, T>((listed, held): &(impl Fn() -> I, Mutex<(System, Vec<(Pid, Usage)>, Option<Instant>)>), measure: impl Fn(&Process, Usage) -> T) -> Vec<(KeyValue, T)>
     where I: IntoIterator<Item = u32> {
-        let (listed, held) = read;
-        let mut guard = held.lock();
-        let (system, pids, refreshed) = &mut *guard;
-        if refreshed.is_none_or(|at| at.elapsed() >= MINIMUM_CPU_UPDATE_INTERVAL) {
-            let named = Vec::from_iter(listed().into_iter().map(Pid::from_u32));
-            system.refresh_processes_specifics(ProcessesToUpdate::Some(&named), true, ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage().with_tasks());
-            *pids = named.into_iter().map(|pid| (pid, Usage::read(pid))).collect();
-            *refreshed = Some(Instant::now());
-        }
-        pids.iter().filter_map(|&(pid, usage)| Some((KeyValue::new(PROCESS_PID, i64::from(pid.as_u32())), measure(system.process(pid)?, usage)))).collect()
+        held.with_mut(|(system, pids, refreshed)| {
+            *refreshed = refreshed.filter(|at| at.elapsed() < MINIMUM_CPU_UPDATE_INTERVAL).or_else(|| {
+                let named = Vec::from_iter(listed().into_iter().map(Pid::from_u32));
+                system.refresh_processes_specifics(ProcessesToUpdate::Some(&named), true, ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage().with_tasks());
+                *pids = named.into_iter().map(|pid| (pid, Usage::read(pid))).collect();
+                Some(Instant::now())
+            });
+            pids.iter().filter_map(|&(pid, usage)| Some((KeyValue::new(PROCESS_PID, i64::from(pid.as_u32())), measure(system.process(pid)?, usage)))).collect()
+        })
     }
     const BYTES: &str = "By";
     const SECONDS: &str = "s";
@@ -109,11 +108,11 @@ where I: IntoIterator<Item = u32> {
         #[cfg(unix)]
         (PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, "{file_descriptor}", |process, _| process.open_files().map(usize::saturating_cast)),
     ];
-    for &(name, unit, measure) in levels {
+    levels.iter().for_each(|&(name, unit, measure)| {
         let pids = Arc::clone(&pids);
         let observed = move || measured(&pids, measure).into_iter().filter_map(|(pid, count)| Some((pid, count?)));
         meter.i64_observable_up_down_counter(name).with_unit(unit).with_callback(move |observer| observed().for_each(|(pid, count)| observer.observe(count, &[pid]))).build();
-    }
+    });
     let kinds: [(&str, &str, &str, [&str; 2], fn(&Process, Usage) -> Option<[u64; 2]>); 3] = [
         (PROCESS_CONTEXT_SWITCHES, "{context_switch}", PROCESS_CONTEXT_SWITCH_TYPE, ["voluntary", "involuntary"], |_, usage| usage.switches),
         (PROCESS_PAGING_FAULTS, "{fault}", SYSTEM_PAGING_FAULT_TYPE, ["major", "minor"], |_, usage| usage.faults),
@@ -122,7 +121,7 @@ where I: IntoIterator<Item = u32> {
             Some([moved.total_read_bytes, moved.total_written_bytes])
         }),
     ];
-    for (name, unit, key, labels, measure) in kinds {
+    kinds.into_iter().for_each(|(name, unit, key, labels, measure)| {
         let pids = Arc::clone(&pids);
         let observed = move || measured(&pids, measure).into_iter().filter_map(|(pid, counts)| Some((pid, counts?)));
         meter
@@ -130,18 +129,16 @@ where I: IntoIterator<Item = u32> {
             .with_unit(unit)
             .with_callback(move |observer| observed().for_each(|(pid, counts)| iter::zip(labels, counts).for_each(|(kind, count)| observer.observe(count, &[pid.clone(), KeyValue::new(key, kind)]))))
             .build();
-    }
+    });
     let (lived, read) = (Arc::clone(&pids), Arc::clone(&pids));
     meter
         .f64_observable_counter(PROCESS_CPU_TIME)
         .with_unit(SECONDS)
         .with_callback(move |observer| {
-            for (pid, cpu) in measured(&pids, |process, usage| usage.cpu(Duration::from_millis(process.accumulated_cpu_time()))) {
-                match cpu {
-                    Ok(modes) => iter::zip(["user", "system"], modes).for_each(|(mode, spent)| observer.observe(spent.as_secs_f64(), &[pid.clone(), KeyValue::new(CPU_MODE, mode)])),
-                    Err(total) => observer.observe(total.as_secs_f64(), &[pid]),
-                }
-            }
+            measured(&pids, |process, usage| usage.cpu(Duration::from_millis(process.accumulated_cpu_time()))).into_iter().for_each(|(pid, cpu)| match cpu {
+                Ok(modes) => iter::zip(["user", "system"], modes).for_each(|(mode, spent)| observer.observe(spent.as_secs_f64(), &[pid.clone(), KeyValue::new(CPU_MODE, mode)])),
+                Err(total) => observer.observe(total.as_secs_f64(), &[pid]),
+            })
         })
         .build();
     meter

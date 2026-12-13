@@ -1,11 +1,11 @@
-#![feature(default_field_values)]
+#![feature(const_result_trait_fn, const_trait_impl, default_field_values, iterator_try_collect)]
 
 use approx::assert_abs_diff_eq;
 use nalgebra::{DMatrix, DVector, Dim, IsContiguous, Matrix, RawStorage};
 use nonempty_collections::NEVec;
 use rasm_numerical_analysis::{AnalysisError, Observations};
 use rasm_regression::RegressionError;
-use rasm_stats::{BoundsError, OpenUnitIntervalError};
+use rasm_stats::BoundsError;
 use typed_floats::InvalidNumber;
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -20,8 +20,6 @@ enum Failure {
     Single(#[from] RegressionError),
     #[error(transparent)]
     Bounds(#[from] BoundsError),
-    #[error(transparent)]
-    Probability(#[from] OpenUnitIntervalError),
     #[error(transparent)]
     Float(#[from] InvalidNumber),
     #[error(transparent)]

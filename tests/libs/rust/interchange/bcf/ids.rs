@@ -110,8 +110,8 @@ fn field_of_view_refuses_values_outside_open_half_turn(#[case] degrees: f64) {
 #[case::jpeg(JPEG_1X1, ImageFormat::Jpg)]
 fn image_classifies_png_and_jpeg_signatures(#[case] bytes: &[u8], #[case] want: ImageFormat) -> Result<(), Failure> {
     let image = Image::try_from(bytes.to_vec().into_boxed_slice()).map_err(|_| Failure::Image)?;
-    assert_eq!(*AsRef::<ImageFormat>::as_ref(&image), want);
-    assert_eq!(AsRef::<[u8]>::as_ref(&image), bytes);
+    assert_eq!(image.format, want);
+    assert_eq!(&*image.content, bytes);
     Ok(())
 }
 

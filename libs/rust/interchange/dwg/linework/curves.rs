@@ -11,7 +11,7 @@ use linesweeper::FillRule;
 use rasm_drawing::{Dashes, LineworkError, Region};
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{CadError, Refusal, Subject};
+use crate::{CadError, NOISE, Refusal, Subject};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,20 +28,14 @@ pub(crate) fn path(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
             ([], []) => Ok(None),
             ([], [_, ..]) => Err(Refusal::Fitted),
             (control, _) => nurbs(usize::try_from(spline.degree)?, &control.iter().map(|vertex| frame * point(*vertex)).collect::<Vec<_>>(), weights, &spline.knots, tolerance.get())
-                .map(|mut path| {
-                    if spline.flags.closed || spline.flags.periodic {
-                        path.push(PathEl::ClosePath);
-                    }
-                    path
-                })
-                .map(Some)
+                .map(|path| Some(path.into_iter().chain((spline.flags.closed || spline.flags.periodic).then_some(PathEl::ClosePath)).collect()))
                 .ok_or(Refusal::Unsupported),
         }
     };
     let edges = |face: &Face3D| -> BezPath {
         let corners = [face.first_corner, face.second_corner, face.third_corner, face.fourth_corner].map(|corner| frame * point(corner));
         let invisible = [face.invisible_edges.is_first_invisible(), face.invisible_edges.is_second_invisible(), face.invisible_edges.is_third_invisible(), face.invisible_edges.is_fourth_invisible()];
-        let sides = corners.iter().circular_tuple_windows::<(_, _)>().zip(invisible).filter(|((from, to), _)| from != to).map(|((from, to), hidden)| (*from, *to, hidden)).collect::<Vec<_>>();
+        let sides = corners.iter().circular_array_windows().zip(invisible).filter(|([from, to], _)| from != to).map(|([from, to], hidden)| (*from, *to, hidden)).collect::<Vec<_>>();
         match sides.iter().position(|(_, _, hidden)| *hidden) {
             None => iter::chain(sides.first().map(|(from, _, _)| PathEl::MoveTo(*from)), sides.iter().map(|(_, to, _)| PathEl::LineTo(*to))).chain(sides.first().map(|_| PathEl::ClosePath)).collect(),
             Some(seam) => sides
@@ -118,76 +112,74 @@ pub(crate) fn path(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
 }
 
 pub(super) fn band(entity: &EntityType, frame: Affine, tolerance: StrictlyPositiveFinite) -> Result<Option<Region>, LineworkError> {
-    let Some(polyline) = lightweight(entity) else { return Ok(None) };
-    let plane = frame * ocs(polyline.normal, polyline.elevation);
-    let local = tolerance.get() / plane.spectral_norm();
-    let widths = spans(&polyline)
-        .map(|(from, to)| match (from.start_width, from.end_width) {
-            (0.0, 0.0) => (from, to, polyline.constant_width, polyline.constant_width),
-            (start, end) => (from, to, start, end),
-        })
-        .collect::<Vec<_>>();
-    let constant = |width: f64| widths.iter().all(|&(_, _, start, end)| start.total_cmp(&width).is_eq() && end.total_cmp(&width).is_eq());
-    let tapered = || -> BezPath {
-        fn polygon(points: impl IntoIterator<Item = Point>) -> BezPath {
-            let mut points = points.into_iter();
-            let path = iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).chain(iter::once(PathEl::ClosePath)).collect::<BezPath>();
-            if path.area() < 0.0 { path.reverse_subpaths() } else { path }
-        }
-        let (outlines, seams) = widths
-            .iter()
-            .filter(|(from, to, _, _)| from.location != to.location)
-            .map(|&(from, to, start, end)| {
-                let (origin, target) = (planar(from.location), planar(to.location));
-                let centerline = arc(origin, target, from.bulge).map_or_else(
-                    || {
-                        let delta = target - origin;
-                        let length = delta.x.hypot(delta.y);
-                        let normal = Vec2::new(delta.x / length, delta.y / length).turn_90();
-                        vec![(origin, normal), (target, normal)]
-                    },
-                    |curve| {
-                        let mut stations = Vec::new();
-                        flatten(curve.path_elements(local), local, |element| stations.extend(element.end_point()));
-                        stations.into_iter().map(|station| (station, (station - curve.center).normalize() * -curve.sweep_angle.signum())).collect()
-                    },
-                );
-                let lengths = iter::once(0.0)
-                    .chain(centerline.array_windows().scan(0.0, |run, [(low, _), (high, _)]| {
-                        let delta = *high - *low;
-                        *run += delta.x.hypot(delta.y);
-                        Some(*run)
-                    }))
-                    .collect::<Vec<_>>();
-                let total = lengths.last().copied().filter(|&total| total != 0.0).unwrap_or(1.0);
-                let sides = iter::zip(&centerline, &lengths)
-                    .map(|(&(station, normal), length)| {
-                        let half = (length / total).mul_add(end - start, start) / 2.0;
-                        (station + normal * half, station - normal * half)
+    lightweight(entity)
+        .and_then(|polyline| {
+            let plane = frame * ocs(polyline.normal, polyline.elevation);
+            let local = tolerance.get() / plane.spectral_norm();
+            let widths = spans(&polyline)
+                .map(|(from, to)| match (from.start_width, from.end_width) {
+                    (0.0, 0.0) => (from, to, polyline.constant_width, polyline.constant_width),
+                    (start, end) => (from, to, start, end),
+                })
+                .collect::<Vec<_>>();
+            let constant = |width: f64| widths.iter().all(|&(_, _, start, end)| start.total_cmp(&width).is_eq() && end.total_cmp(&width).is_eq());
+            let tapered = || -> BezPath {
+                fn polygon(points: impl IntoIterator<Item = Point>) -> BezPath {
+                    let mut points = points.into_iter();
+                    let path = iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).chain(iter::once(PathEl::ClosePath)).collect::<BezPath>();
+                    if path.area() < 0.0 { path.reverse_subpaths() } else { path }
+                }
+                let (outlines, seams) = widths
+                    .iter()
+                    .filter(|(from, to, _, _)| from.location != to.location)
+                    .map(|&(from, to, start, end)| {
+                        let (origin, target) = (planar(from.location), planar(to.location));
+                        let centerline = arc(origin, target, from.bulge).map_or_else(
+                            || {
+                                let delta = target - origin;
+                                let length = delta.x.hypot(delta.y);
+                                let normal = Vec2::new(delta.x / length, delta.y / length).turn_90();
+                                vec![(origin, normal), (target, normal)]
+                            },
+                            |curve| {
+                                let mut stations = Vec::new();
+                                flatten(curve.path_elements(local), local, |element| stations.extend(element.end_point()));
+                                stations.into_iter().map(|station| (station, (station - curve.center).normalize() * -curve.sweep_angle.signum())).collect()
+                            },
+                        );
+                        let lengths = iter::once(0.0)
+                            .chain(centerline.array_windows().scan(0.0, |run, [(low, _), (high, _)]| {
+                                let delta = *high - *low;
+                                *run += delta.x.hypot(delta.y);
+                                Some(*run)
+                            }))
+                            .collect::<Vec<_>>();
+                        let total = lengths.last().copied().filter(|&total| total != 0.0).unwrap_or(1.0);
+                        let sides = iter::zip(&centerline, &lengths)
+                            .map(|(&(station, normal), length)| {
+                                let half = (length / total).mul_add(end - start, start) / 2.0;
+                                (station + normal * half, station - normal * half)
+                            })
+                            .collect::<Vec<_>>();
+                        (polygon(sides.iter().map(|(left, _)| *left).chain(sides.iter().rev().map(|(_, right)| *right))), (target, sides.first().copied(), sides.last().copied()))
                     })
-                    .collect::<Vec<_>>();
-                (polygon(sides.iter().map(|(left, _)| *left).chain(sides.iter().rev().map(|(_, right)| *right))), (target, sides.first().copied(), sides.last().copied()))
-            })
-            .unzip::<_, _, Vec<_>, Vec<_>>();
-        let joints = seams
-            .iter()
-            .circular_tuple_windows::<(_, _)>()
-            .take(seams.len().saturating_sub(usize::from(!polyline.is_closed)))
-            .filter_map(|((corner, _, ends), (_, starts, _))| {
-                ends.zip(*starts).map(|((end_left, end_right), (start_left, start_right))| [polygon([*corner, end_left, start_left]), polygon([*corner, end_right, start_right])])
-            })
-            .flatten();
-        iter::chain(outlines, joints).flat_map(BezPath::into_elements).collect()
-    };
-    let outline = match &widths {
-        _ if constant(0.0) => None,
-        [(_, _, width, _), ..] if constant(*width) => Some(stroke(chained(&polyline, local).iter(), &Stroke::new(*width).with_caps(Cap::Butt).with_join(Join::Miter), &StrokeOpts::default(), local)),
-        _ => Some(tapered()),
-    };
-    outline
-        .map(|mut outline| {
-            outline.apply_affine(plane);
-            Region::new(outline, FillRule::NonZero, tolerance)
+                    .unzip::<_, _, Vec<_>, Vec<_>>();
+                let joints = seams
+                    .iter()
+                    .circular_array_windows()
+                    .take(seams.len().saturating_sub(usize::from(!polyline.is_closed)))
+                    .filter_map(|[(corner, _, ends), (_, starts, _)]| {
+                        ends.zip(*starts).map(|((end_left, end_right), (start_left, start_right))| [polygon([*corner, end_left, start_left]), polygon([*corner, end_right, start_right])])
+                    })
+                    .flatten();
+                iter::chain(outlines, joints).flat_map(BezPath::into_elements).collect()
+            };
+            let outline = match &widths {
+                _ if constant(0.0) => None,
+                [(_, _, width, _), ..] if constant(*width) => Some(stroke(chained(&polyline, local).iter(), &Stroke::new(*width).with_caps(Cap::Butt).with_join(Join::Miter), &StrokeOpts::default(), local)),
+                _ => Some(tapered()),
+            };
+            outline.map(|outline| Region::new(plane * outline, FillRule::NonZero, tolerance))
         })
         .transpose()
 }
@@ -231,7 +223,7 @@ pub(super) fn boundary(hatch: &Hatch, frame: Affine, tolerance: StrictlyPositive
                     local,
                 )),
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .try_collect::<Vec<_>>()?;
         let mut elements = edges.iter().flat_map(BezPath::iter).filter(|element| !matches!(element, PathEl::ClosePath));
         let first = elements.next();
         Ok(iter::chain(
@@ -244,21 +236,20 @@ pub(super) fn boundary(hatch: &Hatch, frame: Affine, tolerance: StrictlyPositive
         .chain(first.map(|_| PathEl::ClosePath))
         .collect())
     };
-    let loops = hatch.paths.iter().map(contour).collect::<Result<Vec<_>, _>>().map_err(|reason| CadError::Refused { subject: subject.clone(), reason })?;
+    let loops = hatch.paths.iter().map(contour).try_collect::<Vec<_>>().map_err(|reason| CadError::Refused { subject: subject.clone(), reason })?;
     let (rule, deepest) = match hatch.style {
         HatchStyleType::Normal => (FillRule::EvenOdd, None),
         HatchStyleType::Outer => (FillRule::EvenOdd, Some(1)),
         HatchStyleType::Ignore => (FillRule::NonZero, Some(0)),
     };
     let depth = |index: usize, start: Point| loops.iter().take(index).chain(loops.iter().skip(index + 1)).filter(|other| other.winding(start) != 0).count();
-    let mut kept = loops
+    let kept = loops
         .iter()
         .enumerate()
         .filter(|(index, path)| deepest.is_none_or(|limit| path.elements().first().and_then(PathEl::end_point).is_none_or(|start| depth(*index, start) <= limit)))
         .flat_map(|(_, path)| path.iter())
         .collect::<BezPath>();
-    kept.apply_affine(plane);
-    Region::new(kept, rule, tolerance).map_err(|source| CadError::Geometry { subject: subject.clone(), source })
+    Region::new(plane * kept, rule, tolerance).map_err(|source| CadError::Geometry { subject: subject.clone(), source })
 }
 
 #[must_use]
@@ -283,7 +274,7 @@ pub(crate) fn curves(path: &BezPath) -> Vec<EntityType> {
 #[must_use]
 pub(super) fn loops(region: &Region) -> Vec<BoundaryPath> {
     region
-        .contours()
+        .contours
         .iter()
         .map(|contour| {
             let pieces = contour.path.segments().collect::<Vec<_>>();
@@ -345,7 +336,39 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
             _ => None,
         }
     }
-    let cartesian = |&[x, y, weight]: &[f128; 3]| Point::new((x / weight).cast::<f64>(), (y / weight).cast::<f64>());
+    fn cartesian(&[x, y, weight]: &[f128; 3]) -> Point { Point::new((x / weight).cast::<f64>(), (y / weight).cast::<f64>()) }
+    #[stacksafe::stacksafe]
+    fn subdivided(piece: &[[f128; 3]], rational: bool, tolerance: f64) -> Option<Vec<PathEl>> {
+        let controls = piece.iter().map(cartesian).collect::<Vec<_>>();
+        let (&start, &end) = controls.first().zip(controls.last())?;
+        let flat = || {
+            let magnitude = controls.iter().map(|point| point.x.abs().max(point.y.abs())).fold(0.0, |largest, next| max_by(largest, next, f64::total_cmp));
+            magnitude == 0.0 || {
+                let scale = magnitude.max(tolerance);
+                let normalized = |point: Point| Point::new(point.x / scale, point.y / scale);
+                let chord = Line::new(normalized(start), normalized(end));
+                let reach = (tolerance / scale).max((magnitude / scale) * NOISE);
+                controls.iter().all(|&point| chord.nearest(normalized(point), 0.0).distance_sq <= reach * reach)
+            }
+        };
+        match polynomial(&controls, |point| *point) {
+            _ if !controls.iter().copied().all(Point::is_finite) => None,
+            Some(element) if !rational => Some(vec![element]),
+            _ if flat() => Some(vec![PathEl::LineTo(end)]),
+            _ => {
+                let rows = iter::successors(Some(piece.to_vec()), |row| {
+                    (row.len() > 1).then(|| row.array_windows().map(|[low, high]| array::from_fn(|axis| low[axis].midpoint(high[axis]))).collect())
+                })
+                .collect::<Vec<_>>();
+                let left = rows.iter().filter_map(|row| row.first().copied()).collect::<Vec<_>>();
+                let right = rows.iter().rev().filter_map(|row| row.last().copied()).collect::<Vec<_>>();
+                match (left.as_slice(), right.as_slice()) {
+                    (same, _) | (_, same) if same == piece => None,
+                    (left, right) => Some(subdivided(left, rational, tolerance)?.into_iter().chain(subdivided(right, rational, tolerance)?).collect()),
+                }
+            }
+        }
+    }
     let inserted = |weighted: &[[f128; 3]], spread: &[f64], value: f64| -> Option<(Vec<[f128; 3]>, Vec<f64>)> {
         let span = spread.partition_point(|knot| *knot <= value).checked_sub(1)?;
         let present = spread.iter().filter(|knot| knot.total_cmp(&value).is_eq()).count();
@@ -364,7 +387,7 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
                     Some(blended)
                 }
             })
-            .collect::<Option<Vec<_>>>()?;
+            .try_collect::<Vec<_>>()?;
         let split = span.checked_add(1)?;
         Some((blended, spread.iter().take(split).chain(iter::once(&value)).chain(spread.iter().skip(split)).copied().collect()))
     };
@@ -378,87 +401,47 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
         && knots.iter().all(|knot| knot.is_finite())
         && knots.is_sorted();
     let domain = knots.get(degree..=count).filter(|_| valid)?;
-    if !rational
-        && count == degree + 1
-        && domain[0] < domain[1]
-        && knots.chunk_by(|left, right| left.total_cmp(right).is_eq()).map(<[f64]>::len).eq([count, count])
-        && let Some(element) = polynomial(control, |point| *point)
-    {
-        return Some([PathEl::MoveTo(control[0]), element].into_iter().collect());
-    }
-    let breaks = domain.chunk_by(|left, right| left.total_cmp(right).is_eq()).filter_map(<[f64]>::first).copied().collect::<Vec<_>>();
-    let (_, lows) = breaks.split_last()?;
-    let (points, knots) = breaks.iter().try_fold(
-        (
-            iter::zip(control, weights.into_iter().flatten().copied().chain(iter::repeat(1.0)))
-                .map(|(vertex, weight)| {
-                    let weight = f128::from(weight);
-                    [f128::from(vertex.x) * weight, f128::from(vertex.y) * weight, weight]
+    match domain {
+        &[low, high]
+            if !rational
+                && low < high
+                && knots.chunk_by(|left, right| left.total_cmp(right).is_eq()).map(<[f64]>::len).eq([count, count])
+                && let [start, ..] = control
+                && let Some(element) = polynomial(control, |point| *point) =>
+            Some([PathEl::MoveTo(*start), element].into_iter().collect()),
+        _ => {
+            let breaks = domain.chunk_by(|left, right| left.total_cmp(right).is_eq()).filter_map(<[f64]>::first).copied().collect::<Vec<_>>();
+            let (_, lows) = breaks.split_last()?;
+            let (points, knots) = breaks.iter().try_fold(
+                (
+                    iter::zip(control, weights.into_iter().flatten().copied().chain(iter::repeat(1.0)))
+                        .map(|(vertex, weight)| {
+                            let weight = f128::from(weight);
+                            [f128::from(vertex.x) * weight, f128::from(vertex.y) * weight, weight]
+                        })
+                        .collect::<Vec<_>>(),
+                    knots.to_vec(),
+                ),
+                |state, &value| {
+                    let present = state.1.iter().filter(|knot| knot.total_cmp(&value).is_eq()).count();
+                    (present..degree).try_fold(state, |(weighted, spread), _| inserted(&weighted, &spread, value))
+                },
+            )?;
+            let pieces = lows
+                .iter()
+                .map(|low| {
+                    let span = knots.partition_point(|knot| knot <= low).checked_sub(1)?;
+                    points.get(span.checked_sub(degree)?..=span)
                 })
-                .collect::<Vec<_>>(),
-            knots.to_vec(),
-        ),
-        |state, &value| {
-            let present = state.1.iter().filter(|knot| knot.total_cmp(&value).is_eq()).count();
-            (present..degree).try_fold(state, |(weighted, spread), _| inserted(&weighted, &spread, value))
-        },
-    )?;
-    let pieces = lows
-        .iter()
-        .map(|low| {
-            let span = knots.partition_point(|knot| knot <= low).checked_sub(1)?;
-            points.get(span.checked_sub(degree)?..=span)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let first_point = cartesian(pieces.first()?.first()?);
-    if !first_point.is_finite() {
-        return None;
+                .try_collect::<Vec<_>>()?;
+            let first_point = Some(cartesian(pieces.first()?.first()?)).filter(|point| point.is_finite())?;
+            Some(
+                iter::once(PathEl::MoveTo(first_point))
+                    .chain(pieces.into_iter().map(|piece| subdivided(piece, rational, tolerance)).try_collect::<Vec<_>>()?.into_iter().flatten())
+                    .collect(),
+            )
+        }
     }
-    let mut path = BezPath::new();
-    path.move_to(first_point);
-    let mut pieces = pieces.into_iter();
-    let mut pending = Vec::new();
-    let mut controls = Vec::new();
-    while let Some(piece) = pending.pop().map(Cow::Owned).or_else(|| pieces.next().map(Cow::Borrowed)) {
-        controls.clear();
-        controls.extend(piece.iter().map(cartesian));
-        if !controls.iter().copied().all(Point::is_finite) {
-            return None;
-        }
-        if !rational && let Some(element) = polynomial(&controls, |point| *point) {
-            path.push(element);
-            continue;
-        }
-        let last = piece.len() - 1;
-        let (start, end) = (controls[0], controls[last]);
-        let magnitude = controls.iter().map(|point| point.x.abs().max(point.y.abs())).fold(0.0, |largest, next| max_by(largest, next, f64::total_cmp));
-        let flat = magnitude == 0.0 || {
-            let scale = magnitude.max(tolerance);
-            let normalized = |point: Point| Point::new(point.x / scale, point.y / scale);
-            let chord = Line::new(normalized(start), normalized(end));
-            let reach = (tolerance / scale).max((magnitude / scale) * f64::EPSILON * 64.0);
-            controls.iter().all(|&point| chord.nearest(normalized(point), 0.0).distance_sq <= reach * reach)
-        };
-        if flat {
-            path.line_to(end);
-            continue;
-        }
-        let mut left = piece.into_owned();
-        let original = left.clone();
-        let mut right = left.clone();
-        for level in 1..=last {
-            for index in (level..=last).rev() {
-                let (low, high) = (left[index - 1], left[index]);
-                left[index] = array::from_fn(|axis| low[axis].midpoint(high[axis]));
-            }
-            right[last - level] = left[last];
-        }
-        if left == original || right == original {
-            return None;
-        }
-        pending.extend([right, left]);
-    }
-    Some(path)
 }
 
 fn lightweight(entity: &EntityType) -> Option<Cow<'_, LwPolyline>> {
@@ -500,7 +483,7 @@ fn lightweight(entity: &EntityType) -> Option<Cow<'_, LwPolyline>> {
 }
 
 fn spans(polyline: &LwPolyline) -> impl Iterator<Item = (&LwVertex, &LwVertex)> {
-    polyline.vertices.iter().circular_tuple_windows().take(polyline.vertices.len().saturating_sub(usize::from(!polyline.is_closed)))
+    polyline.vertices.iter().circular_array_windows().map(|[from, to]| (from, to)).take(polyline.vertices.len().saturating_sub(usize::from(!polyline.is_closed)))
 }
 
 fn chained(polyline: &LwPolyline, tolerance: f64) -> BezPath {
@@ -549,9 +532,7 @@ fn sweep(start: f64, end: f64) -> f64 {
 }
 
 fn framed(affine: Affine, tolerance: f64, local: impl FnOnce(f64) -> BezPath) -> BezPath {
-    let mut path = local(tolerance / affine.spectral_norm());
-    path.apply_affine(affine);
-    path
+    affine * local(tolerance / affine.spectral_norm())
 }
 
 const fn point(vector: Vector3) -> Point { Point::new(vector.x, vector.y) }

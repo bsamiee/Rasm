@@ -4,11 +4,7 @@
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-namespace {
-
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -1,7 +1,6 @@
 use core::iter;
 use core::num::NonZero;
 
-use nalgebra::convert;
 use ndarray::{Array1, Array2, Axis, Slice, Zip};
 use ndarray_conv::{BorderType, ConvFFTExt as _, ConvMode, Error, PaddingMode, ReverseKernel as _};
 use num_complex::Complex;
@@ -55,13 +54,13 @@ pub fn convolve(data: &Series, kernel: &Series, product: Product, boundary: Boun
         BorderType::Circular => side <= samples,
     });
     (extends && samples.checked_add(front).and_then(|padded| padded.checked_add(back)).is_some()).ok_or_else(refused)?;
-    let rate = Rate::try_new(*data.rate / convert::<usize, f64>(stride.get()))?;
+    let rate = Rate::try_new(*data.rate / stride.get() as f64)?;
     let (oriented, reach) = match product {
         Product::Convolution => (kernel.samples.reverse(), taps - 1),
         Product::Correlation => (kernel.samples.no_reverse(), 0),
     };
     let output = data.samples.conv_fft_par(oriented, mode, padding).map_err(|(Error::DataShape(_) | Error::KernelShape(_) | Error::MismatchShape(..))| refused())?;
-    Ok(Lagged { lag: (convert::<usize, f64>(reach) - convert::<usize, f64>(front)) / *data.rate, series: Series { rate, samples: Samples::try_new(output)? } })
+    Ok(Lagged { lag: (reach as f64 - front as f64) / *data.rate, series: Series { rate, samples: Samples::try_new(output)? } })
 }
 
 pub fn deconvolve(recording: &Series, excitation: &Series, regularization: f64) -> Result<Lagged, SpectraError> {
@@ -76,9 +75,9 @@ pub fn deconvolve(recording: &Series, excitation: &Series, regularization: f64) 
     input
         .iter()
         .position(|excited| excited.norm_sqr() + floor <= 0.0)
-        .map_or(Ok(()), |bin| Err(SpectraError::Power { frequency: *recording.rate * (convert::<usize, f64>(bin) / convert::<usize, f64>(size)) }))?;
+        .map_or(Ok(()), |bin| Err(SpectraError::Power { frequency: *recording.rate * (bin as f64 / size as f64) }))?;
     let quotient = Zip::from(&output).and(&input).map_collect(|recorded, excited| recorded * excited.conj() / (excited.norm_sqr() + floor));
     let response = signal(&quotient, Axis(0), size, [])?;
     let rotated = iter::chain(&response.slice_axis(Axis(0), Slice::from(samples..)), &response.slice_axis(Axis(0), Slice::from(..samples))).copied().collect::<Array1<f64>>();
-    Ok(Lagged { lag: -convert::<usize, f64>(taps - 1) / *recording.rate, series: Series { rate: recording.rate, samples: Samples::try_new(rotated)? } })
+    Ok(Lagged { lag: -((taps - 1) as f64) / *recording.rate, series: Series { rate: recording.rate, samples: Samples::try_new(rotated)? } })
 }

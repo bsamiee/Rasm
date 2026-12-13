@@ -96,7 +96,10 @@ where I: IntoIterator<Item: Borrow<Page>> {
     let unit = meter::abbreviation();
     let formats = |label: &str, factor: f64| Object::from(vec![Object::from(dictionary! { keys::U => text_string(label), keys::C => factor })]);
     let numbers = |values: &[f64]| Object::from(values.iter().copied().map(Object::from).collect::<Vec<_>>());
-    let ordered = |sign: f64, low: f64, high: f64| if sign < 0.0 { [high, low] } else { [low, high] };
+    let ordered = |sign: f64, low: f64, high: f64| match sign {
+        ..0.0 => [high, low],
+        _ => [low, high],
+    };
     let sheets = structure.page_iter().collect::<Vec<_>>();
     iter::zip(sheets, pages).try_for_each(|(id, page)| {
         let Page { size, unit: length, viewports, .. } = page.borrow();
@@ -129,6 +132,9 @@ where I: IntoIterator<Item: Borrow<Page>> {
                 }))
             })
             .try_collect::<Vec<_>>()?;
-        if entries.is_empty() { Ok(()) } else { structure.get_dictionary_mut(id).map(|sheet| sheet.set(keys::VP, entries)).map_err(PdfError::from) }
+        match entries {
+            [] => Ok(()),
+            entries => structure.get_dictionary_mut(id).map(|sheet| sheet.set(keys::VP, entries)).map_err(PdfError::from),
+        }
     })
 }

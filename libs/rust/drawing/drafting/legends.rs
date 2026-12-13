@@ -77,13 +77,13 @@ pub struct Legend {
 pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement: Placement, legend: &Legend) -> Result<Graphics, NEVec<DraftingError>> {
     let origin = *placement * legend.at;
     let accuracy = style.tolerance.get();
-    let gap = style.gap.into_inner();
+    let gap = style.gap.get();
     match &legend.layout {
         Layout::Key(Key { entries, swatch, columns }) => {
             (swatch.is_finite() && swatch.width > 0.0 && swatch.height >= 0.0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
             let labels = entries.iter().map(|entry| labelled(typesetter, style, &entry.label, Point::ORIGIN, Vec2::new(1.0, 0.0), Anchor::Start, Baseline::Middle)).collect::<Vec<_>>();
             let sizes = labels.iter().map(|set| set.as_ref().map_or(Size::ZERO, |graphics| bounds(graphics, Affine::IDENTITY).size())).collect::<Vec<_>>();
-            let depth = entries.len().get().div_ceil(NonZero::<usize>::from(*columns).get());
+            let depth = entries.len().div_ceil(NonZero::from(*columns)).get();
             let lefts = edges(sizes.chunks(depth).map(|column| swatch.width + gap + column.iter().map(|size| size.width).fold(0.0, f64::max))).flat_map(|left| iter::repeat_n(left + origin.x, depth));
             let middles = sizes.chunks(depth).flat_map(|column| {
                 column.iter().scan(0.0, move |top, size| {
@@ -109,13 +109,12 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let span = high - low;
             (span.is_finite() && span > 0.0).ok_or(DraftingError::Geometry(Geometry::Domain))?;
             (extent.is_finite() && extent.width > 0.0 && extent.height > 0.0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            let (basis, length, thickness, anchor, baseline) = if extent.width >= extent.height {
-                (Affine::translate(origin.to_vec2()), extent.width, extent.height, Anchor::Middle, Baseline::Top)
-            } else {
-                (Affine::rotate(-FRAC_PI_2).then_translate(Vec2::new(origin.x, origin.y + extent.height)), extent.height, extent.width, Anchor::Start, Baseline::Middle)
+            let (basis, length, thickness, anchor, baseline) = match extent {
+                Size { width, height } if width >= height => (Affine::translate(origin.to_vec2()), extent.width, extent.height, Anchor::Middle, Baseline::Top),
+                _ => (Affine::rotate(-FRAC_PI_2).then_translate(Vec2::new(origin.x, origin.y + extent.height)), extent.height, extent.width, Anchor::Start, Baseline::Middle),
             };
             let count = bands.get();
-            let fills = (0..=count).map(|band| length * f64::from(band) / f64::from(count)).tuple_windows().map(|(near, far)| {
+            let fills = (0..=count).map(|band| length * f64::from(band) / f64::from(count)).array_windows().map(|[near, far]| {
                 colored(AlphaColor::<Srgb>::new(gradient.at(span.mul_add(near.midpoint(far) / length, low).cast::<f32>()).clamp().to_array()))
                     .and_then(|(color, opacity)| filled(basis * Rect::new(near, 0.0, far, thickness).to_path(accuracy), FillRule::NonZero, color, opacity, style.tolerance))
             });

@@ -54,3 +54,14 @@ target_sources(
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES boundary.hpp callbacks.hpp decoding.hpp interop.hpp main_thread.hpp slots.hpp
 )
 target_link_libraries(rasm-rhino-core PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
+
+# --- [FUNCTIONS] ------------------------------------------------------------------------
+
+function(add_rhino_subsystem target)
+    file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.mm")
+    file(GLOB_RECURSE private_headers CONFIGURE_DEPENDS "*.hpp")
+    add_library(${target} OBJECT ${units})
+    set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_sources(${target} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers})
+    target_link_libraries(${target} PRIVATE rasm-rhino-core ${ARGN})
+endfunction()

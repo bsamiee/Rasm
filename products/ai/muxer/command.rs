@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::error::Report;
 use std::ffi::OsString;
 use std::fs::Metadata;
-use std::io;
+use std::{io, panic};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 #[cfg(windows)]
@@ -90,7 +90,7 @@ impl FromRequestParts<Arc<Daemon>> for Command {
                 .filter(|segment| !segment.is_empty())
                 .map(|segment| percent_decode_str(segment).decode_utf8().map(String::from).map_err(|source| RequestError::Encoding { source }));
             let program = segments.next().ok_or(RequestError::Program)??;
-            let arguments = segments.collect::<Result<Vec<_>, _>>()?;
+            let arguments = segments.try_collect::<Vec<_>>()?;
             let environment = parts.uri.query().map_or_default(|query| form_urlencoded::parse(query.as_bytes()).into_owned().collect());
             let directory = match parts.headers.get(DIRECTORY).map(|value| (value.to_str().map(Path::new), value)) {
                 None => Ok(state.home.clone()),
@@ -107,9 +107,9 @@ impl Command {
         let (program, directory) = (self.program.clone(), self.directory.clone());
         let located = task::spawn_blocking(move || {
             let path = which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source })?;
-            Ok(fs_err::metadata(&path).and_then(|metadata| Binary::new(path, &metadata))?)
+            fs_err::metadata(&path).and_then(|metadata| Binary::new(path, &metadata)).map_err(LaunchError::Program)
         });
-        located.await.map_err(io::Error::from)?
+        located.await.unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()))
     }
 
     pub(crate) async fn prepare(&self, launch: &Mutex<Launch>) -> Result<tokio::process::Command, LaunchError> {

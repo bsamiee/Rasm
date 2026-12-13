@@ -10,7 +10,7 @@ use rustworkx_core::steiner_tree::{SteinerTreeResult, steiner_tree};
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
-use crate::{Failure, Network, NetworkError, compact, locate};
+use crate::{Network, NetworkError, compact, locate};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ where
         .collect()
 }
 
-pub fn steiner<G>(graph: G, terminals: impl IntoIterator<Item: Borrow<G::NodeId>>, cost: impl Fn(G::EdgeRef) -> PositiveFinite) -> Result<Option<BTreeSet<G::EdgeId>>, Failure<G>>
+pub fn steiner<G>(graph: G, terminals: impl IntoIterator<Item: Borrow<G::NodeId>>, cost: impl Fn(G::EdgeRef) -> PositiveFinite) -> Result<Option<BTreeSet<G::EdgeId>>, NetworkError<G::NodeId, G::EdgeId>>
 where
     G: Network + GraphProp<EdgeType = Undirected>,
     G::NodeId: Send + Sync,

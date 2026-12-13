@@ -29,16 +29,16 @@ impl Call {
 #[derive(Debug, Default)]
 #[must_use]
 pub struct Row {
-    pub head: Vec<String>,
-    pub value: Option<String>,
-    pub facts: Vec<String>,
-    pub call: Option<Call>,
-    pub rows: Vec<Self>,
-    pub cut: Option<usize>,
+    pub head: String,
+    pub value: Option<String> = None,
+    pub facts: Vec<String> = Vec::new(),
+    pub call: Option<Call> = None,
+    pub rows: Vec<Self> = Vec::new(),
+    pub cut: Option<usize> = None,
 }
 
 impl Row {
-    pub fn new(head: impl IntoIterator<Item: fmt::Display>) -> Self { Self { head: head.into_iter().map(|part| part.to_string()).collect(), ..Self::default() } }
+    pub fn new(head: impl IntoIterator<Item: fmt::Display>) -> Self { Self { head: head.into_iter().join(" "), .. } }
 
     pub fn value(self, value: impl fmt::Display) -> Self { Self { value: Some(value.to_string()), ..self } }
 
@@ -50,29 +50,20 @@ impl Row {
 
     pub fn cut(self, level: usize) -> Self { Self { cut: Some(level), ..self } }
 
-    pub fn page<K>(mut self, rows: impl IntoIterator<Item = (K, Self)>, next: impl Fn(Option<&K>) -> Call) -> (Self, Option<K>) {
-        self.rows.clear();
-        let (mut kept, mut used) = (None, 0);
-        for (key, row) in rows {
+    pub fn page<K>(self, rows: impl IntoIterator<Item = (K, Self)>, next: impl Fn(Option<&K>) -> Call) -> (Self, Option<K>) {
+        let fitted = rows.into_iter().enumerate().scan(0, |used, (at, (key, row))| {
             let call = next(Some(&key));
-            let heading = self.line("", Some(&call));
-            let (_, total) = print(slice::from_ref(&row), 1, 0, None, used);
-            if kept.is_some() && total.saturating_add(heading.as_deref().map_or(0, width)) > BUDGET {
-                break;
-            }
-            self.rows.push(row);
-            self.call = Some(call);
-            (kept, used) = (Some(key), total);
-        }
-        if kept.is_none() {
-            self.call = Some(next(None));
-        }
-        (self, kept)
+            let (_, total) = print(slice::from_ref(&row), 1, 0, None, *used);
+            *used = total;
+            (at == 0 || total.saturating_add(self.line("", Some(&call)).as_deref().map_or(0, width)) <= BUDGET).then_some((row, (key, call)))
+        });
+        let (rows, ends): (Vec<_>, Vec<_>) = fitted.unzip();
+        let (kept, call) = ends.into_iter().next_back().map_or_else(|| (None, next(None)), |(key, call)| (Some(key), call));
+        (Self { rows, call: Some(call), ..self }, kept)
     }
 
     fn line(&self, indent: &str, call: Option<&Call>) -> Option<String> {
-        let head = self.head.join(" ");
-        let heading = iter::chain(Some(head.as_str()), self.value.as_deref().map(str::trim_end)).filter(|part| !part.is_empty()).join(": ");
+        let heading = iter::chain(Some(self.head.as_str()), self.value.as_deref().map(str::trim_end)).filter(|part| !part.is_empty()).join(": ");
         let summary = iter::chain([heading.as_str()], self.facts.iter().map(|fact| fact.trim_end())).filter(|part| !part.is_empty()).join(", ");
         let call = call.map(ToString::to_string);
         let text = iter::chain(Some(summary.as_str()).filter(|part| !part.is_empty()), call.as_deref()).join(" - ");

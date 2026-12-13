@@ -1,4 +1,5 @@
 use core::{convert, iter};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use color::{AlphaColor, Rgba8, Srgb};
@@ -8,6 +9,7 @@ use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
 use nonempty_collections::NEVec;
 use rasm_drawing::{PositiveLength, PositiveLengthError};
 use strum::VariantArray as _;
+use uom::ConstZero as _;
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
@@ -15,11 +17,9 @@ use validated::Validated;
 use xot::Node;
 
 use crate::xml::{Codec, Reader, Simple, Writer, codec, named, sides};
-use crate::{ASPECT_RATIO, Alphabet, BcfError, Constraint, IfcGuid, Image, ImageFormat, ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA, REFERENCE, Text};
+use crate::{ASPECT_RATIO, Alphabet, BcfError, Constraint, IfcGuid, Image, ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA, REFERENCE, Text};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Reference = EitherOrBoth<IfcGuid, Text>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, strum::IntoStaticStr, strum::VariantArray)]
 pub enum ViewSetupHint {
@@ -82,7 +82,7 @@ pub struct AspectRatio(f64);
 #[nutype::nutype(
     validate(
         with = |angle: &Angle| -> Result<(), BcfError> {
-            (angle.value > 0.0 && *angle < Angle::HALF_TURN).ok_or(BcfError::Constrained(Constraint::FieldOfView(angle.get::<degree>())))
+            (*angle > Angle::ZERO && *angle < Angle::HALF_TURN).ok_or(BcfError::Constrained(Constraint::FieldOfView(angle.get::<degree>())))
         },
         error = BcfError
     ),
@@ -113,7 +113,7 @@ pub struct Coloring {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Component {
     pub originating_system: Option<Text>,
-    pub reference: Reference,
+    pub reference: EitherOrBoth<IfcGuid, Text>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -180,13 +180,13 @@ codec! {
 impl Simple for AspectRatio {
     fn decode(text: &str) -> Result<Self, BcfError> { f64::decode(text).and_then(Self::try_new) }
 
-    fn encode(&self) -> String { self.into_inner().encode() }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.into_inner().to_string()) }
 }
 
 impl Simple for FieldOfView {
     fn decode(text: &str) -> Result<Self, BcfError> { f64::decode(text).and_then(|angle| Self::try_new(Angle::new::<degree>(angle))) }
 
-    fn encode(&self) -> String { self.into_inner().get::<degree>().encode() }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.into_inner().get::<degree>().to_string()) }
 }
 
 impl Simple for PositiveLength {
@@ -194,7 +194,7 @@ impl Simple for PositiveLength {
         f64::decode(text).and_then(|length| Self::try_new(Length::new::<meter>(length)).map_err(|PositiveLengthError::PredicateViolated| BcfError::Constrained(Constraint::Length(length))))
     }
 
-    fn encode(&self) -> String { self.get::<meter>().encode() }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.get::<meter>().to_string()) }
 }
 
 impl Simple for AlphaColor<Srgb> {
@@ -206,12 +206,12 @@ impl Simple for AlphaColor<Srgb> {
         }
     }
 
-    fn encode(&self) -> String {
+    fn encode(&self) -> Cow<'_, str> {
         let Rgba8 { r, g, b, a: alpha } = self.to_rgba8();
-        match alpha {
+        Cow::Owned(match alpha {
             u8::MAX => HEXUPPER.encode(&[r, g, b]),
             _ => HEXUPPER.encode(&[alpha, r, g, b]),
-        }
+        })
     }
 }
 
@@ -257,17 +257,12 @@ impl Codec for BTreeSet<ViewSetupHint> {
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.iter().try_for_each(|&hint| writer.attribute(node, &[], hint.into(), &true)) }
 }
 
-impl Codec for Reference {
+impl Codec for EitherOrBoth<IfcGuid, Text> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.attribute(node, &[], IFC_GUID), reader.element(node, &[], AUTHORING_TOOL_ID), IFC_GUID) }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
-        if let Some(tool) = self.as_ref().right() {
-            writer.element(node, &[], AUTHORING_TOOL_ID, tool)?;
-        }
-        if let Some(identity) = self.as_ref().left() {
-            writer.attribute(node, &[], IFC_GUID, identity)?;
-        }
-        Ok(())
+        self.as_ref().right().into_iter().try_for_each(|tool| writer.element(node, &[], AUTHORING_TOOL_ID, tool))?;
+        self.as_ref().left().into_iter().try_for_each(|identity| writer.attribute(node, &[], IFC_GUID, identity))
     }
 }
 
@@ -278,7 +273,7 @@ impl Codec for Bitmap {
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
         let Self { image, placement, height } = self;
-        writer.text(node, "Format", AsRef::<ImageFormat>::as_ref(image).into())?;
+        writer.text(node, "Format", image.format.into())?;
         writer.element(node, &[], REFERENCE, image)?;
         place(writer, node, BITMAP, placement)?;
         writer.element(node, &[], HEIGHT, height)
@@ -316,12 +311,12 @@ impl Codec for Point3<f64> {
 
 fn shown(visibility: &Visibility, hint: Option<ViewSetupHint>) -> bool { hint.map_or(visibility.default, |category| visibility.view_setup_hints.contains(&category)) }
 
-fn identities(reference: &Reference) -> impl Iterator<Item = Either<IfcGuid, &Text>> {
+fn identities(reference: &EitherOrBoth<IfcGuid, Text>) -> impl Iterator<Item = Either<IfcGuid, &Text>> {
     let (identity, tool) = reference.as_ref().left_and_right();
     iter::chain(identity.map(|identity| Either::Left(*identity)), tool.map(Either::Right))
 }
 
-pub fn presentation(components: &Components) -> impl Fn(Option<&Reference>, Option<ViewSetupHint>) -> Option<Presentation> {
+pub fn presentation(components: &Components) -> impl Fn(Option<&EitherOrBoth<IfcGuid, Text>>, Option<ViewSetupHint>) -> Option<Presentation> {
     fn keyed(listed: &[Component]) -> HashSet<Either<IfcGuid, &Text>> { listed.iter().flat_map(|component| identities(&component.reference)).collect() }
     let Components { selection, visibility, coloring } = components;
     let selected = keyed(selection);

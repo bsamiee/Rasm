@@ -8,7 +8,7 @@ use jiff::{SignedDuration, civil};
 use proptest::{prop_assert, property_test};
 use rasm_site::{Elevation, ElevationError, Place, Position, SiteError};
 use rasm_weather::epw::{Day, Kind};
-use rasm_weather::{Defect, DegreeDayMethod, DegreeDays, Hour, Hours, Profile, Refusal, Statistic, Terrain, WeatherError, degree_days, integral, rose, running_mean, summary, typical, wind};
+use rasm_weather::{Defect, DegreeDayMethod, DegreeDays, Hour, Hours, Profile, Refusal, Statistic, Terrain, WeatherError, wind};
 use rstest::rstest;
 use thermalcomfort::environment::{RunningMeanOutdoorTemperatureOptions, ScaleWindSpeedLogError};
 use uom::si::angle::degree;
@@ -68,7 +68,7 @@ pub(super) fn reading(date: civil::Date, start_hour: i8, duration_hours: i64, te
 }
 
 fn series(readings: &[(i8, i8, i64, Option<f64>)]) -> Result<Hours, Failure> {
-    let records = readings.iter().map(|&(day, start, duration, temperature)| reading(civil::Date::new(2024, 1, day)?, start, duration, temperature)).collect::<Result<Vec<_>, _>>()?;
+    let records = readings.iter().map(|&(day, start, duration, temperature)| reading(civil::Date::new(2024, 1, day)?, start, duration, temperature)).try_collect::<Vec<_>>()?;
     Ok(Hours::try_new(place(40.0)?, records)?)
 }
 
@@ -82,7 +82,7 @@ fn series(readings: &[(i8, i8, i64, Option<f64>)]) -> Result<Hours, Failure> {
 #[case::maximum(Statistic::Quantile(Ratio::new::<ratio>(1.0)), 30.0)]
 fn summaries_weight_by_duration_and_skip_missing(#[case] statistic: Statistic, #[case] expected: f64) -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0)), (1, 1, 3, Some(30.0)), (1, 4, 2, None), (2, 0, 1, None), (3, 0, 1, Some(99.0))])?;
-    let got = summary(&hours, |date, _| (date.day() != 3).then_some(date.day()), |record| record.dry_bulb, statistic)?;
+    let got = hours.summary(|date, _| (date.day() != 3).then_some(date.day()), |record| record.dry_bulb, statistic)?;
     assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![1]);
     assert_abs_diff_eq!(got[&1].get::<degree_celsius>(), expected, epsilon = 1.0e-9);
     Ok(())
@@ -95,7 +95,7 @@ fn summaries_weight_by_duration_and_skip_missing(#[case] statistic: Statistic, #
 #[case::nan(f64::NAN)]
 fn summary_refuses_quantiles_outside_closed_probability_interval(#[case] probability: f64) -> Result<(), Failure> {
     let hours = series(&[])?;
-    let got = summary(&hours, |_, _| Some(()), |record| record.dry_bulb, Statistic::Quantile(Ratio::new::<ratio>(probability)));
+    let got = hours.summary(|_, _| Some(()), |record| record.dry_bulb, Statistic::Quantile(Ratio::new::<ratio>(probability)));
     assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref(), [Refusal::Quantile(value)] if value.value.total_cmp(&probability).is_eq()));
     Ok(())
 }
@@ -103,7 +103,7 @@ fn summary_refuses_quantiles_outside_closed_probability_interval(#[case] probabi
 #[test]
 fn summary_rejects_nonfinite_values_returned_by_field_selector() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0)), (1, 1, 1, Some(20.0))])?;
-    let got = summary(&hours, |_, _| Some(()), |_| Some(Ratio::new::<ratio>(f64::INFINITY)), Statistic::Mean);
+    let got = hours.summary(|_, _| Some(()), |_| Some(Ratio::new::<ratio>(f64::INFINITY)), Statistic::Mean);
     let expected = [Refusal::Hour { index: 0, defect: Defect::NonFinite }, Refusal::Hour { index: 1, defect: Defect::NonFinite }];
     assert_matches!(got, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
     Ok(())
@@ -113,11 +113,11 @@ fn summary_rejects_nonfinite_values_returned_by_field_selector() -> Result<(), F
 fn integral_multiplies_intensity_by_seconds_of_coverage() -> Result<(), Failure> {
     let records = [(1, 0, 1, Some(100.0)), (1, 1, 2, Some(250.0)), (1, 3, 1, None), (2, 0, 1, Some(80.0))]
         .into_iter()
-        .map(|(day, start, duration, intensity)| {
+        .map(|(day, start, duration, intensity)| -> Result<_, Failure> {
             Ok(Hour { global_irradiance: intensity.map(HeatFluxDensity::new::<watt_per_square_meter>), ..reading(civil::Date::new(2024, 1, day)?, start, duration, None)? })
         })
-        .collect::<Result<Vec<_>, Failure>>()?;
-    let got = integral(&Hours::try_new(place(40.0)?, records)?, |date, _| Some(date.day()), |record| record.global_irradiance)?;
+        .try_collect::<Vec<_>>()?;
+    let got = Hours::try_new(place(40.0)?, records)?.integral(|date, _| Some(date.day()), |record| record.global_irradiance)?;
     assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
     assert_abs_diff_eq!(got[&1].value, 2_160_000.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(got[&2].value, 288_000.0, epsilon = 1.0e-8);
@@ -133,7 +133,7 @@ fn integral_multiplies_intensity_by_seconds_of_coverage() -> Result<(), Failure>
 #[case::cooling_integration(DegreeDays::Cooling, DegreeDayMethod::Integration, 15.0)]
 fn degree_days_distinguish_daily_mean_from_hourly_excess(#[case] kind: DegreeDays, #[case] method: DegreeDayMethod, #[case] degree_hours: f64) -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0)), (1, 1, 3, Some(25.0)), (2, 0, 4, None)])?;
-    let got = degree_days(&hours, |date| (date.day() == 1).then_some(date.day()), ThermodynamicTemperature::new::<degree_celsius>(20.0), kind, method)?;
+    let got = hours.degree_days(|date| (date.day() == 1).then_some(date.day()), ThermodynamicTemperature::new::<degree_celsius>(20.0), kind, method)?;
     assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![1]);
     assert_abs_diff_eq!(got[&1].value, degree_hours * 3600.0, epsilon = 1.0e-7);
     Ok(())
@@ -147,7 +147,7 @@ fn signed_difference_of_degree_hours_is_integrated_deviation_from_base(
 ) -> Result<(), proptest::test_runner::TestCaseError> {
     let hours = series(&[(1, 0, 1, Some(first)), (1, 1, 3, Some(second)), (2, 0, 1, Some(base))])?;
     let base_temperature = ThermodynamicTemperature::new::<degree_celsius>(base);
-    let integrated = |kind, method| degree_days(&hours, |_| Some(()), base_temperature, kind, method);
+    let integrated = |kind, method| hours.degree_days(|_| Some(()), base_temperature, kind, method);
     let expected = base.mul_add(-4.0, second.mul_add(3.0, first)) * 3600.0;
     let mean_difference = integrated(DegreeDays::Cooling, DegreeDayMethod::MeanTemperature)?[&()].value - integrated(DegreeDays::Heating, DegreeDayMethod::MeanTemperature)?[&()].value;
     let hourly_difference = integrated(DegreeDays::Cooling, DegreeDayMethod::Integration)?[&()].value - integrated(DegreeDays::Heating, DegreeDayMethod::Integration)?[&()].value;
@@ -160,8 +160,8 @@ fn signed_difference_of_degree_hours_is_integrated_deviation_from_base(
 fn daily_aggregation_refuses_missing_temperature_in_included_days() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0)), (1, 1, 3, None), (2, 0, 1, None)])?;
     let expected = [Refusal::Hour { index: 1, defect: Defect::Incomplete }, Refusal::Hour { index: 2, defect: Defect::Incomplete }];
-    let degree_days_result = degree_days(&hours, Some, ThermodynamicTemperature::new::<degree_celsius>(20.0), DegreeDays::Heating, DegreeDayMethod::Integration);
-    let running_mean_result = running_mean(&hours, NonZero::<usize>::MIN, RunningMeanOutdoorTemperatureOptions::default());
+    let degree_days_result = hours.degree_days(Some, ThermodynamicTemperature::new::<degree_celsius>(20.0), DegreeDays::Heating, DegreeDayMethod::Integration);
+    let running_mean_result = hours.running_mean(NonZero::<usize>::MIN, RunningMeanOutdoorTemperatureOptions::default());
     assert_matches!(degree_days_result, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
     assert_matches!(running_mean_result, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
     Ok(())
@@ -170,7 +170,7 @@ fn daily_aggregation_refuses_missing_temperature_in_included_days() -> Result<()
 #[test]
 fn degree_days_refuse_nonfinite_base() -> Result<(), Failure> {
     let hours = series(&[])?;
-    let got = degree_days(&hours, Some, ThermodynamicTemperature::new::<degree_celsius>(f64::INFINITY), DegreeDays::Heating, DegreeDayMethod::MeanTemperature);
+    let got = hours.degree_days(Some, ThermodynamicTemperature::new::<degree_celsius>(f64::INFINITY), DegreeDays::Heating, DegreeDayMethod::MeanTemperature);
     assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref(), [Refusal::Base(base)] if base.value.is_infinite()));
     Ok(())
 }
@@ -183,7 +183,7 @@ fn degree_days_refuse_nonfinite_base() -> Result<(), Failure> {
 #[case::equal_weights(1.0, 16.0)]
 fn running_mean_uses_only_prior_consecutive_days_and_bounded_history(#[case] alpha: f64, #[case] third_day: f64) -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(8.0)), (1, 1, 1, Some(12.0)), (2, 0, 1, Some(22.0)), (3, 0, 1, Some(28.0)), (5, 0, 1, Some(30.0)), (6, 0, 1, Some(18.0))])?;
-    let got = running_mean(&hours, const { NonZero::new(2).unwrap() }, RunningMeanOutdoorTemperatureOptions { alpha, ..RunningMeanOutdoorTemperatureOptions::default() })?;
+    let got = hours.running_mean(const { NonZero::new(2).unwrap() }, RunningMeanOutdoorTemperatureOptions { alpha, ..RunningMeanOutdoorTemperatureOptions::default() })?;
     assert_eq!(got.iter().map(|(date, _)| date.day()).collect::<Vec<_>>(), vec![2, 3, 6]);
     assert_abs_diff_eq!(got[0].1.get::<degree_celsius>(), 10.0, epsilon = 1.0e-9);
     assert_abs_diff_eq!(got[1].1.get::<degree_celsius>(), third_day, epsilon = 1.0e-9);
@@ -194,7 +194,7 @@ fn running_mean_uses_only_prior_consecutive_days_and_bounded_history(#[case] alp
 #[test]
 fn running_mean_evicts_days_older_than_window() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(0.0)), (2, 0, 1, Some(10.0)), (3, 0, 1, Some(20.0)), (4, 0, 1, Some(30.0))])?;
-    let got = running_mean(&hours, const { NonZero::new(2).unwrap() }, RunningMeanOutdoorTemperatureOptions { alpha: 1.0, ..RunningMeanOutdoorTemperatureOptions::default() })?;
+    let got = hours.running_mean(const { NonZero::new(2).unwrap() }, RunningMeanOutdoorTemperatureOptions { alpha: 1.0, ..RunningMeanOutdoorTemperatureOptions::default() })?;
     assert_eq!(got.iter().map(|(date, _)| date.day()).collect::<Vec<_>>(), vec![2, 3, 4]);
     assert_abs_diff_eq!(got[2].1.get::<degree_celsius>(), 15.0, epsilon = 1.0e-9);
     Ok(())
@@ -206,7 +206,7 @@ fn running_mean_evicts_days_older_than_window() -> Result<(), Failure> {
 #[case::nan(f64::NAN)]
 fn running_mean_refuses_invalid_decay(#[case] alpha: f64) -> Result<(), Failure> {
     let hours = series(&[])?;
-    let got = running_mean(&hours, NonZero::<usize>::MIN, RunningMeanOutdoorTemperatureOptions { alpha, ..RunningMeanOutdoorTemperatureOptions::default() });
+    let got = hours.running_mean(NonZero::<usize>::MIN, RunningMeanOutdoorTemperatureOptions { alpha, ..RunningMeanOutdoorTemperatureOptions::default() });
     assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref(), [Refusal::Alpha(value)] if value.total_cmp(&alpha).is_eq()));
     Ok(())
 }
@@ -218,7 +218,7 @@ fn typical_year_applies_fs_ranking_before_secondary_wind_selection() -> Result<(
     let records = (2020_i16..=2024)
         .zip([6.0, 5.0, 1.0, 9.0, 9.0])
         .flat_map(|(year, speed)| (1..=12).flat_map(move |month| (1..=7).map(move |day| (year, month, day, speed))))
-        .map(|(year, month, day, speed)| {
+        .map(|(year, month, day, speed)| -> Result<_, Failure> {
             let value = f64::from((year - 2020) * 10 + i16::from(day));
             Ok(Hour {
                 flags: Some(year.to_string()),
@@ -228,12 +228,12 @@ fn typical_year_applies_fs_ranking_before_secondary_wind_selection() -> Result<(
                 ..reading(civil::Date::new(year, month, day)?, 0, 24, Some(value))?
             })
         })
-        .collect::<Result<Vec<_>, Failure>>()?;
-    let (selected, _) = typical(&Hours::try_new(place(40.0)?, records)?, 2030)?;
+        .try_collect::<Vec<_>>()?;
+    let (selected, _) = Hours::try_new(place(40.0)?, records)?.typical(2030)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(
         rows.iter().map(|record| (TimeZone::UTC.to_datetime(record.interval.start).date(), record.flags.as_deref())).collect::<Vec<_>>(),
-        (1..=12).flat_map(|month| (1..=7).map(move |day| Ok((civil::Date::new(2030, month, day)?, Some("2021"))))).collect::<Result<Vec<_>, jiff::Error>>()?
+        (1..=12).flat_map(|month| (1..=7).map(move |day| civil::Date::new(2030, month, day).map(|date| (date, Some("2021"))))).try_collect::<Vec<_>>()?
     );
     Ok(())
 }
@@ -242,7 +242,7 @@ fn typical_year_applies_fs_ranking_before_secondary_wind_selection() -> Result<(
 fn typical_year_breaks_identical_climate_and_wind_ties_by_earliest_candidate() -> Result<(), Failure> {
     let records = (2020..=2022)
         .flat_map(|year| (1..=12).map(move |month| (year, month)))
-        .map(|(year, month)| {
+        .map(|(year, month)| -> Result<_, Failure> {
             Ok(Hour {
                 flags: Some(year.to_string()),
                 global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(170.0)),
@@ -251,8 +251,8 @@ fn typical_year_breaks_identical_climate_and_wind_ties_by_earliest_candidate() -
                 ..reading(civil::Date::new(year, month, 1)?, 0, 24, Some(18.0))?
             })
         })
-        .collect::<Result<Vec<_>, Failure>>()?;
-    let (selected, _) = typical(&Hours::try_new(place(40.0)?, records)?, 2030)?;
+        .try_collect::<Vec<_>>()?;
+    let (selected, _) = Hours::try_new(place(40.0)?, records)?.typical(2030)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(rows.iter().map(|record| record.flags.as_deref()).collect::<Vec<_>>(), [Some("2020"); 12]);
     Ok(())
@@ -266,8 +266,8 @@ fn typical_and_extreme_weeks_follow_hemisphere(#[case] latitude: f64, #[case] ex
         .zip([0.0, 1.0, 5.0, 6.0, 7.0, 10.0, 11.0, 12.0, 7.0, 6.0, 5.0, 2.0])
         .flat_map(|(month, temperature)| (1..=7).map(move |day| (month, day, temperature)))
         .map(|(month, day, temperature)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(temperature)))
-        .collect::<Result<Vec<_>, _>>()?;
-    let (_, periods) = typical(&Hours::try_new(place(latitude)?, records)?, 2030)?;
+        .try_collect::<Vec<_>>()?;
+    let (_, periods) = Hours::try_new(place(latitude)?, records)?.typical(2030)?;
     assert_eq!(
         periods.iter().map(|period| (period.kind, period.days)).collect::<Vec<_>>(),
         expected.map(|(kind, month)| (kind, core::range::RangeInclusive { start: Day::Date { month, day: 1 }, last: Day::Date { month, day: 7 } }))
@@ -288,8 +288,8 @@ fn typical_year_preserves_february_29_only_when_destination_has_it(#[case] year:
                 .map(move |day| (month, day))
         })
         .map(|(month, day)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(f64::from(day))))
-        .collect::<Result<Vec<_>, _>>()?;
-    let (selected, _) = typical(&Hours::try_new(place(40.0)?, records)?, year)?;
+        .try_collect::<Vec<_>>()?;
+    let (selected, _) = Hours::try_new(place(40.0)?, records)?.typical(year)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(
         rows.iter().map(|record| TimeZone::UTC.to_datetime(record.interval.start).date()).collect::<Vec<_>>(),
@@ -299,7 +299,7 @@ fn typical_year_preserves_february_29_only_when_destination_has_it(#[case] year:
                 _ => 1,
             })
                 .map(move |day| civil::Date::new(year, month, day)))
-            .collect::<Result<Vec<_>, _>>()?
+            .try_collect::<Vec<_>>()?
     );
     Ok(())
 }
@@ -307,7 +307,7 @@ fn typical_year_preserves_february_29_only_when_destination_has_it(#[case] year:
 #[test]
 fn typical_year_reports_every_missing_month() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0))])?;
-    assert_matches!(typical(&hours, 2030), Err(WeatherError::Refused { refusals }) if refusals.as_ref().as_slice() == (2..=12).map(Refusal::Typical).collect::<Vec<_>>().as_slice());
+    assert_matches!(hours.typical(2030), Err(WeatherError::Refused { refusals }) if refusals.as_ref().as_slice() == (2..=12).map(Refusal::Typical).collect::<Vec<_>>().as_slice());
     Ok(())
 }
 
@@ -325,11 +325,11 @@ fn rose_bins_duration_at_speed_and_direction_boundaries() -> Result<(), Failure>
         (10, 1, None, Some(90.0)),
     ]
     .into_iter()
-    .map(|(start, duration, speed, heading)| {
+    .map(|(start, duration, speed, heading)| -> Result<_, Failure> {
         Ok(Hour { wind_speed: speed.map(Velocity::new::<meter_per_second>), wind_direction: heading.map(Angle::new::<degree>), ..reading(civil::Date::new(2024, 1, 1)?, start, duration, None)? })
     })
-    .collect::<Result<Vec<_>, Failure>>()?;
-    let got = rose(&Hours::try_new(place(40.0)?, records)?, |_, _| Some(()), const { NonZero::new(4).unwrap() }, &[1.0, 3.0, 5.0].map(Velocity::new::<meter_per_second>))?;
+    .try_collect::<Vec<_>>()?;
+    let got = Hours::try_new(place(40.0)?, records)?.rose(|_, _| Some(()), const { NonZero::new(4).unwrap() }, &[1.0, 3.0, 5.0].map(Velocity::new::<meter_per_second>))?;
     let wind_rose = &got[&()];
     assert_eq!(wind_rose.frequency.dim(), (4, 3));
     assert_abs_diff_eq!(wind_rose.calm.get::<hour>(), 1.0, epsilon = 1.0e-9);
@@ -346,7 +346,7 @@ fn rose_bins_duration_at_speed_and_direction_boundaries() -> Result<(), Failure>
 #[case::infinite_upper(&[1.0, f64::INFINITY])]
 #[case::nan_upper(&[1.0, f64::NAN])]
 fn rose_refuses_invalid_speed_edges(#[case] edges: &[f64]) -> Result<(), Failure> {
-    let got = rose(&series(&[])?, |_, _| Some(()), NonZero::<u16>::MIN, &edges.iter().copied().map(Velocity::new::<meter_per_second>).collect::<Vec<_>>());
+    let got = series(&[])?.rose(|_, _| Some(()), NonZero::<u16>::MIN, &edges.iter().copied().map(Velocity::new::<meter_per_second>).collect::<Vec<_>>());
     assert_matches!(got, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &[Refusal::Edges]);
     Ok(())
 }

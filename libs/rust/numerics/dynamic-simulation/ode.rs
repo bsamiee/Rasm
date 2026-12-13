@@ -45,19 +45,19 @@ fn recorded(instants: &[Time], reason: OdeSolverStopReason<f64>) -> (Vec<usize>,
 
 fn selected<M>(matrix: &M, columns: &[usize]) -> DMatrix<f64>
 where M: DenseMatrix<T = f64> {
-    let rows = matrix.nrows() * matrix.context().nbatch();
-    let mut views = columns.iter().map(|&index| matrix.column(index));
-    let values = views.next().map_or_default(|first| {
-        let mut column = first.into_owned();
-        let mut values = column.clone_as_vec();
-        values.reserve(rows * views.len());
-        views.for_each(|view| {
-            column.copy_from_view(&view);
-            values.extend(column.clone_as_vec());
-        });
-        values
+    let values = columns.split_first().map_or_default(|(&first, rest)| {
+        let mut column = matrix.column(first).into_owned();
+        iter::chain(
+            [column.clone_as_vec()],
+            rest.iter().map(|&index| {
+                column.copy_from_view(&matrix.column(index));
+                column.clone_as_vec()
+            }),
+        )
+        .flatten()
+        .collect()
     });
-    DMatrix::from_vec(rows, columns.len(), values)
+    DMatrix::from_vec(matrix.nrows() * matrix.context().nbatch(), columns.len(), values)
 }
 
 fn finite<'matrix>(times: &[Time], matrices: impl IntoIterator<Item = &'matrix DMatrix<f64>>) -> Result<(), DynamicsError> {
@@ -185,12 +185,9 @@ where
             .into_iter()
             .map(|cotangent| {
                 let (columns, batches) = (cotangent.ncols(), context.nbatch());
-                let cotangent = if batches == 1 {
-                    cotangent
-                } else {
-                    let mut reordered = DMatrix::zeros(outputs, columns * batches);
-                    (0..batches).for_each(|batch| reordered.columns_mut(batch * columns, columns).copy_from(&cotangent.rows(batch * outputs, outputs)));
-                    reordered
+                let cotangent = match batches {
+                    1 => cotangent,
+                    _ => DMatrix::from_fn(outputs, columns * batches, |row, column| cotangent[(column / columns * outputs + row, column % columns)]),
                 };
                 <Eqn::V as DefaultDenseMatrix>::M::from_vec(outputs, columns, cotangent.data.into(), context.clone())
             })
@@ -244,10 +241,7 @@ where
         .map_init(
             || None::<OdeSolverProblem<Eqn>>,
             |slot, column| {
-                let problem = match slot {
-                    Some(problem) => problem,
-                    None => slot.insert(build()?),
-                };
+                let problem = slot.get_or_try_insert_with(&build)?;
                 let scenario = design.column(column);
                 let (expected, found) = (problem.eqn.nparams() * problem.context().nbatch(), scenario.nrows());
                 (found == expected).ok_or(DynamicsError::Parameters { expected, found })?;

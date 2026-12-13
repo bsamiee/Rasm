@@ -375,6 +375,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "archery"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33ca55ee147b1926dbea904f50fe4902494e97bc742205abbbf10c709e43815f"
+
+[[package]]
 name = "arg_enum_proc_macro"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5939,6 +5945,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
+name = "imbl"
+version = "7.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46bad832b9b463ed9398b8506488cc2e3b897a9d44f13af115f382aac71f4fec"
+dependencies = [
+ "archery",
+ "equivalent",
+ "imbl-sized-chunks",
+ "rand_core 0.9.5",
+ "rand_xoshiro",
+ "version_check",
+ "wide 0.7.33",
+]
+
+[[package]]
+name = "imbl-sized-chunks"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a0813be332553f857953298749fa19549e8b61b80589757c29b4e2a804fa9c6"
+
+[[package]]
 name = "imgref"
 version = "1.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10506,6 +10533,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rand_xoshiro"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f703f4665700daf5512dcca5f43afa6af89f09db47fb56be587f80636bda2d41"
+dependencies = [
+ "rand_core 0.9.5",
+]
+
+[[package]]
 name = "rangemap"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11170,7 +11206,6 @@ dependencies = [
  "kurbo",
  "linebender_resource_handle",
  "linesweeper",
- "nalgebra",
  "nonempty-collections",
  "nutype",
  "parlance",
@@ -11224,6 +11259,7 @@ dependencies = [
  "spade",
  "thiserror 2.0.21",
  "typed_floats",
+ "uom",
  "validated",
 ]
 
@@ -11254,6 +11290,7 @@ name = "rasm-dwg"
 version = "0.1.0"
 dependencies = [
  "acadrust",
+ "almost",
  "color",
  "derive-where",
  "derive_more",
@@ -11630,6 +11667,7 @@ dependencies = [
  "serde_path_to_error",
  "serde_urlencoded",
  "strsim 0.11.1",
+ "strum 0.28.0",
  "sysexits",
  "thiserror 2.0.21",
  "tokio",
@@ -11647,6 +11685,7 @@ dependencies = [
  "axum",
  "bytes",
  "futures",
+ "itertools 0.15.0",
  "jiff 1.1.0",
  "proptest",
  "proptest-state-machine",
@@ -11679,8 +11718,10 @@ dependencies = [
  "nutype",
  "parry3d-f64",
  "rayon",
+ "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
+ "uom",
 ]
 
 [[package]]
@@ -11697,8 +11738,10 @@ dependencies = [
  "proptest",
  "rasm-mesh",
  "rstest",
+ "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
+ "uom",
 ]
 
 [[package]]
@@ -11841,6 +11884,7 @@ dependencies = [
  "hayro-syntax 0.9.0",
  "image",
  "image-compare",
+ "imbl",
  "indexmap 2.14.2",
  "itertools 0.15.0",
  "jiff 1.1.0",
@@ -11917,8 +11961,9 @@ name = "rasm-planar-geometry"
 version = "0.1.0"
 dependencies = [
  "cavalier_contours",
- "derive_more",
+ "fixedbitset",
  "geo-types",
+ "imbl",
  "itertools 0.15.0",
  "nalgebra",
  "nonempty-collections",
@@ -11938,7 +11983,6 @@ dependencies = [
  "geo-types",
  "itertools 0.15.0",
  "nalgebra",
- "nonempty-collections",
  "proptest",
  "rasm-planar-geometry",
  "rstest",
@@ -11971,6 +12015,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "fs-err",
+ "futures",
  "nix 0.32.0",
  "proptest",
  "rasm-process",
@@ -12065,10 +12110,8 @@ version = "0.1.0"
 dependencies = [
  "apodize",
  "biquad",
- "derive_more",
  "faer",
  "itertools 0.15.0",
- "nalgebra",
  "ndarray 0.17.2",
  "ndarray-conv",
  "ndrustfft",
@@ -12087,7 +12130,6 @@ version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
  "biquad",
- "nalgebra",
  "ndarray 0.17.2",
  "ndarray-conv",
  "num-complex 0.4.6",
@@ -12129,6 +12171,7 @@ dependencies = [
  "approx 0.7.0",
  "geo-types",
  "geographiclib-rs",
+ "itertools 0.15.0",
  "nalgebra",
  "proptest",
  "rasm-site",
@@ -12216,6 +12259,7 @@ dependencies = [
  "approx 0.7.0",
  "average",
  "datasketches",
+ "itertools 0.15.0",
  "nalgebra",
  "nonempty-collections",
  "nuts-rs",
@@ -12241,6 +12285,7 @@ dependencies = [
  "derive_more",
  "enum-map",
  "fs-err",
+ "futures",
  "itertools 0.15.0",
  "jiff 1.1.0",
  "libproc",
@@ -12255,7 +12300,9 @@ dependencies = [
  "opentelemetry-resource-detectors",
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
+ "serde",
  "serde_json",
+ "serde_with",
  "sysexits",
  "sysinfo",
  "thiserror 2.0.21",
@@ -12385,6 +12432,7 @@ dependencies = [
  "serde",
  "serde_path_to_error",
  "skrifa 0.50.0",
+ "stacksafe",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
@@ -12441,14 +12489,12 @@ dependencies = [
  "derive_more",
  "gauss-quad",
  "grib",
- "indexmap 2.14.2",
  "itertools 0.15.0",
  "jiff 1.1.0",
  "nalgebra",
  "ndarray 0.17.2",
  "ndarray-interp",
  "nonempty-collections",
- "rasm-proximity",
  "rasm-site",
  "rasm-solar-geometry",
  "rayon",
@@ -12456,10 +12502,8 @@ dependencies = [
  "serde_with",
  "solar-positioning",
  "statrs",
- "strict-num 0.2.0",
  "thermalcomfort",
  "thiserror 2.0.21",
- "typed_floats",
  "uom",
  "validated",
 ]
@@ -13566,6 +13610,15 @@ checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "safe_arch"
+version = "0.7.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
+name = "safe_arch"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42c6efa15875e6ecb39ca61fb0b0c1a40b84fac5a5ffe71eef7d1000c8eb3f5f"
@@ -14084,7 +14137,7 @@ dependencies = [
  "approx 0.5.1",
  "num-complex 0.4.6",
  "num-traits",
- "wide",
+ "wide 1.7.1",
 ]
 
 [[package]]
@@ -16898,12 +16951,22 @@ dependencies = [
 
 [[package]]
 name = "wide"
+version = "0.7.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ce5da8ecb62bcd8ec8b7ea19f69a51275e91299be594ea5cc6ef7819e16cd03"
+dependencies = [
+ "bytemuck",
+ "safe_arch 0.7.4",
+]
+
+[[package]]
+name = "wide"
 version = "1.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d920ac99c3c8edce110cb8d07dbb324d6d026011dce85b1e9355b70f0adacc4f"
 dependencies = [
  "bytemuck",
- "safe_arch",
+ "safe_arch 1.2.0",
 ]
 
 [[package]]

@@ -19,6 +19,7 @@ use clap::builder::{PossibleValue, TypedValueParser};
 use clap::error::ContextKind;
 use clap::{Arg, Args, Command, ValueEnum, value_parser};
 use enum_map::EnumMap;
+use futures::future::OptionFuture;
 use itertools::{Either, Itertools as _};
 use jiff::{Span, SpanRelativeTo};
 use log::SetLoggerError;
@@ -48,8 +49,6 @@ use crate::{ObservabilityError, PANIC, metrics};
 pub trait MakeWriter = for<'writer> fmt::MakeWriter<'writer> + Clone + Send + Sync + 'static;
 
 pub trait Layer = layer::Layer<Layered<reload::Layer<EnvFilter, Registry>, Registry>> + Send + Sync + 'static;
-
-pub type Stated<T> = Result<Option<T>, Refusal>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 enum Target {
@@ -95,11 +94,11 @@ pub struct Lenient<P>(pub P);
 impl<P> TypedValueParser for Lenient<P>
 where P: TypedValueParser
 {
-    type Value = Stated<P::Value>;
+    type Value = Result<Option<P::Value>, Refusal>;
 
     fn parse_ref(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr) -> Result<Self::Value, clap::Error> {
         let named = || arg.and_then(|arg| arg.get_env().and_then(OsStr::to_str).or_else(|| arg.get_long()));
-        Ok(if value.is_empty() { Ok(None) } else { self.0.parse_ref(cmd, arg, value).map(Some).map_err(|error| Refusal { setting: named().map(Box::from), error: Arc::new(error) }) })
+        Ok(value.is_empty().then_some(None).map_or_else(|| self.0.parse_ref(cmd, arg, value).map(Some).map_err(|error| Refusal { setting: named().map(Box::from), error: Arc::new(error) }), Ok))
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> { self.0.possible_values() }
@@ -110,37 +109,37 @@ where P: TypedValueParser
 #[command(next_help_heading = "Process")]
 pub struct Options {
     #[arg(long, global = true, value_name = "LEVEL", value_parser = Lenient(LevelFilter::from_str), help = "Least severity recorded for the program's own scopes, default info")]
-    log_level: Option<Stated<LevelFilter>>,
+    log_level: Option<Result<Option<LevelFilter>, Refusal>>,
     #[arg(long, global = true, value_name = "SCOPE=LEVEL", value_delimiter = ',', value_parser = Lenient(Directive::from_str))]
     #[arg(help = "Tracing filter directives over the program level, every scope outside the program at warn when unset")]
-    log_filter: Vec<Stated<Directive>>,
+    log_filter: Vec<Result<Option<Directive>, Refusal>>,
     #[arg(long, global = true, value_name = "TARGET", value_parser = Lenient(value_parser!(Target)))]
     #[arg(help = "Records to a rotating file with warnings as text on standard error, or to standard error alone, default file")]
-    log_target: Option<Stated<Target>>,
+    log_target: Option<Result<Option<Target>, Refusal>>,
     #[arg(long, global = true, value_name = "SIZE", value_parser = Lenient(TypedValueParser::try_map(ByteSize::from_str, |size| NonZero::try_from(size.as_u64()))))]
     #[arg(help = format!("Bytes at which the log file rotates, default {}", ByteSize(Rotation { .. }.bytes.get())))]
-    log_size: Option<Stated<NonZero<u64>>>,
+    log_size: Option<Result<Option<NonZero<u64>>, Refusal>>,
     #[arg(long, global = true, value_name = "SPAN")]
     #[arg(value_parser = Lenient(TypedValueParser::try_map(TypedValueParser::try_map(Span::from_str, |span| span.to_duration(SpanRelativeTo::days_are_24_hours())), Age::try_new)))]
     #[arg(help = format!("Age at which the log file rotates and a rotated file expires, default {:#}", *Rotation { .. }.age))]
-    log_age: Option<Stated<Age>>,
+    log_age: Option<Result<Option<Age>, Refusal>>,
     #[arg(long, global = true, value_name = "COUNT", value_parser = Lenient(NonZero::<usize>::from_str))]
     #[arg(help = format!("Rotated log files kept, oldest removed first, default {}", Rotation { .. }.files))]
-    log_files: Option<Stated<NonZero<usize>>>,
+    log_files: Option<Result<Option<NonZero<usize>>, Refusal>>,
     #[arg(long, global = true, env = "OTEL_SERVICE_NAME", value_name = "NAME", help = "Service name over program defaults and OTEL_RESOURCE_ATTRIBUTES")]
     service_name: Option<String>,
     #[arg(long, global = true, env = "OTEL_PROPAGATORS", value_name = "PROPAGATORS", value_delimiter = ',', value_parser = Lenient(value_parser!(Propagator)))]
     #[arg(help = "Propagators injecting and extracting context, W3C trace context and baggage when unset")]
-    propagators: Vec<Stated<Propagator>>,
+    propagators: Vec<Result<Option<Propagator>, Refusal>>,
     #[arg(long, global = true, env = "OTEL_TRACES_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)), help = "Exporter receiving spans, none when unset")]
-    traces_exporter: Option<Stated<Exporter>>,
+    traces_exporter: Option<Result<Option<Exporter>, Refusal>>,
     #[arg(long, global = true, env = "OTEL_METRICS_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)), help = "Exporter receiving metrics, none when unset")]
-    metrics_exporter: Option<Stated<Exporter>>,
+    metrics_exporter: Option<Result<Option<Exporter>, Refusal>>,
     #[arg(long, global = true, env = "OTEL_LOGS_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)), help = "Exporter receiving log records, none when unset")]
-    logs_exporter: Option<Stated<Exporter>>,
+    logs_exporter: Option<Result<Option<Exporter>, Refusal>>,
     #[arg(long, global = true, env = "OTEL_SDK_DISABLED", value_name = "BOOL", value_parser = Lenient(|text: &str| text.to_ascii_lowercase().parse::<bool>()))]
     #[arg(help = "Disable every signal's exporter")]
-    sdk_disabled: Option<Stated<bool>>,
+    sdk_disabled: Option<Result<Option<bool>, Refusal>>,
     #[arg(long, global = true, hide = true, env)]
     traceparent: Option<String>,
     #[arg(long, global = true, hide = true, env)]
@@ -167,7 +166,7 @@ impl Options {
         L: Layer,
         E: Error + 'static,
     {
-        fn stated<T>(value: Option<Stated<T>>, refused: &mut Vec<Refusal>) -> Option<T> {
+        fn stated<T>(value: Option<Result<Option<T>, Refusal>>, refused: &mut Vec<Refusal>) -> Option<T> {
             match value? {
                 Ok(value) => value,
                 Err(refusal) => {
@@ -189,10 +188,10 @@ impl Options {
         }
         fn reported<F>(errors: &NEVec<F>)
         where F: Error + 'static {
-            for error in errors {
+            errors.into_iter().for_each(|error| {
                 let chain = error.source().map(|_| field::display(Report::new(error).pretty(true).show_backtrace(true)));
                 tracing::error!({ EXCEPTION_TYPE } = any::type_name::<F>(), { EXCEPTION_MESSAGE } = %Report::new(error), { EXCEPTION_STACKTRACE } = chain, "command failed");
-            }
+            });
         }
         fn stopped((providers, local): (Providers, Dispatch)) {
             const LIMIT: Duration = Duration::from_millis(900);
@@ -207,7 +206,10 @@ impl Options {
             files: stated(self.log_files, &mut refused).unwrap_or(bounds.files),
         };
         let named = Vec::from_iter(self.propagators.into_iter().filter_map(|propagator| stated(Some(propagator), &mut refused)));
-        let propagators = if named.is_empty() { vec![Propagator::TraceContext, Propagator::Baggage] } else { named };
+        let propagators = match named {
+            [] => vec![Propagator::TraceContext, Propagator::Baggage],
+            listed => listed,
+        };
         let composed = propagators.into_iter().unique().filter_map(|propagator| -> Option<Box<dyn TextMapPropagator + Send + Sync>> {
             match propagator {
                 Propagator::TraceContext => Some(Box::new(TraceContextPropagator::new())),
@@ -243,11 +245,11 @@ impl Options {
             global::set_tracer_provider(providers.tracer.clone());
             global::set_text_map_propagator(TextMapCompositePropagator::new(composed.collect()));
             let parent = global::get_text_map_propagator(|propagator| propagator.extract(&carrier));
-            if let Some(meter) = &providers.meter {
+            providers.meter.iter().for_each(|meter| {
                 global::set_meter_provider(meter.clone());
                 opentelemetry_instrumentation_tokio::observe_current_runtime();
                 metrics::process(meter, || [process::id()]).map_or_else(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable"), drop);
-            }
+            });
             let exporting = detected.then(|| DropGuard::new((providers, local.clone()), stopped as fn(_)));
             let previous = Arc::<dyn Fn(&PanicHookInfo<'_>) + Send + Sync>::from(panic::take_hook());
             let chained = Arc::clone(&previous);
@@ -265,15 +267,13 @@ impl Options {
         .inspect_err(reported);
         drop(scoped);
         let (appended, filter, parent, exporting, previous) = started.map_err(Either::Left)?;
-        for Refusal { setting, error } in &refused {
+        refused.iter().for_each(|Refusal { setting, error }| {
             let (value, accepted) = (error.get(ContextKind::InvalidValue).map(field::display), error.get(ContextKind::ValidValue).map(field::display));
             tracing::warn!(setting = setting.as_deref(), value, accepted, { EXCEPTION_MESSAGE } = error.source().map(|source| field::display(Report::new(source))), "setting ignored, default stands");
-        }
+        });
         let worked = work(filter, parent).await.inspect_err(reported);
         panic::set_hook(Box::new(move |info| previous(info)));
-        if let Some(held) = exporting.map(DropGuard::dismiss) {
-            task::spawn_blocking(move || stopped(held)).await.unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()));
-        }
+        OptionFuture::from(exporting.map(DropGuard::dismiss).map(|held| task::spawn_blocking(move || stopped(held)))).await.unwrap_or(Ok(())).unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()));
         drop(appended);
         worked.map_err(Either::Right)
     }
@@ -291,10 +291,7 @@ struct Appender {
 }
 
 impl Appender {
-    fn flushed(self: Arc<Self>) {
-        let worker = self.worker.lock().take();
-        drop(worker);
-    }
+    fn flushed(self: Arc<Self>) { self.worker.set(None); }
 }
 
 impl io::Write for &Appender {
@@ -302,13 +299,10 @@ impl io::Write for &Appender {
         const QUEUE: usize = 1_024;
         let opened = self.lines.get_or_init(|| {
             let (lines, worker) = NonBlockingBuilder::default().lossy(false).buffered_lines_limit(QUEUE).finish(RotatingFile::open(&self.directory, &self.program, self.rotation).map_err(Arc::new)?);
-            *self.worker.lock() = Some(worker);
+            self.worker.set(Some(worker));
             Ok(lines)
         });
-        match opened {
-            Ok(lines) => lines.clone().write(buf),
-            Err(error) => Err(io::Error::other(Arc::clone(error))),
-        }
+        opened.as_ref().map_err(|error| io::Error::other(Arc::clone(error)))?.clone().write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
@@ -329,9 +323,9 @@ impl Filter {
     }
 
     #[must_use]
-    pub fn level(&self) -> LevelFilter { *self.level.lock() }
+    pub fn level(&self) -> LevelFilter { self.level.get_cloned() }
 
     pub fn reload(&self, level: LevelFilter) -> Result<(), ObservabilityError> {
-        self.handle.reload(Self::directed(&self.scopes, &self.directives, level)?).map(|()| *self.level.lock() = level).map_err(ObservabilityError::Reload)
+        Self::directed(&self.scopes, &self.directives, level).and_then(|filter| self.level.with_mut(|held| self.handle.reload(filter).map(|()| *held = level).map_err(ObservabilityError::Reload)))
     }
 }

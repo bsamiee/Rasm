@@ -8,7 +8,7 @@ import { Array, Clock, Duration, Effect, Option, Record, Schema, Struct } from '
 import type { Buffer, Font } from 'harfbuzzjs';
 import { assert, describe, it } from 'vitest';
 import { woff2Decode } from 'woff-lib/decode';
-import { Wasm } from '#/suites/typography/wasm';
+import { Wasm } from '#/typography/wasm';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ const [{ FontStack }, { Subset }, { Variations }, { Outline }, { ShapedText }, {
     import('@rasm/typography/shaping/shaped-text'),
     import('@rasm/typography/style/character'),
     import('@rasm/typography/text/bidi'),
-    import('#/suites/typography/corpus'),
+    import('#/typography/corpus'),
 ]);
 const FONT_STYLE = CharacterStyle.make({ size: 12, weight: 540, features: { liga: 1, kern: 1 } });
 

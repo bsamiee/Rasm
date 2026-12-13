@@ -13,7 +13,7 @@ use uom::si::f64::Length;
 use uom::si::length::meter;
 use validated::Validated;
 
-use crate::schemas::{Attribute, Station, Target, attribute};
+use crate::schemas::{Attribute, Station, Target, attribute, id};
 use crate::{Composed, Fault, IfcError, Model, Path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -89,6 +89,7 @@ pub struct Evaluation {
     pub tolerance: Option<PositiveLength> = None,
 }
 
+#[id("bsi::ifc::linearreference")]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct LinearReference {
@@ -98,13 +99,9 @@ pub struct LinearReference {
     pub cartesian_point: [f64; 3],
 }
 
-impl Attribute for LinearReference {
-    const ID: &'static str = "bsi::ifc::linearreference";
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Alignment {
-    start: Length,
+    pub mut(self) start: Length,
     horizontal: NEVec<Segment<Curve>>,
     vertical: Option<NEVec<Segment<Profile>>>,
     cant: Option<NEVec<Segment<Superelevation>>>,
@@ -130,7 +127,7 @@ impl Alignment {
             segments.into_iter().sorted_by(|left, right| left.distance.total_cmp(&right.distance)).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>)
         }
         let curvature = |radius: f64| if radius == 0.0 { 0.0 } else { radius.recip() };
-        let alignment = model.get(path).map_err(NEVec::new)?;
+        let alignment = model.get(path)?;
         let segments = alignment
             .children
             .values()
@@ -242,20 +239,20 @@ impl Alignment {
             )
             .partition_result();
         let failures = [refused_horizontal, refused_vertical, refused_cant].into_iter().flatten().collect::<Vec<_>>();
-        let Some(horizontal) = NEVec::try_from_vec(curves) else {
-            return Err(NEVec::try_from_vec(failures).unwrap_or_else(|| NEVec::new(IfcError::Attribute { node: path.clone(), attribute: HorizontalSegment::ID.into(), reason: Fault::Absent })));
-        };
-        Ok((
-            Self {
-                start: Length::new::<meter>(stations.into_iter().map(|Station(station)| station.get::<meter>()).min_by(f64::total_cmp).unwrap_or_default()),
-                horizontal,
-                vertical: ordered(vertical),
-                cant,
-                rule: GaussLegendre::new(evaluation.degree),
-                evaluation: evaluation.clone(),
-            },
-            failures,
-        ))
+        match NEVec::try_from_vec(curves) {
+            None => Err(NEVec::try_from_vec(failures).unwrap_or_else(|| IfcError::Attribute { node: path.clone(), attribute: HorizontalSegment::ID.into(), reason: Fault::Absent }.into())),
+            Some(horizontal) => Ok((
+                Self {
+                    start: Length::new::<meter>(stations.into_iter().map(|Station(station)| station.get::<meter>()).min_by(f64::total_cmp).unwrap_or_default()),
+                    horizontal,
+                    vertical: ordered(vertical),
+                    cant,
+                    rule: GaussLegendre::new(evaluation.degree),
+                    evaluation: evaluation.clone(),
+                },
+                failures,
+            )),
+        }
     }
 
     #[must_use]
@@ -263,9 +260,6 @@ impl Alignment {
         let &Segment { distance, length, .. } = self.horizontal.last();
         Length::new::<meter>(distance + length)
     }
-
-    #[must_use]
-    pub const fn start(&self) -> Length { self.start }
 
     #[must_use]
     pub fn station(&self, station: Length) -> Option<Isometry3<f64>> { self.frame((station - self.start).get::<meter>()) }
@@ -322,14 +316,14 @@ impl Alignment {
                 Plan::Cubic => change.mul_add(ratio, entry),
             }
         };
-        let interior = breaks.into_iter().tuple_windows().flat_map(move |(from, to)| {
+        let interior = breaks.into_iter().array_windows().flat_map(move |[from, to]| {
             let (middle, half) = (from.midpoint(to), (to - from) * 0.5);
             let plan = at(&self.horizontal, middle, 0.0).map_or_default(|(segment, run)| [run - half, run, run + half].into_iter().map(|along| bend(segment, along).abs()).fold(0.0, f64::max));
             let profile = self.vertical.as_ref().and_then(|layout| at(layout, middle, 0.0)).map_or_default(|(segment, _)| match segment.geometry {
                 Profile::Arc { curvature, .. } | Profile::Parabola { curvature, .. } => curvature.abs(),
             });
             let steps = ((to - from) / (8.0 * sagitta / plan.hypot(profile)).sqrt()).ceil().max(1.0).to_int_saturating::<usize>();
-            (0..steps).map(move |step| nalgebra::convert::<usize, f64>(step).mul_add((to - from) / nalgebra::convert::<usize, f64>(steps), from))
+            (0..steps).map(move |step| (step as f64).mul_add((to - from) / steps as f64, from))
         });
         interior.chain(last).filter_map(move |along| self.frame(along).map(|frame| (along, frame)))
     }
@@ -409,15 +403,13 @@ struct Superelevation {
 
 // --- [ATTRIBUTES]
 
+#[id("bsi::ifc::alignment")]
 #[derive(Deserialize)]
 struct Segments {
     segments: Vec<Target>,
 }
 
-impl Attribute for Segments {
-    const ID: &'static str = "bsi::ifc::alignment";
-}
-
+#[id("bsi::ifc::alignmenthorizontalsegment")]
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct HorizontalSegment {
@@ -431,10 +423,7 @@ struct HorizontalSegment {
     geometry_type: Horizontal,
 }
 
-impl Attribute for HorizontalSegment {
-    const ID: &'static str = "bsi::ifc::alignmenthorizontalsegment";
-}
-
+#[id("bsi::ifc::alignmentverticalsegment")]
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct VerticalSegment {
@@ -446,10 +435,7 @@ struct VerticalSegment {
     geometry_type: Vertical,
 }
 
-impl Attribute for VerticalSegment {
-    const ID: &'static str = "bsi::ifc::alignmentverticalsegment";
-}
-
+#[id("bsi::ifc::alignmentcantsegment")]
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct CantSegment {
@@ -460,10 +446,6 @@ struct CantSegment {
     end_cant_left: f64,
     end_cant_right: f64,
     geometry_type: Cant,
-}
-
-impl Attribute for CantSegment {
-    const ID: &'static str = "bsi::ifc::alignmentcantsegment";
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

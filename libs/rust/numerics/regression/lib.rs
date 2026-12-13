@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, const_convert, const_result_trait_fn, const_trait_impl, control_flow_into_value, default_field_values)]
+#![feature(cmp_minmax, const_convert, const_trait_impl, control_flow_into_value, default_field_values, mut_restriction)]
 
 use core::cell::LazyCell;
 use core::num::NonZero;
@@ -14,16 +14,17 @@ use faer::linalg::evd::EvdError;
 use faer::linalg::svd::SvdError;
 use faer::{MatRef, Side};
 use itertools::{Itertools as _, izip};
-use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView, convert};
+use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView};
 use nonempty_collections::{NEBTreeMap, NEVec};
 use num_dual::{Dual2DVec64, DualDVec64, DualNum, gradient, hessian, jacobian};
 use rasm_numerical_analysis::roots::minimum;
-use rasm_numerical_analysis::{AnalysisError, Input, Observations, Placement, Polynomial, Prediction, RootSource, SearchHooks, design};
+use rasm_numerical_analysis::{AnalysisError, Input, Observations, Placement, Polynomial, Prediction, RootSource, design};
 use rasm_stats::{Bounds, OpenUnitInterval};
 use rayon::iter::{Either, IndexedParallelIterator as _, ParallelIterator as _};
 use serde::{Deserialize, Serialize};
 use statrs::distribution::{ContinuousCDF as _, Normal, StudentsT, StudentsTError};
 use statrs::function::factorial::binomial;
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
@@ -79,40 +80,25 @@ pub struct Options {
     pub loss: Loss = Loss::Squared,
     pub iterations: NonZero<usize> = NonZero::new(25).unwrap(),
     pub steps: NonZero<u64> = NonZero::new(100).unwrap(),
-    pub tolerance: StrictlyPositiveFinite = StrictlyPositiveFinite::new(almost::F64_TOLERANCE).ok().unwrap(),
+    pub tolerance: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Estimate {
-    parameters: DMatrix<f64>,
-    residuals: DMatrix<f64>,
-    leverage: DVector<f64>,
-    null_space: DMatrix<f64>,
+    pub mut(self) parameters: DMatrix<f64>,
+    pub mut(self) residuals: DMatrix<f64>,
+    pub mut(self) leverage: DVector<f64>,
+    pub mut(self) null_space: DMatrix<f64>,
     pseudoinverse: DMatrix<f64>,
-    lambda: f64,
+    pub mut(self) lambda: f64,
 }
 
 impl Estimate {
     #[must_use]
-    pub const fn parameters(&self) -> &DMatrix<f64> { &self.parameters }
-
-    #[must_use]
-    pub const fn residuals(&self) -> &DMatrix<f64> { &self.residuals }
-
-    #[must_use]
-    pub const fn leverage(&self) -> &DVector<f64> { &self.leverage }
-
-    #[must_use]
-    pub const fn null_space(&self) -> &DMatrix<f64> { &self.null_space }
-
-    #[must_use]
     pub fn rank(&self) -> usize { self.null_space.nrows() - self.null_space.ncols() }
 
     #[must_use]
-    pub fn freedom(&self) -> f64 { convert::<usize, f64>(self.leverage.len()) - self.leverage.sum() }
-
-    #[must_use]
-    pub const fn lambda(&self) -> f64 { self.lambda }
+    pub fn freedom(&self) -> f64 { self.leverage.len() as f64 - self.leverage.sum() }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -235,12 +221,16 @@ pub enum RegressionError {
     Analysis(#[from] AnalysisError),
 }
 
+impl From<RegressionError> for NEVec<RegressionError> {
+    fn from(error: RegressionError) -> Self { Self::new(error) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DECOMPOSITION]
 
 fn single_response(observations: &Observations) -> Result<(), RegressionError> {
-    let found = observations.values().nrows();
+    let found = observations.values.nrows();
     (found == 1).ok_or(AnalysisError::Shape { input: Input::Responses, expected: 1, found }.into())
 }
 
@@ -252,20 +242,20 @@ where T: DualNum<Primitive = f64> {
     })
 }
 
-fn scales(observations: &Observations) -> DVector<f64> { observations.weights().map(f64::sqrt) }
+fn scales(observations: &Observations) -> DVector<f64> { observations.weights.map(f64::sqrt) }
 
 fn scaled(matrix: &DMatrix<f64>, scales: &DVector<f64>) -> DMatrix<f64> {
     DMatrix::from_iterator(matrix.nrows(), matrix.ncols(), iter::zip(matrix.iter(), scales.iter().cycle()).map(|(entry, scale)| entry * scale))
 }
 
-fn estimate(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization: Regularization, solved: Option<&DVector<f64>>, hooks: SearchHooks<'_>) -> Result<Estimate, RegressionError> {
+fn estimate(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization: Regularization, solved: Option<&DVector<f64>>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Estimate, RegressionError> {
     let spectrum = {
         let (rows, columns) = design.shape();
         let svd = MatRef::from_column_major_slice(design.as_slice(), rows, columns).thin_svd().map_err(|SvdError::NoConvergence| AnalysisError::NoConvergence)?;
         let (left, right) = (svd.U(), svd.V());
         let [shorter, longer] = cmp::minmax(rows, columns);
         let singular = DVector::from_iterator(shorter, svd.S().column_vector().iter().copied());
-        let threshold = f64::EPSILON * convert::<usize, f64>(longer) * singular.amax();
+        let threshold = f64::EPSILON * longer as f64 * singular.amax();
         Spectrum {
             left: DMatrix::from_fn(rows, singular.len(), |row, column| left[(row, column)]),
             right: DMatrix::from_fn(columns, singular.len(), |row, column| right[(row, column)]),
@@ -296,7 +286,7 @@ fn estimate(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization: Regula
         (Regularization::Truncated, _) | (Regularization::Gcv, None) => Ok(0.0),
         (Regularization::Tikhonov(lambda), _) => Ok(lambda.get()),
         (Regularization::Gcv, Some(lowest)) => {
-            let points = convert::<usize, f64>(spectrum.left.nrows());
+            let points = spectrum.left.nrows() as f64;
             let energies = projected.row_iter().map(|row| row.norm_squared()).collect::<Vec<_>>();
             let gcv = |exponent: f64| {
                 let (trace, lack) =
@@ -304,7 +294,7 @@ fn estimate(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization: Regula
                 Ok(points * (lack + remainder) / (points - trace).max(f64::EPSILON * points).powi(2))
             };
             let bracket = RangeInclusive { start: 2.0_f64.mul_add(lowest.ln(), f64::EPSILON.ln()), last: 2.0 * spectrum.singular.amax().ln() };
-            let tolerance = const { StrictlyPositiveFinite::new(f64::from(almost::F32_TOLERANCE)).ok().unwrap() };
+            let tolerance = as_const!(StrictlyPositiveFinite, f64::from(almost::F32_TOLERANCE));
             Bounds::try_new(bracket)
                 .map_err(|source| AnalysisError::Root { bracket, source: RootSource::Bounds(source) })
                 .and_then(|interval| minimum(gcv, interval, tolerance, hooks))
@@ -351,7 +341,7 @@ fn reweight(loss: Loss, residual: f64) -> f64 {
     function.evaluate((residual / scale).powi(2)).first_derivative.sqrt()
 }
 
-fn robust(design: &DMatrix<f64>, target: &DMatrix<f64>, options: Options, hooks: SearchHooks<'_>) -> Result<Estimate, RegressionError> {
+fn robust(design: &DMatrix<f64>, target: &DMatrix<f64>, options: Options, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Estimate, RegressionError> {
     let first = estimate(design, target, options.regularization, None, hooks)?;
     match options.loss {
         Loss::Squared => Ok(first),
@@ -379,8 +369,8 @@ pub fn total_degree(dimensions: usize, degree: u8) -> DMatrix<u8> {
     DMatrix::from_iterator(dimensions, terms, monomials.flat_map(|monomial| (1..=dimensions).map(move |symbol| monomial.iter().filter(|&&index| index == symbol).fold(0_u8, |count, _| count + 1))))
 }
 
-pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options, hooks: SearchHooks<'_>) -> Result<(Polynomial, Estimate), NEVec<RegressionError>> {
-    let (sites, values) = (observations.sites(), observations.values());
+pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<(Polynomial, Estimate), NEVec<RegressionError>> {
+    let Observations { sites, values, .. } = observations;
     let (dimensions, points) = sites.shape();
     let terms = exponents.ncols();
     [(exponents.nrows() == dimensions).ok_or(AnalysisError::Shape { input: Input::Exponents, expected: dimensions, found: exponents.nrows() }), observations.determines(terms)]
@@ -409,7 +399,7 @@ pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options
         &DMatrix::from_iterator(dimensions, points, iter::zip(sites.iter(), iter::zip(offsets.iter(), spans.iter()).cycle()).map(|(coordinate, (offset, span))| (coordinate - offset) / span))
             .as_view(),
     );
-    let solved = robust(&scaled(&conditioned, &weights), &scaled(&values.transpose(), &weights), options, hooks).map_err(NEVec::new)?;
+    let solved = robust(&scaled(&conditioned, &weights), &scaled(&values.transpose(), &weights), options, hooks)?;
     let raw = DMatrix::from_fn(terms, terms, |lower, upper| {
         izip!(exponents.column(lower).iter(), exponents.column(upper).iter(), offsets.iter(), spans.iter())
             .map(|(&held, &exponent, &offset, &span)| {
@@ -419,13 +409,13 @@ pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options
     });
     let null_space = &raw * &solved.null_space;
     (raw.iter().chain(null_space.iter()).all(|entry| entry.is_finite()))
-        .ok_or_else(|| NEVec::new(RegressionError::Overflow { parameters: &raw * &solved.parameters, residual: solved.residuals.norm_squared() }))?;
+        .ok_or_else(|| RegressionError::Overflow { parameters: &raw * &solved.parameters, residual: solved.residuals.norm_squared() })?;
     let null_space = if null_space.ncols() == 0 { null_space } else { null_space.qr().q() };
     let transform = if null_space.ncols() == 0 || solved.lambda > 0.0 { raw } else { &raw - &null_space * null_space.tr_mul(&raw) };
     let parameters = &transform * &solved.parameters;
     let pseudoinverse = &transform * &solved.pseudoinverse;
     (parameters.iter().chain(pseudoinverse.iter()).chain(null_space.iter()).all(|entry| entry.is_finite()))
-        .ok_or_else(|| NEVec::new(RegressionError::Overflow { parameters: parameters.clone(), residual: solved.residuals.norm_squared() }))?;
+        .ok_or_else(|| RegressionError::Overflow { parameters: parameters.clone(), residual: solved.residuals.norm_squared() })?;
     Ok((Polynomial { exponents, coefficients: parameters.clone() }, Estimate { parameters, null_space, pseudoinverse, ..solved }))
 }
 
@@ -483,7 +473,7 @@ where
     M: Model,
     D: DualNum<Primitive = f64>,
 {
-    izip!(observations.sites().column_iter(), observations.values().column_iter(), scales.iter())
+    izip!(observations.sites.column_iter(), observations.values.column_iter(), scales.iter())
         .map(move |(site, value, &scale)| model.evaluate(site.map(D::from).as_view(), parameters.as_view()).mul_add(D::from(scale), D::from(-value[0] * scale)))
 }
 
@@ -535,25 +525,22 @@ where
     let near = |left: &Minimum, right: &Minimum| {
         izip!(left.point.iter(), right.point.iter(), space.values()).all(|(first, second, bounds)| (first - second).abs() <= resolution * (bounds.last - bounds.start))
     };
-    let distinct = solved.into_iter().sorted_by(|left, right| left.cost.total_cmp(&right.cost)).fold(Vec::<Minimum>::new(), |mut kept, solution| {
-        if !kept.iter().any(|held| near(held, &solution)) {
-            kept.push(solution);
-        }
-        kept
+    let distinct = solved.into_iter().sorted_by(|left, right| left.cost.total_cmp(&right.cost)).fold(Vec::<Minimum>::new(), |kept, solution| {
+        if kept.iter().any(|held| near(held, &solution)) { kept } else { iter::chain(kept, [solution]).collect() }
     });
     match NEVec::try_from_vec(distinct) {
         Some(distinct) => Ok((distinct, failed)),
-        None => Err(NEVec::try_from_vec(failed).unwrap_or_else(|| NEVec::new(AnalysisError::Shape { input: Input::Starts, expected: 1, found: 0 }.into()))),
+        None => Err(NEVec::try_from_vec(failed).unwrap_or_else(|| RegressionError::from(AnalysisError::Shape { input: Input::Starts, expected: 1, found: 0 }).into())),
     }
 }
 
-fn linearized<M>(model: &M, observations: &Observations, scales: &DVector<f64>, options: Options, point: &DVector<f64>, hooks: SearchHooks<'_>) -> Result<Estimate, NEVec<RegressionError>>
+fn linearized<M>(model: &M, observations: &Observations, scales: &DVector<f64>, options: Options, point: &DVector<f64>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Estimate, NEVec<RegressionError>>
 where M: Model {
     let (weighted, slopes) = jacobian(|parameters: DVector<DualDVec64>| DVector::from_iterator(scales.len(), residuals(model, observations, scales, parameters.as_view())), point);
     weighted.iter().positions(|residual| !residual.is_finite()).map(|index| Err(RegressionError::Model { point: index })).chain(refused_slopes(&slopes)).collect::<Validated<(), _>>().ok()?;
     let reweights = weighted.map(|residual| reweight(options.loss, residual));
     let target = DMatrix::from_iterator(weighted.len(), 1, weighted.iter().map(|residual| -residual));
-    estimate(&scaled(&slopes, &reweights), &scaled(&target, &reweights), options.regularization, Some(point), hooks).map_err(NEVec::new)
+    estimate(&scaled(&slopes, &reweights), &scaled(&target, &reweights), options.regularization, Some(point), hooks).map_err(NEVec::from)
 }
 
 fn active<K>(space: &NEBTreeMap<K, Bounds>, point: &DVector<f64>) -> Vec<usize> {
@@ -566,7 +553,7 @@ pub fn least_squares<K, M>(
     space: &NEBTreeMap<K, Bounds>,
     starts: DMatrixView<'_, f64>,
     options: Options,
-    hooks: SearchHooks<'_>,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
 ) -> Result<Fit, NEVec<RegressionError>>
 where
     K: Sync,
@@ -589,18 +576,18 @@ pub fn separable<K, S>(
     space: &NEBTreeMap<K, Bounds>,
     starts: DMatrixView<'_, f64>,
     options: Options,
-    hooks: SearchHooks<'_>,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
 ) -> Result<Fit, NEVec<RegressionError>>
 where
     K: Sync,
     S: Separable,
 {
-    let (shapes, points) = (space.len().get(), observations.sites().ncols());
+    let (shapes, points) = (space.len().get(), observations.sites.ncols());
     [single_response(observations), observations.determines(shapes.saturating_add(model.terms())).map_err(RegressionError::from)].into_iter().collect::<Validated<(), _>>().ok()?;
     let scales = scales(observations);
-    let target = scaled(&observations.values().transpose(), &scales);
+    let target = scaled(&observations.values.transpose(), &scales);
     let projected = |shape: DVectorView<'_, f64>| -> Result<(DVector<f64>, f64), RegressionError> {
-        let basis = DMatrix::from_fn(points, model.terms(), |point, term| model.basis(observations.sites().column(point), shape.as_view(), term) * scales[point]);
+        let basis = DMatrix::from_fn(points, model.terms(), |point, term| model.basis(observations.sites.column(point), shape.as_view(), term) * scales[point]);
         refused_slopes(&basis).next().transpose()?;
         robust(&basis, &target, options, hooks).map(|solved| (solved.parameters.column(0).into_owned(), solved.lambda))
     };
@@ -622,7 +609,7 @@ where
     };
     let (distinct, failures) = minima(space, starts, Options { loss: Loss::Squared, ..options }, &residual, &jacobian)?;
     let shape = &distinct.first().point;
-    let (coefficients, _) = projected(shape.as_view()).map_err(NEVec::new)?;
+    let (coefficients, _) = projected(shape.as_view())?;
     let joint = DVector::from_iterator(shapes + coefficients.len(), iter::chain(shape.iter(), coefficients.iter()).copied());
     Ok(Fit { estimate: linearized(&Joint { separable: model, shapes }, observations, &scales, options, &joint, hooks)?, active: active(space, shape), minima: distinct, failures })
 }
@@ -710,9 +697,9 @@ pub fn uncertainty(estimate: &Estimate, estimator: Estimator) -> Result<Vec<Unce
                 let reach = lags.get().min(points.saturating_sub(1));
                 let serial = (1..=reach).fold(&influence * influence.transpose(), |total, lag| {
                     let cross = influence.columns(lag, points - lag) * influence.columns(0, points - lag).transpose();
-                    total + (&cross + cross.transpose()) * (1.0 - convert::<usize, f64>(lag) / convert::<usize, f64>(reach + 1))
+                    total + (&cross + cross.transpose()) * (1.0 - lag as f64 / (reach + 1) as f64)
                 });
-                Validated::Good((serial * (convert::<usize, f64>(points) / freedom), reduced, freedom))
+                Validated::Good((serial * (points as f64 / freedom), reduced, freedom))
             }
         }
         .map(|(covariance, noise, freedom)| Uncertainty { parameters: parameters.into_owned(), covariance, noise, freedom })
@@ -722,13 +709,13 @@ pub fn uncertainty(estimate: &Estimate, estimator: Estimator) -> Result<Vec<Unce
 
 pub fn observed_information<M>(model: &M, observations: &Observations, loss: Loss, estimate: &Estimate) -> Result<Uncertainty, NEVec<RegressionError>>
 where M: Model {
-    single_response(observations).map_err(NEVec::new)?;
+    single_response(observations)?;
     let parameters = estimate.parameters.column(0).into_owned();
     let weights = scales(observations);
     let freedom = estimate.freedom();
     let (function, scale) = rho(loss);
     let count = parameters.len();
-    let (value, curvature) = izip!(observations.sites().column_iter(), observations.values().column_iter(), weights.iter()).fold(
+    let (value, curvature) = izip!(observations.sites.column_iter(), observations.values.column_iter(), weights.iter()).fold(
         (0.0, DMatrix::<f64>::zeros(count, count)),
         |(value, curvature), (site, observed, &weight)| {
             let (residual, slope, bend) = hessian(
@@ -741,15 +728,15 @@ where M: Model {
             (2.0_f64.mul_add(term.value, value), curvature + (&slope * slope.transpose() * term.second_derivative + bend * term.first_derivative) * 2.0)
         },
     );
-    (value.is_finite() && curvature.iter().all(|entry| entry.is_finite())).ok_or_else(|| NEVec::new(RegressionError::Overflow { parameters: estimate.parameters.clone(), residual: value }))?;
+    (value.is_finite() && curvature.iter().all(|entry| entry.is_finite())).ok_or_else(|| RegressionError::Overflow { parameters: estimate.parameters.clone(), residual: value })?;
     let noise = value / freedom;
     let spectrum = MatRef::from_column_major_slice(curvature.as_slice(), count, count)
         .self_adjoint_eigen(Side::Lower)
-        .map_err(|EvdError::NoConvergence| NEVec::new(RegressionError::Analysis(AnalysisError::NoConvergence)))?;
+        .map_err(|EvdError::NoConvergence| RegressionError::Analysis(AnalysisError::NoConvergence))?;
     let eigenvalues = DVector::from_iterator(count, spectrum.S().column_vector().iter().copied());
-    let threshold = f64::EPSILON * convert::<usize, f64>(count) * eigenvalues.amax();
+    let threshold = f64::EPSILON * count as f64 * eigenvalues.amax();
     let minimum = eigenvalues.min();
-    (minimum >= -threshold).ok_or_else(|| NEVec::new(RegressionError::Information { curvature: minimum }))?;
+    (minimum >= -threshold).ok_or(RegressionError::Information { curvature: minimum })?;
     let vectors = spectrum.U();
     let eigenvectors = DMatrix::from_fn(count, count, |row, column| vectors[(row, column)]);
     let gains = eigenvalues.map(|eigenvalue| if eigenvalue > threshold { 2.0 * noise / eigenvalue } else { 0.0 });
@@ -758,7 +745,7 @@ where M: Model {
 
 pub fn influence(estimate: &Estimate) -> Result<Vec<Influence>, NEVec<RegressionError>> {
     let (leverage, freedom) = (&estimate.leverage, estimate.freedom());
-    let count = convert::<usize, f64>(leverage.len());
+    let count = leverage.len() as f64;
     let effective = count - freedom;
     let readings = estimate.residuals.row_iter().enumerate().map(|(response, lack)| {
         let magnitude = lack.amax();

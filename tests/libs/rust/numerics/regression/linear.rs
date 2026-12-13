@@ -8,7 +8,7 @@ use proptest::property_test;
 use rasm_numerical_analysis::{AnalysisError, Observations};
 use rasm_regression::{Options, RegressionError, Regularization, evaluate, fit, total_degree};
 use rstest::rstest;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::as_const;
 
 use crate::{Failure, assert_matrix_close, observations};
 
@@ -59,28 +59,28 @@ fn sparse_trivariate_polynomial_retains_unshifted_exponents() -> Result<(), Fail
 }
 
 #[rstest]
-#[case::ridge(Regularization::Tikhonov(StrictlyPositiveFinite::new(1.0)?))]
+#[case::ridge(Regularization::Tikhonov(as_const!(StrictlyPositiveFinite, 1.0)))]
 #[case::gcv(Regularization::Gcv)]
 fn orthogonal_design_has_closed_form_shrinkage(#[case] regularization: Regularization) -> Result<(), Failure> {
     let (_, estimate) = fit(&observations(&[-1.0, -1.0, 1.0, 1.0], &[0.0, -2.0, 4.0, 2.0], None)?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { regularization, .. }, (None, None))?;
-    assert_relative_eq!(estimate.lambda(), 1.0, max_relative = 1.0e-5);
-    assert_matrix_close(estimate.parameters(), &DMatrix::from_column_slice(2, 1, &[0.8, 1.6]), 1.0e-5);
-    assert_matrix_close(estimate.leverage(), &DVector::repeat(4, 0.4), 1.0e-5);
+    assert_relative_eq!(estimate.lambda, 1.0, max_relative = 1.0e-5);
+    assert_matrix_close(&estimate.parameters, &DMatrix::from_column_slice(2, 1, &[0.8, 1.6]), 1.0e-5);
+    assert_matrix_close(&estimate.leverage, &DVector::repeat(4, 0.4), 1.0e-5);
     Ok(())
 }
 
 #[property_test]
 fn weighted_normal_equations_and_hat_trace(#[strategy = proptest::collection::vec((-50_i32..51, 1_u32..10), 6..12)] readings: Vec<(i32, u32)>) {
-    let x = Vec::from_fn(readings.len(), nalgebra::convert::<usize, f64>);
+    let x = Vec::from_fn(readings.len(), |index| index as f64);
     let y = readings.iter().map(|(value, _)| f64::from(*value)).collect::<Vec<_>>();
     let weights = readings.iter().map(|(_, weight)| f64::from(*weight)).collect::<Vec<_>>();
     let (_, estimate) = fit(&observations(&x, &y, Some(&weights))?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { .. }, (None, None)).map_err(Failure::from)?;
-    let theta = estimate.parameters();
+    let theta = &estimate.parameters;
     let residual = DVector::from_iterator(x.len(), iter::zip(&x, &y).zip(&weights).map(|((&site, &target), &weight)| weight * theta[(1, 0)].mul_add(-site, target - theta[(0, 0)])));
     assert_abs_diff_eq!(residual.sum(), 0.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(residual.dot(&DVector::from_column_slice(&x)), 0.0, epsilon = 1.0e-8);
-    assert_abs_diff_eq!(estimate.leverage().sum(), 2.0, epsilon = 1.0e-12);
-    assert!(estimate.leverage().iter().all(|leverage| (0.0..=1.0).contains(leverage)));
+    assert_abs_diff_eq!(estimate.leverage.sum(), 2.0, epsilon = 1.0e-12);
+    assert!(estimate.leverage.iter().all(|leverage| (0.0..=1.0).contains(leverage)));
 }
 
 #[test]
@@ -103,11 +103,11 @@ fn two_dimensional_raw_nullspace_preserves_orthogonality_after_conditioning() ->
     let sites = DMatrix::from_column_slice(3, 5, &[-2.0, -4.0, 6.0, -1.0, -2.0, 3.0, 0.0, 0.0, 0.0, 1.0, 2.0, -3.0, 2.0, 4.0, -6.0]);
     let obs = Observations::new(sites.clone(), DMatrix::from_row_slice(1, 5, &[-2.0, -1.0, 0.0, 1.0, 2.0]), None)?;
     let (_, estimate) = fit(&obs, DMatrix::identity(3, 3), Options { .. }, (None, None))?;
-    let null = estimate.null_space();
+    let null = &estimate.null_space;
     assert_eq!((estimate.rank(), null.shape()), (1, (3, 2)));
     assert_matrix_close(&(sites.transpose() * null), &DMatrix::zeros(5, 2), 1.0e-12);
     assert_matrix_close(&(null.transpose() * null), &DMatrix::identity(2, 2), 1.0e-12);
-    assert_matrix_close(estimate.parameters(), &(DMatrix::from_column_slice(3, 1, &[1.0, 2.0, -3.0]) / 14.0), 1.0e-12);
-    assert_abs_diff_eq!(estimate.leverage().sum(), 1.0, epsilon = 1.0e-12);
+    assert_matrix_close(&estimate.parameters, &(DMatrix::from_column_slice(3, 1, &[1.0, 2.0, -3.0]) / 14.0), 1.0e-12);
+    assert_abs_diff_eq!(estimate.leverage.sum(), 1.0, epsilon = 1.0e-12);
     Ok(())
 }

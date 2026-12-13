@@ -333,7 +333,6 @@ jobs:
                 NIX_JOB_TEMP: ${{ vars.UNREAL_RUNNER_TEMP }}
             volumes:
                 - /nix:/nix:ro
-                - /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket
                 - ${{ vars.UNREAL_RUNNER_TEMP }}:${{ vars.UNREAL_RUNNER_TEMP }}
         env:
             ATTACH: ${{ matrix.projects }}
@@ -342,14 +341,10 @@ jobs:
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             - *checkout
-            - name: Expose the mounted Nix toolchain
-              run: printf '%s\n' /nix/var/nix/profiles/system/sw/bin >> "${GITHUB_PATH}"
             - name: Setup Nix environment ci-unreal
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               timeout-minutes: *net-timeout
               with:
-                  cache-access-key: *cache-access-key
-                  cache-secret-key: *cache-secret-key
                   install: skip
                   dev-shell: ci-unreal
             - name: Prepare Unreal release dependencies

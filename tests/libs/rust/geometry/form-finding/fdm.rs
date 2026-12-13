@@ -46,12 +46,12 @@ fn discrete_parabolic_funicular_matches_exact_quadratic(#[case] density: f64, #[
     let network = Network::new(nodes, edges)?;
     let form = densities::equilibrium(&network, DVector::from_element(interior + 1, density).as_view())?;
     assert_eq!(form.positions.len(), 7);
-    for (forward, position) in iter::zip([1.0, 2.0, 3.0, 4.0, 5.0], form.positions.iter().skip(1)) {
+    iter::zip([1.0, 2.0, 3.0, 4.0, 5.0], form.positions.iter().skip(1)).for_each(|(forward, position)| {
         let backward = 6.0 - forward;
         let expected_z = -(load / (2.0 * density)) * forward * backward;
         assert_abs_diff_eq!(position.x, forward, epsilon = 1.0e-12);
         assert_abs_diff_eq!(position.z, expected_z, epsilon = 1.0e-12);
-    }
+    });
     Ok(())
 }
 
@@ -89,13 +89,14 @@ fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strateg
     prop_assert_eq!(form.reactions.len(), net.nodes.len());
     prop_assert_eq!(form.lengths.len(), net.edges.len());
     prop_assert_eq!(form.forces.len(), net.edges.len());
-    for (edge_index, &[start, end]) in net.edges.iter().enumerate() {
+    net.edges.iter().enumerate().try_for_each(|(edge_index, &[start, end])| {
         let span = form.positions[start] - form.positions[end];
         let length = span.norm();
         prop_assert!((form.lengths[edge_index] - length).abs() < 1.0e-10, "length matches edge span");
         let expected_force = values[edge_index] * length;
         prop_assert!((form.forces[edge_index] - expected_force).abs() < 1.0e-9, "force equals q*L");
-    }
+        Ok::<(), TestCaseError>(())
+    })?;
 
     let (total_force, total_moment) = net.nodes.iter().enumerate().try_fold((Vector3::zeros(), Vector3::zeros()), |(force_acc, moment_acc), (index, node)| {
         let internal = iter::zip(&net.edges, values.iter())
@@ -137,10 +138,10 @@ fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strateg
     let scaled = densities::equilibrium(&unloaded, scaled_values.as_view()).map_err(Failure::from)?;
     prop_assert_eq!(base.positions.len(), net.nodes.len());
     prop_assert_eq!(scaled.positions.len(), net.nodes.len());
-    for (first, second) in iter::zip(&base.positions, &scaled.positions) {
+    iter::zip(&base.positions, &scaled.positions).try_for_each(|(first, second)| {
         prop_assert!((first - second).norm() < 1.0e-9, "unloaded form invariant under uniform density scaling");
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 #[test]

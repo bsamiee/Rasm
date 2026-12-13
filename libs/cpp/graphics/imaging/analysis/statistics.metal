@@ -179,10 +179,7 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
                 metal::atomic_fetch_add_explicit(&histogram[indices[plane]], 1U, metal::memory_order_relaxed);
             }
         };
-        tally(0U);
-        tally(1U);
-        tally(2U);
-        tally(3U);
+        [&](const auto... plane) { (tally(plane), ...); }(0U, 1U, 2U, 3U);
     };
     if (stride > 0U && stride <= 256U) {
         threadgroup metal::atomic_uint local_bins[4U * 256U];

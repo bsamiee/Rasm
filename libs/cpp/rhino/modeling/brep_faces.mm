@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <bit>
 #include <expected>
 #include <memory>
@@ -129,9 +125,7 @@ auto chain_tangents(const ON_Brep& brep, std::span<const rasm_rhino_edge_link> c
         .and_then([&](rasm_rhino_edge_tangent_mode tangent_mode) {
             CRhinoPolyEdge polyedge;
             polyedge.SetSrfTangentMode(static_cast<CRhinoPolyEdge::eTanMode>(tangent_mode));
-            return std::ranges::fold_left(chain, std::expected<void, Refusal>{}, [&](std::expected<void, Refusal> accepted, rasm_rhino_edge_link link) {
-                return accepted.and_then([&] { return append_trim(polyedge, brep, link); });
-            }).and_then([&] { return sample_tangents(polyedge, normalized); });
+            return try_for_each(chain, [&](rasm_rhino_edge_link link) { return append_trim(polyedge, brep, link); }).and_then([&] { return sample_tangents(polyedge, normalized); });
         });
 }
 

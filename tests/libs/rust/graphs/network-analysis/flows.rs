@@ -94,13 +94,15 @@ where Ty: EdgeType {
             })
             .sum::<f64>()
     });
-    for (&(left, right, limit), index) in iter::zip(edges, 0..) {
+    iter::zip(edges, 0..).try_for_each(|(&(left, right, limit), index)| {
         let flow = result.flows.get(&EdgeIndex::new(index)).copied().unwrap_or_default();
         prop_assert!((!Ty::is_directed() || flow >= 0.0) && flow.abs() <= f64::from(limit), "arc {}->{} capacity {} flow {}", left, right, limit, flow);
-    }
-    for (node, &balance) in balances.iter().enumerate().filter(|&(node, _)| (supply | demand) & (1 << node) == 0) {
+        Ok(())
+    })?;
+    balances.iter().enumerate().filter(|&(node, _)| (supply | demand) & (1 << node) == 0).try_for_each(|(node, &balance)| {
         prop_assert_eq!(balance.abs().to_bits(), 0.0_f64.to_bits(), "interior node {}", node);
-    }
+        Ok(())
+    })?;
     let supplied = balances.iter().enumerate().filter(|&(node, _)| supply & (1 << node) != 0).map(|(_, balance)| balance).sum::<f64>();
     let demanded = balances.iter().enumerate().filter(|&(node, _)| demand & (1 << node) != 0).map(|(_, balance)| balance).sum::<f64>();
     prop_assert_eq!((supplied - f64::from(expected)).abs().to_bits(), 0.0_f64.to_bits());

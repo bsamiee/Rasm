@@ -2,11 +2,10 @@ use std::assert_matches;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
-use enum_map::EnumMap;
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use itertools::{Either, EitherOrBoth};
 use newtype_uuid::GenericUuid as _;
-use rasm_bcf::{CommentUuid, Document, Extension, IfcGuid, Project, Text, Topic, Uuid, ViewSetupHint, presentation, read};
+use rasm_bcf::{CommentUuid, Extension, IfcGuid, Uuid, ViewSetupHint, presentation, read};
 use rstest::rstest;
 
 use crate::{Failure, Missing, PNG_1X1, text, topic_uuid, viewpoint_uuid, zip_bytes};
@@ -104,17 +103,17 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
         (&format!("{tid}/snap.png"), PNG_1X1),
     ])?;
     let issues = read(Cursor::new(bytes))?;
-    assert_eq!(AsRef::<Option<Project>>::as_ref(&issues).as_ref().map(|project| project.id.as_str()), Some("P21"));
-    let extensions = AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&issues);
+    assert_eq!(issues.project.as_ref().map(|project| project.id.as_str()), Some("P21"));
+    let extensions = &issues.extensions;
     assert_eq!(extensions[Extension::TopicType], IndexSet::from([text("Issue")?, text("Request")?]), "namespaced XSD TopicType");
     assert_eq!(extensions[Extension::TopicStatus], IndexSet::from([text("Active")?]), "namespaced XSD TopicStatus");
     assert_eq!(extensions[Extension::User], IndexSet::from([text("legacy@example.com")?]), "namespaced XSD UserIdType");
-    let docs = AsRef::<IndexMap<_, Document>>::as_ref(&issues);
+    let docs = &issues.documents;
     assert_eq!(docs.len(), 1, "internal ../doc.pdf promoted to Document");
     let doc = docs.values().next().ok_or(Failure::Missing(Missing::UpgradedDocument))?;
     assert_eq!(doc.filename.as_str(), "doc.pdf");
     assert_eq!(doc.content.as_ref(), b"%PDF-1.4\n");
-    let topic = AsRef::<IndexMap<_, Topic>>::as_ref(&issues).get(&tid).ok_or(Failure::Missing(Missing::Topic))?;
+    let topic = issues.topics.get(&tid).ok_or(Failure::Missing(Missing::Topic))?;
     assert_eq!(
         topic.files.iter().map(|file| file.reference.as_ref().map(|resource| (resource.reference.as_str(), resource.content.as_deref()))).collect::<Vec<_>>(),
         vec![Some(("arch.ifc", Some(b"IFC".as_slice())))]
@@ -126,7 +125,7 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
     assert!(topic.document_references.values().any(|r| matches!(&r.target, Either::Right(url) if url.as_str() == "https://example.com/ext.pdf")));
     assert!(topic.document_references.values().any(|r| matches!(r.target, Either::Left(id) if docs.contains_key(&id))));
     let vis = topic.viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
-    assert_eq!(topic.viewpoints[&vid].snapshot.as_ref().map(AsRef::<[u8]>::as_ref), Some(PNG_1X1));
+    assert_eq!(topic.viewpoints[&vid].snapshot.as_ref().map(|image| &*image.content), Some(PNG_1X1));
     assert_eq!(vis.camera.aspect_ratio.into_inner(), 1.0, "missing BCF 2.1 AspectRatio defaults to 1.0");
     Ok(())
 }
@@ -166,7 +165,7 @@ fn bcf21_view_setup_hints_preserve_default_and_category_visibility(#[case] state
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_21.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/view.bcfv"), bcfv.as_bytes())])?;
     let issues = read(Cursor::new(bytes))?;
-    let vis = AsRef::<IndexMap<_, Topic>>::as_ref(&issues)[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
+    let vis = issues.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
     let visibility = vis.components.visibility.as_ref().ok_or(Failure::Missing(Missing::Visibility))?;
     assert_eq!(visibility.default, expected_default, "BCF 2.1 default for {stated}");
     assert_eq!(visibility.view_setup_hints, BTreeSet::from([ViewSetupHint::Spaces]));
@@ -192,7 +191,7 @@ fn bcf21_topic_without_optional_type_and_status_decodes_cleanly() -> Result<(), 
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_21.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes())])?;
     let issues = read(Cursor::new(bytes))?;
-    let topic = &AsRef::<IndexMap<_, Topic>>::as_ref(&issues)[&tid];
+    let topic = &issues.topics[&tid];
     assert_eq!(topic.title.as_str(), "Optional attrs omitted");
     assert_eq!(topic.r#type, None);
     assert_eq!(topic.status, None);

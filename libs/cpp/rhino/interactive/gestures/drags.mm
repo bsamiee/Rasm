@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "rhino/interactive/gestures/drags.hpp"
 
 #import <AppKit/NSApplication.h>
@@ -81,11 +77,10 @@ struct Lowering::Loop final {
 
 Lowering::Lowering(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part)
     : loop_{std::make_shared<Loop>(list)}, edit_{list->editing.lock()} {
-    if (!edit_) {
-        edit_ = std::make_shared<scene::Active_edit>();
-        list->editing = edit_;
-        scene::hold(*list);
-    }
+    const bool opened = edit_ == nullptr;
+    edit_ = opened ? std::make_shared<scene::Active_edit>() : edit_;
+    list->editing = edit_;
+    std::ranges::for_each(borrowed(opened ? list.get() : nullptr), [](scene::List& held) { scene::hold(held); });
     edit_->parts.insert_range(part);
     edit_->components.insert_range(components);
     const std::weak_ptr<Loop> weak = loop_;
@@ -946,12 +941,8 @@ auto gizmo(scene::State& state, std::shared_ptr<scene::List> list, const CRhinoD
     const std::vector<double> start = scene::values_of(*list, &scene::Value::current);
     return require(std::ranges::any_of(list->rows->parts, [](const rasm_rhino_part& part) { return part.input.kind == rasm_rhino_input_kind_hold; }), Refusal::declined).and_then([&] {
         scene::Clock::time_point cursor = now;
-        std::optional<std::expected<void, Refusal>> outcome;
-        const auto _ = std::ranges::find_if(std::views::iota(0U), [&](std::uint32_t) {
-            outcome = step_gizmo(state, list, start, serial, cursor);
-            return outcome.has_value();
-        });
-        return outcome.value_or(std::unexpected{Refusal::declined});
+        const auto step = [&] { return step_gizmo(state, list, start, serial, cursor); };
+        return settle(step);
     });
 }
 

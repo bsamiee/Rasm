@@ -1,6 +1,6 @@
 use core::cell::Cell;
 use core::ops::RangeInclusive;
-use core::{cmp, iter, mem};
+use core::{cmp, iter};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -15,9 +15,10 @@ use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _, walk_tree_prefix};
 use stacksafe::StackSafe;
 use typed_floats::tf64::StrictlyPositiveFinite;
+use uom::si::angle::radian;
 use validated::Validated;
 
-use crate::{Element, Linetype, LineworkError, Path, Pen, Region, Side, regions};
+use crate::{Element, LineworkError, Path, Region, Side, regions};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -32,12 +33,6 @@ impl Cross for Piece {
     type Scalar = f64;
 
     fn line(&self) -> Line<f64> { self.line }
-}
-
-enum Event {
-    Stroke { index: usize, stroke: usize, path: Path, pen: Pen, linetype: Option<Linetype> },
-    Kept(Element),
-    Closed { index: usize, region: Region, keep: Side, count: usize },
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,10 +68,10 @@ pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep:
         Ok(Some(reworked.map(Path::try_new).transpose()?.unwrap_or(path)).filter(|remaining| !remaining.is_empty()))
     };
     let area = |shape: Region| -> Result<Option<Region>, LineworkError> {
-        match (shape.contours().is_empty(), bounds.overlaps(shape.bounding_box()), invert) {
+        match (shape.contours.is_empty(), bounds.overlaps(shape.bounding_box()), invert) {
             (true, _, _) | (false, false, false) => Ok(None),
             (false, false, true) => Ok(Some(shape)),
-            (false, true, _) => regions::boolean(&shape, [region], op, tolerance).map(|remaining| Some(remaining).filter(|remaining| !remaining.contours().is_empty())),
+            (false, true, _) => regions::boolean(&shape, [region], op, tolerance).map(|remaining| Some(remaining).filter(|remaining| !remaining.contours.is_empty())),
         }
     };
     let maskable = |element: &Element| match element {
@@ -101,7 +96,7 @@ pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep:
             }
         }
     };
-    match (region.contours().is_empty(), keep) {
+    match (region.contours.is_empty(), keep) {
         (true, Side::Inside) => Ok(Vec::new()),
         (true, Side::Outside) => Ok(elements),
         (false, Side::Inside | Side::Outside) => elements
@@ -109,7 +104,10 @@ pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep:
             .enumerate()
             .chunk_by(|(_, element)| maskable(element))
             .into_iter()
-            .flat_map(|(mask, run)| if mask { Either::Left(iter::once(Either::Right(run.map(|(_, element)| element).collect()))) } else { Either::Right(run.map(Either::Left)) })
+            .flat_map(|(mask, run)| match run {
+                run if mask => Either::Left(iter::once(Either::Right(run.map(|(_, element)| element).collect()))),
+                run => Either::Right(run.map(Either::Left)),
+            })
             .collect::<Vec<_>>()
             .into_par_iter()
             .filter_map(outcome)
@@ -130,6 +128,42 @@ where K: Ord + Send {
             Some(Element::Clip { elements, .. }) => elements.as_slice(),
             Some(Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. }) => &[],
         }
+    }
+    #[stacksafe::stacksafe]
+    fn strokes(element: &Element) -> usize {
+        match element {
+            Element::Stroke { .. } => 1,
+            Element::Clip { elements, .. } => elements.iter().map(strokes).sum(),
+            Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => 0,
+        }
+    }
+    #[stacksafe::stacksafe]
+    fn pruned(elements: Vec<Element>, first: usize, reworked: &(impl Fn(usize, Path) -> Result<Option<Path>, LineworkError> + Sync)) -> Result<Vec<Element>, NEVec<LineworkError>> {
+        elements
+            .into_iter()
+            .enumerate()
+            .scan(first, |next, (index, element)| {
+                let stroke = *next;
+                *next += strokes(&element);
+                Some((index, stroke, element))
+            })
+            .collect::<Vec<_>>()
+            .into_par_iter()
+            .filter_map(|(index, stroke, element)| match element {
+                Element::Stroke { path, pen, linetype } => reworked(stroke, path)
+                    .map(|outcome| outcome.map(|remaining| Element::Stroke { path: remaining, pen, linetype }))
+                    .map_err(|source| LineworkError::Element { index, errors: nev![source.into()] })
+                    .transpose(),
+                Element::Clip { region, keep, elements: grouped } => pruned(grouped.into_inner(), stroke, reworked)
+                    .map(|inner| (!inner.is_empty()).then_some(Element::Clip { region, keep, elements: inner.into() }))
+                    .map_err(|errors| LineworkError::Element { index, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() })
+                    .transpose(),
+                element @ (Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. }) => Some(Ok(element)),
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<Validated<Vec<_>, _>>()
+            .ok()
     }
     let grid = tolerance.get();
     let (lines, ranks): (Vec<_>, Vec<_>) = walk_tree_prefix(None::<&Element>, |element| children(&elements, *element).iter().map(Some))
@@ -175,11 +209,11 @@ where K: Ord + Send {
         .map(|(left, right, _)| cmp::minmax_by(left, right, |left, right| ranks[left.key[0]].cmp(&ranks[right.key[0]]).then(right.key.cmp(&left.key))))
         .unique_by(|[lower, upper]| [lower.key, upper.key])
         .filter_map(|[lower, upper]| span(&upper.original, &lower.original).map(|span| (lower.key, span)))
-        .fold(BTreeMap::<[usize; 3], Vec<[f64; 2]>>::new(), |mut removed, (key, span)| {
-            let spans = removed.entry(key).or_default();
-            spans.insert(spans.partition_point(|probe| probe[0].total_cmp(&span[0]).is_lt()), span);
-            removed
-        });
+        .sorted_by(|(left, [left_start, _]), (right, [right_start, _])| left.cmp(right).then(left_start.total_cmp(right_start)))
+        .chunk_by(|&(key, _)| key)
+        .into_iter()
+        .map(|(key, spans)| (key, spans.map(|(_, span)| span).collect()))
+        .collect::<BTreeMap<[usize; 3], Vec<[f64; 2]>>>();
     let touched = |stroke: usize, subpaths: RangeInclusive<usize>| removed.range([stroke, *subpaths.start(), 0]..=[stroke, *subpaths.end(), usize::MAX]).next().is_some();
     let kept = |stroke: usize, subpath: usize, segments: &[Line<f64>]| {
         rebuilt(
@@ -203,44 +237,13 @@ where K: Ord + Send {
             path.subpaths()
                 .zip(subpaths)
                 .enumerate()
-                .flat_map(|(subpath, (original, segments))| if touched(stroke, subpath..=subpath) { kept(stroke, subpath, segments) } else { original.to_vec() })
+                .flat_map(|(subpath, (original, segments))| touched(stroke, subpath..=subpath).then(|| kept(stroke, subpath, segments)).unwrap_or_else(|| original.to_vec()))
                 .collect::<BezPath>(),
         )
         .map(|remaining| Some(remaining).filter(|remaining| !remaining.is_empty()))
         .map_err(LineworkError::from),
     };
-    flattened(elements)
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .map(|event| match event {
-            Event::Stroke { index, stroke, path, pen, linetype } => Either::Left(
-                reworked(stroke, path)
-                    .map(|outcome| outcome.map(|remaining| Element::Stroke { path: remaining, pen, linetype }))
-                    .map_err(|source| LineworkError::Element { index, errors: nev![source.into()] }),
-            ),
-            Event::Kept(element) => Either::Left(Ok(Some(element))),
-            Event::Closed { index, region, keep, count } => Either::Right((index, region, keep, count)),
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .fold(Vec::<Result<Option<Element>, LineworkError>>::new(), |mut completed, event| {
-            let outcome = match event {
-                Either::Left(outcome) => outcome,
-                Either::Right((index, region, keep, count)) => completed
-                    .drain(completed.len() - count..)
-                    .filter_map(Result::transpose)
-                    .collect::<Validated<Vec<_>, _>>()
-                    .ok()
-                    .map(|grouped| (!grouped.is_empty()).then_some(Element::Clip { region, keep, elements: grouped.into() }))
-                    .map_err(|errors| LineworkError::Element { index, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() }),
-            };
-            completed.push(outcome);
-            completed
-        })
-        .into_iter()
-        .filter_map(Result::transpose)
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
+    pruned(elements, 0, &reworked)
 }
 
 #[must_use]
@@ -257,7 +260,7 @@ pub fn chain(segments: impl IntoIterator<Item = PathSeg>, tolerance: StrictlyPos
         tree.within_radius(&vertex(last.end()), radius)
             .into_iter()
             .filter(|hit| free[hit.data.0].get())
-            .map(|hit| (crate::deflection(incoming, hit.data.2.0), hit))
+            .map(|hit| (crate::deflection(incoming, hit.data.2.0).get::<radian>(), hit))
             .min_by(|(left, near), (right, far)| left.total_cmp(right).then(near.distance.total_cmp(&far.distance)).then(near.index.cmp(&far.index)))
             .inspect(|(_, hit)| free[hit.data.0].set(false))
             .map(|(_, hit)| (hit.data.1, hit.data.2))
@@ -275,34 +278,6 @@ pub fn chain(segments: impl IntoIterator<Item = PathSeg>, tolerance: StrictlyPos
             iter::once(PathEl::MoveTo(origin)).chain(run.map(PathSeg::as_path_el)).chain(closed.then_some(PathEl::ClosePath)).collect::<BezPath>()
         })
         .collect()
-}
-
-fn flattened(elements: Vec<Element>) -> impl Iterator<Item = Event> {
-    gen move {
-        let mut current = elements.into_iter().enumerate();
-        let mut parents = Vec::new();
-        let mut next = 0_usize;
-        loop {
-            match current.next().ok_or_else(|| parents.pop()) {
-                Ok((index, Element::Stroke { path, pen, linetype })) => {
-                    let stroke = next;
-                    next += 1;
-                    yield Event::Stroke { index, stroke, path, pen, linetype };
-                }
-                Ok((index, Element::Clip { region, keep, elements: grouped })) => {
-                    let grouped = grouped.into_inner();
-                    let count = grouped.len();
-                    parents.push((index, region, keep, count, mem::replace(&mut current, grouped.into_iter().enumerate())));
-                }
-                Ok((_, element @ (Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. }))) => yield Event::Kept(element),
-                Err(Some((index, region, keep, count, parent))) => {
-                    current = parent;
-                    yield Event::Closed { index, region, keep, count };
-                }
-                Err(None) => break,
-            }
-        }
-    }
 }
 
 fn rebuilt(lines: impl IntoIterator<Item = Line<f64>>, tolerance: StrictlyPositiveFinite) -> BezPath {

@@ -4,28 +4,26 @@ use approx::assert_abs_diff_eq;
 use nalgebra::Point2;
 use rasm_planar_geometry::{PlanarError, Region, Triangulation};
 use spade::RefinementParameters;
+use typed_floats::as_const;
+use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::fixtures::{Failure, circle, rect, tol};
+use crate::fixtures::{EPSILON, Failure, circle, rect};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[test]
 fn triangulation_of_island_in_hole_conserves_area_is_ccw_and_maps_sites() -> Result<(), Failure> {
-    let eps = tol(1.0e-7)?;
-    let outer = rect(-10.0, -10.0, 10.0, 10.0, eps)?;
-    let moat = rect(-6.0, -6.0, 6.0, 6.0, eps)?;
-    let island = rect(-2.0, -2.0, 2.0, 2.0, eps)?;
-    let region = Region::new([(outer, vec![moat]), (island, vec![])], eps)?;
+    let outer = rect(-10.0, -10.0, 10.0, 10.0, EPSILON)?;
+    let moat = rect(-6.0, -6.0, 6.0, 6.0, EPSILON)?;
+    let island = rect(-2.0, -2.0, 2.0, 2.0, EPSILON)?;
+    let region = Region::new([(outer, vec![moat]), (island, vec![])], EPSILON)?;
 
     let sites = [Point2::new(8.0, 0.0), Point2::new(4.0, 0.0), Point2::new(0.0, 0.0), Point2::new(20.0, 20.0)];
     let params = RefinementParameters::new().with_max_allowed_area(16.0);
-    let mesh = Triangulation::new(&region, sites, tol(1.0e-3)?, Some(params))?;
-    let vertices: &[Point2<f64>] = mesh.as_ref();
-    let triangles: &[[usize; 3]] = mesh.as_ref();
-    let mapped: &[Option<usize>] = mesh.as_ref();
-    let complete: &bool = mesh.as_ref();
+    let mesh = Triangulation::new(&region, sites, as_const!(StrictlyPositiveFinite, 1.0e-3), Some(params))?;
+    let (vertices, triangles, mapped) = (&mesh.vertices, &mesh.triangles, &mesh.sites);
 
-    assert!(*complete);
+    assert!(mesh.refinement_complete);
     let area_sum = triangles
         .iter()
         .map(|triangle| {
@@ -50,15 +48,14 @@ fn triangulation_of_island_in_hole_conserves_area_is_ccw_and_maps_sites() -> Res
 
 #[test]
 fn triangulation_refuses_non_finite_sites_and_crossing_flattened_constraints() -> Result<(), Failure> {
-    let eps = tol(1.0e-7)?;
-    let square = Region::from(rect(0.0, 0.0, 4.0, 4.0, eps)?);
-    let bad_site = Triangulation::new(&square, [Point2::new(f64::NAN, 1.0)], tol(1.0e-3)?, None);
+    let square = Region::from(rect(0.0, 0.0, 4.0, 4.0, EPSILON)?);
+    let bad_site = Triangulation::new(&square, [Point2::new(f64::NAN, 1.0)], as_const!(StrictlyPositiveFinite, 1.0e-3), None);
     assert_matches!(bad_site, Err(PlanarError::Insertion { sites }) if sites.first().0 == 0);
 
-    let outer = circle(Point2::origin(), 1.01, eps)?;
-    let inner = rasm_planar_geometry::Polyline::<{ rasm_planar_geometry::Closure::Closed }>::new([(Point2::new(0.0, -1.0), 1.0), (Point2::new(0.0, 1.0), 1.0)], eps)?;
-    let thin_ring = Region::new([(outer, vec![inner])], eps)?;
-    let coarse = Triangulation::new(&thin_ring, iter::empty::<Point2<f64>>(), tol(0.25)?, None);
+    let outer = circle(Point2::origin(), 1.01, EPSILON)?;
+    let inner = rasm_planar_geometry::Polyline::<{ rasm_planar_geometry::Closure::Closed }>::new([(Point2::new(0.0, -1.0), 1.0), (Point2::new(0.0, 1.0), 1.0)], EPSILON)?;
+    let thin_ring = Region::new([(outer, vec![inner])], EPSILON)?;
+    let coarse = Triangulation::new(&thin_ring, iter::empty::<Point2<f64>>(), as_const!(StrictlyPositiveFinite, 0.25), None);
     assert_matches!(coarse, Err(PlanarError::Crossing { .. }));
     Ok(())
 }

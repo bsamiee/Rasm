@@ -1,5 +1,3 @@
-#![feature(try_blocks_heterogeneous)]
-
 use core::net::SocketAddr;
 use core::pin::pin;
 use core::time::Duration;
@@ -57,25 +55,27 @@ impl From<HttpError> for sysexits::ExitCode {
 
 pub async fn bind(authority: Authority, port: u16) -> Result<NEVec<(SocketAddr, TcpListener)>, HttpError> {
     let listen = async |address: SocketAddr| {
-        let (bound, listener) = try bikeshed io::Result<(SocketAddr, TcpListener)> {
-            let listener = TcpListener::bind(address).await?;
-            (listener.local_addr()?, listener)
-        }
-        .map_err(|source| HttpError::Listen { address, source })?;
-        tracing::info!({ SERVER_ADDRESS } = %bound.ip(), { SERVER_PORT } = bound.port(), "listening");
-        Ok::<_, HttpError>((bound, listener))
+        TcpListener::bind(address)
+            .await
+            .and_then(|listener| listener.local_addr().map(|bound| (bound, listener)))
+            .inspect(|(bound, _)| tracing::info!({ SERVER_ADDRESS } = %bound.ip(), { SERVER_PORT } = bound.port(), "listening"))
+            .map_err(|source| HttpError::Listen { address, source })
     };
-    let found = net::lookup_host(format!("{}:{}", authority.host(), authority.port_u16().unwrap_or(port)))
+    let (first, rest) = net::lookup_host(format!("{}:{}", authority.host(), authority.port_u16().unwrap_or(port)))
         .await
-        .and_then(|found| found.try_into_nonempty_iter().ok_or_else(|| io::ErrorKind::AddrNotAvailable.into()));
-    let (first, rest) = found.map_err(|source| HttpError::Resolve { authority, source })?.next();
+        .and_then(|found| found.try_into_nonempty_iter().ok_or_else(|| io::ErrorKind::AddrNotAvailable.into()))
+        .map_err(|source| HttpError::Resolve { authority, source })?
+        .next();
     let head = listen(first).await?;
     let shared = head.0.port();
-    let tail = stream::iter(rest).then(async |mut address| {
-        address.set_port(shared);
-        listen(address).await
-    });
-    Ok(NEVec::from((head, tail.try_collect::<Vec<_>>().await?)))
+    stream::iter(rest)
+        .then(async |mut address| {
+            address.set_port(shared);
+            listen(address).await
+        })
+        .try_collect::<Vec<_>>()
+        .await
+        .map(|tail| NEVec::from((head, tail)))
 }
 
 pub async fn serve(
@@ -89,8 +89,7 @@ pub async fn serve(
     let closing = CancellationToken::new();
     let _closing_guard = closing.drop_guard_ref();
     let router = router(closing.clone());
-    let servers = listeners.into_iter().map(|(_, listener)| axum::serve(listener, router.clone()).with_graceful_shutdown(closing.clone().cancelled_owned()).into_future());
-    let servers = servers.collect::<JoinSet<_>>();
+    let servers = listeners.into_iter().map(|(_, listener)| axum::serve(listener, router.clone()).with_graceful_shutdown(closing.clone().cancelled_owned()).into_future()).collect::<JoinSet<_>>();
     let mut requests = pin!(requests.fuse());
     let requested = tokio::select! {
         Some(_) = requests.next() => true,

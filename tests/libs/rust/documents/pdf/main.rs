@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(default_field_values, deref_patterns, iterator_try_collect)]
 
 use core::num::TryFromIntError;
 use core::str::Utf8Error;
@@ -12,10 +12,10 @@ use kurbo::{Line, Point, Rect, Shape as _, Size};
 use linesweeper::FillRule;
 use moxcms::{ColorProfile, DataColorSpace, LutDataType, LutStore, LutType, LutWarehouse, Matrix3d, ProfileClass, ProfileText, RenderingIntent, Xyzd};
 use rasm_drawing::pages::{Layer, Page};
-use rasm_drawing::{Color, DashesError, Element, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError, Width, WidthError};
+use rasm_drawing::{Color, DashesError, Element, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError};
 use rasm_pdf::{Options, OutputIntent, PdfError};
-use typed_floats::InvalidNumber;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::{InvalidNumber, as_const};
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::f64::Length;
 use uom::si::length::point_computer;
 
@@ -72,7 +72,6 @@ enum Missing {
     OneFilledPathPerLayer,
     WallsAndGuides,
     ExtractedPage,
-    NonZero,
     OneViewport,
     SheetOneDestination,
     EncryptionState,
@@ -80,6 +79,10 @@ enum Missing {
     InvalidPageRefusals,
     Tile,
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -93,8 +96,6 @@ enum Failure {
     Float(#[from] InvalidNumber),
     #[error(transparent)]
     Length(#[from] PositiveLengthError),
-    #[error(transparent)]
-    Width(#[from] WidthError),
     #[error(transparent)]
     Dashes(#[from] DashesError),
     #[error(transparent)]
@@ -137,16 +138,12 @@ enum Failure {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn tolerance() -> Result<StrictlyPositiveFinite, Failure> { Ok(StrictlyPositiveFinite::new(0.05)?) }
-
 fn point_unit() -> Result<PositiveLength, Failure> { Ok(PositiveLength::try_new(Length::new::<point_computer>(1.0))?) }
 
 fn base_options() -> Result<Options, Failure> {
     static FONT_DB: LazyLock<Arc<Database>> = LazyLock::new(|| {
         let mut database = Database::new();
-        for (font, _) in typst_kit::fonts::embedded() {
-            database.load_font_data(font.data().as_slice().to_vec());
-        }
+        typst_kit::fonts::embedded().for_each(|(font, _)| database.load_font_data(font.data().as_slice().to_vec()));
         Arc::new(database)
     });
     Ok(Options {
@@ -154,19 +151,19 @@ fn base_options() -> Result<Options, Failure> {
         metadata: Metadata::new().title("Test Document".to_owned()),
         created: "2026-06-15T12:00:00Z[UTC]".parse()?,
         fonts: Arc::clone(&FONT_DB),
-        tolerance: tolerance()?,
+        tolerance: TOLERANCE,
         ..
     })
 }
 
 fn rect_fill(rect: Rect, rgb: [f32; 3]) -> Result<Element, Failure> {
-    let region = Region::new(rect, FillRule::NonZero, tolerance()?)?;
+    let region = Region::new(rect, FillRule::NonZero, TOLERANCE)?;
     Ok(Element::Fill { region, color: Color::Srgb(OpaqueColor::new(rgb)), .. })
 }
 
 fn line_stroke(from: Point, to: Point, width: f64, rgb: [f32; 3]) -> Result<Element, Failure> {
     let path = Path::try_new(Line::new(from, to).to_path(0.01)).map_err(LineworkError::from)?;
-    let pen = Pen { width: Width::try_new(width)?, color: Color::Srgb(OpaqueColor::new(rgb)), .. };
+    let pen = Pen { width: PositiveFinite::new(width)?, color: Color::Srgb(OpaqueColor::new(rgb)), .. };
     Ok(Element::Stroke { path, pen, linetype: None })
 }
 

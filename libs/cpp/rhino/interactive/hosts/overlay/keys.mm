@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
@@ -103,14 +99,11 @@ auto Key_stroke::edit_in(const scene::Rows& rows) const -> std::optional<std::ui
 
 namespace {
 
-// Rhino handles bare keys and Shift. Only consume explicitly bound chords in the focused viewport.
+// Rhino handles bare keys and Shift, so shortcuts consume bound chords in the focused viewport alone
 auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
     const Protected_region region;
     const auto list = overlay.focus ? overlay.list_of(overlay.focus->part.list) : nullptr;
-    if (!list || list->rows->keys.empty()) {
-        return false;
-    }
-    const auto mouse = mouse_at(overlay, overlay.focus_document);
+    const auto mouse = list && !list->rows->keys.empty() ? mouse_at(overlay, overlay.focus_document) : std::nullopt;
     const auto* const port = mouse ? mouse->Viewport() : nullptr;
     const auto* const view = port == nullptr ? nullptr : port->ParentView();
     NSView* const viewport = view == nullptr ? nil : view->OSXView();
@@ -119,31 +112,29 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
     NSView* const focused = [responder isKindOfClass:NSView.class] ? static_cast<NSView*>(responder) : nil;
     const bool editing_text = [focused isKindOfClass:NSTextView.class] && static_cast<NSTextView*>(focused).isEditable;
     const bool in_viewport = focused == viewport || [focused isDescendantOf:viewport];
-    if (viewport == nil || viewport.window != window || !window.isKeyWindow || editing_text || !in_viewport) {
-        return false;
-    }
-    const auto edit = key_stroke_of(Key_delivery::key_down, 0U, 0U, event).and_then([&](const Key_stroke& stroke) { return stroke.edit_in(*list->rows); });
-    if (edit) {
+    const bool routed = viewport != nil && viewport.window == window && window.isKeyWindow && !editing_text && in_viewport;
+    const auto edit = routed ? key_stroke_of(Key_delivery::key_down, 0U, 0U, event).and_then([&](const Key_stroke& stroke) { return stroke.edit_in(*list->rows); }) : std::nullopt;
+    std::ranges::for_each(edit, [&](std::uint32_t bound) {
         overlay.consumed_key = event;
         overlay.last_at = std::max(overlay.last_at, scene::Clock::at_uptime(overlay.boot_epoch, event.timestamp));
-        raise(overlay, *mouse, overlay.focus->part.list, *edit, {}, overlay.last_at);
-    }
+        raise(overlay, *mouse, overlay.focus->part.list, bound, {}, overlay.last_at);
+    });
     return edit.has_value();
 }
 
 }
 
 auto Overlay::watch_shortcuts(bool focused) -> void {
-    if (!focused && shortcut_monitor != nil) {
-        [NSEvent removeMonitor:std::exchange(shortcut_monitor, nil)];
-    } else if (focused && shortcut_monitor == nil) {
+    const auto start = [this] {
         const auto owner = weak_from_this();
         shortcut_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                                                  handler:^NSEvent* _Nullable(NSEvent* event) {
                                                                      const auto overlay = (event.modifierFlags & chord_modifiers) == 0U ? nullptr : owner.lock();
                                                                      return overlay && contain(false, [&] { return shortcut(*overlay, event); }) ? nil : event;
                                                                  }];
-    }
+    };
+    const auto stop = [this] { [NSEvent removeMonitor:std::exchange(shortcut_monitor, nil)]; };
+    std::ranges::for_each(focused == (shortcut_monitor != nil) ? std::nullopt : std::optional{focused}, [&](bool watching) { watching ? start() : stop(); });
 }
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase {

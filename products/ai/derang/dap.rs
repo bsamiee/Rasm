@@ -26,7 +26,7 @@ use crate::{DerangError, Fault};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LENGTH: &str = "Content-Length:";
+pub(crate) const LENGTH: &str = "Content-Length:";
 const SEPARATOR: &str = "\r\n\r\n";
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -38,20 +38,20 @@ impl Decoder for Framing {
     type Item = Result<Message, serde_path_to_error::Error<serde_json::Error>>;
 
     fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, io::Error> {
-        let Some(end) = memchr::memmem::find(src, SEPARATOR.as_bytes()) else { return Ok(None) };
-        let header = str::from_utf8(&src[..end]).map_err(io::Error::other)?;
-        let stated = header.lines().find_map(|line| line.strip_prefix(LENGTH)).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("frame header: {header}")))?;
-        let start = end + SEPARATOR.len();
-        let length = stated.trim().parse().map_err(io::Error::other)?;
-        let total = start.checked_add(length).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "frame length overflow"))?;
-        let Some(body) = src.get(start..total) else { return Ok(None) };
-        let mut decoder = serde_json::Deserializer::from_slice(body);
-        let mut track = serde_path_to_error::Track::new();
-        let message = Message::deserialize(serde_path_to_error::Deserializer::new(&mut decoder, &mut track))
-            .and_then(|message| decoder.end().map(|()| message))
-            .map_err(|error| serde_path_to_error::Error::new(track.path(), error));
-        src.advance(total);
-        Ok(Some(message))
+        let framed = memchr::memmem::find(src, SEPARATOR.as_bytes()).map(|end| {
+            let header = str::from_utf8(&src[..end]).map_err(io::Error::other)?;
+            let stated = header.lines().find_map(|line| line.strip_prefix(LENGTH)).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, Fault::Frame { header: header.to_owned() }))?;
+            let (start, length) = (end + SEPARATOR.len(), stated.trim().parse().map_err(io::Error::other)?);
+            let total = start.checked_add(length).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, Fault::Overflow { start, length }))?;
+            let message = src.get(start..total).map(|body| {
+                let (mut decoder, mut track) = (serde_json::Deserializer::from_slice(body), serde_path_to_error::Track::new());
+                Message::deserialize(serde_path_to_error::Deserializer::new(&mut decoder, &mut track))
+                    .and_then(|message| decoder.end().map(|()| message))
+                    .map_err(|error| serde_path_to_error::Error::new(track.path(), error))
+            });
+            Ok(message.inspect(|_| src.advance(total)))
+        });
+        framed.transpose().map(Option::flatten)
     }
 }
 
@@ -76,15 +76,16 @@ struct Link {
 
 impl Link {
     fn close(&mut self, cause: Option<Arc<io::Error>>) {
-        if self.outgoing.is_ok() || (matches!(self.outgoing, Err(None)) && cause.is_some()) {
-            self.outgoing = Err(cause);
-        }
+        self.outgoing = match (&self.outgoing, cause) {
+            (Ok(_) | Err(None), cause @ Some(_)) | (Ok(_), cause @ None) => Err(cause),
+            (Err(held), None | Some(_)) => Err(held.clone()),
+        };
         self.waiters.clear();
     }
 
     fn send(&mut self, message: impl FnOnce(u64) -> Message) -> Result<u64, DerangError> {
         let outgoing = self.outgoing.as_ref().map_err(|source| DerangError::Died { suspension: None, source: source.clone() })?;
-        self.sent = self.sent.saturating_add(1);
+        self.sent = self.sent.strict_add(1);
         outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| DerangError::Died { suspension: None, source: None })?;
         Ok(self.sent)
     }
@@ -111,10 +112,10 @@ impl Connection {
         let (weak, notified) = (Arc::downgrade(&link), closed.clone());
         tracker.spawn(written.unwrap_or_else(move |error| {
             tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "adapter message unwritten");
-            if let Some(active) = weak.upgrade() {
+            weak.upgrade().into_iter().for_each(|active| {
                 active.with_mut(|held| held.close(Some(Arc::new(error))));
                 notified.cancel();
-            }
+            });
         }));
         Self { link, closed }
     }
@@ -141,9 +142,7 @@ impl Connection {
         let sent = self.link.with_mut(|link| link.ask::<R>(arguments).inspect(|&seq| link.waiters.extend([(seq, waiter)])))?;
         let _abandoned = DropGuard::new(sent, |seq| {
             let cancelled = self.link.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| link.ask::<Cancel>(CancelArguments { request_id: Some(seq), progress_id: None })));
-            if let Some(Err(error)) = cancelled {
-                tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent");
-            }
+            cancelled.transpose().map(drop).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent"));
         });
         let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.cause() };
         let Response { success, body, message, .. } = answered.await.map_err(closed)?;
@@ -161,9 +160,7 @@ impl Connection {
     }
 
     pub(crate) fn answer(&self, response: Response) {
-        if let Some(waiter) = self.link.with_mut(|link| link.waiters.remove(&response.request_seq)) {
-            drop(waiter.send(response));
-        }
+        drop(self.link.with_mut(|link| link.waiters.remove(&response.request_seq)).map(|waiter| waiter.send(response)));
     }
 
     pub(crate) fn respond(&self, asked: &Asked, refusal: Option<String>) -> Result<(), DerangError> {

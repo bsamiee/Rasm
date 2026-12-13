@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -55,7 +51,7 @@ struct Scope {
     auto includes(const CRhinoObject& object) const -> bool {
         return (geometry & std::to_underlying(object.ObjectType())) != 0U
                && (selection == rasm_rhino_selection_scope_any || (selection != rasm_rhino_selection_scope_unselected) == (object.IsSelected(selection != rasm_rhino_selection_scope_selected) != 0))
-               && (objects.empty() || std::ranges::binary_search(objects, object.ModelObjectId(), [](const ON_UUID& left, const ON_UUID& right) { return ON_UuidCompare(left, right) < 0; }));
+               && (objects.empty() || std::ranges::binary_search(objects, object.ModelObjectId(), uuid_less));
     }
 };
 
@@ -70,12 +66,7 @@ struct Effect {
         });
     }
 
-    auto hides() const -> bool {
-        return value.visit(Overloaded{
-            [](const Hidden&) static { return true; },
-            [](const One_of<ON_Color, Fade, Dither, rasm_rhino_look_hatch, Edges, ON_Xform> auto&) static { return false; },
-        });
-    }
+    auto hides() const -> bool { return std::holds_alternative<Hidden>(value); }
 
     static auto compose(const std::optional<ON_Xform>& prior, const Effect& next) -> std::optional<ON_Xform> {
         return next.value.visit<std::optional<ON_Xform>>(Overloaded{
@@ -171,9 +162,8 @@ public:
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         const auto now = Clock::now();
         contain([&] {
-            if (const auto* const viewport = pipeline.GetRhinoVP(); viewport != nullptr && shows(*viewport)) {
-                execute(pipeline, *viewport, channel, now);
-            }
+            std::ranges::for_each(borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& viewport) { return shows(viewport); }),
+                [&](const CRhinoViewport& viewport) { execute(pipeline, viewport, channel, now); });
         });
         return true;
     }
@@ -299,16 +289,12 @@ public:
     }
 
     auto NotifyConduit(EConduitNotifiers notification, CRhinoDisplayPipeline& pipeline) -> void override {
-        if (notification == CN_PIPELINEDELETED) {
-            contain([&] {
-                const auto* const view = pipeline.GetRhinoVP();
-                if (view == nullptr) {
-                    return;
-                }
-                const auto discard = [serial = view->RuntimeSerialNumber()](const Evaluation& evaluation) { return evaluation.viewport == serial; };
+        contain([&] {
+            std::ranges::for_each(notification == CN_PIPELINEDELETED ? borrowed(pipeline.GetRhinoVP()) : std::nullopt, [&](const CRhinoViewport& view) {
+                const auto discard = [serial = view.RuntimeSerialNumber()](const Evaluation& evaluation) { return evaluation.viewport == serial; };
                 std::ranges::for_each(state_.lists.entries(), [&](const auto entry) { std::erase_if(entry.value.get()->evaluations, discard); });
             });
-        }
+        });
     }
 
 private:
@@ -365,7 +351,7 @@ auto look_of(const rasm_rhino_object_look& spec) -> std::expected<Look, Refusal>
     return build_from(
         [&spec](std::span<const rasm_rhino_uuid> ids, rasm_rhino_selection_scope selection, std::vector<Effect> effects) {
             auto sorted = ids | std::views::transform([](const rasm_rhino_uuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
-            std::ranges::sort(sorted, [](const ON_UUID& left, const ON_UUID& right) { return ON_UuidCompare(left, right) < 0; });
+            std::ranges::sort(sorted, uuid_less);
             return Look{.scope = {.objects = std::move(sorted), .geometry = spec.scope.geometry, .selection = selection}, .effects = std::move(effects)};
         },
         elements_of(spec.scope.objects, spec.scope.count),

@@ -1,0 +1,11 @@
+# --- [BEHAVIOR] -------------------------------------------------------------------------
+
+behavior:
+    update: "no" # Test runs write no `.snap.new` or `.pending-snap` beside sources; `cargo insta` sets `INSTA_UPDATE` for its own test process, so review still collects them
+
+# --- [TEST] -----------------------------------------------------------------------------
+
+test:
+    runner: nextest
+    unreferenced: reject
+    disable_nextest_doctest: true # Nx `test` runs `cargo test --doc` beside nextest, so `cargo insta test` skips its own doctest pass

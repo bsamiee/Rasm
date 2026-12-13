@@ -73,7 +73,9 @@ strum        = { version = "0.28.0", features = ["derive"] }                    
 
 datasketches = { version = "0.7.1", features = ["tdigest"] } # Mergeable t-digest quantile sketches that chunk reductions merge and query
 enum-map     = { version = "3.1.0", features = ["serde"] }   # Total maps holding one value per enum variant
+fixedbitset  = "0.5.9"                                       # Dense bit sets indexed by integer handles, collected from index iterators and read by membership
 hashbrown    = "0.17.2"                                      # Hash maps with `entry_ref`, inserting an owned key only on a miss from a borrowed lookup
+imbl         = "7.0.2"                                       # Persistent sets whose `update` returns a new set sharing structure with the old one, threaded through recursive walks
 indexmap     = { version = "2.14.2", features = ["serde"] }  # Insertion-ordered maps and sets that keep iteration and output deterministic
 itertools    = "0.15.0"                                      # Partitioned results, grouping, windows, and merges over iterators
 
@@ -568,7 +570,6 @@ same_name_method                  = "deny" # Inherent methods sharing trait meth
 
 # --- [VISIBILITY]
 
-partial_pub_fields    = "deny" # Structs mixing public and private fields, types are plain data or guard their invariant whole
 pub_without_shorthand = "deny" # `pub(in super)` visibility paths, `pub(super)` is the direct form
 
 # --- [MODULES]
@@ -591,6 +592,7 @@ single_char_lifetime_names = "deny" # Single-character lifetime names, each life
 
 # --- [ALLOWED]
 
+cast_precision_loss           = "allow" # Flags `as f64` from 64-bit integers, which std converts by no other form and rounds to nearest
 empty_enums                   = "allow" # Flags kind markers `impl_typed_uuid_kinds!` declares per entity
 future_not_send               = "allow" # Demands `Sync` on generic parameters an async fn borrows, return-type notation binds `Send` at spawning use site
 manual_assert                 = "allow" # Rewrites flagged `panic!` calls into run-time assertions, expected failures use the result type
@@ -603,6 +605,7 @@ redundant_field_names         = "allow" # Flags `field: field` literals, rustfmt
 redundant_pub_crate           = "allow" # Demands `pub` on items in private modules where rustc `unreachable_pub` demands `pub(crate)`
 semicolon_if_nothing_returned = "allow" # Demands `;` after unit expressions, turning closures rustfmt braces into statements
 significant_drop_tightening   = "allow" # Demands `drop` of lock guards before scope end, acquisition and release pair in one resource scope
+too_many_arguments            = "allow" # Parameter counts push one-caller parameter records and wrappers
 too_many_lines                = "allow" # Caps functions at 100 lines, data dependency decides composition in place of line count
 type_complexity               = "allow" # Scores nested generic types and asks for an alias or struct naming one instantiation, a signature states its type in place
 
@@ -612,7 +615,7 @@ type_complexity               = "allow" # Scores nested generic types and asks f
 default                       = { level = "deny", priority = -1 } # Correctness, suspicious, and style lints Cargo warns on by default, every finding fails check
 pedantic                      = { level = "deny", priority = -1 } # Binary names off kebab case and `readme` keys restating inferred file, each fact is stated once
 non_kebab_case_features       = "deny"                            # Feature names off kebab case, one spelling beside kebab-case package and binary names
-non_kebab_case_packages       = "deny"                            # Package names off kebab case, Nx project, package, and installed binary share one spelling
+non_kebab_case_packages       = "deny"                            # Package names off kebab case, the package and its installed binary share one spelling
 unused_workspace_dependencies = "allow"                           # Flags catalog rows held for future members, Cargo resolves inherited rows alone
 
 # --- [RUSTDOC]

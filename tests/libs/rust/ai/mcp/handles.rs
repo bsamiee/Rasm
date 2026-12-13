@@ -152,16 +152,12 @@ async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Resul
 #[tokio::test(start_paused = true)]
 async fn ended_history_keeps_64_most_recent_and_evicts_oldest_to_unknown() {
     let handles = Handles::<Uuid, u8>::new(SignedDuration::from_hours(1), TaskTracker::new());
-    for key in 0_u8..70 {
+    (0_u8..70).for_each(|key| {
         handles.hold(uuid_of(key), key);
         assert_eq!(handles.close(uuid_of(key)), Some(key), "close returns held value");
-    }
-    for old in 0_u8..6 {
-        assert_matches!(handles.get(uuid_of(old)), Err(HandleError::Unknown { .. }), "evicted handle {old} reports Unknown");
-    }
-    for recent in 6_u8..70 {
-        assert_matches!(handles.get(uuid_of(recent)), Err(HandleError::Ended { by: Ending::Closed, .. }), "recent handle {recent} reports Ended");
-    }
+    });
+    (0_u8..6).for_each(|old| assert_matches!(handles.get(uuid_of(old)), Err(HandleError::Unknown { .. }), "evicted handle {old} reports Unknown"));
+    (6_u8..70).for_each(|recent| assert_matches!(handles.get(uuid_of(recent)), Err(HandleError::Ended { by: Ending::Closed, .. }), "recent handle {recent} reports Ended"));
 }
 
 prop_state_machine! {

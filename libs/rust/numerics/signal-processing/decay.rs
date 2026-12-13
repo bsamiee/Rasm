@@ -6,7 +6,6 @@ use core::range::{Range, RangeInclusive};
 
 use faer::linalg::solvers::SolveLstsq as _;
 use faer::{Col, Mat};
-use nalgebra::convert;
 use ndarray::{Array1, ArrayView1, Axis, Slice};
 use uom::si::f64::{Ratio, Time};
 use uom::si::frequency::hertz;
@@ -29,12 +28,10 @@ pub struct Lundeby {
     pub iterations: NonZero<u8> = NonZero::new(5).unwrap(),
 }
 
-#[derive(Debug, Clone, PartialEq, derive_more::AsRef)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Decay {
-    #[as_ref]
-    curve: Lagged,
-    #[as_ref]
-    noise: Option<Ratio>,
+    pub mut(self) curve: Lagged,
+    pub mut(self) noise: Option<Ratio>,
     onset: usize,
     energy: Array1<f64>,
     remainder: f64,
@@ -66,7 +63,7 @@ impl Decay {
         let crossing = |noise: f64, [intercept, slope]: [f64; 2]| (level(noise) - intercept) / slope;
         let truncated = |lundeby: Lundeby| -> Result<(f64, [f64; 2]), SpectraError> {
             refused(&lundeby).next().is_none().ok_or(SpectraError::Lundeby { lundeby })?;
-            let last_tenth = (convert::<usize, f64>(squared.len()) * 0.9).floor();
+            let last_tenth = (squared.len() as f64 * 0.9).floor();
             let floor = |from: f64| squared.slice_axis(Axis(0), Slice::from(from.min(last_tenth).to_int_saturating::<usize>()..)).mean().filter(|noise| *noise > 0.0);
             let line = |width: f64, noise: f64, span: f64| {
                 let size = width.round().to_int_saturating::<usize>().max(1);
@@ -74,8 +71,8 @@ impl Decay {
                 let (loudest, _) = levels.iter().enumerate().max_by(|(_, left), (_, right)| left.total_cmp(right))?;
                 let (first, [intercept, slope], _) =
                     regression(levels.slice_axis(Axis(0), Slice::from(loudest..)), RangeInclusive { start: level(noise) + HEADROOM + span, last: level(noise) + HEADROOM })?;
-                let spacing = convert::<usize, f64>(size);
-                let origin = (convert::<usize, f64>(loudest) + convert::<usize, f64>(first)).mul_add(spacing, (spacing - 1.0) / 2.0);
+                let spacing = size as f64;
+                let origin = (loudest as f64 + first as f64).mul_add(spacing, (spacing - 1.0) / 2.0);
                 Some([intercept - slope * origin / spacing, slope / spacing])
             };
             let estimate = |iteration: u8, noise: Option<f64>, width: f64, span: f64| {
@@ -98,7 +95,7 @@ impl Decay {
         let last = squared.len() - 1;
         let (end, [power, attenuation]) = fitted.map_or((last, [0.0; 2]), |(noise, decay @ [intercept, slope])| {
             let end = crossing(noise, decay).round().to_int_saturating::<usize>().min(last);
-            (end, [slope.mul_add(convert::<usize, f64>(end), intercept), slope].map(|decibels| 10.0_f64.powf(decibels / 10.0)))
+            (end, [slope.mul_add(end as f64, intercept), slope].map(|decibels| 10.0_f64.powf(decibels / 10.0)))
         });
         let energy = squared.slice_axis_move(Axis(0), Slice::from(..=end));
         let remainder = power * attenuation / (1.0 - attenuation);
@@ -109,7 +106,7 @@ impl Decay {
         integral.invert_axis(Axis(0));
         Ok(Self {
             curve: Lagged {
-                lag: convert::<usize, f64>(onset) / *response.rate,
+                lag: onset as f64 / *response.rate,
                 series: Series { rate: response.rate, samples: Samples::try_new(integral.mapv_into(|sum| (sum + remainder) / total))? },
             },
             noise: fitted.map(|(noise, _)| Ratio::new::<ratio>(noise)),
@@ -146,7 +143,7 @@ pub fn definition(decay: &Decay, early: Time) -> Result<Ratio, SpectraError> { s
 pub fn centre(decay: &Decay) -> Time {
     let Decay { curve, energy, remainder, attenuation, .. } = decay;
     let moment =
-        remainder.mul_add(convert::<usize, f64>(energy.len()) + attenuation / (1.0 - attenuation), energy.iter().enumerate().map(|(index, power)| convert::<usize, f64>(index) * power).sum::<f64>());
+        remainder.mul_add(energy.len() as f64 + attenuation / (1.0 - attenuation), energy.iter().enumerate().map(|(index, power)| (index as f64).algebraic_mul(*power)).fold(0.0, f64::algebraic_add));
     moment / (energy.sum() + remainder) / *curve.series.rate
 }
 
@@ -165,8 +162,10 @@ pub fn lateral(decay: &Decay, figure: &Series, reference: &Series) -> Result<Lat
     (omni > 0.0 && late > 0.0).ok_or(SpectraError::Split { early: EARLY })?;
     let window = figure.samples.iter().enumerate().take(end).skip(start);
     Ok(Lateral {
-        fraction: Ratio::new::<ratio>(window.clone().map(|(_, sample)| sample.powi(2)).sum::<f64>() / (decay.peak.powi(2) * omni)),
-        cosine: Ratio::new::<ratio>(window.filter_map(|(index, sample)| decay.energy.get(index - decay.onset).map(|power| (sample * power.sqrt()).abs())).sum::<f64>() / (decay.peak * omni)),
+        fraction: Ratio::new::<ratio>(window.clone().map(|(_, sample)| sample.algebraic_mul(*sample)).fold(0.0, f64::algebraic_add) / (decay.peak.powi(2) * omni)),
+        cosine: Ratio::new::<ratio>(
+            window.filter_map(|(index, sample)| decay.energy.get(index - decay.onset).map(|power| sample.algebraic_mul(power.sqrt()).abs())).fold(0.0, f64::algebraic_add) / (decay.peak * omni),
+        ),
         level: level(late / free),
     })
 }
@@ -187,9 +186,9 @@ pub fn interaural(decay: &Decay, left: &Series, right: &Series, window: Range<Ti
                     .filter(|shifted| (start..end).contains(shifted))
                     .and_then(|shifted| right.samples.get(shifted))
                     .zip(left.samples.get(index))
-                    .map(|(later, earlier)| later * earlier)
+                    .map(|(later, earlier)| later.algebraic_mul(*earlier))
             })
-            .sum::<f64>()
+            .fold(0.0, f64::algebraic_add)
     };
     Ok(Ratio::new::<ratio>((-reach..=reach).map(|lag| correlation(lag).abs()).fold(0.0, f64::max) / left.rate.get::<hertz>() / norm))
 }
@@ -205,7 +204,9 @@ fn matched(decay: &Decay, series: &Series) -> Result<(), SpectraError> { (series
 
 fn offset(decay: &Decay, time: Time) -> usize { decay.onset.saturating_add((time * *decay.curve.series.rate).get::<ratio>().round().to_int_saturating::<usize>()) }
 
-fn energy<'sample>(samples: impl Iterator<Item = &'sample f64>, series: &Series) -> f64 { samples.map(|sample| sample.powi(2)).sum::<f64>() / series.rate.get::<hertz>() }
+fn energy<'sample>(samples: impl Iterator<Item = &'sample f64>, series: &Series) -> f64 {
+    samples.map(|sample| sample.algebraic_mul(*sample)).fold(0.0, f64::algebraic_add) / series.rate.get::<hertz>()
+}
 
 fn free(reference: &Series) -> Result<f64, SpectraError> {
     let free = energy(reference.samples.iter(), reference);
@@ -216,7 +217,7 @@ fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
     (early.is_finite() && early >= Time::default()).ok_or(SpectraError::Split { early })?;
     let boundary = (early * *decay.curve.series.rate).get::<ratio>().round();
     boundary.is_finite().ok_or(SpectraError::Split { early })?;
-    let length = convert::<usize, f64>(decay.energy.len());
+    let length = decay.energy.len() as f64;
     let (early_part, late_part) = decay.energy.view().split_at(Axis(0), boundary.to_int_saturating::<usize>().min(decay.energy.len()));
     let beyond = decay.remainder * decay.attenuation.powf((boundary - length).max(0.0));
     Ok([early_part.sum() + decay.remainder - beyond, late_part.sum() + beyond])
@@ -225,10 +226,10 @@ fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
 fn regression(levels: ArrayView1<'_, f64>, range: RangeInclusive<f64>) -> Option<(usize, [f64; 2], f64)> {
     let first = levels.iter().position(|level| *level <= range.start)?;
     let run = levels.iter().skip(first).take_while(|level| **level >= range.last).copied().collect::<Col<f64>>();
-    let design = (run.nrows() > 1).then(|| Mat::from_fn(run.nrows(), 2, |row, power| if power == 0 { 1.0 } else { convert::<usize, f64>(row) }))?;
+    let design = (run.nrows() > 1).then(|| Mat::from_fn(run.nrows(), 2, |row, power| if power == 0 { 1.0 } else { row as f64 }))?;
     let fit = design.qr().solve_lstsq(&run);
     let residual = (&run - &design * &fit).squared_norm_l2();
-    let spread = (&run - Col::full(run.nrows(), run.sum() / convert::<usize, f64>(run.nrows()))).squared_norm_l2();
+    let spread = (&run - Col::full(run.nrows(), run.sum() / run.nrows() as f64)).squared_norm_l2();
     (fit[1] < 0.0).then_some((first, [fit[0], fit[1]], residual / spread))
 }
 

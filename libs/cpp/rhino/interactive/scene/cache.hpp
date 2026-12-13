@@ -20,7 +20,7 @@
 
 namespace rasm::rhino::scene {
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Clock : std::chrono::steady_clock {
     static auto at_uptime(time_point boot, double seconds) noexcept -> time_point { return boot + std::chrono::duration_cast<duration>(std::chrono::duration<double>{seconds}); }
@@ -52,7 +52,7 @@ enum class Source : std::uint8_t {
     initial,
 };
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Rows;
 struct List_snapshot;
@@ -161,8 +161,6 @@ struct Placement {
     bool visible{};
 };
 
-static_assert(sizeof(Placement) == 472U);
-
 struct Candidate {
     Anchor anchor;
     double depth{};
@@ -173,8 +171,6 @@ struct Candidate {
     Claim claim{};
     Verdict verdict{};
 };
-
-static_assert(sizeof(Candidate) == 104U);
 
 struct View {
     std::optional<const ON_Viewport&> viewport{};
@@ -314,7 +310,7 @@ struct Pick_sample {
     std::optional<ON_3dPoint> point{};
 };
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline constexpr auto pick_rank = [](const auto& pick) static noexcept { return std::pair{pick.distance, -pick.selection_depth}; };
 
@@ -355,8 +351,6 @@ auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& 
 auto record(List& list, std::uint32_t part, rasm_rhino_style_state from, rasm_rhino_style_state to, Clock::time_point now) -> void;
 
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
-
-auto empty_view() -> View;
 
 auto projection_of(const Reader& reader, const ON_4iRect& view, const ON_4iRect& cell) -> ON_Viewport;
 

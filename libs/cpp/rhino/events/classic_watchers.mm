@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <algorithm>
 #include <cstdint>
 #include <expected>
@@ -46,21 +42,16 @@ public:
     }
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
-        return contain([&] { return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet); },
-            [&] {
-                const auto unchanged = [&] { return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet); };
-                return interested(rasm_rhino_event_kind_delete_layer_check) ? [&] {
-                    auto staged = layer_index_list | std::ranges::to<std::vector>();
-                    return !ask(rasm_rhino_event_kind_delete_layer_check, staged, {.document = doc.RuntimeSerialNumber(), .flag = quiet}) ? unchanged()
-                           : std::ranges::all_of(staged, [](std::int32_t layer) static { return layer < 0; })                             ? 0
-                           : std::ranges::equal(staged, layer_index_list)                                                                 ? 1
-                                                                                                                                          : [&] {
-                                                                                std::ranges::copy(staged, layer_index_list.begin());
-                                                                                return 2;
-                                                                            }();
-                }()
-                                                                            : unchanged();
-            });
+        const auto unchanged = [&] { return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet); };
+        return contain(unchanged, [&] {
+            auto staged = layer_index_list | std::ranges::to<std::vector>();
+            const bool answered = interested(rasm_rhino_event_kind_delete_layer_check) && ask(rasm_rhino_event_kind_delete_layer_check, staged, {.document = doc.RuntimeSerialNumber(), .flag = quiet});
+            const auto replaced = [&] {
+                std::ranges::copy(staged, layer_index_list.begin());
+                return 2;
+            };
+            return !answered ? unchanged() : std::ranges::all_of(staged, [](std::int32_t layer) static { return layer < 0; }) ? 0 : std::ranges::equal(staged, layer_index_list) ? 1 : replaced();
+        });
     }
 
     auto AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) -> void override {
@@ -98,9 +89,7 @@ public:
     }
 };
 
-auto start_classic_watcher(const Watch& watch) -> std::shared_ptr<Watcher> {
-    return std::make_shared<Classic_watcher>(watch, (watch.headless & rasm_rhino_headless_flags_documents) != 0U, (watch.headless & rasm_rhino_headless_flags_application) != 0U);
-}
+auto start_classic_watcher(const Watch& watch) -> std::shared_ptr<Watcher> { return std::make_shared<Classic_watcher>(watch, watch.headless_documents(), watch.headless_application()); }
 
 }
 

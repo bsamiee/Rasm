@@ -7,18 +7,18 @@ use std::sync::Arc;
 
 use fontdb::{Database, Source};
 use fontique::{Attributes, Collection, CollectionOptions, FallbackKey, QueryFamily, SourceCache};
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use kurbo::{Affine, BezPath, Circle, Line, PathEl, Point, Rect, Shape as _, Triangle, Vec2};
 use linebender_resource_handle::{Blob, FontData};
 use linesweeper::FillRule;
 use nonempty_collections::NEVec;
 use parlance::{FontFamily, FontFamilyName, FontVariation, GenericFamily, Script, Synthesis};
 use parley::{Alignment, AlignmentOptions, Cluster, FontContext, FontFeatures, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty};
-use rasm_drawing::{Anchor, Baseline, Color, Element, Glyph, GlyphRun, Placement, Region, Span, Target, Text, Width};
+use rasm_drawing::{Anchor, Baseline, Color, Element, Glyph, GlyphRun, Placement, Region, Span, Target, Text};
 use skrifa::{DrawMemory, Font, GlyphId, PathSink, ScaleError, ScalerFont};
 use strict_num::NormalizedF64;
 use typed_floats::InvalidNumber;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::ConstZero;
 use uom::si::f64::Angle;
 use validated::Validated;
@@ -56,8 +56,8 @@ pub struct Label {
     pub content: Arc<str>,
     pub spans: Vec<Span> = Vec::new(),
     pub lettering: Option<Lettering> = None,
-    pub max_advance: Option<Width> = None,
-    pub fit: Option<Width> = None,
+    pub max_advance: Option<PositiveFinite> = None,
+    pub fit: Option<PositiveFinite> = None,
     pub frame: Option<Frame> = None,
 }
 
@@ -121,14 +121,13 @@ impl Typesetter {
             .enumerate()
             .map(|(position, blob)| {
                 let key = blob.id();
-                let faces = collection
+                let faces = Iterator::try_collect::<Vec<_>>(&mut collection
                     .register_fonts(blob.clone(), None)
                     .into_iter()
                     .flat_map(|(family, infos)| infos.into_iter().map(move |info| (family, info.index())))
                     .map(|(family, index)| {
                         collection.family_name(family).map(Arc::<str>::from).zip(Font::new(blob.clone().into_raw_parts().0, index)).map(|(name, font)| ((key, index), Face { family: name, font }))
-                    })
-                    .collect::<Option<Vec<_>>>()
+                    }))
                     .and_then(NEVec::try_from_vec)
                     .ok_or(DraftingError::Font { position });
                 database.load_font_source(Source::Binary(blob.into_raw_parts().0));
@@ -155,9 +154,7 @@ impl Typesetter {
             .into_iter()
             .map(|(generic, name)| {
                 let id = collection.family_id(&name).ok_or_else(|| unknown(&name))?;
-                if collection.generic_families(generic).next().is_none() {
-                    named(generic, &name);
-                }
+                collection.generic_families(generic).next().is_none().then(|| named(generic, &name));
                 collection.append_generic_families(generic, iter::once(id));
                 Ok::<_, DraftingError>(())
             })
@@ -188,11 +185,11 @@ impl Typesetter {
         )?;
         let clustered = |cluster: &Cluster<'_, ()>| {
             let range = cluster.text_range();
-            let end = if cluster.is_ligature_start() {
-                iter::successors(cluster.next_logical(), Cluster::next_logical).take_while(Cluster::is_ligature_continuation).last().map_or(range.end, |continuation| continuation.text_range().end)
-            } else {
-                range.end
-            };
+            let end = cluster
+                .is_ligature_start()
+                .then(|| iter::successors(cluster.next_logical(), Cluster::next_logical).take_while(Cluster::is_ligature_continuation).last())
+                .flatten()
+                .map_or(range.end, |continuation| continuation.text_range().end);
             Range { start: range.start, end }
         };
         let Self { fonts, context, layout, faces, .. } = self;
@@ -204,12 +201,10 @@ impl Typesetter {
             Some(StyleProperty::FontWidth(parlance::FontWidth::from_ratio(text.width.get()))),
             Some(StyleProperty::FontStyle(text.style.into())),
             Some(StyleProperty::FontFeatures(FontFeatures::List(Cow::Borrowed(&text.features)))),
-            text.line_height.map(|pitch| StyleProperty::LineHeight(LineHeight::Absolute(pitch.into_inner().cast::<f32>()))),
+            text.line_height.map(|pitch| StyleProperty::LineHeight(LineHeight::Absolute(pitch.get().cast::<f32>()))),
         ];
-        for property in defaults.into_iter().flatten() {
-            builder.push_default(property);
-        }
-        let ranged = text.spans.iter().flat_map(|Span { range, weight, style, features }| {
+        defaults.into_iter().flatten().for_each(|property| builder.push_default(property));
+        text.spans.iter().flat_map(|Span { range, weight, style, features }| {
             let bounds = range.start..range.end;
             [
                 weight.map(|bold| StyleProperty::FontWeight(bold.into())),
@@ -219,12 +214,10 @@ impl Typesetter {
             .into_iter()
             .flatten()
             .map(move |property| (property, bounds.clone()))
-        });
-        for (property, bounds) in ranged {
-            builder.push(property, bounds);
-        }
+        })
+        .for_each(|(property, bounds)| builder.push(property, bounds));
         builder.build_into(layout, &text.content);
-        let max_advance = text.max_advance.map(|advance| advance.into_inner().cast::<f32>());
+        let max_advance = text.max_advance.map(|advance| advance.get().cast::<f32>());
         layout.set_alignment(
             match text.anchor {
                 Anchor::Start => Alignment::Start,
@@ -236,7 +229,10 @@ impl Typesetter {
         layout.break_all_lines(max_advance);
         let rtl = layout.is_rtl();
         let line_length = f64::from(max_advance.unwrap_or_else(|| layout.width()));
-        let along = if rtl { 1.0 - fraction(text.anchor) } else { fraction(text.anchor) };
+        let along = match fraction(text.anchor) {
+            fraction if rtl => 1.0 - fraction,
+            fraction => fraction,
+        };
         let down = match text.baseline {
             Baseline::Top => 0.0,
             Baseline::Middle => layout.first_baseline().zip(layout.last_baseline()).map_or_default(|(first, last)| (f64::from(first) - text.size.get()).midpoint(f64::from(last))),
@@ -246,8 +242,10 @@ impl Typesetter {
         let origin = Affine::translate((-line_length * along, -down));
         let extent = layout.lines().fold(Rect::new(0.0, 0.0, line_length, f64::from(layout.height())), |bounds, line| {
             let metrics = line.metrics();
-            let [offset, advance, hanging] = [metrics.offset, metrics.advance, metrics.hanging_advance].map(f64::from);
-            let [left, right] = if rtl { [offset + hanging, offset + advance] } else { [offset, offset + advance - hanging] };
+            let [left, right] = match [metrics.offset, metrics.advance, metrics.hanging_advance].map(f64::from) {
+                [offset, advance, hanging] if rtl => [offset + hanging, offset + advance],
+                [offset, advance, hanging] => [offset, offset + advance - hanging],
+            };
             bounds.union_pt((left, 0.0)).union_pt((right, 0.0))
         });
         let runs = layout
@@ -324,14 +322,15 @@ impl Typesetter {
             Output::Glyphs => Validated::Good(Element::Glyphs { run, color, opacity }),
             Output::Outlines(tolerance) => validated(outlined(faces, &run, tolerance)).map(|region| Element::Fill { region, color, opacity }),
         };
-        indexed::<_, Vec<_>, _>(elements.into_iter().map(|element| match element {
+        indexed::<_, Vec<Either<_, _>>, _>(elements.into_iter().map(|element| match element {
             Element::Text { text, color, opacity } => {
                 let Block { runs, .. } = self.typeset(&text)?;
-                runs.into_iter().map(|run| painted(&self.faces, run, color.clone(), opacity)).collect::<Validated<Vec<_>, _>>().ok()
+                runs.into_iter().map(|run| painted(&self.faces, run, color.clone(), opacity)).collect::<Validated<Vec<_>, _>>().ok().map(|drawn| Either::Right(drawn.into_iter()))
             }
-            Element::Glyphs { run, color, opacity } => painted(&self.faces, run, color, opacity).ok().map(|drawn| vec![drawn]),
-            Element::Clip { region, keep, elements: grouped } => self.shape(grouped.into_inner(), output).map(|shaped| vec![Element::Clip { region, keep, elements: shaped.into() }]),
-            kept @ (Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Placed { .. }) => Ok(vec![kept]),
+            Element::Glyphs { run, color, opacity } => painted(&self.faces, run, color, opacity).ok().map(|drawn| Either::Left(iter::once(drawn))),
+            Element::Clip { region, keep, elements: grouped } =>
+                self.shape(grouped.into_inner(), output).map(|shaped| Either::Left(iter::once(Element::Clip { region, keep, elements: shaped.into() }))),
+            kept @ (Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Placed { .. }) => Ok(Either::Left(iter::once(kept))),
         }))
         .map(|shaped| shaped.into_iter().flatten().collect())
     }
@@ -341,7 +340,7 @@ pub(crate) fn em(typesetter: &mut Typesetter, text: &Text) -> Result<(u32, f64),
     let Typesetter { fonts, faces, .. } = typesetter;
     let names = match &text.family {
         FontFamily::Source(source) =>
-            Cow::Owned(FontFamilyName::parse_css_list(source).collect::<Result<Vec<_>, _>>().map_err(|parse| DraftingError::Stack { list: Arc::from(source.as_ref()), source: parse })?),
+            Cow::Owned(Iterator::try_collect::<Vec<_>>(&mut FontFamilyName::parse_css_list(source)).map_err(|parse| DraftingError::Stack { list: Arc::from(source.as_ref()), source: parse })?),
         FontFamily::Single(name) => Cow::Borrowed(slice::from_ref(name)),
         FontFamily::List(names) => Cow::Borrowed(names.as_ref()),
     };
@@ -408,20 +407,20 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
         spans: label.spans.clone(),
         target: Target::Drafting,
     })?;
-    let (runs, extent) = match label.fit.map(|fit| fit.into_inner() / block.extent.width()).filter(|ratio| *ratio < 1.0) {
-        None => (Ok(block.runs), block.extent),
-        Some(ratio) if ratio <= 0.0 => return Err(DraftingError::Geometry(Geometry::Extent).into()),
+    let (runs, extent) = match label.fit.map(|fit| fit.get() / block.extent.width()).filter(|ratio| *ratio < 1.0) {
+        None => Ok((Ok(block.runs), block.extent)),
+        Some(ratio) if ratio <= 0.0 => Err(DraftingError::Geometry(Geometry::Extent)),
         Some(ratio) => {
             let squeeze = Affine::scale_non_uniform(ratio, 1.0);
             let compression = *placement * squeeze * placement.inverse();
-            (
-                block.runs.into_iter().map(|run| Placement::try_new(compression * *run.placement).map(|moved| GlyphRun { placement: moved, ..run })).collect::<Result<Vec<_>, _>>(),
+            Ok((
+                Iterator::try_collect::<Vec<_>>(&mut block.runs.into_iter().map(|run| Placement::try_new(compression * *run.placement).map(|moved| GlyphRun { placement: moved, ..run }))),
                 squeeze.transform_rect_bbox(block.extent),
-            )
+            ))
         }
-    };
+    }?;
     let accuracy = style.tolerance.get();
-    let gap = style.gap.into_inner();
+    let gap = style.gap.get();
     let rect = extent.inflate(gap, gap);
     let framed = |outline: BezPath| (outline.clone(), Some(outline));
     let (boundary, rule) = match label.frame {
@@ -433,16 +432,20 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
         Some(Frame::Hexagon) => {
             let reach = rect.height() * 0.5 * FRAC_PI_6.tan();
             let middle = rect.center().y;
-            let mut hexagon = polyline([
-                Point::new(rect.x0 - reach, middle),
-                Point::new(rect.x0, rect.y0),
-                Point::new(rect.x1, rect.y0),
-                Point::new(rect.x1 + reach, middle),
-                Point::new(rect.x1, rect.y1),
-                Point::new(rect.x0, rect.y1),
-            ]);
-            hexagon.close_path();
-            framed(hexagon)
+            framed(
+                polyline([
+                    Point::new(rect.x0 - reach, middle),
+                    Point::new(rect.x0, rect.y0),
+                    Point::new(rect.x1, rect.y0),
+                    Point::new(rect.x1 + reach, middle),
+                    Point::new(rect.x1, rect.y1),
+                    Point::new(rect.x0, rect.y1),
+                ])
+                .into_elements()
+                .into_iter()
+                .chain(iter::once(PathEl::ClosePath))
+                .collect(),
+            )
         }
         Some(Frame::Triangle) => {
             let half = rect.height().mul_add(FRAC_PI_6.tan(), rect.width() * 0.5);

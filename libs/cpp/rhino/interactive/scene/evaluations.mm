@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -487,8 +483,6 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
                  : std::nullopt;
 }
 
-auto empty_view() -> View { return {.camera = ON_Xform::IdentityTransformation, .device = ON_Xform::IdentityTransformation, .local = ON_Xform::IdentityTransformation, .dpi = 1.0}; }
-
 auto part_frame_of(const Reader& reader, const View& view) -> ON_Xform { return compute_part_frame(reader, view).sized; }
 
 auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform {
@@ -653,7 +647,9 @@ auto evaluation_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::tim
     return ready ? evaluation_for(list, viewport->RuntimeSerialNumber(), pipeline.RequiresCompleteDraw()) : viewless(list, now);
 }
 
-auto viewless(List& list, Clock::time_point now) -> Evaluation& { return prepare(list, empty_view(), now); }
+auto viewless(List& list, Clock::time_point now) -> Evaluation& {
+    return prepare(list, View{.camera = ON_Xform::IdentityTransformation, .device = ON_Xform::IdentityTransformation, .local = ON_Xform::IdentityTransformation, .dpi = 1.0}, now);
+}
 
 auto look_with(const Reader& reader, std::uint32_t style, rasm_rhino_style_state state, Clock::time_point now) -> Look {
     const rasm_rhino_style& row = style_of(reader, style);

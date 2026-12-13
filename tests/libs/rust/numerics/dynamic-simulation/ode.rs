@@ -47,13 +47,13 @@ fn gradient_records_root_instant_and_cotangent(#[case] samples: &[f64], #[case] 
     let problem = root_adjoint_problem(false)?;
     let grid = grid(samples)?;
     let (trajectory, derivative) = ode::gradient(&problem, Method::Bdf, &grid, Some(8), |trajectory| {
-        let values: &DMatrix<f64> = trajectory.as_ref();
+        let values = &trajectory.values;
         assert_eq!(values.ncols(), weights.len(), "no sample may be lost or duplicated at root instant=0.75");
         vec![DMatrix::from_row_slice(1, weights.len(), weights)]
     })?;
-    let times: &[Time] = trajectory.as_ref();
-    let values: &DMatrix<f64> = trajectory.as_ref();
-    let stop: &Option<Stop> = trajectory.as_ref();
+    let times = &trajectory.times;
+    let values = &trajectory.values;
+    let stop = &trajectory.stop;
     assert_eq!(*stop, Some(Stop::Root { function: 0 }));
     assert_abs_diff_eq!(times[weights.len() - 1].get::<second>(), 0.75, epsilon = 1.0e-9);
     assert_abs_diff_eq!(values[(0, weights.len() - 1)], 4.5, epsilon = 1.0e-8);
@@ -76,23 +76,21 @@ fn root_truncates_trajectory_and_forward_sensitivities(#[case] samples: &[f64], 
     let grid = grid(samples)?;
     let trajectory = ode::trajectory(&problem, Method::Bdf, &grid)?;
     let (forward, sensitivities) = ode::sensitivities(&problem, Method::Bdf, &grid)?;
-    for result in [&trajectory, &forward] {
-        let times: &[Time] = result.as_ref();
-        let values: &DMatrix<f64> = result.as_ref();
-        let stop: &Option<Stop> = result.as_ref();
+    [&trajectory, &forward].into_iter().for_each(|result| {
+        let times = &result.times;
+        let values = &result.values;
+        let stop = &result.stop;
         assert_eq!(*stop, Some(Stop::Root { function: 0 }));
         assert_eq!(times.len(), expected_times.len());
         assert_eq!(values.shape(), (1, expected_times.len()));
-        for (index, &instant) in expected_times.iter().enumerate() {
+        expected_times.iter().enumerate().for_each(|(index, &instant)| {
             assert_abs_diff_eq!(times[index].get::<second>(), instant, epsilon = 1.0e-9);
             assert_abs_diff_eq!(values[(0, index)], 2.0_f64.mul_add(instant, 3.0), epsilon = 1.0e-8);
-        }
-    }
+        });
+    });
     assert_eq!(sensitivities.len(), 1);
     assert_eq!(sensitivities[0].shape(), (1, expected_times.len()));
-    for (column, &instant) in expected_times.iter().enumerate() {
-        assert_abs_diff_eq!(sensitivities[0][(0, column)], instant, epsilon = 1.0e-7);
-    }
+    expected_times.iter().enumerate().for_each(|(column, &instant)| assert_abs_diff_eq!(sensitivities[0][(0, column)], instant, epsilon = 1.0e-7));
     Ok(())
 }
 
@@ -112,9 +110,9 @@ fn first_nonfinite_output_reports_its_evaluation_time() -> Result<(), Failure> {
 fn integrated_objective_records_accumulation_and_derivative_at_root() -> Result<(), Failure> {
     let problem = root_adjoint_problem(true)?;
     let (trajectory, gradient) = ode::gradient(&problem, Method::Bdf, &grid(&[0.0, 0.25, 1.0])?, Some(8), |_| vec![])?;
-    let values: &DMatrix<f64> = trajectory.as_ref();
-    let times: &[Time] = trajectory.as_ref();
-    let stop: &Option<Stop> = trajectory.as_ref();
+    let values = &trajectory.values;
+    let times = &trajectory.times;
+    let stop = &trajectory.stop;
     assert_eq!(*stop, Some(Stop::Root { function: 0 }));
     assert_eq!(values.shape(), (1, 3));
     assert_abs_diff_eq!(times[2].get::<second>(), 0.75, epsilon = 1.0e-9);

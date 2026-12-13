@@ -9,7 +9,9 @@ use itertools::Itertools as _;
 use kurbo::{Affine, BezPath, Line, PathSeg, Point, Rect, Shape as _, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::NEVec;
-use rasm_drawing::{Anchor, Baseline, Pen, Placement, Region, Width, WidthError, cleanup};
+use rasm_drawing::{Anchor, Baseline, Pen, Placement, Region, cleanup};
+use typed_floats::InvalidNumber;
+use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
 use crate::legends::{self, Swatch};
@@ -30,7 +32,7 @@ pub enum Rule {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Column {
-    pub width: Option<Width> = None,
+    pub width: Option<PositiveFinite> = None,
     pub anchor: Anchor = Anchor::Start,
     pub vertical: Anchor = Anchor::Start,
 }
@@ -52,18 +54,19 @@ pub struct Table {
     pub rows: NEVec<Vec<Cell>>,
     pub header: usize = 0,
     pub rules: EnumMap<Rule, Option<Pen>>,
-    pub height: Option<Width> = None,
+    pub height: Option<PositiveFinite> = None,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement: Placement, table: &Table) -> Result<Graphics, NEVec<DraftingError>> {
-    fn spread(mut sizes: Vec<f64>, span: Range<usize>, open: impl Fn(usize) -> bool, need: f64) -> Vec<f64> {
+    fn spread(sizes: Vec<f64>, span: Range<usize>, open: impl Fn(usize) -> bool, need: f64) -> Vec<f64> {
         let excess = need - sizes[span].iter().sum::<f64>();
-        let grown = span.into_iter().filter(|&index| open(index));
-        let share = excess.max(0.0) / grown.clone().map(|_| 1.0).sum::<f64>();
-        grown.for_each(|index| sizes[index] += share);
-        sizes
+        let share = excess.max(0.0) / span.into_iter().filter(|&index| open(index)).map(|_| 1.0).sum::<f64>();
+        sizes.into_iter().enumerate().map(|(index, size)| match size {
+                size if span.contains(&index) && open(index) => size + share,
+                size => size,
+            }).collect()
     }
 
     fn merged<I>(cells: I) -> HashSet<(usize, usize)>
@@ -72,7 +75,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     }
 
     let Table { at, columns, rows: lines, header, rules, height } = table;
-    let gap = style.gap.into_inner();
+    let gap = style.gap.get();
     let accuracy = style.tolerance.get();
     let origin = *placement * *at;
     let depth = lines.len().get();
@@ -87,7 +90,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 let cursor = last.filter(|&(previous, _)| previous == row).map_or_default(|(_, end)| end);
                 let column = (cursor..count).find(|&index| free[index] <= row).unwrap_or(count);
                 let end = column.saturating_add(NonZero::<usize>::from(cell.columns).get());
-                let bottom = row.saturating_add(NonZero::<usize>::from(cell.rows).get()).min(if row < header { header } else { depth });
+                let bottom = row.saturating_add(NonZero::<usize>::from(cell.rows).get()).min((row < header).then_some(header).unwrap_or(depth));
                 *last = Some((row, end));
                 Some(match (columns.get(column), free.get_mut(column..end).filter(|spanned| spanned.iter().all(|&from| from <= row))) {
                     (Some(&lead), Some(spanned)) => {
@@ -101,7 +104,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             .ok()?
     };
     let open = |index: usize| columns[index].width.is_none();
-    let mut set = |cell: &Cell, lead: &Column, max_advance: Option<Width>| {
+    let mut set = |cell: &Cell, lead: &Column, max_advance: Option<PositiveFinite>| {
         let content = match &cell.content {
             Content::Label(label) => Cow::Owned(Content::Label(Label { max_advance: max_advance.or(label.max_advance), ..label.clone() })),
             other @ (Content::Symbol(_) | Content::Control(_)) => Cow::Borrowed(other),
@@ -116,14 +119,14 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let widths = iter::zip(&placed, &measured)
         .filter_map(|(&(_, span, cell, _), sized)| sized.as_ref()?.as_ref().ok().map(|graphics| (span, boxed(cell, graphics).width())))
         .sorted_by_key(|&(span, _)| span.end - span.start)
-        .fold(columns.iter().map(|column| column.width.map_or(gap * 2.0, Width::into_inner)).collect::<Vec<_>>(), |sizes, (span, need)| spread(sizes, span, open, need));
+        .fold(columns.iter().map(|column| column.width.as_ref().map_or(gap * 2.0, PositiveFinite::get)).collect::<Vec<_>>(), |sizes, (span, need)| spread(sizes, span, open, need));
     let sets = iter::zip(&placed, measured)
         .map(|(&(rows, span, cell, lead), sized)| {
             within(
                 &Subject::Cell { row: rows.start, column: span.start },
                 sized.unwrap_or_else(|| {
-                    Width::try_new(gap.mul_add(-2.0, widths[span].iter().sum::<f64>()))
-                        .map_err(|(WidthError::FiniteViolated | WidthError::GreaterOrEqualViolated)| DraftingError::Geometry(Geometry::Gap).into())
+                    PositiveFinite::new(gap.mul_add(-2.0, widths[span].iter().sum::<f64>()))
+                        .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| DraftingError::Geometry(Geometry::Gap).into())
                         .and_then(|advance| set(cell, &lead, Some(advance)))
                 }),
             )
@@ -139,19 +142,19 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let segments = {
         let tops = edges(heights.iter().copied()).collect::<Vec<_>>();
         let total = |from: usize, to: usize| tops[to] - tops[from];
-        let room = height.map(|bound| bound.into_inner() - total(0, header));
+        let room = height.map(|bound| bound.get() - total(0, header));
         let spanned = placed.iter().flat_map(|&(rows, ..)| rows.into_iter().skip(1)).collect::<HashSet<_>>();
         let boundaries = (header..=depth).skip(1).filter(|boundary| *boundary == depth || !spanned.contains(boundary)).collect::<Vec<_>>();
         let end = |start: usize| {
-            let mut after = boundaries[boundaries.partition_point(|&boundary| boundary <= start)..].iter().copied();
-            after.clone().take_while(|&boundary| room.is_none_or(|room| total(start, boundary) <= room)).last().or_else(|| after.next()).unwrap_or(depth)
+            let after = &boundaries[boundaries.partition_point(|&boundary| boundary <= start)..];
+            after.iter().copied().take_while(|&boundary| room.is_none_or(|room| total(start, boundary) <= room)).last().or_else(|| after.first().copied()).unwrap_or(depth)
         };
         iter::successors(Some(Range::from(header..end(header))), |page| (page.end < depth).then(|| Range::from(page.end..end(page.end)))).collect::<Vec<_>>()
     };
     let mut segment = |offset: f64, body: Range<usize>| -> Result<Graphics, NEVec<DraftingError>> {
         let down = edges((0..header).chain(body).map(|row| heights[row])).collect::<Vec<_>>();
         let basis = Affine::translate((origin.x + offset, origin.y));
-        let local = |row: usize| if row < header { Some(row) } else { body.contains(&row).then(|| header + (row - body.start)) };
+        let local = |row: usize| (row < header).then_some(row).or_else(|| body.contains(&row).then(|| header + (row - body.start)));
         let grid = iter::zip(&placed, &sets)
             .filter_map(|(&(rows, span, cell, lead), graphics)| local(rows.start).map(|start| (Range::from(start..start.saturating_add(rows.end - rows.start)), span, cell, lead, graphics)))
             .collect::<Vec<_>>();

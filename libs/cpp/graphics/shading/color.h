@@ -93,7 +93,7 @@ static inline auto dithered(const half4 color, const float2 pixel) -> half4 {
 
 static inline auto bayer_threshold(const uint2 pixel, const uint levels = 2U) -> float {
     const uint depth = metal::min(levels, uint((FLT_MANT_DIG - 1) / 2));
-    // SwiftUI's stitcher cannot lower air.interleave.i32.
+    // SwiftUI stitcher cannot lower air.interleave.i32
     const auto spread = [](const uint2 lanes, const uint shift, const uint mask) { return (lanes | (lanes << shift)) & mask; };
     const uint2 words = uint2(pixel.x ^ pixel.y, pixel.y) & ((1U << depth) - 1U);
     const uint2 bytes = spread(words, 8U, 0x00FF00FFU);

@@ -8,7 +8,7 @@ use num_dual::{Dual, Dual64, DualNum as _};
 use proptest::property_test;
 use rasm_numerical_analysis::{AnalysisError, Input, roots};
 use rasm_stats::Bounds;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::as_const;
 
 use crate::Failure;
 
@@ -27,9 +27,10 @@ fn companion_roots_recover_the_factors_of_an_expanded_product(#[strategy = -8.0_
     let mut found = roots::polynomial(&expanded).map_err(|errors| proptest::test_runner::TestCaseError::fail(format!("{errors:?}")))?;
     found.sort_by(|left, right| left.value.re.total_cmp(&right.value.re));
     proptest::prop_assert_eq!(found.len(), factors.len(), "one root per factor of {:?}", factors);
-    for (factor, root) in iter::zip(&factors, &found) {
+    iter::zip(&factors, &found).try_for_each(|(factor, root)| {
         proptest::prop_assert!((root.value.re - factor).abs() <= 1.0e-8 * factor.abs().max(1.0) && root.value.im.abs() <= 1.0e-8, "root {:?} for factor {}", root, factor);
-    }
+        Ok(())
+    })?;
 }
 
 #[test]
@@ -70,9 +71,10 @@ fn bracketed_roots_recover_each_sign_change_of_a_factored_product(#[strategy = -
     let interval = Bounds::try_new(RangeInclusive { start: -10.0, last: 20.0 })?;
     let found = roots::bracketed(product, interval, const { NonZero::new(600).unwrap() }, None, (None, None)).map_err(|errors| proptest::test_runner::TestCaseError::fail(format!("{errors:?}")))?;
     proptest::prop_assert_eq!(found.len(), factors.len(), "one root per factor of {:?}: {:?}", factors, found);
-    for (factor, root) in iter::zip(&factors, &found) {
+    iter::zip(&factors, &found).try_for_each(|(factor, root)| {
         proptest::prop_assert!((root - factor).abs() <= 1.0e-9 * factor.abs().max(1.0), "root {} for factor {}", root, factor);
-    }
+        Ok(())
+    })?;
 }
 
 #[test]
@@ -96,7 +98,7 @@ fn bracketed_handles_tangent_root_simple_pole_exact_node_and_nan_function() -> R
 #[test]
 fn minimum_system_and_sensitivity_match_analytical_solutions_and_refuse_singularities() -> Result<(), Failure> {
     let interval = Bounds::try_new(RangeInclusive { start: -2.0, last: 4.0 })?;
-    let (arg_min, val_min) = roots::minimum(|x| Ok((x - 1.3).mul_add(x - 1.3, 2.0)), interval, StrictlyPositiveFinite::new(1.0e-10)?, (None, None))?;
+    let (arg_min, val_min) = roots::minimum(|x| Ok((x - 1.3).mul_add(x - 1.3, 2.0)), interval, as_const!(StrictlyPositiveFinite, 1.0e-10), (None, None))?;
     assert_abs_diff_eq!(arg_min, 1.3, epsilon = 1.0e-8);
     assert_abs_diff_eq!(val_min, 2.0, epsilon = 1.0e-12);
 

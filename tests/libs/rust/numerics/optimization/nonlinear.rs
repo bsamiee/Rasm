@@ -11,14 +11,14 @@ use nonempty_collections::{NEBTreeMap, nebtm, nev};
 use rasm_optimization::{Constraint, Input, OptimizeError, Optimizer, Relation, Settings, Target, optimize};
 use rasm_stats::Bounds;
 use rstest::rstest;
-use typed_floats::tf64::StrictlyPositiveFinite;
+use typed_floats::as_const;
 
 use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn settings(algorithm: Algorithm) -> Result<Settings<'static>, Failure> {
-    Ok(Settings { optimizer: Optimizer { algorithm, maxeval: BoundedU32::const_new::<5_000>(), xtol_rel: Some(StrictlyPositiveFinite::try_from(1.0e-9)?), .. }, seed: 17, .. })
+fn settings(algorithm: Algorithm) -> Settings<'static> {
+    Settings { optimizer: Optimizer { algorithm, maxeval: BoundedU32::const_new::<5_000>(), xtol_rel: Some(as_const!(StrictlyPositiveFinite, 1.0e-9)), .. }, seed: 17, .. }
 }
 
 fn plane() -> Result<NEBTreeMap<usize, Bounds>, Failure> {
@@ -40,7 +40,7 @@ fn lbfgs_minimizes_rosenbrock_valley() -> Result<(), Failure> {
             }
             Ok::<_, !>(100.0_f64.mul_add(residual.powi(2), (1.0 - x).powi(2)))
         },
-        &settings(Algorithm::Lbfgs)?,
+        &settings(Algorithm::Lbfgs),
     )
     .map_err(Failure::Nonlinear)?;
     assert_abs_diff_eq!(solution.point.as_slice(), [1.0, 1.0].as_slice(), epsilon = 1.0e-6);
@@ -59,7 +59,7 @@ fn constrained_maximization_finds_support_point_of_unit_ball(#[case] algorithm: 
         }
     };
     let settings =
-        Settings { constraints: vec![Constraint { relation: Relation::Inequality, tolerances: nev![Some(StrictlyPositiveFinite::try_from(1.0e-8)?)], evaluate: &constraint }], ..settings(algorithm)? };
+        Settings { constraints: vec![Constraint { relation: Relation::Inequality, tolerances: nev![Some(as_const!(StrictlyPositiveFinite, 1.0e-8))], evaluate: &constraint }], ..settings(algorithm) };
     let solution = optimize(
         &plane()?,
         dvector![0.1, 0.1],
@@ -88,8 +88,8 @@ fn equality_constrained_minimum_is_orthogonal_projection() -> Result<(), Failure
         }
     };
     let settings = Settings {
-        constraints: vec![Constraint { relation: Relation::Equality, tolerances: nev![Some(StrictlyPositiveFinite::try_from(1.0e-8)?)], evaluate: &constraint }],
-        ..settings(Algorithm::Slsqp)?
+        constraints: vec![Constraint { relation: Relation::Equality, tolerances: nev![Some(as_const!(StrictlyPositiveFinite, 1.0e-8))], evaluate: &constraint }],
+        ..settings(Algorithm::Slsqp)
     };
     let solution = optimize(
         &plane()?,
@@ -120,7 +120,7 @@ fn bounded_global_search_escapes_inferior_local_well() -> Result<(), Failure> {
             let x = point[0];
             Ok::<_, !>((x - 1.0).powi(2) * (x + 1.0).mul_add(x + 1.0, 0.2))
         },
-        &settings(Algorithm::Direct)?,
+        &settings(Algorithm::Direct),
     )
     .map_err(Failure::Nonlinear)?;
     assert_abs_diff_eq!(solution.point.as_slice(), [1.0].as_slice(), epsilon = 1.0e-4);
@@ -143,7 +143,7 @@ fn objective_error_is_returned_without_reinvoking_user_callback() -> Result<(), 
             calls.set(calls.get() + 1);
             Err(DomainFailure)
         },
-        &settings(Algorithm::Cobyla)?,
+        &settings(Algorithm::Cobyla),
     );
     assert_matches!(outcome, Err(Either::Left(DomainFailure)));
     assert_eq!(calls.get(), 1);
@@ -161,7 +161,7 @@ fn input_validation_aggregates_start_and_step_refusals_before_callback() -> Resu
             calls.set(calls.get() + 1);
             Ok::<_, !>(0.0)
         },
-        &Settings { initial_step: Some(dvector![0.0]), ..settings(Algorithm::Cobyla)? },
+        &Settings { initial_step: Some(dvector![0.0]), ..settings(Algorithm::Cobyla) },
     );
     assert_matches!(got, Err(Either::Right(errors)) if errors.len().get() == 4
         && errors.iter().any(|err| matches!(err, OptimizeError::Shape { input: Input::Start, expected: 2, found: 1 }))

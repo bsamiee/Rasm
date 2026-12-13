@@ -9,7 +9,7 @@ use ndarray::{Array1, Array2};
 use nonempty_collections::nev;
 use proptest::property_test;
 use proptest::strategy::Just;
-use rasm_numerical_analysis::{AnalysisError, Extrapolation, GridAxis, Method, Observations, Placement, Reading, Spline, SplineAxis, crossings, curve, evaluate, grid};
+use rasm_numerical_analysis::{AnalysisError, Extrapolation, GridAxis, Method, Observations, Placement, Reading, Spline, crossings, curve, evaluate, grid};
 use rstest::rstest;
 use strict_num::NormalizedF64;
 
@@ -68,7 +68,7 @@ fn gcv_auto_smoothing_periodic_extrapolation_and_derivative_crossings_work() -> 
     let sites: Vec<f64> = (0..12).map(|idx| f64::from(idx) * 0.5).collect();
     let values: Vec<f64> = sites.iter().map(|&x| (x * 0.7).sin()).collect();
     let gcv_spline = spline_through(&sites, &values, Method::Gcv)?;
-    let axis = &<Spline as AsRef<[SplineAxis]>>::as_ref(&gcv_spline)[0];
+    let axis = &gcv_spline.axes[0];
     assert!(axis.freedom.is_some_and(|freedom| freedom > 1.0 && freedom <= 12.0), "GCV computes finite degrees of freedom");
     assert_abs_diff_eq!(read(&gcv_spline, Reading::Value, &[2.25], Extrapolation::Refuse)?[0], (2.25_f64 * 0.7).sin(), epsilon = 5.0e-2);
 
@@ -155,7 +155,7 @@ fn monotone_spline_through_rising_and_plateau_data_stays_monotone_with_exact_cub
     let dense = Vec::from_iter(sites.array_windows().flat_map(|&[start, last]| (0..16).map(move |step| start + (last - start) * f64::from(step) / 16.0)).chain(sites.last().copied()));
     let traced = read(&spline, Reading::Value, &dense, Extrapolation::Refuse)?;
     proptest::prop_assert!(traced.array_windows().all(|[before, after]| *after >= *before - 1.0e-12), "monotone non-decreasing across rising and flat segments");
-    for &[start, last] in sites.array_windows() {
+    sites.array_windows().try_for_each(|&[start, last]| {
         let (middle, step) = (f64::midpoint(start, last), (last - start) / 8.0);
         let probes = [2.0_f64.mul_add(-step, middle), middle - step, middle, middle + step, 2.0_f64.mul_add(step, middle), start, last];
         let sampled = read(&spline, Reading::Value, &probes, Extrapolation::Refuse)?;
@@ -166,7 +166,8 @@ fn monotone_spline_through_rising_and_plateau_data_stays_monotone_with_exact_cub
         let simpson = (last - start) / 6.0 * 4.0_f64.mul_add(centre, low + high);
         let area = read(&spline, Reading::Integral(RangeInclusive { start, last }), &[middle], Extrapolation::Refuse)?[0];
         proptest::prop_assert!((area - simpson).abs() <= 1.0e-10 * simpson.abs().max(1.0), "exact cubic integral matches Simpson rule");
-    }
+        Ok(())
+    })?;
 }
 
 #[test]

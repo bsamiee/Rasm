@@ -14,7 +14,7 @@ use uom::si::f64::Length;
 use uom::si::length::{meter, point_computer};
 
 use super::extraction::raw_pdf;
-use crate::{Failure, Missing, base_options, point_unit, rect_fill, tolerance};
+use crate::{Failure, Missing, TOLERANCE, base_options, point_unit, rect_fill};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,8 +29,8 @@ fn with_vp_entries(document: &Document, entries: Vec<Object>) -> Result<Document
 
 #[test]
 fn measures_round_trips_authored_viewport_scale_and_model_transform() -> Result<(), Failure> {
-    let boundary = Region::new(Rect::new(20.0, 20.0, 120.0, 120.0), FillRule::NonZero, tolerance()?)?;
-    let scale = Scale { paper: NonZero::new(1).ok_or(Failure::Missing(Missing::NonZero))?, model: NonZero::new(100).ok_or(Failure::Missing(Missing::NonZero))? };
+    let boundary = Region::new(Rect::new(20.0, 20.0, 120.0, 120.0), FillRule::NonZero, TOLERANCE)?;
+    let scale = Scale { paper: NonZero::<u32>::MIN, model: const { NonZero::new(100).unwrap() } };
     let viewport = Viewport {
         boundary: Some(boundary),
         placement: Placement::try_new(Affine::translate((20.0, 20.0)))?,
@@ -142,9 +142,7 @@ fn measures_honors_explicit_cyx_conversion_between_axis_units() -> Result<(), Fa
     });
     let document = with_vp_entries(&base, vec![measured])?;
     let found = measures(&document, 0)?;
-    let [measure] = &found else {
-        return Err(Failure::Missing(Missing::OneViewport));
-    };
+    let [measure] = found.as_array::<1>().ok_or(Failure::Missing(Missing::OneViewport))?;
     assert_relative_eq!(measure.unit.get::<meter>(), 1.0, epsilon = 1.0e-9);
     assert_relative_eq!((measure.model * Point::new(10.0, 90.0)).x, 5.0, epsilon = 1.0e-5);
     assert_relative_eq!((measure.model * Point::new(10.0, 90.0)).y, 30.5, epsilon = 1.0e-5);

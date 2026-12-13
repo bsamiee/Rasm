@@ -43,7 +43,7 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         const auto single = [=] {
             const float root = metal::sqrt(h);
             const float2 cubed = (float2(root, -root) - q) * 0.5F;
-            const float2 uv = metal::copysign(metal::powr(metal::abs(cubed), 1.0F / 3.0F), cubed);
+            const float2 uv = metal::cbrt(cubed);
             return gap(metal::saturate(uv.x + uv.y - kx));
         };
         const auto triple = [=] {

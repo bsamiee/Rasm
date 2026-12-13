@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(cmp_minmax, default_field_values, deref_patterns, iterator_try_collect)]
 
 use core::f64::consts::TAU;
 
@@ -6,10 +6,15 @@ use nalgebra::{Affine3, Isometry3, Point2, Translation3};
 use nonempty_collections::NEVec;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{TriMesh, TriMeshBuilderError};
-use rasm_drawing::{DeflectionError, LineworkError, WidthError};
+use rasm_drawing::{DeflectionError, LineworkError};
 use rasm_drawing_views::ViewsError;
 use rasm_mesh::{Extrusion, MeshError, Solid};
-use typed_floats::InvalidNumber;
+use typed_floats::as_const;
+use typed_floats::tf64::StrictlyPositiveFinite;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-3);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,11 +43,7 @@ enum Failure {
     #[error(transparent)]
     Linework(#[from] LineworkError),
     #[error(transparent)]
-    Float(#[from] InvalidNumber),
-    #[error(transparent)]
     Deflection(#[from] DeflectionError),
-    #[error(transparent)]
-    Width(#[from] WidthError),
     #[error("missing expected {0:?}")]
     Missing(Missing),
 }
@@ -63,7 +64,7 @@ fn box_solid(origin: [f64; 3], size: [f64; 3]) -> Result<Solid, Failure> {
 
 fn cylinder_solid(radius: f64, height: f64, segments: usize) -> Result<Solid, Failure> {
     let ring = Vec::from_fn(segments, |idx| {
-        let angle = TAU * nalgebra::convert::<usize, f64>(idx) / nalgebra::convert::<usize, f64>(segments);
+        let angle = TAU * idx as f64 / segments as f64;
         Point2::new(radius * angle.cos(), radius * angle.sin())
     });
     Solid::extrude([ring], height, Extrusion { .. }, None)?.ok_or(Failure::Missing(Missing::ExtrudedCylinder))

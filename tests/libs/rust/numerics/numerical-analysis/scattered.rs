@@ -4,7 +4,7 @@ use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::{DMatrix, DVector, Matrix2xX};
 use rasm_numerical_analysis::{AnalysisError, Breakdown, Input, Interpolant, Kernel, Observations, barycentric, constrain, design, gradients, interpolate, krige, predict, triangulate};
 use rstest::rstest;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::as_const;
 
 use crate::{Failure, Missing};
 
@@ -40,7 +40,7 @@ fn triangulation_interpolants_barycentric_and_gradients_reproduce_affine_plane()
     assert_abs_diff_eq!(natural[1].ok_or(Failure::Missing(Missing::InteriorNaturalNeighbor))?, plane(1.5, 2.25), epsilon = 1.0e-11);
     assert_eq!(natural[2], None, "outside convex hull returns None");
 
-    let gradient_interp = interpolate(&mesh, queries.as_view(), Interpolant::Gradient(PositiveFinite::new(1.0)?))?;
+    let gradient_interp = interpolate(&mesh, queries.as_view(), Interpolant::Gradient(as_const!(PositiveFinite, 1.0)))?;
     assert_abs_diff_eq!(gradient_interp[1].ok_or(Failure::Missing(Missing::InteriorGradientInterp))?, plane(1.5, 2.25), epsilon = 1.0e-10);
 
     let bary = barycentric(&cdt, queries.as_view())?;
@@ -79,17 +79,17 @@ fn kriging_interpolates_noiseless_training_sites_with_zero_variance_and_exact_dr
     let values = DMatrix::from_iterator(1, 6, sites.column_iter().map(|col| 3.0_f64.mul_add(col[0], (-2.0_f64).mul_add(col[1], 1.0))));
     let observations = Observations::new(sites.clone(), values.clone(), None)?;
     let drift = DMatrix::from_column_slice(2, 3, &[0_u8, 0, 1, 0, 0, 1]);
-    let lengths = [StrictlyPositiveFinite::new(1.5)?, StrictlyPositiveFinite::new(1.5)?];
-    let model = krige(&observations, kernel, &lengths, StrictlyPositiveFinite::new(1.0)?, None, drift)?;
-    assert_abs_diff_eq!(model.drift().coefficients[(0, 0)], 1.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(model.drift().coefficients[(1, 0)], 3.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(model.drift().coefficients[(2, 0)], -2.0, epsilon = 1.0e-10);
+    let lengths = [as_const!(StrictlyPositiveFinite, 1.5), as_const!(StrictlyPositiveFinite, 1.5)];
+    let model = krige(&observations, kernel, &lengths, as_const!(StrictlyPositiveFinite, 1.0), None, drift)?;
+    assert_abs_diff_eq!(model.drift.coefficients[(0, 0)], 1.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(model.drift.coefficients[(1, 0)], 3.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(model.drift.coefficients[(2, 0)], -2.0, epsilon = 1.0e-10);
 
     let at_training = predict(&model, sites.as_view())?;
-    for idx in 0..sites.ncols() {
+    (0..sites.ncols()).for_each(|idx| {
         assert_abs_diff_eq!(at_training[0].mean[idx], values[(0, idx)], epsilon = 1.0e-10);
         assert_abs_diff_eq!(at_training[0].variance[idx], 0.0, epsilon = 1.0e-10);
-    }
+    });
 
     let query = DMatrix::from_column_slice(2, 1, &[1.2, 1.1]);
     let away = predict(&model, query.as_view())?;
@@ -106,8 +106,8 @@ fn kriging_preserves_subnormal_matern_correlations(#[case] kernel: Kernel, #[cas
     let values = DMatrix::from_row_slice(1, 2, &[1.0e150, -1.0e150]);
     let observations = Observations::new(sites, values, None)?;
     let drift = DMatrix::from_column_slice(1, 1, &[0_u8]);
-    let lengths = [StrictlyPositiveFinite::new(1.0)?];
-    let model = krige(&observations, kernel, &lengths, StrictlyPositiveFinite::new(1.0)?, None, drift)?;
+    let lengths = [as_const!(StrictlyPositiveFinite, 1.0)];
+    let model = krige(&observations, kernel, &lengths, as_const!(StrictlyPositiveFinite, 1.0), None, drift)?;
     let pred = predict(&model, DMatrix::from_row_slice(1, 1, &[distance]).as_view())?;
     assert_relative_eq!(pred[0].mean[0], expected, epsilon = 0.0, max_relative = 0.01);
     assert_abs_diff_eq!(pred[0].variance[0], 1.5, epsilon = 1.0e-12);
@@ -117,26 +117,26 @@ fn kriging_preserves_subnormal_matern_correlations(#[case] kernel: Kernel, #[cas
 #[test]
 fn krige_refuses_duplicate_sites_collinear_drift_and_shape_mismatches() -> Result<(), Failure> {
     let duplicate = Observations::new(DMatrix::from_row_slice(1, 3, &[0.0, 0.0, 1.0]), DMatrix::from_row_slice(1, 3, &[1.0, 1.0, 2.0]), None)?;
-    let lengths = [StrictlyPositiveFinite::new(1.0)?];
+    let lengths = [as_const!(StrictlyPositiveFinite, 1.0)];
     let const_drift = DMatrix::from_column_slice(1, 1, &[0_u8]);
     assert_matches!(
-        krige(&duplicate, Kernel::Gaussian, &lengths, StrictlyPositiveFinite::new(1.0)?, None, const_drift.clone()),
+        krige(&duplicate, Kernel::Gaussian, &lengths, as_const!(StrictlyPositiveFinite, 1.0), None, const_drift.clone()),
         Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Point { breakdown: Breakdown::Kernel, .. })),
         "duplicate noiseless sites break kernel positive definiteness",
     );
 
     let collinear = Observations::new(DMatrix::from_column_slice(2, 4, &[0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 3.0, 0.0]), DMatrix::from_row_slice(1, 4, &[0.0, 1.0, 2.0, 3.0]), None)?;
     let linear_drift = DMatrix::from_column_slice(2, 3, &[0_u8, 0, 1, 0, 0, 1]);
-    let two_lengths = [StrictlyPositiveFinite::new(1.0)?, StrictlyPositiveFinite::new(1.0)?];
+    let two_lengths = [as_const!(StrictlyPositiveFinite, 1.0), as_const!(StrictlyPositiveFinite, 1.0)];
     assert_matches!(
-        krige(&collinear, Kernel::Exponential, &two_lengths, StrictlyPositiveFinite::new(1.0)?, None, linear_drift),
+        krige(&collinear, Kernel::Exponential, &two_lengths, as_const!(StrictlyPositiveFinite, 1.0), None, linear_drift),
         Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Drift { .. })),
         "collinear sites produce rank-deficient drift Gram matrix",
     );
 
     let valid = Observations::new(DMatrix::from_row_slice(1, 3, &[0.0, 1.0, 2.0]), DMatrix::from_row_slice(1, 3, &[0.0, 1.0, 4.0]), None)?;
     assert_matches!(
-        krige(&valid, Kernel::Exponential, &two_lengths, StrictlyPositiveFinite::new(1.0)?, None, const_drift),
+        krige(&valid, Kernel::Exponential, &two_lengths, as_const!(StrictlyPositiveFinite, 1.0), None, const_drift),
         Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Shape { input: Input::Lengths, expected: 1, found: 2 })),
         "mismatched length-scale count refused",
     );

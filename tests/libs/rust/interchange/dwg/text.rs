@@ -11,19 +11,19 @@ use kurbo::{Affine, Point, Rect, Shape as _};
 use parlance::{FontFamily, FontFamilyName, GenericFamily};
 use rasm_drawing::{Anchor, Baseline, Element, FontStyle, FontWeight, Span};
 use rasm_dwg::linework::{drawing, layers};
-use rasm_dwg::{CadError, Format, Reading, Refusal, Unit, read, write};
+use rasm_dwg::{CadError, Format, Reading, Refusal, read, write};
 use rstest::rstest;
 use strict_num::NormalizedF64;
+use typed_floats::as_const;
+use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Failure, Missing, authoring, mm_doc, mm_unit, placement, projection, tol, visible_layer};
+use crate::{AUTHORING, Failure, Missing, PROJECTION, mm_doc, mm_unit, placement, visible_layer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[track_caller]
 fn assert_affine_close(got: Affine, want: Affine, eps: f64) {
-    for (g, w) in iter::zip(got.as_coeffs(), want.as_coeffs()) {
-        assert_abs_diff_eq!(g, w, epsilon = eps);
-    }
+    iter::zip(got.as_coeffs(), want.as_coeffs()).for_each(|(g, w)| assert_abs_diff_eq!(g, w, epsilon = eps));
 }
 
 #[rstest]
@@ -33,7 +33,7 @@ fn assert_affine_close(got: Affine, want: Affine, eps: f64) {
 fn single_line_text_decodes_autocad_control_escapes(#[case] raw: &str, #[case] want: &str) -> Result<(), Failure> {
     let mut doc = mm_doc();
     doc.add_entity(EntityType::Text(Text { value: raw.to_owned(), height: 2.5, ..Text::new() }))?;
-    let (_, out) = layers(&mut doc, &projection()?)?;
+    let (_, out) = layers(&mut doc, &PROJECTION)?;
     let content = out
         .into_iter()
         .flat_map(|layer| layer.elements)
@@ -59,7 +59,7 @@ fn single_line_text_decodes_autocad_control_escapes(#[case] raw: &str, #[case] w
 fn mtext_attachments_and_control_escapes(#[case] attachment_point: AttachmentPoint, #[case] anchor: Anchor, #[case] baseline: Baseline, #[case] y: f64) -> Result<(), Failure> {
     let mut doc = mm_doc();
     doc.add_entity(EntityType::MText(Box::new(MText { value: "%%c20 %%p1 %%d".to_owned(), height: 2.0, insertion_point: Vector3::new(3.0, 7.0, 0.0), attachment_point, ..MText::new() })))?;
-    let (_, out) = layers(&mut doc, &projection()?)?;
+    let (_, out) = layers(&mut doc, &PROJECTION)?;
     let text = out
         .into_iter()
         .flat_map(|layer| layer.elements)
@@ -80,7 +80,7 @@ fn mtext_attachments_and_control_escapes(#[case] attachment_point: AttachmentPoi
 fn text_with_non_positive_height_and_no_style_height_is_refused(#[case] height: f64) -> Result<(), Failure> {
     let mut doc = mm_doc();
     doc.add_entity(EntityType::Text(Text { value: "Hi".to_owned(), height, ..Text::new() }))?;
-    let got = layers(&mut doc, &projection()?);
+    let got = layers(&mut doc, &PROJECTION);
     assert_matches!(got, Err(errors) if matches!(errors.first(), CadError::Refused { reason: Refusal::Height, .. }), "height {height}");
     Ok(())
 }
@@ -101,7 +101,7 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
         ..MText::new()
     };
     doc.add_entity(EntityType::MText(Box::new(mtext)))?;
-    let (_, out) = layers(&mut doc, &projection()?)?;
+    let (_, out) = layers(&mut doc, &PROJECTION)?;
     let elements: Vec<_> = out.into_iter().flat_map(|layer| layer.elements).collect();
     assert_eq!(elements.len(), 2, "background mask fill + text");
     let Element::Fill { region, color, opacity } = &elements[0] else { return Err(Failure::Missing(Missing::BackgroundMask)) };
@@ -116,7 +116,7 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
     assert_eq!(text.baseline, Baseline::Middle);
     assert_eq!(text.spans.len(), 1);
     assert_eq!(text.spans[0].style, Some(FontStyle::Italic));
-    assert_eq!(text.spans[0].weight, Some(FontWeight::try_new(700.0)?));
+    assert_eq!(text.spans[0].weight, Some(const { FontWeight::try_new(700.0).ok().unwrap() }));
     assert_eq!((text.spans[0].range.start, text.spans[0].range.end), (8, 18));
     Ok(())
 }
@@ -129,7 +129,7 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
 fn text_generation_flags_reflect_the_slanted_glyph_plane(#[case] flags: i16, #[case] expected: Affine) -> Result<(), Failure> {
     let mut doc = mm_doc();
     doc.add_entity(EntityType::Text(Text { value: "Slant".to_owned(), insertion_point: Vector3::new(3.0, 7.0, 0.0), height: 3.0, oblique_angle: FRAC_PI_4, generation_flags: flags, ..Text::new() }))?;
-    let (_, out) = layers(&mut doc, &projection()?)?;
+    let (_, out) = layers(&mut doc, &PROJECTION)?;
     let text = out
         .into_iter()
         .flat_map(|layer| layer.elements)
@@ -150,7 +150,7 @@ fn mirrored_single_line_text_roundtrips_placement_and_slant(#[case] target_affin
         text: rasm_drawing::Text {
             content: Arc::from("Mirror"),
             family: FontFamily::Single(FontFamilyName::Generic(GenericFamily::SansSerif)),
-            size: tol(4.0)?,
+            size: as_const!(StrictlyPositiveFinite, 4.0),
             placement: placement(target_affine)?,
             anchor: Anchor::Start,
             baseline: Baseline::Alphabetic,
@@ -159,11 +159,11 @@ fn mirrored_single_line_text_roundtrips_placement_and_slant(#[case] target_affin
         color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK),
         opacity: NormalizedF64::ONE,
     };
-    let doc = drawing(vec![visible_layer("T", vec![elem])], mm_unit()?, &authoring(Unit::Millimeters)?)?;
+    let doc = drawing(vec![visible_layer("T", vec![elem])], mm_unit()?, &AUTHORING)?;
     let mut bytes = Cursor::new(Vec::new());
     write(&doc, Format::Dxf, |_| false, &mut bytes)?;
     let mut reloaded = read(Cursor::new(bytes.into_inner()), Reading { options: DwgReadOptions::default(), .. })?.document;
-    let (_, out) = layers(&mut reloaded, &projection()?)?;
+    let (_, out) = layers(&mut reloaded, &PROJECTION)?;
     let got_text = out
         .into_iter()
         .flat_map(|layer| layer.elements)
@@ -186,21 +186,21 @@ fn mirrored_mtext_preserves_orientation_across_dxf_roundtrip(#[case] angle: f64)
         text: rasm_drawing::Text {
             content: Arc::from("Line 1\nLine 2"),
             family: FontFamily::Single(FontFamilyName::Generic(GenericFamily::SansSerif)),
-            size: tol(5.0)?,
+            size: as_const!(StrictlyPositiveFinite, 5.0),
             placement: placement(target_affine)?,
             anchor: Anchor::Start,
             baseline: Baseline::Top,
-            spans: vec![Span { range: (0..6).into(), weight: Some(FontWeight::try_new(700.0)?), style: None, .. }],
+            spans: vec![Span { range: (0..6).into(), weight: Some(const { FontWeight::try_new(700.0).ok().unwrap() }), style: None, .. }],
             ..
         },
         color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK),
         opacity: NormalizedF64::ONE,
     };
-    let doc = drawing(vec![visible_layer("MT", vec![elem])], mm_unit()?, &authoring(Unit::Millimeters)?)?;
+    let doc = drawing(vec![visible_layer("MT", vec![elem])], mm_unit()?, &AUTHORING)?;
     let mut bytes = Cursor::new(Vec::new());
     write(&doc, Format::Dxf, |_| false, &mut bytes)?;
     let mut reloaded = read(Cursor::new(bytes.into_inner()), Reading { options: DwgReadOptions::default(), .. })?.document;
-    let (_, out) = layers(&mut reloaded, &projection()?)?;
+    let (_, out) = layers(&mut reloaded, &PROJECTION)?;
     let got_text = out
         .into_iter()
         .flat_map(|layer| layer.elements)
@@ -211,12 +211,8 @@ fn mirrored_mtext_preserves_orientation_across_dxf_roundtrip(#[case] angle: f64)
         .ok_or(Failure::Missing(Missing::ReloadedMtext))?;
     let expected = target_affine * Affine::translate((0.0, 5.0));
     assert_affine_close(*got_text.placement, expected, 1.0e-6);
-    for entity in reloaded.entities_mut() {
-        if let EntityType::MText(mtext) = entity {
-            mtext.dwg_x_direction = None;
-        }
-    }
-    let (_, out_rot_only) = layers(&mut reloaded, &projection()?)?;
+    reloaded.entities_mut().filter_map(|entity| match entity { EntityType::MText(mtext) => Some(mtext), _ => None }).for_each(|mtext| mtext.dwg_x_direction = None);
+    let (_, out_rot_only) = layers(&mut reloaded, &PROJECTION)?;
     let got_rot_only = out_rot_only
         .into_iter()
         .flat_map(|layer| layer.elements)
@@ -254,7 +250,7 @@ fn text_alignment_modes_map_to_expected_anchor(
         vertical_alignment: vertical,
         ..Text::new()
     }))?;
-    let (_, out) = layers(&mut doc, &projection()?)?;
+    let (_, out) = layers(&mut doc, &PROJECTION)?;
     let got = out
         .into_iter()
         .flat_map(|layer| layer.elements)

@@ -30,7 +30,7 @@ fn compile_reports_source_error_at_exact_one_based_location() -> Result<(), Fail
         outcome,
         Err(TypesetError::Typst { diagnostics, report: rendered })
             if diagnostics.len() == 1
-                && diagnostics[0].severity == "error"
+                && diagnostics[0].severity == typst::diag::Severity::Error
                 && diagnostics[0].location.as_ref().is_some_and(|loc| loc.file == std::path::Path::new("main.typ") && (loc.line, loc.column, loc.end_line, loc.end_column) == (2, 10, 2, 23))
                 && rendered.contains("unknown_ident")
     );
@@ -90,7 +90,7 @@ fn compile_records_inject_distinct_inputs_without_modifying_base_project() -> Re
             let items = query::<PagedDocument, BatchInput>(&warned.output, &sel).ok().map_err(Failure::Errors)?;
             Ok::<_, Failure>(items.into_iter().map(|(_, value)| value).collect::<Vec<_>>())
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     assert_eq!(values, records.into_iter().map(|record| vec![record]).collect::<Vec<_>>());
     let compiled = compile::<PagedDocument>(&project)?;
     let queried = query::<PagedDocument, BatchInput>(&compiled.output, &sel).ok().map_err(Failure::Errors)?;

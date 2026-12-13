@@ -16,6 +16,7 @@ path = "main.rs"
 approx               = { workspace = true }
 average              = { workspace = true }
 datasketches         = { workspace = true }
+itertools            = { workspace = true }
 nalgebra             = { workspace = true }
 nonempty-collections = { workspace = true }
 nuts-rs              = { workspace = true }

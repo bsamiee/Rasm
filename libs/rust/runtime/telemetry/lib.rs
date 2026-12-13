@@ -2,8 +2,8 @@
 #![cfg_attr(feature = "logs", feature(const_result_trait_fn, const_trait_impl, error_generic_member_access))]
 #![cfg_attr(all(feature = "logs", windows), feature(windows_by_handle))]
 #![cfg_attr(any(feature = "export", feature = "metrics"), feature(nonpoison_mutex, sync_nonpoison))]
-#![cfg_attr(feature = "metrics", feature(array_try_map))]
-#![cfg_attr(feature = "process", feature(trait_alias, try_blocks_heterogeneous))]
+#![cfg_attr(feature = "metrics", feature(array_try_map, lock_value_accessors))]
+#![cfg_attr(feature = "process", feature(deref_patterns, trait_alias, try_blocks_heterogeneous))]
 
 use core::iter;
 use core::panic::Location;
@@ -56,8 +56,12 @@ pub struct Environment<'command>(pub &'command mut Command);
 
 impl Injector for Environment<'_> {
     fn set(&mut self, key: &str, value: String) {
-        let letters = key.chars().map(|letter| if letter.is_ascii_alphanumeric() { letter.to_ascii_uppercase() } else { '_' });
-        self.0.env(iter::chain(key.chars().next().is_none_or(|first| first.is_ascii_digit()).then_some('_'), letters).collect::<String>(), value);
+        let letters = key.chars().map(|letter| match letter {
+            'a'..='z' => letter.to_ascii_uppercase(),
+            'A'..='Z' | '0'..='9' => letter,
+            _ => '_',
+        });
+        self.0.env(iter::chain(matches!(key.as_bytes(), [] | [b'0'..=b'9', ..]).then_some('_'), letters).collect::<String>(), value);
     }
 }
 
@@ -122,21 +126,18 @@ pub struct Call {
 
 impl Call {
     pub fn start(span: Span, parent: Option<&impl Extractor>, attributes: impl IntoIterator<Item = KeyValue>) -> Self {
-        if let Some(carrier) = parent {
-            let context = global::get_text_map_propagator(|propagator| propagator.extract(carrier));
+        parent.map(|carrier| global::get_text_map_propagator(|propagator| propagator.extract(carrier))).into_iter().for_each(|context| {
             let (Ok(()) | Err(SetParentError::LayerNotFound | SetParentError::SpanDisabled | SetParentError::AlreadyStarted)) = span.set_parent(context);
-        }
+        });
         Self { span, started: Instant::now(), attributes: attributes.into_iter().collect() }
     }
 
     pub fn finish(self, duration: &Histogram<f64>, status: Option<StringValue>, failure: Option<(StringValue, Cow<'static, str>)>) {
-        let (Self { span, started, mut attributes }, (kind, description)) = (self, failure.unzip());
+        let (Self { span, started, attributes }, (kind, description)) = (self, failure.unzip());
         span.record(RPC_RESPONSE_STATUS_CODE, status.as_ref().map(StringValue::as_str)).record(ERROR_TYPE, kind.as_ref().map(StringValue::as_str));
-        if let Some(description) = description {
-            span.set_status(Status::error(description));
-        }
-        attributes.extend(iter::chain(status.map(|code| KeyValue::new(RPC_RESPONSE_STATUS_CODE, code)), kind.map(|kind| KeyValue::new(ERROR_TYPE, kind))));
-        duration.record(started.elapsed().as_secs_f64(), &attributes);
+        description.into_iter().for_each(|description| span.set_status(Status::error(description)));
+        let recorded = Vec::from_iter(iter::chain(attributes, iter::chain(status.map(|code| KeyValue::new(RPC_RESPONSE_STATUS_CODE, code)), kind.map(|kind| KeyValue::new(ERROR_TYPE, kind)))));
+        duration.record(started.elapsed().as_secs_f64(), &recorded);
     }
 }
 

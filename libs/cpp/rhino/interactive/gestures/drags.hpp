@@ -1,7 +1,10 @@
 #pragma once
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -71,6 +74,8 @@ struct Settings {
     std::vector<CRhinoObjRef> previews{};
     rasm_rhino_drag_flags flags{};
     int elevator{};
+
+    auto sets(rasm_rhino_drag_flags bit) const -> bool { return magic_enum::enum_flags_test(flags, bit); }
 };
 
 class Snap_exclusions {
@@ -95,13 +100,13 @@ struct Snap_mark {
 
 struct Pointer {
     ON_3dPoint point;
-    ON_Line ray;
-    ON_2dPoint screen;
+    ON_Line ray{};
+    ON_2dPoint screen{};
     std::optional<Snap_mark> snap{};
     std::optional<double> typed{};
-    std::optional<double> pressure;
+    std::optional<double> pressure{};
     scene::Clock::time_point at;
-    std::uint32_t modifiers;
+    std::uint32_t modifiers{};
 };
 
 struct Capture {
@@ -415,6 +420,12 @@ auto drop(scene::List& list, Hold held, scene::Clock::time_point now, std::optio
 auto cancel(scene::List& list, Hold held, scene::Clock::time_point now) -> void;
 
 // --- [ROUTES]
+
+template <std::invocable Step>
+auto settle(Step& step) -> typename std::invoke_result_t<Step&>::value_type {
+    auto settled = std::invoke(step);
+    return settled ? *std::move(settled) : settle(step);
+}
 
 auto gizmo(scene::State& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 

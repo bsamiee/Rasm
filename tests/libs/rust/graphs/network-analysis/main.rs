@@ -1,4 +1,9 @@
+#![feature(default_field_values, iterator_try_collect)]
+
+use core::iter;
+
 use petgraph::EdgeType;
+use petgraph::data::{Element, FromElements as _};
 use petgraph::graph::{EdgeIndex, Graph, NodeIndex};
 use rasm_network_analysis::NetworkError;
 use typed_floats::InvalidNumber;
@@ -31,19 +36,12 @@ where
     W: Copy,
     Ty: EdgeType,
 {
-    let mut network = Graph::default();
-    for () in core::iter::repeat_n((), count) {
-        network.add_node(());
-    }
-    for &(left, right, weight) in edges {
-        network.add_edge(NodeIndex::new(left), NodeIndex::new(right), weight);
-    }
-    network
+    Graph::from_elements(iter::repeat_n(Element::Node { weight: () }, count).chain(edges.iter().map(|&(source, target, weight)| Element::Edge { source, target, weight })))
 }
 
 fn positive_graph<Ty>(count: usize, edges: &[(usize, usize, f64)]) -> Result<Graph<(), PositiveFinite, Ty>, InvalidNumber>
 where Ty: EdgeType {
-    let weighted = edges.iter().map(|&(left, right, weight)| Ok((left, right, PositiveFinite::new(weight)?))).collect::<Result<Vec<_>, InvalidNumber>>()?;
+    let weighted = edges.iter().map(|&(left, right, weight)| PositiveFinite::new(weight).map(|weight| (left, right, weight))).try_collect::<Vec<_>>()?;
     Ok(graph(count, &weighted))
 }
 

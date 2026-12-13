@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -187,7 +183,7 @@ auto draw_offscreen_cell(CRhinoDisplayPipeline& host, ON_Viewport projection, co
         engine.FlushAll();
         const auto before = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
         const auto enclosing = frame_serial(host);
-        // The SDK advances the shared serial when this detached pass draws inside the host frame.
+        // SDK advances the shared frame serial when this detached pass draws inside the host frame
         const boost::scope::scope_exit preserve_frame{[&host, before, enclosing] noexcept {
             const auto after = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
             composed_frame = after != before ? std::optional{Cell_frame{.pipeline = host.RuntimeSerialNumber(), .detached = after, .host = enclosing}} : composed_frame;
@@ -442,7 +438,7 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
 auto List_access::draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void {
     const auto result = scene::draw(*list, *state, pipeline, selection, now);
     std::ranges::for_each(
-        result ? std::nullopt : std::optional{result.error()}, [](Refusal reason) { os_log_error(OS_LOG_DEFAULT, "Rhino display list declined a draw (%u)", static_cast<unsigned int>(reason)); });
+        result ? std::nullopt : std::optional{result.error()}, [](Refusal reason) { os_log_error(OS_LOG_DEFAULT, "display list draw refused: %u", static_cast<unsigned int>(reason)); });
 }
 
 auto draw_list(State& state, rasm_rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, Refusal> {

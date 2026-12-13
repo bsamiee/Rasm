@@ -1,10 +1,11 @@
-#![feature(deref_patterns)]
+#![feature(deref_patterns, mut_restriction)]
 
 use core::cell::RefCell;
-use core::fmt::{self, Write as _};
+use core::fmt;
 use core::num::{ParseFloatError, ParseIntError, TryFromIntError};
 use core::str::FromStr;
-use core::{convert, iter};
+use core::{array, convert, iter};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
 
@@ -12,10 +13,9 @@ use data_encoding::{DecodeError, Encoding, HEXLOWER};
 use enum_map::EnumMap;
 use imagesize::{ImageError, ImageType};
 use indexmap::{IndexMap, IndexSet};
-use itertools::{Either, Itertools as _};
-use jiff::{Timestamp, civil};
+use itertools::Itertools as _;
 use newtype_uuid_macros::impl_typed_uuid_kinds;
-use nonempty_collections::{NEVec, nev};
+use nonempty_collections::NEVec;
 use sha2::digest::Output;
 use sha2::{Digest as _, Sha256};
 use url::Url;
@@ -25,7 +25,7 @@ use zip::result::ZipError;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZIP64_BYTES_THR, ZipArchive, ZipWriter};
 
-use self::xml::{Codec, Keyed, Reader, Simple, Upgrade, Writer, archive_error, codec, document, holds_text, normalized, required, resolve, stored, unique};
+use self::xml::{Codec, Keyed, Reader, Simple, Writer, archive_error, codec, document, holds_text, normalized, required, resolve, stored, unique};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,8 +38,6 @@ impl_typed_uuid_kinds! {
         DocumentReference = {},
     },
 }
-
-pub type DateTime = Either<Timestamp, civil::DateTime>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Display)]
 pub enum Guid {
@@ -105,7 +103,7 @@ pub struct Text(String);
 impl Simple for Text {
     fn decode(text: &str) -> Result<Self, BcfError> { Self::try_new(text) }
 
-    fn encode(&self) -> String { String::clone(self) }
+    fn encode(&self) -> Cow<'_, str> { Cow::Borrowed(self.as_str()) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Into)]
@@ -119,32 +117,32 @@ impl FromStr for IfcGuid {
     type Err = BcfError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s.len() != Self::LENGTH {
-            return s.parse().map(Self).map_err(|source| BcfError::Uuid { text: s.into(), source });
-        }
-        let mut input = [b'0'; 24];
-        input[2..].copy_from_slice(s.as_bytes());
-        let mut bytes = [0; 18];
-        IFC_GUID.decode_mut(&input, &mut bytes).map_err(|source| BcfError::Encoded { text: s.into(), alphabet: Alphabet::IfcGuid, source: source.error })?;
-        match bytes {
-            [0, 0, uuid @ ..] => Ok(Self(Uuid::from_bytes(uuid))),
-            _ => Err(BcfError::Constrained(Constraint::IfcGuid(s.into()))),
+        match s.as_bytes().as_array::<{ IfcGuid::LENGTH }>() {
+            None => s.parse().map(Self).map_err(|source| BcfError::Uuid { text: s.into(), source }),
+            Some(text) => {
+                let mut bytes = [0; 18];
+                IFC_GUID
+                    .decode_mut(&array::from_fn::<u8, 24, _>(|index| index.checked_sub(2).map_or(b'0', |at| text[at])), &mut bytes)
+                    .map_err(|source| BcfError::Encoded { text: s.into(), alphabet: Alphabet::IfcGuid, source: source.error })?;
+                match bytes {
+                    [0, 0, uuid @ ..] => Ok(Self(Uuid::from_bytes(uuid))),
+                    _ => Err(BcfError::Constrained(Constraint::IfcGuid(s.into()))),
+                }
+            }
         }
     }
 }
 
 impl fmt::Display for IfcGuid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut bytes = [0; 18];
-        bytes[2..].copy_from_slice(self.0.as_bytes());
-        IFC_GUID.encode_mut_str(&bytes, &mut [0; 24]).chars().skip(2).try_for_each(|symbol| f.write_char(symbol))
+        f.write_str(IFC_GUID.encode_mut_str(&array::from_fn::<u8, 18, _>(|index| index.checked_sub(2).map_or(0, |at| self.0.as_bytes()[at])), &mut [0; 24]).split_at(2).1)
     }
 }
 
 impl Simple for IfcGuid {
     fn decode(text: &str) -> Result<Self, BcfError> { text.parse() }
 
-    fn encode(&self) -> String { self.to_string() }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr)]
@@ -154,12 +152,10 @@ pub enum ImageFormat {
     Jpg,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, derive_more::AsRef)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
-    #[as_ref]
-    format: ImageFormat,
-    #[as_ref([u8])]
-    content: Box<[u8]>,
+    pub mut(self) format: ImageFormat,
+    pub mut(self) content: Box<[u8]>,
 }
 
 impl TryFrom<Box<[u8]>> for Image {
@@ -195,16 +191,12 @@ impl Codec for Image {
     fn present(xot: &Xot, node: Node) -> bool { holds_text(xot, node) }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, derive_more::AsRef)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Issues {
-    #[as_ref]
-    project: Option<Project>,
-    #[as_ref]
-    extensions: EnumMap<Extension, IndexSet<Text>>,
-    #[as_ref]
-    documents: IndexMap<DocumentUuid, Document>,
-    #[as_ref]
-    topics: IndexMap<TopicUuid, Topic>,
+    pub mut(self) project: Option<Project>,
+    pub mut(self) extensions: EnumMap<Extension, IndexSet<Text>>,
+    pub mut(self) documents: IndexMap<DocumentUuid, Document>,
+    pub mut(self) topics: IndexMap<TopicUuid, Topic>,
 }
 
 impl Issues {
@@ -314,6 +306,16 @@ pub enum Constraint {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+pub enum Placement {
+    #[display("repeats another entry name")]
+    Ambiguous,
+    #[display("is stored twice with different content")]
+    Conflicting,
+    #[display("escapes the archive root")]
+    Escaping,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub enum Alphabet {
     #[display("IfcGuid")]
     IfcGuid,
@@ -343,6 +345,8 @@ pub enum BcfError {
     Version { found: Box<str> },
     #[error("BCF entry {entry} is unreadable")]
     Archive { entry: Box<str>, source: ZipError },
+    #[error("BCF entry {entry} {placement}")]
+    Entry { entry: Box<str>, placement: Placement },
     #[error("BCF entry {entry} holds malformed XML")]
     Xml { entry: Box<str>, source: xot::Error },
     #[error("BCF entry {entry} holds {element} as {}", .text.as_deref().unwrap_or("nothing"))]
@@ -355,6 +359,10 @@ pub enum BcfError {
     Dangling { topic: TopicUuid, guid: Guid },
 }
 
+impl From<BcfError> for NEVec<BcfError> {
+    fn from(error: BcfError) -> Self { Self::new(error) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ARCHIVES]
@@ -362,16 +370,14 @@ pub enum BcfError {
 pub fn read<R>(stream: R) -> Result<Issues, NEVec<BcfError>>
 where R: Read + Seek {
     const UPGRADED_RELEASE: &str = "2.1";
-    let zip = ZipArchive::new(stream).map_err(|source| nev![archive_error(CENTRAL_DIRECTORY)(source)])?;
+    let zip = ZipArchive::new(stream).map_err(archive_error(CENTRAL_DIRECTORY))?;
     let entry_names = zip
         .file_names()
         .enumerate()
         .map(|(index, name)| name.map_err(archive_error(CENTRAL_DIRECTORY)).and_then(|raw| normalized(&raw).map(|clean| (clean.to_ascii_lowercase(), index))))
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
-    if let Some(entry) = entry_names.iter().map(|(entry, _)| entry).duplicates().next() {
-        return Err(nev![archive_error(entry)(ZipError::InvalidArchive("ambiguous archive entry name".into()))]);
-    }
+    entry_names.iter().map(|(entry, _)| entry).duplicates().next().map_or(Ok(()), |entry| Err(BcfError::Entry { entry: entry.as_str().into(), placement: Placement::Ambiguous }))?;
     let entries: IndexMap<_, _> = entry_names.into_iter().collect();
     let zip = RefCell::new(zip);
     let open = |entry: &str| -> Result<Box<[u8]>, ZipError> {
@@ -383,12 +389,12 @@ where R: Read + Seek {
         Ok(content.into_boxed_slice())
     };
     let found = required(document(&open, None, VERSION, |reader, root| reader.attribute::<Text>(root, &[], VERSION_ID)), VERSION.0).ok()?;
-    let upgraded = Upgrade::default();
+    let upgraded = RefCell::<IndexMap<DocumentUuid, Document>>::default();
     let upgrade = match found.as_str() {
-        RELEASE => None,
-        UPGRADED_RELEASE => Some(&upgraded),
-        _ => return Err(nev![BcfError::Version { found: found.into_inner().into_boxed_str() }]),
-    };
+        RELEASE => Ok(None),
+        UPGRADED_RELEASE => Ok(Some(&upgraded)),
+        _ => Err(BcfError::Version { found: found.into_inner().into_boxed_str() }),
+    }?;
     let markups = entries
         .keys()
         .filter(|name| name.split_once('/').is_some_and(|(_, file)| file == MARKUP.0))
@@ -416,25 +422,28 @@ where R: Read + Seek {
             Err(source) => Err(BcfError::Uri { text: schema.as_str().into(), source }),
         };
         parsed.map_or_else(Validated::fail, |root| {
-            let Some((document, simple_type, enumeration)) = root.and_then(|element| {
+            root.and_then(|element| {
                 let namespace = xot.namespace_for_name(xot.node_name(element)?);
                 Some((element, xot.name_ns("simpleType", namespace)?, xot.name_ns("enumeration", namespace)?))
-            }) else {
-                return Validated::Good(EnumMap::default());
-            };
-            EnumMap::from_fn(|kind| {
-                let [_, restricted] = names(kind);
-                xot.descendants(document)
-                    .filter(|&node| xot.node_name(node) == Some(simple_type) && xot.get_attribute(node, name) == Some(restricted))
-                    .flat_map(|node| xot.descendants(node))
-                    .filter(|&node| xot.node_name(node) == Some(enumeration))
-                    .filter_map(|node| xot.get_attribute(node, value))
-                    .map(|text| Validated::from(Text::try_new(text)))
-                    .collect::<Validated<IndexSet<_>, _>>()
-                    .map(|values| (kind, values))
             })
-            .into_values()
-            .collect()
+            .map_or_else(
+                || Validated::Good(EnumMap::default()),
+                |(document, simple_type, enumeration)| {
+                    EnumMap::from_fn(|kind| {
+                        let [_, restricted] = names(kind);
+                        xot.descendants(document)
+                            .filter(|&node| xot.node_name(node) == Some(simple_type) && xot.get_attribute(node, name) == Some(restricted))
+                            .flat_map(|node| xot.descendants(node))
+                            .filter(|&node| xot.node_name(node) == Some(enumeration))
+                            .filter_map(|node| xot.get_attribute(node, value))
+                            .map(|text| Validated::from(Text::try_new(text)))
+                            .collect::<Validated<IndexSet<_>, _>>()
+                            .map(|values| (kind, values))
+                    })
+                    .into_values()
+                    .collect()
+                },
+            )
         })
     };
     let project_info = document(&open, upgrade, PROJECT_INFO, |reader, root| {
@@ -471,7 +480,7 @@ where W: Write + Seek {
         let key = entry.to_ascii_lowercase();
         match written.borrow_mut().insert(key, held) {
             Some(previous) if previous == held => Ok(()),
-            Some(_) => Err(archive_error(entry)(ZipError::InvalidArchive("duplicate archive entry with conflicting content".into()))),
+            Some(_) => Err(BcfError::Entry { entry: entry.into(), placement: Placement::Conflicting }),
             None => {
                 let large = u64::try_from(content.len()).map_err(|source| BcfError::Size { entry: entry.into(), source })? >= ZIP64_BYTES_THR;
                 let mut archive = zip.borrow_mut();
@@ -505,16 +514,11 @@ where W: Write + Seek {
             listed[kind].insert(value.clone());
             listed
         });
-    if predefined.values().any(|values| !values.is_empty()) {
-        stored(&store, EXTENSIONS, |writer, root| predefined.write(writer, root))?;
-    }
-    if let Some(info) = project {
-        stored(&store, PROJECT_INFO, |writer, root| writer.element(root, &[], PROJECT, info))?;
-    }
-    if !documents.is_empty() {
-        directory(DOCUMENTS)?;
-        stored(&store, DOCUMENT_INFO, |writer, root| writer.keyed(root, &[DOCUMENTS], DOCUMENT, None, documents))?;
-    }
+    predefined.values().any(|values| !values.is_empty()).then(|| stored(&store, EXTENSIONS, |writer, root| predefined.write(writer, root))).transpose()?;
+    project.iter().try_for_each(|info| stored(&store, PROJECT_INFO, |writer, root| writer.element(root, &[], PROJECT, info)))?;
+    (!documents.is_empty())
+        .then(|| directory(DOCUMENTS).and_then(|()| stored(&store, DOCUMENT_INFO, |writer, root| writer.keyed(root, &[DOCUMENTS], DOCUMENT, None, documents))))
+        .transpose()?;
     topics.iter().try_for_each(|(guid, topic)| {
         let folder = guid.to_string();
         directory(&folder)?;
@@ -560,16 +564,14 @@ const fn names(kind: Extension) -> [&'static str; 2] {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod xml;
-
 mod markup;
 mod visualization;
+mod xml;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use markup::{BimSnippet, Comment, DocumentReference, File, Remark, Resource, Target, Topic, Viewpoint, newest};
+pub use markup::{BimSnippet, Comment, DocumentReference, File, Resource, Topic, Viewpoint, newest};
 pub use uuid::Uuid;
 pub use visualization::{
-    AspectRatio, Bitmap, Camera, ClippingPlane, Coloring, Component, Components, FieldOfView, Line, Presentation, Projection, Reference, ViewSetupHint, Visibility, Visualization, presentation,
-    visibility,
+    AspectRatio, Bitmap, Camera, ClippingPlane, Coloring, Component, Components, FieldOfView, Line, Presentation, Projection, ViewSetupHint, Visibility, Visualization, presentation, visibility,
 };

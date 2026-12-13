@@ -14,20 +14,15 @@ use crate::{Failure, graph};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn catchment() -> Catchment { Catchment { radius: None, tolerance: None, direction: Direction::Outgoing } }
+const CATCHMENT: Catchment = Catchment { .. };
 
-fn convergence() -> Convergence { Convergence { max_iter: NonZero::new(1000), tol: Some(as_const!(StrictlyPositiveFinite, 1.0e-12)) } }
+const CONVERGENCE: Convergence = Convergence { max_iter: NonZero::new(1000), tol: Some(as_const!(StrictlyPositiveFinite, 1.0e-12)) };
 
 #[track_caller]
 fn assert_scores(actual: &BTreeMap<NodeIndex, Centrality>, expected: &[[f64; 4]]) {
     assert_eq!(actual.keys().copied().collect::<Vec<_>>(), Vec::from_fn(expected.len(), NodeIndex::new));
-    for (index, &[reach, farness, gravity, betweenness]) in expected.iter().enumerate() {
-        let got = actual[&NodeIndex::new(index)];
-        assert_abs_diff_eq!(got.reach, reach, epsilon = 1.0e-12);
-        assert_abs_diff_eq!(got.farness, farness, epsilon = 1.0e-12);
-        assert_abs_diff_eq!(got.gravity, gravity, epsilon = 1.0e-12);
-        assert_abs_diff_eq!(got.betweenness, betweenness, epsilon = 1.0e-12);
-    }
+    let got = actual.values().flat_map(|got| [got.reach, got.farness, got.gravity, got.betweenness]).collect::<Vec<_>>();
+    assert_abs_diff_eq!(got.as_slice(), expected.as_flattened(), epsilon = 1.0e-12);
 }
 
 #[rstest]
@@ -36,7 +31,7 @@ fn assert_scores(actual: &BTreeMap<NodeIndex, Centrality>, expected: &[[f64; 4]]
 #[case::cycle(&[(0, 1), (1, 2), (2, 3), (3, 0)], &[[3.0, 4.0, 2.5, 0.5]; 4])]
 fn geodesic_matches_analytical_undirected_brandes_scores(#[case] edges: &[(usize, usize)], #[case] expected: &[[f64; 4]]) -> Result<(), Failure> {
     let network = graph::<_, Undirected>(expected.len(), &edges.iter().map(|&(left, right)| (left, right, 1_u16)).collect::<Vec<_>>());
-    let actual = geodesic(&network, network.node_indices(), |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |_| PositiveFinite::from(1_u16), f64::recip, catchment())?;
+    let actual = geodesic(&network, network.node_indices(), |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |_| PositiveFinite::from(1_u16), f64::recip, CATCHMENT)?;
     assert_scores(&actual, expected);
     Ok(())
 }
@@ -44,7 +39,7 @@ fn geodesic_matches_analytical_undirected_brandes_scores(#[case] edges: &[(usize
 #[test]
 fn diamond_splits_directed_betweenness_equally_between_two_shortest_paths() -> Result<(), Failure> {
     let network = graph::<_, Directed>(4, &[(0, 1, 1_u16), (0, 2, 1_u16), (1, 3, 1_u16), (2, 3, 1_u16)]);
-    let actual = geodesic(&network, network.node_indices(), |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |_| PositiveFinite::from(1_u16), f64::recip, catchment())?;
+    let actual = geodesic(&network, network.node_indices(), |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |_| PositiveFinite::from(1_u16), f64::recip, CATCHMENT)?;
     assert_scores(&actual, &[[3.0, 4.0, 2.5, 0.0], [1.0, 1.0, 1.0, 0.5], [1.0, 1.0, 1.0, 0.5], [0.0; 4]]);
     Ok(())
 }
@@ -52,11 +47,9 @@ fn diamond_splits_directed_betweenness_equally_between_two_shortest_paths() -> R
 #[test]
 fn eigenvector_of_star_satisfies_unit_norm_and_analytic_eigenpair() -> Result<(), Failure> {
     let network = graph::<_, Undirected>(5, &[(0, 1, 1_u16), (0, 2, 1_u16), (0, 3, 1_u16), (0, 4, 1_u16)]);
-    let scores = eigenvector(&network, |edge| PositiveFinite::from(*edge.weight()), Direction::Outgoing, convergence())?;
+    let scores = eigenvector(&network, |edge| PositiveFinite::from(*edge.weight()), Direction::Outgoing, CONVERGENCE)?;
     assert_abs_diff_eq!(scores[&NodeIndex::new(0)], 0.5_f64.sqrt(), epsilon = 1.0e-10);
-    for node in (1..5).map(NodeIndex::new) {
-        assert_abs_diff_eq!(scores[&node], 0.125_f64.sqrt(), epsilon = 1.0e-10);
-    }
+    (1..5).map(NodeIndex::new).for_each(|node| assert_abs_diff_eq!(scores[&node], 0.125_f64.sqrt(), epsilon = 1.0e-10));
     Ok(())
 }
 
@@ -65,11 +58,9 @@ fn eigenvector_of_star_satisfies_unit_norm_and_analytic_eigenpair() -> Result<()
 #[case::outgoing(Direction::Outgoing, [1.64, 3.2, 4.0])]
 fn katz_matches_triangular_linear_system(#[case] direction: Direction, #[case] expected: [f64; 3]) -> Result<(), Failure> {
     let network = graph::<_, Directed>(3, &[(0, 1, 2_u16), (1, 2, 3_u16)]);
-    let scores = katz(&network, |edge| PositiveFinite::from(*edge.weight()), |node| PositiveFinite::from([1_u16, 2, 4][node.index()]), as_const!(PositiveFinite, 0.1), direction, convergence())?;
+    let scores = katz(&network, |edge| PositiveFinite::from(*edge.weight()), |node| PositiveFinite::from([1_u16, 2, 4][node.index()]), as_const!(PositiveFinite, 0.1), direction, CONVERGENCE)?;
     let norm = expected.iter().map(|value| value * value).sum::<f64>().sqrt();
-    for (node, value) in expected.into_iter().enumerate() {
-        assert_abs_diff_eq!(scores[&NodeIndex::new(node)], value / norm, epsilon = 1.0e-10);
-    }
+    expected.into_iter().enumerate().for_each(|(node, value)| assert_abs_diff_eq!(scores[&NodeIndex::new(node)], value / norm, epsilon = 1.0e-10));
     Ok(())
 }
 
@@ -87,7 +78,7 @@ fn power_iterations_report_requested_convergence_limit() {
 fn geodesic_weights_destination_metrics_and_origin_to_destination_betweenness() -> Result<(), Failure> {
     let network = graph::<_, Directed>(3, &[(0, 1, 2_u16), (1, 2, 3_u16)]);
     let actual =
-        geodesic(&network, [NodeIndex::new(0)], |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |node| PositiveFinite::from([2_u16, 3, 5][node.index()]), f64::recip, catchment())?;
+        geodesic(&network, [NodeIndex::new(0)], |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |node| PositiveFinite::from([2_u16, 3, 5][node.index()]), f64::recip, CATCHMENT)?;
     assert_scores(&actual, &[[8.0, 31.0, 2.5, 0.0], [0.0, 0.0, 0.0, 10.0], [0.0; 4]]);
     Ok(())
 }

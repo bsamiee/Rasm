@@ -76,8 +76,8 @@ pub fn solid(evaluation: &Evaluation<'_>, kind: Lattice, cell: UnitCell, form: F
     Ok(tree.remap_affine(cell.phase)
         - (0..=resolution.get())
             .map(|knot| (knot, levels.quantile(f64::from(knot) / f64::from(count)).cast::<f32>()))
-            .tuple_windows()
-            .fold(Tree::constant(base), |graded, ((knot, low), (_, high))| graded + (high - low) * (scaled.clone() - f32::from(knot)).max(0.0_f32).min(1.0_f32)))
+            .array_windows()
+            .fold(Tree::constant(base), |graded, [(knot, low), (_, high)]| graded + (high - low) * (scaled.clone() - f32::from(knot)).max(0.0_f32).min(1.0_f32)))
 }
 
 #[must_use]

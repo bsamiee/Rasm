@@ -32,14 +32,14 @@ fn influence_matches_independent_deleted_row_normal_equations() -> Result<(), Fa
     let (_, estimate) = fit(&observations(&x, &y, None)?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { .. }, (None, None))?;
     let readings = influence(&estimate)?;
     let (press, cook): (Vec<_>, Vec<_>) = (0..5)
-        .map(|deleted| {
+        .map(|deleted| -> Result<_, Failure> {
             let retained = design.clone().remove_row(deleted);
             let observed = target.clone().remove_row(deleted);
             let deleted_fit = (&retained.transpose() * &retained).lu().solve(&(&retained.transpose() * observed)).ok_or(Failure::Singular)?;
             let difference = &theta - &deleted_fit;
             Ok(((y[deleted] - (design.row(deleted) * deleted_fit)[0]).powi(2), difference.dot(&(&gram * &difference)) / (2.0 * mse)))
         })
-        .collect::<Result<Vec<_>, Failure>>()?
+        .try_collect::<Vec<_>>()?
         .into_iter()
         .unzip();
     assert_abs_diff_eq!(readings[0].press, press.iter().sum::<f64>(), epsilon = 1.0e-11);
@@ -53,7 +53,7 @@ fn influence_matches_independent_deleted_row_normal_equations() -> Result<(), Fa
 #[test]
 fn deleting_unit_leverage_row_that_carries_entire_rank_is_refused() -> Result<(), Failure> {
     let (_, estimate) = fit(&observations(&[1.0, 0.0, 0.0], &[0.0; 3], None)?, DMatrix::from_element(1, 1, 1), Options { .. }, (None, None))?;
-    assert_abs_diff_eq!(estimate.leverage()[0], 1.0, epsilon = 1.0e-15);
+    assert_abs_diff_eq!(estimate.leverage[0], 1.0, epsilon = 1.0e-15);
     assert_matches!(influence(&estimate), Err(errors) if matches!(errors.first(), RegressionError::Influence { response: 0, point: 0 }));
     Ok(())
 }

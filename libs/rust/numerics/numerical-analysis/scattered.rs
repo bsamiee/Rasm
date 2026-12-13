@@ -6,7 +6,7 @@ use faer::linalg::cholesky::llt::factor::LltError;
 use faer::linalg::solvers::{Llt, Solve as _};
 use faer::{MatMut, MatRef, Side};
 use itertools::{Itertools as _, izip};
-use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView, Dyn, MatrixView2xX, Point2, U1, convert};
+use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView, Dyn, MatrixView2xX, Point2, U1};
 use nonempty_collections::NEVec;
 use rayon::iter::{IndexedParallelIterator as _, ParallelIterator as _};
 use spade::handles::{FixedVertexHandle, VertexHandle};
@@ -17,12 +17,6 @@ use validated::Validated;
 use crate::{AnalysisError, Breakdown, Input, Observations, Polynomial, Prediction, design, finite, refused_sites};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Delaunay = DelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>;
-
-pub type Constrained = ConstrainedDelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>;
-
-pub type Sites<'sites> = MatrixView2xX<'sites, f64, U1, Dyn>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interpolant {
@@ -66,26 +60,18 @@ pub struct Kriging {
     kernel: Kernel,
     nugget: f64,
     basis: DMatrix<f64>,
-    drift: Polynomial,
+    pub mut(self) drift: Polynomial,
     weights: DMatrix<f64>,
     factor: Llt<f64>,
     trend: Llt<f64>,
-    likelihood: f64,
-}
-
-impl Kriging {
-    #[must_use]
-    pub const fn drift(&self) -> &Polynomial { &self.drift }
-
-    #[must_use]
-    pub const fn likelihood(&self) -> f64 { self.likelihood }
+    pub mut(self) likelihood: f64,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TRIANGULATIONS]
 
-fn observations(sites: Sites<'_>, values: DVectorView<'_, f64>) -> Result<Vec<Observation>, NEVec<AnalysisError>> {
+fn observations(sites: MatrixView2xX<'_, f64, U1, Dyn>, values: DVectorView<'_, f64>) -> Result<Vec<Observation>, NEVec<AnalysisError>> {
     iter::once((values.len() == sites.ncols()).ok_or(AnalysisError::Shape { input: Input::Values, expected: sites.ncols(), found: values.len() }))
         .chain(refused_sites(&sites, |coordinate: &f64| matches!(spade::validate_coordinate(*coordinate), Ok(()) | Err(InsertionError::TooSmall))))
         .chain(finite(values.iter(), |point| AnalysisError::Value { index: vec![point] }))
@@ -94,22 +80,22 @@ fn observations(sites: Sites<'_>, values: DVectorView<'_, f64>) -> Result<Vec<Ob
     Ok(iter::zip(sites.column_iter(), values.iter()).enumerate().map(|(index, (site, &value))| Observation { position: Point2::new(site.x, site.y), index, value }).collect())
 }
 
-pub fn triangulate(sites: Sites<'_>, values: DVectorView<'_, f64>) -> Result<Delaunay, NEVec<AnalysisError>> {
-    DelaunayTriangulation::bulk_load_stable(observations(sites, values)?).map_err(|source| NEVec::new(AnalysisError::from(source)))
+pub fn triangulate(sites: MatrixView2xX<'_, f64, U1, Dyn>, values: DVectorView<'_, f64>) -> Result<DelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, NEVec<AnalysisError>> {
+    DelaunayTriangulation::bulk_load_stable(observations(sites, values)?).map_err(|source| AnalysisError::from(source).into())
 }
 
-pub fn constrain(sites: Sites<'_>, values: DVectorView<'_, f64>, breaklines: &[[usize; 2]]) -> Result<Constrained, NEVec<AnalysisError>> {
+pub fn constrain(sites: MatrixView2xX<'_, f64, U1, Dyn>, values: DVectorView<'_, f64>, breaklines: &[[usize; 2]]) -> Result<ConstrainedDelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, NEVec<AnalysisError>> {
     let points = sites.ncols();
     breaklines.iter().filter(|&&[from, to]| from == to || from >= points || to >= points).map(|&[from, to]| Err(AnalysisError::Breakline { from, to })).collect::<Validated<(), _>>().ok()?;
     let mut conflicts = Vec::new();
     let constrained = ConstrainedDelaunayTriangulation::try_bulk_load_cdt(observations(sites, values)?, breaklines.to_vec(), |edge| conflicts.push(edge))
-        .map_err(|source| NEVec::new(AnalysisError::from(source)))?;
+        .map_err(AnalysisError::from)?;
     let named = |vertex: usize| constrained.vertex(FixedVertexHandle::from_index(vertex)).data().index;
     conflicts.into_iter().map(|[from, to]| Err(AnalysisError::Breakline { from: named(from), to: named(to) })).collect::<Validated<(), _>>().ok()?;
     Ok(constrained)
 }
 
-fn query<S, M, I, A, F>(sites: Sites<'_>, init: I, answer: A, finite: F) -> Result<Vec<Option<M>>, NEVec<AnalysisError>>
+fn query<S, M, I, A, F>(sites: MatrixView2xX<'_, f64, U1, Dyn>, init: I, answer: A, finite: F) -> Result<Vec<Option<M>>, NEVec<AnalysisError>>
 where
     I: Fn() -> S + Send + Sync,
     A: Fn(&mut S, spade::Point2<f64>) -> Option<M> + Send + Sync,
@@ -136,7 +122,7 @@ where
     Ok(answers)
 }
 
-pub fn interpolate(triangulation: &Delaunay, sites: Sites<'_>, interpolant: Interpolant) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
+pub fn interpolate(triangulation: &DelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, sites: MatrixView2xX<'_, f64, U1, Dyn>, interpolant: Interpolant) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
     let value = |vertex: VertexHandle<'_, Observation>| vertex.data().value;
     let slopes = LazyLock::new(|| triangulation.natural_neighbor().estimate_gradients(value));
     query(
@@ -151,11 +137,11 @@ pub fn interpolate(triangulation: &Delaunay, sites: Sites<'_>, interpolant: Inte
     )
 }
 
-pub fn barycentric(triangulation: &Constrained, sites: Sites<'_>) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
+pub fn barycentric(triangulation: &ConstrainedDelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, sites: MatrixView2xX<'_, f64, U1, Dyn>) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
     query(sites, || triangulation.barycentric(), |barycentric, position| barycentric.interpolate(|vertex| vertex.data().value, position), |value: &f64| value.is_finite())
 }
 
-pub fn gradients(triangulation: &Delaunay, sites: Sites<'_>) -> Result<Vec<Option<[f64; 2]>>, NEVec<AnalysisError>> {
+pub fn gradients(triangulation: &DelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, sites: MatrixView2xX<'_, f64, U1, Dyn>) -> Result<Vec<Option<[f64; 2]>>, NEVec<AnalysisError>> {
     let slope = triangulation.natural_neighbor().estimate_gradients(|vertex: VertexHandle<'_, Observation>| vertex.data().value);
     query(
         sites,
@@ -241,17 +227,17 @@ pub fn krige(
     });
     let factor = MatRef::from_column_major_slice(covariance.as_slice(), points, points)
         .llt(Side::Lower)
-        .map_err(|LltError::NonPositivePivot { index }| NEVec::new(AnalysisError::Point { breakdown: Breakdown::Kernel, point: index }))?;
+        .map_err(|LltError::NonPositivePivot { index }| AnalysisError::Point { breakdown: Breakdown::Kernel, point: index })?;
     let basis = design(&drift, &sites.as_view());
     let whitened = solved(&factor, basis.clone());
     let gram = basis.tr_mul(&whitened);
-    let trend = MatRef::from_column_major_slice(gram.as_slice(), terms, terms).llt(Side::Lower).map_err(|LltError::NonPositivePivot { index }| NEVec::new(AnalysisError::Drift { term: index }))?;
+    let trend = MatRef::from_column_major_slice(gram.as_slice(), terms, terms).llt(Side::Lower).map_err(|LltError::NonPositivePivot { index }| AnalysisError::Drift { term: index })?;
     let targets = values.transpose();
     let coefficients = solved(&trend, whitened.tr_mul(&targets));
     let lack = &targets - &basis * &coefficients;
     let weights = solved(&factor, lack.clone());
     let determinants = log_determinant(&factor) + log_determinant(&trend);
-    let likelihood = -0.5 * convert::<usize, f64>(targets.ncols()).mul_add(convert::<usize, f64>(points - terms).mul_add(TAU.ln(), determinants), lack.dot(&weights));
+    let likelihood = -0.5 * (targets.ncols() as f64).mul_add(((points - terms) as f64).mul_add(TAU.ln(), determinants), lack.dot(&weights));
     Ok(Kriging { sites: sites.clone(), lengths, variance, kernel, nugget, basis, drift: Polynomial { exponents: drift, coefficients }, weights, factor, trend, likelihood })
 }
 

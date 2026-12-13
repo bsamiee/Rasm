@@ -87,22 +87,11 @@ impl Crs {
     }
 
     pub fn factors(&self) -> Result<(Length, impl Fn(Point3<f64>) -> Result<Factors, SiteError> + use<>), SiteError> {
-        let unprojected = || SiteError::Unprojected { crs: self.clone() };
-        let linear = |unit: &Unit| match unit {
-            Unit::Predefined(PredefinedUnit::Metre) => Some(1.0),
-            Unit::Custom(CustomUnit { r#type: UnitType::LinearUnit, conversion_factor: Some(factor), .. }) => Some(f64::from(*factor)),
-            Unit::Predefined(PredefinedUnit::Degree | PredefinedUnit::Unity) | Unit::Custom(CustomUnit { .. }) => None,
-        };
-        let metres = |measure: &Measure| match measure {
-            Measure::Value(value) => Some(f64::from(*value)),
-            Measure::ValueAndUnit(ValueAndUnit { value, unit }) => linear(unit).map(|unit| f64::from(*value) * unit),
-        };
-        let mut definition = self.projjson(&self.proj()?)?;
-        let projected = loop {
-            definition = match definition {
-                crs::Crs::Projected(projected) => break *projected,
-                crs::Crs::Compound(compound) => compound.components.into_iter().next().ok_or_else(unprojected)?,
-                crs::Crs::Bound(bound) => bound.source_crs,
+        fn projected(definition: crs::Crs) -> Option<crs::ProjectedCrs> {
+            match definition {
+                crs::Crs::Projected(projected) => Some(*projected),
+                crs::Crs::Compound(compound) => become projected(compound.components.into_iter().next()?),
+                crs::Crs::Bound(bound) => become projected(bound.source_crs),
                 crs::Crs::Geodetic(_)
                 | crs::Crs::Vertical(_)
                 | crs::Crs::Engineering(_)
@@ -113,15 +102,27 @@ impl Crs {
                 | crs::Crs::DerivedVertical(_)
                 | crs::Crs::DerivedEngineering(_)
                 | crs::Crs::DerivedParametric(_)
-                | crs::Crs::DerivedTemporal(_) => return Err(unprojected()),
-            };
+                | crs::Crs::DerivedTemporal(_) => None,
+            }
+        }
+        let unprojected = || SiteError::Unprojected { crs: self.clone() };
+        let linear = |unit: &Unit| match unit {
+            Unit::Predefined(PredefinedUnit::Metre) => Some(1.0),
+            Unit::Custom(CustomUnit { r#type: UnitType::LinearUnit, conversion_factor: Some(factor), .. }) => Some(f64::from(*factor)),
+            Unit::Predefined(PredefinedUnit::Degree | PredefinedUnit::Unity) | Unit::Custom(CustomUnit { .. }) => None,
         };
+        let metres = |measure: &Measure| match measure {
+            Measure::Value(value) => Some(f64::from(*value)),
+            Measure::ValueAndUnit(ValueAndUnit { value, unit }) => linear(unit).map(|unit| f64::from(*value) * unit),
+        };
+        let projected = projected(self.projjson(&self.proj()?)?).ok_or_else(unprojected)?;
         let ellipsoid = match (&projected.base_crs.datum, &projected.base_crs.datum_ensemble) {
-            (Some(GeodeticDatum::GeodeticReferenceFrame(datum)), _) => &datum.ellipsoid,
-            (Some(GeodeticDatum::DynamicGeodeticReferenceFrame(datum)), _) => &datum.ellipsoid,
-            (None, Some(DatumEnsemble { ellipsoid: Some(ellipsoid), .. })) => ellipsoid,
-            (None, None | Some(DatumEnsemble { ellipsoid: None, .. })) => return Err(unprojected()),
-        };
+            (Some(GeodeticDatum::GeodeticReferenceFrame(datum)), _) => Some(&datum.ellipsoid),
+            (Some(GeodeticDatum::DynamicGeodeticReferenceFrame(datum)), _) => Some(&datum.ellipsoid),
+            (None, Some(DatumEnsemble { ellipsoid: Some(ellipsoid), .. })) => Some(ellipsoid),
+            (None, None | Some(DatumEnsemble { ellipsoid: None, .. })) => None,
+        }
+        .ok_or_else(unprojected)?;
         let (major, flattening) = match ellipsoid {
             Ellipsoid::InverseFlattening(FlattenedEllipsoid { semi_major_axis, inverse_flattening, .. }) => metres(semi_major_axis).map(|major| (major, f64::from(*inverse_flattening).recip())),
             Ellipsoid::SemiMinorAxis(TwoAxisEllipsoid { semi_major_axis, semi_minor_axis, .. }) =>

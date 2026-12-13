@@ -104,14 +104,19 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
             ),
             count,
         ),
-        proptest::collection::vec(proptest::option::weighted(0.35, (proptest::bool::ANY, proptest::bool::ANY, -5_i64..=5)), count * count.saturating_sub(1) / 2),
+        proptest::collection::vec(
+            proptest::option::weighted(
+                0.35,
+                (proptest::array::uniform2((0..<<Event as enum_map::Enum>::Array<()> as enum_map::Array>::LENGTH).prop_map(<Event as enum_map::Enum>::from_usize)), -5_i64..=5),
+            ),
+            count * count.saturating_sub(1) / 2,
+        ),
         proptest::collection::vec(proptest::bool::weighted(0.15), count),
     ))]
-    (start, deadline, durations, constraints, links, holes): (i64, Option<i64>, Vec<i64>, Vec<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)>, Vec<Option<(bool, bool, i64)>>, Vec<bool>),
+    (start, deadline, durations, constraints, links, holes): (i64, Option<i64>, Vec<i64>, Vec<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)>, Vec<Option<([Event; 2], i64)>>, Vec<bool>),
 ) {
-    let event = |finish: bool| if finish { Event::Finish } else { Event::Start };
     let pairs = (0..durations.len()).flat_map(|source| (source + 1..durations.len()).map(move |target| (source, target)));
-    let all_linked: Vec<_> = pairs.zip(&links).filter_map(|(pair, link)| link.map(|(from, to, lag)| (pair, Precedence { predecessor: event(from), successor: event(to), lag }))).collect();
+    let all_linked: Vec<_> = pairs.zip(&links).filter_map(|(pair, link)| link.map(|([predecessor, successor], lag)| (pair, Precedence { predecessor, successor, lag }))).collect();
     let mut graph = StableDiGraph::<usize, Precedence<i64>>::new();
     let (all_nodes, dropped): (Vec<_>, Vec<_>) = holes
         .iter()
@@ -121,9 +126,9 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
             (graph.add_node(idx), dummy)
         })
         .unzip();
-    for dummy in dropped.into_iter().flatten() {
+    dropped.into_iter().flatten().for_each(|dummy| {
         graph.remove_node(dummy);
-    }
+    });
     let edges: Vec<_> = all_linked.iter().map(|&((source, target), precedence)| graph.add_edge(all_nodes[source], all_nodes[target], precedence)).collect();
     let network = evaluation(graph)?;
     let bound_map = |idx: &usize| {
@@ -139,28 +144,28 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
         Event::Start => node_start,
         Event::Finish => node_start + durations[node],
     };
-    let mut early = vec![start; durations.len()];
-    for node in 0..durations.len() {
+    let early = (0..durations.len()).fold(Vec::new(), |early: Vec<i64>, node| {
         let (es, _, ef, _) = constraints[node];
-        early[node] = iter::chain(es, ef.map(|finish| finish - durations[node]))
+        let date = iter::chain(es, ef.map(|finish| finish - durations[node]))
             .chain(all_linked.iter().filter(|((_, target), _)| *target == node).map(|&((source, _), prec)| at(early[source], source, prec.predecessor) + prec.lag - at(0, node, prec.successor)))
             .fold(start, i64::max);
-    }
+        early.into_iter().chain([date]).collect()
+    });
     let completion = (0..durations.len()).map(|node| early[node] + durations[node]).max();
     let close = deadline.unwrap_or_else(|| completion.unwrap_or(start));
     let expected_makespan = completion.map_or(0, |finish| finish - start);
-    let mut late = vec![close; durations.len()];
-    for node in (0..durations.len()).rev() {
+    let late = (0..durations.len()).rev().fold(Vec::new(), |later: Vec<i64>, node| {
         let (_, ls, _, lf) = constraints[node];
-        late[node] = iter::chain(ls.map(|bound| bound + durations[node]), lf)
+        let date = iter::chain(ls.map(|bound| bound + durations[node]), lf)
             .chain(
                 all_linked
                     .iter()
                     .filter(|((source, _), _)| *source == node)
-                    .map(|&((_, target), prec)| at(late[target] - durations[target], target, prec.successor) - prec.lag + durations[node] - at(0, node, prec.predecessor)),
+                    .map(|&((_, target), prec)| at(later[target - node - 1] - durations[target], target, prec.successor) - prec.lag + durations[node] - at(0, node, prec.predecessor)),
             )
             .fold(close, i64::min);
-    }
+        iter::chain([date], later).collect()
+    });
     let floats: Vec<[i64; 2]> = all_linked
         .iter()
         .map(|&((source, target), prec)| {
