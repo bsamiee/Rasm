@@ -2,7 +2,6 @@
 
 from argparse import ArgumentParser
 from importlib import import_module
-from os import environ
 from pathlib import Path
 from shutil import copyfile
 from sys import stdout
@@ -128,7 +127,7 @@ def _verify(path: Path, artifacts: Path, expected: StoredPixels, actual: StoredP
 def _main() -> None:
     parser = ArgumentParser()
     parser.add_argument("--frame", action="append", nargs=4, required=True, metavar=("PNG", "EXR", "RHINO_RGBA", "PHASE"))
-    parser.add_argument("--artifacts", type=Path, default=Path(environ.get("ARTIFACTS_DIR", ".artifacts")) / "rhino" / "Darkroom.Installed.Tests")
+    parser.add_argument("--artifacts", type=Path, required=True)
     args = parser.parse_args()
     for png, exr, reference, phase in args.frame:
         png_path, exr_path, native_path = Path(png), Path(exr), Path(reference)

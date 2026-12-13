@@ -61,6 +61,7 @@ internal sealed class Desktop : IDisposable {
 
     public string Root => _scratch.FullName;
     public static string Workspace => Configured("RepositoryRoot");
+    public static string Frames => Configured("FrameArtifacts");
 
     private static async Task<string[]> InstallAsync(string home, string support, Version hostBuild, CancellationToken cancellation) {
         Directory.CreateDirectory(support);
@@ -333,8 +334,8 @@ internal sealed class Desktop : IDisposable {
     }
 
     private static string Distribution(string name, Version hostBuild) {
-        string folder = Path.Combine(Workspace, ".artifacts", "dotnet", "yak", name);
-        IOrderedEnumerable<IGrouping<Version, (string Path, Version Version)>> releases = Directory.GetFiles(folder, "*-rh*-mac.yak")
+        string folder = Path.Combine(Configured("PackagedArtifacts"), name);
+        IOrderedEnumerable<IGrouping<Version, (string Path, Version Version)>> releases = Directory.GetFiles(folder, "*-rh*-mac.yak", SearchOption.AllDirectories)
             .Select(static path => {
                 string release = Path.GetFileNameWithoutExtension(path).Split('-')[^2][2..];
                 Version version = Version.Parse(release.Contains('_', StringComparison.Ordinal) ? release.Replace('_', '.') : $"{release}.0");

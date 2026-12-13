@@ -50,7 +50,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
     private async Task VerifyFramesAsync(string root, string scene, string mode, string[] phases, CancellationToken cancellation) {
         Assert.Equal(phases.Length * 2, RenderedImages(root).Count());
         ProcessStartInfo probe = Desktop.StartInfo("uv", [
-            "run", "--isolated", "--locked", "--only-group", "media", "python", "-E", Path.Combine(AppContext.BaseDirectory, "rendered_frames.py"),
+            "run", "--isolated", "--locked", "--only-group", "media", "python", "-E", Path.Combine(AppContext.BaseDirectory, "rendered_frames.py"), "--artifacts", Desktop.Frames,
             .. phases.SelectMany((phase, frame) => new[] {
                 "--frame", Image(root, scene, frame, "png"), Image(root, scene, frame, "exr"),
                 Path.Combine(root, string.Create(CultureInfo.InvariantCulture, $"{mode}.{frame}.rgba")), phase,

@@ -58,6 +58,10 @@
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
     </Folder>
+    <Folder Name="/tests/e2e/" />
+    <Folder Name="/tests/e2e/rhino/">
+        <Project Path="tests/e2e/rhino/Darkroom/Darkroom.Installed.Tests.csproj" />
+    </Folder>
     <Folder Name="/tests/libs/" />
     <Folder Name="/tests/libs/dotnet/" />
     <Folder Name="/tests/libs/dotnet/drawing/">
@@ -108,7 +112,6 @@
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
-        <Project Path="tests/products/apps/rhino/Darkroom.Installed/Darkroom.Installed.Tests.csproj" />
         <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/developer/" />

@@ -3,9 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Reflection;
-#if HAS_RHINO_CYCLES
 using System.Runtime.CompilerServices;
-#endif
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -19,9 +17,6 @@ using Rhino.Render;
 using Rhino.Render.PostEffects;
 using Rhino.Runtime;
 using Rhino.UI;
-#if HAS_RHINO_CYCLES
-using RhinoCyclesCore.Core;
-#endif
 
 namespace Darkroom.Installed.Tests;
 
@@ -184,7 +179,6 @@ public static partial class Scene {
         }
 
         void PrepareMetal() {
-#if HAS_RHINO_CYCLES
             Guid cyclesId = PlugIn.IdFromName("RhinoCycles");
             Require(cyclesId != Guid.Empty && PlugIn.LoadPlugIn(cyclesId), "RhinoCycles could not be loaded in the scratch profile.");
             PlugIn cycles = PlugIn.Find(cyclesId) ?? throw new InvalidOperationException("RhinoCycles did not load.");
@@ -198,9 +192,6 @@ public static partial class Scene {
                 "A Cycles viewport could contaminate the render receipt.");
 
             PrepareMetalWhenReady(Render, ReportFailure);
-#else
-            throw new InvalidOperationException("Profiling requires the RhinoCycles assemblies from the installed Rhino app at build time.");
-#endif
         }
 
         void InitialRenderEnded(object? sender, CommandEventArgs args) {
@@ -402,31 +393,89 @@ public static partial class Scene {
         }
     }
 
-#if HAS_RHINO_CYCLES
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // --- [CYCLES]
+
+    private const string CyclesCore = "RhinoCyclesCore.Core.RcCore, RhinoCyclesCore";
+    private const string CyclesSettings = "RhinoCyclesCore.Settings.ApplicationAndDocumentSettings, RhinoCyclesCore";
+    private const string CyclesDevice = "ccl.Device, csycles";
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_It")]
+    [return: UnsafeAccessorType(CyclesCore)]
+    private static extern object Core([UnsafeAccessorType(CyclesCore)] object? owner);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_AllSettings")]
+    [return: UnsafeAccessorType(CyclesSettings)]
+    private static extern object AllSettings([UnsafeAccessorType(CyclesCore)] object core);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Initialised")]
+    private static extern bool Initialised([UnsafeAccessorType(CyclesCore)] object core);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_InitialisationFailed")]
+    private static extern bool InitialisationFailed([UnsafeAccessorType(CyclesCore)] object core);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CompileProcessError")]
+    private static extern bool CompileProcessError([UnsafeAccessorType(CyclesCore)] object core);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern string GetFormattedCompileLog([UnsafeAccessorType(CyclesCore)] object core);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "add_InitialisationCompleted")]
+    private static extern void AddInitialisationCompleted([UnsafeAccessorType(CyclesCore)] object core, EventHandler handler);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "remove_InitialisationCompleted")]
+    private static extern void RemoveInitialisationCompleted([UnsafeAccessorType(CyclesCore)] object core, EventHandler handler);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "add_DeviceKernelReady")]
+    private static extern void AddDeviceKernelReady([UnsafeAccessorType(CyclesCore)] object core, EventHandler handler);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "remove_DeviceKernelReady")]
+    private static extern void RemoveDeviceKernelReady([UnsafeAccessorType(CyclesCore)] object core, EventHandler handler);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_SkipPreview")]
+    private static extern void SetSkipPreview([UnsafeAccessorType(CyclesSettings)] object settings, bool value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_SelectedDeviceStr")]
+    private static extern void SetSelectedDevice([UnsafeAccessorType(CyclesSettings)] object settings, string value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_Devices")]
+    [return: UnsafeAccessorType("System.Collections.Generic.IEnumerable`1[[" + CyclesDevice + "]], System.Private.CoreLib")]
+    private static extern object Devices([UnsafeAccessorType(CyclesDevice)] object? owner);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IsMetal")]
+    private static extern bool IsMetal([UnsafeAccessorType(CyclesDevice)] object device);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_DeviceString")]
+    private static extern string DeviceString([UnsafeAccessorType(CyclesDevice)] object device);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_NiceName")]
+    private static extern string NiceName([UnsafeAccessorType(CyclesDevice)] object device);
+
+    [MethodImpl(MethodImplOptions.NoInlining)] // Binds the RhinoCycles accessors only after the scratch profile has loaded RhinoCycles
     private static void PrepareMetalWhenReady(Action render, Action<string> failed) {
-        RcCore core = RcCore.It;
-        core.AllSettings.SkipPreview = true;
+        object core = Core(owner: null);
+        object settings = AllSettings(core);
+        MethodInfo deviceReady = core.GetType().GetMethod("IsDeviceReady") ?? throw new MissingMethodException(CyclesCore, "IsDeviceReady"); // Returns a value tuple over ccl.Device, which UnsafeAccessorType cannot name
+        SetSkipPreview(settings, value: true);
         int pending = 1;
-        core.InitialisationCompleted += Changed;
-        core.DeviceKernelReady += Changed;
+        AddInitialisationCompleted(core, Changed);
+        AddDeviceKernelReady(core, Changed);
         RhinoApp.Idle += Ready;
 
         void Changed(object? _, EventArgs __) => Volatile.Write(ref pending, 1);
 
         void Ready(object? _, EventArgs __) {
             try {
-                if (core.InitialisationFailed || core.CompileProcessError) {
+                if (InitialisationFailed(core) || CompileProcessError(core)) {
                     Finish();
-                    failed(core.GetFormattedCompileLog());
-                } else if (Interlocked.Exchange(ref pending, 0) is not 0 && core.Initialised) {
-                    if (ccl.Device.Devices.FirstOrDefault(static device => device.IsMetal) is not { } metal) {
+                    failed(GetFormattedCompileLog(core));
+                } else if (Interlocked.Exchange(ref pending, 0) is not 0 && Initialised(core)) {
+                    if (((IEnumerable<object>)Devices(owner: null)).FirstOrDefault(IsMetal) is not { } metal) {
                         Finish();
                         failed("RhinoCycles did not enumerate a Metal render device.");
-                    } else if (core.IsDeviceReady(metal) is (true, var actual)) {
+                    } else if (deviceReady.Invoke(core, BindingFlags.DoNotWrapExceptions, binder: null, [metal], CultureInfo.InvariantCulture) is (true, { } actual)) {
                         Finish();
-                        core.AllSettings.SelectedDeviceStr = actual.DeviceString;
-                        ProfileLine(CyclesDevicePrefix + actual.NiceName);
+                        SetSelectedDevice(settings, DeviceString(actual));
+                        ProfileLine(CyclesDevicePrefix + NiceName(actual));
                         render();
                     }
                 }
@@ -438,11 +487,10 @@ public static partial class Scene {
 
         void Finish() {
             RhinoApp.Idle -= Ready;
-            core.InitialisationCompleted -= Changed;
-            core.DeviceKernelReady -= Changed;
+            RemoveInitialisationCompleted(core, Changed);
+            RemoveDeviceKernelReady(core, Changed);
         }
     }
-#endif
 
     private static bool HostFailure(Exception error) =>
         error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException
