@@ -5,12 +5,6 @@
         <Description>Tests of Rasm.Testing fixtures</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Test Applications">
-        <OutputType>Exe</OutputType>
-        <IsTestApplication>true</IsTestApplication>
-        <IsTestProject>true</IsTestProject>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">

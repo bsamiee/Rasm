@@ -4,14 +4,15 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Test Applications">
-        <OutputType>Exe</OutputType>
-        <IsTestApplication>true</IsTestApplication>
-        <IsTestProject>true</IsTestProject>
+        <IsTestApplication>$(MSBuildProjectName.EndsWith('.Tests'))</IsTestApplication>
+        <IsTestProject>$(IsTestApplication)</IsTestProject>
+        <OutputType Condition="'$(IsTestApplication)' == 'true' or $(MSBuildProjectName.EndsWith('.Benchmarks'))">Exe</OutputType>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino for Mac" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
-        <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
-        <RhinoApplication Condition="Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
-        <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
+    <PropertyGroup Label="Verify"> <!-- Verify reads these in its own targets alone, so a project without it carries them inert; properties cannot read the PackageReference list a narrower condition would need -->
+        <SolutionDir>$(RepositoryRoot)</SolutionDir>
+        <SolutionName>Workspace</SolutionName>
+        <Verify_SponsorshipExemption>OpenSource</Verify_SponsorshipExemption>
+        <Verify_SponsorshipExemptionUntil>2027-12</Verify_SponsorshipExemptionUntil>
     </PropertyGroup>
 </Project>

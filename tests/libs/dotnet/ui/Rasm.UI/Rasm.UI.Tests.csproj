@@ -5,13 +5,6 @@
         <Description>Headless Skia and state-machine tests of Rasm.UI</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Verify">
-        <SolutionDir>$(RepositoryRoot)</SolutionDir>
-        <SolutionName>Workspace</SolutionName>
-        <Verify_SponsorshipExemption>OpenSource</Verify_SponsorshipExemption>
-        <Verify_SponsorshipExemptionUntil>2027-12</Verify_SponsorshipExemptionUntil>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">

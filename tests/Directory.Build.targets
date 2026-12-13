@@ -24,4 +24,18 @@
     <ItemGroup Label="Metal Validation" Condition="'$(IsTestApplication)' == 'true' and '$(MetalValidation)' == 'true'">
         <RuntimeEnvironmentVariable Include="MTL_DEBUG_LAYER;MTL_SHADER_VALIDATION;MTL_SHADER_VALIDATION_REPORT_TO_STDERR;MTL_SHADER_VALIDATION_ABORT_ON_FAULT" Value="1" />
     </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ReferencePlugInBody" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveProjectReferences" Condition="@(ProjectReference->AnyHaveMetadataValue('ResolvePlugInBody', 'true'))">
+        <ItemGroup>
+            <_PlugInBodyProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('ResolvePlugInBody', 'true'))" />
+        </ItemGroup>
+        <MSBuild Projects="@(_PlugInBodyProject)" Targets="GetPlugInBody" BuildInParallel="$(BuildInParallel)" Properties="%(_PlugInBodyProject.SetConfiguration); %(_PlugInBodyProject.SetPlatform); %(_PlugInBodyProject.SetTargetFramework)" RemoveProperties="%(_PlugInBodyProject.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)">
+            <Output TaskParameter="TargetOutputs" ItemName="_PlugInBody" />
+        </MSBuild>
+        <ItemGroup>
+            <Reference Include="@(_PlugInBody->'%(Filename)')" HintPath="%(_PlugInBody.FullPath)" ExternallyResolved="true" Private="true" />
+        </ItemGroup>
+    </Target>
 </Project>

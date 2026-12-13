@@ -23,10 +23,6 @@
 
     <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
-        <Reference Include="System.Windows.Forms" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll')">
-            <HintPath>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll</HintPath>
-            <Private>true</Private>
-        </Reference>
     </ItemGroup>
 
     <ItemGroup Label="Time">
@@ -66,17 +62,4 @@
         <SupportedPlatform Remove="@(SupportedPlatform)" />
         <SupportedPlatform Include="macOS" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="ResolveDarkroomBody" AfterTargets="ResolveProjectReferences" BeforeTargets="ResolveAssemblyReferences">
-        <ItemGroup>
-            <_BodyProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('ResolvePlugInBody', 'true'))" />
-        </ItemGroup>
-        <MSBuild Projects="@(_BodyProject)" Targets="GetPlugInBody"
-                Properties="%(_BodyProject.SetConfiguration);%(_BodyProject.SetPlatform);%(_BodyProject.SetTargetFramework)"
-                RemoveProperties="%(_BodyProject.GlobalPropertiesToRemove)">
-            <Output TaskParameter="TargetOutputs" ItemName="Reference" />
-        </MSBuild>
-    </Target>
 </Project>

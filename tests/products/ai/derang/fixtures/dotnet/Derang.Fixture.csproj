@@ -6,10 +6,10 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
-        <TargetFramework>net11.0</TargetFramework>
+        <TargetFramework>$(BundledNETCoreAppTargetFramework)</TargetFramework>
     </PropertyGroup>
 
     <PropertyGroup Label="Debuggee">
-        <IsTestApplication>false</IsTestApplication>
+        <OutputType>Exe</OutputType>
     </PropertyGroup>
 </Project>
