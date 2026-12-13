@@ -12,7 +12,7 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Planned = Schema.Struct({ build: Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })) }), preview: Schema.Struct({ command: Schema.String }) });
+const Planned = Schema.Struct({ build: Schema.Struct({ options: Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })) }) }), preview: Schema.Struct({ options: Schema.Struct({ command: Schema.String }) }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,9 +34,9 @@ it.beforeEach(({ workspace }) => {
 describe('@rasm/nx-vite under Windows path separators', () => {
     it('hands Nx and vite posix paths for a build into outputPath', async ({ workspace }) => {
         const graph = await workspace.graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
-        const { build, preview } = Schema.decodeUnknownSync(Planned)({ build: graph.nodes['web']?.data.targets?.['build']?.options, preview: graph.nodes['web']?.data.targets?.['preview']?.options });
+        const { build, preview } = Schema.decodeUnknownSync(Planned)(graph.nodes['web']?.data.targets);
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
-        expect([...build.commands.flatMap(Struct.get('command')), preview.command].filter((word) => word.includes('\\'))).toStrictEqual([]);
+        expect([...build.options.commands.flatMap(Struct.get('command')), preview.options.command].filter((word) => word.includes('\\'))).toStrictEqual([]);
     });
 });
