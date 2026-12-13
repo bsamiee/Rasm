@@ -162,7 +162,8 @@ public struct ActivityHeatmap: View {
         let inspectedCell = (pin ?? (showsHover && !suppressesPointerHover ? hovered : nil)).flatMap { target in cells.first { $0.date == target } }
         let plot = Chart {
             RectanglePlot(
-                cells, xStart: .value(weekLabel, \.start), xEnd: .value(weekLabel, \.end), y: .value(Text("Weekday", bundle: .module), \.weekday), height: .ratio(CGFloat(chartStyle.heatmap.cellFillRatio))
+                cells, xStart: .value(weekLabel, \.start), xEnd: .value(weekLabel, \.end), y: .value(Text("Weekday", bundle: .module), \.weekday),
+                height: .ratio(CGFloat(chartStyle.heatmap.cellFillRatio))
             ).foregroundStyle(\.color).accessibilityLabel(\.label).accessibilityValue(\.value)
 
             switch inspectedCell {

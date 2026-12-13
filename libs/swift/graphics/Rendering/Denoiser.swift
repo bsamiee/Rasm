@@ -273,7 +273,12 @@ private final class DenoiserRuntime: @unchecked Sendable {
         self.syncFn = syncFn
     }
 
-    deinit { _ = unsafe ownedHandle.map { handle in unsafe dlclose(handle) } }
+    deinit {
+        switch unsafe ownedHandle {
+        case let handle?: _ = unsafe dlclose(handle)
+        case nil: ()
+        }
+    }
 
     static func load(explicitURL: URL?) throws(RenderingError) -> DenoiserRuntime {
         switch explicitURL {
@@ -281,7 +286,7 @@ private final class DenoiserRuntime: @unchecked Sendable {
         case nil:
             try cachedDefault.withLock { held throws(RenderingError) in
                 switch held {
-                case let existing?: existing
+                case let existing?: return existing
                 case nil:
                     let loaded = try open(candidates: defaultCandidates())
                     held = loaded
@@ -306,7 +311,7 @@ private final class DenoiserRuntime: @unchecked Sendable {
                 }
             return unsafe opened.flatMap { image in
                 switch unsafe resolveSymbols(in: image.handle, owned: image.owned) {
-                case let runtime?: runtime
+                case let runtime?: return runtime
                 case nil:
                     _ = image.owned ? unsafe dlclose(image.handle) : 0
                     return nil
@@ -369,7 +374,12 @@ private final class DenoiserRuntime: @unchecked Sendable {
     }
 
     private func check(_ status: DenoiseStatus, error: OpaquePointer?) throws(RenderingError) {
-        defer { _ = error.map(errorDestroyFn) }
+        defer {
+            switch error {
+            case let error?: errorDestroyFn(error)
+            case nil: ()
+            }
+        }
         switch status {
         case .done: ()
         default:

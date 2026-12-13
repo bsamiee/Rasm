@@ -558,10 +558,16 @@ catalog:
     '@csstools/custom-function-parser': 2.0.0 # Spec-compliant CSS Functions 1 parser for @function signatures and arguments
     '@csstools/media-query-list-parser': 5.0.3 # Spec-compliant CSS Media Queries parser for @media, @custom-media, and if(media(...))
     '@csstools/selector-resolve-nested': 4.0.2 # Spec-compliant CSS Nesting selector resolution
+    '@csstools/stylelint-no-invalid-at-import-rules-when-bundling': 5.0.0
     '@double-great/stylelint-a11y': 3.8.4 # Stylelint accessibility rules for focus, reduced motion, and readable typography
+    '@e18e/eslint-plugin': 0.8.1
+    '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': 4.0.0
     '@oxlint/plugins': 1.97.0
     '@projectwallace/stylelint-plugin': 1.1.1
     eslint: 10.16.0 # Peer of the oxlint jsPlugins
+    eslint-plugin-de-morgan: 2.3.0
+    eslint-plugin-playwright: 2.12.2
+    eslint-plugin-regexp: 3.3.3
     knip: 6.55.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
     oxfmt: 0.82.0
     oxlint: 1.97.0

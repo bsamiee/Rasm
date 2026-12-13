@@ -1,7 +1,7 @@
 internal import Applications
 internal import Encoding
 internal import Foundation
-import Hosting
+internal import Hosting
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -100,10 +100,17 @@ nonisolated enum CodexProtocol {
         init(from decoder: any Decoder) throws(DecodingError) {
             (usedPercent, windowDurationMins, resetsAt) = try DecodingError.converting(at: decoder.codingPath) {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
-                return try (
-                    fields.decode(Int32.self, forKey: .usedPercent), (try? fields.decodeIfPresent(Int.self, forKey: .windowDurationMins)).flatMap { $0 > 0 ? $0 : nil },
-                    try? fields.decodeIfPresent(Int.self, forKey: .resetsAt)
-                )
+                let duration: Int? =
+                    switch Result(catching: { try fields.decodeIfPresent(Int.self, forKey: .windowDurationMins) }) {
+                    case .success(let minutes?) where minutes > 0: minutes
+                    default: nil
+                    }
+                let reset: Int? =
+                    switch Result(catching: { try fields.decodeIfPresent(Int.self, forKey: .resetsAt) }) {
+                    case .success(let timestamp): timestamp
+                    case .failure: nil
+                    }
+                return (try fields.decode(Int32.self, forKey: .usedPercent), duration, reset)
             }
         }
     }

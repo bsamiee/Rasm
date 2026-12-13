@@ -12,7 +12,8 @@ const isExport = Nodes.is('ExportAllDeclaration', 'ExportDefaultDeclaration', 'E
 const isEntry = (node: ESTree.Node): boolean => {
     const { parent } = node;
     const inGuard = parent?.type === 'IfStatement' && parent.consequent === node && parent.parent.type === 'Program';
-    return (inGuard && Nodes.isMainGuard(parent)) || (parent?.type === 'Program' && node.type === 'ExpressionStatement' && !parent.body.some(isExport)) || (!inGuard && parent !== null && parent.type !== 'Program' && isEntry(parent));
+    const atEnd = parent?.type === 'Program' && node.type === 'ExpressionStatement' && parent.body.at(-1) === node && !parent.body.some(isExport);
+    return (inGuard && Nodes.isMainGuard(parent)) || atEnd || (!inGuard && parent !== null && parent.type !== 'Program' && !Nodes.isCallable(node) && isEntry(parent));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

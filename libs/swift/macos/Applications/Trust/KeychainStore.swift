@@ -1,15 +1,18 @@
-package import CasePaths
 package import Foundation
 package import LocalAuthentication
 package import Security
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@CasePathable @dynamicMemberLookup package enum KeychainStore: Hashable, Sendable {
+package enum KeychainStore: Hashable, Sendable {
     // --- [TYPES]
 
     package enum Accessibility: CaseIterable, Hashable, Sendable {
-        case whenUnlocked, afterFirstUnlock, whenUnlockedThisDeviceOnly, afterFirstUnlockThisDeviceOnly, whenPasscodeSetThisDeviceOnly
+        case whenUnlocked
+        case afterFirstUnlock
+        case whenUnlockedThisDeviceOnly
+        case afterFirstUnlockThisDeviceOnly
+        case whenPasscodeSetThisDeviceOnly
 
         var constant: CFString {
             switch self {
@@ -30,8 +33,37 @@ package import Security
     }
 
     package enum InternetProtocol: CaseIterable, Hashable, Sendable {
-        case ftp, ftpAccount, http, irc, nntp, pop3, smtp, socks, imap, ldap, appleTalk, afp, telnet, ssh, ftps, https, httpProxy, httpsProxy, ftpProxy, smb, rtsp, rtspProxy, daap, eppc, ipp, nntps,
-            ldaps, telnets, imaps, ircs, pop3s
+        case ftp
+        case ftpAccount
+        case http
+        case irc
+        case nntp
+        case pop3
+        case smtp
+        case socks
+        case imap
+        case ldap
+        case appleTalk
+        case afp
+        case telnet
+        case ssh
+        case ftps
+        case https
+        case httpProxy
+        case httpsProxy
+        case ftpProxy
+        case smb
+        case rtsp
+        case rtspProxy
+        case daap
+        case eppc
+        case ipp
+        case nntps
+        case ldaps
+        case telnets
+        case imaps
+        case ircs
+        case pop3s
 
         var constant: CFString {
             switch self {
@@ -88,11 +120,6 @@ package import Security
     case dataProtection(accessGroup: String? = nil, synchronizable: Bool = false)
     case fileBased
 
-    package consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
-        try edit(&self)
-        return self
-    }
-
     // --- [OPERATIONS]
 
     package func read(_ item: Item, context: LAContext? = nil) throws(ApplicationError) -> Data? {
@@ -100,8 +127,7 @@ package import Security
     }
 
     package func accounts(forService service: String, context: LAContext? = nil) throws(ApplicationError) -> [String] {
-        let items: [[String: Any]]? = try matching(
-            [kSecClass: kSecClassGenericPassword, kSecAttrService: service], [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll], context: context)
+        let items: [[String: Any]]? = try matching([kSecClass: kSecClassGenericPassword, kSecAttrService: service], [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll], context: context)
         return (items ?? []).compactMap { item in item[kSecAttrAccount as String] as? String }.sorted()
     }
 
@@ -156,7 +182,7 @@ package import Security
         case (errSecSuccess, let value as Value): value
         case (errSecSuccess, _): throw .init(.invalidData)
         case (errSecItemNotFound, _): nil
-        case let (status, _): throw .init(security: status)
+        case (let status, _): throw .init(security: status)
         }
     }
 }

@@ -11,18 +11,58 @@ internal import Search
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum Attribute: String { case name, code, type, list, hidden, plural, inherits, extends, command }
+private enum Attribute: String {
+    case name
+    case code
+    case type
+    case list
+    case hidden
+    case plural
+    case inherits
+    case extends
+    case command
+}
 
-private enum Field: CodingKey { case name, code, parameters, types, list, enumerators, result, respondsTo, script, open }
+private enum Field: CodingKey {
+    case name
+    case code
+    case parameters
+    case types
+    case list
+    case enumerators
+    case result
+    case respondsTo
+    case script
+    case open
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ScriptingDictionary: Encodable, Sendable {
-    public enum Activation: Sendable { case preserveForeground, allow }
+    public enum Activation: Sendable {
+        case preserveForeground
+        case allow
+    }
 
     fileprivate enum Kind: String, CodingKey {
-        case dictionary, suite, command, `class`, enumeration, enumerator, property, contents, element, parameter, result, synonym, type
-        case classExtension = "class-extension", recordType = "record-type", valueType = "value-type", directParameter = "direct-parameter", respondsTo = "responds-to"
+        case dictionary
+        case suite
+        case command
+        case `class`
+        case enumeration
+        case enumerator
+        case property
+        case contents
+        case element
+        case parameter
+        case result
+        case synonym
+        case type
+        case classExtension = "class-extension"
+        case recordType = "record-type"
+        case valueType = "value-type"
+        case directParameter = "direct-parameter"
+        case respondsTo = "responds-to"
 
         var pluralSuffix: String? {
             switch self {
@@ -33,7 +73,14 @@ public struct ScriptingDictionary: Encodable, Sendable {
     }
 
     enum Primitive: String, CaseIterable, Sendable {
-        case any, alias, date, file, integer, specifier, text, type
+        case any
+        case alias
+        case date
+        case file
+        case integer
+        case specifier
+        case text
+        case type
         case fileSpecification = "file specification"
     }
 
@@ -95,6 +142,32 @@ public struct ScriptingDictionary: Encodable, Sendable {
             }
         }
 
+        private struct ParameterSummary: Encodable {
+            let name: String
+            let code: String
+            let types: [String]
+            let list: Bool
+            let enumerators: [Term]
+
+            init(_ parameter: Term) {
+                name = parameter.name
+                code = parameter.code.codeString
+                types = parameter.types.sorted().map(\.rawValue)
+                list = parameter.list
+                enumerators = parameter.members
+            }
+        }
+
+        private struct ResultSummary: Encodable {
+            let types: [String]
+            let list: Bool
+
+            init(_ reply: Term) {
+                types = reply.types.sorted().map(\.rawValue)
+                list = reply.list
+            }
+        }
+
         fileprivate static let language: [Self] = [
             Self(name: "get", eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEGetData), parameters: [.direct(([.primitive(.specifier)], false))]),
             Self(
@@ -117,20 +190,8 @@ public struct ScriptingDictionary: Encodable, Sendable {
                 var fields = encoder.container(keyedBy: Field.self)
                 try fields.encode(name, forKey: .name)
                 try fields.encode(code.codeString, forKey: .code)
-                var listed = fields.nestedUnkeyedContainer(forKey: .parameters)
-                try parameters.forEach { parameter in
-                    var row = listed.nestedContainer(keyedBy: Field.self)
-                    try row.encode(parameter.name, forKey: .name)
-                    try row.encode(parameter.code.codeString, forKey: .code)
-                    try row.encode(parameter.types.sorted().map(\.rawValue), forKey: .types)
-                    try row.encode(parameter.list, forKey: .list)
-                    try row.encode(parameter.members, forKey: .enumerators)
-                }
-                _ = try result.map { reply in
-                    var row = fields.nestedContainer(keyedBy: Field.self, forKey: .result)
-                    try row.encode(reply.types.sorted().map(\.rawValue), forKey: .types)
-                    try row.encode(reply.list, forKey: .list)
-                }
+                try fields.encode(parameters.map(ParameterSummary.init), forKey: .parameters)
+                try fields.encodeIfPresent(result.map(ResultSummary.init), forKey: .result)
             }
         }
     }
@@ -165,13 +226,9 @@ public struct ScriptingDictionary: Encodable, Sendable {
     private let scopes: [FourCharCode: (members: Scope, elements: Scope)]
     private let enumerations: [String: Scope]
 
-    public init(definition data: Data) throws(ApplicationError) {
-        try self.init(ApplicationError.catching { try XMLDocument(data: data, options: .documentXInclude) })
-    }
+    public init(definition data: Data) throws(ApplicationError) { try self.init(ApplicationError.catching { try XMLDocument(data: data, options: .documentXInclude) }) }
 
-    public init(contentsOf file: URL) throws(ApplicationError) {
-        try self.init(ApplicationError.catching { try XMLDocument(contentsOf: file, options: .documentXInclude) })
-    }
+    public init(contentsOf file: URL) throws(ApplicationError) { try self.init(ApplicationError.catching { try XMLDocument(contentsOf: file, options: .documentXInclude) }) }
 
     init?(ifPresent file: URL) throws(ApplicationError) {
         switch try ApplicationError.catching({ try file.ifPresent { try XMLDocument(contentsOf: file, options: .documentXInclude) } }) {
@@ -221,7 +278,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
             let parameters: [Term] = OrderedSet(element.elements(.parameter).compactMap(typed)).elements + element.elements(.directParameter).map { parameter in Term.direct(parameter.declared) }
             let result: Term? = element.elements(.result).first.map { reply in Term.direct(reply.declared) }
             return switch (element[.name], element.code(as: UInt64.self)) {
-            case let (name?, code?):
+            case (let name?, let code?):
                 Command(
                     name: name, eventClass: AEEventClass(truncatingIfNeeded: code >> 32), eventID: AEEventID(truncatingIfNeeded: code), parameters: parameters, result: result,
                     synonyms: element.elements(.synonym).compactMap { synonym in synonym[.name] }, hidden: element[flag: .hidden])
@@ -263,8 +320,10 @@ public struct ScriptingDictionary: Encodable, Sendable {
 extension ScriptingDictionary {
     // --- [DEFINITIONS]
 
+    private static let getScriptingDefinitionEventID = AEEventID(0x6773_6466)
+
     static func definition(of target: sending NSAppleEventDescriptor, within deadline: Duration? = nil) async throws(ApplicationError) -> Data {
-        try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: AEEventID(0x6773_6466), target: target), within: deadline) { reply throws(ApplicationError) in
+        try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: getScriptingDefinitionEventID, target: target), within: deadline) { reply throws(ApplicationError) in
             switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
             case let text? where !text.data.isEmpty: text.data
             case .some, nil: throw .init(.invalidDefinition)
@@ -291,12 +350,11 @@ extension ScriptingDictionary {
         let named = scopes.firstNonNil { scope in scope.byName[name] } ?? []
         let code = FourCharCode(codeString: name)
         let terms = named.isEmpty ? code.flatMap { code in scopes.firstNonNil { scope in scope.byCode[code] } } ?? [] : named
-        return AggregateError.lift(
-            SearchError.single(
-                named.isEmpty ? [code].compactMap(\.self) : OrderedSet(named.map(\.code)).elements, query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements,
-                named: \.codeString
-            ).map { code in Term(name: name, code: code, types: Set(terms.flatMap(\.types)), list: terms.contains(where: \.list)) }
-        ) { miss in ApplicationError(.unmatched(miss)) }
+        let matches = named.isEmpty ? [code].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
+        let resolved = SearchError.single(matches, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
+            Term(name: name, code: code, types: Set(terms.flatMap(\.types)), list: terms.contains(where: \.list))
+        }
+        return AggregateError.lift(resolved) { miss in ApplicationError(.unmatched(miss)) }
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
@@ -326,20 +384,22 @@ extension ScriptingDictionary {
     // --- [COMMANDS]
 
     public func command(_ query: Command.Query, taking arguments: Set<String> = []) -> Result<Command, AggregateError<ApplicationError>> {
-        let (named, text): ([[Command]], String?) =
+        let (named, kind, text): ([[Command]], String, String?) =
             switch query {
-            case .name(let name): ([Command.language, commands].map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, query.description)
-            case .event(let eventClass, let eventID): ([Command.language, commands].map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, query.description)
-            case .script: (scripts, nil)
+            case .name(let name): ([Command.language, commands].map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
+            case .event(let eventClass, let eventID):
+                ([Command.language, commands].map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, "command", query.description)
+            case .script: (scripts, query.description, nil)
             }
         let takes = { (command: Command) -> Bool in
             let parameters = Scope(command.parameters)
             return arguments.allSatisfy(parameters.contains)
         }
         let found: [Command] = named.lazy.map { tier in tier.filter(takes) }.first { taking in !taking.isEmpty } ?? []
+        let subject = arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))"
         return AggregateError.lift(
             SearchError.single(
-                found, query: text,
+                found, subject: subject, query: text,
                 candidates: named.joined().isEmpty
                     ? OrderedSet((Command.language + commands).filter { command in takes(command) && !command.hidden }.map(\.name)).elements : Scope(named.joined().flatMap(\.parameters)).visibleNames,
                 named: \.code.codeString)
@@ -371,7 +431,7 @@ extension ScriptingDictionary {
             case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),
                 (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
                 (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
-            where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil:
+                where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil:
                 throw AggregateError(first: ApplicationError(.activating))
             default: event
             }
@@ -380,7 +440,7 @@ extension ScriptingDictionary {
                 permitted, within: deadline,
                 formatOffending: { object in
                     switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(AppleEventValue(object, in: self)) }) {
-                    case .success(let data): String(decoding: data, as: UTF8.self)
+                    case .success(let data): String(validating: data, as: UTF8.self)
                     case .failure(let error): error.localizedDescription
                     }
                 }, reading: { reply in AppleEventValue(reply, in: self) })
@@ -407,8 +467,8 @@ extension XMLElement {
         let identity: (name: String, code: FourCharCode)? =
             switch (self[.name], code(), dictionaryKind) {
             case (_, _, .classExtension): self[.extends].map { target in (name: target, code: 0) }
-            case let (name?, code?, _): (name, code)
-            case let (name, code, .contents?): (name ?? ScriptingDictionary.Kind.contents.rawValue, code ?? FourCharCode(pContents))
+            case (let name?, let code?, _): (name, code)
+            case (let name, let code, .contents?): (name ?? ScriptingDictionary.Kind.contents.rawValue, code ?? FourCharCode(pContents))
             case (nil, _, _), (_, nil, _): nil
             }
         return identity.map { identity in

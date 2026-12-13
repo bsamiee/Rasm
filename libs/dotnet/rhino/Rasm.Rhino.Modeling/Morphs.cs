@@ -157,15 +157,12 @@ public static class Morphs {
             select morphed).Bracket();
 
     private static Fin<Unit> ControlApply(MorphControl control, rasm_rhino_morph_settings settings, Seq<GeometryBase> subjects) {
-        lock (control)
-        {
+        lock (control) {
             (double, bool, bool) previous = (control.SpaceMorphTolerance, control.PreserveStructure, control.QuickPreview);
-            try
-            {
+            try {
                 (control.SpaceMorphTolerance, control.PreserveStructure, control.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview);
                 return Products.Each(subjects, (geometry, index) => Fault.Unless(control.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)).Map(static _ => unit);
-            } finally
-            {
+            } finally {
                 (control.SpaceMorphTolerance, control.PreserveStructure, control.QuickPreview) = previous;
             }
         }
@@ -178,11 +175,11 @@ public static class Morphs {
             tolerances,
             bend: static (_, of) => of.Extent.Switch(
                 of,
-                throughPoint: static (bend, _) => Bent(bend, RhinoMath.UnsetValue, straight: false),
-                spine: static (bend, _) => Bent(bend, RhinoMath.UnsetValue, straight: true),
+                throughPoint: static (bend, _) => Bent(bend, None, straight: false),
+                spine: static (bend, _) => Bent(bend, None, straight: true),
                 angle: static (bend, extent) =>
                     IO.lift(() => Fault.Unless(RhinoMath.IsValidDouble(extent.Radians), RhinoReason.Invalid, extent))
-                        .Bind(_ => Bent(bend, extent.Radians, straight: true))),
+                        .Bind(_ => Bent(bend, Some(extent.Radians), straight: true))),
             flow: static (_, of) => of.Onto.IsSome || of.Radii.IsSome || of.Stairlike
                 ? NativeAvailable ? NativeFlow(of) : IO.fail<Either<MorphControl, SpaceMorph>>(Fault.Of(RhinoReason.Unsupported, of))
                 : Hosted(() => new FlowSpaceMorph(of.Base, of.Target, of.ReverseBase, of.ReverseTarget, of.PreventStretching), static morph => morph.IsValid),
@@ -190,12 +187,12 @@ public static class Morphs {
                 static morph => morph.TwistAxis.IsValid && RhinoMath.IsValidDouble(morph.TwistAngleRadians)),
             maelstrom: static (_, of) => Hosted(() => new MaelstromSpaceMorph(of.Plane, of.Radius0, of.Radius1, of.Angle), static morph => morph.IsValid),
             splop: static (_, of) => Hosted(() => new SplopSpaceMorph(of.Plane, of.Surface, of.Parameter, Conversions.Unset(of.Scale), Conversions.Unset(of.Angle)), static morph => morph.IsValid),
-            sporph: static (_, of) =>
-                from parameters in IO.pure(of.Parameters.IfNone((Point2d.Unset, Point2d.Unset)))
-                from morph in Hosted(() => new SporphSpaceMorph(of.Source, of.Target, parameters.Source, parameters.Target) {
-                    ConstrainNormal = Conversions.Unset(of.ConstrainNormal),
-                }, static morph => morph.IsValid)
-                select morph,
+            sporph: static (_, of) => Hosted(() => of.Parameters.Match(
+                Some: parameters => new SporphSpaceMorph(of.Source, of.Target, parameters.Source, parameters.Target),
+                None: () => new SporphSpaceMorph(of.Source, of.Target)), morph => {
+                    morph.ConstrainNormal = Conversions.Unset(of.ConstrainNormal);
+                    return morph.IsValid;
+                }),
             stretchToLength: static (_, of) => Hosted(() => new StretchSpaceMorph(of.Start, of.End, of.Length), static morph => morph.IsValid),
             stretchToPoint: static (_, of) => Hosted(() => new StretchSpaceMorph(of.Start, of.End, of.NewEnd), static morph => morph.IsValid),
             taper: static (_, of) => Hosted(() => new TaperSpaceMorph(of.Start, of.End, of.StartRadius, of.EndRadius, of.Flat, of.Infinite), static morph => morph.IsValid),
@@ -207,13 +204,10 @@ public static class Morphs {
                 : IO.fail<Either<MorphControl, SpaceMorph>>(Fault.Of(RhinoReason.Unsupported, of)),
             control: static (_, of) => NativeAvailable ? NativeControl(of.Source)
                 : Products.Accepted(() => of.Source.IsValid).Map(_ => Left<MorphControl, SpaceMorph>(of.Source)),
-            sequence: static (held, of) =>
-                from parts in Products.Each(of.Parts.Map(part => Made(part, held).Bind(plan =>
-                    IO.lift(plan.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, part))))))
-                from lowered in NativeAvailable && AreNative(parts)
+            sequence: static (held, of) => Products.Each(of.Parts.Map(part => Made(part, held).Bind(plan =>
+                    IO.lift(plan.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, part)))))).Bind(static parts => NativeAvailable && AreNative(parts)
                     ? NativeSequence(parts)
-                    : IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph((point, settings) => parts.Fold(point, (at, part) => PointSpaceMorph.MappedPoint(part, at, settings)))))
-                select lowered,
+                    : IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph((point, settings) => parts.Fold(point, (at, part) => PointSpaceMorph.MappedPoint(part, at, settings)))))),
             point: static (_, of) => IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph(of.Map))),
             lattice: static (_, of) => NativeAvailable ? NativeLattice(of) :
                 from valid in Products.Accepted(() => of.Reference.IsValid)
@@ -244,16 +238,18 @@ public static class Morphs {
         return new(path.PointAt(t), frame.XAxis - (frame.XAxis * tangent * tangent), Vector3d.CrossProduct(tangent, frame.XAxis));
     }
 
-    private static IO<Either<MorphControl, SpaceMorph>> Bent(MorphKind.Bend bend, double angle, bool straight)
+    private static IO<Either<MorphControl, SpaceMorph>> Bent(MorphKind.Bend bend, Option<double> angle, bool straight)
         => !bend.NonAttenuated
-            ? Hosted(() => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, angle, straight, bend.Symmetric), static morph => morph.IsValid)
+            ? Hosted(() => angle.Match(
+                Some: radians => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, radians, straight, bend.Symmetric),
+                None: () => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, straight, bend.Symmetric)), static morph => morph.IsValid)
             : NativeAvailable ? NativeDefinition(bend, new() {
                 kind = rasm_rhino_morph_kind.bend,
                 source = new() {
                     bend = new() {
                         spine = bend.Axis,
                         through = bend.Through,
-                        angle_degrees = RhinoMath.IsValidDouble(angle) ? RhinoMath.ToDegrees(angle) : angle,
+                        angle_degrees = Conversions.Unset(angle.Map(RhinoMath.ToDegrees)),
                         straight = straight,
                         symmetric = bend.Symmetric,
                         non_attenuated = true,
@@ -301,7 +297,7 @@ public static class Morphs {
                         origin = (void*)Interop.NativeGeometryConstPointer(flow.Base),
                         target = (void*)Interop.NativeGeometryConstPointer(flow.Target),
                         surface = surface is null ? null : (void*)Interop.NativeGeometryConstPointer(surface),
-                        radii = flow.Radii.IfNone(Interval.Unset),
+                        radii = Conversions.Unset(flow.Radii),
                         reverse_origin = flow.ReverseBase, reverse_target = flow.ReverseTarget, prevent_stretching = flow.PreventStretching, stairlike = flow.Stairlike,
                     },
                 },
@@ -314,8 +310,7 @@ public static class Morphs {
         => from held in parts.TraverseM(static part => use(() => new NativeGeometryMorph.Borrowed(part))).As()
            from sequence in NativeGeometryMorph.Create(parts.Count, (_, made) => {
                nint[] handles = [.. held.Map(static part => part.Address)];
-               fixed (nint* first = handles)
-               {
+               fixed (nint* first = handles) {
                    rasm_rhino_morph_definition definition = new() {
                        kind = rasm_rhino_morph_kind.sequence,
                        source = new() { sequence = new() { morphs = (void**)first, count = (nuint)handles.Length } },
@@ -336,8 +331,7 @@ public static class Morphs {
                    * Transform.Translation(-box.X.T0, -box.Y.T0, -box.Z.T0)
                    * Transform.PlaneToPlane(box.Plane, Plane.WorldXY);
                Point3d[] points = [.. lattice.Volume.Controls.Map(static point => point.ToPoint3d())];
-               fixed (Point3d* first = points)
-               {
+               fixed (Point3d* first = points) {
                    rasm_rhino_morph_definition definition = new() {
                        kind = rasm_rhino_morph_kind.lattice,
                        source = new() { lattice = new() { world_to_unit = normalize, points = first, count = (uint)points.Length } },
@@ -354,8 +348,7 @@ public static class Morphs {
     private static unsafe Fin<Unit> NativeApply(SpaceMorph morph, Seq<GeometryBase> staged, rasm_rhino_morph_settings settings) {
         using NativeGeometryMorph.Borrowed source = new(morph);
         nint[] pointers = [.. staged.Map(Interop.NativeGeometryNonConstPointer)];
-        fixed (nint* first = pointers)
-        {
+        fixed (nint* first = pointers) {
             nuint rejected = (nuint)staged.Count;
             rasm_rhino_status status = NativeMethods.rasm_rhino_morph_apply((void*)source.Address, settings, (void**)first, (nuint)pointers.Length, &rejected);
             GC.KeepAlive(staged);
@@ -370,8 +363,7 @@ public static class Morphs {
         => IO.lift(() => {
             using NativeGeometryMorph.Borrowed source = new(morph);
             Point3d[] values = [.. points];
-            fixed (Point3d* buffer = values)
-            {
+            fixed (Point3d* buffer = values) {
                 rasm_rhino_status status = NativeMethods.rasm_rhino_points_morph((void*)source.Address, buffer, (nuint)values.Length, buffer);
                 return status.ToFin(points.Count, unit).Map(_ => toSeq(values));
             }
@@ -382,8 +374,7 @@ public static class Morphs {
         => IO.lift(() => {
             using NativeGeometryMorph.Borrowed source = new(morph);
             Plane[] values = [.. planes];
-            fixed (Plane* buffer = values)
-            {
+            fixed (Plane* buffer = values) {
                 rasm_rhino_status status = NativeMethods.rasm_rhino_planes_morph((void*)source.Address, settings, buffer, (nuint)values.Length, buffer);
                 return status.ToFin(planes.Count, unit).Map(_ => toSeq(values));
             }

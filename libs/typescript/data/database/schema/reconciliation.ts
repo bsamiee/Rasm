@@ -99,7 +99,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                             fulltext: engine.fulltext === undefined ? Option.toArray(table.search).flatMap(({ columns }) => columns.map(Struct.get('name'))) : [],
                             mergeTree: engine.mergeTree === undefined ? [...Option.toArray(table.mergeTree.expires).map(Struct.get('column')), ...Option.toArray(table.mergeTree.version), ...Record.keys(table.mergeTree.codecs)] : [],
                             mergeTreeExpires: Option.toArray(table.mergeTree.expires)
-                                .filter(({ after }) => engine.mergeTree === true && !(Duration.isFinite(after) && Duration.isPositive(after)))
+                                .filter(({ after }) => engine.mergeTree === true && (!Duration.isFinite(after) || !Duration.isPositive(after)))
                                 .map(Struct.get('column')),
                         },
                         (refusal, columns) => ReconciliationError.unsupported(table.name, refusal, columns),

@@ -30,45 +30,45 @@ public static class Canvases {
 
     public static IO<Unit> Restrict(Canvas canvas, Action<CanvasActions> restrict)
         => from document in IO.lift(() => canvas.Document)
-        from next in IO.lift(() => {
-            CanvasActions actions = new();
-            s_actionProperties.Iter(property => property.SetValue(actions, property.GetValue(canvas.AllowedActions)));
-            restrict(actions);
-            return actions;
-        })
-        from allowed in s_actionProperties.TraverseM(property =>
-            Replaced(() => property.GetValue(canvas.AllowedActions), value => property.SetValue(canvas.AllowedActions, value), _ => property.GetValue(next))).As()
-        from objects in Replaced(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, held => held && next.AllowObjectSelect)
-        from wires in Replaced(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, held => held && next.AllowObjectSelect && next.AlloWireSelect)
-        from groups in Replaced(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, held => held && next.AllowObjectSelect)
-        from dragging in Replaced(
-            () => canvas.ViewportDragging,
-               value => Conversions.Present(ReferenceEquals(canvas.Document, document), canvas).Iter(held => held.ViewportDragging = value),
-            held => held && next.AllowDrag)
-        from guard in use(IO.lift(() => {
-            Interaction guard = new();
-            guard.KeyDownHook += e => Session.Run(IO.lift(() => e is { IsChar: true, Key: Keys.Delete or Keys.Backspace } ? Gated(canvas) : Response.Ignored), Response.Ignored);
-            guard.MouseDownHook += e => e.Buttons is MouseButtons.Primary
-                && ((canvas.CursorMode is CursorMode.EditActive && !canvas.AllowedActions.AllowObjectResponse)
-                    || (!canvas.AllowedActions.AlloWireSelect && canvas.ResolvePick(e.ContentLocation, includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true).Kind is Pick.Wire))
-                ? Response.Handled
-                : Response.Ignored;
-            canvas.PushFocus(guard);
-            return guard;
-        }),
-            guard => IO.lift(() => canvas.PopFocus(guard)))
-        from over in use(IO.lift(static () => Ref(Option<IResponsive>.None)), static over => Hover(over, None))
-        from hovering in Subscriptions.Inline<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h).Attach(args =>
-            from target in IO.lift(() => args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard)
-                ? toSeq(canvas.ResponsivesForwards).Rev().Find(responsive => responsive.Responder.IsCoincident(args.Location, canvas.Map(args.Location, CoordinateSystem.Control, CoordinateSystem.Content)))
-                : None)
-            from hovered in Hover(over, target)
-            from entered in IO.lift(() => target.Iter(found => found.Responder.MouseOver(new ResponseMouseArgs(canvas, args))))
-            select unit)
-        from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas)).Match(
-            Some: editor => Disabled((EditorMainMenu)editor.Menu, next),
-            None: static () => unitIO)
-        select unit;
+           from next in IO.lift(() => {
+               CanvasActions actions = new();
+               s_actionProperties.Iter(property => property.SetValue(actions, property.GetValue(canvas.AllowedActions)));
+               restrict(actions);
+               return actions;
+           })
+           from allowed in s_actionProperties.TraverseM(property =>
+               Replaced(() => property.GetValue(canvas.AllowedActions), value => property.SetValue(canvas.AllowedActions, value), _ => property.GetValue(next))).As()
+           from objects in Replaced(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, held => held && next.AllowObjectSelect)
+           from wires in Replaced(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, held => held && next.AllowObjectSelect && next.AlloWireSelect)
+           from groups in Replaced(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, held => held && next.AllowObjectSelect)
+           from dragging in Replaced(
+               () => canvas.ViewportDragging,
+                  value => Conversions.Present(ReferenceEquals(canvas.Document, document), canvas).Iter(held => held.ViewportDragging = value),
+               held => held && next.AllowDrag)
+           from guard in use(IO.lift(() => {
+               Interaction guard = new();
+               guard.KeyDownHook += e => Session.Run(IO.lift(() => e is { IsChar: true, Key: Keys.Delete or Keys.Backspace } ? Gated(canvas) : Response.Ignored), Response.Ignored);
+               guard.MouseDownHook += e => e.Buttons is MouseButtons.Primary
+                   && ((canvas.CursorMode is CursorMode.EditActive && !canvas.AllowedActions.AllowObjectResponse)
+                       || (!canvas.AllowedActions.AlloWireSelect && canvas.ResolvePick(e.ContentLocation, includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true).Kind is Pick.Wire))
+                   ? Response.Handled
+                   : Response.Ignored;
+               canvas.PushFocus(guard);
+               return guard;
+           }),
+               guard => IO.lift(() => canvas.PopFocus(guard)))
+           from over in use(IO.lift(static () => Ref(Option<IResponsive>.None)), static over => Hover(over, None))
+           from hovering in Subscriptions.Inline<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h).Attach(args =>
+               from target in IO.lift(() => args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard)
+                   ? toSeq(canvas.ResponsivesForwards).Rev().Find(responsive => responsive.Responder.IsCoincident(args.Location, canvas.Map(args.Location, CoordinateSystem.Control, CoordinateSystem.Content)))
+                   : None)
+               from hovered in Hover(over, target)
+               from entered in IO.lift(() => target.Iter(found => found.Responder.MouseOver(new ResponseMouseArgs(canvas, args))))
+               select unit)
+           from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas)).Match(
+               Some: editor => Disabled((EditorMainMenu)editor.Menu, next),
+               None: static () => unitIO)
+           select unit;
 
     public static IO<Unit> Wiring(Canvas canvas, Func<IParameter, IParameter, bool> make, Func<IParameter, IParameter, bool> protect)
         => Restrict(canvas, actions => {
@@ -82,10 +82,10 @@ public static class Canvases {
 
     private static IO<Unit> Replaced<T>(Func<T> read, Action<T> write, Func<T, T> change)
         => from prior in IO.lift(read)
-        from next in IO.lift(() => change(prior))
+           from next in IO.lift(() => change(prior))
            from released in Products.Released(when(IO.lift(() => EqualityComparer<T>.Default.Equals(read(), next)), IO.lift(() => write(prior))).As())
-        from written in IO.lift(() => write(next))
-        select unit;
+           from written in IO.lift(() => write(next))
+           select unit;
 
     private static IO<Unit> Hover(Ref<Option<IResponsive>> over, Option<IResponsive> next)
         => over.Exchange(_ => next).Bind(prior => IO.lift(() =>
@@ -129,26 +129,28 @@ public static class Canvases {
     // --- [EDITS]
 
     public static IO<Unit> Inline<T>(Canvas canvas, RectangleF frame, IDocumentObject owner, T current, Func<T, IO<Unit>> assign, Func<Grasshopper2.Undo.Action> snapshot)
-        => from assistant in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<T>(), subject: typeof(T).Name))
-        from undo in IO.lift(snapshot)
-           from last in IO.lift(() => Atom((Value: current, Withdraw: Option<IO<Unit>>.None)))
-        from shown in IO.lift(() => canvas.ShowInlineEditor(frame, assistant.Format(current),
-            text => Session.Run(
-                (from parsed in IO.lift(() => assistant.Parse(null, text, Garden.Pear(current)))
-                     let prior = last.Value
-                     from applied in parsed.Success && !assistant.Same(parsed.Value, prior.Value)
-                         ? from written in assign(parsed.Value)
-                           from withdraw in prior.Withdraw.Match(Some: static held => IO.pure(held), None: () => DocumentEdits.Recorded(owner, new Record(new VerbNoun("Edit", owner.Nomen.Name), undo)))
-                           from saved in last.SwapIO(_ => (parsed.Value, Some(withdraw)))
-                           select unit
-                         : unitIO
-                 select (IResult)parsed).Catch(error => IO.pure<IResult>(Result<T>.Fail(error.Message, text))).As(),
+        => IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<T>(), subject: typeof(T).Name)).Bind(assistant => IO.lift(() => {
+            Grasshopper2.Undo.Action undo = snapshot();
+            Atom<(T Value, Option<IO<Unit>> Withdraw)> last = Atom((Value: current, Withdraw: Option<IO<Unit>>.None));
+            canvas.ShowInlineEditor(frame, assistant.Format(current), text => Session.Run(
+                IO.lift(() => assistant.Parse(null, text, Garden.Pear(current))).Bind(Apply)
+                    .Catch(error => IO.pure<IResult>(Result<T>.Fail(error.Message, text))).As(),
                 Result<T>.Fail("", text)),
-               () => {
-                   (T value, Option<IO<Unit>> withdraw) = last.Value;
-                   withdraw.Iter(remove => Session.Run(assistant.Same(value, current) ? remove : assign(current) >> remove, unit));
-               }))
-        select unit;
+                () => {
+                    (T value, Option<IO<Unit>> withdraw) = last.Value;
+                    withdraw.Iter(remove => Session.Run(assistant.Same(value, current) ? remove : assign(current) >> remove, unit));
+                });
+
+            IO<IResult> Apply(Result<T> parsed) {
+                (T prior, Option<IO<Unit>> withdraw) = last.Value;
+                return parsed.Success && !assistant.Same(parsed.Value, prior)
+                    ? assign(parsed.Value)
+                        .Bind(_ => withdraw.Match(Some: IO.pure, None: () => DocumentEdits.Recorded(owner, new Record(new VerbNoun("Edit", owner.Nomen.Name), undo))))
+                        .Bind(remove => last.SwapIO(_ => (parsed.Value, Some(remove))))
+                        .Map<IResult>(_ => parsed)
+                    : IO.pure<IResult>(parsed);
+            }
+        }));
 
     // --- [DRAWING]
 
@@ -170,8 +172,8 @@ public static class Canvases {
 
     public static IO<Unit> Frame(Canvas canvas, Seq<Guid> objects)
         => from bounds in IO.lift(() => Bounds(canvas, objects))
-        from framed in IO.lift(() => canvas.Navigate(bounds.AdjustSides(20f), (canvas.MinimumZoom, Math.Max(1f, canvas.Projection.Zoom)), Grasshopper2.UI.Animation.Duration.Normal))
-        select unit;
+           from framed in IO.lift(() => canvas.Navigate(bounds.AdjustSides(20f), (canvas.MinimumZoom, Math.Max(1f, canvas.Projection.Zoom)), Grasshopper2.UI.Animation.Duration.Normal))
+           select unit;
 
     public static IO<Bitmap> Capture(Canvas canvas, Option<Seq<Guid>> objects, Size size, bool background = true, bool wires = true, bool messages = true)
         => IO.lift(() => objects.Match(Some: ids => Bounds(canvas, ids), None: static () => (Fin<RectangleF>)RectangleF.Empty)
@@ -231,7 +233,7 @@ public static class Canvases {
         => snapping.Match(
             Some: held => {
                 RectangleF visible = held.Canvas.VisibleFrame;
-                (SnappingAction? x, SnappingAction? y) = Conversions.Present(Settings.CanvasSnapToObjects.Value, held.Constraints).Map(constraints => {
+                (SnappingAction? x, SnappingAction? y) = Conversions.Present(Settings.CanvasSnapToObjects.Value, held.Constraints).Map<(SnappingAction?, SnappingAction?)>(constraints => {
                     constraints.SnapRectangle(start.Move(offset.Width, offset.Height), SnappingSettings.Current, visible, out SnappingAction? horizontal, out SnappingAction? vertical);
                     return (horizontal, vertical);
                 }).IfNone((null, null));

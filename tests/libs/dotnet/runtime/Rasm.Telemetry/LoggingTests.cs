@@ -151,8 +151,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         using Activity activity = new("work");
         _ = activity.SetIdFormat(ActivityIdFormat.W3C);
         activity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
-        await using (ServiceProvider built = services.BuildServiceProvider())
-        {
+        await using (ServiceProvider built = services.BuildServiceProvider()) {
             ILogger logger = built.GetRequiredService<ILoggerFactory>().CreateLogger("Probe.Work");
             _ = activity.Start();
 
@@ -213,8 +212,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         IConfiguration config = FoldersTests.Configuration([("OUTPUT_DIR", folder.FullName)]);
         Action<ILoggingBuilder> configure = builder => builder.AddJsonLines(config, Service, None, [Service]);
         using (ILoggerFactory first = LoggerFactory.Create(configure))
-        using (ILoggerFactory second = LoggerFactory.Create(configure))
-        {
+        using (ILoggerFactory second = LoggerFactory.Create(configure)) {
             ILogger left = first.CreateLogger(Service);
             ILogger right = second.CreateLogger(Service);
             InfoMessage(left, 12);

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Rasm.Rhino.Document.Units;
+using Rhino;
 
 namespace Rasm.Rhino.Modeling;
 
@@ -30,8 +31,8 @@ public static class Flattening {
 
     // --- [UNROLLING]
 
-    public static IO<UnrollResult> Unroll(Tolerances tolerances, UnrollSource source, Option<double> explode, Seq<Curve> curves, Seq<Point3d> points, Seq<TextDot> dots)
-        => from unroller in IO.lift(() => {
+    public static IO<UnrollResult> Unroll(Tolerances tolerances, UnrollSource source, Option<double> explode, Seq<Curve> curves, Seq<Point3d> points, Seq<TextDot> dots) {
+        IO<UnrollResult> unroll = from unroller in IO.lift(() => {
             Unroller created = source.Switch(surface: static surface => new Unroller(surface), brep: static brep => new Unroller(brep));
             (created.AbsoluteTolerance, created.RelativeTolerance, created.ExplodeOutput) = (tolerances.Absolute, tolerances.Relative, explode.IsSome);
             explode.Iter(spacing => created.ExplodeSpacing = spacing);
@@ -48,6 +49,11 @@ public static class Flattening {
             flatCurves.Map(curve => (Curve: curve, Source: Conversions.Present(unroller.FollowingGeometryIndex(curve)))).Strict(),
             Conversions.Rows(unrolled.Out.Points),
             flatDots.Map(dot => (Dot: dot, Source: Conversions.Present(unroller.FollowingGeometryIndex(dot)))).Strict());
+        // Rhino joins flat panels with the active document's tolerance, independently of Unroller.AbsoluteTolerance.
+        return explode.Match(
+            Some: gap => IO.lift(Fault.Unless(gap is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, gap)) >> unroll,
+            None: () => (IO.lift(static () => Fault.Unless(RhinoDoc.ActiveDoc is not null, RhinoReason.Missing, nameof(RhinoDoc.ActiveDoc))) >> unroll).OnUiThread());
+    }
 
     // --- [SQUISHING]
 
@@ -80,10 +86,9 @@ public static class Flattening {
     // --- [UNWRAPPING]
 
     public static IO<Seq<Mesh>> Unwrap(Seq<Mesh> meshes, MeshUnwrapMethod method, Option<Plane> symmetry)
-        => from copies in Products.Each(meshes.Map(static mesh => Products.Copied(mesh)))
-        from unwrapped in (from unwrapper in use(() => new MeshUnwrapper(copies))
-                           from configured in IO.lift(() => symmetry.Iter(plane => unwrapper.SymmetryPlane = plane))
-                           from applied in Products.Accepted(() => unwrapper.Unwrap(method))
-                           select copies).Bracket()
-        select unwrapped;
+        => Products.Each(meshes.Map(static mesh => Products.Acquired(Products.Copied(mesh)))).Bind(copies =>
+            (from unwrapper in use(() => new MeshUnwrapper(copies))
+             from configured in IO.lift(() => symmetry.Iter(plane => unwrapper.SymmetryPlane = plane))
+             from applied in Products.Accepted(() => unwrapper.Unwrap(method))
+             select copies).Bracket()).BracketFail();
 }

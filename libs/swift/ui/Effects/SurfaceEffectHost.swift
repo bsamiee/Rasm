@@ -1,6 +1,6 @@
-internal import Interface
 public import CoreGraphics
 public import Foundation
+internal import Interface
 internal import QuartzCore
 public import SwiftUI
 
@@ -56,7 +56,7 @@ extension View {
         return background {
             Group {
                 switch (cropped, scale.isFinite && scale > 0, isEnabled) {
-                case let (image?, true, _):
+                case (let image?, true, _):
                     GeometryReader { proxy in Image(decorative: image, scale: scale).frame(width: proxy.size.width, height: proxy.size.height).clipped() }.surfaceEffect(
                         chain, drivers: drivers, isEnabled: isEnabled)
                 case (_, _, true): Rectangle().fill(fallback)
@@ -90,6 +90,7 @@ private extension EnvironmentValues {
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedResourceUsage
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isEnabled) private var inputEnabled
     @Environment(\.suppressesPointerHover) private var suppressesHover
@@ -110,7 +111,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     let ripple: (origin: UnitPoint, onTap: Bool, wave: (CGPoint, TimeInterval) -> WarpEffect.RippleWave)?
 
     func body(content: Content) -> some View {
-        let budget = EffectPowerState.shared.budget(for: renderActivity, motion: motionPolicy)
+        let budget = EffectPowerState.shared.budget(for: renderActivity, motion: motionPolicy, reducedResourceUsage: prefersReducedResourceUsage)
         let active = isEnabled && budget.permitsShaders
         let visible = appeared && scenePhase != .background
         let motionAllowed = active && visible && motionPolicy.permitsAmbientMotion && !budget.isPaused
@@ -141,33 +142,37 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             proxy.size
         } action: { size in
             surfaceSize = size
-        }.onTrackingHover(isEnabled: tracksHover) { sample in _ = (tracksHover ? sample : nil).map { hoverLocation = $0.location } }.simultaneousGesture(
+        }.onTrackingHover(isEnabled: tracksHover) { sample in
+            switch tracksHover ? sample : nil {
+            case let sample?: hoverLocation = sample.location
+            case nil: ()
+            }
+        }.simultaneousGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
                 interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
             }, isEnabled: tracksDrag
         ).simultaneousGesture(SpatialTapGesture().onEnded { event in emitRipple(at: event.location) }, isEnabled: motionAllowed && ripple?.onTap == true).onChange(of: trigger) {
             switch (motionAllowed, ripple) {
-            case let (true, ripple?): emitRipple(at: CGPoint(x: ripple.origin.x * surfaceSize.width, y: ripple.origin.y * surfaceSize.height))
-            default: break
+            case (true, let ripple?): emitRipple(at: CGPoint(x: ripple.origin.x * surfaceSize.width, y: ripple.origin.y * surfaceSize.height))
+            default: ()
             }
         }.onAppear { appeared = true }.onDisappear {
             appeared = false
             hoverLocation = nil
             updateClock(running: false)
         }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: tracksHover) { _, isTracking in
-            _ = (isTracking ? nil : hoverLocation).map { _ in hoverLocation = nil }
+            hoverLocation = isTracking ? hoverLocation : nil
         }.task(id: wakeup) {
             switch wakeup {
             case let wakeup?:
-                try? await Task.sleep(for: .seconds(max(0, wakeup - CACurrentMediaTime())))
-                switch Task.isCancelled {
-                case false:
+                switch await Result(catching: { try await Task.sleep(for: .seconds(max(0, wakeup - CACurrentMediaTime()))) }) {
+                case .success:
                     clock.reachBoundary(wakeup)
                     let elapsed = clock.time(at: CACurrentMediaTime())
                     waves.removeAll { $0.lifetime?.contains(elapsed) != true }
-                case true: break
+                case .failure: ()
                 }
-            case nil: break
+            case nil: ()
             }
         }
     }
@@ -185,7 +190,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         case (true, let ripple?):
             let wave = ripple.wave(location, time)
             waves = wave.lifetime?.contains(time) == true ? Array(waves.lazy.filter { $0.lifetime?.contains(time) == true }.suffix(WarpEffect.rippleCapacity - 1)) + [wave] : waves
-        default: break
+        default: ()
         }
     }
 }

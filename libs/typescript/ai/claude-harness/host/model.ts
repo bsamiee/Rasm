@@ -38,8 +38,7 @@ type StreamEvent = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OUTER_JSON_FENCE = /^```(?:json)?[ \t]*\r?\n(?<json>[\s\S]*)\r?\n?[ \t]*```$/u;
-const INNER_JSON_FENCE = /```(?:json)?[ \t]*\r?\n(?<json>[\s\S]*?)\r?\n?[ \t]*```/u;
+const JSON_FENCE = /```(?:json)?[ \t]*\r?\n/u;
 const SCHEMA_MAP_KEYS: ReadonlySet<string> = new Set(['properties', '$defs', 'definitions', 'patternProperties', 'dependentSchemas']);
 const SCHEMA_LIST_KEYS: ReadonlySet<string> = new Set(['anyOf', 'oneOf', 'allOf', 'prefixItems']);
 const SCHEMA_CHILD_KEYS: ReadonlySet<string> = new Set(['items', 'additionalProperties', 'not', 'if', 'then', 'else', 'contains', 'propertyNames', 'unevaluatedProperties', 'unevaluatedItems']);
@@ -86,12 +85,18 @@ const parse = <S extends Schema.Top & { readonly DecodingServices: never }>(sche
     Reply.$match(reply, {
         Answered: ({ text, model, effort, usage, isSchemaApplied }) => {
             const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(schema)));
-            const trimmed = text.trim();
-            const isFenceFree = Option.contains(isSchemaApplied, true);
-            const unwrapped = isFenceFree ? text : (OUTER_JSON_FENCE.exec(trimmed)?.groups?.['json']?.trim() ?? trimmed);
-            const extracted = isFenceFree ? undefined : INNER_JSON_FENCE.exec(trimmed)?.groups?.['json']?.trim();
+            const applied = Option.contains(isSchemaApplied, true);
+            const input = applied ? text : text.trim();
+            const open = applied ? null : JSON_FENCE.exec(input);
+            const start = open === null ? 0 : open.index + open[0].length;
+            const outer = open?.index === 0 && input.length >= start + 3 && input.endsWith('```');
+            const unwrapped = outer ? input.slice(start, -3).trim() : input;
             return decode(unwrapped).pipe(
-                Effect.catch((firstError) => (extracted !== undefined && extracted !== unwrapped ? decode(extracted).pipe(Effect.mapError(() => firstError)) : Effect.fail(firstError))),
+                Effect.catch((firstError) => {
+                    const closing = open === null ? -1 : input.indexOf('```', start);
+                    const extracted = closing === -1 ? undefined : input.slice(start, closing).trim();
+                    return extracted !== undefined && extracted !== unwrapped ? decode(extracted).pipe(Effect.mapError(() => firstError)) : Effect.fail(firstError);
+                }),
                 Effect.match({
                     onSuccess: (value) => Parsed.Answered<S['Type']>({ value, model, effort, usage, isSchemaApplied }),
                     onFailure: (err) => Parsed.InvalidJson<S['Type']>({ detail: Formatter.format(err), rawText: text, model, effort, usage }),

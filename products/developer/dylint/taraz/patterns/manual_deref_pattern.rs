@@ -32,7 +32,7 @@ impl Pass {
     fn scrutinee<'tcx>(&self, cx: &LateContext<'tcx>, scrutinee: &'tcx Expr<'tcx>, patterns: impl IntoIterator<Item = &'tcx Pat<'tcx>>) {
         fn preserves_view<'tcx>(typeck: &TypeckResults<'tcx>, optional: bool, pat: &'tcx Pat<'tcx>) -> bool {
             match pat.kind {
-                PatKind::Binding(..) | PatKind::Ref(..) => false,
+                PatKind::Binding(..) | PatKind::Ref(..) | PatKind::Deref(_) => false,
                 PatKind::Or(alternatives) => alternatives.iter().all(|alternative| preserves_view(typeck, optional, alternative)),
                 PatKind::Guard(inner, _) => preserves_view(typeck, optional, inner),
                 PatKind::Struct(..) | PatKind::TupleStruct(..) if optional => pattern_fields(typeck, pat).all(|(_, field)| preserves_view(typeck, false, field)),
@@ -66,8 +66,7 @@ impl Pass {
         };
         if let Some((receiver, method)) = viewed
             && let original = typeck.expr_ty(receiver)
-            && let optional = method.is_some()
-            && option_arg_ty(cx, original.peel_refs()).is_some()
+            && let optional = method.is_some_and(|_| option_arg_ty(cx, original.peel_refs()).is_some())
             && patterns.into_iter().all(|pat| preserves_view(typeck, optional, pat))
         {
             let mut applicability = Applicability::MaybeIncorrect;

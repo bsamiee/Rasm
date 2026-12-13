@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -16,6 +15,7 @@
 
 #include "bench/deterministic_lcg.hpp"
 #include "rhino/core/callbacks.hpp"
+#include "rhino/core/runtime.h"
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
@@ -45,7 +45,9 @@ struct Display_list {
     auto spec() const noexcept -> rasm_rhino_display_list {
         rasm_rhino_display_list list{};
         list.scale = 1.0;
-        const auto bind = [&list](rasm_rhino_display_pool pool, const auto& rows) { std::span{list.pools}[std::to_underlying(pool)] = {.data = std::ranges::data(rows), .count = std::ranges::size(rows)}; };
+        const auto bind = [&list](rasm_rhino_display_pool pool, const auto& rows) {
+            std::span{list.pools}[std::to_underlying(pool)] = {.data = std::ranges::data(rows), .count = std::ranges::size(rows)};
+        };
         bind(rasm_rhino_display_pool_parts, parts);
         bind(rasm_rhino_display_pool_primitives, primitives);
         bind(rasm_rhino_display_pool_components, components);
@@ -82,7 +84,8 @@ inline auto world_plane(double angle) noexcept -> rasm_rhino_plane {
 }
 
 inline auto chained(std::uint32_t part, std::uint32_t first, std::uint32_t) -> std::vector<rasm_rhino_operation> {
-    return part == 0U ? std::vector{constant(1.0)} : std::vector{operation(rasm_rhino_operation_kind_placed, parent_of(part)), operation(rasm_rhino_operation_kind_component, first), operation(rasm_rhino_operation_kind_add)};
+    return part == 0U ? std::vector{constant(1.0)}
+                      : std::vector{operation(rasm_rhino_operation_kind_placed, parent_of(part)), operation(rasm_rhino_operation_kind_component, first), operation(rasm_rhino_operation_kind_add)};
 }
 
 inline auto sector_of(Deterministic_lcg& lcg) -> rasm_rhino_primitive {
@@ -108,7 +111,8 @@ inline auto marker_of(Deterministic_lcg&) -> rasm_rhino_primitive {
     return {.data = {.point = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)}}, .fill = {}, .kind = rasm_rhino_primitive_kind_point, .reserved = 0U};
 }
 
-inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, auto origin_of, auto primitive_of) -> Display_list {
+inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, auto origin_of, auto primitive_of, rasm_rhino_frame_kind odd_frame = rasm_rhino_frame_kind_model)
+    -> Display_list {
     const auto programs = std::views::iota(0U, count) | std::views::transform([&](std::uint32_t part) {
         const auto first = static_cast<std::uint32_t>(lcg.next_index(components));
         const auto second = static_cast<std::uint32_t>(lcg.next_index(components));
@@ -125,18 +129,22 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     format.kind = rasm_rhino_format_kind_number;
     format.angle = static_cast<rasm_rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
     return Display_list{
-        .parts = std::views::zip(std::views::iota(0U, count), firsts, lengths) | std::views::transform([&lcg](const auto& entry) {
-            const auto [index, first, length] = entry;
-            rasm_rhino_part part{};
-            part.frame = world_plane(0.0);
-            part.origin = {.x = {.constant = 0.0, .program = {.first = first, .count = length}}, .y = scalar(lcg.next_signed_unit() * 40.0), .z = scalar(lcg.next_signed_unit() * 20.0)};
-            part.shown = scalar(1.0);
-            part.repeat = scalar(1.0);
-            part.primitives = {.first = index, .count = 1U};
-            part.group = index;
-            part.frame_kind = rasm_rhino_frame_kind_model;
-            return part;
-        }) | std::ranges::to<std::vector>(),
+        .parts = std::views::zip_transform(
+                     [&lcg, odd_frame](std::uint32_t index, std::uint32_t first, std::uint32_t length) {
+                         return rasm_rhino_part{
+                             .frame = world_plane(0.0),
+                             .origin = {.x = {.constant = 0.0, .program = {.first = first, .count = length}}, .y = scalar(lcg.next_signed_unit() * 40.0), .z = scalar(lcg.next_signed_unit() * 20.0)},
+                             .shown = scalar(1.0),
+                             .repeat = scalar(1.0),
+                             .primitives = {.first = index, .count = 1U},
+                             .group = index,
+                             .frame_kind = index % 2U == 0U ? rasm_rhino_frame_kind_model : odd_frame,
+                         };
+                     },
+                     std::views::iota(0U, count),
+                     firsts,
+                     lengths)
+                 | std::ranges::to<std::vector>(),
         .primitives = std::views::iota(0U, count) | std::views::transform([&](std::uint32_t) { return primitive_of(lcg); }) | std::ranges::to<std::vector>(),
         .operations = programs | std::views::join | std::ranges::to<std::vector>(),
         .components = std::vector<rasm_rhino_component>(components),

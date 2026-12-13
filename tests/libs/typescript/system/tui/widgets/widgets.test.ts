@@ -326,7 +326,7 @@ describe('@rasm/tui Progress', () => {
             yield* root.expect(Locator.text('Scanning')).toExist();
             const after = root.root.all(Locator.tag('span')).map(Locator.textOf).join('');
             assert.strictEqual(after, '░░████░░');
-            assert.notMatch(root.root.text(), /\d+%/u);
+            assert.notMatch(root.root.text(), /\d%/u);
         }),
     );
 });

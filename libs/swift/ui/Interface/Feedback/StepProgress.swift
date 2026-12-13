@@ -30,6 +30,26 @@ public enum StepProgressLayout: Hashable, Sendable {
     case horizontal
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct StepProgressMetrics: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var markSize: CGFloat?
+    public var connectorWidth: CGFloat?
+    public var connectorGap: CGFloat?
+
+    public init(markSize: CGFloat? = nil, connectorWidth: CGFloat? = nil, connectorGap: CGFloat? = nil) {
+        self.markSize = markSize.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        self.connectorWidth = connectorWidth.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        self.connectorGap = connectorGap.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var stepProgressMetrics: StepProgressMetrics = .standard }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: View where Steps.Element: Identifiable {
@@ -43,7 +63,9 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.controlSize) private var controlSize
     @Environment(\.theme) private var theme
+    @Environment(\.stepProgressMetrics) private var metrics
     @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
@@ -78,10 +100,9 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         LazyVStack(alignment: .leading, spacing: 0) { ForEach(steps.enumerated(), id: \.element.id) { offset, step in row(step, timePlacement: timePlacement, offset: offset) } }
     }
 
-    private var markSize: CGFloat {
-        let role = MeterStyle.labelRole(for: controlSize)
-        return theme.typography.font(for: role).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs
-    }
+    private var markSize: CGFloat { metrics.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
+
+    private var connectorThickness: CGFloat { metrics.connectorWidth ?? hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast) }
 
     private func mark(_ status: StepStatus, for step: Steps.Element) -> some View {
         let traits = status.traits
@@ -114,21 +135,22 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
             VStack(spacing: markSize) {
                 Rectangle().fill(theme.colors[connection(at: offset - 1)]).frame(height: inset).opacity(offset > 0 ? 1 : 0)
                 Rectangle().fill(theme.colors[state == .complete ? .success : .border]).opacity(offset + 1 < steps.count ? 1 : 0)
-            }.frame(width: pixelLength).frame(width: markSize).padding(.leading, timeWidth.map { width in width + spacing } ?? 0).allowsHitTesting(false).accessibilityHidden(true)
+            }.frame(width: connectorThickness).frame(width: markSize).padding(.leading, timeWidth.map { width in width + spacing } ?? 0).allowsHitTesting(false).accessibilityHidden(true)
         }.accessibilityElement(children: .combine).accessibilityValue(readout(of: state, at: offset))
     }
 
     private func column(_ step: Steps.Element, offset: Int) -> some View {
         let state = status(step)
+        let connectorGap = metrics.connectorGap ?? theme.spacing.xs
         return VStack(spacing: theme.spacing.xs) {
             mark(state, for: step)
             content(step).font(theme.typography.caption).multilineTextAlignment(.center)
             stamp(step, role: .caption2)
         }.frame(maxWidth: .infinity).background(alignment: .top) {
-            HStack(spacing: markSize + 2 * theme.spacing.xs) {
+            HStack(spacing: markSize + 2 * connectorGap) {
                 Rectangle().fill(theme.colors[connection(at: offset - 1)]).opacity(offset > 0 ? 1 : 0)
                 Rectangle().fill(theme.colors[state == .complete ? .success : .border]).opacity(offset + 1 < steps.count ? 1 : 0)
-            }.frame(height: pixelLength).padding(.top, (markSize - pixelLength) / 2).allowsHitTesting(false).accessibilityHidden(true)
+            }.frame(height: connectorThickness).padding(.top, (markSize - connectorThickness) / 2).allowsHitTesting(false).accessibilityHidden(true)
         }.accessibilityElement(children: .combine).accessibilityValue(readout(of: state, at: offset))
     }
 

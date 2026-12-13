@@ -11,7 +11,7 @@ const decodeString = Schema.decodeUnknownResult(Schema.String);
 const decodeBase64 = Schema.decodeUnknownResult(Schema.Uint8ArrayFromBase64);
 
 const Event = Schema.Record(Schema.String, Schema.Unknown).pipe(
-    Schema.check(Schema.makeFilter((record) => !(Record.has(record, 'data') && Record.has(record, 'data_base64')), { expected: 'object holding data or data_base64, not both' })),
+    Schema.check(Schema.makeFilter((record) => !Record.has(record, 'data') || !Record.has(record, 'data_base64'), { expected: 'object holding data or data_base64, not both' })),
     Schema.decodeTo(
         Schema.toType(CloudEvent),
         SchemaTransformation.transformEffect({

@@ -1,4 +1,4 @@
-import { Array, Function, Iterable, Number, Option, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Iterable, Number, Option, Schema, SchemaIssue, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { Point } from '#/primitives/point';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,7 +10,7 @@ type Extents = Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>;
 const EXTENTS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
 const BOUNDS = UndefinedOr.makeReducer(EXTENTS);
 const OVERLAP = Struct.makeReducer({ minX: Number.ReducerMax, minY: Number.ReducerMax, maxX: Number.ReducerMin, maxY: Number.ReducerMin });
-const VIEW_BOX = new RegExp(String.raw`^\s*${Array.makeBy(4, Function.constant(String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`)).join(String.raw`(?:\s*,\s*|\s+)`)}\s*$`, 'iu');
+const VIEW_BOX = new RegExp(String.raw`^\s*${Array.makeBy(4, Function.constant(String.raw`([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)`)).join(String.raw`(?:\s*,\s*|\s+)`)}\s*$`, 'iu');
 const viewBoxText = ({ x, y, width, height }: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }): string => [x, y, width, height].join(' ');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,18 +29,16 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     static readonly Extent = Extent;
     static readonly Size = Size;
     static readonly NonEmpty = Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'box of positive width and height' }));
-    static readonly ViewBox = Schema.String.check(Schema.isPattern(VIEW_BOX)).pipe(
+    static readonly ViewBox = Schema.String.pipe(
         Schema.decodeTo(
             Box,
-            SchemaTransformation.transform({
-                decode: (text) => {
-                    const [x = 0, y = 0, width = 0, height = 0] = text
-                        .trim()
-                        .split(/\s*,\s*|\s+/u)
-                        .map(Number.Number);
-                    return { x, y, width, height };
-                },
-                encode: viewBoxText,
+            SchemaTransformation.transformEffect({
+                decode: (text, options) =>
+                    Option.match(Option.fromNullishOr(VIEW_BOX.exec(text)), {
+                        onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'four SVG viewBox numbers' }, text, options)),
+                        onSome: ([, x, y, width, height]) => Effect.succeed({ x: Number.Number(x), y: Number.Number(y), width: Number.Number(width), height: Number.Number(height) }),
+                    }),
+                encode: (box) => Effect.succeed(viewBoxText(box)),
             }),
         ),
     );

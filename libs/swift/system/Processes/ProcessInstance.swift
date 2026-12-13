@@ -1,13 +1,33 @@
 public import Darwin
+internal import Dispatch
 internal import Encoding
 internal import Foundation
 internal import MachO.dyld.utils
 public import Subprocess
+internal import Synchronization
 public import System
+
+// --- [STATE] ---------------------------------------------------------------------------
+
+private let pendingReapers = Mutex<[ObjectIdentifier: any DispatchSourceProcess]>([:])
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ProcessInstance: Codable, Hashable, Sendable {
+    public struct SpawnOptions: Equatable, Sendable {
+        public var environment: [String: String]?
+        public var workingDirectory: FilePath?
+        public var createSession: Bool
+        public var discardStandardIO: Bool
+
+        public init(environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false, discardStandardIO: Bool = true) {
+            self.environment = environment
+            self.workingDirectory = workingDirectory
+            self.createSession = createSession
+            self.discardStandardIO = discardStandardIO
+        }
+    }
+
     public struct Invocation: Equatable, Sendable {
         public let arguments: [String]
         public let environment: [Environment.Key: String]?
@@ -34,7 +54,7 @@ extension ProcessInstance: RawRepresentable, CustomStringConvertible {
     public init?(rawValue: String) {
         let parts = rawValue.split(separator: "@", omittingEmptySubsequences: false)
         switch (parts.first.flatMap { pid_t($0) }, parts.dropFirst().first.flatMap { UInt64($0) }, parts.count) {
-        case let (pid?, started?, 2) where pid > 0: self.init(pid: pid, started: started)
+        case (let pid?, let started?, 2) where pid > 0: self.init(pid: pid, started: started)
         default: return nil
         }
     }
@@ -73,18 +93,21 @@ extension ProcessInstance {
     public var hasExited: Bool { exitPresence != nil }
 
     private var exitPresence: Presence? {
-        let observed = try? presence()
-        return switch observed {
-        case .some(.zombie), .some(.gone), .some(.replaced): observed
-        case .some(.living), nil: nil
+        switch Result(catching: { () throws(Errno) in try presence() }) {
+        case .success(.zombie): .zombie
+        case .success(.gone): .gone
+        case .success(.replaced): .replaced
+        case .success(.living), .failure: nil
         }
     }
 
     private func requireLive() throws(Errno) {
-        switch try presence() {
-        case .living: break
-        case .zombie, .gone, .replaced: throw .noSuchProcess
-        }
+        let outcome: Result<Void, Errno> =
+            switch try presence() {
+            case .living: .success(())
+            case .zombie, .gone, .replaced: .failure(.noSuchProcess)
+            }
+        try outcome.get()
     }
 
     package func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value { try read(classifyingIdentityFailure: { _ in exited }, body) }
@@ -98,9 +121,7 @@ extension ProcessInstance {
 
     func read<Value>(_ body: () throws(Errno) -> Value) throws(Errno) -> Value { try read(classifyingIdentityFailure: { $0 }, body) }
 
-    public static func current() throws(ProcessError) -> Self {
-        try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try Self(of: getpid()) }
-    }
+    public static func current() throws(ProcessError) -> Self { try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try Self(of: getpid()) } }
 
     public static func name(of pid: pid_t) -> String? {
         withUnsafeTemporaryAllocation(of: CChar.self, capacity: MemoryLayout.size(ofValue: proc_bsdinfo().pbi_name)) { name in
@@ -113,11 +134,103 @@ extension ProcessInstance {
         }
     }
 
-    private static func entry(of pid: pid_t, includingZombie: Bool = false) throws(Errno) -> kinfo_proc {
-        switch pid {
-        case ...0: throw .noSuchProcess
-        default: break
+    // --- [SPAWNING]
+
+    @discardableResult public static func spawn(executable: FilePath, arguments: [String] = [], options: SpawnOptions) throws(ProcessError) -> Self {
+        try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try spawnPOSIX(executable: executable, arguments: arguments, options: options) }
+    }
+
+    @discardableResult public static func spawn(
+        executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false
+    ) throws(ProcessError) -> Self {
+        try spawn(executable: executable, arguments: arguments, options: SpawnOptions(environment: environment, workingDirectory: workingDirectory, createSession: createSession))
+    }
+
+    private static func spawnPOSIX(executable: FilePath, arguments: [String], options: SpawnOptions) throws(Errno) -> Self {
+        var attributes: posix_spawnattr_t?
+        try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
+        defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
+        let flags = Int16(POSIX_SPAWN_CLOEXEC_DEFAULT) | (options.createSession ? Int16(POSIX_SPAWN_SETSID) : 0)
+        try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, flags))
+
+        var actions: posix_spawn_file_actions_t?
+        try checkPOSIX(unsafe posix_spawn_file_actions_init(&actions))
+        defer { _ = unsafe posix_spawn_file_actions_destroy(&actions) }
+
+        switch options.discardStandardIO ? "/dev/null" : nil {
+        case let nullPath?:
+            try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, nullPath, O_RDONLY, 0))
+            try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, nullPath, O_WRONLY, 0))
+            try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, nullPath, O_WRONLY, 0))
+        case nil: ()
         }
+        switch options.workingDirectory {
+        case let directory?: try checkPOSIX(unsafe directory.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir_np(&actions, path) })
+        case nil: ()
+        }
+
+        var childPID: pid_t = 0
+        try withCStringArray([executable.string] + arguments) { argv throws(Errno) in
+            switch options.environment {
+            case let custom?:
+                let pairs = custom.map { key, value in "\(key)=\(value)" }
+                try withCStringArray(pairs) { envp throws(Errno) in
+                    try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, envp) })
+                }
+            case nil: try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, environ) })
+            }
+        }
+        let instance = try unsafe Self(entry(of: childPID, includingZombie: true))
+        reapOnExit(pid: childPID)
+        return instance
+    }
+
+    private static func reapOnExit(pid: pid_t) {
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
+        let key = ObjectIdentifier(source)
+        let reap: @Sendable () -> Void = { [weak source] in
+            var status: Int32 = 0
+            let outcome = sequence(state: ()) { _ -> (pid_t, Int32)? in
+                errno = 0
+                let waited = unsafe waitpid(pid, &status, WNOHANG)
+                return (waited, errno)
+            }.first { waited, code in waited != -1 || code != EINTR }
+            switch outcome {
+            case (pid, _)?, (-1, ECHILD)?: source?.cancel()
+            default: ()
+            }
+        }
+        source.setRegistrationHandler(handler: reap)
+        source.setEventHandler(handler: reap)
+        source.setCancelHandler { _ = pendingReapers.withLock { held in held.removeValue(forKey: key) } }
+        pendingReapers.withLock { held in held[key] = source }
+        source.activate()
+    }
+
+    private static func checkPOSIX(_ status: Int32) throws(Errno) {
+        let outcome: Result<Void, Errno> = status == 0 ? .success(()) : .failure(Errno(rawValue: status))
+        try outcome.get()
+    }
+
+    private static func withCStringArray<Value>(_ strings: [String], _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Value) throws(Errno) -> Value {
+        var pointers: [UnsafeMutablePointer<CChar>?] = strings.map { string in unsafe strdup(string) }
+        defer { pointers.forEach { pointer in unsafe free(pointer) } }
+        let allocation: Result<Void, Errno> = pointers.contains { pointer in unsafe pointer == nil } ? .failure(.noMemory) : .success(())
+        try allocation.get()
+        pointers.append(nil)
+        return try unsafe pointers.withUnsafeMutableBufferPointer { buffer throws(Errno) in
+            switch unsafe buffer.baseAddress {
+            case let base?: try unsafe body(base)
+            case nil: throw .noMemory
+            }
+        }
+    }
+
+    // --- [QUERIES]
+
+    private static func entry(of pid: pid_t, includingZombie: Bool = false) throws(Errno) -> kinfo_proc {
+        let valid: Result<Void, Errno> = pid > 0 ? .success(()) : .failure(.noSuchProcess)
+        try valid.get()
         var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var entry = unsafe kinfo_proc()
         let capacity = unsafe MemoryLayout<kinfo_proc>.stride
@@ -218,12 +331,13 @@ extension ProcessInstance {
         let argumentCount = area.count >= header ? Int(area.span.bytes.load(fromByteOffset: 0, as: Int32.self)) : -1
         let payload = area.dropFirst(header)
         switch (argumentCount, payload.firstIndex(of: 0)) {
-        case let (count, end?) where count >= 0 && end > payload.startIndex && area.last == 0:
+        case (let count, let end?) where count >= 0 && end > payload.startIndex && area.last == 0:
             let pathLength = end - payload.startIndex
             let start = payload.startIndex + (pathLength / alignment + 1) * alignment
             let strings = payload.dropFirst(start - payload.startIndex).split(separator: 0, omittingEmptySubsequences: false).dropLast()
-            switch (strings.count, start <= payload.endIndex, payload[end..<min(start, payload.endIndex)].allSatisfy { $0 == 0 }) {
-            case (count..., true, true):
+            let alignedZeroes = start <= payload.endIndex && payload[end..<min(start, payload.endIndex)].allSatisfy { $0 == 0 }
+            switch strings.count {
+            case count... where alignedZeroes:
                 let variables = strings.dropFirst(count)
                 let apple = variables.indices.first { index in
                     let field = variables[index]
@@ -283,10 +397,8 @@ extension ProcessInstance {
             case .background: PRIO_DARWIN_BG
             }
         try requireLive()
-        switch setpriority(PRIO_DARWIN_PROCESS, id_t(pid), value) {
-        case 0: break
-        default: throw Errno(rawValue: errno)
-        }
+        let outcome: Result<Void, Errno> = setpriority(PRIO_DARWIN_PROCESS, id_t(pid), value) == 0 ? .success(()) : .failure(Errno(rawValue: errno))
+        try outcome.get()
     }
 
     public func securityConfiguration() throws(Errno) -> os_security_config_t {
@@ -313,10 +425,8 @@ extension ProcessInstance {
 
     public static func setOpenFileLimit(_ limit: rlimit) throws(Errno) {
         var limit = limit
-        switch unsafe setrlimit(RLIMIT_NOFILE, &limit) {
-        case 0: break
-        default: throw Errno(rawValue: errno)
-        }
+        let outcome: Result<Void, Errno> = unsafe setrlimit(RLIMIT_NOFILE, &limit) == 0 ? .success(()) : .failure(Errno(rawValue: errno))
+        try outcome.get()
     }
 
     // --- [KERNEL_TOKEN]
@@ -351,17 +461,14 @@ extension ProcessInstance {
 
     public func signal(_ signal: Int32) throws(ProcessError) {
         var token = try auditToken()
-        switch unsafe proc_signal_with_audittoken(&token, signal) {
-        case 0: break
-        case let status: throw .init(.system(Errno(rawValue: status)))
-        }
+        let status = unsafe proc_signal_with_audittoken(&token, signal)
+        let outcome: Result<Void, ProcessError> = status == 0 ? .success(()) : .failure(.init(.system(Errno(rawValue: status))))
+        try outcome.get()
     }
 
     private func requireMachSuccess(_ status: kern_return_t) throws(ProcessError) {
-        switch status {
-        case KERN_SUCCESS: break
-        default: throw .init(.mach(MachStatus(status)))
-        }
+        let outcome: Result<Void, ProcessError> = status == KERN_SUCCESS ? .success(()) : .failure(.init(.mach(MachStatus(status))))
+        try outcome.get()
     }
 
     public func listeningPorts() throws(Errno) -> [in_port_t] {
@@ -408,18 +515,20 @@ func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _
         let size = Int32(buffer.count)
         errno = 0
         let written = unsafe proc_pidinfo(process, flavor, argument, buffer.baseAddress, size)
-        switch (written, errno) {
-        case (size, _): break
-        case (0, 0): throw .noSuchProcess
-        case (0, let code), (..<0, let code): throw Errno(rawValue: code)
-        default: throw .ioError
-        }
+        let outcome: Result<Void, Errno> =
+            switch (written, errno) {
+            case (size, _): .success(())
+            case (0, 0): .failure(.noSuchProcess)
+            case (0, let code), (..<0, let code): .failure(Errno(rawValue: code))
+            default: .failure(.ioError)
+            }
+        try outcome.get()
     }
 }
 
 func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] { try unsafe listKernel(of: proc_fdinfo.self) { buffer, size in unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size) } }
 
-func listKernel<Element: BitwiseCopyable>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
+func listKernel<Element: BitwiseCopyable>(of _: Element.Type, maxAttempts: Int = 8, minimumHeadroom: Int = 16, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
     let stride = MemoryLayout<Element>.stride
     let maxCapacity = Int(Int32.max) / stride
 
@@ -445,7 +554,7 @@ func listKernel<Element: BitwiseCopyable>(of _: Element.Type, _ query: (UnsafeMu
     errno = 0
     let initial = query(nil, 0)
     return switch (initial, errno) {
-    case (1..., _): try read(capacity: min(Int(initial) / stride + max(Int(initial) / stride / 4, 16), maxCapacity), attempts: 8)
+    case (1..., _): try read(capacity: min(Int(initial) / stride + max(Int(initial) / stride / 4, minimumHeadroom), maxCapacity), attempts: maxAttempts)
     case (0, 0): []
     case (_, let code): throw Errno(rawValue: code)
     }

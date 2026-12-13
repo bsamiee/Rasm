@@ -16,7 +16,7 @@ private final class Copying: Sendable {
         func including(size: Int64) throws(Errno) -> Self {
             let addedBytes = bytes.addingReportingOverflow(UInt64(clamping: size))
             let addedFile = files.addingReportingOverflow(1)
-            return switch (addedBytes.overflow || addedFile.overflow ? -1 : size) {
+            return switch addedBytes.overflow || addedFile.overflow ? -1 : size {
             case ..<0: throw .overflow
             default: Self(bytes: addedBytes.partialValue, files: addedFile.partialValue)
             }
@@ -94,7 +94,7 @@ private final class Copying: Sendable {
                     switch (Int32(unsafe node.pointee.fts_info), unsafe node.pointee.fts_path) {
                     case (FTS_D, _), (FTS_DP, _): .success(nil)
                     case (_, nil): .failure(.init(.system(.ioError, at: source)))
-                    case let (kind, path?):
+                    case (let kind, let path?):
                         Result { () throws(FileError) in
                             let file = unsafe FilePath(platformString: path)
                             return (try FileError.catching(as: FileError.system(file)) { () throws(Errno) in try unsafe entrySize(node: node, kind: kind, path: path) }, file)
@@ -132,14 +132,16 @@ private final class Copying: Sendable {
     private static func byteUnits(_ bytes: UInt64) -> Int? { bytes > 0 ? Int(exactly: bytes) : nil }
 
     private func advance(_ copied: off_t, stage: Int32) {
-        _ = progress.map { progress in
+        switch progress {
+        case nil: ()
+        case let progress?:
             let previous = finished.load(ordering: .relaxed)
             let bytes = previous + min(UInt64(clamping: copied), progress.totalByteCount - previous)
             switch stage {
             case COPYFILE_FINISH:
                 finished.store(bytes, ordering: .relaxed)
                 progress.completedFileCount = min(progress.completedFileCount + 1, progress.totalFileCount)
-            default: break
+            default: ()
             }
             advance(to: bytes, through: progress)
         }
@@ -151,9 +153,11 @@ private final class Copying: Sendable {
         let fileCount = progress.completedFileCount
         progress.completedByteCount = bytes
         progress.setCounts { completed, _ in completed = Self.byteUnits(byteTotal) == nil ? fileCount : Int(clamping: bytes) }
-        (bytes == 0 ? nil : UInt64(exactly: (Double(bytes) / (spent / .seconds(1))).rounded(.towardZero))).map { throughput in
+        switch bytes == 0 ? nil : UInt64(exactly: (Double(bytes) / (spent / .seconds(1))).rounded(.towardZero)) {
+        case let throughput?:
             progress.throughput = throughput
             progress.estimatedTimeRemaining = spent * (Double(byteTotal - bytes) / Double(bytes))
+        case nil: ()
         }
     }
 
@@ -184,14 +188,14 @@ private final class Copying: Sendable {
                 combine: FileError.combined)
         }
         switch (progress, expected) {
-        case let (progress?, expected?):
+        case (let progress?, let expected?):
             progress.completedFileCount = expected.files
             advance(to: expected.bytes, through: progress)
             switch expected.files {
             case 0: progress.complete(count: 1)
-            default: break
+            default: ()
             }
-        default: break
+        default: ()
         }
     }
 
@@ -214,11 +218,13 @@ private final class Copying: Sendable {
                 return (status, errno)
             }
         }
-        switch (failure.withLock({ $0 }), status) {
-        case (let failure?, _): throw failure
-        case (nil, ..<0): throw .init(.copyFailed(from: source, to: destination, cause: code == 0 ? .ioError : Errno(rawValue: code)))
-        default: break
-        }
+        let outcome: Result<Void, FileError> =
+            switch (failure.withLock({ $0 }), status) {
+            case (let failure?, _): .failure(failure)
+            case (nil, ..<0): .failure(.init(.copyFailed(from: source, to: destination, cause: code == 0 ? .ioError : Errno(rawValue: code))))
+            default: .success(())
+            }
+        try outcome.get()
     }
 
     private func receiveCopyEvent(_ what: Int32, stage: Int32, state: copyfile_state_t?, from: UnsafePointer<CChar>?, to: UnsafePointer<CChar>?, error: Errno) -> Int32 {
@@ -228,36 +234,37 @@ private final class Copying: Sendable {
                 var attribute: UnsafePointer<CChar>?
                 let status = unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_XATTRNAME), &attribute)
                 let ignored = status == 0 && (unsafe attribute.map { name in ignore(unsafe String(cString: name)) }) == true
-                switch (stage, ignored, status) {
-                case (COPYFILE_START, true, _): return COPYFILE_SKIP
-                case (COPYFILE_START, false, 0), (COPYFILE_ERR, true, _): return COPYFILE_CONTINUE
-                case (COPYFILE_START, false, _): throw Errno(rawValue: errno)
+                return switch stage {
+                case COPYFILE_START where ignored: COPYFILE_SKIP
+                case COPYFILE_START where status == 0: COPYFILE_CONTINUE
+                case COPYFILE_START: throw Errno(rawValue: errno)
+                case COPYFILE_ERR where ignored: COPYFILE_CONTINUE
                 default: throw error
                 }
             case (_, COPYFILE_ERR, _): throw error
             default: return COPYFILE_CONTINUE
             }
         }
-        switch (action, cancelled.load(ordering: .relaxed), what, stage) {
-        case (.failure(let error), _, _, _):
+        let isCancelled = cancelled.load(ordering: .relaxed)
+        switch (action, what, stage) {
+        case (.failure(let error), _, _):
             let failed = FileError(
                 .copyFailed(
                     from: unsafe from.map { path in unsafe FilePath(platformString: path) } ?? source, to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? destination,
                     cause: error.rawValue == 0 ? .ioError : error))
             failure.withLock { $0 = $0 ?? failed }
             return COPYFILE_QUIT
-        case (.success, true, _, _):
+        case (.success, _, _) where isCancelled:
             failure.withLock { $0 = $0 ?? .init(.copyInterrupted(from: source, to: destination)) }
             return COPYFILE_QUIT
-        case (.success(let action), false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS), (.success(let action), false, COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
+        case (.success(let action), COPYFILE_COPY_DATA, COPYFILE_PROGRESS), (.success(let action), COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
             var copied: off_t = 0
-            let status = unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
-            switch status {
+            switch unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied) {
             case 0: advance(copied, stage: stage)
-            default: break
+            default: ()
             }
             return action
-        case (.success(let action), false, _, _): return action
+        case (.success(let action), _, _): return action
         }
     }
 }
@@ -267,7 +274,7 @@ private final class Copying: Sendable {
 extension FilePath {
     // --- [OPTIONS]
 
-    public struct CopyOptions: OptionSet, Sendable {
+    @OptionSet<copyfile_flags_t> public struct CopyOptions {
         public static let acl = Self(rawValue: copyfile_flags_t(COPYFILE_ACL))
         public static let stat = Self(rawValue: copyfile_flags_t(COPYFILE_STAT))
         public static let extendedAttributes = Self(rawValue: copyfile_flags_t(COPYFILE_XATTR))
@@ -290,22 +297,14 @@ extension FilePath {
         public static let dataSparse = Self(rawValue: copyfile_flags_t(COPYFILE_DATA_SPARSE))
         public static let preserveDestinationTracked = Self(rawValue: copyfile_flags_t(COPYFILE_PRESERVE_DST_TRACKED))
         public static let verbose = Self(rawValue: copyfile_flags_t(COPYFILE_VERBOSE))
-
-        public let rawValue: copyfile_flags_t
-
-        public init(rawValue: copyfile_flags_t) { self.rawValue = rawValue }
     }
 
-    public struct RenameOptions: OptionSet, Sendable {
+    @OptionSet<UInt32> public struct RenameOptions {
         public static let seclude = Self(rawValue: UInt32(RENAME_SECLUDE))
         public static let swap = Self(rawValue: UInt32(RENAME_SWAP))
         public static let exclusive = Self(rawValue: UInt32(RENAME_EXCL))
         public static let noFollowAny = Self(rawValue: UInt32(RENAME_NOFOLLOW_ANY))
         public static let resolveBeneath = Self(rawValue: UInt32(RENAME_RESOLVE_BENEATH))
-
-        public let rawValue: UInt32
-
-        public init(rawValue: UInt32) { self.rawValue = rawValue }
     }
 
     // --- [IDENTITY]
@@ -326,7 +325,7 @@ extension FilePath {
         }
     }
 
-    public func setFlags(_ flags: UInt32) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe chflags(path, flags) } } }
+    public func setFlags(_ flags: FileFlags) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe chflags(path, flags.rawValue) } } }
 
     // --- [TRANSFER]
 
@@ -346,10 +345,12 @@ extension FilePath {
         to destination: FilePath, options: CopyOptions, ignoreExtendedAttribute: (@Sendable (String) -> Bool)? = nil, subprogress: consuming Subprogress? = nil,
         clock: some Clock<Duration> & Sendable = ContinuousClock()
     ) async throws(FileError) {
-        switch (ignoreExtendedAttribute, options.isDisjoint(with: [.clone, .cloneForce])) {
-        case (.some, false): throw .init(.system(.invalidArgument, at: self))
-        default: break
-        }
+        let validation: Result<Void, FileError> =
+            switch ignoreExtendedAttribute {
+            case .some where !options.isDisjoint(with: [.clone, .cloneForce]): .failure(.init(.system(.invalidArgument, at: self)))
+            case .some, nil: .success(())
+            }
+        try validation.get()
         let progress: ProgressManager? =
             switch consume subprogress {
             case .some(let subprogress): subprogress.start(totalCount: nil)

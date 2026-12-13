@@ -103,6 +103,12 @@ public struct Pass: Sendable {
             withUnsafeBytes(of: value) { bytes in unsafe .bytes(Array(bytes), accesses: accesses, samplers: samplers) }
         }
 
+        public static func array<Element: BitwiseCopyable>(_ values: [Element], accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []) -> Self {
+            values.withUnsafeBytes { bytes in unsafe .bytes(Array(bytes), accesses: accesses, samplers: samplers) }
+        }
+
+        public static func optionalTexture(_ texture: (any MTLTexture)?) -> Self { .textures([texture]) }
+
         fileprivate var allocations: [any MTLAllocation] {
             switch self {
             case .texture(let texture): [texture]
@@ -143,7 +149,14 @@ public struct Pass: Sendable {
     }
 
     public enum Binding: Hashable, Sendable {
-        case buffer(Int), texture(Int), sampler(Int), tensor(Int), threadgroupMemory(Int), accelerationStructure(Int), visibleFunctionTable(Int), intersectionFunctionTable(Int)
+        case buffer(Int)
+        case texture(Int)
+        case sampler(Int)
+        case tensor(Int)
+        case threadgroupMemory(Int)
+        case accelerationStructure(Int)
+        case visibleFunctionTable(Int)
+        case intersectionFunctionTable(Int)
 
         fileprivate init?(_ binding: any MTLBinding) {
             let index = binding.index
@@ -188,7 +201,10 @@ public struct Pass: Sendable {
 
     public struct RenderCommand: Sendable {
         enum Stage: Hashable, Sendable {
-            case vertex, object, mesh, fragment
+            case vertex
+            case object
+            case mesh
+            case fragment
 
             var stages: (hazards: MTLStages, table: MTLRenderStages) {
                 switch self {
@@ -209,19 +225,32 @@ public struct Pass: Sendable {
             }
         }
 
+        enum StageArguments: Sendable {
+            case named([String: Argument])
+            case indexed([Binding: Argument])
+        }
+
         enum Invocation: Sendable {
             case draw(RenderShader, Draw)
             case mesh(any MTLRenderPipelineState, MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize?)
         }
 
         let invocation: Invocation
-        let stageArguments: [Stage: [String: Argument]]
+        let stageArguments: [Stage: StageArguments]
         let sharedArguments: [String: Argument]
         let depthStencil: (any MTLDepthStencilState)?
 
         public static func draw(
             _ shader: RenderShader, _ geometry: Draw, vertexArguments: [String: Argument] = [:], fragmentArguments: [String: Argument] = [:], depthStencil: (any MTLDepthStencilState)? = nil
-        ) -> Self { Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: vertexArguments, .fragment: fragmentArguments], sharedArguments: [:], depthStencil: depthStencil) }
+        ) -> Self {
+            Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: .named(vertexArguments), .fragment: .named(fragmentArguments)], sharedArguments: [:], depthStencil: depthStencil)
+        }
+
+        public static func draw(
+            _ shader: RenderShader, _ geometry: Draw, vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], depthStencil: (any MTLDepthStencilState)? = nil
+        ) -> Self {
+            Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: .indexed(vertexBindings), .fragment: .indexed(fragmentBindings)], sharedArguments: [:], depthStencil: depthStencil)
+        }
 
         public static func mesh(
             _ pipeline: any MTLRenderPipelineState, _ grid: MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize? = nil, objectArguments: [String: Argument] = [:],
@@ -229,7 +258,7 @@ public struct Pass: Sendable {
         ) -> Self {
             Self(
                 invocation: .mesh(pipeline, grid, meshThreads: meshThreads, objectThreads: objectThreads),
-                stageArguments: [.object: objectArguments, .mesh: meshArguments, .fragment: fragmentArguments], sharedArguments: [:], depthStencil: depthStencil)
+                stageArguments: [.object: .named(objectArguments), .mesh: .named(meshArguments), .fragment: .named(fragmentArguments)], sharedArguments: [:], depthStencil: depthStencil)
         }
     }
 
@@ -269,6 +298,7 @@ public struct Pass: Sendable {
         case compute(ComputeShader, ComputeArguments, grid: Grid?)
         case render(Render, [RenderCommand])
         case copy(source: any MTLTexture, target: any MTLTexture)
+        case fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8)
         case spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode)
         case temporal(TemporalUpscaler.Frame, TemporalUpscaler)
         case model(name: String, arguments: [String: Argument], dimensions: [Int: [Int]], library: Library?)
@@ -286,7 +316,9 @@ public struct Pass: Sendable {
         operation = .compute(.function(shader, constants, library), .indexed(bindings), grid: grid)
     }
 
-    public init(pipeline: any MTLComputePipelineState, bindings: [Binding: Argument], grid: Grid) { operation = .compute(.compiled(pipeline), .indexed(bindings), grid: grid) }
+    public init(pipeline: any MTLComputePipelineState, _ arguments: [String: Argument] = [:], grid: Grid? = nil) { operation = .compute(.compiled(pipeline), .named(arguments), grid: grid) }
+
+    public init(pipeline: any MTLComputePipelineState, bindings: [Binding: Argument], grid: Grid? = nil) { operation = .compute(.compiled(pipeline), .indexed(bindings), grid: grid) }
 
     public init(
         vertex: String, fragment: String, into target: any MTLTexture, vertexCount: Int, resolvingTo resolveTarget: (any MTLTexture)? = nil, primitive: MTLPrimitiveType = .triangle,
@@ -296,7 +328,7 @@ public struct Pass: Sendable {
         let command = RenderCommand(
             invocation: .draw(
                 .functions(vertex: vertex, fragment: fragment, library: library, constants: constants, blendModes: [blend]), .primitives(primitive, vertexCount: vertexCount, instances: instances)),
-            stageArguments: [.vertex: vertexArguments, .fragment: fragmentArguments], sharedArguments: arguments, depthStencil: nil)
+            stageArguments: [.vertex: .named(vertexArguments), .fragment: .named(fragmentArguments)], sharedArguments: arguments, depthStencil: nil)
         self = .render(descriptor: Render.color(target, load: load, clear: clear, resolvingTo: resolveTarget), label: "\(vertex)+\(fragment)", [command])
     }
 
@@ -312,11 +344,13 @@ public struct Pass: Sendable {
     ) -> Self {
         let command = RenderCommand(
             invocation: .mesh(pipeline, .threadgroups(threadgroups), meshThreads: meshThreads, objectThreads: objectThreads),
-            stageArguments: [.object: objectArguments, .mesh: meshArguments, .fragment: fragmentArguments], sharedArguments: arguments, depthStencil: nil)
+            stageArguments: [.object: .named(objectArguments), .mesh: .named(meshArguments), .fragment: .named(fragmentArguments)], sharedArguments: arguments, depthStencil: nil)
         return .render(descriptor: Render.color(target, load: load), label: pipeline.label ?? "Mesh draw", [command])
     }
 
     public static func copy(from source: any MTLTexture, to target: any MTLTexture) -> Self { Self(.copy(source: source, target: target)) }
+
+    public static func fill(_ buffer: any MTLBuffer, range: Range<Int>, value: UInt8) -> Self { Self(.fill(buffer: buffer, range: range, value: value)) }
 
     public static func upscale(_ source: any MTLTexture, to target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode = .linear) -> Self {
         Self(.spatial(source: source, target: target, mode: mode))
@@ -385,7 +419,10 @@ struct ReflectedArguments: Sendable {
     init(
         _ reflection: [any MTLBinding], arguments: [String: Pass.Argument], stages: MTLStages, device: any MTLDevice, overriding overrides: [String: Pass.Argument]? = nil
     ) throws(RenderingError) {
-        _ = try overrides.map { overrides throws(RenderingError) in try Self.validateNames(overrides, reflected: reflection) }
+        switch overrides {
+        case let overrides?: try Self.validateNames(overrides, reflected: reflection)
+        case nil: ()
+        }
         let active = reflection.filter { binding in
             switch binding.type {
             case .imageblockData, .imageblock, .objectPayload: false
@@ -431,28 +468,35 @@ struct ReflectedArguments: Sendable {
     func makeTable(in graph: inout PassGraph) throws(RenderingError) -> (any MTL4ArgumentTable)? {
         switch (buffers, textures, samplers) {
         case (0, 0, 0): return nil
-        default: break
-        }
-        var bufferValues = [BufferBinding](repeating: .address(0), count: buffers)
-        var textureValues = [(any MTLTexture)?](repeating: nil, count: textures)
-        var samplerValues = [(any MTLSamplerState)?](repeating: nil, count: samplers)
-        _ = try bindings.map { binding throws(RenderingError) in
-            let index = binding.index
-            switch binding.value {
-            case .buffer(let buffer, let offset, _, _): bufferValues[index] = .buffer(buffer, offset: offset)
-            case .tensor(let tensor): bufferValues[index] = .resource(tensor.gpuResourceID)
-            case .accelerationStructure(let structure, _): bufferValues[index] = .resource(structure.gpuResourceID)
-            case .visibleFunctionTable(let table): bufferValues[index] = .resource(table.gpuResourceID)
-            case .intersectionFunctionTable(let table, _, _): bufferValues[index] = .resource(table.gpuResourceID)
-            case .bytes(let bytes, _, _): bufferValues[index] = try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding
-            case .texture(let texture): textureValues[index] = texture
-            case .textures(let textures): textureValues.replaceSubrange(index..<(index + textures.count), with: textures)
-            case .sampler(let sampler): samplerValues[index] = sampler
-            case .threadgroupMemory: ()
+        default:
+            let scratchSlices: [(index: Int, binding: BufferBinding)] = try bindings.compactMap { binding throws(RenderingError) in
+                switch binding.value {
+                case .bytes(let bytes, _, _): (binding.index, try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding)
+                default: nil
+                }
             }
-            binding.value.references.samplers.forEach { graph.residency.retain(sampler: $0) }
+            var bufferValues = [BufferBinding](repeating: .address(0), count: buffers)
+            var textureValues = [(any MTLTexture)?](repeating: nil, count: textures)
+            var samplerValues = [(any MTLSamplerState)?](repeating: nil, count: samplers)
+            scratchSlices.forEach { index, binding in bufferValues[index] = binding }
+            bindings.forEach { binding in
+                let index = binding.index
+                switch binding.value {
+                case .buffer(let buffer, let offset, _, _): bufferValues[index] = .buffer(buffer, offset: offset)
+                case .tensor(let tensor): bufferValues[index] = .resource(tensor.gpuResourceID)
+                case .accelerationStructure(let structure, _): bufferValues[index] = .resource(structure.gpuResourceID)
+                case .visibleFunctionTable(let table): bufferValues[index] = .resource(table.gpuResourceID)
+                case .intersectionFunctionTable(let table, _, _): bufferValues[index] = .resource(table.gpuResourceID)
+                case .bytes: ()
+                case .texture(let texture): textureValues[index] = texture
+                case .textures(let textures): textureValues.replaceSubrange(index..<(index + textures.count), with: textures)
+                case .sampler(let sampler): samplerValues[index] = sampler
+                case .threadgroupMemory: ()
+                }
+                binding.value.references.samplers.forEach { graph.residency.retain(sampler: $0) }
+            }
+            return try graph.argumentTable(buffers: bufferValues, textures: textureValues, samplers: samplerValues)
         }
-        return try graph.argumentTable(buffers: bufferValues, textures: textureValues, samplers: samplerValues)
     }
 
     private static func bind(_ argument: Pass.Argument, to binding: any MTLBinding, stages: MTLStages, device: any MTLDevice) throws(RenderingError) -> Binding {
@@ -463,7 +507,7 @@ struct ReflectedArguments: Sendable {
             switch (binding.type, argument) {
             case (.texture, _):
                 switch (binding as? any MTLTextureBinding, argument.textureValues) {
-                case let (reflection?, textures?) where textures.count == Self.textureCount(reflection):
+                case (let reflection?, let textures?) where textures.count == Self.textureCount(reflection):
                     textures.allSatisfy { texture in
                         texture.map { $0.textureType == reflection.textureType && $0.device === device && Self.canBind($0, for: Self.textureUsage(binding.access)) } ?? true
                     }
@@ -472,7 +516,7 @@ struct ReflectedArguments: Sendable {
             case (.buffer, .buffer(let buffer, let offset, _, _)):
                 buffer.device === device && requiredBytes <= buffer.length && 0..<buffer.length ~= offset && offset <= buffer.length - requiredBytes
                     && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment))
-            case (.buffer, .bytes(let bytes, _, _)): binding.access == .readOnly && requiredBytes > 0 && bytes.count == requiredBytes
+            case (.buffer, .bytes(let bytes, _, _)): binding.access == .readOnly && requiredBytes > 0 && bytes.count >= requiredBytes
             case (.sampler, .sampler(let sampler)): sampler.device === device
             case (.tensor, .tensor(let tensor)): tensor.device === device && Self.matches(tensor, binding: binding as? any MTLTensorBinding, stages: stages)
             case (.primitiveAccelerationStructure, .accelerationStructure(let structure, _)), (.instanceAccelerationStructure, .accelerationStructure(let structure, _)): structure.device === device

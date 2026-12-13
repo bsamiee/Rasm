@@ -136,7 +136,7 @@ it.effect(
         const request = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(Fixture.vectors.tailscale.bytes, 'text/plain'));
         const response = yield* request.pipe(HttpClient.execute, Effect.provide(transport(receiver.receive(() => Effect.die('unsupported media must not dispatch')))));
         assert.strictEqual(response.status, 415);
-        assert.strictEqual(Option.getOrUndefined(Headers.get(response.headers, 'content-type'))?.split(';')[0], ProblemDetails.contentType);
+        assert.strictEqual(Option.getOrUndefined(Headers.get(response.headers, 'content-type')), ProblemDetails.contentType);
         assert.deepInclude(yield* response.json, { type: ProblemDetails.blankType, status: 415 });
     }, Effect.provide(layer)),
 );

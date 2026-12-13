@@ -109,8 +109,7 @@ public static class Channels {
            select parts.Count is 1 && first.Native.Width == 4L * width ? first.Native : Joined(parts, width, height);
 
     internal static void Widen(Span2D<float> pixels, int components) {
-        if (components is 1)
-        {
+        if (components is 1) {
             pixels[.., ..1].CopyTo(pixels[.., 1..2]);
             pixels[.., ..1].CopyTo(pixels[.., 2..3]);
         }
@@ -123,12 +122,10 @@ public static class Channels {
         (Memory2D<float> Native, int Components)[] sources = [.. parts.Map(part => (part.Native, part.Native.Width / width))];
         float[] rgba = GC.AllocateUninitializedArray<float>(4 * width * height);
         Span2D<float> rows = new(rgba, height, 4 * width);
-        for (int y = 0; y < height; y++)
-        {
+        for (int y = 0; y < height; y++) {
             Span2D<float> pixels = rows.GetRowSpan(y).AsSpan2D(width, 4);
             int offset = 0;
-            foreach ((Memory2D<float> native, int components) in sources)
-            {
+            foreach ((Memory2D<float> native, int components) in sources) {
                 native.Span.GetRowSpan(y).AsSpan2D(width, components).CopyTo(pixels[.., offset..(offset + components)]);
                 offset += components;
             }
@@ -143,12 +140,10 @@ public static class Channels {
         int width = components * rect.Width;
         int stride = rect.Width * pixelBytes;
         int count = width * rect.Height;
-        if (OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc)
-        {
+        if (OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc) {
             float[] block = GC.AllocateUninitializedArray<float>(count);
             rasm_rhino_pixel_buffer buffer = Buffer(rect, pixelBytes, stride, (long)count * sizeof(float));
-            fixed (float* first = block)
-            {
+            fixed (float* first = block) {
                 rasm_rhino_status status = NativeMethods.rasm_rhino_render_channel_read((void*)ConstPointer(cpu), &buffer, (byte*)first);
                 GC.KeepAlive(cpu);
                 return status.ToFin(rect, new Memory2D<float>(block, rect.Height, width));

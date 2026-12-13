@@ -87,7 +87,7 @@ const deploy = executor(
                         'Description*': listing.description,
                         Category: listing.category,
                         'Homepage URL': homepage,
-                        'Support URL': new URL('issues', `${repository.replace(/\/+$/u, '')}/`).href,
+                        'Support URL': new URL('issues', `${repository}/`).href,
                         'Single purpose description*': listing.purpose,
                         'Privacy policy URL*': privacy,
                         ...Record.mapKeys(listing.justifications, (permission) => `${permission} justification*`),

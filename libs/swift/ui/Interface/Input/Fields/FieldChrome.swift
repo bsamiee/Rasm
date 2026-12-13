@@ -19,7 +19,6 @@ extension TextFieldStyle where Self == FramedTextFieldStyle { public static var 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct FramedTextFieldStyle: TextFieldStyle, Sendable {
-    // swift-format-ignore: NoLeadingUnderscores
     public func _body(configuration: TextField<Self._Label>) -> some View { configuration.textFieldStyle(.plain).focusEffectDisabled().modifier(FieldChromeModifier()) }
 }
 
@@ -28,7 +27,7 @@ struct FieldChromeModifier: ViewModifier {
     var chrome: FieldChrome?
     var isFocused: Bool?
     var alwaysShowsFocus = false
-    var cursor: CursorStyle? = .horizontalText
+    var pointerStyle: PointerStyle? = .horizontalText
 
     @Environment(\.theme) private var theme
     @Environment(\.fieldValidation) private var inheritedValidation
@@ -44,11 +43,12 @@ struct FieldChromeModifier: ViewModifier {
         let border: (role: Palette.Role, width: CGFloat) =
             switch (chrome, role) {
             case (.plain, _), (.glass, nil): (.borderSubtle, 0)
-            case (_, let role?): (role, 1.5)
+            case (_, let role?): (role, theme.controls.validationBorderMultiplier)
             case (.outlined, nil): (.border, 1)
             case (.inset, nil): (.borderSubtle, 1)
             }
-        let field = content.font(theme.typography.body).foregroundStyle(theme.colors[isEnabled ? .primary : .disabled]).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs + 2)
+        let field = content.font(theme.typography.body).foregroundStyle(theme.colors[isEnabled ? .primary : .disabled]).padding(.horizontal, theme.spacing.sm).padding(
+            .vertical, theme.controls.fieldVerticalInset)
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             Group {
@@ -57,7 +57,7 @@ struct FieldChromeModifier: ViewModifier {
                 case .outlined, .inset: field.background(theme.colors[chrome == .outlined ? .surface : .canvas], in: shape).contentShape([.interaction, .focusEffect], shape)
                 case .plain: field
                 }
-            }.hairlineBorder(theme.colors[border.role], in: shape, widthMultiplier: border.width).interactiveControl(validation: status, cursor: cursor, in: shape).focusVisibleRing(
+            }.hairlineBorder(theme.colors[border.role], in: shape, widthMultiplier: border.width).interactiveControl(validation: status, pointerStyle: pointerStyle, in: shape).focusVisibleRing(
                 isFocused: isFocused ?? inheritedFocus, in: shape, alwaysVisible: alwaysShowsFocus
             ).accessibilityCustomContent(AccessibilityCustomContentKey(LocalizedStringResource("Error", bundle: .module)), error, importance: .high)
 

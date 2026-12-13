@@ -91,8 +91,9 @@ const run = executor(
             runs,
             ([program, ...args], index) => {
                 const bundle = bundles[index];
+                const isClangTidy = basename(program) === 'clang-tidy';
                 const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
-                const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
+                const compilerFlags = sdkFlags.length > 0 && isClangTidy ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
                 const archive = join(stage, `${index}.xctestproducts`);
                 const testing = basename(program) === 'xcodebuild' && args[0] === 'test';
                 const words = testing ? [...args.slice(1), ...unparsed] : [];
@@ -124,7 +125,9 @@ const run = executor(
                         const command = [program, ...step, ...resultFlags] as const;
                         return dryRun
                             ? Console.log(`would run: ${CommandLine.display(command)}`)
-                            : Effect.andThen(phase > 0 && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void, runSanitized(command, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })).pipe(Effect.asVoid);
+                            : Effect.andThen(phase > 0 && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void, runSanitized(command, { cwd: root, ...(isClangTidy && { env: { CLANGD_FLAGS: '--query-driver' } }), stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })).pipe(
+                                  Effect.asVoid,
+                              );
                     },
                     { discard: true },
                 );

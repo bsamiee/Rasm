@@ -51,8 +51,7 @@ file sealed class AsyncContext : AsyncRenderContext {
         => Session.Run(Products.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering))));
 
     protected override void Dispose(bool isDisposing) {
-        if (isDisposing)
-        {
+        if (isDisposing) {
             Session.Run(Products.Clear(_works).Scoped());
             _cancellation.Dispose();
         }

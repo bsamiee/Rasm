@@ -1,3 +1,4 @@
+public import CasePaths
 public import CoreGraphics
 public import Encoding
 internal import Foundation
@@ -32,7 +33,7 @@ internal import Foundation
         case reconfigurationCallback = "CGDisplayRegisterReconfigurationCallback"
     }
 
-    @ErrorReason public enum Reason: Equatable {
+    @CasePathable @ErrorReason public enum Reason: Equatable {
         case graphics(Call, GraphicsStatus)
         case size(Call, expected: Int, read: Int)
     }

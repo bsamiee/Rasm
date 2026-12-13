@@ -37,7 +37,6 @@ csharp_style_allow_blank_line_after_colon_in_constructor_initializer_experimenta
 csharp_style_allow_blank_line_after_token_in_arrow_expression_clause_experimental = false
 csharp_style_allow_blank_line_after_token_in_conditional_expression_experimental = false
 csharp_style_allow_blank_lines_between_consecutive_braces_experimental = false
-csharp_style_allow_embedded_statements_on_same_line_experimental = false
 csharp_style_expression_bodied_constructors = true
 csharp_style_expression_bodied_local_functions = true
 csharp_style_expression_bodied_methods = true
@@ -56,7 +55,7 @@ csharp_new_line_before_else = false
 csharp_new_line_before_finally = false
 csharp_new_line_before_members_in_anonymous_types = false
 csharp_new_line_before_members_in_object_initializers = false
-csharp_new_line_before_open_brace = control_blocks, local_functions
+csharp_new_line_before_open_brace = none
 csharp_new_line_between_query_expression_clauses = false
 
 # --- [NAMING]

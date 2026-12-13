@@ -1,10 +1,10 @@
 internal import ConcurrencyExtras
-public import Interface
 public import CoreGraphics
 public import Foundation
+public import Interface
 @unsafe @preconcurrency public import Metal
-public import Rendering
 @unsafe @preconcurrency public import QuartzCore
+public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,7 +31,10 @@ public enum EffectPass: Sendable {
         case overlay
     }
 
-    public enum Cadence: Equatable, Sendable { case display, demand }
+    public enum Cadence: Equatable, Sendable {
+        case display
+        case demand
+    }
 
     case inline(@Sendable (CGSize) -> InlinePass)
     case surface(
@@ -288,7 +291,7 @@ private struct ProceduralSurface: View {
         func session(for graph: borrowing PassGraph) -> ComputeEffectSession {
             let queue = graph.commandQueue
             switch active {
-            case let (bound, session)? where bound === queue: return session
+            case (let bound, let session)? where bound === queue: return session
             default:
                 let session = ComputeEffectSession(device: queue.device)
                 active = (queue, session)
@@ -323,10 +326,10 @@ private struct InlinePassModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         switch (passes.first, groupsSource) {
-        case (let (pass, isEnabled)?, true):
+        case ((let pass, let isEnabled)?, true):
             content.compositingGroup().visualEffect { [isEnabled] view, proxy in view.applying(isEnabled ? pass(proxy.size) : .disabled, isEnabled: isEnabled) }.modifier(
                 Self(passes: passes.dropFirst(), groupsSource: false))
-        case (let (pass, isEnabled)?, false):
+        case ((let pass, let isEnabled)?, false):
             content.visualEffect { [isEnabled] view, proxy in view.applying(isEnabled ? pass(proxy.size) : .disabled, isEnabled: isEnabled) }.modifier(
                 Self(passes: passes.dropFirst(), groupsSource: false))
         case (nil, _): content

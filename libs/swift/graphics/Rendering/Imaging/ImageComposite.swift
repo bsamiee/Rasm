@@ -1,6 +1,7 @@
+internal import Color
 public import ImagingLayout
-public import ShadingLayout
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,7 +16,7 @@ public struct ImageComposite: Sendable {
 
         public init(
             matte: (any MTLTexture)? = nil, operation: MaskOperation = .multiply, inverted: Bool = false, key: MaskKey = .alpha, levels: SIMD2<Float> = SIMD2(0, 1),
-            luminance: SIMD3<Float> = SIMD3(0.2126, 0.7152, 0.0722)
+            luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat
         ) {
             self.matte = matte
             self.operation = operation

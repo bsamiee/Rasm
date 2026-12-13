@@ -22,7 +22,11 @@ private struct Flag: Decodable {
 
 private struct TypeEntry: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case identifier = "UTTypeIdentifier", tags = "UTTypeTagSpecification", role = "CFBundleTypeRole", extensions = "CFBundleTypeExtensions", contentTypes = "LSItemContentTypes"
+        case identifier = "UTTypeIdentifier"
+        case tags = "UTTypeTagSpecification"
+        case role = "CFBundleTypeRole"
+        case extensions = "CFBundleTypeExtensions"
+        case contentTypes = "LSItemContentTypes"
         case schemes = "CFBundleURLSchemes"
     }
 
@@ -41,7 +45,14 @@ private struct TypeEntry: Decodable {
     }
 
     public struct Info: Encodable, Hashable, Sendable {
-        private enum CodingKeys: CodingKey { case bundleName, version, build, documentTypes, urlSchemes, multipleInstancesProhibited }
+        private enum CodingKeys: CodingKey {
+            case bundleName
+            case version
+            case build
+            case documentTypes
+            case urlSchemes
+            case multipleInstancesProhibited
+        }
 
         fileprivate let identifier: String?
         package let executableName: String?
@@ -56,7 +67,17 @@ private struct TypeEntry: Decodable {
         public let multipleInstancesProhibited: Bool?
     }
 
-    private enum CodingKeys: CodingKey { case url, executable, identifier, name, scriptable, activationPolicy, quarantine, appIntents, unread }
+    private enum CodingKeys: CodingKey {
+        case url
+        case executable
+        case identifier
+        case name
+        case scriptable
+        case activationPolicy
+        case quarantine
+        case appIntents
+        case unread
+    }
 
     public let url: URL
     public let identifier: String
@@ -122,7 +143,7 @@ private struct BundleInfo: Decodable {
                 Installation.DocumentType(role: role, extensions: Array(grouped.flatMap(tags).map { tag in tag.lowercased() }.uniqued()))
             }
         }
-        let activationPolicy = try policies.map { entry throws(DecodingError) in (policy: entry.policy, set: try flag(entry.key) == true) }.first { entry in entry.set }?.policy ?? .regular
+        let activationPolicy = try policies.map { entry throws(DecodingError) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
         metadata = try Installation.Info(
             identifier: text(kCFBundleIdentifierKey as String), executableName: text(kCFBundleExecutableKey as String), bundleName: text(kCFBundleNameKey as String),
             version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), scriptingDefinitionFile: text("OSAScriptingDefinition"),
@@ -138,7 +159,6 @@ extension Installation {
     package init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate) }
 
     init(resolvedDirectory bundle: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
-        let path = bundle.path(percentEncoded: false)
         let read: (plist: Data, info: Info)? = try ApplicationError.catching {
             try bundle.ifPresent { try Data(contentsOf: Self.infoPlist(in: bundle)) }.map { plist in (plist, try PropertyListDecoder().decode(BundleInfo.self, from: plist).metadata) }
         }
@@ -150,7 +170,7 @@ extension Installation {
         let scriptability: Result<Bool, ApplicationError> = values.map { resources in resources.applicationIsScriptable == true }
         self =
             switch (read, read?.info.identifier) {
-            case let ((plist, info)?, identifier?) where Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: bundle):
+            case ((let plist, let info)?, let identifier?) where Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: bundle):
                 Self(
                     url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL }, quarantine: quarantine, info: info, plist: plist,
                     scriptability: scriptability, intents: Result { () throws(ApplicationError) in try application.map(AppIntent.declared(by:)) ?? [] })

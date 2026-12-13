@@ -11,8 +11,8 @@ const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
 
 testRuleConfig({
     description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { minVariants: 4, minSharedProperties: 3, minSimilarity: 0.9, tokenLayers: ['tokens'] }] }, { config: [true, { minRun: 4, includeNthOfType: true }] }],
-    reject: [{ config: false }, { config: [true, 42] }, { config: [true, 'bad'] }, { config: [true, { minSimilarity: 2 }] }, { config: [true, { minRun: 1 }] }, { config: [true, { extra: true }] }],
+    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { tokenLayers: ['tokens'] }] }, { config: [true, { minRun: 4, includeNthOfType: true }] }],
+    reject: [{ config: false }, { config: [true, 42] }, { config: [true, 'bad'] }, { config: [true, { minRun: 1 }] }, { config: [true, { extra: true }] }],
 });
 
 testRule({
@@ -32,19 +32,42 @@ testRule({
             code: '.view[data-mode="grid"] { display: grid; gap: 1rem; } .view[data-mode="list"] { display: flex; gap: 1rem; } .view[data-mode="hidden"] { display: none; gap: 0; }',
         },
         {
-            description: 'fewer than 3 variants',
-            code: '.badge[data-tone="info"] { color: var(--a); background: var(--b); } .badge[data-tone="warn"] { color: var(--c); background: var(--d); }',
+            description: 'each variant has a distinct declaration shape',
+            code: '.btn--a { color: var(--a); background: var(--bg); border: 0; padding: 1em; } .btn--b { color: var(--b); background: var(--bg); border: 0; padding: 1em; margin: 0; } .btn--c { color: var(--c); background: var(--bg); border: 0; padding: 1em; display: flex; }',
         },
+        {
+            description: 'each variant only sets a separate color value',
+            code: '.btn--a { color: var(--a); } .btn--b { color: var(--b); } .btn--c { color: var(--c); }',
+        },
+    ],
+    reject: [
         {
             description: 'keeps attribute match flags in the selector family',
             code: '.badge[data-tone="info" i] { color: a; background: b; } .badge[data-tone="warn"] { color: c; background: d; } .badge[data-tone="danger"] { color: e; background: f; }',
+            message: `Found 2 variant rules on ".badge[data-tone=*]" duplicating standard CSS properties. Parameterize with custom properties, if(), typed attr(), or relative colors (${RULE_NAME})`,
+            line: 1,
+            column: 57,
+            endLine: 1,
+            endColumn: 110,
         },
         {
             description: 'preserves spaces inside other attribute values',
             code: '.badge[data-kind="a  b"][data-tone="info"] { color: a; background: b; } .badge[data-kind="a b"][data-tone="warn"] { color: c; background: d; } .badge[data-kind="a b"][data-tone="danger"] { color: e; background: f; }',
+            message: `Found 2 variant rules on ".badge[data-kind="a b"][data-tone=*]" duplicating standard CSS properties. Parameterize with custom properties, if(), typed attr(), or relative colors (${RULE_NAME})`,
+            line: 1,
+            column: 73,
+            endLine: 1,
+            endColumn: 143,
         },
-    ],
-    reject: [
+        {
+            description: 'two variants repeat the same set of declarations',
+            code: '.badge[data-tone="info"] { color: var(--a); background: var(--b); } .badge[data-tone="warn"] { color: var(--c); background: var(--d); }',
+            message: `Found 2 variant rules on ".badge[data-tone=*]" duplicating standard CSS properties. Parameterize with custom properties, if(), typed attr(), or relative colors (${RULE_NAME})`,
+            line: 1,
+            column: 1,
+            endLine: 1,
+            endColumn: 68,
+        },
         {
             description: '3 attribute variants duplicating standard CSS properties',
             code: '.badge[data-tone="info"] { background: var(--a); color: var(--b); } .badge[data-tone="warn"] { background: var(--c); color: var(--d); } .badge[data-tone="danger"] { background: var(--e); color: var(--f); }',

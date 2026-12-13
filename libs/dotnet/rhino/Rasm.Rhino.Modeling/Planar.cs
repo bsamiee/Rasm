@@ -103,57 +103,56 @@ public static class Planar {
 
     public static IO<Seq<(Point3d Site, Polyline Cell)>> Voronoi(Tolerances tolerances, Rectangle3d frame, Seq<Point3d> sites)
         => from envelope in IO.lift(() => Fault.Unless(frame.IsValid && frame.Width > 0 && frame.Height > 0, RhinoReason.Invalid, frame).Map(_ => new Envelope(frame.X.Min, frame.X.Max, frame.Y.Min, frame.Y.Max)))
-        from coordinates in IO.lift(Products.Each(sites, (site, index) =>
-            from at in Local(tolerances, frame.Plane, site, index)
-            from covered in Fault.Unless(envelope.Covers(at), RhinoReason.OutOfRange, site, index)
-            select at))
-        from diagram in IO.lift(() => {
-            VoronoiDiagramBuilder builder = new() { ClipEnvelope = envelope, Tolerance = tolerances.Absolute };
-            builder.SetSites([.. coordinates]);
-            return builder.GetDiagram(s_factory);
-        })
-        from cells in IO.lift(Products.Each(toSeq(diagram.Geometries), (cell, index) => cell switch {
-            Polygon { UserData: Coordinate site } polygon => Fin.Succ((Site: World(frame.Plane, site), Cell: Ring(frame.Plane, polygon.Shell))),
-            _ => Fault.Of(RhinoReason.Mismatched, cell.GeometryType, index),
-        }))
-        select cells;
+           from coordinates in IO.lift(Products.Each(sites, (site, index) =>
+               from at in Local(tolerances, frame.Plane, site, index)
+               from covered in Fault.Unless(envelope.Covers(at), RhinoReason.OutOfRange, site, index)
+               select at))
+           from diagram in IO.lift(() => {
+               VoronoiDiagramBuilder builder = new() { ClipEnvelope = envelope, Tolerance = tolerances.Absolute };
+               builder.SetSites([.. coordinates]);
+               return builder.GetDiagram(s_factory);
+           })
+           from cells in IO.lift(Products.Each(toSeq(diagram.Geometries), (cell, index) => cell switch {
+               Polygon { UserData: Coordinate site } polygon => Fin.Succ((Site: World(frame.Plane, site), Cell: Ring(frame.Plane, polygon.Shell))),
+               _ => Fault.Of(RhinoReason.Mismatched, cell.GeometryType, index),
+           }))
+           select cells;
 
     // --- [BOUNDARY]
 
     private static readonly GeometryFactory s_factory = NtsGeometryServices.Instance.CreateGeometryFactory();
 
     private static IO<T> Analyzed<TInput, T>(Plane plane, Func<IO<TInput>> read, Func<TInput, Fin<T>> analysis)
-        => from valid in IO.lift(() => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane))
-        from answer in read().Bind(input => IO.lift(analysis(input))).Bracket()
-        select answer;
+        => IO.lift(() => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane))
+            .Bind(_ => read().Bind(input => IO.lift(analysis(input))));
 
     private static IO<GeometryCollection> Collection(Tolerances tolerances, Plane plane, PlanarGeometry geometry)
         => from points in IO.lift(() => Products.Each(geometry.Points, (point, index) => Local(tolerances, plane, point, index).Map(static at => s_factory.CreatePoint(at))))
-        from curves in Products.Each(geometry.Curves.Map((curve, index) => Vertices(tolerances, plane, curve, index).Map(static vertices => s_factory.CreateLineString([.. vertices]))))
-        from regions in Products.Each(geometry.Regions.Map((region, index) => Shape(tolerances, plane, region, index)))
-        select s_factory.CreateGeometryCollection([.. points, .. curves, .. regions]);
+           from curves in Products.Each(geometry.Curves.Map((curve, index) => Vertices(tolerances, plane, curve, index).Map(static vertices => s_factory.CreateLineString([.. vertices]))))
+           from regions in Products.Each(geometry.Regions.Map((region, index) => Shape(tolerances, plane, region, index)))
+           select s_factory.CreateGeometryCollection([.. points, .. curves, .. regions]);
 
     private static IO<MultiPolygon> Polygonal(Tolerances tolerances, Plane plane, Seq<PlanarRegion> regions)
         => Products.Each(regions.Map((region, index) => Shape(tolerances, plane, region, index))).Map(static shapes => s_factory.CreateMultiPolygon([.. shapes]));
 
     private static IO<Polygon> Shape(Tolerances tolerances, Plane plane, PlanarRegion region, int index)
         => from shell in Vertices(tolerances, plane, region.Boundary, index)
-        from holes in Products.Each(region.Holes.Map(hole => Vertices(tolerances, plane, hole, index)))
-        select s_factory.CreatePolygon(s_factory.CreateLinearRing([.. shell]), [.. holes.Map(static hole => s_factory.CreateLinearRing([.. hole]))]);
+           from holes in Products.Each(region.Holes.Map(hole => Vertices(tolerances, plane, hole, index)))
+           select s_factory.CreatePolygon(s_factory.CreateLinearRing([.. shell]), [.. holes.Map(static hole => s_factory.CreateLinearRing([.. hole]))]);
 
     private static IO<Seq<Coordinate>> Vertices(Tolerances tolerances, Plane plane, Curve curve, int index)
-        => from lines in Products.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0, 0))
-        from vertices in IO.lift(Products.Each(toSeq(lines.ToPolyline()), (vertex, _) => Local(tolerances, plane, vertex, index)))
-        from ring in IO.lift(curve.IsClosed switch {
-            true => Fault.Unless(vertices.Count >= 4, RhinoReason.OutOfRange, vertices.Count, index).Map(_ => vertices.Init.Add(vertices[0].Copy())),
-            false => vertices,
-        })
-        select ring;
+        => (from lines in Products.Acquired(Products.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0, 0)))
+            from vertices in IO.lift(Products.Each(toSeq(lines.ToPolyline()), (vertex, _) => Local(tolerances, plane, vertex, index)))
+            from ring in IO.lift(curve.IsClosed switch {
+                true => Fault.Unless(vertices.Count >= 4, RhinoReason.OutOfRange, vertices.Count, index).Map(_ => vertices.Init.Add(vertices[0].Copy())),
+                false => vertices,
+            })
+            select ring).Bracket();
 
     private static Fin<Coordinate> Local(Tolerances tolerances, Plane plane, Point3d point, int index)
         => from mapped in Fault.Unless(plane.RemapToPlaneSpace(point, out Point3d local), RhinoReason.Declined, point, index).Map(_ => local)
-        from flat in Fault.Unless(Math.Abs(mapped.Z) <= tolerances.Absolute, RhinoReason.OutOfRange, mapped.Z, index)
-        select new Coordinate(mapped.X, mapped.Y);
+           from flat in Fault.Unless(Math.Abs(mapped.Z) <= tolerances.Absolute, RhinoReason.OutOfRange, mapped.Z, index)
+           select new Coordinate(mapped.X, mapped.Y);
 
     private static Point3d World(Plane plane, Coordinate at) => plane.PointAt(at.X, at.Y);
 

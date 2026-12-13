@@ -1,6 +1,7 @@
-import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
+import { calc } from '@csstools/css-calc';
+import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Option, Predicate, pipe, Record } from 'effect';
+import { Array, Option, Predicate, pipe, type Record } from 'effect';
 import type { Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -36,7 +37,19 @@ const TRANSLATIONS: Record.ReadonlyRecord<string, (decl: Declaration) => readonl
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boolean): boolean => Value.collect(nodes, (node) => (isTokenNode(node) && test(node.value) ? { emit: [node], recurse: false } : {})).length > 0;
+const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boolean): boolean =>
+    nodes.some((node) =>
+        Value.match(node, {
+            onFunction: (fn) => {
+                const source = fn.toString();
+                const simplified = Value.isMath(fn) ? calc(source, { rawPercentages: true }) : source;
+                return shifts(simplified === source ? fn.value : Value.parse(simplified), test);
+            },
+            onBlock: (block) => shifts(block.value, test),
+            onToken: ({ value }) => test(value),
+            onOther: () => false,
+        }),
+    );
 
 const INTENTS = [
     {
@@ -58,31 +71,34 @@ const noLogicalPhysicalTranslate = LintRule.make({
     },
     options: {},
     compile: (options) => options,
-    check: ({ sheet, resolved }) =>
-        pipe(
-            sheet.rules.filter((rule) => Option.isSome(Selector.direction(rule)) && Sheet.declarations(rule).some((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()))),
-            (overrides) => ({
-                covered: new Set(overrides.flatMap((rule) => Sheet.related(rule).element)),
-                bases: new Set(overrides.flatMap((rule) => Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.some({ wildcard: '', variant: node.toString() }) : Option.none())).map(({ family }) => family))),
-            }),
-            ({ covered, bases }) =>
-                sheet.rules
-                    .filter((rule) => !covered.has(rule) && Option.isNone(Selector.direction(rule)) && !bases.has(Selector.canonical(rule)))
-                    .flatMap((rule) =>
-                        Option.match(
-                            Array.findFirst(INTENTS, (intent) => intent.holds(rule)),
-                            {
-                                onNone: Array.empty,
-                                onSome: (intent) =>
-                                    Sheet.declarations(rule).flatMap((decl) =>
-                                        (TRANSLATIONS[decl.prop.toLowerCase()]?.(decl) ?? [])
-                                            .filter(({ nodes }) => pipe(Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }), (reads) => intent.moves(nodes, reads) && !reads.some((name) => resolved.isDirectionProperty(name))))
-                                            .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),
-                                    ),
-                            },
+    check: ({ sheet, resolved }) => {
+        const overrides = Map.groupBy(
+            sheet.rules
+                .values()
+                .filter((rule) => Option.isSome(Selector.direction(rule)))
+                .flatMap((rule) =>
+                    Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.some({ wildcard: '', variant: node.toString() }) : Option.none())).map(({ family }) => ({ family, properties: new Set(Sheet.declarations(rule).map(({ prop }) => prop.toLowerCase())) })),
+                ),
+            ({ family }) => family,
+        );
+        return sheet.rules
+            .filter((rule) => Option.isNone(Selector.direction(rule)))
+            .flatMap((rule) =>
+                Option.toArray(Array.findFirst(INTENTS, (intent) => intent.holds(rule))).flatMap((intent) => {
+                    const covered = overrides.get(Selector.canonical(rule));
+                    return Sheet.declarations(rule).flatMap((decl) =>
+                        pipe(
+                            decl.prop.toLowerCase(),
+                            (property) => (covered?.some(({ properties }) => properties.has(property)) === true ? [] : (TRANSLATIONS[property]?.(decl) ?? [])),
+                            (translations) =>
+                                translations
+                                    .filter(({ nodes }) => pipe(Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }), (reads) => intent.moves(nodes, reads) && !reads.some((name) => resolved.isDirectionProperty(name))))
+                                    .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),
                         ),
-                    ),
-        ),
+                    );
+                }),
+            );
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

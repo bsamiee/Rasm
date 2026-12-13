@@ -7,7 +7,9 @@ public import SwiftUI
 
 public struct LogOutputLine<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public enum Level: Hashable, CaseIterable, Sendable {
-        case standardOutput, standardError, system
+        case standardOutput
+        case standardError
+        case system
 
         var role: Palette.Role {
             switch self {
@@ -55,7 +57,9 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @State private var firstVisible: ID?
     @State private var unfilteredTop: ID?
 
-    public init(_ lines: [LogOutputLine<ID>], title: LocalizedStringResource? = nil, maxFittedHeight: CGFloat? = 240, wrapsLines: Bool = true, isExpanded: Binding<Bool>? = nil) {
+    public init(
+        _ lines: [LogOutputLine<ID>], title: LocalizedStringResource? = nil, maxFittedHeight: CGFloat? = PanelMetrics.standard.fallbackHeight, wrapsLines: Bool = true, isExpanded: Binding<Bool>? = nil
+    ) {
         self.lines = lines
         self.title = title ?? LocalizedStringResource("Output", bundle: .module)
         self.maxFittedHeight = maxFittedHeight.flatMap { height in height.isFinite && height > 0 ? height : nil }
@@ -117,7 +121,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                     } action: { height in
                         contentHeight = height
                     }
-                }.scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($scrollPosition).defaultScrollAnchor(.bottom, for: .initialOffset).frame(
+                }.concentricScrollIndicators(edges: axes).scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($scrollPosition).defaultScrollAnchor(.bottom, for: .initialOffset).frame(
                     maxHeight: maxFittedHeight.map { min($0, contentHeight ?? $0) }
                 ).onScrollTargetVisibilityChange(idType: ID.self) { ids in firstVisible = ids.first }.background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape)
                     .onScrollPhaseChange { previous, phase, context in
@@ -127,8 +131,12 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                             case (nil, .idle) where previous != .animating: context.geometry.isNear(.bottom, within: 0.01)
                             case (_?, _), (nil, .idle), (nil, .animating): followsTail
                             }
-                    }.onChange(of: followsTail && matches == nil ? lines.last : nil) { _, tail in tail.map { _ in scrollPosition.scrollTo(edge: .bottom) } }.onChange(of: search.isEmpty) {
-                        _, isUnfiltered in
+                    }.onChange(of: followsTail && matches == nil ? lines.last : nil) { _, tail in
+                        switch tail {
+                        case .some: scrollPosition.scrollTo(edge: .bottom)
+                        case nil: break
+                        }
+                    }.onChange(of: search.isEmpty) { _, isUnfiltered in
                         switch (isUnfiltered, followsTail, unfilteredTop) {
                         case (true, true, _): scrollPosition.scrollTo(edge: .bottom)
                         case (true, false, let position?): scrollPosition.scrollTo(id: position, anchor: .top)

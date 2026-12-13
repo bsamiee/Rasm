@@ -216,6 +216,19 @@ public sealed class IntersectionsAndSearchTests {
         });
 
     [Fact]
+    public async Task LargeSearchPreservesTheFirstAndLastInsertedBoxIdentifiers() {
+        const int Count = 100_000;
+        Seq<BoundingBox> boxes = toSeq(Enumerable.Range(0, Count).Select(static index => new BoundingBox(index * 2d, 0d, 0d, (index * 2d) + 1d, 1d, 1d)));
+        const double Last = 2d * (Count - 1);
+        Seq<Seq<int>> hits = await RhinoHost.RunAsync(Search.Within(boxes, [
+            (SearchRegion)new Sphere(new Point3d(Last + 0.5d, 0.5d, 0.5d), 0.25d),
+            (SearchRegion)new BoundingBox(-0.5d, -0.5d, -0.5d, 0.5d, 0.5d, 0.5d),
+            (SearchRegion)new Sphere(new Point3d(Last + 2d, 0.5d, 0.5d), 0.25d),
+        ]));
+        Assert.Collection(hits, static row => Assert.Equal(Seq(Count - 1), row), static row => Assert.Equal(Seq(0), row), static row => Assert.Empty(row));
+    }
+
+    [Fact]
     public async Task EmptyTreeStillProducesOneResultPerQuery() {
         Seq<Seq<int>> hits = await RhinoHost.RunAsync(Search.Within([], [
             (SearchRegion)new BoundingBox(0, 0, 0, 5, 5, 5),

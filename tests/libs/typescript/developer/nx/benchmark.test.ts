@@ -155,10 +155,12 @@ describe(Policy, () => {
         const stored = (sample: number) => suiteOf([{ name: 'hot', metrics: { instructions: observed(Array.replicate(Array.replicate(sample, 100), 3), { budget: 'instructions' }) } }]);
         const paired = MICRO_POLICY.evaluateSuite(timing(base), timing(next), 'paired');
         const counts = MICRO_POLICY.evaluateSuite(stored(100), stored(120));
+        const highAlpha = new Policy({ alpha: 0.2 }).evaluateSuite(timing(base), timing(next), 'paired');
 
         expect({
             paired: paired.insufficient.map(({ statistic, pValue }) => [statistic, pValue]),
             stored: counts.insufficient.map(({ metric, pValue }) => [metric, pValue]),
+            highAlpha: highAlpha.insufficient.map(({ statistic, pValue }) => [statistic, pValue]),
             pairs: [1, 12, 25, 51].map((metrics) => Policy.pairsFor(metrics)),
             rounds: [1, 6, 23, 85].map((metrics) => Policy.roundsFor(metrics)),
         }).toStrictEqual({
@@ -167,6 +169,7 @@ describe(Policy, () => {
                 ['p90', 0.0625],
             ],
             stored: [['instructions', 0.1]],
+            highAlpha: [['median', 0.0625]],
             pairs: [6, 9, 10, 11],
             rounds: [4, 5, 6, 7],
         });

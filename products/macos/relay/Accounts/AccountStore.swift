@@ -6,6 +6,7 @@ internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Hosting
 internal import IdentifiedCollections
 internal import Interface
 internal import Logging
@@ -14,7 +15,6 @@ internal import Observation
 internal import Subprocess
 internal import SwiftUI
 internal import System
-internal import Hosting
 internal import Tracing
 internal import os
 
@@ -141,7 +141,7 @@ internal import os
         case .starting, .ready: break
         }
         do throws(CancellationError) {
-            return try await turns.perform(for: provider, cancelled: CancellationError()) { () async throws(CancellationError) -> Value? in
+            return try await turns.perform(for: provider, cancelled: CancellationError()) { () async -> Value? in
                 switch lifecycle {
                 case .starting, .ready: await work(ProviderTurn(provider: provider, driver: driver(for: provider)))
                 case .stopping: nil
@@ -245,7 +245,11 @@ internal import os
     func remove(_ id: UUID) {
         perform(.remove, on: id, admitting: canRemove) { [self] model, turn in
             do throws(AccountError) {
-                do throws(AccountError) { try await turn.driver.signOut(model.credential, model.isActive) } catch  where turn.provider != .antigravity && error.signIn != nil {}
+                switch await Result({ () async throws(AccountError) in try await turn.driver.signOut(model.credential, model.isActive) }) {
+                case .success: break
+                case .failure(let error) where turn.provider != .antigravity && error.signIn != nil: break
+                case .failure(let error): throw error
+                }
                 switch (turn.provider, antigravitySelection) {
                 case (.antigravity, .some(id)): selectAntigravity(nil)
                 default: break
@@ -501,7 +505,12 @@ internal import os
             case .ready: refresh([selected].compactMap(\.self))
             case .starting, .stopping: break
             }
-        } catch  where !error.isCancellation { logger.error("active account read failed", error: error, metadata: ["provider": "\(turn.provider.name, privacy: .public)"]) } catch {}
+        } catch {
+            switch error.cause.reason {
+            case .cancelled: break
+            default: logger.error("active account read failed", error: error, metadata: ["provider": "\(turn.provider.name, privacy: .public)"])
+            }
+        }
     }
 
     // --- [USAGE]
@@ -554,9 +563,9 @@ internal import os
 
     private func applyUsage(_ result: Result<(AccountIdentity, AccountUsage), AccountError>, to model: AccountModel, operation: AccountOperation, token: UUID, turn: ProviderTurn) async {
         switch (model.running?.token, result) {
-        case (.some(token), .success(let (identity, usage))) where accounts[id: model.id] === model && !Task.isCancelled:
+        case (.some(token), .success((let identity, let usage))) where accounts[id: model.id] === model && !Task.isCancelled:
             do throws(AccountError) { try model.update(identity) } catch {
-                record(error, of: operation, for: model);
+                record(error, of: operation, for: model)
                 return
             }
             model.recordUsage(usage)
@@ -646,9 +655,12 @@ internal import os
                     selectAntigravity(nil)
                     selected.isActive = false
                 }
-            } catch  where !error.isCancellation && !error.cause.reason.is(\.activeAccountChanged) {
-                logger.error("Antigravity selection could not be restored", error: error, metadata: selected.account.metadata())
-            } catch {}
+            } catch {
+                switch error.cause.reason {
+                case .cancelled, .activeAccountChanged: break
+                default: logger.error("Antigravity selection could not be restored", error: error, metadata: selected.account.metadata())
+                }
+            }
         default: break
         }
     }
@@ -686,25 +698,33 @@ internal import os
                 case let identity?: _ = await confirmAntigravity(identity, turn: turn)
                 case nil: select(nil, provider: turn.provider)
                 }
-                matching(reading.identity, provider: .antigravity).map { model in accept(reading, for: model) }
+                switch matching(reading.identity, provider: .antigravity) {
+                case let model?: accept(reading, for: model)
+                case nil: break
+                }
             case nil: accept(reading, for: await confirmAntigravity(reading.identity, turn: turn))
             }
-        } catch  where !error.isCancellation && !Task.isCancelled {
-            antigravityNotice = error
-            let affected: AccountModel?
-            switch error.signIn {
-            case .some:
-                previous?.isActive = false
-                let tracked = models(.antigravity)
-                affected = previous ?? (tracked.count == 1 ? tracked.first : nil)
-            case nil: affected = previous
+        } catch {
+            switch error.cause.reason {
+            case .cancelled: break
+            case _ where Task.isCancelled: break
+            default:
+                antigravityNotice = error
+                let affected: AccountModel?
+                switch error.signIn {
+                case .some:
+                    previous?.isActive = false
+                    let tracked = models(.antigravity)
+                    affected = previous ?? (tracked.count == 1 ? tracked.first : nil)
+                case nil: affected = previous
+                }
+                switch affected {
+                case let model? where model.usage.usage.map({ $0.observedAt >= startedAt }) != true: recoverAntigravityReading(for: model, failedWith: error, startedAt: startedAt)
+                case .some: break
+                case nil: logger.error("Antigravity account read failed", error: error)
+                }
             }
-            switch affected {
-            case let model? where model.usage.usage.map({ $0.observedAt >= startedAt }) != true: recoverAntigravityReading(for: model, failedWith: error, startedAt: startedAt)
-            case .some: break
-            case nil: logger.error("Antigravity account read failed", error: error)
-            }
-        } catch {}
+        }
     }
 
     private func recoverAntigravityReading(for model: AccountModel, failedWith error: AccountError, startedAt: Date) {
@@ -813,7 +833,13 @@ internal import os
                 await files.async.forEach { file in
                     do throws(AccountError) {
                         switch try observations.reading(at: file) {
-                        case let reading?: await withTurn(.antigravity) { _ in matching(reading.identity, provider: .antigravity).map { model in accept(reading, for: model) } }
+                        case let reading?:
+                            await withTurn(.antigravity) { _ in
+                                switch matching(reading.identity, provider: .antigravity) {
+                                case let model?: accept(reading, for: model)
+                                case nil: break
+                                }
+                            }
                         case nil: break
                         }
                     } catch { logger.error("Antigravity snapshot read failed", error: error) }
@@ -947,12 +973,13 @@ internal import os
         logger.notice("stopping account work")
         let tasks = [root, menuRead, authenticationTask?.task, antigravityRead].compactMap(\.self) + accounts.compactMap(\.running?.task)
         tasks.forEach { $0.cancel() }
-        do throws(Errno) {
-            try await Task.withTimeout(.seconds(5), expired: .timedOut) { () async throws(Errno) in
-                await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
-                await self.codex.shutdown()
-            }
-        } catch { logger.error("account work stop exceeded deadline", error: error) }
+        switch await Task.withTimeout(.seconds(5), { () async -> Void in
+            await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
+            await self.codex.shutdown()
+        }) {
+        case .some: break
+        case nil: logger.error("account work stop exceeded deadline", error: Errno.timedOut)
+        }
         await save()
         logger.notice("stopped account work")
     }
@@ -961,9 +988,11 @@ internal import os
         await withTurn(.claude) { _ in
             let current = locations.accountsDirectory
             let previous = recordedDirectory?.filePath == current.filePath ? nil : recordedDirectory
-            previous.map { previous in
+            switch previous {
+            case let moved?:
                 logger.notice(
-                    "accounts directory moved", metadata: ["from": "\(previous.path(percentEncoded: false), privacy: .private)", "to": "\(current.path(percentEncoded: false), privacy: .private)"])
+                    "accounts directory moved", metadata: ["from": "\(moved.path(percentEncoded: false), privacy: .private)", "to": "\(current.path(percentEncoded: false), privacy: .private)"])
+            case nil: break
             }
             let reconciled = await claude.reconcileStores(models(.claude).map(\.credential), movedFrom: previous)
             switch reconciled ? current : nil {
@@ -998,8 +1027,10 @@ internal import os
                         }
                     } ?? false
                 }.allSatisfy(\.self)
-                let orphan = deleted ? locations.accountDirectory(id) : nil
-                try orphan.map { orphan throws(AccountError) in try orphan.remove() }
+                switch deleted ? locations.accountDirectory(id) : nil {
+                case let orphan?: try orphan.remove()
+                case nil: break
+                }
             }
         } catch { logger.error("orphan account reconciliation failed", error: error) }
     }
@@ -1056,7 +1087,10 @@ internal import os
                         let snapshot = account.map(inserting) ?? accounts
                         let records = Records(records: snapshot, directory: recordedDirectory, antigravitySelection: antigravitySelection)
                         try await AccountError.catching { try encoder.encode(records) }.write(to: file)
-                        account.map { model in accounts = inserting(model) }
+                        switch account {
+                        case let model?: accounts = inserting(model)
+                        case nil: break
+                        }
                         logger.debug("saved accounts", metadata: ["count": .stringConvertible(snapshot.count)])
                     }
                     return .success(())
@@ -1087,14 +1121,19 @@ internal import os
         case 0: logger.error("account operation failed", error: error, metadata: model.account.metadata(["operation": "\(operation.name, privacy: .public)"]))
         default: break
         }
-        error.signIn.map { cause in
+        switch error.signIn {
+        case let cause?:
             mark(model, signIn: cause)
             model.usage = model.usage.stale
+        case nil: break
         }
     }
 
     private func clearFailure(for model: AccountModel) {
-        model.failure.take().map { cleared in logger.notice("account failure cleared", metadata: model.account.metadata(["repeats": .stringConvertible(cleared.repeats)])) }
+        switch model.failure.take() {
+        case let cleared?: logger.notice("account failure cleared", metadata: model.account.metadata(["repeats": .stringConvertible(cleared.repeats)]))
+        case nil: break
+        }
     }
 
     private func mark(_ model: AccountModel, signIn cause: SignInCause?) {

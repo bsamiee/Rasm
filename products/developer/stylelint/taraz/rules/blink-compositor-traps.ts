@@ -23,7 +23,6 @@ const MESSAGES = {
 const INERT = new Set(['none', 'normal', 'auto', 'fit-content', 'max-content', 'min-content', 'stretch', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
 const WORKAROUND_PSEUDOS = new Set(['::before', '::after', ':before', ':after']);
 const SIZE_PROPS = new Set(['inline-size', 'block-size', 'width', 'height', 'max-inline-size', 'max-block-size', 'max-width', 'max-height']);
-const TRANSITION_PROPS = new Set(['transition', 'transition-property']);
 const DISCRETE_PROPS = new Set(['display', 'overlay', 'content-visibility']);
 const CONNECTIVES = new Set(['not', 'and', 'or']);
 const ANIMATION_PROPS = new Set(['animation', 'animation-name']);
@@ -34,7 +33,7 @@ const Toggle = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isDefinite = (decl: Declaration): boolean => pipe(Value.significant(Value.of(decl)), (nodes) => !(nodes.length === 1 && nodes.every((node) => Option.exists(Value.ident(node), (name) => INERT.has(name)))));
+const isDefinite = (decl: Declaration): boolean => Value.significant(Value.of(decl)).some((node) => !Option.exists(Value.ident(node), (name) => INERT.has(name)));
 
 const fades = (decl: Declaration): boolean => Value.idents(decl).has('opacity');
 
@@ -109,14 +108,7 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
             pipe(
                 Option.match(Sheet.owner(atRule), { onSome: Array.of, onNone: () => (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule) }),
                 (targets) => [...new Set(targets.flatMap((rule) => Sheet.related(rule).element))].flatMap(Sheet.declarations),
-                (decls) =>
-                    decls.some((decl) => decl.prop.toLowerCase() === 'transition-behavior' && Value.idents(decl).has('allow-discrete'))
-                        ? []
-                        : decls
-                              .filter((decl) => TRANSITION_PROPS.has(decl.prop.toLowerCase()))
-                              .flatMap((decl) => Value.split(Value.of(decl), 'comma'))
-                              .filter((group) => !group.some((node) => Option.contains(Value.ident(node), 'allow-discrete')))
-                              .flatMap((group) => Array.filterMap(group, Filter.fromPredicateOption(Value.ident))),
+                (decls) => Sheet.transitions(decls).flatMap(({ tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.ident)))),
                 (transitioned) => Array.findFirst(transitioned, (name) => DISCRETE_PROPS.has(name)),
                 Option.map((prop) => ({ node: atRule, message: 'startingStyleDiscrete' as const, args: [prop] as const })),
                 Option.toArray,

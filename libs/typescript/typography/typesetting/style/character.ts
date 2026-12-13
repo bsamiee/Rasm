@@ -103,7 +103,7 @@ const OpticalSizing = Schema.Literals(['auto', 'none']);
 const Transform = Schema.Struct({
     case: Schema.Literals(['none', 'uppercase', 'lowercase', 'capitalize', 'math-auto']).pipe(Schema.withConstructorDefault(Effect.succeed('none'))),
     ...Struct.Record(['fullWidth', 'fullSizeKana'], Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)))),
-}).check(Schema.makeFilter((transform) => transform.case !== 'math-auto' || !(transform.fullWidth || transform.fullSizeKana), { expected: 'math-auto apart from full-width and full-size-kana' }));
+}).check(Schema.makeFilter(({ case: form, fullWidth, fullSizeKana }) => form !== 'math-auto' || (!fullWidth && !fullSizeKana), { expected: 'math-auto apart from full-width and full-size-kana' }));
 const Orientation = Schema.Literals(['mixed', 'upright', 'sideways']);
 const Combine = Schema.TaggedUnion({
     None: {},

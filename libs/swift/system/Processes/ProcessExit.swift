@@ -68,7 +68,7 @@ extension ProcessExit {
                     source.setEventHandler {
                         switch Result(catching: { () throws(Errno) in try readEvent(from: queue) }) {
                         case .success(let observed?): finish(.success(observed), to: exit)
-                        case .success(nil): break
+                        case .success(nil): ()
                         case .failure(let error): finish(.failure(error), to: exit)
                         }
                     }
@@ -120,7 +120,7 @@ extension ProcessExit {
     private static func register(_ pid: pid_t, notes: UInt32, on queue: Int32) throws(Errno) {
         var change = unsafe kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT), fflags: notes, data: 0, udata: nil)
         switch unsafe kevent(queue, &change, 1, nil, 0, nil) {
-        case 0: break
+        case 0: ()
         default:
             let error = Errno(rawValue: errno)
             switch error {

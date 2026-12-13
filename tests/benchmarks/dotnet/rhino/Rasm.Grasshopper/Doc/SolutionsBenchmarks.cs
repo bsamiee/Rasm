@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Doc;
 using Rasm.Benchmarking;
@@ -39,8 +40,8 @@ public class SolutionsBenchmarks {
 
     private Unit Solved(Solution solution) {
         double sum = ProceduralFixtures.Required(_ladder).Sum;
-        DigestValidator.Require($"solve-{Components}-computed", solution.ComputableCount >= Components);
-        DigestValidator.Require($"solve-{Components}-sum", double.Abs(DocFixtures.Expected(Components) - sum) <= double.Abs(sum) * 1e-10d);
+        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"solve-{Components}-computed"), solution.ComputableCount >= Components);
+        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"solve-{Components}-sum"), double.Abs(DocFixtures.Expected(Components) - sum) <= double.Abs(sum) * 1e-10d);
         return unit;
     }
 }

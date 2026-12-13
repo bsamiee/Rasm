@@ -1,10 +1,9 @@
 public import AppKit
-internal import Combine
 public import CoreGraphics
-public import Foundation
-public import SwiftUI
 internal import Desktop
+public import Foundation
 internal import Pointer
+public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -179,9 +178,9 @@ public struct TrackingHoverSample: Equatable, Sendable {
     public var options: NSTrackingArea.Options {
         didSet {
             options = options.hoverTracking
-            switch options {
-            case oldValue: break
-            default: refreshTrackingArea()
+            switch options == oldValue ? nil : options {
+            case .some: refreshTrackingArea()
+            case nil: break
             }
         }
     }
@@ -190,9 +189,9 @@ public struct TrackingHoverSample: Equatable, Sendable {
     public var isInside: Bool { trackingLocation != nil }
     public var trackingPath: Path? {
         didSet {
-            switch trackingPath {
-            case oldValue: break
-            default: scheduleReconciliation()
+            switch trackingPath == oldValue ? nil : () {
+            case .some: scheduleReconciliation()
+            case nil: break
             }
         }
     }
@@ -272,7 +271,12 @@ public struct TrackingHoverSample: Equatable, Sendable {
         refreshTrackingArea()
     }
 
-    private func clearTrackingArea() { activeArea.take().map(removeTrackingArea) }
+    private func clearTrackingArea() {
+        switch activeArea.take() {
+        case let area?: removeTrackingArea(area)
+        case nil: break
+        }
+    }
 
     private func suspendTracking() {
         reconciliation.take()?.cancel()
@@ -346,7 +350,10 @@ public struct TrackingHoverSample: Equatable, Sendable {
                 switch self {
                 case let view? where !Task.isCancelled:
                     view.reconciliation = nil
-                    (unsafe view.window).map(view.reconcilePointer(in:))
+                    switch unsafe view.window {
+                    case let window?: view.reconcilePointer(in: window)
+                    case nil: break
+                    }
                 default: break
                 }
             }
@@ -386,7 +393,12 @@ public struct TrackingHoverSample: Equatable, Sendable {
         observation = nil
     }
 
-    private func emitExitIfNeeded(modifiers: EventModifiers = []) { trackingLocation.take().map { _ in onHover?(TrackingHoverSample(phase: .exited, modifiers: modifiers)) } }
+    private func emitExitIfNeeded(modifiers: EventModifiers = []) {
+        switch trackingLocation.take() {
+        case .some: onHover?(TrackingHoverSample(phase: .exited, modifiers: modifiers))
+        case nil: break
+        }
+    }
 }
 
 @MainActor final class MouseMoveDelivery {
@@ -671,12 +683,21 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
             pending = PendingSchedule(generation: tracker.generation, target: requested.target, delay: requested.delay)
         case (_, nil): pending = nil
         }
-        step.engagementChanged.map { engagementChanged?($0) }
+        switch step.engagementChanged {
+        case let engaged?: engagementChanged?(engaged)
+        case nil: break
+        }
     }
 
     private func withdrawHover() {
-        perform.map { tracker.endSamples(perform: $0) }
-        rest.map { tracker.endRest(perform: $0.perform) }
+        switch perform {
+        case let callback?: tracker.endSamples(perform: callback)
+        case nil: break
+        }
+        switch rest {
+        case let policy?: tracker.endRest(perform: policy.perform)
+        case nil: break
+        }
     }
 
     private func receive(_ local: CGPoint?, modifiers: EventModifiers, timestamp: TimeInterval?) {
@@ -691,17 +712,26 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
         apply(tracker.machine.next(inside: local != nil, allowed: allowed, dwell: dwell))
         switch (allowed, location, tracker.isPressed) {
         case (true, let location?, _):
-            rest.map { policy in tracker.filter(location, suppress: policy.suppress, perform: policy.perform) }
+            switch rest {
+            case let policy?: tracker.filter(location, suppress: policy.suppress, perform: policy.perform)
+            case nil: break
+            }
             tracker.velocityFilter = timestamp.map { tracker.velocityFilter.advancing(to: location, timestamp: $0) } ?? tracker.velocityFilter
         case (true, nil, true):
-            rest.map { tracker.endRest(perform: $0.perform) }
+            switch rest {
+            case let policy?: tracker.endRest(perform: policy.perform)
+            case nil: break
+            }
             tracker.velocityFilter.reset()
         default:
             withdrawHover()
             return
         }
         let input = FocusModalityTracker.PointerInput(buttons: inputTracker?.pointerInput.buttons ?? [], modifiers: modifiers)
-        perform.map { tracker.sample(channel: channel, input: input, perform: $0) }
+        switch perform {
+        case let callback?: tracker.sample(channel: channel, input: input, perform: callback)
+        case nil: break
+        }
     }
 
     private func beginPress(_ event: NSEvent) -> Bool {
@@ -740,7 +770,12 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
                 TrackingHoverRepresentable(
                     isEnabled: nil, options: [.activeAlways, .inVisibleRect, .enabledDuringMouseDrag],
                     trackingPath: mirrored ? path?.applying(CGAffineTransform(translationX: proxy.size.width, y: 0).scaledBy(x: -1, y: 1)) : path,
-                    perform: { sample in (allowed ? sample : nil).map { sample in receive(sample.location, modifiers: sample.modifiers, timestamp: ProcessInfo.processInfo.systemUptime) } },
+                    perform: { sample in
+                        switch allowed ? sample : nil {
+                        case let sample?: receive(sample.location, modifiers: sample.modifiers, timestamp: ProcessInfo.processInfo.systemUptime)
+                        case nil: break
+                        }
+                    },
                     attach: { view in tracker.trackingView = view }
                 ).onChange(of: proxy.frame(in: coordinateSpace), initial: true) { _, frame in
                     tracker.bounds = frame.isFiniteNonEmpty ? frame : .zero
@@ -750,17 +785,18 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
         }.onChange(of: allowed, initial: true) { refreshHover() }.onChange(of: dwell) { refreshHover() }.onChange(of: coordinateSpace.coordinateSpace) { refreshHover() }.task(id: pending) {
             switch pending {
             case let current?:
-                do {
-                    try await ContinuousClock.continuous.sleep(for: current.delay)
-                    try Task.checkCancellation()
-                    switch pending {
-                    case current: apply(tracker.machine.next(on: .dwellCompleted(target: current.target), dwell: dwell))
-                    default: break
-                    }
-                } catch {}
+                switch await Result({ () async throws(CancellationError) in try await ContinuousClock.continuous.sleep(for: current.delay) }) {
+                case .success where !Task.isCancelled && pending == current: apply(tracker.machine.next(on: .dwellCompleted(target: current.target), dwell: dwell))
+                case .success, .failure: break
+                }
             case nil: break
             }
-        }.onChange(of: rest?.threshold, initial: true) { _, threshold in threshold.map { tracker.restFilter.updateThreshold($0) } }.onChange(of: rest?.suppress, initial: true) {
+        }.onChange(of: rest?.threshold, initial: true) { _, threshold in
+            switch threshold {
+            case let value?: tracker.restFilter.updateThreshold(value)
+            case nil: break
+            }
+        }.onChange(of: rest?.suppress, initial: true) {
             wasSuppressed, suppressed in
             switch (wasSuppressed, suppressed, rest) {
             case (_, true?, let rest?), (true?, false?, let rest?):
@@ -776,15 +812,19 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
             withdrawHover()
         }
 
+        let pointerInput = allowed && perform != nil ? inputTracker?.pointerInput : nil
         let sampled = tracking.onChange(of: inputTracker.map(ObjectIdentifier.init)) {
             clearPress()
             refreshHover()
-        }.onChange(of: tracksPrimaryPress) { refreshHover() }.onChange(of: channel.map(ObjectIdentifier.init), refreshHover).onReceive(
-            (allowed && perform != nil ? inputTracker?.pointerEvents : nil) ?? FocusModalityTracker.noPointerEvents
-        ) { input in
-            switch input.buttons {
-            case let buttons where tracker.isPressed && !buttons.contains(MouseButton.left): endPress()
-            default: perform.map { tracker.sample(channel: channel, input: input, perform: $0) }
+        }.onChange(of: tracksPrimaryPress) { refreshHover() }.onChange(of: channel.map(ObjectIdentifier.init), refreshHover).onChange(of: pointerInput) { _, input in
+            switch input {
+            case let input? where tracker.isPressed && !input.buttons.contains(MouseButton.left): endPress()
+            case let input?:
+                switch perform {
+                case let callback?: tracker.sample(channel: channel, input: input, perform: callback)
+                case nil: break
+                }
+            case nil: break
             }
         }
 

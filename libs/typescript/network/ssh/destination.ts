@@ -268,7 +268,7 @@ const resolveEndpoint = Effect.fnUntraced(function* (lookup: Lookup, query: { re
     const slug = query.alias
         .toLowerCase()
         .replaceAll(/[^a-z0-9-]+/gu, '-')
-        .replaceAll(/^-+|-+$/gu, '');
+        .replaceAll(/^-+|(?<!-)-+$/gu, '');
     return {
         directive,
         expand,
@@ -298,7 +298,9 @@ const resolveEndpoint = Effect.fnUntraced(function* (lookup: Lookup, query: { re
             ),
             trust:
                 query.trust ??
-                (computed['stricthostkeychecking']?.[0]?.toLowerCase() === 'accept-new' ? { _tag: 'AcceptNew', ...Record.getSomes({ knownHosts: Array.head(knownFiles) }) } : { _tag: 'KnownHosts', files: Array.isReadonlyArrayNonEmpty(knownFiles) ? knownFiles : [`${lookup.home.replace(/\/+$/u, '')}/.ssh/known_hosts`] }),
+                (computed['stricthostkeychecking']?.[0]?.toLowerCase() === 'accept-new'
+                    ? { _tag: 'AcceptNew', ...Record.getSomes({ knownHosts: Array.head(knownFiles) }) }
+                    : { _tag: 'KnownHosts', files: Array.isReadonlyArrayNonEmpty(knownFiles) ? knownFiles : [`${lookup.home.replace(/(?<!\/)\/+$/u, '')}/.ssh/known_hosts`] }),
         } satisfies typeof Destination.Encoded,
     };
 });

@@ -1,9 +1,9 @@
 public import AppKit
 internal import Concurrency
 public import CoreGraphics
+internal import Desktop
 internal import Foundation
 public import SwiftUI
-internal import Desktop
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -172,7 +172,10 @@ private struct TrackpadIdentity: Hashable {
         lastEvent = nil
         touchIDs.removeAll()
         reducer.reset()
-        frame.map { previous in publish(nil, termination: .cancelled(previous)) }
+        switch frame {
+        case let previous?: publish(nil, termination: .cancelled(previous))
+        case nil: break
+        }
     }
 
     // --- [EVENTS]
@@ -221,9 +224,11 @@ private struct TrackpadIdentity: Hashable {
     }
 
     private func publish(_ frame: TrackpadFrame?, termination: TrackpadTermination?) {
-        termination.map { event in
+        switch termination {
+        case let event?:
             terminations.yield(event)
             onTermination?(event)
+        case nil: break
         }
         frames.yield(frame)
         onFrame?(frame)

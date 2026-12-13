@@ -14,7 +14,8 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum MemoryPressure: Sendable {
-    case warning, critical
+    case warning
+    case critical
 
     static func systemLevels() -> some AsyncSequence<Self, Never> & Sendable {
         SystemPressure.changes().compactMap { level -> Self? in
@@ -27,12 +28,19 @@ public enum MemoryPressure: Sendable {
     }
 }
 
-public enum PressurePolicy: Sendable { case manual, automatic }
+public enum PressurePolicy: Sendable {
+    case manual
+    case automatic
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ImageTexture: Sendable {
-    public enum Alpha: Sendable { case premultiplied, straight, opaque }
+    public enum Alpha: Sendable {
+        case premultiplied
+        case straight
+        case opaque
+    }
 
     public let texture: any MTLTexture
     public let colorSpace: CGColorSpace?
@@ -338,8 +346,9 @@ public final class ImagingQueue: Sendable {
     }
 
     private func makeTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?) throws(RenderingError) -> any MTLTexture {
+        let limit = device.maximumTexture2DExtent
         try RenderingError.require(width > 0 && height > 0, .parameters)
-        try RenderingError.require(max(width, height) <= 16_384, .capacity(max(width, height), limit: 16_384))
+        try RenderingError.require(max(width, height) <= limit, .capacity(max(width, height), limit: limit))
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
         descriptor.storageMode = storageMode
         descriptor.usage = usage

@@ -1,8 +1,8 @@
-public import Pointer
 public import AppKit
 internal import CoreGraphics
-public import Foundation
 internal import Desktop
+public import Foundation
+public import Pointer
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -251,7 +251,10 @@ extension Drag {
                             default: return false
                             }
                         }
-                        drag.receive(.began(location: point, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags))).map { onTransition($0, nil) }
+                        switch drag.receive(.began(location: point, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags))) {
+                        case let transition?: onTransition(transition, nil)
+                        case nil: break
+                        }
                         return true
                     case .some: return false
                     }
@@ -262,23 +265,30 @@ extension Drag {
 
         @discardableResult public func update(with event: NSEvent) -> Bool {
             switch (MouseButton.Change(event), matchingCapture(for: event)) {
-            case let (.dragged(button), capture?) where button == drag.configuration.button:
+            case (.dragged(let button), let capture?) where button == drag.configuration.button:
                 let transition = capture.view.flatMap { point(for: event, in: $0, mode: capture.coordinateMode) }.flatMap { location in
                     drag.receive(.changed(location: location, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags)))
                 }
-                transition.map { capture.onTransition($0, nil) }
-                return transition != nil
+                switch transition {
+                case let transition?:
+                    capture.onTransition(transition, nil)
+                    return true
+                case nil: return false
+                }
             default: return false
             }
         }
 
         @discardableResult public func end(with event: NSEvent) -> Bool {
             switch (MouseButton.Change(event), matchingCapture(for: event, matchesNumber: event.type != .mouseCancelled)) {
-            case let (.up(button), capture?) where button == drag.configuration.button:
+            case (.up(let button), let capture?) where button == drag.configuration.button:
                 let point = capture.view.flatMap { point(for: event, in: $0, mode: capture.coordinateMode) }
                 let transition = drag.receive(point.map { .ended(location: $0, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags)) } ?? .cancelled)
                 teardown()
-                transition.map { transition in capture.onTransition(transition, transition.phase == .ended ? .ended : .cancelled) }
+                switch transition {
+                case let transition?: capture.onTransition(transition, transition.phase == .ended ? .ended : .cancelled)
+                case nil: break
+                }
                 return true
             case (.cancelled, .some):
                 cancel()
@@ -288,10 +298,15 @@ extension Drag {
         }
 
         public func cancel(reason: ReleaseReason = .cancelled) {
-            capture.map { capture in
+            switch capture {
+            case let capture?:
                 let transition = drag.receive(.cancelled)
                 teardown()
-                transition.map { capture.onTransition($0, reason) }
+                switch transition {
+                case let transition?: capture.onTransition(transition, reason)
+                case nil: break
+                }
+            case nil: break
             }
         }
 
@@ -487,7 +502,7 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
             onTransition: @MainActor (Drag.Transition) -> Void
         ) {
             switch (recognizer.state, recognizer.startEvent, recognizer.currentEvent) {
-            case let (state, start?, event?) where state == .began || state == .changed || state == .ended:
+            case (let state, let start?, let event?) where state == .began || state == .changed || state == .ended:
                 let current = converter.location(in: coordinateSpace)
                 let local = converter.localLocation
                 let projectedStart = recognizer.project(start) { converter.location(in: coordinateSpace) }
@@ -495,7 +510,10 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
                 case .idle, .cancelled, .ended:
                     let began = drag.receive(.began(location: projectedStart, timestamp: start.timestamp, modifiers: EventModifiers(appKitFlags: start.modifierFlags)))
                     let localStart = recognizer.project(start) { converter.localLocation }
-                    began.map { emit($0, location: localStart, channel: channel, onTransition: onTransition) }
+                    switch began {
+                    case let transition?: emit(transition, location: localStart, channel: channel, onTransition: onTransition)
+                    case nil: break
+                    }
                 case .pending, .active: break
                 }
                 let origin = drag.startLocation ?? projectedStart
@@ -512,10 +530,15 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
                     case (.ended, .pending, let activation?): activation
                     default: nil
                     }
-                activation.map { activation in
+                switch activation {
+                case let activation?:
                     let (projected, local) = recognizer.project(activation) { (converter.location(in: coordinateSpace), converter.localLocation) }
                     let update = Drag.Event.changed(location: point(projected), timestamp: activation.timestamp, modifiers: EventModifiers(appKitFlags: activation.modifierFlags))
-                    drag.receive(update, hasRecognized: true).map { emit($0, location: local, channel: channel, onTransition: onTransition) }
+                    switch drag.receive(update, hasRecognized: true) {
+                    case let transition?: emit(transition, location: local, channel: channel, onTransition: onTransition)
+                    case nil: break
+                    }
+                case nil: break
                 }
                 let location = point(current)
                 let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
@@ -525,7 +548,10 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
                     case (.began, false), (.changed, false): .changed(location: location, timestamp: event.timestamp, modifiers: modifiers)
                     default: nil
                     }
-                update.flatMap { drag.receive($0, hasRecognized: true) }.map { emit($0, location: local, channel: channel, onTransition: onTransition) }
+                switch update.flatMap({ drag.receive($0, hasRecognized: true) }) {
+                case let transition?: emit(transition, location: local, channel: channel, onTransition: onTransition)
+                case nil: break
+                }
             case (.cancelled, _, _), (.failed, _, _): cancel(onTransition: onTransition)
             default: break
             }
@@ -534,7 +560,10 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
         func cancel(onTransition: @MainActor (Drag.Transition) -> Void) {
             let transition = drag.receive(.cancelled)
             drag.reset()
-            transition.map { emit($0, location: nil, channel: nil, onTransition: onTransition) }
+            switch transition {
+            case let transition?: emit(transition, location: nil, channel: nil, onTransition: onTransition)
+            case nil: break
+            }
         }
 
         func updateConfiguration(_ configuration: Drag.Configuration, onTransition: @MainActor (Drag.Transition) -> Void) {

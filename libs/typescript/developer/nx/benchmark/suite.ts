@@ -1,6 +1,6 @@
 import { basename, dirname, join } from 'node:path';
 import { arch, platform } from 'node:process';
-import { Array, Effect, FileSystem, Formatter, Match, Number, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Match, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { NxError } from '#/errors';
 import { NxWorkspace } from '#/workspace';
 
@@ -81,7 +81,7 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     // --- [SERIES]
 
     static readonly inferPolarity = (metric: string): typeof MetricPolarity.Type => {
-        const tokens = (metric.match(/[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+|[0-9]+/gu) ?? []).map((token) => token.toLowerCase());
+        const tokens = String.noCase(metric).split(' ');
         return !tokens.some((token) => FAULT_TOKENS.has(token)) && (tokens.some((token) => HIGHER_TOKENS.has(token)) || Array.window(tokens, 2).some(([left, right]) => HIGHER_TOKENS.has(`${left}${right}`) || (left === 'per' && (right === 'second' || right === 'sec')))) ? 'higher' : 'lower';
     };
 

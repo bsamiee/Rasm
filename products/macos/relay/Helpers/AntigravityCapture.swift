@@ -30,7 +30,12 @@ private struct Status: Decodable {
 
         private static func reset(from date: Date, previous: String?) -> String {
             let rounded = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded())
-            let stable = previous.flatMap { text in (try? Date.ISO8601FormatStyle().parse(text)).flatMap { prior in abs(prior.timeIntervalSince(rounded)) <= 1 ? text : nil } }
+            let stable = previous.flatMap { text -> String? in
+                switch Result(catching: { try Date.ISO8601FormatStyle().parse(text) }) {
+                case .success(let prior) where abs(prior.timeIntervalSince(rounded)) <= 1: text
+                default: nil
+                }
+            }
             return stable ?? rounded.ISO8601Format()
         }
     }
@@ -133,7 +138,12 @@ private struct Snapshot: Codable {
         case let handle where handle >= 0:
             let file = FileDescriptor(rawValue: handle)
             let data = try CaptureError.catching { try file.closeAfter { try FileHandle(fileDescriptor: handle, closeOnDealloc: false).readToEnd() } }
-            return data.flatMap { try? decoder.decode(Self.self, from: $0) }
+            return data.flatMap { payload in
+                switch Result(catching: { try decoder.decode(Self.self, from: payload) }) {
+                case .success(let snapshot): snapshot
+                case .failure: nil
+                }
+            }
         default: return nil
         }
     }
@@ -222,15 +232,18 @@ private func capture(_ data: Data, from source: Source, at observedAt: Date, und
         let observedAt = Date.now
         let source = ProcessInfo.processInfo.environment["RELAY_ANTIGRAVITY_PID"].flatMap(pid_t.init).flatMap(Source.init(pid:))
         let data: Data
-        do { data = try FileHandle.standardInput.readToEnd() ?? Data() } catch { return }
+        switch Result(catching: { try FileHandle.standardInput.readToEnd() ?? Data() }) {
+        case .success(let payload): data = payload
+        case .failure: return
+        }
         switch output {
         case let output?:
             _ = signal(SIGPIPE, SIG_IGN)
-            _ = try? output.writeAll(data)
+            _ = Result(catching: { try output.writeAll(data) })
         case nil: break
         }
         switch source {
-        case let source?: try? capture(data, from: source, at: observedAt, under: URL(filePath: directory, directoryHint: .isDirectory))
+        case let source?: _ = Result(catching: { () throws(CaptureError) in try capture(data, from: source, at: observedAt, under: URL(filePath: directory, directoryHint: .isDirectory)) })
         case nil: break
         }
     }

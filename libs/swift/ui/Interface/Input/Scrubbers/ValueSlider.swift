@@ -20,7 +20,36 @@ enum RangeBoundHandle: Hashable, CaseIterable, Sendable {
     }
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct ValueSliderMetrics: Codable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var minimumTickSpacing: CGFloat?
+    public var thumbDiameter: CGFloat?
+    public var trackThickness: CGFloat?
+    public var trackPadding: CGFloat?
+    public var verticalMinimumLength: CGFloat?
+    public var controlSpacing: CGFloat?
+
+    public init(
+        minimumTickSpacing: CGFloat? = nil, thumbDiameter: CGFloat? = nil, trackThickness: CGFloat? = nil, trackPadding: CGFloat? = nil, verticalMinimumLength: CGFloat? = nil,
+        controlSpacing: CGFloat? = nil
+    ) {
+        self.minimumTickSpacing = minimumTickSpacing.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        self.thumbDiameter = thumbDiameter.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        self.trackThickness = trackThickness.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        self.trackPadding = trackPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.verticalMinimumLength = verticalMinimumLength.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        self.controlSpacing = controlSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var valueSliderMetrics = ValueSliderMetrics.standard }
+
+extension View { public func valueSliderMetrics(_ metrics: ValueSliderMetrics) -> some View { environment(\.valueSliderMetrics, metrics) } }
 
 enum RangeSliderMath: Sendable {
     static func limits(_ current: ClosedRange<Double>, moving handle: RangeBoundHandle, scale: NumericScale, minimumSpan: Double) -> ClosedRange<Double> {
@@ -66,7 +95,12 @@ enum RangeSliderMath: Sendable {
 public struct ValueSlider: View {
     // --- [STATE]
 
-    private enum EditingSource: Hashable { case scrub, field, endpoint(RangeBoundHandle), track }
+    private enum EditingSource: Hashable {
+        case scrub
+        case field
+        case endpoint(RangeBoundHandle)
+        case track
+    }
 
     private let title: LocalizedStringResource
     private let mode: ValueSliderMode
@@ -78,6 +112,7 @@ public struct ValueSlider: View {
     private let reversesTrack: Bool
 
     @Environment(\.theme) private var theme
+    @Environment(\.valueSliderMetrics) private var metrics
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.formFieldEvents) private var fieldEvents
@@ -137,15 +172,16 @@ public struct ValueSlider: View {
         let canEdit = isEnabled && admitted != nil
         let displayed = input.clamp(binding.wrappedValue)
         let currentValue = formatted(displayed, on: input)
-        let tickSpacing = theme.spacing.lg
+        let tickSpacing = metrics.minimumTickSpacing ?? theme.spacing.lg
+        let spacing = metrics.controlSpacing ?? theme.spacing.xs
 
-        return VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            HStack(spacing: theme.spacing.xs) {
+        return VStack(alignment: .leading, spacing: spacing) {
+            HStack(spacing: spacing) {
                 Text(title).font(theme.typography.callout).foregroundStyle(canEdit ? theme.colors.primary : theme.colors.disabled).valueScrubbing(direct, scale: input) { editing in
                     editingChanged(editing, from: .scrub)
                 }.accessibilityHidden(true)
 
-                Spacer(minLength: theme.spacing.xs)
+                Spacer(minLength: spacing)
 
                 FieldControl(
                     title, mode: .numeric(binding, scale: input, format: format, unit: unit, scrubbing: nil, onEditingChanged: { editingChanged($0, from: .field) }), chrome: .inset,
@@ -157,8 +193,9 @@ public struct ValueSlider: View {
                     get: { input.clamp(binding.wrappedValue) },
                     set: { candidate, transaction in
                         let current = binding.wrappedValue
-                        admitted?.project(candidate, within: nil, moving: candidate < current ? .minus : .plus).flatMap { $0.bitPattern == current.bitPattern ? nil : $0 }.map { next in
-                            direct.transaction(transaction).wrappedValue = next
+                        switch admitted?.project(candidate, within: nil, moving: candidate < current ? .minus : .plus) {
+                        case let next? where next.bitPattern != current.bitPattern: direct.transaction(transaction).wrappedValue = next
+                        case .some, nil: ()
                         }
                     })
                 return Slider(
@@ -174,20 +211,25 @@ public struct ValueSlider: View {
                     case (true, .home, true), (true, .end, true):
                         let increasing = press.key == .end
                         let candidate = increasing ? input.boundedRange?.upperBound : input.boundedRange?.lowerBound
-                        candidate.flatMap { input.project($0, within: nil, moving: increasing ? .plus : .minus) }.map { adjustTrack(direct, to: $0) }
+                        switch candidate.flatMap({ input.project($0, within: nil, moving: increasing ? .plus : .minus) }) {
+                        case let target?: adjustTrack(direct, to: target)
+                        case nil: ()
+                        }
                         return .handled
                     case (true, _, _):
-                        return ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: [.horizontal, .vertical], layoutDirection: layoutDirection).map { movement in
+                        switch ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) {
+                        case let movement?:
                             adjustTrack(direct, to: input.advance(binding.wrappedValue, steps: 1, scaleMultiplier: movement.x + movement.y))
                             return .handled
-                        } ?? .ignored
+                        case nil: return .ignored
+                        }
                     case (false, _, _): return .ignored
                     }
                 }.accessibilityAdjustableAction { direction in
                     switch (canEdit, direction) {
                     case (true, .increment): adjustTrack(direct, to: input.advance(binding.wrappedValue, steps: 1))
                     case (true, .decrement): adjustTrack(direct, to: input.advance(binding.wrappedValue, steps: -1))
-                    default: break
+                    default: ()
                     }
                 }.accessibilityValue(currentValue)
             }
@@ -199,10 +241,11 @@ public struct ValueSlider: View {
     private func rangeBody(binding: Binding<ClosedRange<Double>>, minimumSpan: Double) -> some View {
         let lower = Text(verbatim: scale.formatted(binding.wrappedValue.lowerBound, as: format))
         let upper = Text(verbatim: scale.formatted(binding.wrappedValue.upperBound, as: format))
-        return VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            HStack(spacing: theme.spacing.xs) {
+        let spacing = metrics.controlSpacing ?? theme.spacing.xs
+        return VStack(alignment: .leading, spacing: spacing) {
+            HStack(spacing: spacing) {
                 Text(title).font(theme.typography.callout).foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
-                Spacer(minLength: theme.spacing.xs)
+                Spacer(minLength: spacing)
                 Text("\(lower) – \(upper)", bundle: .module).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary)
                 unit.map { unit in unit.font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
             }.accessibilityHidden(true)
@@ -220,7 +263,10 @@ public struct ValueSlider: View {
                         set: { proposed, transaction in
                             let current = binding.wrappedValue
                             let next = RangeSliderMath.updatedRange(current, moving: handle, to: proposed, scale: scale, minimumSpan: minimumSpan, snapping: false)
-                            (next == current ? nil : next).map { binding.transaction(transaction).wrappedValue = $0 }
+                            switch next == current ? nil : next {
+                            case let updated?: binding.transaction(transaction).wrappedValue = updated
+                            case nil: ()
+                            }
                         })
                     FieldControl(
                         handle.title, mode: .numeric(endpoint, scale: input ?? scale, format: format, unit: unit, onEditingChanged: { editingChanged($0, from: .endpoint(handle)) }), chrome: .inset
@@ -241,7 +287,7 @@ public struct ValueSlider: View {
 
     private func adjustTrack(_ value: Binding<Double>, to next: Double) {
         switch (next.bitPattern == value.wrappedValue.bitPattern, editing.contains(.track)) {
-        case (true, _): break
+        case (true, _): ()
         case (false, true): value.wrappedValue = next
         case (false, false):
             editingChanged(true, from: .track)
@@ -289,6 +335,7 @@ struct TrackSlider<Track: View>: View {
     let track: Track
 
     @Environment(\.theme) private var theme
+    @Environment(\.valueSliderMetrics) private var metrics
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.pixelLength) private var pixelLength
@@ -351,9 +398,11 @@ struct TrackSlider<Track: View>: View {
 
     var body: some View {
         let horizontal = axis == .horizontal
-        let diameter = max(theme.spacing.lg, theme.radii.control * 2)
-        let trackBreadth = max(pixelLength, theme.spacing.xs)
-        let height = diameter + 2 * theme.spacing.xs
+        let diameter = metrics.thumbDiameter ?? max(theme.spacing.lg, theme.radii.control * 2)
+        let trackBreadth = max(pixelLength, metrics.trackThickness ?? theme.spacing.xs)
+        let padding = metrics.trackPadding ?? theme.spacing.xs
+        let height = diameter + 2 * padding
+        let verticalMinimum = metrics.verticalMinimumLength ?? (diameter + theme.spacing.xxl)
         return GeometryReader { proxy in
             let length = horizontal ? proxy.size.width : proxy.size.height
             let center = (horizontal ? proxy.size.height : proxy.size.width) / 2
@@ -377,9 +426,8 @@ struct TrackSlider<Track: View>: View {
             }.contentShape(.rect).pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: horizontal ? .horizontal : .vertical), isEnabled: isEnabled) { transition in
                 handleDrag(transition, geometry: geometry)
             }.environment(\.layoutDirection, .leftToRight)
-        }.frame(
-            minWidth: horizontal ? height : nil, maxWidth: horizontal ? .infinity : height, minHeight: horizontal ? height : diameter + theme.spacing.xxl, maxHeight: horizontal ? height : .infinity
-        ).onDisappear { finishDrag(reverting: true) }
+        }.frame(minWidth: horizontal ? height : nil, maxWidth: horizontal ? .infinity : height, minHeight: horizontal ? height : verticalMinimum, maxHeight: horizontal ? height : .infinity)
+            .onDisappear { finishDrag(reverting: true) }
     }
 
     private func thumb(_ handle: RangeBoundHandle, diameter: CGFloat) -> some View {
@@ -397,14 +445,18 @@ struct TrackSlider<Track: View>: View {
             case (true, true, .home, true), (true, true, .end, true):
                 let limits = inputScale(for: handle)?.boundedRange
                 let bound = press.key == .home ? limits?.lowerBound : limits?.upperBound
-                bound.map { edit(handle, to: $0) }
+                switch bound {
+                case let target?: edit(handle, to: target)
+                case nil: ()
+                }
                 return .handled
             case (true, true, _, _):
-                return ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: sensitivity, layoutDirection: layoutDirection).map { delta in
-                    let offset = (delta.x + delta.y) * (reversed ? -1 : 1)
-                    adjust(handle, by: offset)
+                switch ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: sensitivity, layoutDirection: layoutDirection) {
+                case let delta?:
+                    adjust(handle, by: (delta.x + delta.y) * (reversed ? -1 : 1))
                     return .handled
-                } ?? .ignored
+                case nil: return .ignored
+                }
             default: return .ignored
             }
         }.accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityValue(valueLabel).accessibilityRespondsToUserInteraction(isEnabled).accessibilityAdjustableAction {
@@ -412,7 +464,7 @@ struct TrackSlider<Track: View>: View {
             switch (isEnabled, active == nil, direction) {
             case (true, true, .increment): adjust(handle, by: 1)
             case (true, true, .decrement): adjust(handle, by: -1)
-            default: break
+            default: ()
             }
         }
     }
@@ -426,7 +478,10 @@ struct TrackSlider<Track: View>: View {
 
     private func adjust(_ handle: RangeBoundHandle, by offset: Double) {
         let value = handle == .lower ? bounds.lowerBound : bounds.upperBound
-        inputScale(for: handle).map { input in edit(handle, to: input.advance(value, steps: 1, scaleMultiplier: offset), snapping: false) }
+        switch inputScale(for: handle) {
+        case let input?: edit(handle, to: input.advance(value, steps: 1, scaleMultiplier: offset), snapping: false)
+        case nil: ()
+        }
     }
 
     private func edit(_ handle: RangeBoundHandle, to candidate: Double, snapping: Bool = true) {
@@ -434,12 +489,17 @@ struct TrackSlider<Track: View>: View {
         case .single(let value, let enabled):
             let current = value.wrappedValue
             let sign: FloatingPointSign = candidate < current ? .minus : .plus
-            let next = scale.project(candidate, within: enabled, moving: sign, snapping: snapping).flatMap { next in next.bitPattern == current.bitPattern ? nil : next }
-            next.map { next in performEdit { value.wrappedValue = next } }
+            switch scale.project(candidate, within: enabled, moving: sign, snapping: snapping) {
+            case let next? where next.bitPattern != current.bitPattern: performEdit { value.wrappedValue = next }
+            case .some, nil: ()
+            }
         case .range(let range, let minimumSpan):
             let current = range.wrappedValue
             let updated = RangeSliderMath.updatedRange(current, moving: handle, to: candidate, scale: scale, minimumSpan: minimumSpan, snapping: snapping)
-            (updated == current ? nil : updated).map { next in performEdit { range.wrappedValue = next } }
+            switch updated == current ? nil : updated {
+            case let next?: performEdit { range.wrappedValue = next }
+            case nil: ()
+            }
         }
     }
 
@@ -467,7 +527,7 @@ struct TrackSlider<Track: View>: View {
                 onEditingChanged?(true)
                 let origin = values
                 active = .init(handle: selected, origin: origin, expected: origin, start: start, grabOffset: offset, overlaps: overlaps)
-            default: break
+            default: ()
             }
             switch active {
             case let state? where state.expected == values && geometry.travel > 0 && (state.grabOffset == nil || position != state.start):
@@ -476,25 +536,30 @@ struct TrackSlider<Track: View>: View {
                 focusedHandle = handle
                 active?.handle = handle
                 active?.overlaps = false
-                scale.value(atFraction: fraction).map { edit(handle, to: $0, snapping: ScrubPrecision(modifiers: sample.modifiers) != .fine) }
+                switch scale.value(atFraction: fraction) {
+                case let candidate?: edit(handle, to: candidate, snapping: ScrubPrecision(modifiers: sample.modifiers) != .fine)
+                case nil: ()
+                }
                 active?.expected = values
-            default: break
+            default: ()
             }
             (transition.phase == .ended ? finishDrag : nil)?(false)
         case (.ended, _): finishDrag(reverting: !isEnabled)
         case (.cancelled, _): finishDrag(reverting: true)
-        case (.idle, _), (.pending, _), (.active, _): break
+        case (.idle, _), (.pending, _), (.active, _): ()
         }
     }
 
     private func finishDrag(reverting: Bool) {
-        active.take().map { state in
+        switch active.take() {
+        case let state?:
             switch (reverting && state.expected == values && state.origin != state.expected, mode) {
             case (true, .single(let value, _)): value.wrappedValue = state.origin.lower
             case (true, .range(let value, _)): value.wrappedValue = state.origin.lower...state.origin.upper
-            case (false, _): break
+            case (false, _): ()
             }
             onEditingChanged?(false)
+        case nil: ()
         }
     }
 }

@@ -443,7 +443,7 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
                         (style.spacingTrim._tag === 'TrimAll'
                             ? HALVED.has(unit.kind)
                             : TRIMS.adjacent[adjacent] &&
-                              Option.exists(Option.fromUndefinedOr(COLLAPSE[unit.kind]), ({ offset, beside }) => Option.exists(Array.get(units, at + offset), (next) => within.contains(next.span.start) && !(contextual && span.contains(next.span.start)) && (beside[next.kind]?.(next.size, unit.size) ?? false)))),
+                              Option.exists(Option.fromUndefinedOr(COLLAPSE[unit.kind]), ({ offset, beside }) => Option.exists(Array.get(units, at + offset), (next) => within.contains(next.span.start) && (!contextual || !span.contains(next.span.start)) && (beside[next.kind]?.(next.size, unit.size) ?? false)))),
                 )
                 .map(halt),
         ],

@@ -16,13 +16,10 @@ public abstract partial record ParametricSurface {
     public IO<NurbsSurface> ToNurbs(Tolerances tolerances)
         => Switch(
             tolerances,
-            ruled: static (held, ruled) =>
-                from edges in Products.Each(Seq(ruled.V.T0, ruled.V.T1).Map(v =>
-                    from edge in IO.lift(ParametricCurve.Function.Validated(u => ruled.Directrix(u) + (v * ruled.Ruling(u)), ruled.U, []))
-                    from nurbs in edge.ToNurbs(held)
-                    select nurbs))
-                from surface in Products.Of(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1]))
-                select surface,
+            ruled: static (held, ruled) => Products.Acquired(Products.Each(Seq(ruled.V.T0, ruled.V.T1).Map(v =>
+                IO.lift(ParametricCurve.Function.Validated(u => ruled.Directrix(u) + (v * ruled.Ruling(u)), ruled.U, []))
+                    .Bind(edge => edge.ToNurbs(held)))))
+                .Bind(static edges => Products.Of(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1]))).Bracket(),
             function: static (held, function) =>
                 from corners in Products.Of(() => NurbsSurface.CreateFromCorners(
                     new Point3d(function.U.T0, function.V.T0, 0), new Point3d(function.U.T1, function.V.T0, 0),
@@ -39,15 +36,15 @@ public static class SurfaceLowerings {
     extension(PolynomialPatch patch) {
         public IO<NurbsSurface> ToNurbs(Plane frame)
             => from net in IO.lift(() => patch.Net switch { var grid => (grid.X, grid.Y, grid.Z, grid.W) })
-            let controls = Controls(net, frame)
-            from surface in Products.Of(() => NurbsSurface.CreateFromPoints(controls.Map(static control => control.Place), net.X.RowCount, net.X.ColumnCount, net.X.RowCount - 1, net.X.ColumnCount - 1))
-            from shaped in Edits.Apply(Stage.Geometry<NurbsSurface>(), surface, [
-                .. controls.ForAll(static control => control.Weight is 1d)
+               let controls = Controls(net, frame)
+               from surface in Products.Of(() => NurbsSurface.CreateFromPoints(controls.Map(static control => control.Place), net.X.RowCount, net.X.ColumnCount, net.X.RowCount - 1, net.X.ColumnCount - 1))
+               from shaped in Edits.Apply(Stage.Geometry<NurbsSurface>(), surface, [
+                   .. controls.ForAll(static control => control.Weight is 1d)
                     ? Seq<Step<NurbsSurface>>()
                     : Seq(Step.Of<NurbsSurface>(static held => held.MakeRational())) + controls.Map(static control => Step.Of<NurbsSurface>(held => held.Points.SetPoint(control.U, control.V, control.Place, control.Weight))),
                 Step.Of<NurbsSurface>(held => held.SetDomain(SurfaceDirection.U.Index, new Interval(patch.U.Start, patch.U.End))),
                 Step.Of<NurbsSurface>(held => held.SetDomain(SurfaceDirection.V.Index, new Interval(patch.V.Start, patch.V.End)))])
-            select shaped;
+               select shaped;
     }
 
     private static Seq<(int U, int V, double Weight, Point3d Place)> Controls((Matrix<double> X, Matrix<double> Y, Matrix<double> Z, Matrix<double> W) net, Plane frame)

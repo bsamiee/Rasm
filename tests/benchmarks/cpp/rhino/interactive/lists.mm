@@ -1,3 +1,5 @@
+#include "rhino/interactive/lists.h"
+
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -14,6 +16,7 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "display_lists.hpp"
+#include "rhino/core/runtime.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/viewport/state.hpp"
@@ -31,7 +34,7 @@ constexpr rasm_rhino_transition animation_step{.seconds = 0.2, .x1 = 0.25, .y1 =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto set_list_values(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto set_list_values(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
     const Display_list fixture = display_list_of(listed_parts, count, lcg, chained, sector_of);
@@ -42,13 +45,16 @@ constexpr rasm_rhino_transition animation_step{.seconds = 0.2, .x1 = 0.25, .y1 =
     }) | std::ranges::to<std::vector>();
     const auto now = rhino::scene::Clock::time_point{} + std::chrono::seconds{1};
     std::size_t frame = 0U;
-    verify_oracle(state, handle.has_value(), "State::lists refused the display list fixture");
+    if (!handle) {
+        state.SkipWithError("State::lists refused the display list fixture");
+        return;
+    }
     const auto last = measure(state, [&] {
         frame ^= 1U;
         return rhino::scene::set_list_values(*scene, *handle, 0U, frames[frame], animation_step, now);
     });
-    const bool requested = handle.and_then([&scene](rasm_rhino_handle held) { return scene->lists.find(held); })
-                               .transform([&](const auto& list) { return std::ranges::equal(list->values | std::views::transform(&rhino::scene::Value::requested), frames[frame]); })
+    const bool requested = scene->lists.find(*handle)
+                               .transform([&](const auto& list) { return std::ranges::equal(list.get()->values | std::views::transform(&rhino::scene::Value::requested), frames[frame]); })
                                .value_or(false);
     verify_oracle(state, last.has_value() && requested, "set_list_values left requested values off their last frame");
     state.SetItemsProcessed(state.iterations() * count);

@@ -242,28 +242,6 @@ impl Registry {
             });
         });
     }
-
-    fn merge(&mut self, removed: &[String], changed: &mut Self) -> Result<(), Fault> {
-        let held = self.requested.iter().map(|own| own.name().to_string()).collect_vec();
-        removed.iter().find(|name| !held.contains(name)).map_or(Ok(()), |given| Err(Fault::Absent { given: given.clone(), held }))?;
-        let same = |own: &Breakpoint, other: &Breakpoint| match &own.spec {
-            BreakpointSpec::Number { .. } | BreakpointSpec::Statement { .. } => own.at == other.at,
-            BreakpointSpec::Function { function, .. } => {
-                matches!(&other.spec, BreakpointSpec::Function { function: given, .. } if function == given)
-            }
-            BreakpointSpec::Data { watch, reference, access, .. } => {
-                let program = own.data.as_ref().map(|(index, _)| index);
-                let other_program = other.data.as_ref().map(|(index, _)| index);
-                matches!(&other.spec, BreakpointSpec::Data { watch: given, reference: given_ref, access: given_access, .. }
-                    if (watch, reference, access, program) == (given, given_ref, given_access, other_program))
-            }
-        };
-        let gone = self.requested.extract_if(.., |requested| removed.contains(&requested.name().to_string()) || changed.requested.iter().any(|added| same(added, requested))).collect_vec();
-        self.requested.extend_from_slice(&changed.requested);
-        self.exceptions = changed.exceptions.clone().or_else(|| self.exceptions.take());
-        changed.requested.extend(gone);
-        Ok(())
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -288,7 +266,34 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, ..
         })
         .await?;
     let mut merged = None;
-    session.state.send_if_modified(|held| merged.insert(held.registry.merge(&remove, &mut asked)).is_ok());
+    session.state.send_if_modified(|current| {
+        let Registry { requested, exceptions: filters, .. } = &mut current.registry;
+        merged
+            .insert(try bikeshed Result<(), Fault> {
+                (!remove.is_empty())
+                    .then(|| {
+                        let held = requested.iter().map(|own| own.name().to_string()).collect_vec();
+                        remove.iter().find(|name| !held.contains(name)).map_or(Ok(()), |given| Err(Fault::Absent { given: given.clone(), held }))
+                    })
+                    .transpose()?;
+                let gone = requested
+                    .extract_if(.., |prior| {
+                        (!remove.is_empty() && remove.contains(&prior.name().to_string()))
+                            || asked.requested.iter().any(|added| match &added.spec {
+                                BreakpointSpec::Number { .. } | BreakpointSpec::Statement { .. } => added.at == prior.at,
+                                BreakpointSpec::Function { function, .. } => matches!(&prior.spec, BreakpointSpec::Function { function: previous, .. } if function == previous),
+                                BreakpointSpec::Data { watch, reference, access, .. } => matches!(&prior.spec, BreakpointSpec::Data { watch: before, reference: before_ref, access: before_access, .. }
+                                        if (watch, reference, access, added.data.as_ref().map(|(index, _)| index)) ==
+                                            (before, before_ref, before_access, prior.data.as_ref().map(|(index, _)| index))),
+                            })
+                    })
+                    .collect_vec();
+                requested.extend_from_slice(&asked.requested);
+                *filters = asked.exceptions.clone().or_else(|| filters.take());
+                asked.requested.extend(gone);
+            })
+            .is_ok()
+    });
     merged.transpose()?;
     let changed = Arc::new(asked);
     let has_updates = changed.exceptions.is_some() || !changed.requested.is_empty();

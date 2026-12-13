@@ -48,12 +48,65 @@ public struct ResourceUsage: Encodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: CodingKey {
-        case cause, duration, end, uptime, user, system, runnable, pageWait, performanceUser, performanceSystem, secureSystem, performanceSecureSystem, billedSystem
-        case servicedSystem, childUser, childSystem, childElapsed, cpuByQoS, diskBytesRead, diskBytesWritten, logicalBytesWritten, pageins, pageCacheHits, faults
-        case copyOnWriteFaults, idleWakeups, interruptWakeups, contextSwitches, machSystemCalls, unixSystemCalls, messagesSent, messagesReceived, instructions, cycles
-        case performanceInstructions, performanceCycles, energy, performanceEnergy, billedEnergy, servicedEnergy, childPageins, childIdleWakeups, childInterruptWakeups
-        case executableUUID, runsReslide, footprint, peakFootprint, intervalPeakFootprint, resident, wired, virtual, neuralFootprint, peakNeuralFootprint
-        case intervalPeakNeuralFootprint, conclaveFootprint, threads, runningThreads, priority, descriptors
+        case cause
+        case duration
+        case end
+        case uptime
+        case user
+        case system
+        case runnable
+        case pageWait
+        case performanceUser
+        case performanceSystem
+        case secureSystem
+        case performanceSecureSystem
+        case billedSystem
+        case servicedSystem
+        case childUser
+        case childSystem
+        case childElapsed
+        case cpuByQoS
+        case diskBytesRead
+        case diskBytesWritten
+        case logicalBytesWritten
+        case pageins
+        case pageCacheHits
+        case faults
+        case copyOnWriteFaults
+        case idleWakeups
+        case interruptWakeups
+        case contextSwitches
+        case machSystemCalls
+        case unixSystemCalls
+        case messagesSent
+        case messagesReceived
+        case instructions
+        case cycles
+        case performanceInstructions
+        case performanceCycles
+        case energy
+        case performanceEnergy
+        case billedEnergy
+        case servicedEnergy
+        case childPageins
+        case childIdleWakeups
+        case childInterruptWakeups
+        case executableUUID
+        case runsReslide
+        case footprint
+        case peakFootprint
+        case intervalPeakFootprint
+        case resident
+        case wired
+        case virtual
+        case neuralFootprint
+        case peakNeuralFootprint
+        case intervalPeakNeuralFootprint
+        case conclaveFootprint
+        case threads
+        case runningThreads
+        case priority
+        case descriptors
     }
 
     private enum QoSClass: CodingKey, CaseIterable {
@@ -129,7 +182,8 @@ public struct ResourceUsage: Encodable, Equatable, Sendable {
             let sizes: KeyValuePairs<CodingKeys, KeyPath<Self, UInt64>> = [
                 .footprint: \.usage.ri_phys_footprint, .peakFootprint: \.usage.ri_lifetime_max_phys_footprint, .intervalPeakFootprint: \.usage.ri_interval_max_phys_footprint,
                 .resident: \.usage.ri_resident_size, .wired: \.usage.ri_wired_size, .virtual: \.task.pti_virtual_size, .neuralFootprint: \.usage.ri_neural_footprint,
-                .peakNeuralFootprint: \.usage.ri_lifetime_max_neural_footprint, .intervalPeakNeuralFootprint: \.usage.ri_interval_max_neural_footprint, .conclaveFootprint: \.usage.ri_conclave_footprint
+                .peakNeuralFootprint: \.usage.ri_lifetime_max_neural_footprint, .intervalPeakNeuralFootprint: \.usage.ri_interval_max_neural_footprint,
+                .conclaveFootprint: \.usage.ri_conclave_footprint
             ]
             try Self.encode(counters: lifetime, into: &fields)
             try sizes.forEach { key, size in try fields.encode(self[keyPath: size], forKey: key) }
@@ -176,10 +230,8 @@ extension ResourceUsage {
     public init(of instance: ProcessInstance) throws(Errno) {
         self = try instance.read { () throws(Errno) -> Self in
             let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
-            switch ProcessInstance(task.pbsd) {
-            case instance: break
-            default: throw .noSuchProcess
-            }
+            let identity: Result<Void, Errno> = ProcessInstance(task.pbsd) == instance ? .success(()) : .failure(.noSuchProcess)
+            try identity.get()
             let descriptors = try fileDescriptors(of: instance.pid).count
             var usage = rusage_info_current()
             let status = withUnsafeMutablePointer(to: &usage) { usage in
@@ -197,10 +249,9 @@ extension ResourceUsage.Interval {
     public init(since start: ResourceUsage) throws(Errno) { try self.init(from: start, to: ResourceUsage(of: start.instance)) }
 
     public init(from start: ResourceUsage, to end: ResourceUsage) throws(Errno) {
-        switch (start.instance == end.instance, start.at <= end.at) {
-        case (true, true): self.init(start: start, end: end)
-        case (false, _), (_, false): throw .invalidArgument
-        }
+        let valid: Result<Void, Errno> = start.instance == end.instance && start.at <= end.at ? .success(()) : .failure(.invalidArgument)
+        try valid.get()
+        self.init(start: start, end: end)
     }
 }
 

@@ -232,7 +232,11 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
                 envHash: hashObject(
                     environment.flatMap((name): readonly (readonly [string, string | null])[] =>
                         name.endsWith('*')
-                            ? Array.filterMap(Record.toEntries(env), ([key, value]) => (key.startsWith(name.slice(0, -1)) && Predicate.isString(value) ? Result.succeed([key, value] as const) : Result.failVoid)).toSorted(([left], [right]) => left.localeCompare(right))
+                            ? Array.sortWith(
+                                  Array.filterMap(Record.toEntries(env), ([key, value]) => (key.startsWith(name.slice(0, -1)) && Predicate.isString(value) ? Result.succeed([key, value] as const) : Result.failVoid)),
+                                  ([key]) => key,
+                                  Order.String,
+                              )
                             : [[name, env[name] ?? null] as const],
                     ),
                 ),
@@ -526,8 +530,8 @@ const Plugin = Object.assign(
                                                     const inputOf = (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default');
                                                     const resolveOutput = (template: string, root: string, projectName?: string) => {
                                                         const dir = NxWorkspace.normalizeRoot(root);
-                                                        const interpolated = interpolate(normalizePath(template).replaceAll(/^\/+|\/+$/gu, ''), { workspaceRoot: '.', projectRoot: dir, projectName: projectName ?? readProjectName(dir) });
-                                                        return posix.normalize(normalizePath(interpolated)).replaceAll(/^\/+|\/+$/gu, '') || '.';
+                                                        const interpolated = interpolate(normalizePath(template).replace(/^\/+/u, ''), { workspaceRoot: '.', projectRoot: dir, projectName: projectName ?? readProjectName(dir) });
+                                                        return NxWorkspace.normalizeRoot(interpolated).replace(/^\/+/u, '');
                                                     };
                                                     const pluginContext: Plugin<Options> = {
                                                         ...context,

@@ -162,8 +162,27 @@ public struct CustomPlacement: Hashable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case tag = "_tag"
-        case rect, size, at, alignment, placement, axis, axes, delta, pinThreshold, edges, factor, minimum, from, to, avoiding
-        case width, height, anchor, mode, minWidth, minHeight
+        case rect
+        case size
+        case at
+        case alignment
+        case placement
+        case axis
+        case axes
+        case delta
+        case pinThreshold
+        case edges
+        case factor
+        case minimum
+        case from
+        case to
+        case avoiding
+        case width
+        case height
+        case anchor
+        case mode
+        case minWidth
+        case minHeight
     }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
@@ -268,9 +287,23 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
         }
     }
 
+    public struct SizingDefaults: Hashable, Sendable {
+        public static let standard = Self()
+
+        public let minimumSize: CGSize
+        public let reasonableRatio: Double
+        public let reasonableMaximum: CGSize
+
+        public init(minimumSize: CGSize = CGSize(width: 100, height: 100), reasonableRatio: Double = 0.6, reasonableMaximum: CGSize = CGSize(width: 1025, height: 900)) {
+            self.minimumSize = minimumSize
+            self.reasonableRatio = min(max(0.1, reasonableRatio), 1)
+            self.reasonableMaximum = reasonableMaximum
+        }
+    }
+
     public static func resolve(
         _ action: WindowAction, in bounds: CGRect, currentFrame: CGRect? = nil, initialFrame: CGRect? = nil, lastAppliedFrame: CGRect? = nil, padding: PaddingPolicy = .standard,
-        minimumSize: CGSize = CGSize(width: 100, height: 100), reasonableSize: (ratio: Double, maximum: CGSize) = (0.6, CGSize(width: 1025, height: 900))
+        minimumSize: CGSize = SizingDefaults.standard.minimumSize, reasonableSize: (ratio: Double, maximum: CGSize) = (SizingDefaults.standard.reasonableRatio, SizingDefaults.standard.reasonableMaximum)
     ) -> Self? {
         let place: WindowAction =
             switch action {
@@ -284,7 +317,7 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
 
     package static func resolve(
         _ action: WindowAction, inWorkArea bounds: CGRect, currentFrame: CGRect? = nil, initialFrame: CGRect? = nil, lastAppliedFrame: CGRect? = nil, padding: PaddingPolicy = .standard,
-        minimumSize: CGSize = CGSize(width: 100, height: 100), reasonableSize: (ratio: Double, maximum: CGSize) = (0.6, CGSize(width: 1025, height: 900))
+        minimumSize: CGSize = SizingDefaults.standard.minimumSize, reasonableSize: (ratio: Double, maximum: CGSize) = (SizingDefaults.standard.reasonableRatio, SizingDefaults.standard.reasonableMaximum)
     ) -> Self? {
         let target: CGRect =
             switch action {

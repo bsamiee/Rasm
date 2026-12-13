@@ -23,6 +23,8 @@ namespace Darkroom.Installed.Tests;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class Scene {
+    internal const int FrameCount = 5;
+    internal const string SuccessReceipt = "Success\n";
     internal const string CyclesReceiptPrefix = "Darkroom completed Cycles render ";
     internal const string CyclesSeed = "seed";
     internal const string CyclesProfiling = "CYCLES_METAL_PROFILING";
@@ -40,27 +42,24 @@ public static partial class Scene {
         string mode = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_MODE") ?? throw new InvalidOperationException("Missing desktop test mode");
         string scene = Path.Combine(root, mode + ".3dm");
         string report = Path.Combine(root, mode + ".report");
+        Lock reports = new();
         Guid rhinoRender = PlugIn.IdFromName("Rhino Render");
         Require(rhinoRender != Guid.Empty, "Rhino Render is not installed.");
         bool frozen = mode is "frozen";
         bool replay = mode is "job";
-        bool profiling = ProfileRequested;
         string[] expected = replay ? ["DarkroomRenderJob"] :
             frozen ? ["DarkroomOutput", "DarkroomQueue"] : ["DarkroomOutput", "DarkroomQueue", "DarkroomQueue"];
         int commandIndex = 0;
         int unformedFrame = -1;
         ConcurrentDictionary<Guid, byte> saved = new();
-        ConcurrentQueue<Guid> profiled = new();
-        bool seedClosed = replay;
-        Lock reportGate = new();
-        bool failed = false;
+        ConcurrentQueue<Guid?>? profiled = ProfileRequested ? new(replay ? [] : [null]) : null;
 
         HostUtils.OnExceptionReport += ReportHostFault;
-
-        Task quitRequested = replay ? Task.CompletedTask : WatchQuitAsync();
-        if (!replay)
-            RhinoApp.Idle += Quit;
         RhinoApp.Idle += Setup;
+        if (replay)
+            return;
+        Task quitRequested = WatchQuitAsync();
+        RhinoApp.Idle += Quit;
 
         async Task WatchQuitAsync() {
             TaskCompletionSource requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -76,10 +75,9 @@ public static partial class Scene {
                 return;
             RhinoApp.Idle -= Quit;
             if (quitRequested.Exception is { } error)
-                ReportFailure(error.ToString());
+                Published(error.ToString());
             ImageFile.Saved -= ReadUnformed;
-            foreach (RhinoDoc document in RhinoDoc.OpenDocuments())
-                document.Modified = false;
+            System.Array.ForEach(RhinoDoc.OpenDocuments(), static document => document.Modified = false);
             RhinoApp.Exit(allowCancel: false);
             HostUtils.OnExceptionReport -= ReportHostFault;
         }
@@ -127,14 +125,14 @@ public static partial class Scene {
                 string renderer = PlugIn.GetPlugInInfo(rhinoRender)?.Name ?? rhinoRender.ToString("D", CultureInfo.InvariantCulture);
                 string outcome = $"Rhino {hostBuild}, renderer {renderer}, saving license {RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated}, application data {applicationData}\nYak load order {first}, then {second}\nMapped {firstLibrary}, then {secondLibrary}\nShared SHA-256 {Convert.ToHexString(digest)}";
                 Publish(Path.Combine(root, mode + ".host"), string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{Path.Combine(settingsDirectory, "QueueProgress.json")}\n{outcome}"));
-                if (!profiling) {
+                if (profiled is null) {
                     Render();
                     return;
                 }
 
                 PrepareMetal();
             } catch (Exception error) when (HostFailure(error)) {
-                ReportFailure(error.ToString());
+                Published(error.ToString());
             }
         }
 
@@ -144,8 +142,6 @@ public static partial class Scene {
                 Require(Utilities.DefaultRenderPlugInId == rhinoRender, "Rhino did not activate the requested render plug-in.");
                 RhinoApp.CommandWindowCaptureEnabled = true;
                 Command.EndCommand += Completed;
-                if (profiling)
-                    Command.EndCommand += ProfileClosed;
                 if (replay) {
                     ImageFile.Saved += ReadUnformed;
                     Require(RhinoApp.RunScript("_DarkroomRenderJob", echo: true), "Rhino refused the exported-job macro");
@@ -177,7 +173,7 @@ public static partial class Scene {
                 Command.EndCommand += InitialRenderEnded;
                 Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_-Render", echo: false), "Rhino refused the initial render that populates document post effects");
             } catch (Exception error) when (HostFailure(error)) {
-                ReportFailure(error.ToString());
+                Published(error.ToString());
             }
         }
 
@@ -186,16 +182,14 @@ public static partial class Scene {
             Require(cyclesId != Guid.Empty && PlugIn.LoadPlugIn(cyclesId), "RhinoCycles could not be loaded in the scratch profile.");
             PlugIn cycles = PlugIn.Find(cyclesId) ?? throw new InvalidOperationException("RhinoCycles did not load.");
             Require(DirectoryUnder(support, cycles.SettingsDirectory), "RhinoCycles settings escaped the scratch profile at " + cycles.SettingsDirectory);
-            using (DisplayModeDescription display = DisplayModeDescription.GetDisplayMode(DisplayModeDescription.WireframeId)) {
-                foreach (RhinoDoc document in RhinoDoc.OpenDocuments())
-                    foreach (RhinoView view in document.Views)
-                        view.ActiveViewport.DisplayMode = display;
-            }
-
-            Require(RhinoDoc.OpenDocuments().All(static document => document.Views.Cast<RhinoView>().All(static view => view.RealtimeDisplayMode is null)),
-                "A Cycles viewport could contaminate the render receipt.");
-
-            PrepareMetalWhenReady(Render, ReportFailure);
+            RhinoView[] views = [.. RhinoDoc.OpenDocuments().SelectMany(static document => document.Views.GetViewList(ViewTypeFilter.All))];
+            using (DisplayModeDescription display = DisplayModeDescription.GetDisplayMode(DisplayModeDescription.WireframeId))
+                System.Array.ForEach(views, view => view.ActiveViewport.DisplayMode = display);
+            Require(views.All(static view => view.RealtimeDisplayMode is null), "A Cycles viewport could contaminate the render receipt.");
+            PrepareMetalWhenReady(() => {
+                Command.EndCommand += ProfileClosed;
+                Render();
+            }, Published);
         }
 
         void InitialRenderEnded(object? sender, CommandEventArgs args) {
@@ -203,7 +197,7 @@ public static partial class Scene {
                 return;
             Command.EndCommand -= InitialRenderEnded;
             if (args.CommandResult is not Result.Success) {
-                ReportFailure($"Rhino returned {args.CommandResult} from the initial render.");
+                Published($"Rhino returned {args.CommandResult} from the initial render.");
                 return;
             }
 
@@ -216,7 +210,7 @@ public static partial class Scene {
             if (RhinoApp.RunScript("_CloseRenderWindow", echo: false))
                 return;
             Command.EndCommand -= InitialRenderClosed;
-            ReportFailure("Rhino refused to close the initial render window.");
+            Published("Rhino refused to close the initial render window.");
         }
 
         void InitialRenderClosed(object? sender, CommandEventArgs args) {
@@ -224,7 +218,7 @@ public static partial class Scene {
                 return;
             Command.EndCommand -= InitialRenderClosed;
             if (args.CommandResult is not Result.Success) {
-                ReportFailure($"Rhino returned {args.CommandResult} closing the initial render window.");
+                Published($"Rhino returned {args.CommandResult} closing the initial render window.");
                 return;
             }
 
@@ -232,14 +226,10 @@ public static partial class Scene {
         }
 
         void ProfileClosed(object? sender, CommandEventArgs args) {
-            if (args.CommandEnglishName is not "CloseRenderWindow" || args.CommandResult is not Result.Success)
+            if (args.CommandEnglishName is not "CloseRenderWindow" || args.CommandResult is not Result.Success
+                || profiled is null || !profiled.TryDequeue(out Guid? session))
                 return;
-            if (!seedClosed) {
-                seedClosed = true;
-                ProfileLine(CyclesReceiptPrefix + CyclesSeed);
-            } else if (profiled.TryDequeue(out Guid session)) {
-                ProfileLine(CyclesReceiptPrefix + session.ToString("D", CultureInfo.InvariantCulture));
-            }
+            ProfileLine(CyclesReceiptPrefix + (session?.ToString("D", CultureInfo.InvariantCulture) ?? CyclesSeed));
         }
 
         void FinishScene(object? sender, EventArgs args) {
@@ -273,7 +263,7 @@ public static partial class Scene {
                     (animation.StartDay, animation.EndDay) = (21, 21);
                     (animation.StartHour, animation.EndHour) = (12, 12);
                     animation.StartMinutes = 0;
-                    animation.EndMinutes = 4;
+                    animation.EndMinutes = FrameCount - 1;
                     (animation.StartSeconds, animation.EndSeconds) = (0, 0);
                     animation.MinutesBetweenFrames = 1;
                     doc.AnimationProperties = animation;
@@ -283,10 +273,11 @@ public static partial class Scene {
                 RhinoDoc.EndOpenDocument += Opened;
                 RhinoDoc existing = RhinoDoc.Open(Canonical(scene), out bool alreadyOpen)
                     ?? throw new InvalidOperationException($"Rhino refused to open {scene}.");
-                if (alreadyOpen)
-                    Queue(existing.RuntimeSerialNumber);
+                if (!alreadyOpen)
+                    return;
+                Queue(existing.RuntimeSerialNumber);
             } catch (Exception error) when (HostFailure(error)) {
-                ReportFailure(error.ToString());
+                Published(error.ToString());
             }
         }
 
@@ -307,7 +298,7 @@ public static partial class Scene {
                     string send = frozen ? "_Local" : "_JobFile _DarkroomQueue _Send=_Local";
                     Require(RhinoApp.RunScript(documentSerial, "_DarkroomOutput _Add=_exr _Enter _DarkroomQueue _SunStudy _Send=" + send, echo: true), "Rhino refused the queue macro");
                 } catch (Exception error) when (HostFailure(error)) {
-                    ReportFailure(error.ToString());
+                    Published(error.ToString());
                 }
             }
         }
@@ -330,10 +321,9 @@ public static partial class Scene {
                 using (FileStream artifact = File.Create(stem + ".rgba"))
                     artifact.Write(MemoryMarshal.AsBytes(samples.AsSpan()));
                 Publish(stem + ".session", window.SessionId.ToString("D", CultureInfo.InvariantCulture));
-                if (profiling)
-                    profiled.Enqueue(window.SessionId);
+                profiled?.Enqueue(window.SessionId);
             } catch (Exception error) when (HostFailure(error)) {
-                ReportFailure($"Cannot read unformed RGBA from {args.SessionId}: {error}");
+                Published($"Cannot read unformed RGBA from {args.SessionId}: {error}");
             }
         }
 
@@ -345,25 +335,17 @@ public static partial class Scene {
                 return;
             Command.EndCommand -= Completed;
             string history = string.Join(Environment.NewLine, RhinoApp.CapturedCommandWindowStrings(clearBuffer: true));
-            if (!accepted) {
-                ReportFailure($"{args.CommandEnglishName} returned {args.CommandResult} while waiting for {expected[commandIndex]}\n{history}");
-                return;
-            }
-
-            lock (reportGate) {
-                if (!failed)
-                    Publish(report, "Success\n" + history);
-            }
+            Published(accepted ? SuccessReceipt + history : $"{args.CommandEnglishName} returned {args.CommandResult} while waiting for {expected[commandIndex]}\n{history}");
         }
 
-        void ReportHostFault(string source, Exception error) => ReportFailure($"{source}: {error}");
+        void ReportHostFault(string source, Exception error) => Published($"{source}: {error}");
 
-        void ReportFailure(string detail) {
-            lock (reportGate) {
-                if (failed)
+        void Published(string receipt) {
+            lock (reports) {
+                if (File.Exists(report) && (receipt.StartsWith(SuccessReceipt, StringComparison.Ordinal)
+                    || !File.ReadAllText(report).StartsWith(SuccessReceipt, StringComparison.Ordinal)))
                     return;
-                Publish(report, detail);
-                failed = true;
+                Publish(report, receipt);
             }
         }
 
@@ -378,28 +360,29 @@ public static partial class Scene {
 
         static void CheckIcon(Assembly shell) {
             string icon = shell.GetCustomAttributes<PlugInDescriptionAttribute>().Single(static item => item.DescriptionType is DescriptionType.Icon).Value;
-            foreach (int size in new[] { 16, 24, 32, 48, 256 }) {
+            int[] sizes = [16, 24, 32, 48, 256];
+            System.Array.ForEach(sizes, size => {
                 using Bitmap bitmap = DrawingUtilities.LoadBitmapWithScaleDown(icon, size, shell);
                 Require(bitmap.Size == new Size(size, size) && Enumerable.Range(0, size * size).Any(pixel => bitmap.GetPixel(pixel % size, pixel / size).A > 0),
                     string.Create(CultureInfo.InvariantCulture, $"Invisible Yak icon at {size}px"));
-            }
+            });
         }
 
         static void Require(bool condition, string detail) {
             if (!condition)
                 throw new InvalidOperationException(detail);
         }
+    }
 
-        static bool DirectoryUnder(string directory, string path) {
-            string relative = Path.GetRelativePath(directory, path);
-            return !Path.IsPathRooted(relative) && relative is not ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-        }
+    internal static bool DirectoryUnder(string directory, string path) {
+        string relative = Path.GetRelativePath(directory, path);
+        return !Path.IsPathRooted(relative) && relative is not ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
 
-        static void Publish(string path, string text) {
-            string temporary = path + ".tmp";
-            File.WriteAllText(temporary, text);
-            File.Move(temporary, path, overwrite: true);
-        }
+    private static void Publish(string path, string text) {
+        string temporary = path + ".tmp";
+        File.WriteAllText(temporary, text);
+        File.Move(temporary, path, overwrite: true);
     }
 
     // --- [CYCLES]
@@ -474,20 +457,18 @@ public static partial class Scene {
 
         void Ready(object? _, EventArgs __) {
             try {
-                if (InitialisationFailed(core) || CompileProcessError(core)) {
-                    Finish();
-                    failed(GetFormattedCompileLog(core));
-                } else if (Interlocked.Exchange(ref pending, 0) is not 0 && Initialised(core)) {
-                    if (((IEnumerable<object>)Devices(owner: null)).FirstOrDefault(IsMetal) is not { } metal) {
-                        Finish();
-                        failed("RhinoCycles did not enumerate a Metal render device.");
-                    } else if (deviceReady.Invoke(core, BindingFlags.DoNotWrapExceptions, binder: null, [metal], CultureInfo.InvariantCulture) is (true, { } actual)) {
-                        Finish();
-                        SetSelectedDevice(settings, DeviceString(actual));
-                        ProfileLine(CyclesDevicePrefix + NiceName(actual));
-                        render();
-                    }
-                }
+                if (InitialisationFailed(core) || CompileProcessError(core))
+                    throw new InvalidOperationException(GetFormattedCompileLog(core));
+                if (Interlocked.Exchange(ref pending, 0) is 0 || !Initialised(core))
+                    return;
+                object metal = ((IEnumerable<object>)Devices(owner: null)).FirstOrDefault(IsMetal)
+                    ?? throw new InvalidOperationException("RhinoCycles did not enumerate a Metal render device.");
+                if (deviceReady.Invoke(core, BindingFlags.DoNotWrapExceptions, binder: null, [metal], CultureInfo.InvariantCulture) is not (true, { } actual))
+                    return;
+                Finish();
+                SetSelectedDevice(settings, DeviceString(actual));
+                ProfileLine(CyclesDevicePrefix + NiceName(actual));
+                render();
             } catch (Exception error) when (HostFailure(error)) {
                 Finish();
                 failed(error.ToString());

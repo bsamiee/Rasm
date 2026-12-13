@@ -1,8 +1,5 @@
-using System.Collections.Generic;
-
 using System.Diagnostics;
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Xunit;
 
@@ -24,15 +21,14 @@ public sealed class InstalledTests(ITestOutputHelper output) {
 
         output.WriteLine(await desktop.RenderAsync("animated", job: null, cancellation));
         (string job, string copy) = VerifyExport(desktop.Root, phases.Length);
-        string before = Digest(copy);
-        await VerifyFramesAsync(desktop.Root, "animated", "animated", phases, cancellation);
+        string before = Desktop.Digest(copy);
+        string[] images = await VerifyFramesAsync(desktop.Root, "animated", "animated", phases, cancellation);
 
         string local = Directory.CreateDirectory(Path.Combine(desktop.Root, "local")).FullName;
-        foreach (string path in RenderedImages(desktop.Root))
-            File.Move(path, Path.Combine(local, Path.GetFileName(path)));
+        toSeq(images).Iter(path => File.Move(path, Path.Combine(local, Path.GetFileName(path))));
 
         output.WriteLine(await desktop.RenderAsync("job", job, cancellation));
-        Assert.Equal(before, Digest(copy));
+        Assert.Equal(before, Desktop.Digest(copy));
         await VerifyFramesAsync(desktop.Root, "animated", "job", phases, cancellation);
     }
 
@@ -42,25 +38,28 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         using Desktop desktop = new();
 
         output.WriteLine(await desktop.RenderAsync("frozen", job: null, deadline.Token));
-        await VerifyFramesAsync(desktop.Root, "frozen", "frozen", ["0.125", "0.125", "0.125", "0.125", "0.125"], deadline.Token);
+        await VerifyFramesAsync(desktop.Root, "frozen", "frozen", [.. Enumerable.Repeat("0.125", Scene.FrameCount)], deadline.Token);
     }
 
     // --- [ORACLES]
 
-    private async Task VerifyFramesAsync(string root, string scene, string mode, string[] phases, CancellationToken cancellation) {
-        Assert.Equal(phases.Length * 2, RenderedImages(root).Count());
+    private async Task<string[]> VerifyFramesAsync(string root, string scene, string mode, string[] phases, CancellationToken cancellation) {
+        string[] images = [.. Directory.EnumerateFiles(root).Where(static path => Path.GetExtension(path) is ".png" or ".exr")];
+        Assert.Equal(phases.Length * 2, images.Length);
         ProcessStartInfo probe = Desktop.StartInfo("uv", [
             "run", "--isolated", "--locked", "--only-group", "media", "python", "-E", Path.Combine(AppContext.BaseDirectory, "rendered_frames.py"), "--artifacts", Desktop.Frames,
             .. phases.SelectMany((phase, frame) => new[] {
-                "--frame", Image(root, scene, frame, "png"), Image(root, scene, frame, "exr"),
+                "--frame", Image(frame, ".png"), Image(frame, ".exr"),
                 Path.Combine(root, string.Create(CultureInfo.InvariantCulture, $"{mode}.{frame}.rgba")), phase,
             }),
         ], Desktop.Workspace);
         output.WriteLine(await Desktop.CheckedAsync(probe, cancellation));
-    }
+        return images;
 
-    private static IEnumerable<string> RenderedImages(string directory)
-        => Directory.EnumerateFiles(directory).Where(static path => Path.GetExtension(path) is ".png" or ".exr");
+        string Image(int frame, string extension) => Assert.Single(images, path =>
+            Path.GetFileName(path).StartsWith(scene + "_", StringComparison.Ordinal) && path.EndsWith(extension, StringComparison.Ordinal)
+            && int.TryParse(Path.GetFileNameWithoutExtension(path).Split('.')[^1], NumberStyles.None, CultureInfo.InvariantCulture, out int number) && frame == number);
+    }
 
     private static CancellationTokenSource Deadline() {
         CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -83,13 +82,4 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         Assert.Equal(Enumerable.Range(0, count).SelectMany(static frame => new[] { frame, frame }), frames);
         return (canonical, model);
     }
-
-    private static string Digest(string path) {
-        using FileStream file = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(file));
-    }
-
-    private static string Image(string directory, string scene, int frame, string extension)
-        => Assert.Single(Directory.GetFiles(directory, $"{scene}_*.{extension}"),
-            path => int.TryParse(Path.GetFileNameWithoutExtension(path).Split('.')[^1], NumberStyles.None, CultureInfo.InvariantCulture, out int number) && frame == number);
 }

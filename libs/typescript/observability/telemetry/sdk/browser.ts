@@ -141,7 +141,7 @@ class BrowserTelemetry extends Context.Service<
                     Match.value(config).pipe(
                         Match.when(false, () => Effect.succeedNone),
                         Match.when({ url: Match.string }, ({ url }) => parseUrl(url, page.baseURI, 'signal url').pipe(Effect.map(Option.map(({ origin, pathname, search }) => `${origin}${pathname}${search}`)), Effect.annotateLogs({ signal }))),
-                        Match.orElse(() => Effect.succeed(base.pipe(Option.map(({ origin, pathname, search }) => `${origin}${pathname.replace(/\/+$/u, '')}/v1/${signal}${search}`)))),
+                        Match.orElse(() => Effect.succeed(base.pipe(Option.map(({ origin, pathname, search }) => `${origin}${pathname.replace(/(?<!\/)\/+$/u, '')}/v1/${signal}${search}`)))),
                     ),
                 ),
             );

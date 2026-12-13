@@ -108,15 +108,10 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
 
     static descendsFrom(rule: Rule, ancestor: Rule): boolean {
         return Option.exists(Option.all([Selector.resolve(rule), Selector.resolve(ancestor)]), ([inner, outer]) => {
-            const enclosing = new Set([
-                ...outer.nodes.map((selector) => Selector.#normalize(selector.toString())),
-                ...(outer.nodes.length > 1 ? [Selector.#normalize(`:is(${outer})`)] : []),
-            ]);
+            const enclosing = new Set([...outer.nodes.map((selector) => Selector.#normalize(selector.toString())), ...(outer.nodes.length > 1 ? [Selector.#normalize(`:is(${outer.toString()})`)] : [])]);
             return inner.nodes.every((selector) =>
-                selector.nodes.some((part, index, parts) =>
-                    selectorParser.isCombinator(part) && ['','>'].includes(part.value.trim())
-                    && enclosing.has(Selector.#normalize(parts.slice(0, index).join('')))
-                    && !parts.slice(index + 1).some((segment) => selectorParser.isCombinator(segment) && segment.value.trim() === '||'),
+                selector.nodes.some(
+                    (part, index, parts) => selectorParser.isCombinator(part) && (part.value === ' ' || part.value === '>') && enclosing.has(Selector.#normalize(parts.slice(0, index).join(''))) && !parts.slice(index + 1).some((segment) => selectorParser.isCombinator(segment) && segment.value.trim() === '||'),
                 ),
             );
         });
@@ -153,7 +148,16 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
     }
 
     get direction() {
-        return Option.flatMap(this.resolved, (ast) => Array.findFirst(Selector.nodes(ast), (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none())));
+        return this.resolved.pipe(
+            Option.flatMap(({ nodes }) =>
+                Option.all(
+                    nodes.map((selector) =>
+                        Option.fromNullishOr(selector.last).pipe(Option.flatMap((last) => Array.findFirst(Selector.compound(last), (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none())))),
+                    ),
+                ),
+            ),
+            Option.flatMap((directions) => Option.filter(Array.head(directions), (first) => directions.every((direction) => direction === first))),
+        );
     }
 
     static direction(rule: Rule) {

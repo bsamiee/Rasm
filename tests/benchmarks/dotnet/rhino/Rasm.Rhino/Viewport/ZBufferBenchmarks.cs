@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Rhino.Viewport;
@@ -29,9 +31,9 @@ public class ZBufferBenchmarks {
     public ZBufferCase Case { get; init; } = Cases().First();
 
     public static IEnumerable<ZBufferCase> Cases()
-        => from mode in new[] { ViewportDisplayMode.Wireframe, ViewportDisplayMode.Shaded, ViewportDisplayMode.Rendered }
-        from samples in new[] { 10, 1_000 }
-        select new ZBufferCase($"{mode.ToString().ToLowerInvariant()}-{samples}", mode, samples);
+        => from mode in Seq(ViewportDisplayMode.Wireframe, ViewportDisplayMode.Shaded, ViewportDisplayMode.Rendered)
+           from samples in Seq(10, 1_000)
+           select new ZBufferCase(string.Create(CultureInfo.InvariantCulture, $"{JsonNamingPolicy.KebabCaseLower.ConvertName(mode.ToString())}-{samples}"), mode, samples);
 
     [GlobalSetup]
     public void Prepare() {
@@ -67,6 +69,9 @@ public class ZBufferBenchmarks {
         }
     }
 
-    private static ulong Digest(Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)> samples)
-        => DigestValidator.HashSpan([.. samples.Map(static sample => sample.Depth)]);
+    private ulong Digest(Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)> samples) {
+        DigestValidator.Require(Case.Name, samples.Select(static sample => sample.Pixel).SequenceEqual(_pixels));
+        return DigestValidator.HashSpan([.. samples.Map(static sample => sample.Depth)])
+            ^ DigestValidator.HashSpan([.. samples.Map(static sample => sample.World)]);
+    }
 }

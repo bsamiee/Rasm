@@ -23,11 +23,13 @@ extension SocketPeer {
         try unsafe readKernel { buffer throws(Errno) in
             var size = socklen_t(buffer.count)
             let result = unsafe getsockopt(socket.rawValue, SOL_LOCAL, name, buffer.baseAddress, &size)
-            switch (result, size) {
-            case (0, socklen_t(buffer.count)): break
-            case (0, _): throw .ioError
-            default: throw Errno(rawValue: errno)
-            }
+            let outcome: Result<Void, Errno> =
+                switch (result, size) {
+                case (0, socklen_t(buffer.count)): .success(())
+                case (0, _): .failure(.ioError)
+                default: .failure(Errno(rawValue: errno))
+                }
+            try outcome.get()
         }
     }
 }

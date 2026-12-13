@@ -143,7 +143,13 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     struct Reported<Value: Decodable & Sendable>: Decodable, Sendable {
         let value: Value?
 
-        init(from decoder: any Decoder) { value = try? decoder.singleValueContainer().decode(Value.self) }
+        init(from decoder: any Decoder) {
+            value =
+                switch Result(catching: { try decoder.singleValueContainer().decode(Value.self) }) {
+                case .success(let decoded): decoded
+                case .failure: nil
+                }
+        }
     }
 
     enum Restriction: String, Codable, Sendable {

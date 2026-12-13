@@ -53,8 +53,7 @@ public sealed class OpenTelemetryTests {
         Dictionary<string, string?> injected = [with(StringComparer.Ordinal)];
         Set<string> keys = Set("PROBE_TRACEPARENT", "PROBE_BAGGAGE");
         Seq<(string Key, string? Prior)> saved = keys.ToSeq().Map(static key => (key, Environment.GetEnvironmentVariable(key))).Strict();
-        try
-        {
+        try {
             Sdk.SetDefaultTextMapPropagator(new CompositeTextMapPropagator([new TraceContextPropagator(), new BaggagePropagator()]));
             using Activity active = new("parent");
             _ = active.SetIdFormat(ActivityIdFormat.W3C);
@@ -72,8 +71,7 @@ public sealed class OpenTelemetryTests {
             Assert.Equal(active.SpanId, extracted.SpanId);
             Assert.Equal(ActivityTraceFlags.Recorded, extracted.TraceFlags);
             Assert.Equal("studio", Baggage.Current.GetBaggage("tenant"));
-        } finally
-        {
+        } finally {
             saved.Iter(static entry => Environment.SetEnvironmentVariable(entry.Key, entry.Prior));
             Baggage.Current = previousBaggage;
             Sdk.SetDefaultTextMapPropagator(original);
@@ -85,8 +83,7 @@ public sealed class OpenTelemetryTests {
     [Fact]
     public void UseConfiguredExportersHandlesDisabledUnknownPartialAndAlwaysOffFallback() {
         TextMapPropagator original = Propagators.DefaultTextMapPropagator;
-        try
-        {
+        try {
             var initial = new { Traces = 0, Metrics = 0, Logs = 0, Resources = 0 };
             var wiring = Atom(initial);
             HashMap<EqStringOrdinalIgnoreCase, string, SignalExporter> exporters = HashMap<EqStringOrdinalIgnoreCase, string, SignalExporter>(
@@ -103,8 +100,7 @@ public sealed class OpenTelemetryTests {
             ]);
             string sourceName = $"Rasm.Telemetry.Tests.Disabled.{Guid.NewGuid():N}";
             using (OpenTelemetrySdk disabledSdk = OpenTelemetrySdk.Create(sdk => sdk.WithTracing(tracing => tracing.AddSource(sourceName))
-                .UseConfiguredExporters(disabledConfig, exporters, _ => wiring.Swap(static row => row with { Resources = row.Resources + 1 }))))
-            {
+                .UseConfiguredExporters(disabledConfig, exporters, _ => wiring.Swap(static row => row with { Resources = row.Resources + 1 })))) {
                 Assert.Equal(initial, wiring.Value);
                 Assert.IsType<TraceContextPropagator>(Propagators.DefaultTextMapPropagator);
                 Assert.NotNull(disabledSdk.TracerProvider);
@@ -139,8 +135,7 @@ public sealed class OpenTelemetryTests {
             Assert.True(recorded.IsAllDataRequested);
             Assert.Equal(initial with { Traces = 1, Resources = 1 }, wiring.Value);
             Assert.IsType<BaggagePropagator>(Propagators.DefaultTextMapPropagator);
-        } finally
-        {
+        } finally {
             Sdk.SetDefaultTextMapPropagator(original);
         }
     }

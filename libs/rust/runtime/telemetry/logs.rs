@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use opentelemetry::logs::Severity;
 use opentelemetry::trace::{SpanContext, SpanId, TraceContextExt as _, TraceId};
 use opentelemetry::{Context, Key};
-use opentelemetry_semantic_conventions::attribute::{CODE_FILE_PATH, CODE_LINE_NUMBER, EXCEPTION_STACKTRACE, PROCESS_PID, SERVICE_NAME, SERVICE_VERSION};
+use opentelemetry_semantic_conventions::attribute::{CODE_FILE_PATH, CODE_LINE_NUMBER, EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE, PROCESS_PID, SERVICE_NAME, SERVICE_VERSION};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use serde_with::hex::Hex;
@@ -18,9 +18,9 @@ use tracing::dispatcher::WeakDispatch;
 use tracing::field::{self, Field, Visit};
 use tracing::{Dispatch, Event, Level, Subscriber};
 use tracing_log::NormalizeEvent as _;
+use tracing_subscriber::Layer;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
-use tracing_subscriber::Layer;
 use tracing_subscriber::registry::LookupSpan;
 
 use crate::PANIC;
@@ -112,9 +112,7 @@ struct Located {
 }
 
 impl<S: Subscriber> Layer<S> for Located {
-    fn on_register_dispatch(&self, subscriber: &Dispatch) {
-        drop(self.dispatch.set(subscriber.downgrade()));
-    }
+    fn on_register_dispatch(&self, subscriber: &Dispatch) { drop(self.dispatch.set(subscriber.downgrade())); }
 }
 
 impl<S, N> FormatEvent<S, N> for Located
@@ -134,12 +132,10 @@ where
             Level::WARN => Severity::Warn,
             Level::ERROR => Severity::Error,
         };
-        let located = (severity != Severity::Fatal && *metadata.level() <= Level::WARN).then(|| [(CODE_FILE_PATH, metadata.file().map(Value::from)), (CODE_LINE_NUMBER, metadata.line().map(Value::from))]);
+        let located =
+            (severity != Severity::Fatal && *metadata.level() <= Level::WARN).then(|| [(CODE_FILE_PATH, metadata.file().map(Value::from)), (CODE_LINE_NUMBER, metadata.line().map(Value::from))]);
         fields.attributes.extend(located.into_iter().flatten().filter_map(|(key, value)| Some((key.to_owned(), value?))));
-        let context = ctx
-            .parent_span()
-            .and_then(|parent| tracing_opentelemetry::get_otel_context(&parent.id(), &self.dispatch.get()?.upgrade()?))
-            .unwrap_or_else(Context::current);
+        let context = ctx.parent_span().and_then(|parent| tracing_opentelemetry::get_otel_context(&parent.id(), &self.dispatch.get()?.upgrade()?)).unwrap_or_else(Context::current);
         let span = context.span();
         let held = span.span_context().is_valid().then(|| span.span_context());
         let record = Record {
@@ -154,6 +150,18 @@ where
             attributes: Some(fields.attributes).filter(|attributes| !attributes.is_empty()),
             resource: &self.json.resource,
         };
-        writeln!(writer, "{}", serde_json::to_string(&record).map_err(|serde_json::Error { .. }| fmt::Error)?)
+        let line = serde_json::to_string(&record).unwrap_or_else(|source| {
+            serde_json::json!({
+                "timestamp": record.timestamp.to_string(),
+                "severity_text": Severity::Error.name(),
+                "severity_number": Severity::Error as u8,
+                "body": "cannot encode log record",
+                "scope": record.scope,
+                "attributes": { EXCEPTION_MESSAGE: source.to_string() },
+                "resource": record.resource,
+            })
+            .to_string()
+        });
+        writeln!(writer, "{line}")
     }
 }

@@ -230,16 +230,13 @@ public sealed class RenderWindowScope {
         IO<T> work = IO.lift(() => {
             RenderWindow? window = _borrowed ?? _owned?.Window;
             bool retained = false;
-            try
-            {
+            try {
                 ObjectDisposedException.ThrowIf(window is null, this);
                 _owned?.DangerousAddRef(ref retained);
                 return Fault.Unless(ConstPointer(window) != nint.Zero, RhinoReason.Unavailable, typeof(RenderWindowScope)).Bind(_ => operate(window));
-            } catch (ObjectDisposedException) when (_owned is not null && !retained)
-            {
+            } catch (ObjectDisposedException) when (_owned is not null && !retained) {
                 return Fault.Of(RhinoReason.Unavailable, typeof(RenderWindowScope));
-            } finally
-            {
+            } finally {
                 if (retained)
                     _owned!.DangerousRelease();
                 GC.KeepAlive(window);

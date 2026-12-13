@@ -51,8 +51,7 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
         Plane[] clipping = [.. scene.InwardClippingPlanes];
         rasm_rhino_depth_scene* snapshot = null;
         fixed (rasm_rhino_depth_object* geometry = objects)
-        fixed (Plane* planes = clipping)
-        {
+        fixed (Plane* planes = clipping) {
             rasm_rhino_status status = NativeMethods.rasm_rhino_depth_scene_create((void*)Interop.NativeNonConstPointer(scene.Projection), geometry, (nuint)objects.Length,
                 planes, (nuint)clipping.Length, &snapshot);
             GC.KeepAlive(scene.Projection);

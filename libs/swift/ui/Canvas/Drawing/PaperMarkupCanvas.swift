@@ -51,16 +51,21 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     override func viewDidAppear() {
         super.viewDidAppear()
         closeWindowObservation.take()?()
-        closeWindowObservation = (unsafe view.window).map { window in
-            let observer = WindowObserver.for(window)
-            let token = observer.addHandler { [weak self] event, _ in
-                switch event {
-                case .changedScreen, .screenParametersChanged: self?.synchronize()
-                default: break
-                }
+        closeWindowObservation =
+            switch unsafe view.window {
+            case let window?:
+                {
+                    let observer = WindowObserver.for(window)
+                    let token = observer.addHandler { [weak self] event, _ in
+                        switch event {
+                        case .changedScreen, .screenParametersChanged: self?.synchronize()
+                        default: break
+                        }
+                    }
+                    return { [weak observer] in observer?.removeHandler(token) }
+                }()
+            case nil: nil
             }
-            return { [weak observer] in observer?.removeHandler(token) }
-        }
         synchronize()
     }
 

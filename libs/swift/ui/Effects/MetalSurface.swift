@@ -1,10 +1,10 @@
-public import Interface
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 public import Foundation
-public import Rendering
+public import Interface
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency public import QuartzCore
+public import Rendering
 public import SwiftUI
 internal import Synchronization
 
@@ -83,7 +83,7 @@ public struct GPUCircuitBreaker: Equatable, Sendable {
                 case (true, _, false): phase
                 case (false, _, _): .closed
                 }
-        default: break
+        default: ()
         }
     }
 
@@ -94,7 +94,11 @@ public struct GPUCircuitBreaker: Equatable, Sendable {
 }
 
 public struct MetalSurfaceConfiguration: Equatable, Sendable {
-    public enum DrawableAccess: Sendable { case renderAttachment, shaderReadWrite }
+    public enum DrawableAccess: Sendable {
+        case renderAttachment
+        case shaderReadWrite
+    }
+
     public enum Presentation: Equatable, Sendable {
         case immediate
         case afterMinimumDuration(TimeInterval)
@@ -115,7 +119,10 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         }
     }
 
-    package enum EmptyFrame: Sendable { case skip, clear }
+    package enum EmptyFrame: Sendable {
+        case skip
+        case clear
+    }
 
     public var pixels: PixelContract
     public var preferredMinimumFrameRate: Float
@@ -198,6 +205,12 @@ private struct SurfaceRenderClock {
     private var previousPresentation: Double?
     private var lastSubmission: Double?
 
+    var paused: Self {
+        var copy = self
+        copy.previousPresentation = nil
+        return copy
+    }
+
     mutating func pause() { previousPresentation = nil }
 
     func admits(_ tick: SurfaceTick, configuration: MetalSurfaceConfiguration) -> Bool { lastSubmission.map { tick.presentation - $0 >= configuration.minimumPresentationInterval } ?? true }
@@ -264,7 +277,7 @@ private final class SurfacePresentationRequests: Sendable {
         let request = presentation.request
         state.withLock { current in
             switch current?.id {
-            case request: break
+            case request: ()
             default: current = request.map { Request(id: $0) }
             }
         }
@@ -284,10 +297,10 @@ private final class SurfacePresentationRequests: Sendable {
             state.withLock { current in
                 switch current {
                 case let request? where request.id == id && (request.frame.map { drawableID > $0.id || (drawableID == $0.id && !submitted) } ?? true): current?.frame = (drawableID, submitted)
-                default: break
+                default: ()
                 }
             }
-        case nil: break
+        case nil: ()
         }
     }
 
@@ -317,7 +330,10 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
     let frameRing: FrameRing
     private let requests: SurfacePresentationRequests
     private struct Lifecycle: Sendable {
-        enum Completion: Sendable { case pending, finished }
+        enum Completion: Sendable {
+            case pending
+            case finished
+        }
 
         var snapshot: BackgroundRenderSnapshot<State>
         var clock = SurfaceRenderClock()
@@ -328,10 +344,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         var preparation: Task<Void, Never>?
 
         mutating func invalidate(pausingClock: Bool = true) -> Task<Void, Never>? {
-            switch pausingClock {
-            case true: clock.pause()
-            case false: break
-            }
+            clock = pausingClock ? clock.paused : clock
             generation &+= 1
             isPreparing = false
             return preparation.take()
@@ -388,7 +401,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         switch (active.visibleExtent, staticFrame) {
         case (_, _) where !requests.needsFrame(for: active.configuration.presentation): link.isPaused = true
         case (_, .finished): link.isPaused = true
-        case let (size?, nil)
+        case (let size?, nil)
         where active.isActive && size == tick.extent && room && clock.admits(tick, configuration: active.configuration) && !failures.withLock(\.recovering)
             && reservePreparation(generation, paused: active.budget.isPaused):
             let (nextClock, context) = clock.advancing(to: tick, context: active.context, configuration: active.configuration, budget: active.budget)
@@ -416,7 +429,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 finishPreparation(generation)
                 recordFailure(error, budget: active.configuration.frameBudgetSeconds)
             }
-        default: break
+        default: ()
         }
     }
 
@@ -442,7 +455,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 case generation:
                     current.isPreparing = false
                     current.staticFrame = (revision, .finished)
-                default: break
+                default: ()
                 }
             }
         case (nil, .clear):
@@ -468,30 +481,34 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                                     case nil: throw .init(.cancelled)
                                     }
                                 })
-                            let scheduled: Bool
-                            switch usesTransaction {
-                            case true where !Task.isCancelled && CACurrentMediaTime() < tick.deadline:
-                                CATransaction.begin()
-                                tick.drawable.present()
-                                CATransaction.commit()
-                                scheduled = true
-                            case true: scheduled = false
-                            case false: scheduled = true
-                            }
+                            let scheduled: Bool =
+                                switch (usesTransaction, !Task.isCancelled && CACurrentMediaTime() < tick.deadline) {
+                                case (true, true):
+                                    {
+                                        CATransaction.begin()
+                                        tick.drawable.present()
+                                        CATransaction.commit()
+                                        return true
+                                    }()
+                                case (true, false): false
+                                case (false, _): true
+                                }
                             self?.commit(ticket, clock: clock, generation: generation, revision: revision, tick: tick, scheduled: scheduled)
                         } catch { self?.recordFailure(error, budget: active.configuration.frameBudgetSeconds) }
                     }
-                default: break
+                default: ()
                 }
             }
         }
     }
 
     private func validate(_ tick: SurfaceTick, generation: UInt64) throws(RenderingError) {
-        let admitted = lifecycle.withLock { current in current.generation == generation && requests.needsFrame(for: current.snapshot.configuration.presentation) }
-        switch admitted {
-        case true: try tick.validate()
-        case false: throw .init(.cancelled)
+        let validTick: SurfaceTick? = lifecycle.withLock { current in
+            current.generation == generation && requests.needsFrame(for: current.snapshot.configuration.presentation) ? tick : nil
+        }
+        switch validTick {
+        case let tick?: try tick.validate()
+        case nil: throw .init(.cancelled)
         }
     }
 
@@ -501,7 +518,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             case generation:
                 current.isPreparing = false
                 current.preparation = nil
-            default: break
+            default: ()
             }
         }
     }
@@ -516,14 +533,14 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                     requests.record(true, drawableID: tick.drawable.drawableID, for: current.snapshot.configuration.presentation)
                     current.clock = clock
                     current.staticFrame = (revision, .pending)
-                default: break
+                default: ()
                 }
             }
             Task { [weak self] in
                 let result = await Result { () async throws(RenderingError) in try await ticket.completion() }
                 self?.finish(result, generation: generation, revision: revision, available: available)
             }
-        case nil: break
+        case nil: ()
         }
     }
 
@@ -532,7 +549,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             switch (current.generation, current.staticFrame?.revision, result) {
             case (generation, .some(revision), .success): current.staticFrame = (revision, .finished)
             case (generation, .some(revision), .failure): current.staticFrame = nil
-            default: break
+            default: ()
             }
             return current.generation
         }
@@ -541,13 +558,13 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             failures.withLock { $0.error = nil }
             circuitBreaker.withLock { $0.recordCommitDuration(max(0, metrics.gpuEndTime - metrics.gpuStartTime), available: available) }
         case (_, .failure(let error)): recordFailure(error, budget: currentCircuitBreaker.frameBudgetSeconds)
-        case (_, .success): break
+        case (_, .success): ()
         }
     }
 
     private func recordFailure(_ error: RenderingError, budget: TimeInterval) {
         switch error.reason {
-        case .cancelled: break
+        case .cancelled: ()
         default:
             circuitBreaker.withLock { breaker in breaker.recordCommitDuration(budget + 1) }
             let recoveryRing: FrameRing? = failures.withLock { state in
@@ -568,7 +585,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                         circuitBreaker.withLock { $0.reset() }
                     } catch { failures.withLock { $0.error = error } }
                 }
-            case nil: break
+            case nil: ()
             }
         }
     }
@@ -599,10 +616,10 @@ private final class DedicatedDisplayLinkRunner: Thread {
         state.withLock { current in
             current.playback = playback
             switch current.wakeup {
-            case let (loop, source)?:
+            case (let loop, let source)?:
                 CFRunLoopSourceSignal(source)
                 CFRunLoopWakeUp(loop)
-            case nil: break
+            case nil: ()
             }
         }
     }
@@ -615,11 +632,11 @@ private final class DedicatedDisplayLinkRunner: Thread {
             case let pointer?:
                 let runner = unsafe Unmanaged<DedicatedDisplayLinkRunner>.fromOpaque(pointer).takeUnretainedValue()
                 runner.applyPlayback(in: CFRunLoopGetCurrent())
-            case nil: break
+            case nil: ()
             }
         }
         switch (CFRunLoopGetCurrent(), unsafe CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &sourceContext)) {
-        case let (loop?, source?):
+        case (let loop?, let source?):
             CFRunLoopAddSource(loop, source, CFRunLoopMode.commonModes)
             displayLink.add(to: .current, forMode: .common)
             state.withLock { $0.wakeup = (loop, source) }
@@ -739,7 +756,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             }
         let contentChanged =
             switch (self.scheduling, scheduling) {
-            case let (.onDemandPasses(previous, previousBundle, previousRevision?, _), .onDemandPasses(state, bundle, revision?, _)):
+            case (.onDemandPasses(let previous, let previousBundle, let previousRevision?, _), .onDemandPasses(let state, let bundle, let revision?, _)):
                 previousRevision != revision || previousBundle != bundle || previous != state
             default: true
             }
@@ -749,7 +766,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         self.context = context
         switch budget {
         case .paused, .reduced, .still, .minimal: clock.pause()
-        case .full, .balanced: break
+        case .full, .balanced: ()
         }
         self.budget = budget
         self.renderActivity = renderActivity
@@ -757,7 +774,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         self.pipelines = pipelines
 
         switch configuration.frameBudgetSeconds {
-        case previousBudgetSeconds: break
+        case previousBudgetSeconds: ()
         default:
             circuitBreaker = GPUCircuitBreaker(frameBudgetSeconds: configuration.frameBudgetSeconds)
             dedicated?.delegate.updateBudget(configuration.frameBudgetSeconds)
@@ -772,7 +789,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             stopScheduling()
             configureLayer()
         case (false, false, false) where requestChanged: reflectedSubmission?.cancel()
-        case (false, false, false): break
+        case (false, false, false): ()
         }
         syncScheduling(invalidatingDemand: invalidatesDemand)
     }
@@ -787,7 +804,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                 syncScheduling()
             default: armDemandFrame()
             }
-        case .mainDisplayLink, .reflected, .dedicatedThread, .dedicatedPasses: break
+        case .mainDisplayLink, .reflected, .dedicatedThread, .dedicatedPasses: ()
         }
     }
 
@@ -799,10 +816,10 @@ private final class DedicatedDisplayLinkRunner: Thread {
     public override func layout() {
         super.layout()
         switch updateDrawableSize() {
-        case true:
+        case .resized:
             stopMainDisplayLink()
             syncScheduling(invalidatingDemand: true)
-        case false: break
+        case .unchanged: ()
         }
     }
 
@@ -811,7 +828,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         case let current? where newWindow !== current:
             windowVisibility = nil
             releaseDrawableLayer()
-        default: break
+        default: ()
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -856,7 +873,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         MainActor.assumeIsolated {
             switch displayLink {
             case let current? where ObjectIdentifier(current) == origin: processDisplayTick(tick)
-            default: break
+            default: ()
             }
         }
     }
@@ -906,7 +923,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             case .demand:
                 displayLink?.isPaused = true
                 pendingRedraw = false
-            case .display: break
+            case .display: ()
             }
             let (nextClock, context) = clock.advancing(to: tick, context: drawableContext, configuration: configuration, budget: budget)
             do throws(RenderingError) {
@@ -927,15 +944,16 @@ private final class DedicatedDisplayLinkRunner: Thread {
                 case (.onDemandPasses(let state, let bundle, _, let passes), let renderer?):
                     let frame = renderer.frame(for: tick.drawable.texture, at: context.time, on: ring)
                     try submit(passes(frame, state, context, budget), using: renderer, bundle: bundle, tick: tick, on: ring, clock: nextClock, state: state)
-                default: break
+                default: ()
                 }
             } catch { recordSubmissionFailure(error, on: ring) }
-        default: break
+        default: ()
         }
     }
 
     private func configureLayer() {
-        _ = metalLayer.map { layer in
+        switch metalLayer {
+        case let layer?:
             layer.device = layer.device ?? MTLCreateSystemDefaultDevice()
             layer.pixelFormat = configuration.pixels.drawablePixelFormat
             layer.colorspace = configuration.pixels.drawableColorSpace.cgColorSpace
@@ -944,12 +962,16 @@ private final class DedicatedDisplayLinkRunner: Thread {
             layer.framebufferOnly = configuration.drawableAccess == .renderAttachment
             layer.maximumDrawableCount = configuration.ringDepth.rawValue
             updateDrawableSize()
+        case nil: ()
         }
     }
 
     private func mountDrawableLayer() {
         let drawableLayer = CAMetalLayer()
-        _ = configuration.contentsGravity.map { drawableLayer.contentsGravity = $0 }
+        switch configuration.contentsGravity {
+        case let gravity?: drawableLayer.contentsGravity = gravity
+        case nil: ()
+        }
         metalLayer = drawableLayer
         configureLayer()
         switch drawableLayer.device {
@@ -979,14 +1001,19 @@ private final class DedicatedDisplayLinkRunner: Thread {
             Task { @MainActor [self] in
                 switch lastPresentation {
                 case nil: notify(nil)
-                case .some: break
+                case .some: ()
                 }
             }
-        case (nil, _), (_, nil): break
+        case (nil, _), (_, nil): ()
         }
     }
 
-    @discardableResult private func updateDrawableSize() -> Bool {
+    private enum DrawableResize {
+        case resized
+        case unchanged
+    }
+
+    @discardableResult private func updateDrawableSize() -> DrawableResize {
         let scale = unsafe window?.backingScaleFactor ?? 1.0
         let bounds = bounds
         let pixels = CGSize(width: (bounds.width * scale).rounded(.up), height: (bounds.height * scale).rounded(.up))
@@ -1000,8 +1027,8 @@ private final class DedicatedDisplayLinkRunner: Thread {
             layer.drawableSize = pixels
             CATransaction.commit()
             lastSubmittedSize = pixels
-            return true
-        default: return false
+            return .resized
+        default: return .unchanged
         }
     }
 
@@ -1009,11 +1036,11 @@ private final class DedicatedDisplayLinkRunner: Thread {
         switch (metalLayer, budget.permitsShaders) {
         case (nil, true) where isAttachedToWindow: mountDrawableLayer()
         case (.some, false): releaseDrawableLayer()
-        default: break
+        default: ()
         }
         switch (preparation, invalidatingDemand) {
         case (.failed, true): resetPreparation()
-        default: break
+        default: ()
         }
         startPreparation()
         let range = configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
@@ -1053,17 +1080,17 @@ private final class DedicatedDisplayLinkRunner: Thread {
                         surface.preparation = .ready(renderer: prepared.renderer, library: prepared.library)
                         surface.syncScheduling()
                     case (let surface?, false, .failure(let error)): surface.preparation = .failed(error)
-                    default: break
+                    default: ()
                     }
                 })
-        default: break
+        default: ()
         }
     }
 
     private func resetPreparation() {
         switch preparation.take() {
         case .pending(let task): task.cancel()
-        default: break
+        default: ()
         }
     }
 
@@ -1074,7 +1101,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             && recovery == nil:
             armDisplayLink(range: configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget))
         case (.demand, _): displayLink?.isPaused = true
-        default: break
+        default: ()
         }
     }
 
@@ -1089,7 +1116,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             link.preferredFrameRateRange = range
             link.add(to: .main, forMode: .common)
             displayLink = link
-        case (nil, nil): break
+        case (nil, nil): ()
         }
     }
 
@@ -1097,7 +1124,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         let stackSize = max(MetalSurfaceRenderThread.minimumStackSize, stackSize)
         switch dedicated {
         case let active? where active.stackSize != stackSize: stopDedicatedRunner()
-        default: break
+        default: ()
         }
         let snapshot = BackgroundRenderSnapshot(
             state: state, context: drawableContext, budget: budget, renderActivity: renderActivity, configuration: configuration, visibleExtent: canSubmit ? lastSubmittedSize : nil,
@@ -1114,7 +1141,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             let runner = DedicatedDisplayLinkRunner(stackSize: stackSize, displayLink: link)
             dedicated = (handler, runner, stackSize)
             runner.update(playback)
-        default: break
+        default: ()
         }
     }
 
@@ -1133,7 +1160,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         pendingRedraw = false
         switch displayLink.take() {
         case let link?: link.invalidate()
-        case nil: break
+        case nil: ()
         }
     }
 
@@ -1142,7 +1169,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         case let active?:
             active.delegate.stop()
             active.runner.update(.stopped)
-        case nil: break
+        case nil: ()
         }
     }
 
@@ -1169,16 +1196,16 @@ private final class DedicatedDisplayLinkRunner: Thread {
                             case .onRequest where surface.configuration.presentation == presentation:
                                 surface.requests.record(false, drawableID: order.1, for: presentation)
                                 surface.syncScheduling(invalidatingDemand: true)
-                            case .onRequest: break
+                            case .onRequest: ()
                             }
                         case (let surface?, let time) where time > 0 && time.isFinite && surface.presentationGeneration == origin && surface.lastPresentation.map({ $0.order < order }) != false:
                             let previous = surface.lastPresentation?.state
                             surface.lastPresentation = (order, state)
                             switch previous {
-                            case let previous? where previous == state: break
+                            case let previous? where previous == state: ()
                             default: surface.onPresentation?(state)
                             }
-                        default: break
+                        default: ()
                         }
                     }
                 }
@@ -1194,11 +1221,11 @@ private final class DedicatedDisplayLinkRunner: Thread {
         let observe: () -> Void = { [self] in
             switch state {
             case let state?: presentationObserver()?(state, tick.drawable)
-            case nil: break
+            case nil: ()
             }
         }
         switch (passes.first, configuration.emptyFrame) {
-        case (nil, .skip): break
+        case (nil, .skip): ()
         case (nil, .clear):
             let ticket = try tick.clear(on: ring, validate: tick.validate, observePresentation: observe)
             finishSubmission(ticket, clock: clock, on: ring, tick: tick, presentation: presentation)
@@ -1217,7 +1244,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                     case .failure(let error): surface.recordSubmissionFailure(error, on: ring)
                     }
                     surface.armDemandFrame()
-                default: break
+                default: ()
                 }
             }
         }
@@ -1237,14 +1264,14 @@ private final class DedicatedDisplayLinkRunner: Thread {
                 case let surface? where surface.frameRing === ring:
                     switch result {
                     case .failure: surface.requests.record(false, drawableID: drawableID, for: presentation)
-                    case .success: break
+                    case .success: ()
                     }
                     switch surface.generation {
                     case generation: surface.recordResult(result, on: ring, available: available)
-                    default: break
+                    default: ()
                     }
                     surface.armDemandFrame()
-                default: break
+                default: ()
                 }
             }
         case nil:
@@ -1284,12 +1311,12 @@ private final class DedicatedDisplayLinkRunner: Thread {
                             surface.syncScheduling(invalidatingDemand: true)
                         case .failure(let error): surface.pipelineError = error
                         }
-                    default: break
+                    default: ()
                     }
                 }
-            default: break
+            default: ()
             }
-        case .failure: break
+        case .failure: ()
         }
     }
 }
@@ -1329,7 +1356,8 @@ public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
     public func makeNSView(context: Context) -> MetalSurfaceView<State> {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
-        let budget = EffectPowerState.shared.budget(for: environment.renderActivity, motion: environment.motionPolicy)
+        let budget = EffectPowerState.shared.budget(
+            for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
         let surface = MetalSurfaceView(scheduling: scheduling, configuration: configuration, context: effectContext, budget: budget, renderActivity: environment.renderActivity, pipelines: pipelines)
         surface.onPresentation = onPresentation
         return surface
@@ -1338,7 +1366,8 @@ public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
     public func updateNSView(_ nsView: MetalSurfaceView<State>, context: Context) {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
-        let budget = EffectPowerState.shared.budget(for: environment.renderActivity, motion: environment.motionPolicy)
+        let budget = EffectPowerState.shared.budget(
+            for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
         nsView.onPresentation = onPresentation
         nsView.update(configuration: configuration, context: effectContext, budget: budget, renderActivity: environment.renderActivity, scheduling: scheduling, pipelines: pipelines)
     }

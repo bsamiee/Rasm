@@ -41,7 +41,7 @@ const generate = (tree: Tree) =>
                     return { collection, executor, row, stated: { ...Struct.omit({ ...row, hidden: undefined }, ['hidden']), description: schema['description'], ...(schema['hidden'] === true && { hidden: true }) }, at: path.join(folder, row.schema), document };
                 }),
             );
-            derived.filter(({ at, document }) => !(tree.exists(at) && Equal.equals(readJson(tree, at), document))).forEach(({ at, document }) => writeJson(tree, at, document));
+            derived.filter(({ at, document }) => !tree.exists(at) || !Equal.equals(readJson(tree, at), document)).forEach(({ at, document }) => writeJson(tree, at, document));
             derived.filter(({ row, stated }) => !Equal.equals(row, stated)).forEach(({ collection, executor, stated }) => updateJson(tree, collection, (held: ExecutorsJson) => ({ ...held, executors: { ...held.executors, [executor]: stated } })));
             yield* Effect.tryPromise({
                 try: () => formatFiles(tree),

@@ -162,10 +162,10 @@ extension PowerSources {
     public static func changes(triggeredBy triggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery]) throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable
     {
         let names = Trigger.allCases.filter { triggers.contains($0) }.map(\.notificationName)
-        let wakes = try HostError.catching(as: { status in .notify(.powerSources, status) }) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
+        let wakes = try DarwinNotification.observe(names)
         return chain([()].async, wakes).map { _ in Result { () throws(HostError) in try Self() } }.removeDuplicates { previous, current in
             switch (previous, current) {
-            case let (.success(left), .success(right)): left == right
+            case (.success(let left), .success(let right)): left == right
             default: false
             }
         }

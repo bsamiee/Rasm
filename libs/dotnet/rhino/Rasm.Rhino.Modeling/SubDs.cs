@@ -120,7 +120,7 @@ public abstract partial record SubDEdit {
                     distance = m.Distance, aspect = m.Aspect, angle = m.Angle, boundaries = m.Boundaries, crease_edges = m.CreaseEdges, smooth_edges = m.SmoothEdges,
                 },
             }, []),
-            splitEdge: static s => (rasm_rhino_subd_edit_kind.split_edge, new() { split_point = s.At.IfNone(Point3d.Unset) }, EdgeRows([s.Edge])),
+            splitEdge: static s => (rasm_rhino_subd_edit_kind.split_edge, new() { split_point = Conversions.Unset(s.At) }, EdgeRows([s.Edge])),
             spinEdge: static s => (rasm_rhino_subd_edit_kind.spin_edge, new() { clockwise = s.Clockwise }, EdgeRows([s.Edge])),
             splitFace: static s => (rasm_rhino_subd_edit_kind.split_face, new() { split_face = new() { from = s.FromCorner, to = s.ToCorner } }, [Component(ComponentIndexType.SubdFace, s.Face)]),
             symmetric: static s => (rasm_rhino_subd_edit_kind.symmetry, new() { symmetry = s.Symmetry.Lowered }, []),
@@ -195,8 +195,8 @@ public static class SubDs {
 
     private static Seq<(Seq<SubDEdge> Edges, bool Closed)> Boundaries(SubD subd)
         => toSeq(from links in SubDEdgeChain.SortEdgesIntoEdgeChains(subd, subd.Edges.Where(static edge => edge.FaceCount is 1))
-              let edges = links[0].RelativeFaceLeft is null ? toSeq(links) : toSeq(links).Rev().Map(static edge => (SubDEdge)edge.ReverseComponentDirection()).Strict()
-              select (Edges: edges, Closed: edges.Count > 2 && edges[0].RelativeVertexFrom.Id == edges[^1].RelativeVertexTo.Id)).Strict();
+                 let edges = links[0].RelativeFaceLeft is null ? toSeq(links) : toSeq(links).Rev().Map(static edge => (SubDEdge)edge.ReverseComponentDirection()).Strict()
+                 select (Edges: edges, Closed: edges.Count > 2 && edges[0].RelativeVertexFrom.Id == edges[^1].RelativeVertexTo.Id)).Strict();
 
     private static Fin<(Seq<SubDEdge> Edges, bool Closed)> Boundary(Seq<(Seq<SubDEdge> Edges, bool Closed)> boundaries, uint edge)
         => boundaries.Find(boundary => boundary.Edges.Exists(link => link.Id == edge)).ToFin(Fault.Of(RhinoReason.Missing, ComponentIndexType.SubdEdge, (int)edge));
@@ -208,9 +208,9 @@ public static class SubDs {
 
     private static Option<SubDFace> Quad(SubD subd, SubDEdge a, SubDEdge b)
         => from up in Optional(subd.Edges.FindOrAdd(a.RelativeVertexTo, b.RelativeVertexFrom))
-        from down in Optional(subd.Edges.FindOrAdd(b.RelativeVertexTo, a.RelativeVertexFrom))
-        from face in Optional(subd.Faces.Add([a, up, b, down]))
-        select face;
+           from down in Optional(subd.Edges.FindOrAdd(b.RelativeVertexTo, a.RelativeVertexFrom))
+           from face in Optional(subd.Faces.Add([a, up, b, down]))
+           select face;
 
     // --- [LIMIT_SURFACE]
 
@@ -258,8 +258,8 @@ public static class SubDs {
 
     private static IO<SubDChain> Read(SubD subd, SubDEdge start, Action<SubDEdgeChain> extend)
         => (from chain in use(() => new SubDEdgeChain(subd, start))
-         from extended in IO.lift(() => extend(chain))
-         from curve in Products.Maybe(chain.ToNurbsCurve)
-         from loft in Products.Maybe(chain.ToLoftCurve)
-         select new SubDChain(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop, curve, loft)).Bracket();
+            from extended in IO.lift(() => extend(chain))
+            from curve in Products.Maybe(chain.ToNurbsCurve)
+            from loft in Products.Maybe(chain.ToLoftCurve)
+            select new SubDChain(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop, curve, loft)).Bracket();
 }

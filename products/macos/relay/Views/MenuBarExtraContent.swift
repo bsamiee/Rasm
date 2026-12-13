@@ -1,15 +1,31 @@
 internal import AppKit
-internal import Interface
 internal import CasePathsCore
 internal import DeveloperToolsSupport
 internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
+internal import Interface
 internal import OrderedCollections
 internal import Processes
 internal import SwiftUI
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct RelayPopoverMetrics: Equatable, Sendable {
+    static let standard = Self()
+
+    var preferredWidth: CGFloat
+
+    init(preferredWidth: CGFloat = 384) {
+        self.preferredWidth = preferredWidth.isFinite && preferredWidth > 0 ? preferredWidth : 384
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry var relayPopoverMetrics: RelayPopoverMetrics = .standard
+}
 
 extension Provider {
     var symbol: ImageResource {
@@ -79,32 +95,46 @@ private struct AccountMenuItems: View {
 struct MenuBarExtraContent: View {
     @Environment(\.theme) private var theme
     @Environment(\.panelAvailableSize) private var available
-    @ScaledMetric(relativeTo: .body) var preferredWidth: CGFloat = 384
+    @Environment(\.relayPopoverMetrics) private var popoverMetrics
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    @State private var scrollPosition = ScrollPosition(edge: .top)
 
-    let scroll = ScrollToken()
     let store: @MainActor () -> Result<AccountStore, ProcessError>?
+    var isPresented: @MainActor () -> Bool = { true }
     var signInObservedAt: @MainActor () -> Date = { .now }
 
     var body: some View {
         let current = store()
         let activeStore = current?[case: \.success]
         let hasFooter = activeStore.map { active in !active.accounts.isEmpty || active.authentication != nil || active.antigravityNotice != nil } == true
-        let limit = available.map { max(0, $0.height - theme.spacing.lg) }
+        let limit = available.map { max(0, $0.height) }
+        let preferredWidth = popoverMetrics.preferredWidth * textScale
         let observedAt = signInObservedAt()
+        let presented = isPresented()
         ActivityTimelineView(.everyMinute) { context in
-            ScrollHost(
-                style: ScrollViewportStyle(
-                    scrollerChrome: .overlayNoSlot, elasticity: .clamped, sizing: .fitted(maxHeight: limit), edgeFadeStyle: .soft, floatingAccessories: hasFooter ? .bottomFooter : []), token: scroll
-            ) {
-                accounts(current, at: context.date, signInObservedAt: observedAt).padding([.horizontal, .top], theme.spacing.lg).frame(maxWidth: .infinity, alignment: .leading)
-            } footer: {
+            let scroll = ScrollView(.vertical) {
+                accounts(current, at: context.date, signInObservedAt: observedAt).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(
+                    .bottom, hasFooter ? theme.spacing.xs : theme.spacing.lg
+                ).frame(maxWidth: .infinity, alignment: .leading)
+            }.scrollPosition($scrollPosition).scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all).concentricScrollIndicators(edges: hasFooter ? .top : .vertical)
+
+            Group {
                 switch activeStore {
-                case let store? where hasFooter: StatusRow(store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item)
-                default: EmptyView()
+                case let store? where hasFooter:
+                    scroll.safeAreaBar(edge: .bottom, spacing: 0) {
+                        StatusRow(store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
+                    }
+                default: scroll
                 }
-            }
-        }.padding(.bottom, theme.spacing.lg).frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu {
+            }.fittedScrollHeight(maxHeight: limit)
+        }.frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu {
             RelayMenuItems(store: { activeStore })
+        }.onChange(of: presented) { _, visible in
+            let closed: Void? = visible ? nil : ()
+            switch closed {
+            case .some: scrollPosition.scrollTo(edge: .top)
+            case nil: break
+            }
         }
     }
 
@@ -330,7 +360,7 @@ struct AccountCard: View {
                     needsLogin ? store.signIn(model.id) : store.activate(model.id)
                 } label: {
                     mark
-                }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).cursorStyle(enabled ? .link : nil).disabled(!enabled).accessibilityLabel(
+                }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).pointerStyle(enabled ? .link : nil).disabled(!enabled).accessibilityLabel(
                     Text("\(Text(title)) for \(account)")
                 ).accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))
             }

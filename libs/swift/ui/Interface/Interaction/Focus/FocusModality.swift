@@ -1,8 +1,7 @@
 internal import AppKit
-internal import Keyboard
 public import CasePaths
-internal import Combine
-internal import Foundation
+public import Foundation
+internal import Keyboard
 internal import Observation
 internal import Pointer
 public import SwiftUI
@@ -61,21 +60,13 @@ extension FocusInputEvent {
 
     package private(set) var modality: FocusModality = .pointer
     private(set) var isKey: Bool
+    private(set) var pointerInput = PointerInput(buttons: [], modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
 
-    @ObservationIgnored private let pointerChanges: PassthroughSubject<PointerInput, Never>
-    @ObservationIgnored private(set) var pointerInput = PointerInput(buttons: [], modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
     @ObservationIgnored private var traps: [Trap] = []
     @ObservationIgnored private var observation: WindowObservation?
     private static let trackers = NSMapTable<NSWindow, FocusModalityTracker>.weakToStrongObjects()
-    static let noPointerEvents = Empty<PointerInput, Never>(completeImmediately: false).eraseToAnyPublisher()
-    let pointerEvents: AnyPublisher<PointerInput, Never>
 
-    private init(window: NSWindow) {
-        isKey = window.isKeyWindow
-        let changes = PassthroughSubject<PointerInput, Never>()
-        pointerChanges = changes
-        pointerEvents = changes.eraseToAnyPublisher()
-    }
+    private init(window: NSWindow) { isKey = window.isKeyWindow }
     private static let monitor = EventMonitor.local(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .mouseCancelled])
     { event in
         let window =
@@ -113,7 +104,10 @@ extension FocusInputEvent {
                         tracker?.publish(buttons: [], flags: NSEvent.modifierFlags)
                     case .willClose:
                         tracker?.isKey = false
-                        window.map(trackers.removeObject(forKey:))
+                        switch window {
+                        case let closing?: trackers.removeObject(forKey: closing)
+                        case nil: break
+                        }
                         tracker?.publish(buttons: [], flags: NSEvent.modifierFlags)
                         tracker?.traps.removeAll()
                         tracker?.observation = nil
@@ -178,11 +172,10 @@ extension FocusInputEvent {
 
     private func publish(buttons: MouseButton.Mask, flags: NSEvent.ModifierFlags?) {
         let input = PointerInput(buttons: buttons, modifiers: flags.map(EventModifiers.init(appKitFlags:)) ?? pointerInput.modifiers)
-        switch pointerInput {
-        case input: break
-        default:
-            pointerInput = input
-            pointerChanges.send(input)
+        let changed = pointerInput == input ? nil : input
+        switch changed {
+        case let updated?: pointerInput = updated
+        case nil: break
         }
     }
 }
@@ -243,7 +236,7 @@ private struct FocusVisibleRingModifier<Outline: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         let isVisible = isEnabled && (tracker?.isKey ?? appearsActive) && FocusModalityState(initial: modality).showsFocusRing(isFocused: isFocused, alwaysVisible: alwaysVisible)
         let color = appearsActive ? theme.colors.accent : theme.colors.muted
-        let width: CGFloat = colorSchemeContrast == .increased ? 3 : 2
+        let width = theme.controls.focusRingWidth(for: colorSchemeContrast)
         return content.overlay { (isVisible ? outline(theme) : nil).map { shape in shape.stroke(color, lineWidth: width * 2).clipShape(shape).allowsHitTesting(false).accessibilityHidden(true) } }
     }
 }

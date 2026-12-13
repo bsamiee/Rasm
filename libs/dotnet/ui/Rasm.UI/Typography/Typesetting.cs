@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -69,7 +70,7 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
              OverCodePointIndex = over ? hit.OverCodePointIndex : -1,
          }).IfNone(HitTestResult.None with { ClosestCodePointIndex = 0 });
 
-    internal sealed record Run(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction, ReadOnlyMemory<ushort> Glyphs, ReadOnlyMemory<SKPoint> Positions, ReadOnlyMemory<int> Clusters, ReadOnlyMemory<float> Carets, LanguageExt.HashSet<int> Unsafe, SKFontMetrics Metrics, float Em = 1f, float Rise = 0f, FontRunKind Kind = FontRunKind.Normal) {
+    internal sealed record Run(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction, ReadOnlyMemory<ushort> Glyphs, ReadOnlyMemory<SKPoint> Positions, ReadOnlyMemory<int> Clusters, ReadOnlyMemory<float> Carets, SKFontMetrics Metrics, float Em = 1f, float Rise = 0f, FontRunKind Kind = FontRunKind.Normal) {
         private static readonly Comparer<int> s_descending = Comparer<int>.Create(static (first, second) => second.CompareTo(first));
         private readonly Lazy<Seq<int>> _stops = new(() => toSeq(MemoryMarshal.ToEnumerable(Clusters).Append(Text.Start).Append(Text.Start + Text.Length).Distinct().Order()));
         private Comparer<int> Order => Direction is TextDirection.RTL ? s_descending : Comparer<int>.Default;
@@ -228,8 +229,8 @@ internal static class Typesetting {
                     .Bind(Seq<(string Text, TextStyle Style)> (held) => FaceRuns(shaping, held.Span.Text, SpanStyle(shaping, cascade, style, held.Span, held.Head), culture)))
             .Iter(run => source.AddText(run.Text, run.Style));
         Slice<int> context = source.CodePoints.AsSlice();
-        Seq<Typeset.Run> runs = toSeq(source.FontRuns).Map(run => Shaped(shaping, run.CodePoints, context, run.Start, (TextStyle)run.Style, shaping.Instance(run.Typeface, (TextStyle)run.Style), run.Direction, culture)).Strict();
-        LanguageExt.HashSet<int> unsafeBreaks = toHashSet(runs.Bind(static run => toSeq(run.Unsafe)));
+        BitArray unsafeBreaks = new(context.Length + 1);
+        Seq<Typeset.Run> runs = toSeq(source.FontRuns).Map(run => Shaped(shaping, run.CodePoints, context, run.Start, (TextStyle)run.Style, shaping.Instance(run.Typeface, (TextStyle)run.Style), run.Direction, culture, unsafeBreaks: unsafeBreaks)).Strict();
         Seq<(int End, int Measure, bool Required)> breaks = Breaks();
         Lazy<Typeset.Run> mark = new(() => {
             Slice<int> points = new(Utf32Utils.ToUtf32("…"));
@@ -304,8 +305,8 @@ internal static class Typesetting {
                     from piece in Seq((Begin: start, End: cut, Kind: FontRunKind.Normal), (Begin: cut, End: stop, Kind: FontRunKind.TrailingWhitespace))
                     where piece.Begin < piece.End
                     let direction = piece.Kind is FontRunKind.TrailingWhitespace ? source.BaseDirection : run.Direction
-                    select direction != run.Direction || ((piece.Begin == first || piece.Begin != run.Text.Start) && unsafeBreaks.Contains(piece.Begin))
-                        || ((piece.End == last || piece.End != run.End) && unsafeBreaks.Contains(piece.End)) || !run.HasBoundary(piece.Begin) || !run.HasBoundary(piece.End)
+                    select direction != run.Direction || ((piece.Begin == first || piece.Begin != run.Text.Start) && unsafeBreaks[piece.Begin - context.Start])
+                        || ((piece.End == last || piece.End != run.End) && unsafeBreaks[piece.End - context.Start]) || !run.HasBoundary(piece.Begin) || !run.HasBoundary(piece.End)
                         ? Shaped(shaping, context.SubSlice(piece.Begin - context.Start, piece.End - piece.Begin), line, piece.Begin - first, run.Style, run.Typeface, direction, culture, piece.Kind)
                         : run.Slice(piece.Begin, piece.End, piece.Kind)).Strict();
         }
@@ -365,7 +366,7 @@ internal static class Typesetting {
 
     // --- [SHAPES]
 
-    private static Typeset.Run Shaped(Shaping shaping, Slice<int> text, Slice<int> context, int offset, TextStyle style, SKTypeface typeface, TextDirection direction, CultureInfo culture, FontRunKind kind = FontRunKind.Normal) {
+    private static Typeset.Run Shaped(Shaping shaping, Slice<int> text, Slice<int> context, int offset, TextStyle style, SKTypeface typeface, TextDirection direction, CultureInfo culture, FontRunKind kind = FontRunKind.Normal, BitArray? unsafeBreaks = null) {
         Font font = shaping.HarfBuzzFont(typeface);
         return style.ReplacementCharacter is '\0' ? Natural() : Replacement();
 
@@ -388,7 +389,6 @@ internal static class Typesetting {
             SKPoint[] positions = new SKPoint[infos.Length];
             int[] clusters = new int[infos.Length];
             float[] carets = new float[text.Length + 1];
-            LanguageExt.HashSet<int> unsafeBreaks = [];
             bool rtl = direction is TextDirection.RTL;
             float? cellWidth = style.Cell.ToNullable();
             float pen = 0f;
@@ -400,7 +400,7 @@ internal static class Typesetting {
                 for (int index = first; index < end; index++) {
                     glyphs[index] = (ushort)infos[index].Codepoint;
                     clusters[index] = cluster;
-                    unsafeBreaks = infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak) ? unsafeBreaks.TryAdd(cluster) : unsafeBreaks;
+                    if (unsafeBreaks is not null && infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak)) unsafeBreaks.Set(cluster - context.Start, value: true);
                     positions[index] = new SKPoint(pen + (at[index].XOffset * scale * em), -raised - (at[index].YOffset * scale * em));
                     pen += at[index].XAdvance is 0 && text[cluster - text.Start] is 0x2029 ? style.FontSize * 2f / 3f : at[index].XAdvance * scale * em;
                 }
@@ -417,7 +417,7 @@ internal static class Typesetting {
                 first = end;
             }
             carets[^1] = rtl ? 0f : pen;
-            return new Typeset.Run(text, style, typeface, direction, glyphs, positions, clusters, carets, unsafeBreaks, native.Metrics, em, raised, kind);
+            return new Typeset.Run(text, style, typeface, direction, glyphs, positions, clusters, carets, native.Metrics, em, raised, kind);
 
             ReadOnlySpan<GlyphInfo> Shape(Feature[] features) {
                 buffer.Reset();
@@ -445,7 +445,7 @@ internal static class Typesetting {
                 Enumerable.Repeat((ushort)glyph, graphemes.Count).ToArray(),
                 Enumerable.Range(0, graphemes.Count).Select(index => new SKPoint(index * advance, 0f)).ToArray(),
                 Enumerable.Range(0, graphemes.Count).Select(index => text.Start + graphemes[rightToLeft ? graphemes.Count - index - 1 : index].Start).ToArray(),
-                boundaries, [], replacement.Metrics, Kind: kind);
+                boundaries, replacement.Metrics, Kind: kind);
         }
 
         static uint[] GlyphIds(ReadOnlySpan<GlyphInfo> infos) {

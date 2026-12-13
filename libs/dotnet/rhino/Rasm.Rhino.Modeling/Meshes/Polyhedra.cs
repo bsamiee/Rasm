@@ -24,11 +24,11 @@ public sealed partial class PointGroup {
 
     private static Seq<Transform> Rotations(Seq<Seq<double>> seeds, Seq<Seq<int>> orders)
         => (from seed in seeds
-         from signs in seed.Traverse(static value => Seq(-value, value)).As()
-         from order in orders
-         let components = order.Map(index => signs[index]).Strict()
-         where components.Find(static component => component is not 0d).Exists(static component => component > 0d)
-         select new Quaternion(components[0], components[1], components[2], components[3]))
+            from signs in seed.Traverse(static value => Seq(-value, value)).As()
+            from order in orders
+            let components = order.Map(index => signs[index]).Strict()
+            where components.Find(static component => component is not 0d).Exists(static component => component > 0d)
+            select new Quaternion(components[0], components[1], components[2], components[3]))
         .Distinct()
         .Map(static root => {
             root.GetRotation(out Transform rotation);
@@ -56,21 +56,23 @@ public sealed record Hull {
         => (Points.Fold(Point3d.Origin, static (sum, point) => sum + point) / Points.Count) switch {
             var inside => Products.Each(Facets, (facet, index) => facet.Map(at => Points[at]).Strict() switch {
                 var corners =>
-                    from fitted in FacetPlane(corners, index)
+                    from normal in FacetNormal(corners, index)
                     let middle = corners.Fold(Point3d.Origin, static (sum, point) => sum + point) / corners.Count
-                    let outward = fitted.ZAxis * double.Sign(fitted.ZAxis * (middle - inside))
+                    let outward = normal * double.Sign(normal * (middle - inside))
                     let distance = outward * (middle - centre)
                     from clear in Fault.Unless(distance > tolerance, RhinoReason.OutOfRange, distance, index)
                     select centre + (outward / distance),
             }),
         };
 
-    private static Fin<Plane> FacetPlane(Seq<Point3d> corners, int index) {
+    private static Fin<Vector3d> FacetNormal(Seq<Point3d> corners, int index) {
         Point3d origin = corners[0];
-        Point3d farthest = corners.MaxBy(corner => corner.DistanceToSquared(origin));
-        return from defined in Fault.Unless(corners.Exists(corner => Plane.CreateFromPoints(origin, farthest, corner).IsValid), RhinoReason.Invalid, corners.Count, index)
-               from fitted in Fault.Unless(Plane.FitPlaneToPoints(corners, out Plane plane) is PlaneFitResult.Success && plane.IsValid, RhinoReason.Invalid, corners.Count, index).Map(_ => plane)
-               select fitted;
+        Seq<Point3d> offsets = corners.Map(corner => new Point3d(corner - origin)).Strict();
+        Point3d farthest = offsets.MaxBy(static offset => offset.DistanceToSquared(Point3d.Origin));
+        return offsets.Exists(offset => Plane.CreateFromPoints(Point3d.Origin, farthest, offset).IsValid)
+            && Plane.FitPlaneToPoints(offsets, out Plane plane) is PlaneFitResult.Success && plane.IsValid
+            ? plane.ZAxis
+            : Fault.Of(RhinoReason.Invalid, corners.Count, index);
     }
 }
 
@@ -85,7 +87,7 @@ public static class Polyhedra {
 
     private static IO<(Mesh Mesh, Hull Hull)> Hulled(Tolerances tolerances, IO<Seq<Point3d>> read)
         => from points in read
-        from made in MeshConstruction.Hull(tolerances, points, HullMethod.Quick)
-        from hull in IO.lift(Hull.Validated(points, made.Facets))
-        select (made.Hull, hull);
+           from made in MeshConstruction.Hull(tolerances, points, HullMethod.Quick)
+           from hull in IO.lift(Hull.Validated(points, made.Facets))
+           select (made.Hull, hull);
 }

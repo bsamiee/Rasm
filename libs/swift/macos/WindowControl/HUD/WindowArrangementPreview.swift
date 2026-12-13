@@ -1,7 +1,7 @@
-public import Interface
-public import IdentifiedCollections
-public import SwiftUI
 internal import Desktop
+public import IdentifiedCollections
+public import Interface
+public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,9 +49,9 @@ struct HUDCanvasLayout: Layout {
         let height = proposal.height.flatMap { $0.isFinite ? $0 : nil }
         let scale =
             switch (width, height) {
-            case let (width?, height?): min(width / size.width, height / size.height)
-            case let (width?, nil): width / size.width
-            case let (nil, height?): height / size.height
+            case (let width?, let height?): min(width / size.width, height / size.height)
+            case (let width?, nil): width / size.width
+            case (nil, let height?): height / size.height
             case (nil, nil): idealScale(for: subviews, within: CGRect(origin: .zero, size: size))
             }
         return CGSize(width: size.width * scale, height: size.height * scale)

@@ -60,8 +60,7 @@ private func catalog(_ count: Int) -> [SearchableCandidate] {
     return (0..<count).map { index in
         let (prefix, noun) = (prefixes[index % prefixes.count], nouns[index / prefixes.count % nouns.count])
         let tier = index / (prefixes.count * nouns.count) % 16
-        return SearchableCandidate(
-            title: "\(prefix) \(noun) \(index)", keywords: [prefix.lowercased(), noun.lowercased(), "tier-\(tier)"], subtitle: "\(prefix.lowercased()).\(noun.lowercased())")
+        return SearchableCandidate(title: "\(prefix) \(noun) \(index)", keywords: [prefix.lowercased(), noun.lowercased(), "tier-\(tier)"], subtitle: "\(prefix.lowercased()).\(noun.lowercased())")
     }
 }
 
@@ -95,7 +94,12 @@ let benchmarks: @Sendable () -> Void = {
         Benchmark("JSONLines.decode", configuration: .init(tags: tags)) { _, fixture in
             blackHole(try decoded(WireRecord.self, fixture.lines, using: fixture.decoder))
         } setup: {
-            (lines: try lines(wireRecords(count), using: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])), decoder: JSONDecoder())
+            let records = wireRecords(count)
+            let encoded = try lines(records, using: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
+            let decoder = JSONDecoder()
+            let roundTrip = try decoded(WireRecord.self, encoded, using: decoder)
+            precondition(roundTrip == records, "JSON Lines fixture changed its values or frame order")
+            return (lines: encoded, decoder: decoder)
         }
     }
     [16, 256].forEach { count in
@@ -126,7 +130,7 @@ let benchmarks: @Sendable () -> Void = {
     }
     [4, 32].forEach { depth in
         Benchmark("EncodedError.encode", configuration: .init(tags: ["depth": "\(depth)"])) { _, fixture in
-            blackHole(try lines([EncodedError(error: fixture.chain, causes: .nest, maximumDepth: depth)], using: fixture.encoder))
+            blackHole(try JSONLines.encode(EncodedError(error: fixture.chain, causes: .nest, maximumDepth: depth), using: fixture.encoder))
         } setup: {
             (chain: causeChain(depth: depth), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
         }

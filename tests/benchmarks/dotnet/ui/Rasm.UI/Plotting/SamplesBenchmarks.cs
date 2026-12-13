@@ -38,9 +38,10 @@ public class SamplesBenchmarks {
             SamplesRegime.Walk => [.. toSeq(steps).Scan(0f, static (sum, step) => sum + step).Tail],
             SamplesRegime.Spikes => [.. steps.Select(static (step, index) => index % SpikeEvery is 0 ? step * 1e3f : step * 0.05f)],
         };
-        Samples samples = _samples = new Samples(values);
-        AxisRange domain = _domain = AxisRange.Validated(0f, Values - 1).ThrowIfFail();
-        PlotFrame frame = _frame = new PlotPlane.Cartesian(new Axis.Linear(domain), new Axis.Linear(samples.Extent.IfNone(AxisRange.Unit))).In(SKRect.Create(Columns, 480f));
+        Samples samples = new(values);
+        AxisRange domain = AxisRange.Validated(0f, Values - 1).ThrowIfFail();
+        PlotFrame frame = new PlotPlane.Cartesian(new Axis.Linear(domain), new Axis.Linear(samples.Extent.IfNone(AxisRange.Unit))).In(SKRect.Create(Columns, 480f));
+        (_samples, _domain, _frame) = (samples, domain, frame);
         _runs = samples.Runs(samples.Visible(frame, domain), None);
         _expected = Digest();
     }

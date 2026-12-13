@@ -86,7 +86,7 @@ typedef struct rasm_metal_denoiser rasm_metal_denoiser;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] uint64_t rasm_metal_denoiser_interface_digest(void);
+[[gnu::nothrow]] uint64_t rasm_metal_denoiser_interface_digest();
 
 [[gnu::nothrow]] const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error);
 

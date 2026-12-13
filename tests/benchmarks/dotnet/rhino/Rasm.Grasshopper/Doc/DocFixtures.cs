@@ -1,6 +1,7 @@
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.UI;
@@ -14,7 +15,7 @@ namespace Rasm.Grasshopper.Benchmarks.Doc;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Ladder(Grasshopper2.Doc.Document Document, AffineStage Head, Seq<Seq<AffineStage>> Chains, SumStage Tail) {
+public sealed record Ladder(Document Document, AffineStage Head, Seq<Seq<AffineStage>> Chains, SumStage Tail) {
     public Seq<Guid> Objects => [Head.InstanceId, .. Chains.Bind(static chain => chain.Map(static stage => stage.InstanceId)), Tail.InstanceId];
 
     public double Sum => Tail.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None).AllItems.Single();
@@ -68,7 +69,7 @@ internal static class DocFixtures {
     internal static int Wires(int components) => (2 * Width) + 1 + (((2 * Width) - 1) * (Depth(components) - 1));
 
     internal static IO<Ladder> Built(int components)
-        => (from document in IO.lift(static () => Grasshopper2.Doc.Document.NewInertDocument())
+        => (from document in IO.lift(static () => Document.NewInertDocument())
          from head in Placed(document, new AffineStage(), new DeterministicLcg(371u), column: 0, row: Width / 2)
          from chains in toSeq(Range(0, Width)).TraverseM(chain => toSeq(Range(0, Depth(components)))
              .TraverseM(level => Placed(document, new AffineStage(), new DeterministicLcg(372u + (uint)((chain * 1_000) + level)), level + 1, chain)).As()).As()
@@ -90,10 +91,10 @@ internal static class DocFixtures {
                 0 => values.Map(value => (value * AffineStage.Gain) + Bias(level)),
                 _ => values.Zip(previous[chain - 1], static (value, left) => (value * AffineStage.Gain) + left),
             }).Strict()).Strict());
-        return head.Fold(0d, static (sum, value) => sum + value) + last.Bind(static chain => chain).Fold(0d, static (sum, value) => sum + value);
+        return head.Sum() + last.Bind(static chain => chain).Sum();
     }
 
-    private static IO<T> Placed<T>(Grasshopper2.Doc.Document document, T stage, DeterministicLcg rng, int column, int row) where T : Grasshopper2.Doc.IDocumentObject
+    private static IO<T> Placed<T>(Document document, T stage, DeterministicLcg rng, int column, int row) where T : IDocumentObject
         => from added in DocumentEdits.Add(document, stage)
         from moved in IO.lift(() => {
             (double dx, DeterministicLcg next) = rng.NextRange(-40d, 40d);

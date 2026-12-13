@@ -96,7 +96,12 @@ public enum ImageEncodingRange: Sendable {
         let retained = unsafe Unmanaged.passRetained(self)
         let provider = unsafe CGDataProvider(
             dataInfo: retained.toOpaque(), data: baseAddress, size: byteCount,
-            releaseData: { info, _, _ in _ = unsafe info.map { pointer in unsafe Unmanaged<MappedStagingRegion>.fromOpaque(pointer).release() } })
+            releaseData: { info, _, _ in
+                switch unsafe info {
+                case let pointer?: unsafe Unmanaged<MappedStagingRegion>.fromOpaque(pointer).release()
+                case nil: ()
+                }
+            })
         switch provider {
         case let provider?:
             return unsafe CGImage(
@@ -209,7 +214,7 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
     let staging = try RenderingError.bridging(as: { error in .exportFailed(error) }) {
         try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
     }
-    defer { try? manager.removeItem(at: staging) }
+    defer { _ = Result { try manager.removeItem(at: staging) } }
     let file = staging.appending(path: url.lastPathComponent)
     switch CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, options) {
     case let destination?: try write(destination, file)
@@ -218,7 +223,7 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
     try RenderingError.checkCancellation()
     let paths = (FilePath(file), FilePath(url))
     switch paths {
-    case let (source?, destination?):
+    case (let source?, let destination?):
         let error: Errno? = unsafe source.withPlatformString { sourcePath in
             unsafe destination.withPlatformString { destinationPath in unsafe Darwin.rename(sourcePath, destinationPath) == 0 ? nil : Errno(rawValue: errno) }
         }
@@ -256,10 +261,13 @@ extension CGImageDestination {
         let hasGainMap = auxiliaryData[kCGImageAuxiliaryDataTypeHDRGainMap] != nil || auxiliaryData[kCGImageAuxiliaryDataTypeISOGainMap] != nil
         switch (range, hasGainMap) {
         case (.sdr, true), (.isoHDR, true), (.isoGainMap, true): throw .init(.unmet(.gainRange))
-        default: break
+        default: ()
         }
         let adjustedMetadata = metadata.flatMap(CGImageMetadataCreateMutableCopy).map { metadata in
-            _ = orientation.map { value in CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, NSNumber(value: value.rawValue)) }
+            switch orientation {
+            case let value?: _ = CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, NSNumber(value: value.rawValue))
+            case nil: ()
+            }
             _ = CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelXDimension, NSNumber(value: image.width))
             _ = CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelYDimension, NSNumber(value: image.height))
             let tiff = kCGImageMetadataPrefixTIFF as String
@@ -267,7 +275,7 @@ extension CGImageDestination {
                 let path = path as CFString
                 switch CGImageMetadataCopyTagWithPath(metadata, nil, path) {
                 case .some: _ = CGImageMetadataSetValueWithPath(metadata, nil, path, NSNumber(value: value))
-                case nil: break
+                case nil: ()
                 }
             }
             return metadata
@@ -284,10 +292,10 @@ extension CGImageDestination {
         case let source?:
             let index = CGImageSourceGetPrimaryImageIndex(source)
             switch auxiliaryImages.first(where: { kind, _ in CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind) == nil }) {
-            case let (kind, _)?: throw .init(.auxiliaryDataRejected(kind as String))
-            case nil: break
+            case (let kind, _)?: throw .init(.auxiliaryDataRejected(AuxiliaryImageKind(kind)))
+            case nil: ()
             }
-        case nil where auxiliaryImages.isEmpty: break
+        case nil where auxiliaryImages.isEmpty: ()
         case nil: throw .init(.exportFailed(nil))
         }
     }

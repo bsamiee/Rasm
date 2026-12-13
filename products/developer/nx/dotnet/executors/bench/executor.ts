@@ -8,7 +8,7 @@ import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Order, Record, Schema, Struct } from 'effect';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -96,7 +96,7 @@ const bench = Object.assign(
                             return Effect.map(fs.readFileString(file), (text) => ({ file, text }));
                         };
                         return yield* Effect.forEach(
-                            [...grouped].toSorted(([left], [right]) => left.localeCompare(right)),
+                            Array.sortWith([...grouped], ([prefix]) => prefix, Order.String),
                             Effect.fnUntraced(function* ([prefix, files]) {
                                 const report = `${prefix}${FULL_REPORT}`;
                                 yield* files.includes(report) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [join(folder, report)] }, node.name));

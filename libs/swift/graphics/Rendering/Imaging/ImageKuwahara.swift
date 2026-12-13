@@ -1,7 +1,7 @@
 internal import Darwin
 internal import ImagingLayout
-public import ShadingLayout
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -69,9 +69,10 @@ public enum ImageKuwahara: Sendable {
         _ radius: Float, _ uniformity: Float, _ sharpness: Float, _ eccentricity: Float, from source: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireDisjoint([source], from: target)
+        let limit = Float(target.device.maximumTexture2DExtent)
         let stretch = 1 + eccentricity
         try RenderingError.require(radius.isFinite && radius >= 0 && uniformity.isFinite && (0...2_730).contains(uniformity) && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
-                && radius * max(stretch, 1 / stretch) <= 16_384, .parameters)
+                && radius * max(stretch, 1 / stretch) <= limit, .parameters)
         let tensor = try ImageGPU.surface(target)
         let scharr = try ImageConvolution(size: SIMD2(3, 3), weights: [3, 0, -3, 10, 0, -10, 3, 0, -3].map { Float($0) / 32 })
         let gradients = try ImageConvolution.sweep("convolution_tensor_tiled", scharr.window, weights: scharr.weights + scharr.transposed.weights, tiled: true, from: source, into: tensor)
@@ -98,7 +99,8 @@ public enum ImageKuwahara: Sendable {
     }
 
     private static func quadrants(_ radius: Int, from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(radius >= 0 && radius <= 16_384 - max(source.width, source.height), .parameters)
+        let limit = target.device.maximumTexture2DExtent
+        try RenderingError.require(radius >= 0 && radius <= limit - max(source.width, source.height), .parameters)
         let wide = source.width + radius
         let high = source.height + radius
         let rowMeans = try ImageGPU.surface(target, width: wide)

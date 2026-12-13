@@ -49,6 +49,16 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         => use(Session.Bind(new TestSkin(), typeof(RhinoHost)), static _ => Session.Close)
             .Bind(_ => body).Bracket().OnUiThread();
 
+    internal static IO<Unit> IdleTurn
+        => IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+            .Bind(static idle => use(() => {
+                EventHandler handler = (_, _) => idle.TrySetResult();
+                RhinoApp.Idle += handler;
+                return handler;
+            }, static handler => IO.lift(() => RhinoApp.Idle -= handler).OnUiThread())
+            .Bind(_ => IO.liftVAsync(environment => new ValueTask(idle.Task.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, environment.Token)).ToUnit())))
+            .Bracket().OnUiThread();
+
     // --- [DOCUMENTS]
 
     public static IO<Fixture<RhinoDoc>> Document { get; } =

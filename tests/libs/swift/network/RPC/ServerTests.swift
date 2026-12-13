@@ -18,7 +18,7 @@ private enum Request: Decodable, Sendable {
     case deep(name: String)
     case unreadable
     case count(to: Int)
-    case buffered(to: Int)
+    case waitInStream(id: Int)
     case wait(id: Int)
 }
 
@@ -29,7 +29,6 @@ private struct WideRequest: Decodable, Sendable {
 
 private struct Session: Sendable {
     enum Event: Equatable, Sendable {
-        case pulled(Int)
         case started(Int)
         case cancelled(Int)
     }
@@ -58,15 +57,14 @@ private struct Session: Sendable {
                     case .deep: throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: RPCError(.atCapacity)))))
                     case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
                     case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
-                    case .buffered(let limit):
-                        let (chunks, chunk) = AsyncStream<Int>.makeStream()
-                        (1...limit).forEach { value in chunk.yield(value) }
-                        chunk.finish()
-                        return .stream(
-                            chunks.map { value -> any Encodable & Sendable in
-                                event.yield(.pulled(value))
-                                return value
-                            })
+                    case .waitInStream(let id):
+                        let held = AsyncThrowingStream<Int, any Error>(unfolding: {
+                            event.yield(.started(id))
+                            defer { event.yield(.cancelled(id)) }
+                            try await NeverCompleting.wait()
+                            return nil
+                        })
+                        return .stream(chain([id].async, held))
                     case .wait(let id):
                         event.yield(.started(id))
                         defer { event.yield(.cancelled(id)) }
@@ -320,15 +318,17 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         }
     }
 
-    @Test func interruptStopsAStreamBeforeItsNextChunkWhateverTheSourceHolds() async throws {
+    @Test func interruptCancelsAStreamWhileItsNextChunkIsPending() async throws {
         try await Session.run { session in
-            try session.call(10, "buffered", ["to": .integer(3)])
+            try session.call(10, "waitInStream", ["id": .integer(71)])
             let first = try await session.reply()
+            try session.control("@effect/rpc/Ack", 10)
+            let started = await session.event()
             try session.control("@effect/rpc/Interrupt", 10)
+            let cancelled = await session.event()
             let rest = try await session.closed()
-            let events = await Array(session.events)
-            expectNoDifference([first] + rest, [chunk(10, 1)])
-            expectNoDifference(events, [.pulled(1)])
+            expectNoDifference([started, cancelled], [.started(71), .cancelled(71)])
+            expectNoDifference([first] + rest, [chunk(10, 71)])
         }
     }
 

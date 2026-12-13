@@ -23,8 +23,6 @@ interface RewriteContext {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const URL_SPACE_REF = /url\(\s*(?<quote>['"])?\s*#(?<id>[^'"\s)]+)\s*\k<quote>?\s*\)/giu;
-const TIMING_ITEM = /\s*(?<id>(?:(?!(?:\\[+-])?\\?\d)(?:\\.|[^\\\s.;()+-])+(?=\.))?)(?:\\.?|[^\\;])*;?/gsu;
 const DEFINITION_ELEMENTS = new Set(['defs', ...['nonRendering', 'paintServer'].flatMap((group) => [...(_collections.elemsGroups[group] ?? [])])]).difference(new Set(['symbol']));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -154,11 +152,13 @@ const rewriteHref = (value: string, { idMap }: RewriteContext): string =>
         Option.match({ onNone: () => value, onSome: (mapped) => `#${mapped}` }),
     );
 const rewriteTiming = (value: string, { idMap }: RewriteContext): string =>
-    value.replaceAll(TIMING_ITEM, (item, id: string) =>
-        UndefinedOr.match(idMap.get(id.replaceAll(/\\(?<character>.)/gsu, '$<character>')), {
-            onUndefined: () => item,
-            onDefined: (mapped) => item.replace(id, () => mapped.replaceAll(/[\\.;()+-]/gu, (character) => `\\${character}`)),
-        }),
+    value.replaceAll(/(?:\\.|[^\\;])+/gsu, (item) =>
+        item.replace(/^(?<space>\s*)(?<id>(?!(?:\\[+-])?\\?\d)(?:\\.|[^\\\s.;()+-])+)(?=\.)/su, (prefix, space: string, id: string) =>
+            UndefinedOr.match(idMap.get(id.replaceAll(/\\(?<character>.)/gsu, '$<character>')), {
+                onUndefined: () => prefix,
+                onDefined: (mapped) => space + mapped.replaceAll(/[\\.;()+-]/gu, (character) => '\\' + character),
+            }),
+        ),
     );
 
 const rewriteCssAst = (sheet: CssNode, ctx: RewriteContext) => {
@@ -263,9 +263,26 @@ const rewriteAttributeValue =
         Option.match(Record.get(ATTRIBUTE_REWRITES, key), {
             onSome: (rewrite) => rewrite(value, ctx),
             onNone: () =>
-                Option.exists(Xml.resolveQName(element, key), ({ namespace, localName }) => namespace === 'http://www.w3.org/1999/xlink' && localName === 'href')
-                    ? rewriteHref(value, ctx)
-                    : value.replaceAll(URL_SPACE_REF, (match, _quote, id: string) => UndefinedOr.match(ctx.idMap.get(id), { onUndefined: () => match, onDefined: (mapped) => `url(#${mapped})` })),
+                Option.match(Option.filter(Xml.resolveQName(element, key), ({ namespace, localName }) => namespace === 'http://www.w3.org/1999/xlink' && localName === 'href'), {
+                    onSome: () => rewriteHref(value, ctx),
+                    onNone: () =>
+                        /url\(/iu.test(value)
+                            ? Result.try(() => parse(value, { context: 'value', positions: true })).pipe(
+                                  Result.match({
+                                      onFailure: () => value,
+                                      onSuccess: (css) => {
+                                          const [end, pieces] = Array.mapAccum(findAll(css, (node) => node.type === 'Url').filter((node) => node.type === 'Url'), 0, (offset, node) => {
+                                              const rewritten = rewriteHref(node.value, ctx);
+                                              return rewritten !== node.value && node.loc !== undefined
+                                                  ? [node.loc.end.offset, value.slice(offset, node.loc.start.offset) + generate({ ...node, value: rewritten })]
+                                                  : [offset, ''];
+                                          });
+                                          return pieces.join('') + value.slice(end);
+                                      },
+                                  }),
+                              )
+                            : value,
+                }),
         });
 const rewriteChildren = (children: Xml.Element['children'], ctx: RewriteContext, styles: ReadonlyMap<Xml.Element, ReturnType<typeof rewriteCssAst>>): Xml.Element['children'] =>
     children.map((child) =>

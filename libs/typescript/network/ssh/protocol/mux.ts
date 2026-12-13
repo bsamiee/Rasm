@@ -169,7 +169,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                         const parse = yield* Result.fromNullishOr(channelMessages.get(type), () => `unknown message ${type}`);
                         yield* Result.liftPredicate(recipient, Equal.equals(0), (found) => `recipient ${found}`);
                         const message = yield* Result.try({ try: () => parse(reader), catch: () => `malformed message ${type}` }).pipe(
-                            Result.filterOrFail((parsed) => !(ChannelMessage.$is('OpenConfirmation')(parsed) && parsed.packet === 0), Function.constant('zero max packet size')),
+                            Result.filterOrFail((parsed) => parsed._tag !== 'OpenConfirmation' || parsed.packet !== 0, Function.constant('zero max packet size')),
                             Result.filterOrFail(
                                 Predicate.or(ChannelMessage.$is('Request'), () => reader.remaining() === 0),
                                 () => `trailing ${reader.remaining()}`,

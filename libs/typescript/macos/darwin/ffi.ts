@@ -8,7 +8,7 @@ import { isSea } from 'node:sea';
 import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/posix/errno';
-import { Context, Effect, Function, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
+import { Context, Effect, Function, Match, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -112,11 +112,14 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             return Struct.map(
                 fields,
                 Struct.lambda<Read>((field) =>
-                    field.type === 'cstring'
-                        ? Buffer.from(record.buffer, record.byteOffset + field.offset, field.size)
-                              .toString('utf-8')
-                              .replace(/\0.*$/su, '')
-                        : READERS[field.type](view, field.offset),
+                    Match.value(field).pipe(
+                        Match.when({ type: 'cstring' }, ({ offset, size }) => {
+                            const bytes = Buffer.from(record.buffer, record.byteOffset + offset, size);
+                            const end = bytes.indexOf(0);
+                            return bytes.toString('utf-8', 0, end === -1 ? undefined : end);
+                        }),
+                        Match.orElse(({ type, offset }) => READERS[type](view, offset)),
+                    ),
                 ),
             );
         };

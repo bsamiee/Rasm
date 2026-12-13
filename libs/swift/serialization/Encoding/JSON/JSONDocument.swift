@@ -154,9 +154,7 @@ private struct DocumentDecodingFields<Key: CodingKey, Known: Codable & Sendable>
 
     func contains(_ key: Key) -> Bool { resolvedWireKey(for: key).map(base.contains) ?? false }
 
-    func superDecoder() throws(DecodingError) -> any Decoder {
-        try DecodingError.converting(at: codingPath) { try base.superDecoder(forKey: wireKey(for: StringCodingKey(stringValue: "super"))) }
-    }
+    func superDecoder() throws(DecodingError) -> any Decoder { try DecodingError.converting(at: codingPath) { try base.superDecoder(forKey: wireKey(for: StringCodingKey(stringValue: "super"))) } }
 
     private func resolvedWireKey(for key: any CodingKey) -> StringCodingKey? {
         let names = keys[key.stringValue]

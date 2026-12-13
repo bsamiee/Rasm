@@ -6,9 +6,16 @@ public import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum StripColumnStyle: Sendable { case normal, tabbed }
+public enum StripColumnStyle: Sendable {
+    case normal
+    case tabbed
+}
 
-public enum ColumnAlignment: Sendable { case leading, center, onOverflow }
+public enum ColumnAlignment: Sendable {
+    case leading
+    case center
+    case onOverflow
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -147,7 +154,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     package var backgroundTabs: [WindowID: WindowID] {
         let pairs = columns.flatMap { column -> [(WindowID, WindowID)] in
             switch (column.style, column.activeEntry?.key) {
-            case let (.tabbed, active?): column.members.compactMap { $0 == active ? nil : ($0, active) }
+            case (.tabbed, let active?): column.members.compactMap { $0 == active ? nil : ($0, active) }
             default: []
             }
         }
@@ -317,8 +324,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     package func moving(_ source: WindowID, past target: WindowID, direction: DisplayDirection) -> Self {
         switch (location(of: source), location(of: target)) {
-        case let (sourceIndex?, targetIndex?) where sourceIndex.column != targetIndex.column: focusing(source).movingActiveColumn(by: targetIndex.column - sourceIndex.column)
-        case let (_?, targetIndex?) where source != target:
+        case (let sourceIndex?, let targetIndex?) where sourceIndex.column != targetIndex.column: focusing(source).movingActiveColumn(by: targetIndex.column - sourceIndex.column)
+        case (_?, let targetIndex?) where source != target:
             focusing(source).editingActiveColumn { column in
                 column.heights.move(keys: [source], to: targetIndex.member + (direction == .right || direction == .down ? 1 : 0))
                 column.activeMemberIndex = targetIndex.member
@@ -329,7 +336,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     package func swapping(_ source: WindowID, with target: WindowID) -> Self {
         switch (location(of: source), location(of: target)) {
-        case let (sourceIndex?, targetIndex?) where source != target:
+        case (let sourceIndex?, let targetIndex?) where source != target:
             rearranging { next in
                 next = next.enumerated().map { index, column in
                     switch index {
@@ -347,7 +354,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     package func dropping(_ zone: DropZone, dragging source: WindowID, onto target: WindowID, newColumnID: UUID, stackLimit: Int) -> Self {
         switch (location(of: source), location(of: target), source != target) {
-        case let (from?, to?, true):
+        case (let from?, let to?, true):
             let original = columns[from.column]
             let height = original.heights[source] ?? .fillRemaining
             let shortened = removingWindow(source).focusing(target)
@@ -384,7 +391,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     package func consuming(_ member: WindowID) -> Self {
         switch (activeColumn, location(of: member)) {
-        case let (receiver?, source?) where source.column != viewport.activeColumnIndex && !receiver.members.contains(member):
+        case (let receiver?, let source?) where source.column != viewport.activeColumnIndex && !receiver.members.contains(member):
             let height = columns[source.column].heights.elements[source.member].value
             return removingWindow(member).editingActiveColumn { column in column.activeMemberIndex = column.heights.updateValue(height, forKey: member, insertingAt: column.heights.count).index }
         case (_, _): return self
@@ -393,7 +400,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func expellingActiveMember(columnID: UUID = UUID()) -> Self {
         switch (activeColumn, activeColumn?.activeEntry) {
-        case let (column?, moved?) where column.members.count > 1:
+        case (let column?, let moved?) where column.members.count > 1:
             removingWindow(moved.key).insertingColumn(StripColumn(members: [moved.key], heights: [moved.key: moved.value], id: columnID, widthPolicy: column.widthPolicy))
         case (.some, _), (nil, _): self
         }

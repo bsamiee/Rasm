@@ -52,8 +52,8 @@ package enum StorageIdentity: Hashable {
 
         func overlaps(_ other: Self) -> Bool {
             switch (bytes, other.bytes, subresources, other.subresources) {
-            case let (left?, right?, _, _) where !left.overlaps(right): false
-            case let (_, _, left?, right?) where left.texture == right.texture:
+            case (let left?, let right?, _, _) where !left.overlaps(right): false
+            case (_, _, let left?, let right?) where left.texture == right.texture:
                 left.levels.overlaps(right.levels) && left.slices.overlaps(right.slices) && (left.depthPlanes.flatMap { a in right.depthPlanes.map { a.overlaps($0) } } ?? true)
             default: true
             }
@@ -100,7 +100,7 @@ package enum StorageIdentity: Hashable {
         source.contains { left, leftRegion in
             target.contains { right, rightRegion in
                 switch (leftRegion.automaticBacking, rightRegion.automaticBacking) {
-                case let (lhs?, rhs?) where lhs != rhs && !leftRegion.isAliasable && !rightRegion.isAliasable: false
+                case (let lhs?, let rhs?) where lhs != rhs && !leftRegion.isAliasable && !rightRegion.isAliasable: false
                 default: left == right && leftRegion.overlaps(rightRegion)
                 }
             }
@@ -615,7 +615,10 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         case (let current?, let next?) where current == next: ()
         default:
             boundDepthStencil = identifier
-            _ = state.map { residency.retain(depthStencilState: $0) }
+            switch state {
+            case let state?: residency.retain(depthStencilState: state)
+            case nil: ()
+            }
             encoder.setDepthStencilState(state)
         }
     }
@@ -672,7 +675,10 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
     public func setScissorRect(_ rect: MTLScissorRect) { encoder.setScissorRect(rect) }
 
     public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?, atStages stages: MTLRenderStages) {
-        _ = table.map { residency.retain(table: $0) }
+        switch table {
+        case let table?: residency.retain(table: table)
+        case nil: ()
+        }
         encoder.setArgumentTable(table, stages: stages)
     }
 
@@ -825,7 +831,10 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?) {
-        _ = table.map { residency.retain(table: $0) }
+        switch table {
+        case let table?: residency.retain(table: table)
+        case nil: ()
+        }
         encoder.setArgumentTable(table)
     }
 
@@ -937,7 +946,10 @@ public struct MachineLearningPassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?) {
-        _ = table.map { residency.retain(table: $0) }
+        switch table {
+        case let table?: residency.retain(table: table)
+        case nil: ()
+        }
         encoder.setArgumentTable(table)
     }
 

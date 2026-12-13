@@ -225,7 +225,7 @@ public enum CodeEditingCommand: Hashable, Sendable {
                             let end = lines.lineRange(forLine: block.lowerBound).upperBound
                             return folds.filter { fold in fold.lowerBound == end }.max { first, next in first.upperBound < next.upperBound }
                         default:
-                            let start = lines.lineStarts[block.lowerBound + 1]
+                            let start = lines.lineStart(forLine: block.lowerBound + 1)
                             let end = lines.lineRange(forLine: block.upperBound - 1).upperBound
                             return start < end ? start..<end : nil
                         }

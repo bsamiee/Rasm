@@ -14,7 +14,19 @@ public struct FileEvent: Equatable, Sendable {
         case ignore
     }
 
-    public struct Flags: OptionSet, Hashable, Sendable {
+    public struct WatchOptions: Equatable, Sendable {
+        public var selfEvents: SelfEvents
+        public var latency: Duration
+        public var pendingBatches: Int
+
+        public init(selfEvents: SelfEvents = .include, latency: Duration = .zero, pendingBatches: Int = 32) {
+            self.selfEvents = selfEvents
+            self.latency = latency
+            self.pendingBatches = max(1, pendingBatches)
+        }
+    }
+
+    @OptionSet<FSEventStreamEventFlags> public struct Flags {
         public static let mustScanSubDirs = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))
         public static let userDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagUserDropped))
         public static let kernelDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagKernelDropped))
@@ -38,10 +50,6 @@ public struct FileEvent: Equatable, Sendable {
         public static let itemIsHardlink = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsHardlink))
         public static let itemIsLastHardlink = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsLastHardlink))
         public static let itemCloned = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCloned))
-
-        public let rawValue: FSEventStreamEventFlags
-
-        public init(rawValue: FSEventStreamEventFlags) { self.rawValue = rawValue }
     }
 
     public struct History: Codable, Hashable, Sendable {
@@ -87,9 +95,9 @@ public struct FileEvent: Equatable, Sendable {
                 (await deliveries.next(isolation: actor)).map { batch in
                     defer { nextOrdinal = batch.ordinal &+ 1 }
                     return batch.result.map { delivery in
-                        switch (delivery, nextOrdinal == batch.ordinal) {
-                        case (.events(let events, _), false): .events([batch.rescan] + events, nil)
-                        default: delivery
+                        switch delivery {
+                        case .events(let events, _) where nextOrdinal != batch.ordinal: .events([batch.rescan] + events, nil)
+                        case .events, .fresh, .resumed: delivery
                         }
                     }
                 }
@@ -114,20 +122,28 @@ public struct FileEvent: Equatable, Sendable {
 
     public var mustScanSubDirs: Bool { !flags.isDisjoint(with: [.mustScanSubDirs, .rootChanged, .userDropped, .kernelDropped, .eventIdsWrapped, .mount, .unmount]) }
 
+    public static func events(of files: [URL], options: WatchOptions, since history: History? = nil, excluding exclusions: [URL] = []) -> Watcher {
+        events(.host(files, excluding: exclusions), since: history, options: options)
+    }
+
     public static func events(
         of files: [URL], since history: History? = nil, excluding exclusions: [URL] = [], selfEvents: SelfEvents = .include, latency: Duration = .zero, pendingBatches: Int = 32
-    ) -> Watcher { events(.host(files, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
+    ) -> Watcher { events(.host(files, excluding: exclusions), since: history, options: WatchOptions(selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches)) }
+
+    public static func events(onVolumeMountedAt volume: URL, options: WatchOptions, at path: FilePath = FilePath(), since history: History? = nil, excluding exclusions: [FilePath] = []) -> Watcher {
+        events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, options: options)
+    }
 
     public static func events(
         onVolumeMountedAt volume: URL, at path: FilePath = FilePath(), since history: History? = nil, excluding exclusions: [FilePath] = [], selfEvents: SelfEvents = .include,
         latency: Duration = .zero, pendingBatches: Int = 32
-    ) -> Watcher { events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
+    ) -> Watcher { events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, options: WatchOptions(selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches)) }
 
-    private static func events(_ target: Stream.Target, since history: History?, selfEvents: SelfEvents, latency: Duration, pendingBatches: Int) -> Watcher {
-        let (deliveries, continuation) = AsyncStream<Stream.Batch>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
+    private static func events(_ target: Stream.Target, since history: History?, options: WatchOptions) -> Watcher {
+        let (deliveries, continuation) = AsyncStream<Stream.Batch>.makeStream(bufferingPolicy: .bufferingNewest(options.pendingBatches))
         let stream = Stream(continuation: continuation)
         continuation.onTermination = { _ in stream.enqueue { stream in stream.stop() } }
-        stream.enqueue { stream in stream.start(target, since: history, selfEvents: selfEvents, latency: latency) }
+        stream.enqueue { stream in stream.start(target, since: history, selfEvents: options.selfEvents, latency: options.latency) }
         return Watcher(deliveries: deliveries, stream: stream)
     }
 
@@ -163,11 +179,11 @@ public struct FileEvent: Equatable, Sendable {
 
         func resolved(volumeMount: FilePath? = nil, root: FilePath = FilePath("/")) -> FileEvent? {
             let path: FilePath? =
-                switch (flags.contains(.historyDone), volumeMount, self.path) {
-                case (true, let mount?, _): mount.appending(root.components)
-                case (true, nil, _): root
-                case (false, let mount?, let nativePath?): mount.lexicallyResolving(nativePath)
-                case (false, nil, let nativePath?) where nativePath.isAbsolute: nativePath
+                flags.contains(.historyDone)
+                ? (volumeMount.map { mount in mount.appending(root.components) } ?? root)
+                : switch (volumeMount, self.path) {
+                case (let mount?, let nativePath?): mount.lexicallyResolving(nativePath)
+                case (nil, let nativePath?) where nativePath.isAbsolute: nativePath
                 default: nil
                 }
             return path.map { path in
@@ -267,7 +283,7 @@ public struct FileEvent: Equatable, Sendable {
 
             init(_ target: Target) throws(FileError) {
                 switch target {
-                case let .host(files, excluding: excluded):
+                case .host(let files, excluding: let excluded):
                     paths = try files.map(Self.absolutePath)
                     exclusions = try excluded.map(Self.absolutePath)
                     volume = nil
@@ -285,12 +301,12 @@ public struct FileEvent: Equatable, Sendable {
                         return (path, device.flatMap(FSEventsCopyUUIDForDevice).map(UUID.init(_:)))
                     }
                     scope = bindings.contains { $0.1 == nil } ? nil : .host(Dictionary(uniqueKeysWithValues: bindings.compactMap { path, database in database.map { (path, $0) } }))
-                case let .volume(path, mountedAt: mountURL, excluding: excluded):
+                case .volume(let path, mountedAt: let mountURL, excluding: let excluded):
                     let mount = try FileError.catching(as: FileError.system(mountURL.filePath)) { () throws(Errno) in try mountURL.canonical().filePath }
-                    paths = [try Self.relativePath(path, at: mount)]
-                    exclusions = try excluded.map { (path: FilePath) throws(FileError) in try Self.relativePath(path, at: mount) }
+                    paths = [try Self.relativePath(path)]
+                    exclusions = try excluded.map(Self.relativePath)
                     let metadata = try FileError.catching(as: FileError.system(mount)) { () throws(Errno) in
-                        switch try VolumeInfo(at: mount).mountPoint {
+                        switch try StatFS(mount).mountPoint {
                         case mount: try mount.stat(followTargetSymlink: false)
                         default: throw .invalidArgument
                         }
@@ -314,10 +330,10 @@ public struct FileEvent: Equatable, Sendable {
                 }
             }
 
-            private static func relativePath(_ path: FilePath, at mount: FilePath) throws(FileError) -> FilePath {
-                switch (path.isRelative, path.isLexicallyNormal, path.components.first?.kind, FilePath(path.string)) {
-                case (_, _, .parentDirectory, _): throw .init(.system(.invalidArgument, at: path))
-                case (true, true, _, path): path
+            private static func relativePath(_ path: FilePath) throws(FileError) -> FilePath {
+                switch path.components.first?.kind {
+                case .parentDirectory: throw .init(.system(.invalidArgument, at: path))
+                case _ where path.isRelative && path.isLexicallyNormal && FilePath(path.string) == path: path
                 default: throw .init(.system(.invalidArgument, at: path))
                 }
             }
@@ -348,10 +364,10 @@ public struct FileEvent: Equatable, Sendable {
             do throws(FileError) {
                 let watch = try Watch(target)
                 self.watch = watch
-                switch (watch.paths.isEmpty, latency < .zero) {
-                case (true, _): stop()
-                case (false, true): throw .init(.system(.invalidArgument, at: watch.rescanRoot.filePath))
-                case (false, false):
+                switch watch.paths.first {
+                case nil: stop()
+                case .some where latency < .zero: throw .init(.system(.invalidArgument, at: watch.rescanRoot.filePath))
+                case .some:
                     let current: FSEventStreamEventId =
                         switch (watch.scope, watch.volume) {
                         case (nil, _): 0
@@ -365,10 +381,9 @@ public struct FileEvent: Equatable, Sendable {
                     }
                     history = resumed ?? watch.scope.map { History(id: current, scope: $0, exclusions: exclusions, selfEvents: selfEvents) }
                     handle = try Handle(watching: watch, since: resumed?.id, selfEvents: selfEvents, latency: latency, for: self)
-                    switch (watch.volume, watch.isMounted) {
-                    case (nil, _), (.some, true):
-                        deliver(.success(resumed == nil ? .fresh(history.flatMap { $0.id > 0 && $0.id != FSEventStreamEventId(kFSEventStreamEventIdSinceNow) ? $0 : nil }) : .resumed))
-                    case (.some, false): throw .init(.watchFailed([watch.rescanRoot.filePath]))
+                    switch watch.volume {
+                    case .some where !watch.isMounted: throw .init(.watchFailed([watch.rescanRoot.filePath]))
+                    case nil, .some: deliver(.success(resumed == nil ? .fresh(history.flatMap { $0.id > 0 && $0.id != FSEventStreamEventId(kFSEventStreamEventIdSinceNow) ? $0 : nil }) : .resumed))
                     }
                 }
             } catch {
@@ -381,8 +396,8 @@ public struct FileEvent: Equatable, Sendable {
             continuation.finish()
             switch flushes {
             case .active(0): handle = nil
-            case let .active(count): flushes = .stopping(count)
-            case .stopping: break
+            case .active(let count): flushes = .stopping(count)
+            case .stopping: ()
             }
         }
 
@@ -394,7 +409,7 @@ public struct FileEvent: Equatable, Sendable {
 
         func publish(_ nativeEvents: [NativeEvent], flags: [FSEventStreamEventFlags]) {
             switch watch {
-            case nil: break
+            case nil: ()
             case let watch?:
                 let events = nativeEvents.compactMap { $0.resolved(volumeMount: watch.volume?.mount, root: watch.paths.first ?? FilePath("/")) }
                 let interrupted = flags.reduce(into: Flags()) { flags, native in flags.formUnion(Flags(rawValue: native)) }
@@ -405,15 +420,10 @@ public struct FileEvent: Equatable, Sendable {
                 let rootChanged =
                     watch.volume != nil && !interrupted.isDisjoint(with: changes) && events.contains { event in !event.flags.isDisjoint(with: changes) && event.url.filePath == root.filePath }
                 let delivered =
-                    switch (incomplete, unmounted || rootChanged) {
-                    case (false, false): events
-                    case (true, _): events + [FileEvent(url: root, flags: [.mustScanSubDirs, .userDropped], id: 0, inode: nil, documentIdentifier: nil)]
-                    case (false, true): events + [FileEvent(url: root, flags: [.mustScanSubDirs, .rootChanged], id: 0, inode: nil, documentIdentifier: nil)]
-                    }
-                switch (unmounted, interrupted.isDisjoint(with: [.rootChanged, .eventIdsWrapped])) {
-                case (false, true): break
-                default: history = nil
-                }
+                    incomplete
+                    ? events + [FileEvent(url: root, flags: [.mustScanSubDirs, .userDropped], id: 0, inode: nil, documentIdentifier: nil)]
+                    : (unmounted || rootChanged) ? events + [FileEvent(url: root, flags: [.mustScanSubDirs, .rootChanged], id: 0, inode: nil, documentIdentifier: nil)] : events
+                history = !unmounted && interrupted.isDisjoint(with: [.rootChanged, .eventIdsWrapped]) ? history : nil
                 let checkpoint =
                     delivered.allSatisfy { !$0.mustScanSubDirs }
                     ? history.flatMap { previous -> History? in
@@ -424,7 +434,10 @@ public struct FileEvent: Equatable, Sendable {
                     } : nil
                 history = checkpoint ?? history
                 deliver(.success(.events(delivered, checkpoint)))
-                _ = (unmounted ? watch.volume : nil).map { _ in enqueue { stream in stream.stop() } }
+                switch unmounted ? watch.volume : nil {
+                case .some: enqueue { stream in stream.stop() }
+                case nil: ()
+                }
             }
         }
 
@@ -435,20 +448,23 @@ public struct FileEvent: Equatable, Sendable {
                 case .none: nil
                 }
             switch (address, flushes) {
-            case let (address?, .active(count)):
+            case (let address?, .active(let count)):
                 flushes = .active(count + 1)
                 await withCheckedContinuation { done in
                     DispatchQueue.global(qos: .utility).async {
-                        _ = unsafe OpaquePointer(bitPattern: address).map { stream in unsafe FSEventStreamFlushSync(stream) }
+                        switch unsafe OpaquePointer(bitPattern: address) {
+                        case let stream?: unsafe FSEventStreamFlushSync(stream)
+                        case nil: ()
+                        }
                         done.resume()
                     }
                 }
                 switch flushes {
-                case let .active(count): flushes = .active(count - 1)
+                case .active(let count): flushes = .active(count - 1)
                 case .stopping(1): handle = nil
-                case let .stopping(count): flushes = .stopping(count - 1)
+                case .stopping(let count): flushes = .stopping(count - 1)
                 }
-            case (nil, _), (.some, .stopping): break
+            case (nil, _), (.some, .stopping): ()
             }
         }
 
@@ -466,13 +482,15 @@ public struct FileEvent: Equatable, Sendable {
                 let replay: Int = since == nil ? 0 : kFSEventStreamCreateFlagFullHistory
                 var context = unsafe FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(owner).toOpaque(), retain: nil, release: nil, copyDescription: nil)
                 let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, eventIds in
-                    _ = unsafe info.map { info in
+                    switch unsafe info {
+                    case let info?:
                         let owner: Stream = unsafe Unmanaged<Stream>.fromOpaque(info).takeUnretainedValue()
                         let entries: [[String: Any]] = unsafe Unmanaged<AnyObject>.fromOpaque(eventPaths).takeUnretainedValue() as? [[String: Any]] ?? []
                         let flags = unsafe Array(UnsafeBufferPointer(start: eventFlags, count: count))
                         let ids = unsafe Array(UnsafeBufferPointer(start: eventIds, count: count))
                         let events = FileEvent.parseBatch(entries: entries, flags: flags, ids: ids)
                         owner.assumeIsolated { owner in owner.publish(events, flags: flags) }
+                    case nil: ()
                     }
                 }
                 let paths = watch.paths.map(\.string) as CFArray
@@ -490,8 +508,7 @@ public struct FileEvent: Equatable, Sendable {
                 case let created?:
                     unsafe FSEventStreamSetDispatchQueue(created, owner.queue)
                     let excluded = watch.exclusions.isEmpty || (unsafe FSEventStreamSetExclusionPaths(created, watch.exclusions.map(\.string) as CFArray))
-                    let failure: FileError? =
-                        excluded ? ((unsafe FSEventStreamStart(created)) ? nil : watchFailure) : .init(.exclusionFailed(watch.exclusions))
+                    let failure: FileError? = excluded ? ((unsafe FSEventStreamStart(created)) ? nil : watchFailure) : .init(.exclusionFailed(watch.exclusions))
                     switch failure {
                     case nil: unsafe stream = created
                     case let failure?:

@@ -18,6 +18,7 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PACKAGE = 'tests/benchmarks/swift';
+const COMPILER = 'swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)';
 const BENCHMARK_WORKSPACE = {
     '.gitignore': '.cache/\n.nx/\nnode_modules/\nswift-args.log\n',
     'packages/core/Package.swift': `${Fixture.TOOLS}let package = Package(
@@ -180,6 +181,7 @@ describe('@rasm/nx-swift:bench executor', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), {
             swift: [
                 `printf '%s|%s\\n' "$PWD" "$*" >> "${argsLog}"`,
+                `case "$1" in --version) printf '%s\\nTarget: arm64-apple-macosx27.2.0\\n' "\${FIXTURE_SWIFT_VERSION:-${COMPILER}}"; exit 0 ;; esac`,
                 'out=""',
                 'while [ $# -gt 0 ]; do case "$1" in --path) out="$2"; shift 2 ;; *) shift ;; esac; done',
                 '[ -z "$out" ] && exit 0',
@@ -190,10 +192,12 @@ describe('@rasm/nx-swift:bench executor', () => {
                 'case "$BENCHMARK_MODE" in',
                 `timed) [ -n "\${FIXTURE_REFUSAL:-}" ] && { printf 'refused: %s\\n' "$FIXTURE_REFUSAL" >&2; exit 3; }`,
                 `    [ -n "\${FIXTURE_FAILED:-}" ] && printf 'The following benchmarks failed: \\n\\nCoreBenchmarks/%s\\nWriting to %s\\n' "$FIXTURE_FAILED" "$out"`,
+                `    [ -n "\${FIXTURE_EXPORT_FAILED:-}" ] && printf 'Failed to write to file %s [no space left on device]\\n' "$run.wallClock.histogram.samples.tsv"`,
                 `    { printf 'Time (wall clock) (ns)\\n'; seq "$wall" "$((wall + 19))"; } > "$run.wallClock.histogram.samples.tsv"`,
                 `    { printf 'Throughput (# / s) (#)\\n'; seq 1 20; } > "$run.throughput.histogram.samples.tsv"`,
                 `    { printf 'Time (CPU total) (ns)\\n'; seq 750 769; } > "$run.cpuTotal.histogram.samples.tsv"`,
-                `    [ "\${FIXTURE_DROP_GPU:-}" = "\${out##*/}" ] || { printf 'gpu_ns \\n'; seq 500 519; } > "$run.gpu_ns.histogram.samples.tsv" ;;`,
+                `    [ "\${FIXTURE_DROP_GPU:-}" = "\${out##*/}" ] || { printf '%s\\n' "\${FIXTURE_GPU_HEADER:-gpu_ns }"; seq 500 519; } > "$run.gpu_ns.histogram.samples.tsv"`,
+                `    [ "\${FIXTURE_BASE_SUITE:-}" != "\${out##*/}" ] || for metric in wallClock cpuTotal; do cp "$run.$metric.histogram.samples.tsv" "$out/Current_run.PreviousBenchmarks.Basic_n=16.$metric.histogram.samples.tsv"; done ;;`,
                 `smoke) { printf 'Time (wall clock) (ns)\\n'; seq "$wall" "$((wall + \${FIXTURE_EXTRA_SMOKE:-0}))"; } > "$run.wallClock.histogram.samples.tsv" ;;`,
                 `counted) { printf '%s\\n' "\${FIXTURE_MALLOC_HEADER:-Malloc (total) }"; printf '%s\\n' "\${FIXTURE_ALLOC_COUNT:-400}"; } > "$run.mallocCountTotal.histogram.samples.tsv"`,
                 `    { printf 'Malloc bytes \\n'; printf '8192\\n'; } > "$run.mallocBytesCount.histogram.samples.tsv"`,
@@ -203,7 +207,7 @@ describe('@rasm/nx-swift:bench executor', () => {
                 'esac',
             ].join('\n'),
         });
-        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'swift', suite: 'CoreBenchmarks', platform, arch, cpuCores: availableParallelism() });
+        const baselinePath = join(workspace.root, 'tests/benchmarks/baselines/swift', `${platform}-${arch}-${availableParallelism()}`, encodeURIComponent(COMPILER).replaceAll('.', '%2E'), 'CoreBenchmarks.json');
 
         const smoke = await workspace.execute(bench, task('smoke'));
         const ungated = existsSync(baselinePath);
@@ -212,10 +216,21 @@ describe('@rasm/nx-swift:bench executor', () => {
         workspace.committed();
         const recorded = readFileSync(baselinePath, 'utf-8');
         const steady = await workspace.execute(bench, task());
+        vi.stubEnv('FIXTURE_SWIFT_VERSION', 'Apple Swift version 6.5');
+        const newCompiler = await workspace.execute(bench, task()).catch((error: unknown) => error);
+        vi.stubEnv('FIXTURE_SWIFT_VERSION', COMPILER);
 
         vi.stubEnv('FIXTURE_WALL_NS', '1400');
         const slowCheck = await workspace.execute(bench, task('paired'), { baseRef: 'HEAD' }).catch((error: unknown) => error);
         vi.stubEnv('FIXTURE_WALL_NS', '1000');
+        vi.stubEnv('FIXTURE_GPU_HEADER', 'gpu_ns (#)');
+        const countLabeledGPU = await workspace.execute(bench, task('paired'), { baseRef: 'HEAD' }).catch((error: unknown) => error);
+        vi.stubEnv('FIXTURE_GPU_HEADER', 'gpu_ns ');
+        vi.stubEnv('FIXTURE_EXPORT_FAILED', '1');
+        const incompleteWrite = await workspace.execute(bench, task('paired'), { baseRef: 'HEAD' }).catch((error: unknown) => error);
+        vi.stubEnv('FIXTURE_EXPORT_FAILED', '');
+        vi.stubEnv('FIXTURE_ALLOC_COUNT', '0x190');
+        const hexadecimalCount = await workspace.execute(bench, task()).catch((error: unknown) => error);
         vi.stubEnv('FIXTURE_ALLOC_COUNT', '800');
         const costlyUpdate = await workspace.execute(bench, task('update')).catch((error: unknown) => error);
         vi.stubEnv('FIXTURE_ALLOC_COUNT', '400');
@@ -227,6 +242,10 @@ describe('@rasm/nx-swift:bench executor', () => {
         vi.stubEnv('FIXTURE_DROP_GPU', 'head-2');
         const missingRound = await workspace.execute(bench, task('paired'), { baseRef: 'HEAD' }).catch((error: unknown) => error);
         vi.stubEnv('FIXTURE_DROP_GPU', '');
+
+        vi.stubEnv('FIXTURE_BASE_SUITE', 'base-1');
+        const missingSuite = await workspace.execute(bench, task('paired'), { baseRef: 'HEAD' }).catch((error: unknown) => error);
+        vi.stubEnv('FIXTURE_BASE_SUITE', '');
 
         vi.stubEnv('FIXTURE_EXTRA_SMOKE', '1');
         const excessSmoke = await workspace.execute(bench, task('smoke')).catch((error: unknown) => error);
@@ -258,11 +277,16 @@ describe('@rasm/nx-swift:bench executor', () => {
             missing: refused(/committed count baseline/u)(missing),
             updated: updated.success,
             steady: steady.success,
+            newCompiler: refused(/committed count baseline/u)(newCompiler),
             metrics: Record.map(stored.benchmarks.find(({ name }) => name === 'Basic_n=16')?.metrics ?? {}, ({ samples, rounds, unit, budget }) => ({ first: samples[0], freshRounds: (rounds?.length ?? 0) > 1, unit, budget })),
             slowCheck: refused(/wall_ns.*median-regression/u)(slowCheck),
+            countLabeledGPU: refused(/undecodable.*gpu_ns/u)(countLabeledGPU),
+            incompleteWrite: refused(/failed to write to file.*no space left on device/iu)(incompleteWrite),
+            hexadecimalCount: refused(/undecodable.*mallocCountTotal/u)(hexadecimalCount),
             costlyUpdate: refused(/alloc_count.*median-regression/u)(costlyUpdate),
             leakCheck: refused(/zero-tolerance/u)(leakCheck),
             missingRound: refused(/gpu_ns missing from head-2 export/u)(missingRound),
+            missingSuite: refused(/target disappeared from the candidate run.*PreviousBenchmarks/u)(missingSuite),
             excessSmoke: refused(/must record one measured iteration/u)(excessSmoke),
             scaled: refused(/undecodable/u)(scaled),
             hostRefused: refused(/refused by its host.*host busy/u)(hostRefused),
@@ -284,6 +308,7 @@ describe('@rasm/nx-swift:bench executor', () => {
             missing: true,
             updated: true,
             steady: true,
+            newCompiler: true,
             metrics: {
                 instructions: { first: 10_000, freshRounds: true, unit: undefined, budget: 'instructions' },
                 alloc_count: { first: 400, freshRounds: true, unit: undefined, budget: 'ceiling' },
@@ -294,9 +319,13 @@ describe('@rasm/nx-swift:bench executor', () => {
                 retain_release_delta: { first: 0, freshRounds: true, unit: undefined, budget: 'zero-tolerance' },
             },
             slowCheck: true,
+            countLabeledGPU: true,
+            incompleteWrite: true,
+            hexadecimalCount: true,
             costlyUpdate: true,
             leakCheck: true,
             missingRound: true,
+            missingSuite: true,
             excessSmoke: true,
             scaled: true,
             hostRefused: true,

@@ -19,19 +19,19 @@ private struct RGBByteLayout {
         let info = image.bitmapInfo
         let alpha = info.alpha
         switch (image.bitsPerComponent, image.bitsPerPixel, info.component, info.pixelFormat, image.colorSpace?.model ?? .unknown, unsafe image.decode) {
-        case (8, 32, .integer, .packed, .rgb, nil): break
-        default: return nil
-        }
-        let kernel: SIMD4<Float>
-        let mask: UInt32
-        switch alpha {
-        case .first, .premultipliedFirst, .noneSkipFirst: (kernel, mask) = (SIMD4(0, rec709.R_Yp, rec709.G_Yp, rec709.B_Yp), alpha == .noneSkipFirst ? 0x00FF_FFFF : .max)
-        case .last, .premultipliedLast, .noneSkipLast: (kernel, mask) = (SIMD4(rec709.R_Yp, rec709.G_Yp, rec709.B_Yp, 0), alpha == .noneSkipLast ? 0xFFFF_FF00 : .max)
-        default: return nil
-        }
-        switch info.byteOrder {
-        case .orderDefault, .order32Big: (weights, comparisonMask) = (kernel / Float(UInt8.max), UInt32(bigEndian: mask))
-        case .order32Little: (weights, comparisonMask) = (SIMD4(kernel.w, kernel.z, kernel.y, kernel.x) / Float(UInt8.max), UInt32(littleEndian: mask))
+        case (8, 32, .integer, .packed, .rgb, nil):
+            let kernel: SIMD4<Float>
+            let mask: UInt32
+            switch alpha {
+            case .first, .premultipliedFirst, .noneSkipFirst: (kernel, mask) = (SIMD4(0, rec709.R_Yp, rec709.G_Yp, rec709.B_Yp), alpha == .noneSkipFirst ? 0x00FF_FFFF : .max)
+            case .last, .premultipliedLast, .noneSkipLast: (kernel, mask) = (SIMD4(rec709.R_Yp, rec709.G_Yp, rec709.B_Yp, 0), alpha == .noneSkipLast ? 0xFFFF_FF00 : .max)
+            default: return nil
+            }
+            switch info.byteOrder {
+            case .orderDefault, .order32Big: (weights, comparisonMask) = (kernel / Float(UInt8.max), UInt32(bigEndian: mask))
+            case .order32Little: (weights, comparisonMask) = (SIMD4(kernel.w, kernel.z, kernel.y, kernel.x) / Float(UInt8.max), UInt32(littleEndian: mask))
+            default: return nil
+            }
         default: return nil
         }
     }
@@ -46,32 +46,32 @@ extension CGImage {
         let longest = max(width, height)
         switch (min(width, height), longestSide) {
         case (...0, _), (_, ...0): throw .init(.unmet(.parameters))
-        case (_, let side) where side < longest: break
+        case (_, let side) where side < longest:
+            let factor = CGFloat(longestSide) / CGFloat(longest)
+            let target = CGRect(x: 0, y: 0, width: max(1, (CGFloat(width) * factor).rounded()), height: max(1, (CGFloat(height) * factor).rounded()))
+            let source = CIImage(cgImage: self)
+            let scaled = source.transformed(by: CGAffineTransform(scaleX: target.width / source.extent.width, y: target.height / source.extent.height), highQualityDownsample: true)
+            let floating = bitmapInfo.component == .float
+            let model = colorSpace?.model ?? .unknown
+            let format: CIFormat =
+                switch (bitsPerComponent, model) {
+                case (...8, .monochrome): .LA8
+                case (9...16, .monochrome): floating ? .LAh : .LA16
+                case (_, .monochrome): .LAf
+                case (...8, _): .RGBA8
+                case (9...16, _): floating ? .RGBAh : .RGBA16
+                default: .RGBAf
+                }
+            let outputSpace: CGColorSpace? =
+                switch model {
+                case .rgb, .monochrome: colorSpace
+                default: nil
+                }
+            return switch (context ?? ImagingContextCache.displayP3).createCGImage(scaled, from: target, format: format, colorSpace: outputSpace) {
+            case let output?: output
+            case nil: throw .init(.renderFailed(nil))
+            }
         default: return self
-        }
-        let factor = CGFloat(longestSide) / CGFloat(longest)
-        let target = CGRect(x: 0, y: 0, width: max(1, (CGFloat(width) * factor).rounded()), height: max(1, (CGFloat(height) * factor).rounded()))
-        let source = CIImage(cgImage: self)
-        let scaled = source.transformed(by: CGAffineTransform(scaleX: target.width / source.extent.width, y: target.height / source.extent.height), highQualityDownsample: true)
-        let floating = bitmapInfo.component == .float
-        let model = colorSpace?.model ?? .unknown
-        let format: CIFormat =
-            switch (bitsPerComponent, model) {
-            case (...8, .monochrome): .LA8
-            case (9...16, .monochrome): floating ? .LAh : .LA16
-            case (_, .monochrome): .LAf
-            case (...8, _): .RGBA8
-            case (9...16, _): floating ? .RGBAh : .RGBA16
-            default: .RGBAf
-            }
-        let outputSpace: CGColorSpace? =
-            switch model {
-            case .rgb, .monochrome: colorSpace
-            default: nil
-            }
-        return switch (context ?? ImagingContextCache.displayP3).createCGImage(scaled, from: target, format: format, colorSpace: outputSpace) {
-        case let output?: output
-        case nil: throw .init(.renderFailed(nil))
         }
     }
 

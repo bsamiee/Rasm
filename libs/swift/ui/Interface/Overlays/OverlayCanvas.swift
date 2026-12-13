@@ -616,9 +616,10 @@ private struct OverlayCard: View {
             case let current?
             where presentation?.hasAppeared == true && controller.mountID == mountID && controller.activationID == current.activation && controller.isWindowActive
                 && controller.modalEntryID == entry.id && entry.context.phase.isLive:
-                switch previous?.activation == current.activation {
-                case false: accessibilityFocus = true
-                case true: break
+                let newlyActivated = previous?.activation == current.activation ? nil : current.activation
+                switch newlyActivated {
+                case .some: accessibilityFocus = true
+                case nil: break
                 }
                 keyboardFocus = current.mode == .withKeyboard ? entry.id : nil
             default:

@@ -31,8 +31,9 @@ public struct ImageParticles: Sendable {
     private let quadrature: ImageColorTable
 
     public init(lattice: [Lattice], colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable) throws(RenderingError) {
+        let limit = colors.texture.device.maximumTexture2DExtent
         let candidates = lattice.reduce(0) { count, cell in count + cell.width }
-        try RenderingError.require((1...16_384).contains(candidates) && !lattice.isEmpty && lattice.allSatisfy { cell in cell.spacing.isFinite && cell.spacing > 0 && cell.width > 0 } && colors.texture.height == 1
+        try RenderingError.require((1...limit).contains(candidates) && !lattice.isEmpty && lattice.allSatisfy { cell in cell.spacing.isFinite && cell.spacing > 0 && cell.width > 0 } && colors.texture.height == 1
                 && shutter.texture.height == 1 && quadrature.texture.height == 1, .parameters)
         self.lattice = try ImageColorTable(lattice.flatMap(\.entries), on: colors.texture.device, rowWidth: 3 * lattice.count)
         candidateCount = candidates

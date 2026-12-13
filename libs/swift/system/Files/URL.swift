@@ -57,7 +57,7 @@ extension URL {
                         try FileError.catching(as: FileError.system(staged)) { () throws(Errno) in
                             _ = try fileCall { fchmod(file.rawValue, permissions.rawValue) }
                             switch durability {
-                            case .atomic: break
+                            case .atomic: ()
                             case .content: try file.flushContent()
                             case .contentAndDirectory: _ = try fileCall(retryingInterrupts: true) { fsync(file.rawValue) }
                             }
@@ -71,7 +71,7 @@ extension URL {
                     }
                     do throws(Errno) {
                         switch durability {
-                        case .atomic, .content: break
+                        case .atomic, .content: ()
                         case .contentAndDirectory:
                             _ = try fileCall(retryingInterrupts: true) { fsync(directory.rawValue) }
                             _ = try fileCall(retryingInterrupts: true) { fcntl(file.rawValue, F_FULLFSYNC) }

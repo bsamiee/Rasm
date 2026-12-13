@@ -47,8 +47,7 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
 
         public init(
             curvature: CGFloat = 0.45, minimumCurvature: CGFloat = 0.05, orthogonalCornerRadius: CGFloat = 8, lineWidth: CGFloat = 1.5, minimumLineWidth: CGFloat = 0.5,
-            selectedLineWidthMinimum: CGFloat? = nil, selectedLineWidthIncrement: CGFloat = 0.5, minimumHitWidth: CGFloat = 12, hitWidthMultiplier: CGFloat = 4,
-            selectedDashPattern: [CGFloat]? = nil
+            selectedLineWidthMinimum: CGFloat? = nil, selectedLineWidthIncrement: CGFloat = 0.5, minimumHitWidth: CGFloat = 12, hitWidthMultiplier: CGFloat = 4, selectedDashPattern: [CGFloat]? = nil
         ) {
             self.minimumCurvature = minimumCurvature.isFinite && minimumCurvature > 0 ? minimumCurvature : 0.05
             self.curvature = curvature.isFinite ? max(self.minimumCurvature, curvature) : max(self.minimumCurvature, 0.45)

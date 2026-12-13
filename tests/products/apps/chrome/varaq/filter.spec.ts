@@ -29,10 +29,7 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
     });
 
     await context.route('https://other-win.example/', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Other Window</title>' }));
-    const [otherPage] = await Promise.all([
-        context.waitForEvent('page'),
-        worker.evaluate(() => browser.windows.create({ url: 'https://other-win.example/', focused: false })),
-    ]);
+    const [otherPage] = await Promise.all([context.waitForEvent('page'), worker.evaluate(() => browser.windows.create({ url: 'https://other-win.example/', focused: false }))]);
     await expect(otherPage).toHaveTitle('Other Window');
 
     await page.goto(fixtures.url('/'));
@@ -47,9 +44,9 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
         await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText(expectedTitle);
     };
 
-    const otherWindow = panel.getByText('Other Window', { exact: true });
-    await expect(otherWindow).toHaveCount(1);
-
+    await checkScope('Other Window', 'Other Window');
+    await query.fill('/w Other Window');
+    await expect(panel.locator('.empty')).toBeVisible();
     await checkScope('cafe', 'Café Espresso Guide');
     await expect(panel.locator('.card[aria-selected="true"] mark.match')).toHaveText(/café/iu);
     await checkScope('h:roast', 'Café Espresso Guide');
@@ -61,9 +58,7 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
     await checkScope('/z', 'Sleeping Archive');
     await checkScope('/c', 'Archived Report');
 
-    await query.fill('/w');
-    await expect(otherWindow).toHaveCount(0);
-    await expect(panel.getByText('Café Espresso Guide', { exact: true })).toHaveCount(1);
+    await checkScope('/w cafe', 'Café Espresso Guide');
 });
 
 it('shows zero-shift overflow counters and pages cleanly across more than 5 tabs', async ({ page, fixtures, openSite, openOverlay }) => {

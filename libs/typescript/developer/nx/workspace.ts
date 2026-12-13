@@ -69,7 +69,7 @@ const findManifest = flow(
 
 const isContained = (relativePath: string): boolean => relativePath === '' || (!isAbsolute(relativePath) && !posix.isAbsolute(relativePath) && relativePath !== '..' && !relativePath.startsWith('../') && !relativePath.startsWith('..\\'));
 
-const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/+$/u, '') || '.';
+const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/u, '') || '.';
 
 const ancestors = (at: string): readonly string[] =>
     Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (path) => {
@@ -254,7 +254,7 @@ const NxWorkspace = {
                 { emitting: false, files: Array.empty<string>(), seen: seen.union(new Set([configAbs])) },
                 (held, refAbs) => (held.seen.has(refAbs) ? held : visits.combine(held, visit(refAbs, held.seen))),
             );
-            return { ...references, emitting: (!(own?.files?.length === 0 && own.include === undefined) && !Option.contains(noEmit, true)) || references.emitting, files: [configAbs, ...chain.map(([at]) => at), ...references.files] };
+            return { ...references, emitting: ((own?.files?.length !== 0 || own.include !== undefined) && !Option.contains(noEmit, true)) || references.emitting, files: [configAbs, ...chain.map(([at]) => at), ...references.files] };
         };
         const { emitting, files } = existsSync(config) ? visit(config, new Set()) : { emitting: false, files: [config] };
         const [sources, installed] = Array.partition(Array.dedupe(files), (file) => Result.liftPredicate(relativize(workspaceRoot, file), isWorkspacePath, () => file));
@@ -325,7 +325,7 @@ const NxWorkspace = {
             const { workspaceRoot, file, specifiers, loaded, generated } = input;
             const scanned = Array.isReadonlyArrayEmpty(loaded) ? [] : findImports({ [library.name]: loaded.map((at) => join(workspaceRoot, at)) }).flatMap((imported) => [...imported.staticImportExpressions, ...imported.dynamicImportExpressions].map((specifier) => [specifier, imported.file] as const));
             const found = [...specifiers.map((specifier) => [specifier, join(workspaceRoot, file)] as const), ...scanned]
-                .filter(([specifier, from]) => !specifier.startsWith('#') && !(generated !== undefined && isContained(relative(generated.root, from)) && generated.names.some((name) => specifier === name || specifier.startsWith(`${name}/`))))
+                .filter(([specifier, from]) => !specifier.startsWith('#') && (generated === undefined || !isContained(relative(generated.root, from)) || !generated.names.some((name) => specifier === name || specifier.startsWith(`${name}/`))))
                 .flatMap(([specifier, from]) => Array.fromNullishOr(findManifest(specifier, from)));
             const installed = Array.dedupe(found).filter((at) => at.split(sep).includes('node_modules'));
             const [external, projects] = Array.partition(Array.dedupe(installed.map((at) => realpathSync(at))), (at) => {

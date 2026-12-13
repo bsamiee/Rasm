@@ -8,7 +8,13 @@ internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-extension Installation { package enum StateRestoration: Sendable { case system, discard, restore } }
+extension Installation {
+    package enum StateRestoration: Sendable {
+        case system
+        case discard
+        case restore
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,9 +22,7 @@ extension Installation {
     package func open(
         documents: [URL] = [], stateRestoration: StateRestoration = .discard, configure: (NSWorkspace.OpenConfiguration) -> Void = { _ in }
     ) async throws(ApplicationError) -> RunningApplication {
-        _ = try documents.filter(\.isFileURL).map { document throws(ApplicationError) in
-            try ApplicationError.catching { try document.checkResourceIsReachable() }
-        }
+        _ = try documents.filter(\.isFileURL).map { document throws(ApplicationError) in try ApplicationError.catching { try document.checkResourceIsReachable() } }
         let configuration = NSWorkspace.OpenConfiguration()
         configure(configuration)
         configuration.allowsRunningApplicationSubstitution = false

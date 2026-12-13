@@ -101,21 +101,22 @@ extension CodeSignature {
     // --- [DYNAMIC_CODE]
 
     package static func running(of process: ProcessInstance) throws(ApplicationError) -> Running {
-        try inspecting(process, { token throws(ApplicationError) in try (guest(token), task(token)) }) { (running: (SecCode, SecTask)) throws(ApplicationError) in
-            let (code, task) = running
-            let identifier = try obtain { unsafe SecTaskCopySigningIdentifier(task, $0) }
-            let staticCode = try copy { unsafe SecCodeCopyStaticCode(code, [], $0) }
-            let information: CFDictionary = try copy { unsafe SecCodeCopySigningInformation(staticCode, [], $0) }
-            let flags = (information as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32 ?? 0
-            let location: CFURL = try copy { unsafe SecCodeCopyPath(staticCode, [], $0) }
-            return Running(identifier: identifier as String?, flags: SecCodeSignatureFlags(rawValue: flags), location: location as URL)
-        }
+        try inspecting(
+            process, { token throws(ApplicationError) in try (guest(token), task(token)) },
+            { (running: (SecCode, SecTask)) throws(ApplicationError) in
+                let (code, task) = running
+                let identifier = try obtain { unsafe SecTaskCopySigningIdentifier(task, $0) }
+                let staticCode = try copy { unsafe SecCodeCopyStaticCode(code, [], $0) }
+                let information: CFDictionary = try copy { unsafe SecCodeCopySigningInformation(staticCode, [], $0) }
+                let flags = (information as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32 ?? 0
+                let location: CFURL = try copy { unsafe SecCodeCopyPath(staticCode, [], $0) }
+                return Running(identifier: identifier as String?, flags: SecCodeSignatureFlags(rawValue: flags), location: location as URL)
+            })
     }
 
     package static func of(_ process: ProcessInstance, validating flags: SecCSFlags? = nil) throws(ApplicationError) -> Self? {
         try inspecting(process, guest) { code throws(ApplicationError) -> Self? in
-            try decode(
-                copy { unsafe SecCodeCopyStaticCode(code, [], $0) }, validity: flags.map { (flags: SecCSFlags) in reported { unsafe SecCodeCheckValidityWithErrors(code, flags, nil, $0) } })
+            try decode(copy { unsafe SecCodeCopyStaticCode(code, [], $0) }, validity: flags.map { (flags: SecCSFlags) in reported { unsafe SecCodeCheckValidityWithErrors(code, flags, nil, $0) } })
         }
     }
 
@@ -128,15 +129,13 @@ extension CodeSignature {
             switch reported({ unsafe SecCodeCheckValidityWithErrors(code, .strictValidate, nil, $0) }) {
             case (errSecSuccess, _): true
             case (errSecCSStaticCodeChanged, _): false
-            case let (status, error): throw .init(security: status, error: error)
+            case (let status, let error): throw .init(security: status, error: error)
             }
         }
     }
 
     package static func satisfies(_ process: ProcessInstance, requirement: OnDiskCodeRequirement, flags: SecCSFlags = .strictValidate) throws(ApplicationError) -> Bool {
-        try inspecting(process, guest) { code throws(ApplicationError) in
-            try evaluate(SecCodeCheckValidityWithOnDiskRequirement(code: code, flags: flags, requirement: requirement))
-        }
+        try inspecting(process, guest) { code throws(ApplicationError) in try evaluate(SecCodeCheckValidityWithOnDiskRequirement(code: code, flags: flags, requirement: requirement)) }
     }
 
     package static func satisfies(_ process: ProcessInstance, requirement: ProcessCodeRequirement) throws(ApplicationError) -> Bool {
@@ -147,8 +146,7 @@ extension CodeSignature {
                     case ConstraintError.taskIsNoLongerValid: .system(.noSuchProcess)
                     case let failure: ApplicationError(security: failure).reason
                     }
-                }
-            ) { try SecTaskValidateForRequirement(task: task, requirement: requirement) }
+                }, { try SecTaskValidateForRequirement(task: task, requirement: requirement) })
         }
     }
 
@@ -172,9 +170,13 @@ extension CodeSignature {
         _ process: ProcessInstance, _ handle: (audit_token_t) throws(ApplicationError) -> Handle, _ body: (Handle) throws(ApplicationError) -> Value
     ) throws(ApplicationError) -> Value {
         try process.read(exited: ApplicationError(.system(.noSuchProcess))) { () throws(ApplicationError) -> Value in
-            let token = try ApplicationError.catching(as: { (error: ProcessError) in switch error.reason { case .system(.noSuchProcess): .system(.noSuchProcess); default: .process(error) } }) {
-                () throws(ProcessError) in try process.auditToken()
-            }
+            let token = try ApplicationError.catching(
+                as: { (error: ProcessError) -> ApplicationError.Reason in
+                    switch error.reason {
+                    case .system(.noSuchProcess): .system(.noSuchProcess)
+                    default: .process(error)
+                    }
+                }, { () throws(ProcessError) in try process.auditToken() })
             return try body(handle(token))
         }
     }
@@ -193,7 +195,7 @@ extension CodeSignature {
     // --- [DECODING]
 
     private static func decode(_ code: SecStaticCode, validity: (result: OSStatus, error: CFError?)?) throws(ApplicationError) -> Self? {
-        try validity.map { (report: (result: OSStatus, error: CFError?)) throws(ApplicationError) in try verify(report) }
+        try verify(validity)
         let information: CFDictionary = try copy { signing in
             unsafe SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSContentInformation | kSecCSRequirementInformation), signing)
         }
@@ -209,22 +211,21 @@ extension CodeSignature {
             fields[kSecCodeInfoUnique as String] as? Data
         )
         return switch signed {
-        case let (identifier?, flags?, cdHashes?, uniqueHash?):
+        case (let identifier?, let flags?, let cdHashes?, let uniqueHash?):
             try Self(
                 identifier: identifier, teamIdentifier: fields[kSecCodeInfoTeamIdentifier as String] as? String,
                 bundleIdentifier: (fields[kSecCodeInfoPList as String] as? [String: Any])?[kCFBundleIdentifierKey as String] as? String, location: location as URL,
-                flags: SecCodeSignatureFlags(rawValue: flags), entitlements: Entitlements(values: decodeEntitlements(fields[kSecCodeInfoEntitlementsDict as String])),
-                cdHashes: cdHashes, uniqueHash: uniqueHash, designatedRequirement: requirement as String?,
-                certificates: (fields[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []).map(Certificate.init),
+                flags: SecCodeSignatureFlags(rawValue: flags), entitlements: Entitlements(values: decodeEntitlements(fields[kSecCodeInfoEntitlementsDict as String])), cdHashes: cdHashes,
+                uniqueHash: uniqueHash, designatedRequirement: requirement as String?, certificates: (fields[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []).map(Certificate.init),
                 notarizationTicket: fields[kSecCodeInfoStapledNotarizationTicket as String] as? Data)
         case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): nil
         }
     }
 
-    private static func verify(_ report: (result: OSStatus, error: CFError?)) throws(ApplicationError) {
-        switch report.result {
-        case errSecSuccess: ()
-        case let status: throw .init(security: status, error: report.error)
+    private static func verify(_ report: (result: OSStatus, error: CFError?)?) throws(ApplicationError) {
+        return switch report?.result {
+        case nil, errSecSuccess: ()
+        case let status?: throw .init(security: status, error: report?.error)
         }
     }
 

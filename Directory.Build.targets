@@ -112,7 +112,7 @@
         <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" Private="false" Condition="'@(_DirectMacOSRef)' != ''" />
         <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))" />
         <_DirectWindowsDesktopRef Remove="@(_DirectWindowsDesktopRef->WithMetadataValue('AdditionalReference', 'true'))" />
-        <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" />
+        <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" Exclude="@(Reference->'%(Filename)')" />
         <Reference Include="@(WindowsDesktopReference->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/%(Identity).dll')" Private="false" Condition="'@(_DirectWindowsDesktopRef)' != ''" />
     </ItemGroup>
 

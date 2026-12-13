@@ -68,13 +68,11 @@ extension ModuleError {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo))
-@attached(memberAttribute)
-@attached(extension, conformances: DomainError, ClassifyingError)
-public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) @attached(memberAttribute)
+@attached(extension, conformances: DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
 
-@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo))
-public macro ErrorStorage() = #externalMacro(module: "EncodingMacros", type: "ErrorStorageMacro")
+@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) public macro ErrorStorage() =
+    #externalMacro(module: "EncodingMacros", type: "ErrorStorageMacro")
 
 extension DomainError {
     public static func catching<Value: ~Copyable, Failure: Error>(as reason: (Failure) -> Reason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
@@ -89,11 +87,7 @@ extension DomainError {
 extension ClassifyingError {
     public init(_ error: any Error) { self = error as? Self ?? Self(Self.reason(classifying: error)) }
 
-    public static func catching<Value: ~Copyable>(_ body: () throws(any Error) -> Value) throws(Self) -> Value {
-        do { return try body() } catch { throw Self(error) }
-    }
+    public static func catching<Value: ~Copyable>(_ body: () throws(any Error) -> Value) throws(Self) -> Value { do { return try body() } catch { throw Self(error) } }
 
-    public static func catching<Value: ~Copyable>(_ body: () async throws(any Error) -> Value) async throws(Self) -> Value {
-        do { return try await body() } catch { throw Self(error) }
-    }
+    public static func catching<Value: ~Copyable>(_ body: () async throws(any Error) -> Value) async throws(Self) -> Value { do { return try await body() } catch { throw Self(error) } }
 }

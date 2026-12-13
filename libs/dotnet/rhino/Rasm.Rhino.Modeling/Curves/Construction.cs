@@ -19,10 +19,10 @@ public static class CurveConstruction {
     public static IO<NurbsCurveFit> CreateNurbsCurveFit(Curve curve, Interval domain, NurbsCurveFitParameters rebuildOptions)
         => from answered in Products.Of(() => (
             Curve.CreateNurbsCurveFit(curve, domain, rebuildOptions, out Line separation, out double source, out double fit), (Separation: separation, Source: source, Fit: fit)))
-        select new NurbsCurveFit(answered.Value, Conversions.Present(answered.Out.Separation),
-            from source in Conversions.Present(answered.Out.Source)
-            from fit in Conversions.Present(answered.Out.Fit)
-            select (Source: source, Fit: fit));
+           select new NurbsCurveFit(answered.Value, Conversions.Present(answered.Out.Separation),
+               from source in Conversions.Present(answered.Out.Source)
+               from fit in Conversions.Present(answered.Out.Fit)
+               select (Source: source, Fit: fit));
 
     // --- [RIBBONS]
 
@@ -31,47 +31,49 @@ public static class CurveConstruction {
             ? (curve.RibbonOffset(parameters.OffsetDistance, parameters.BlendRadius, parameters.OffsetLocation, parameters.OffsetPlaneVector3d, parameters.OffsetTolerance,
                 out Curve[] sections, out Surface[] ruled), (Rails: System.Array.Empty<Curve>(), Sections: sections, Surfaces: ruled))
             : (curve.RibbonOffset(parameters, out Curve[] rails, out Curve[] crossSections, out Brep[] breps), (Rails: rails, Sections: crossSections, Surfaces: (GeometryBase[])breps)))
-        from rails in Products.Many(() => answered.Out.Rails, required: false)
-        from sections in Products.Many(() => answered.Out.Sections, required: false)
-        from surfaces in Products.Many(() => answered.Out.Surfaces, required: false)
-        select new Ribbon(answered.Value, rails, sections, surfaces);
+           from rails in Products.Many(() => answered.Out.Rails, required: false)
+           from sections in Products.Many(() => answered.Out.Sections, required: false)
+           from surfaces in Products.Many(() => answered.Out.Surfaces, required: false)
+           select new Ribbon(answered.Value, rails, sections, surfaces);
 
     // --- [OFFSETS]
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<NurbsCurve> OffsetNormal(Tolerances tolerances, Surface surface, Curve curve, Law height, Spacing sampling)
         => (from converted in Products.Acquired(Native.WithGeometry([curve], () => Conversions.Required(curve.ToNurbsCurve())))
-         from path in Products.Of(() => converted)
-         from stations in IO.lift(height.Sampling(sampling).Along(tolerances, path))
-         let interior = stations.Filter(station => station.Parameter > path.Domain.T0 && station.Parameter < path.Domain.T1)
-         let heights = (Parameter: path.Domain.T0, Normalized: 0d).Cons(interior).Add((Parameter: path.Domain.T1, Normalized: 1d))
-             .Map(station => new rasm_rhino_radius_spline_data { t = station.Parameter, distance = height.At(station.Normalized) }).Strict()
-         from offset in Native.Made<NurbsCurve>(nameof(OffsetNormal), [surface, path], (_, made) => {
-             fixed (rasm_rhino_radius_spline_data* first = heights.AsSpan())
-                 return NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface),
-                     (void*)Interop.NativeGeometryConstPointer(path), first, (nuint)heights.Count, (void**)made);
-         })
-         select offset).Bracket();
+            from path in Products.Of(() => converted)
+            from stations in IO.lift(height.Sampling(sampling).Along(tolerances, path))
+            let interior = stations.Filter(station => station.Parameter > path.Domain.T0 && station.Parameter < path.Domain.T1)
+            let heights = (Parameter: path.Domain.T0, Normalized: 0d).Cons(interior).Add((Parameter: path.Domain.T1, Normalized: 1d))
+                .Map(station => new rasm_rhino_radius_spline_data { t = station.Parameter, distance = height.At(station.Normalized) }).Strict()
+            from offset in Native.Made<NurbsCurve>(nameof(OffsetNormal), [surface, path], (_, made) => {
+                fixed (rasm_rhino_radius_spline_data* first = heights.AsSpan())
+                    return NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface),
+                        (void*)Interop.NativeGeometryConstPointer(path), first, (nuint)heights.Count, (void**)made);
+            })
+            select offset).Bracket();
 
     // --- [TANGENCY]
 
     public static Fin<Circle> TangentCircle(Curve first, CurveAddress nearFirst, Curve second, CurveAddress nearSecond)
         => from circle in (CurveEvaluation.Resolve(first, nearFirst), CurveEvaluation.Resolve(second, nearSecond)).Apply((t1, t2) => Circle.TryFitCircleTT(first, second, t1, t2)).As()
-        from valid in Fault.Unless(circle.IsValid, RhinoReason.Declined, circle)
-        select circle;
+           from valid in Fault.Unless(circle.IsValid, RhinoReason.Declined, circle)
+           select circle;
 
     public static Fin<Circle> TangentCircle(Curve first, CurveAddress nearFirst, Curve second, CurveAddress nearSecond, Curve third, CurveAddress nearThird)
         => from circle in (CurveEvaluation.Resolve(first, nearFirst), CurveEvaluation.Resolve(second, nearSecond), CurveEvaluation.Resolve(third, nearThird))
             .Apply((t1, t2, t3) => Circle.TryFitCircleTTT(first, second, third, t1, t2, t3)).As()
-        from valid in Fault.Unless(circle.IsValid, RhinoReason.Declined, circle)
-        select circle;
+           from valid in Fault.Unless(circle.IsValid, RhinoReason.Declined, circle)
+           select circle;
 
     // --- [JOINS]
 
     public static IO<Curve> Joined(Tolerances tolerances, Seq<Curve> pieces, bool preserveDirection)
-        => from joined in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute, preserveDirection))
-        from single in IO.lift(Fault.Unless(joined.Count is 1, RhinoReason.Declined, joined.Count).Map(_ => joined[0]))
-        select single;
+        => Products.Acquired(Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute, preserveDirection)))
+            .Bind(static joined => IO.lift(joined switch {
+                [var only] => Fin.Succ(only),
+                _ => Fault.Of(RhinoReason.Declined, joined.Count),
+            })).BracketFail();
 
     // --- [CHAMFERS]
 
@@ -86,21 +88,20 @@ public static class CurveConstruction {
             select chamfered);
 
     private static Fin<Unit> Reseated(Curve curve, double last, double share)
-        => from seam in CurveMeasure.Length.Resolve(curve, double.Lerp(curve.GetLength(new Interval(curve.Domain.T0, last)), curve.GetLength(), share))
-        from changed in Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam)
-        select changed;
+        => CurveMeasure.Length.Resolve(curve, double.Lerp(curve.GetLength(new Interval(curve.Domain.T0, last)), curve.GetLength(), share))
+            .Bind(seam => Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam));
 
     private static Fin<Seq<Interval>> Cuts(Curve curve, Seq<double> corners, double before, double after) {
         Seq<Interval> spans = corners.Map(corner => curve.GetLength(new Interval(curve.Domain.T0, corner))).Map(at => new Interval(at - before, at + after)).Strict();
         Seq<Interval> edges = 0d.Cons(spans.Map(static span => span.T1)).Zip(spans.Map(static span => span.T0).Add(curve.GetLength()), static (start, end) => new Interval(start, end)).Strict();
-        return from apart in Products.Each(edges, static (edge, index) => Fault.Unless(edge.T0 < edge.T1, RhinoReason.OutOfRange, edge, index))
-               from cuts in Products.Each(spans, (span, _) => (CurveMeasure.Length.Resolve(curve, span.T0), CurveMeasure.Length.Resolve(curve, span.T1)).Apply(static (start, end) => new Interval(start, end)).As())
-               select cuts;
+        return Products.Each(edges, static (edge, index) => Fault.Unless(edge.T0 < edge.T1, RhinoReason.OutOfRange, edge, index))
+            .Bind(_ => Products.Each(spans, (span, _) =>
+                (CurveMeasure.Length.Resolve(curve, span.T0), CurveMeasure.Length.Resolve(curve, span.T1)).Apply(static (start, end) => new Interval(start, end)).As()));
     }
 
     private static IO<Curve> Cut(Tolerances tolerances, Curve curve, Seq<Interval> cuts)
         => from pieces in Products.Many(() => curve.Split(cuts.Bind(static cut => Seq(cut.T0, cut.T1))))
-        from lines in Products.Many(() => cuts.Map(cut => new LineCurve(curve.PointAt(cut.T0), curve.PointAt(cut.T1))))
-        from joined in Joined(tolerances, pieces.Filter(piece => !cuts.Exists(cut => cut.IncludesParameter(piece.Domain.Mid))) + lines.Map(static line => (Curve)line), preserveDirection: true)
-        select joined;
+           from lines in Products.Many(() => cuts.Map(cut => new LineCurve(curve.PointAt(cut.T0), curve.PointAt(cut.T1))))
+           from joined in Joined(tolerances, pieces.Filter(piece => !cuts.Exists(cut => cut.IncludesParameter(piece.Domain.Mid))) + lines.Map(static line => (Curve)line), preserveDirection: true)
+           select joined;
 }

@@ -87,9 +87,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         let body = tcx.hir_body(held.body).value;
                         let direct = body.hir_id == expr.hir_id
                             || matches!(body.kind, ExprKind::Block(block, _)
-                            if block.expr.is_some_and(|tail| tail.hir_id == expr.hir_id) || block.stmts.iter().any(|step| {
-                                matches!(step.kind, StmtKind::Expr(value) | StmtKind::Semi(value) if value.hir_id == expr.hir_id)
-                            }));
+                                if tcx.hir_parent_iter(expr.hir_id).find(|(_, parent)| !matches!(parent, Node::Stmt(_))).is_some_and(|(parent, _)| parent == block.hir_id));
                         direct
                             && get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).is_some_and(|(callee, parameter)| {
                                 bounds_of(tcx, callee, parameter).filter_map(|bound| tcx.fn_trait_kind_from_def_id(bound.def_id())).eq([ty::ClosureKind::FnOnce])

@@ -7,13 +7,13 @@ type Value = string | { readonly [name: string]: Value };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ESCAPED = /\\(?<escaped>.)/gu;
-const TOKEN = /\/(?<name>(?:\\.|[^\s\\/{}[\]<>])*)|(?<open>\{)|(?<close>\})|\[\s*\d+(?<bytes>[\da-f\s]*)\]|<\s*\d+(?<bytes>[\da-f\s]*)>|\((?<text>(?:\\.|[^\\)])*)\)|(?<word>[^\s/{}[\]()<>]+)|(?<invalid>\S)/giu;
+const TOKEN = /(?<token>\/(?<name>(?:\\.|[^\s\\/{}[\]<>])*)|(?<open>\{)|(?<close>\})|\[\s*\d+(?!\d)(?<bytes>[\da-f\s]*)\]|<\s*\d+(?!\d)(?<bytes>[\da-f\s]*)>|\((?<text>(?:\\.|[^\\)])*)\)|(?<word>[^\s/{}[\]()<>]+)|(?<invalid>\S))\s*/giuy;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Dictionary = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {
-        decode: SchemaGetter.transformEffect((text: string) => Effect.fromResult(entries(text.matchAll(TOKEN), 'eof')).pipe(Effect.mapError((detail) => new SchemaIssue.InvalidValue({ message: `Illustrator dictionary: ${detail}` }, text)))),
+        decode: SchemaGetter.transformEffect((text: string) => Effect.fromResult(entries(text.trimStart().matchAll(TOKEN), 'eof')).pipe(Effect.mapError((detail) => new SchemaIssue.InvalidValue({ message: `Illustrator dictionary: ${detail}` }, text)))),
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
@@ -36,7 +36,7 @@ const entries = (tokens: Iterator<RegExpExecArray, undefined>, end: 'eof' | 'bra
                                       done: false,
                                       value:
                                           name === undefined || value === undefined || value['close'] !== undefined || value['invalid'] !== undefined
-                                              ? Result.fail(`${head[0]} stands where a /name and its value belong`)
+                                              ? Result.fail(`${head.groups?.['token'] ?? head[0]} stands where a /name and its value belong`)
                                               : Result.map(
                                                     value['open'] === undefined ? Result.succeed<Value>(value['bytes']?.replaceAll(/\s/gu, '') ?? (value['text'] ?? value['name'])?.replaceAll(ESCAPED, '$<escaped>') ?? value['word'] ?? '') : entries(tokens, 'brace'),
                                                     (parsed) => [name.replaceAll(ESCAPED, '$<escaped>'), parsed] as const,

@@ -53,7 +53,7 @@ public final class TurnQueue<Key: Hashable & Sendable>: Sendable {
             }
         }
         switch queued {
-        case nil: break
+        case nil: ()
         case let waiter?:
             try await withTaskCancellationHandler { () async throws(CancellationError) in
                 try await waiter.wait()
@@ -66,13 +66,13 @@ public final class TurnQueue<Key: Hashable & Sendable>: Sendable {
 
     private func release(for key: Key) {
         let next = state.withLock { held in
-            held.index(forKey: key).flatMap { index in
-                let next = held.values[index].popFirst()
-                switch next {
-                case .some: break
-                case nil: held.remove(at: index)
+            held.index(forKey: key).flatMap { index -> ContinuationSlot<Void, CancellationError>? in
+                switch held.values[index].popFirst() {
+                case let next?: return next
+                case nil:
+                    held.remove(at: index)
+                    return nil
                 }
-                return next
             }
         }
         next?.resolve(.success(()))

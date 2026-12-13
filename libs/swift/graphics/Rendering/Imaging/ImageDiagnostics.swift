@@ -1,3 +1,4 @@
+internal import Color
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 
@@ -80,7 +81,7 @@ public enum ImageScope: Sendable {
     }
 
     public static func histogram(
-        from source: any MTLTexture, into target: any MTLTexture, binsPerStop: Int32, luminance: SIMD3<Float> = SIMD3(0.2126, 0.7152, 0.0722)
+        from source: any MTLTexture, into target: any MTLTexture, binsPerStop: Int32, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat
     ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
         try RenderingError.require(binsPerStop > 0 && target.height == 1, .parameters)

@@ -1,38 +1,48 @@
+public import CasePaths
 public import Encoding
 public import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct SearchError: EncodableCause, Equatable, LocalizedError {
-    public enum Reason: String, Encodable, Equatable, Sendable {
-        private enum CodingKeys: String, CodingKey { case tag = "_tag" }
+public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedError {
+    public struct Limits: Equatable, Sendable {
+        public var nearest: Int
+        public var candidates: Int
 
-        case missing = "Missing"
-        case ambiguous = "Ambiguous"
-
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encodeField(rawValue, forKey: .tag)
+        public init(nearest: Int = 8, candidates: Int = 100) {
+            self.nearest = max(0, nearest)
+            self.candidates = max(0, candidates)
         }
+    }
+
+    @CasePathable @TaggedEncodable(cases: .capitalized) public enum Reason: Equatable, Sendable {
+        case missing
+        case ambiguous
     }
 
     private enum CodingKeys: String, CodingKey {
         case tag = "_tag"
-        case reason, subject, query, candidates, message
+        case reason
+        case subject
+        case query
+        case candidates
+        case message
     }
 
-    private static let limits = (nearest: 8, candidates: 100)
+    public static var errorDomain: String { "SearchError" }
 
     public let reason: Reason
     public let subject: String
     public let query: String?
     public let candidates: [String]
+    public let limits: Limits
 
-    public init(subject: String, reason: Reason = .missing, query: String? = nil, candidates: [String] = []) {
+    public init(subject: String, reason: Reason = .missing, query: String? = nil, candidates: [String] = [], limits: Limits = Limits()) {
         self.reason = reason
         self.subject = subject
         self.query = query
         self.candidates = candidates
+        self.limits = limits
     }
 
     public var errorDescription: String? {
@@ -54,13 +64,13 @@ public struct SearchError: EncodableCause, Equatable, LocalizedError {
         }
         switch (candidates.first, wanted) {
         case (nil, _): return refused
-        case (_?, nil): return "\(refused), candidates: \(listing(candidates.prefix(Self.limits.candidates), count: candidates.count))"
+        case (_?, nil): return "\(refused), candidates: \(listing(candidates.prefix(limits.candidates), count: candidates.count))"
         case (_?, let text?):
             let matcher = SearchMatcher(text, locale: locale)
-            let nearest = SearchMatcher.rankedEntries(candidates, limit: Self.limits.nearest) { candidate in matcher.score(title: candidate).map { (candidate, $0) } }
+            let nearest = SearchMatcher.rankedEntries(candidates, limit: limits.nearest) { candidate in matcher.score(title: candidate).map { (candidate, $0) } }
             switch (nearest.entries.first, candidates.count) {
             case (_?, _): return "\(refused), nearest: \(listing(nearest.entries[...], count: nearest.count))"
-            case (nil, ...Self.limits.nearest): return "\(refused), candidates: \(listing(candidates[...], count: candidates.count))"
+            case (nil, ...limits.nearest): return "\(refused), candidates: \(listing(candidates[...], count: candidates.count))"
             case (nil, _): return "\(refused), none of \(candidates.count) candidates is near"
             }
         }
@@ -78,11 +88,13 @@ public struct SearchError: EncodableCause, Equatable, LocalizedError {
         try fields.encodeField(message, forKey: .message)
     }
 
-    public static func single<Match>(_ matches: [Match], subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
+    public static func single<Match>(
+        _ matches: [Match], subject: String, query: String?, candidates: @autoclosure () -> [String], limits: Limits = Limits(), named: (Match) -> String
+    ) -> Result<Match, Self> {
         switch (matches.first, matches.count) {
         case (.some(let match), 1): .success(match)
-        case (.none, _): .failure(Self(subject: subject, reason: .missing, query: query, candidates: candidates()))
-        case (.some, _): .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named)))
+        case (.none, _): .failure(Self(subject: subject, reason: .missing, query: query, candidates: candidates(), limits: limits))
+        case (.some, _): .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named), limits: limits))
         }
     }
 }

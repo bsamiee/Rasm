@@ -20,7 +20,7 @@ const SCAN = { copies: ['1', '4', '16'] } as const;
 const PLANS = ['typescript', 'cpp'] as const;
 const RUNS = { short: 30, long: 10 } as const;
 const PROJECTS = /'--projects=(?<projects>[^']*)'/u;
-const COMMAND_ROW = /^\s+\("(?<command>\w+)", "/gmu;
+const COMMAND_ROW = /^[^\S\r\n\u2028\u2029]+\("(?<command>\w+)", "/gmu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -197,9 +197,7 @@ const suites = {
                                     counted,
                                     Effect.fnUntraced(function* ({ copies, projects, repeats }) {
                                         yield* repeats ? Effect.fail(NxError.of({ _tag: 'Mismatch', field: `batches at copies ${copies}`, expected: 'each project once per batch', actual: 'a repeated project' }, name)) : Effect.void;
-                                        yield* base.projects > 0 && projects * base.copies === base.projects * copies
-                                            ? Effect.void
-                                            : Effect.fail(NxError.of({ _tag: 'Mismatch', field: `projects at copies ${copies}`, expected: `${(base.projects / base.copies) * copies}`, actual: `${projects}` }, name));
+                                        yield* base.projects > 0 && projects * base.copies === base.projects * copies ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: `projects at copies ${copies}`, expected: `${(base.projects / base.copies) * copies}`, actual: `${projects}` }, name));
                                     }),
                                     { discard: true },
                                 );

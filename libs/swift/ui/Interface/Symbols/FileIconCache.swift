@@ -1,5 +1,5 @@
 internal import AppKit
-internal import Caching
+internal import Containers
 public import Foundation
 internal import SwiftUI
 public import UniformTypeIdentifiers
@@ -60,7 +60,7 @@ public struct FileIconRules: Hashable, Sendable {
 
     // --- [RESOLUTION]
 
-    package func icon(for contentType: UTType, folderState: FolderState? = nil, filename: String? = nil) -> SymbolSource? {
+    func icon(for contentType: UTType, folderState: FolderState? = nil, filename: String? = nil) -> SymbolSource? {
         let named = filename.flatMap { name in folderState.flatMap { folders[name]?.icon(for: $0) } ?? filenames[name] }
         let exact = named ?? types[contentType]
         return exact ?? bestSupertypeMatch(for: contentType) ?? folderState.flatMap { defaultFolder?.icon(for: $0) }
@@ -73,14 +73,14 @@ public struct FileIconRules: Hashable, Sendable {
     }
 }
 
-package enum FileIconRequest: Hashable, Sendable {
+enum FileIconRequest: Hashable, Sendable {
     case contentType(UTType)
     case file(URL, contentType: UTType)
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package actor FileIconCache {
+actor FileIconCache {
     // --- [IDENTITY]
 
     private struct FileRevision: Hashable, Sendable {
@@ -104,12 +104,12 @@ package actor FileIconCache {
     private var pending: [CacheKey: Task<SymbolSource, Never>] = [:]
     private let nativeResolver: @Sendable (FileIconRequest) -> SymbolSource
 
-    package init(capacity: Int = 256, nativeResolver: @escaping @Sendable (FileIconRequest) -> SymbolSource = FileIconCache.defaultNativeResolver) {
+    init(capacity: Int = 256, nativeResolver: @escaping @Sendable (FileIconRequest) -> SymbolSource = FileIconCache.defaultNativeResolver) {
         entries = BoundedCache(capacity: capacity)
         self.nativeResolver = nativeResolver
     }
 
-    package nonisolated static func defaultNativeResolver(_ request: FileIconRequest) -> SymbolSource {
+    nonisolated static func defaultNativeResolver(_ request: FileIconRequest) -> SymbolSource {
         let image: NSImage =
             switch request {
             case .contentType(let type): NSWorkspace.shared.icon(for: type)
@@ -120,18 +120,18 @@ package actor FileIconCache {
 
     // --- [LOOKUP]
 
-    package var capacity: Int { entries.capacity }
+    var capacity: Int { entries.capacity }
 
-    package var count: Int { entries.count }
+    var count: Int { entries.count }
 
-    package func clear() {
+    func clear() {
         entries.removeAll()
         pending.removeAll()
     }
 
-    package func cachedIcon(for contentType: UTType) -> SymbolSource? { entries.touch(CacheKey(request: .contentType(contentType), revision: nil)) }
+    func cachedIcon(for contentType: UTType) -> SymbolSource? { entries.touch(CacheKey(request: .contentType(contentType), revision: nil)) }
 
-    package func icon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
+    func icon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
         let type = folderState != nil && !contentType.conforms(to: .directory) ? .folder : contentType
         return switch rules.icon(for: type, folderState: folderState) {
         case let override?: override
@@ -139,7 +139,7 @@ package actor FileIconCache {
         }
     }
 
-    package func icon(for url: URL, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
+    func icon(for url: URL, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
         let metadata = await Self.readMetadata(for: url)
         let type = metadata?.type ?? (url.hasDirectoryPath ? .folder : UTType(filenameExtension: url.pathExtension) ?? .item)
         let isDirectory = metadata?.isDirectory ?? type.conforms(to: .directory)

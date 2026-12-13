@@ -20,7 +20,7 @@ public struct SubmissionRetentions: Sendable {
 
     public init() {}
 
-    func validateDevice(_ device: any MTLDevice, label: String) throws(RenderingError) {
+    func validateDevice(_ device: any MTLDevice) throws(RenderingError) {
         let resources = chain(allocations, viewResources).lazy.compactMap(\.owningDevice)
         let textureDevices = memorylessTextures.lazy.map(\.device)
         let pipelineDevices = chain(computePipelines.lazy.map(\.device), renderPipelines.lazy.map(\.device))
@@ -121,6 +121,14 @@ public struct RecordingResidency: ~Copyable, ~Sendable {
 public final class ResidencyLedger: Sendable {
     // --- [CONSTANTS]
 
+    public struct Configuration: Equatable, Sendable {
+        public var initialCapacity: Int
+
+        public static let standard = Self()
+
+        public init(initialCapacity: Int = 64) { self.initialCapacity = max(initialCapacity, 0) }
+    }
+
     public static let maximumQueueResidencySets = 32
     private static let internalQueueSetCount = 2
 
@@ -155,7 +163,11 @@ public final class ResidencyLedger: Sendable {
     private let state: Mutex<State>
     private let pendingReleaseCount = Atomic<Int>(0)
 
-    public init(device: any MTLDevice, queue: any MTL4CommandQueue, initialCapacity: Int = 64) throws(RenderingError) {
+    public convenience init(device: any MTLDevice, queue: any MTL4CommandQueue, configuration: Configuration) throws(RenderingError) {
+        try self.init(device: device, queue: queue, initialCapacity: configuration.initialCapacity)
+    }
+
+    public init(device: any MTLDevice, queue: any MTL4CommandQueue, initialCapacity: Int = Configuration.standard.initialCapacity) throws(RenderingError) {
         switch ObjectIdentifier(queue.device) {
         case ObjectIdentifier(device): ()
         default: throw .init(.unmet(.sameDevice))
@@ -213,7 +225,7 @@ public final class ResidencyLedger: Sendable {
                     case let victim?: queue.removeResidencySet(held.attachedSets.remove(at: victim).value.residencySet)
                     case nil: throw .init(.unmet(.capacity(Self.internalQueueSetCount + held.attachedSets.count + 1, limit: Self.maximumQueueResidencySets)))
                     }
-                default: break
+                default: ()
                 }
                 held.attachedSets[identifier] = attachment
                 queue.addResidencySet(attachment.residencySet)

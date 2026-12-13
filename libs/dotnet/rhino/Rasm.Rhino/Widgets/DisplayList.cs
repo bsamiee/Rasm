@@ -729,12 +729,10 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
             pointers.Span[at] = at < kept.Count && crossings[at].Keeps(kept[at]) ? 0 : crossings[at].Pointer;
         rasm_rhino_display_list rows = _header;
         using SpanOwner<MemoryHandle> pins = SpanOwner<MemoryHandle>.Allocate(All.Length, AllocationMode.Clear);
-        try
-        {
+        try {
             for (int at = 0; at < All.Length; at++)
                 pins.Span[at] = All[at].Pinned(ref rows);
-            fixed (nint* geometry = pointers.Span)
-            {
+            fixed (nint* geometry = pointers.Span) {
                 rows.pools[(int)rasm_rhino_display_pool.geometries] = new rasm_rhino_span { data = geometry, count = (nuint)crossings.Count };
                 rasm_rhino_status status = prior.IsSome
                     ? NativeMethods.rasm_rhino_display_list_define(session, *list, &rows)
@@ -742,8 +740,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
                 GC.KeepAlive(_lowering.Crossings);
                 return status;
             }
-        } finally
-        {
+        } finally {
             foreach (ref MemoryHandle pin in pins.Span)
                 pin.Dispose();
         }

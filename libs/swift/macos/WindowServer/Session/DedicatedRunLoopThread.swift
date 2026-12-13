@@ -1,6 +1,7 @@
 internal import Concurrency
 @unsafe @preconcurrency package import CoreFoundation
 package import Foundation
+internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -17,7 +18,10 @@ package import Foundation
     }
 
     deinit {
-        _ = port.map(CFMachPortInvalidate)
+        switch port {
+        case let port?: CFMachPortInvalidate(port)
+        case nil: ()
+        }
         CFRunLoopRemoveSource(runLoop, source, mode)
         CFRunLoopWakeUp(runLoop)
     }
@@ -46,6 +50,44 @@ package final class DedicatedRunLoopThread: Sendable {
     package func stop() { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
 }
 
+package enum RunLoopPool {
+    // --- [CONFIGURATION]
+
+    package struct Configuration: Equatable, Sendable {
+        package static let standard = Self()
+
+        package let accessibilityWorkerLanes: Int
+
+        package init(accessibilityWorkerLanes: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8)) {
+            self.accessibilityWorkerLanes = max(1, accessibilityWorkerLanes)
+        }
+    }
+
+    // --- [SHARED_LANES]
+
+    package static let eventTap = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
+    package static let notifications = DedicatedRunLoopThread(name: "WindowServer.notifications", qualityOfService: .userInitiated)
+    package static let accessibilityObservers = DedicatedRunLoopThread(name: "WindowServer.ax.observers", qualityOfService: .userInitiated)
+
+    private static let workerLanes = Mutex<[Int: DedicatedRunLoopThread]>([:])
+
+    package static func accessibilityWorker(for pid: pid_t, configuration: Configuration = .standard) -> DedicatedRunLoopThread {
+        let count = configuration.accessibilityWorkerLanes
+        let slot = Int(UInt64(bitPattern: Int64(pid)) % UInt64(count))
+        return workerLanes.withLock { lanes in
+            switch lanes[slot] {
+            case let existing?: existing
+            case nil:
+                {
+                    let created = DedicatedRunLoopThread(name: "WindowServer.ax.worker.\(slot)", qualityOfService: .userInitiated)
+                    lanes[slot] = created
+                    return created
+                }()
+            }
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CFRunLoop {
@@ -56,7 +98,9 @@ extension CFRunLoop {
 
     package func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
         let outcome: Result<Value, Failure> =
-            CFRunLoopGetCurrent() === self ? Result(catching: work) : BlockingSlot<Result<Value, Failure>>.wait { deliver in perform { deliver(Result(catching: work)) } }
+            CFRunLoopGetCurrent() === self
+            ? Result(catching: work)
+            : BlockingSlot<Result<Value, Failure>>.wait { deliver in perform { deliver(Result(catching: work)) } }
         return try outcome.get()
     }
 }

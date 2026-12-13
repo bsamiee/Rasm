@@ -68,7 +68,7 @@ class Dialect extends Data.Class<{
     }
 
     exposed(parts: readonly WordPart[]): readonly { readonly quoted: DblQuoted; readonly within: (CmdSubst | ParamExp)['type'] }[] {
-        return this.options.braceexpand && !(this.supports('parameterQuotes') && this.supports('commandQuotes')) ? parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts.flatMap((inner) => expose(inner, this)) : [])) : [];
+        return this.options.braceexpand && (!this.supports('parameterQuotes') || !this.supports('commandQuotes')) ? parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts.flatMap((inner) => expose(inner, this)) : [])) : [];
     }
 
     alias(name: string, command: boolean): Option.Option<string> {

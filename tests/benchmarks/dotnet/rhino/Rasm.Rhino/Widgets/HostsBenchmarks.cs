@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
@@ -28,7 +29,7 @@ public class HostsBenchmarks {
         _document = RhinoBenchHost.OpenDocument();
         _host = new WidgetHost.Overlay { Document = Some(_document) };
         _grid = WidgetFixtures.Gridlines(Primitives);
-        _expected = DigestValidator.RequireNonZeroDigest($"show-{Primitives}", Digest(Show()));
+        _expected = DigestValidator.RequireNonZeroDigest(Label, Digest(Show()));
     }
 
     [Benchmark]
@@ -40,7 +41,7 @@ public class HostsBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual($"show-{Primitives}", _expected, Digest(Show()));
+            DigestValidator.RequireEqual(Label, _expected, Digest(Show()));
             _ = DisplayBenchHarness.RequireCleanAudit(ProceduralFixtures.Required(_document), nameof(HostsBenchmarks));
         } finally {
             _ = RhinoBenchHost.OnUiThread(() => _scope?.Dispose());
@@ -49,7 +50,9 @@ public class HostsBenchmarks {
     }
 
     private ulong Digest(BoundingBox bounds) {
-        DigestValidator.Require($"show-{Primitives}-extent", bounds.IsValid && bounds.Max.X >= Primitives - 1);
+        DigestValidator.Require(Label, bounds.IsValid && bounds.Contains(Point3d.Origin) && bounds.Contains(new Point3d(Primitives - 1, 1d, 0d)));
         return DigestValidator.HashSpan([bounds.Min, bounds.Max]);
     }
+
+    private string Label => string.Create(CultureInfo.InvariantCulture, $"show-{Primitives}");
 }

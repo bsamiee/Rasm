@@ -7,8 +7,6 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEADLINES = { Effect: ['timeout', 'timeoutOption', 'timeoutOrElse'] };
-const TRANSPARENT = { Effect: ['as', 'asVoid', 'map', 'mapError', 'tap'] };
 const OPTIONS = new Map([
     ['fs/promises', new Map([['readFile', 1]])],
     [
@@ -41,16 +39,6 @@ const requestSignal = (sourceCode: SourceCode, input: ESTree.Node | undefined, s
     return isUrl ? null : inherited;
 };
 
-const deadline = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
-    const next = Pipes.next(sourceCode, node);
-    const callee = Nodes.head(next?.callee);
-    const options = next?.callee.type === 'CallExpression' ? next.callee.arguments[0] : next?.rest[0];
-    const duration = Members.is(sourceCode, callee, { Effect: ['timeoutOrElse'] }) ? Scopes.property(sourceCode, options, 'duration') : options;
-    const value = Scopes.value(sourceCode, duration)?.value;
-    const indefinite = value === Infinity || value === 'Infinity' || Members.is(sourceCode, Scopes.origin(sourceCode, duration), { Duration: ['infinity'] });
-    return (Members.is(sourceCode, callee, DEADLINES) && !indefinite) || (next !== undefined && Members.is(sourceCode, callee, TRANSPARENT) && deadline(sourceCode, next.node));
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const requireAbortSignal = Rule.make(import.meta.url, {
@@ -68,7 +56,7 @@ const requireAbortSignal = Rule.make(import.meta.url, {
                 const slot = bridge?.arguments[0];
                 const evaluate = Scopes.origin(sourceCode, slot);
                 const body = Nodes.isCallable(evaluate) ? evaluate : Scopes.origin(sourceCode, Scopes.property(sourceCode, slot, 'try'));
-                const timed = bridge !== undefined && deadline(sourceCode, bridge);
+                const timed = bridge !== undefined && Pipes.cancellation(sourceCode, bridge) === 'timeout';
                 const parameter = Nodes.isCallable(body) ? body.params.find((held) => held.type !== 'Identifier' || held.name !== 'this') : undefined;
                 const given = parameter?.type === 'RestElement' ? parameter.argument : parameter;
                 const binding = given?.type === 'AssignmentPattern' ? given.left : given;

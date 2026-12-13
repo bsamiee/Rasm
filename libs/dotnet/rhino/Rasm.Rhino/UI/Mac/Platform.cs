@@ -49,8 +49,7 @@ internal sealed class AppKitPlatform : IHostPlatform {
         => IO.lift(() => Optional(control as CommonControl).Iter(common => {
             (float size, bool bold) = (common.Font.Size, common.Font.Bold);
             ref Font? cached = ref CollectionsMarshal.GetValueRefOrAddDefault(_faces, (size, bold), out _);
-            if (cached is { } available)
-            {
+            if (cached is { } available) {
                 common.Font = available;
                 return;
             }

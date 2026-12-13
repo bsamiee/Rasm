@@ -193,7 +193,7 @@ package final class FrameWriter: Sendable {
         }
         let uncertain = try attributes.map { attribute throws(WindowServerError) in try write(attribute, target) }.contains(true)
         let observed = try attributes.isEmpty ? before : accessor.frame(windowID, pid)
-        return try settle(observed, against: target, placement: placement, windowID: windowID, verifying: policy.verifyReadBack || uncertain) { frame throws(WindowServerError) in
+        return try settle(observed, against: target, placement: placement, verifying: policy.verifyReadBack || uncertain) { frame throws(WindowServerError) in
             let refused = try write(.position, frame)
             return (try accessor.frame(windowID, pid), refused)
         }
@@ -208,7 +208,7 @@ package final class FrameWriter: Sendable {
                     return try Self.localWindow(request.windowID).map { window throws(WindowServerError) -> CGRect in
                         let coordinates = CGAffineTransform.quartzToAppKit
                         window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
-                        return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, windowID: request.windowID, verifying: policy.verifyReadBack)
+                        return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, verifying: policy.verifyReadBack)
                         { frame in
                             window.setFrameOrigin(frame.applying(coordinates).origin)
                             return (window.frame.applying(coordinates), false)
@@ -300,7 +300,7 @@ package final class FrameWriter: Sendable {
     }
 
     private func settle(
-        _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, windowID: CGWindowID, verifying: Bool,
+        _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, verifying: Bool,
         move: (CGRect) throws(WindowServerError) -> (observed: CGRect?, uncertain: Bool)
     ) throws(WindowServerError) -> CGRect {
         let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > self.policy.readBackTolerance || abs(lhs.y - rhs.y) > self.policy.readBackTolerance }
@@ -346,7 +346,7 @@ package final class FrameWriter: Sendable {
                 } : pid
         }
         switch fallbackPID {
-        case nil: break
+        case nil: ()
         case let pid?:
             let serial: ProcessSerial =
                 switch driver.serial(pid) {

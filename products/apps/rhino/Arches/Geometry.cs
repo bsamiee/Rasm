@@ -1,6 +1,5 @@
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Units;
-using Rasm.Rhino.Modeling;
 using Rasm.Rhino.Modeling.Curves;
 using Rasm.Rhino.Modeling.Intersections;
 using Rasm.Rhino.Modeling.Solids;
@@ -66,15 +65,13 @@ internal abstract partial record Intrados {
         private Fin<Seq<Seq<ArchArc>>> Offsets(double length, Seq<double> rings) => Products.Each(rings, (ring, _) => ArchArc.Offset(Enclosure, ring / length));
 
         private static IO<Curve> Line(Tolerances tolerances, ArchFrame frame, Seq<ArchArc> arcs)
-            => from segments in Products.Many(() => arcs.Map(arc => double.Sign(arc.Sweep) switch {
+            => Products.Acquired(Products.Many(() => arcs.Map(arc => double.Sign(arc.Sweep) switch {
                 var turn => (turn * (arc.Start - arc.Center).Phase) switch {
                     var angle => (Curve)new ArcCurve(new Arc(
                         new Circle(new Plane(frame.At(arc.Center), frame.Plane.XAxis, turn * frame.Plane.YAxis), arc.Radius * frame.Length),
                         new Interval(angle, angle + double.Abs(arc.Sweep)))),
                 },
-            }))
-               from line in CurveConstruction.Joined(tolerances, segments, preserveDirection: true)
-               select line;
+            }))).Bind(segments => CurveConstruction.Joined(tolerances, segments, preserveDirection: true)).Bracket();
     }
 
     public sealed record Conic(Func<ArchFrame, IO<NurbsCurve>> Drawn) : Intrados {
@@ -89,9 +86,8 @@ internal abstract partial record Intrados {
         public override Fin<Unit> Fits(double length, Seq<double> rings) => unit;
 
         private static IO<Curve> Offset(Tolerances tolerances, ArchFrame frame, Curve half, double ring)
-            => from pieces in Products.Many(() => half.Offset(frame.At(new(-1d, 1d)), frame.Plane.Normal, ring, tolerances.Absolute, CurveOffsetCornerStyle.None))
-               from line in CurveConstruction.Joined(tolerances, pieces, preserveDirection: true)
-               select line;
+            => Products.Acquired(Products.Many(() => half.Offset(frame.At(new(-1d, 1d)), frame.Plane.Normal, ring, tolerances.Absolute, CurveOffsetCornerStyle.None)))
+                .Bind(pieces => CurveConstruction.Joined(tolerances, pieces, preserveDirection: true)).Bracket();
     }
 }
 
@@ -164,16 +160,16 @@ internal static class ArchGeometry {
     // --- [STONES]
 
     private static IO<Curve> Voussoir(Tolerances tolerances, Curve soffit, Curve back)
-        => from lower in Bed(soffit.PointAtStart, back.PointAtStart)
-           from upper in Bed(soffit.PointAtEnd, back.PointAtEnd)
-           from outline in CurveConstruction.Joined(tolerances, Seq(soffit, back, lower, upper), preserveDirection: false)
-           select outline;
+        => (from startBed in use(Bed(soffit.PointAtStart, back.PointAtStart))
+            from endBed in use(Bed(soffit.PointAtEnd, back.PointAtEnd))
+            from outline in CurveConstruction.Joined(tolerances, Seq(soffit, back, startBed, endBed), preserveDirection: false)
+            select outline).Bracket();
 
     private static IO<Curve> CrownVoussoir(Tolerances tolerances, Plane plane, Curve soffit, Curve back)
-        => from bed in Bed(soffit.PointAtStart, back.PointAtStart)
-           from mirrored in Products.Each(Seq(soffit, back, bed).Map(curve => Mirrored(plane, curve)))
-           from outline in CurveConstruction.Joined(tolerances, Seq(soffit, back, bed) + mirrored, preserveDirection: false)
-           select outline;
+        => (from bed in use(Bed(soffit.PointAtStart, back.PointAtStart))
+            from mirrored in Products.Acquired(Products.Each(Seq(soffit, back, bed).Map(curve => Mirrored(plane, curve))))
+            from outline in CurveConstruction.Joined(tolerances, Seq(soffit, back, bed) + mirrored, preserveDirection: false)
+            select outline).Bracket();
 
     private static IO<Curve> Bed(Point3d soffit, Point3d back) => Products.Of<Curve>(() => new LineCurve(soffit, back));
 }

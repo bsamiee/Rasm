@@ -5,7 +5,8 @@ import { CloudEvent } from '#/event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HEADER_VALUE = /^[ \t]*(?:"(?<quoted>(?:[\t !#-[\]-~\u{80}-\u{10FFFF}]|\\[\t -~\u{80}-\u{10FFFF}])*)"|(?!")(?<plain>.*?))[ \t]*$/su;
+const HEADER_WHITESPACE = /^[ \t]+|(?<![ \t])[ \t]+$/gu;
+const QUOTED_STRING = /^"(?<quoted>(?:[\t !#-[\]-~\u{80}-\u{10FFFF}]|\\[\t -~\u{80}-\u{10FFFF}])*)"$/u;
 const QUOTED_PAIR = /\\(?<char>.)/gsu;
 const PERCENT_UNSAFE = /[^!#$&-~]+/gu;
 const STRUCTURED = /^application\/cloudevents(?<batched>-batch)?\+./u;
@@ -77,13 +78,13 @@ class ProtocolBinding extends Data.Class<{
 
     #decodeValue(name: string, value: unknown): Result.Result<unknown, CloudEventError> {
         return Match.value({ raw: value, values: this.values }).pipe(
-            Match.when({ raw: Predicate.isString, values: 'Percent' }, ({ raw }) =>
-                Option.fromUndefinedOr(HEADER_VALUE.exec(raw)?.groups).pipe(
-                    Option.map(({ quoted, plain = '' }) => quoted?.replaceAll(QUOTED_PAIR, '$<char>') ?? plain),
+            Match.when({ raw: Predicate.isString, values: 'Percent' }, ({ raw }) => {
+                const trimmed = raw.replaceAll(HEADER_WHITESPACE, '');
+                return (trimmed.startsWith('"') ? Option.map(Option.fromUndefinedOr(QUOTED_STRING.exec(trimmed)?.groups?.['quoted']), (quoted) => quoted.replaceAll(QUOTED_PAIR, '$<char>')) : Option.some(trimmed)).pipe(
                     Result.fromOption(CloudEventError.from({ _tag: 'Malformed' }, name)),
                     Result.flatMap((text) => Result.try({ try: () => decodeURIComponent(text), catch: CloudEventError.from({ _tag: 'Malformed' }, name) })),
-                ),
-            ),
+                );
+            }),
             Match.when({ raw: Predicate.isString }, ({ raw }) => Result.succeed(raw)),
             Match.when({ values: 'Native' }, ({ raw }) => Result.succeed(raw)),
             Match.orElse(() => Result.fail(CloudEventError.of({ _tag: 'Malformed' }, name))),

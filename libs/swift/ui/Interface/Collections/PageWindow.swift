@@ -116,22 +116,25 @@ public struct PageIndicator: View {
     @Binding private var page: Int
     private let count: Int
     private let axis: Axis
+    private let maxVisibleIndicators: Int
 
     @Environment(\.theme) private var theme
 
-    public init(page: Binding<Int>, pageCount: Int, axis: Axis = .horizontal) {
+    public init(page: Binding<Int>, pageCount: Int, axis: Axis = .horizontal, maxVisibleIndicators: Int = 7) {
         _page = page
         count = pageCount
         self.axis = axis
+        self.maxVisibleIndicators = max(1, maxVisibleIndicators)
     }
 
     public var body: some View {
         switch count {
         case ...1: EmptyView()
         default:
+            let controls = theme.controls
             let current = min(max(page, 1), count)
-            let length = min(7, count)
-            let first = min(max(current - length / 2, 1), (count - length + 1))
+            let length = min(maxVisibleIndicators, count)
+            let first = min(max(current - length / 2, 1), count - length + 1)
             let last = first + (length - 1)
             let clipped = Set([first, last]).subtracting([1, count])
 
@@ -139,14 +142,16 @@ public struct PageIndicator: View {
                 ForEach(first...last, id: \.self) { number in
                     let diameter: CGFloat =
                         switch number {
-                        case current: 9
-                        case _ where clipped.contains(number): 4
-                        default: 7
+                        case current: controls.pageIndicatorActiveDiameter
+                        case _ where clipped.contains(number): controls.pageIndicatorClippedDiameter
+                        default: controls.pageIndicatorInactiveDiameter
                         }
                     Button {
                         page = number
                     } label: {
-                        Circle().fill(number == current ? theme.colors.accent : theme.colors.secondary).frame(width: diameter, height: diameter).frame(width: 22, height: 22).contentShape(.rect)
+                        Circle().fill(number == current ? theme.colors.accent : theme.colors.secondary).frame(width: diameter, height: diameter).frame(
+                            width: controls.pageIndicatorHitTarget, height: controls.pageIndicatorHitTarget
+                        ).contentShape(.rect)
                     }.buttonStyle(.plain).accessibilityLabel(Text("Page \(number) of \(count)", bundle: .module)).accessibilityAddTraits(number == current ? .isSelected : [])
                 }
             }.accessibilityElement(children: .contain)

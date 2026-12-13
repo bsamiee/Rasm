@@ -140,8 +140,8 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
                 onDrag?(transition)
             }
         ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }
-        .accessibilityElement(children: .ignore).accessibilityLabel(port.title.map(Text.init) ?? Text("Port", bundle: .module)).accessibilityValue(Text(port.direction.label)).accessibilityAddTraits(
-            port.isConnected || selected ? .isSelected : [])
+            .accessibilityElement(children: .ignore).accessibilityLabel(port.title.map(Text.init) ?? Text("Port", bundle: .module)).accessibilityValue(Text(port.direction.label))
+            .accessibilityAddTraits(port.isConnected || selected ? .isSelected : [])
 
         switch (pendingConnection, onConnect, onAction) {
         case (let pending?, let connect?, _):

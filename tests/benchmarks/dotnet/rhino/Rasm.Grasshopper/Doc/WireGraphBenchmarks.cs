@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using QuikGraph;
 using Rasm.Benchmarking;
@@ -45,12 +46,12 @@ public class WireGraphBenchmarks {
         Ladder ladder = ProceduralFixtures.Required(_ladder);
         WireGraph graph = Of();
         Seq<Seq<Guid>> layers = ProceduralFixtures.Required(_graph).Layers();
-        DigestValidator.Require($"wires-{Components}-graph", graph.Graph.VertexCount == Components && graph.Graph.EdgeCount == DocFixtures.Wires(Components));
-        DigestValidator.Require($"wires-{Components}-layers", layers.Count == DocFixtures.Depth(Components) + 2
+        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"wires-{Components}-graph"), graph.Graph.VertexCount == Components && graph.Graph.EdgeCount == DocFixtures.Wires(Components));
+        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"wires-{Components}-layers"), layers.Count == DocFixtures.Depth(Components) + 2
             && layers.Head.Exists(first => first == Seq(ladder.Head.InstanceId))
             && layers.Last.Exists(last => last == Seq(ladder.Tail.InstanceId))
             && layers.Tail.Init.ForAll(static layer => layer.Count == DocFixtures.Width));
-        DigestValidator.Require($"wires-{Components}-redundant", Redundant() is [var shortcut] && (shortcut.Source, shortcut.Target) == (ladder.Head.InstanceId, ladder.Tail.InstanceId));
+        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"wires-{Components}-redundant"), Redundant() is [var shortcut] && (shortcut.Source, shortcut.Target) == (ladder.Head.InstanceId, ladder.Tail.InstanceId));
         return unit;
     }
 }

@@ -6,12 +6,29 @@ public import Subprocess
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Configuration {
-    public static let outputByteLimit = 1 << 20
+    // --- [CONFIGURATION]
+
+    public struct OutputLimits: Equatable, Sendable {
+        public var outputBytes: Int
+        public var errorBytes: Int
+
+        public init(outputBytes: Int = 1 << 20, errorBytes: Int = 1 << 20) {
+            self.outputBytes = max(0, outputBytes)
+            self.errorBytes = max(0, errorBytes)
+        }
+    }
+
+    public static let defaultOutputLimits = OutputLimits()
+    public static let outputByteLimit = defaultOutputLimits.outputBytes
 
     // --- [OUTPUT]
 
+    public func text(within timeout: Duration? = nil, limits: OutputLimits) async throws(ProcessError) -> String {
+        try await run(input: .none, output: .string(limit: limits.outputBytes), error: .string(limit: limits.errorBytes), within: timeout) { _ in }.standardOutput
+    }
+
     public func text(within timeout: Duration? = nil, limit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit) async throws(ProcessError) -> String {
-        try await run(input: .none, output: .string(limit: max(0, limit)), error: .string(limit: max(0, errorLimit)), within: timeout) { _ in }.standardOutput
+        try await text(within: timeout, limits: OutputLimits(outputBytes: limit, errorBytes: errorLimit))
     }
 
     public func lines<Value: Sendable>(
@@ -36,27 +53,6 @@ extension Configuration {
 
     // --- [EXECUTION]
 
-    @discardableResult public func launch() async throws(ProcessError) -> ProcessIdentifier {
-        try ProcessError.checkCancellation()
-        let started = Deferred<Result<ProcessIdentifier, ProcessError>>()
-        let monitor = Task {
-            let ran = await Result { () async throws(ProcessError) in
-                try await ProcessError.catching {
-                    _ = try await Subprocess.run(self, input: .none, output: .discarded, error: .discarded) { process in started.resolve(.success(process.processIdentifier)) }
-                }
-            }
-            switch ran {
-            case .success: break
-            case .failure(let error): started.resolve(.failure(error))
-            }
-        }
-        return try await withTaskCancellationHandler { () async throws(ProcessError) in
-            try await ProcessError.catching(as: { _ in .cancelled }) { () async throws(CancellationError) in try await started.wait() }.get()
-        } onCancel: {
-            monitor.cancel()
-        }
-    }
-
     @discardableResult public func run<Input: InputProtocol, Output: OutputProtocol, ErrorOutput: ErrorOutputProtocol, Value: Sendable>(
         input: Input, output: Output, error: ErrorOutput, accepting accepts: ((TerminationStatus) -> Bool)? = nil, renderStandardError: ((ErrorOutput.OutputType) -> String)? = nil,
         body: (Execution<Input, Output, ErrorOutput>) async throws(ProcessError) -> Value
@@ -77,8 +73,7 @@ extension Configuration {
     }
 
     package static func execute<Value>(
-        executable: Executable, accepting accepts: ((TerminationStatus) -> Bool)? = nil,
-        _ spawn: () async throws(ProcessError) -> (status: TerminationStatus, standardError: String, value: Value)
+        executable: Executable, accepting accepts: ((TerminationStatus) -> Bool)? = nil, _ spawn: () async throws(ProcessError) -> (status: TerminationStatus, standardError: String, value: Value)
     ) async throws(ProcessError) -> Value {
         try ProcessError.checkCancellation()
         let outcome = await Result(catching: spawn)

@@ -135,8 +135,9 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                 Text(item.title).font(theme.typography.caption).lineLimit(1)
             }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(highlighted ? activeFill.swiftUIColor : .clear, in: Capsule())
                 .contentShape(.interaction, Capsule())
-        }.buttonStyle(.plain).disabled(!item.isEnabled).accessibilityAddTraits(highlighted ? .isSelected : []).scaleEffect(highlighted && motionPolicy.permitsSpatialMotion ? appearance.highlightScale : 1)
-            .motionAnimation(.micro, value: highlighted)
+        }.buttonStyle(.plain).disabled(!item.isEnabled).accessibilityAddTraits(highlighted ? .isSelected : []).scaleEffect(
+            highlighted && motionPolicy.permitsSpatialMotion ? appearance.highlightScale : 1
+        ).motionAnimation(.micro, value: highlighted)
     }
 
     private func centerHub(highlighted: RadialMenuItem<ID>?) -> some View {

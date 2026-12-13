@@ -93,7 +93,7 @@ public enum RovingFocus: Sendable {
         return switch (anchor, axis) {
         case (nil, _): items.first?.id
         case (.some, nil): nil
-        case let (anchor?, axis?):
+        case (let anchor?, let axis?):
             items.lazy.filter { item in item.id != current }.compactMap { item -> (id: ID, score: CGFloat)? in
                 let dx = item.frame.midX - anchor.midX
                 let dy = item.frame.midY - anchor.midY

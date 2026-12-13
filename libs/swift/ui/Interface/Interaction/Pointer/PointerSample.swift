@@ -1,9 +1,9 @@
 public import AppKit
 public import CoreGraphics
+internal import Desktop
 public import Foundation
 public import Pointer
 public import SwiftUI
-internal import Desktop
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -181,7 +181,13 @@ private struct AuxiliaryButtonHold: ViewModifier {
         content.gesture(
             AuxiliaryButtonRecognizer(
                 button: button, make: { NSPressGestureRecognizer(target: nil, action: nil) }, buttonMask: \.buttonMask, setting: \.minimumPressDuration, value: minimumDuration,
-                acceptsSetting: minimumDuration.map { $0.isFinite && $0 >= 0 } ?? true, perform: { state in HoldPhase(recognizerState: state).map { tracker.receive($0, perform: perform) } })
+                acceptsSetting: minimumDuration.map { $0.isFinite && $0 >= 0 } ?? true,
+                perform: { state in
+                    switch HoldPhase(recognizerState: state) {
+                    case let phase?: tracker.receive(phase, perform: perform)
+                    case nil: break
+                    }
+                })
         ).onDisappear { tracker.receive(.cancelled, perform: perform) }
     }
 }

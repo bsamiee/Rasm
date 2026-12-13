@@ -1,7 +1,19 @@
 public import CoreFoundation
 public import SwiftUI
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct ReadableFormMetrics: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var maxWidth: CGFloat
+
+    public init(maxWidth: CGFloat = 680) { self.maxWidth = maxWidth.isFinite && maxWidth > 0 ? maxWidth : 680 }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var readableFormMetrics: ReadableFormMetrics = .standard }
 
 extension Set {
     public subscript(contains member: Element) -> Bool {
@@ -12,7 +24,7 @@ extension Set {
 
 extension GroupBoxStyle where Self == CardGroupBoxStyle { public static func card(tier: SurfaceTier = .opaque(.raisedSurface)) -> Self { Self(tier: tier) } }
 
-extension FormStyle where Self == ReadableFormStyle { public static func readable(maxWidth: CGFloat = 680) -> Self { Self(maxWidth: maxWidth) } }
+extension FormStyle where Self == ReadableFormStyle { public static func readable(maxWidth: CGFloat? = nil) -> Self { Self(maxWidth: maxWidth) } }
 
 extension LabeledContentStyle where Self == AdaptiveLabeledContentStyle { public static var adaptive: Self { Self() } }
 
@@ -40,11 +52,13 @@ public struct CardGroupBoxStyle: GroupBoxStyle {
 }
 
 public struct ReadableFormStyle: FormStyle {
-    let maxWidth: CGFloat
+    let maxWidth: CGFloat?
 
     @Environment(\.theme) private var theme
+    @Environment(\.readableFormMetrics) private var formMetrics
 
     public func makeBody(configuration: Configuration) -> some View {
+        let resolvedMaxWidth = maxWidth.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? formMetrics.maxWidth
         VStack(alignment: .leading, spacing: theme.spacing.section) {
             ForEach(sections: configuration.content) { section in
                 VStack(alignment: .leading, spacing: theme.spacing.xs) {
@@ -53,7 +67,7 @@ public struct ReadableFormStyle: FormStyle {
                     section.footer.font(theme.typography.footnote).foregroundStyle(theme.colors.secondary)
                 }
             }
-        }.frame(maxWidth: maxWidth, alignment: .leading).frame(maxWidth: .infinity)
+        }.frame(maxWidth: resolvedMaxWidth, alignment: .leading).frame(maxWidth: .infinity)
     }
 }
 
@@ -101,6 +115,7 @@ public struct DividedStack<Content: View>: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.colorSchemeContrast) private var contrast
 
     public init(axis: Axis = .vertical, spacing: CGFloat? = nil, @ContentBuilder content: () -> Content) {
         self.axis = axis
@@ -110,10 +125,11 @@ public struct DividedStack<Content: View>: View {
 
     public var body: some View {
         let gap = spacing ?? theme.spacing.item
+        let hairline = hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)
         let (layout, width, height): (AnyLayout, CGFloat?, CGFloat?) =
             switch axis {
-            case .vertical: (AnyLayout(VStackLayout(alignment: .leading, spacing: gap)), nil, pixelLength)
-            case .horizontal: (AnyLayout(HStackLayout(spacing: gap)), pixelLength, nil)
+            case .vertical: (AnyLayout(VStackLayout(alignment: .leading, spacing: gap)), nil, hairline)
+            case .horizontal: (AnyLayout(HStackLayout(spacing: gap)), hairline, nil)
             }
 
         Group(subviews: content) { subviews in

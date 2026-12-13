@@ -6,9 +6,9 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import Hosting
+internal import JSONRPC
 internal import Logging
 internal import Processes
-internal import RPC
 internal import Subprocess
 internal import System
 
@@ -28,7 +28,7 @@ actor CodexClient {
     private let locations: FileLocations
     private let environment: [Environment.Key: String]
     private let logger = Logger(label: String(reflecting: CodexClient.self))
-    private var servers: [URL: (connection: RPCConnection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, identity: AccountIdentity?)] = [:]
+    private var servers: [URL: (connection: Connection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, identity: AccountIdentity?)] = [:]
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
         self.locations = locations
@@ -91,7 +91,7 @@ actor CodexClient {
         await withTaskCancellationShield { await homes.async.forEach { await stopServer($0) } }
         let (saved, identity): (Data, AccountIdentity) =
             switch try CodexAuthFile.read(in: incoming) {
-            case let (data, identity?)? where identity.isSameAccount(as: account.identity): (data, identity)
+            case (let data, let identity?)? where identity.isSameAccount(as: account.identity): (data, identity)
             case .some((_, .some)): throw AccountError(.signInRequired(.openAI, .otherAccount))
             case .some((_, nil)), nil: throw AccountError(.signInRequired(.openAI, .missing))
             }
@@ -100,7 +100,7 @@ actor CodexClient {
         case let current? where current.isSameAccount(as: account.identity): return current
         default:
             switch (active, outgoing) {
-            case (let (data, current?)?, let outgoing?) where current.isSameAccount(as: outgoing.identity): try await data.write(to: CodexAuthFile.file(in: locations.codexHome(outgoing.id)))
+            case ((let data, let current?)?, let outgoing?) where current.isSameAccount(as: outgoing.identity): try await data.write(to: CodexAuthFile.file(in: locations.codexHome(outgoing.id)))
             case (nil, nil): break
             case (.some((_, nil)), _): throw AccountError(.unmanagedActiveLogin)
             default: throw AccountError(.activeAccountChanged(.openAI))
@@ -155,7 +155,7 @@ actor CodexClient {
         let login = try CodexAuthFile.read(in: locations.codexHome(id))
         switch (login, Task.isCancelled) {
         case (_, true): throw AccountError(.cancelled)
-        case (let (data, identity?)?, false) where identity.isSameAccount(as: account.identity):
+        case ((let data, let identity?)?, false) where identity.isSameAccount(as: account.identity):
             switch destination {
             case activeHome: _ = try self.identity(at: destination, matching: account.identity)
             default: break
@@ -189,7 +189,7 @@ actor CodexClient {
             async let profile = connection.request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: false), returning: CodexProtocol.AccountRead.self)
             let report = try await connection.request(
                 .accountRateLimitsRead, params: CodexProtocol.RateLimitsReadParams(excludeResetCreditDetails: true), returning: CodexProtocol.AccountRateLimits.self)
-            let info = try? await profile
+            let info = await Result { () async throws(AccountError) in try await profile }[case: \.success]
             let current = try self.identity(at: home, matching: account.identity)
             return (info?.enrich(current) ?? current, try report.usage(identity: current, observedAt: Date()))
         }
@@ -199,27 +199,33 @@ actor CodexClient {
 
     func shutdown() async { await withTaskCancellationShield { await Array(servers.keys).async.forEach { await stopServer($0) } } }
 
-    private func connection(for home: URL) async throws(AccountError) -> RPCConnection<CodexProtocol.Method, AccountError> {
+    private func resolveExecutable() async throws(AccountError) -> FilePath {
+        switch await Result({ () async throws(SubprocessError) in try await Executable.name("codex").resolveExecutablePath(in: .custom(environment)) }) {
+        case .success(let path): return path
+        case .failure(let error) where error.code == .executableNotFound:
+            let package = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.desktopBundleIdentifier).flatMap(Bundle.init(url:))?.url(forResource: "codex-cli", withExtension: nil)
+            switch (package, try package?.appending(path: "codex-package.json").contents()) {
+            case (let package?, let data?): return package.appending(path: try AccountError.catching { try JSONDecoder().decode(CodexPackage.self, from: data).entrypoint }).filePath
+            default: throw AccountError(.notInstalled(.openAI))
+            }
+        case .failure(let error): throw AccountError(.openAI, child: ProcessError(.subprocess(error)))
+        }
+    }
+
+    private func connection(for home: URL) async throws(AccountError) -> Connection<CodexProtocol.Method, AccountError> {
         let identity = try CodexAuthFile.read(in: home)?.identity
         switch servers[home] {
         case let server? where server.identity == identity && !server.connection.isClosed: return server.connection
         default: await stopServer(home)
         }
-        let executable: FilePath
-        do throws(SubprocessError) { executable = try await Executable.name("codex").resolveExecutablePath(in: .custom(environment)) } catch  where error.code == .executableNotFound {
-            let package = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.desktopBundleIdentifier).flatMap(Bundle.init(url:))?.url(forResource: "codex-cli", withExtension: nil)
-            switch (package, try package?.appending(path: "codex-package.json").contents()) {
-            case let (package?, data?): executable = package.appending(path: try AccountError.catching { try JSONDecoder().decode(CodexPackage.self, from: data).entrypoint }).filePath
-            default: throw AccountError(.notInstalled(.openAI))
-            }
-        } catch { throw AccountError(.openAI, child: ProcessError(.subprocess(error))) }
+        let executable = try await resolveExecutable()
         try home.createDirectory()
         let excluded: Set<Environment.Key> = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"]
         let invocation = Configuration(
             executable: .path(executable), arguments: ["app-server"],
             environment: .custom(environment.filter { key, _ in !key.rawValue.hasPrefix("CODEX_") && !excluded.contains(key) }).updating(["CODEX_HOME": home.filePath.string]),
             platformOptions: .session(shutDownWithin: .seconds(2)))
-        let ready = Deferred<Result<RPCConnection<CodexProtocol.Method, AccountError>, AccountError>>()
+        let ready = Deferred<Result<Connection<CodexProtocol.Method, AccountError>, AccountError>>()
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
             let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
             do throws(ProcessError) {
@@ -232,20 +238,20 @@ actor CodexClient {
                             }
                         } catch { logger.error("codex app-server standard error read failed", error: error) }
                     }()
-                    await RPCConnection<CodexProtocol.Method, AccountError>.run(
+                    await Connection<CodexProtocol.Method, AccountError>.run(
                         reading: execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"]), bufferingPolicy: .unbounded).map { line in Data(line.utf8) },
                         writing: { line in _ = try await execution.standardInputWriter.write(line) }, timeout: .seconds(60),
-                        handler: { _, _ throws(RPCError) in throw RPCError(.refused(JSONRPCError(code: -32601, message: "Relay provides no agent tools"))) },
-                        failure: { failure in AccountError(AccountError.reason(classifying: failure)) }
-                    ) { connection in
-                        ready.resolve(
-                            await Result { () async throws(AccountError) in
-                                try await connection.request(.initialize, params: CodexProtocol.InitializeParams())
-                                try await connection.notify(.initialized)
-                                return connection
-                            })
-                        _ = await connection.waitUntilClosed()
-                    }
+                        handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(.refused(.init(code: -32601, message: "Relay provides no agent tools"))) },
+                        failure: { failure in AccountError(AccountError.reason(classifying: failure)) },
+                        { connection in
+                            ready.resolve(
+                                await Result { () async throws(AccountError) in
+                                    try await connection.request(.initialize, params: CodexProtocol.InitializeParams())
+                                    try await connection.notify(.initialized)
+                                    return connection
+                                })
+                            _ = await connection.waitUntilClosed()
+                        })
                     try await ProcessError.catching { try await execution.standardInputWriter.finish() }
                     await standardError
                 }.terminationStatus
@@ -255,7 +261,10 @@ actor CodexClient {
                     metadata: fields.merging(["status": "\(status, privacy: .public)", "stoppedByRelay": .stringConvertible(Task.isCancelled)]) { _, stated in stated })
             } catch { ready.resolve(.failure(AccountError(.openAI, child: error))) }
         }
-        switch await Result({ () async throws(AccountError) in try await AccountError.catching(as: { (_: CancellationError) in .cancelled }) { () async throws(CancellationError) in try await ready.wait() }.get() }) {
+        let outcome = await Result { () async throws(AccountError) in
+            try await AccountError.catching(as: { (_: CancellationError) in .cancelled }, { () async throws(CancellationError) in try await ready.wait() }).get()
+        }
+        switch outcome {
         case .success(let connection):
             servers[home] = (connection, task, identity)
             return connection

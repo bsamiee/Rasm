@@ -37,29 +37,33 @@ public static class MeshIntersections {
                 polylines, overlapped, merged)));
 
     public static IO<Seq<IntersectingMeshPair>> Pairs(Tolerances tolerances, Sets<Mesh> meshes, bool fast)
-        => IO.lift(env => Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, tolerances.MeshIntersection, fast, out IntersectingMeshPair[] pairs, textLog: null, env.Token)
-            ? Conversions.Rows(pairs)
-            : Seq<IntersectingMeshPair>());
+        => IO.lift(env => meshes.Operands switch {
+            var (first, second) => Intersection.MeshMeshPredicate(first, second, tolerances.MeshIntersection, fast, out IntersectingMeshPair[] pairs, textLog: null, env.Token)
+                ? Conversions.Rows(pairs)
+                : Seq<IntersectingMeshPair>(),
+        });
 
     public static IO<bool> Intersects(Tolerances tolerances, Sets<Mesh> meshes, bool fast)
-        => IO.lift(env => Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, tolerances.MeshIntersection, fast, textLog: null, env.Token));
+        => IO.lift(env => meshes.Operands switch {
+            var (first, second) => Intersection.MeshMeshPredicate(first, second, tolerances.MeshIntersection, fast, textLog: null, env.Token),
+        });
 
     public static IO<Seq<Option<MeshClash>>> Clashes(Seq<Mesh> setA, Seq<Mesh> setB, double distance, int maxEvents)
         => IO.lift(() => toSeq(MeshClash.Search(setA, setB, distance, maxEvents)).Map(static clash => Optional(clash.MeshA).Map(_ => clash)).Strict());
 
     private static IO<MeshCrossings> Crossed(Func<TextLog, CancellationToken, (bool Accepted, Polyline[] Polylines, Polyline[] Overlaps, Mesh? OverlapMesh)> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from crossed in (from log in use(static () => new TextLog())
-                         from answered in IO.lift(env => host(log, env.Token))
-                         select (Answer: answered, Log: log.ToString())).Bracket()
-        from accepted in Products.Accepted(() => crossed.Answer.Accepted, member, line)
-        from mesh in Products.Maybe(() => crossed.Answer.OverlapMesh, member, line)
-        select new MeshCrossings(Conversions.Rows(crossed.Answer.Polylines), Conversions.Rows(crossed.Answer.Overlaps), mesh, Conversions.Present(crossed.Log));
+                            from answered in IO.lift(env => host(log, env.Token))
+                            select (Answer: answered, Log: log.ToString())).Bracket()
+           from accepted in Products.Accepted(() => crossed.Answer.Accepted, member, line)
+           from mesh in Products.Maybe(() => crossed.Answer.OverlapMesh, member, line)
+           select new MeshCrossings(Conversions.Rows(crossed.Answer.Polylines), Conversions.Rows(crossed.Answer.Overlaps), mesh, Conversions.Present(crossed.Log));
 
     // --- [POINTS]
 
     public static IO<Seq<(Point3d Point, int Index)>> Points(Func<(Point3d[]? Points, int[]? Indices)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => from answered in IO.lift(call)
-        from rows in IO.lift((Conversions.Required(answered.Points, member: member, line: line), Conversions.Required(answered.Indices, member: member, line: line))
-            .Apply(static (points, indices) => toSeq(points).Zip(toSeq(indices), static (point, index) => (Point: point, Index: index)).Strict()).As())
-        select rows;
+        => IO.lift(call).Bind(answered => IO.lift((Conversions.Required(answered.Points, member: member, line: line), Conversions.Required(answered.Indices, member: member, line: line))
+            .Apply(static (points, indices) => (Points: points, Indices: indices)).As()
+            .Bind(held => Fault.Unless(held.Points.Length == held.Indices.Length, RhinoReason.Mismatched, (member, line))
+                .Map(_ => toSeq(held.Points.Zip(held.Indices)).Strict()))));
 }

@@ -142,7 +142,7 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
     await dismissOverlay(page);
 });
 
-it('sets data-incognito and tolerates unavailable sessions in split Incognito', async ({ context, fixtures, extension, openOverlay, dismissOverlay }) => {
+it('sets data-incognito and tolerates unavailable sessions in split Incognito', async ({ context, fixtures, extension, waitOverlay, dismissOverlay }) => {
     const worker = await extension.reload({ enableInIncognito: true });
     const incogWorkerPromise = context.waitForEvent('serviceworker', (candidate) => new URL(candidate.url()).host === extension.id && candidate !== worker);
     const opened = context.waitForEvent('page');
@@ -154,10 +154,14 @@ it('sets data-incognito and tolerates unavailable sessions in split Incognito', 
     await incognito.bringToFront();
     await expect.poll(() => incognitoWorker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe('');
 
-    const panel = await openOverlay(incognito, 'action');
+    await extension.act(incognito);
+    const panel = await waitOverlay(incognito);
     await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
     expect(await extension.evaluate(incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
+    const query = panel.getByRole('combobox');
+    await query.click();
     await incognito.keyboard.type('/c');
+    await expect(query).toHaveValue('/c');
     await expect(panel.locator('.empty')).toBeVisible();
     await dismissOverlay(incognito);
     await incognito.close();

@@ -29,15 +29,27 @@ private enum RaceOutcome<Value: Sendable, Failure: Error>: Sendable {
 }
 
 public struct Lockfile: Sendable {
-    public let url: URL
-    public let stale: Duration
-    public let update: Duration
+    public struct Policy: Equatable, Sendable {
+        public var stale: Duration
+        public var update: Duration
 
-    public init(_ url: URL, stale: Duration = .seconds(10), update: Duration? = nil) {
-        self.url = url
-        self.stale = stale
-        self.update = update ?? stale / 2
+        public init(stale: Duration = .seconds(10), update: Duration? = nil) {
+            self.stale = stale
+            self.update = update ?? stale / 2
+        }
     }
+
+    public let url: URL
+    public let policy: Policy
+    public var stale: Duration { policy.stale }
+    public var update: Duration { policy.update }
+
+    public init(_ url: URL, policy: Policy) {
+        self.url = url
+        self.policy = policy
+    }
+
+    public init(_ url: URL, stale: Duration = .seconds(10), update: Duration? = nil) { self.init(url, policy: Policy(stale: stale, update: update)) }
 
     public static func withLocks<Value: Sendable, Failure: Error>(
         _ lockfiles: [Self], within deadline: Duration = .zero, clock: some Clock<Duration> & Sendable = ContinuousClock(), wallClock: @escaping @Sendable () -> Date = { .now },
@@ -46,14 +58,13 @@ public struct Lockfile: Sendable {
         }, _ body: @escaping @Sendable () async throws(Failure) -> Value
     ) async throws(AggregateError<FileError>) -> (outcome: Result<Value, Failure>, released: AggregateError<FileError>?) {
         let paths = lockfiles.compactMap { lock in FilePath(lock.url) }
-        switch lockfiles.first(where: { lock in lock.update <= .zero || lock.update >= lock.stale || FilePath(lock.url) == nil }) {
-        case let invalid?: throw AggregateError(first: .init(.invalidPath(invalid.url)))
-        case nil: break
-        }
-        switch paths.count - Set(paths).count {
-        case 0: break
-        default: throw AggregateError(first: .init(.system(.invalidArgument, at: nil)))
-        }
+        let validation: Result<Void, AggregateError<FileError>> =
+            switch lockfiles.first(where: { lock in lock.update <= .zero || lock.update >= lock.stale || FilePath(lock.url) == nil }) {
+            case let invalid?: .failure(AggregateError(first: .init(.invalidPath(invalid.url))))
+            case nil where paths.count != Set(paths).count: .failure(AggregateError(first: .init(.system(.invalidArgument, at: nil))))
+            case nil: .success(())
+            }
+        try validation.get()
         let ordered = lockfiles.sorted { first, second in first.url.filePath.string < second.url.filePath.string }
         let holder = try await acquire(ordered, until: clock.now.advanced(by: deadline), clock: clock, wallClock: wallClock, releaseEvents: releaseEvents)
         let outcome: RaceOutcome<Value, Failure> =
@@ -85,7 +96,7 @@ public struct Lockfile: Sendable {
                 case .acquired(let locks): return Holder(locks)
                 case .blocked(let held, let target, let failure):
                     switch (release(held), failure.reason) {
-                    case let (released?, _): throw AggregateError(first: failure, remaining: released.errors)
+                    case (let released?, _): throw AggregateError(first: failure, remaining: released.errors)
                     case (nil, .alreadyLocked) where clock.now < ends:
                         do throws(FileError) {
                             try await target.waitForRelease(until: ends, clock: clock, wallClock: wallClock, releaseEvents: releaseEvents)
@@ -113,13 +124,13 @@ public struct Lockfile: Sendable {
     ) async throws(FileError) {
         let opened = try Lock.open(at: url)
         switch consume opened {
-        case nil: break
+        case nil: ()
         case let watched?:
             try await watched.closing(url) { descriptor async throws(FileError) in
                 let held = try FileError.catching(as: FileError.system(url.filePath)) { () throws(Errno) in try descriptor.stat() }
                 let remaining = Duration(held.st_mtim) + stale - .seconds(wallClock().timeIntervalSince1970)
                 switch remaining {
-                case ...Duration.zero: break
+                case ...Duration.zero: ()
                 default:
                     let wake = min(ends, clock.now.advanced(by: remaining))
                     let events = try FileError.catching(as: FileError.system(url.filePath)) { () throws(Errno) in try releaseEvents(descriptor) }
@@ -163,7 +174,7 @@ private struct Lock: Sendable {
 
     static func acquire(_ lockfile: Lockfile, now: Date) throws(FileError) -> Self {
         let url = lockfile.url
-        do throws(FileError) { return try create(url) } catch where error.reason.is(\.alreadyLocked) {
+        do throws(FileError) { return try create(url) } catch  where error.reason.is(\.alreadyLocked) {
             try reclaim(url, olderThan: .seconds(now.timeIntervalSince1970) - lockfile.stale)
             return try create(url)
         }
@@ -185,16 +196,14 @@ private struct Lock: Sendable {
 
     private static func reclaim(_ url: URL, olderThan expiration: Duration) throws(FileError) {
         let opened: OwnedFileDescriptor?
-        do throws(FileError) { opened = try open(at: url, options: [.exclusiveLock, .nonBlocking]) } catch where error.reason[case: \.system]?.0 == .wouldBlock {
-            throw .init(.alreadyLocked(url))
-        }
+        do throws(FileError) { opened = try open(at: url, options: [.exclusiveLock, .nonBlocking]) } catch  where error.reason[case: \.system]?.0 == .wouldBlock { throw .init(.alreadyLocked(url)) }
         switch consume opened {
-        case nil: break
+        case nil: ()
         case let owner?:
             try owner.closing(url) { descriptor throws(FileError) in
                 let observed = try FileError.catching(as: FileError.system(url.filePath)) { () throws(Errno) in try descriptor.stat() }
                 switch try read(url) {
-                case nil: break
+                case nil: ()
                 case let current? where current.inode == observed.inode && current.deviceID == observed.deviceID && Duration(current.st_mtim) < expiration: try remove(url)
                 default: throw .init(.alreadyLocked(url))
                 }

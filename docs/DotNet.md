@@ -275,7 +275,8 @@ Rhino host harness:
 - `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
 - Installed Rhino matches the major and build of the `RhinoSdkLine` lower bound, and projects compile against SDK packages alone
 - Licensed macOS suites and benchmarks share a lease with the installed-app driver. Close interactive Rhino before running them.
-- License readiness times out after two minutes unless a debugger is attached. The runner's hang dump handles a native startup or shutdown call that stops responding.
+- The host waits up to 2 minutes for license readiness unless a debugger is attached.
+- Headless and Interface test runs collect a hang dump when a native call stops responding.
 
 Other hosts and benchmarks:
 - Metal suite sets `TestHost` `metal` and builds a self-contained macOS app on `osx-arm64` SDK hosts, elsewhere a library with no lock file

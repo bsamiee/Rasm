@@ -30,7 +30,6 @@ type Unit = { readonly start: number; readonly end: number; readonly container: 
 const positionError = (): Refused => ({ kind: 'Position' });
 const hole = '\0';
 const escaping = /(?<!\\)(?:\\\\)*[\\$]$/u;
-const braces = /\{[\s\S]*(?:,|\.\.)[\s\S]*\}/u;
 const verbatim = /(?<plain>[\s\S])/gu;
 const emptyFragment: Fragment = { source: '', redacted: [] };
 const emptiable: ReadonlySet<Node['type']> = new Set(['File', 'CmdSubst', 'ProcSubst', 'CaseItem']);
@@ -299,7 +298,8 @@ class Editor {
     #place(stmt: Stmt, at: readonly number[], changes: Array.NonEmptyReadonlyArray<Change>): Edit {
         const { tree } = this.script;
         const joined = Option.isSome(tree.siblings(stmt)) || Option.exists(tree.parent(stmt), ({ type }) => type === 'BinaryCmd');
-        return refuse(tree.start(stmt))(joined && !(changes.some(({ fragment }) => fragment.source.includes('\n')) && at.some((point) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point))) ? Result.succeed(changes) : Result.fail(positionError()));
+        const displacesBody = changes.some(({ fragment }) => fragment.source.includes('\n')) && at.some((point) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point));
+        return refuse(tree.start(stmt))(joined && !displacesBody ? Result.succeed(changes) : Result.fail(positionError()));
     }
 
     #excise(target: Word | readonly [Word, Word] | Redirect | Assign): Edit {
@@ -538,10 +538,12 @@ const breaks = (script: Pick<Script, 'tree' | 'dialect' | 'source'>, word: Word,
     };
     return Option.match(tree.heredoc(word), {
         onNone: () =>
-            dialect
-                .exposed(word.parts)
-                .map(({ quoted }) => build(quoted))
-                .some(({ body, spans }) => Array.isReadonlyArrayNonEmpty(spans) && braces.test(body))
+            dialect.exposed(word.parts).some(({ quoted }) => {
+                const { body, spans } = build(quoted);
+                const opening = body.indexOf('{');
+                const closing = body.lastIndexOf('}');
+                return spans.length > 0 && opening !== -1 && closing > opening && /,|\.\./u.test(body.slice(opening + 1, closing));
+            })
                 ? Option.some('Braces' as const)
                 : Option.none(),
         onSome: ({ redirect, strips }) => {
@@ -580,10 +582,10 @@ const quotingAt = (script: Pick<Script, 'tree' | 'dialect'>, node: Node, site: {
             Match.orElse(() => Option.some(context(false))),
         ),
     );
-    const braced = !dialect.options.literalBraces && /\{[^{},]*\0[^{},]*\}/u.test(shaped);
+    const braced = !dialect.options.literalBraces && shaped.matchAll(/\{[^{},]*\}/gu).some(([pair]) => pair.includes(hole));
     const escapes = escaping.test(site.preceding);
     const refused = (leaf?.type === 'SglQuoted' && leaf.dollar) || (leaf?.type === 'Lit' && parent?.type !== 'Word' && parent?.type !== 'DblQuoted') || path.some((link) => link.node.type === 'CmdSubst' && link.node.backquotes);
-    const sound = Quoting.$match({ Unquoted: () => !braced && !escapes, Double: () => !escapes, Single: Function.constTrue, Heredoc: ({ expands }) => !(expands && escapes) });
+    const sound = Quoting.$match({ Unquoted: () => !braced && !escapes, Double: () => !escapes, Single: Function.constTrue, Heredoc: ({ expands }) => !expands || !escapes });
     return Option.filter(placed, (quoting) => !refused && sound(quoting));
 };
 const quote = (quoting: Option.Option<Quoting>, content: Content, dialect: Dialect): Result.Result<Fragment, Refused> =>

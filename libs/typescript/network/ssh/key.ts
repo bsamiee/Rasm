@@ -28,8 +28,6 @@ const defaultUserExtensions: Record.ReadonlyRecord<string, string> = {
 const keyError = (detail: string) => SshError.from({ _tag: 'Protocol', detail }, 'ssh-key');
 const tryKey = <A>(detail: string, task: () => Promise<A>) => Effect.tryPromise({ try: task, catch: keyError(detail) });
 
-const stripBase64Padding = (value: string) => value.replace(/[=]+$/u, '');
-
 const formatDigest = (algorithm: SshDigestAlgorithm, bytes: Uint8Array) => `${algorithm.toUpperCase()}:${bytes.toBase64({ omitPadding: true })}`;
 
 const parseValidPublicKey = (line: string) =>
@@ -57,28 +55,26 @@ const SshKey = {
     fingerprint: Effect.fn('SshKey.fingerprint')(function* (publicKey: string, algorithm: SshDigestAlgorithm = 'sha256') {
         const parsed = yield* Effect.fromResult(parseValidPublicKey(publicKey));
         const isCert = AlgorithmRegistry.certTypeToKeyType(parsed.type) !== undefined;
-        return yield* Option.match(yield* Effect.serviceOption(Digest.Digest), {
+        const digest = yield* Option.match(yield* Effect.serviceOption(Digest.Digest), {
             onSome: (service) => {
                 const keyBytes = isCert ? tryKey('invalid certificate', () => SshCertificate.fromSSH(publicKey)).pipe(Effect.map((cert) => cert.publicKey.getBlob().keyData)) : Effect.succeed(parsed.keyData);
-                return keyBytes.pipe(
-                    Effect.flatMap((bytes) => service.digest(digestAlgorithms[algorithm], bytes)),
-                    Effect.map((bytes) => formatDigest(algorithm, bytes)),
-                );
+                return keyBytes.pipe(Effect.flatMap((bytes) => service.digest(digestAlgorithms[algorithm], bytes)));
             },
             onNone: () =>
                 Match.value({ isCert, knownKey: Result.isSuccess(Result.try(() => AlgorithmRegistry.get(parsed.type))) }).pipe(
-                    Match.when({ isCert: true }, () => tryKey('invalid certificate', () => SshCertificate.fromSSH(publicKey).then((cert) => SSH.thumbprint(algorithm, cert, 'ssh', getCrypto()))).pipe(Effect.map(stripBase64Padding))),
-                    Match.when({ knownKey: true }, () => tryKey('invalid public key', () => SshPublicKey.fromSSH(publicKey, getCrypto()).then((key) => SSH.thumbprint(algorithm, key, 'ssh', getCrypto()))).pipe(Effect.map(stripBase64Padding))),
-                    Match.orElse(() => tryKey('key fingerprint', () => getCrypto().subtle.digest(digestAlgorithms[algorithm].name, new Uint8Array(parsed.keyData))).pipe(Effect.map((buffer) => formatDigest(algorithm, new Uint8Array(buffer))))),
+                    Match.when({ isCert: true }, () => tryKey('invalid certificate', () => SshCertificate.fromSSH(publicKey).then((cert) => cert.publicKey.thumbprint(algorithm)))),
+                    Match.when({ knownKey: true }, () => tryKey('invalid public key', () => SshPublicKey.fromSSH(publicKey).then((key) => key.thumbprint(algorithm)))),
+                    Match.orElse(() => tryKey('key fingerprint', () => getCrypto().subtle.digest(digestAlgorithms[algorithm].name, new Uint8Array(parsed.keyData))).pipe(Effect.map((buffer) => new Uint8Array(buffer)))),
                 ),
         });
+        return formatDigest(algorithm, digest);
     }),
     generate: Effect.fn('SshKey.generate')(function* (algorithm: 'ed25519' | 'ecdsa-p256' | 'ecdsa-p384' | 'ecdsa-p521' | { readonly name: 'rsa'; readonly modulusLength?: 2048 | 3072 | 4096 } = 'ed25519') {
         const pair = yield* tryKey('key generation', () => SSH.createKeyPair(algorithm));
-        const [privatePem, publicKey, rawFingerprint] = yield* Effect.all([tryKey('private key export', () => pair.privateKey.toSSH()), tryKey('public key export', () => pair.publicKey.toSSH()), tryKey('key fingerprint', () => SSH.thumbprint('sha256', pair.publicKey, 'ssh', getCrypto()))], {
+        const [privatePem, publicKey, digest] = yield* Effect.all([tryKey('private key export', () => pair.privateKey.toSSH()), tryKey('public key export', () => pair.publicKey.toSSH()), tryKey('key fingerprint', () => pair.publicKey.thumbprint('sha256'))], {
             concurrency: 'unbounded',
         });
-        return { privateKey: Redacted.make(privatePem), publicKey, fingerprint: stripBase64Padding(rawFingerprint) };
+        return { privateKey: Redacted.make(privatePem), publicKey, fingerprint: formatDigest('sha256', digest) };
     }),
     parseCertificate: Effect.fn('SshKey.parseCertificate')(function* (certificate: string) {
         const parsed = yield* tryKey('invalid certificate', () => SshCertificate.fromSSH(certificate));

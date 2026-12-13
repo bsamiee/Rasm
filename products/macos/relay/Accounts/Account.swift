@@ -3,13 +3,13 @@ internal import CasePathsCore
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Hosting
+internal import JSONRPC
 internal import Logging
 internal import Processes
-internal import RPC
 internal import Security
 internal import Subprocess
 internal import System
-internal import Hosting
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -102,9 +102,9 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
 
     init(accountID: String?, organizationID: String?, email: String?, plan: String?, workspaceName: String? = nil) throws(AccountError) {
         switch (Self.nonempty(accountID), organizationID.map(Self.nonempty)) {
-        case let (account?, .none): (self.accountID, self.organizationID) = (account, nil)
-        case let (account?, .some(organization?)): (self.accountID, self.organizationID) = (account, organization)
-        case let (account, organization):
+        case (let account?, .none): (self.accountID, self.organizationID) = (account, nil)
+        case (let account?, .some(let organization?)): (self.accountID, self.organizationID) = (account, organization)
+        case (let account, let organization):
             throw AccountError(.identityIncomplete([account == nil ? CodingKeys.accountID : nil, organization == .some(nil) ? CodingKeys.organizationID : nil].compactMap(\.self)))
         }
         (self.email, self.plan, self.workspaceName) = (Self.nonempty(email), Self.nonempty(plan), Self.nonempty(workspaceName))
@@ -219,7 +219,7 @@ struct AuthenticationPresentation: Sendable {
         case keychainItemUnreadable(KeychainItem)
         case sealed(KeychainItem)
         case process(ProcessError)
-        case rpc(RPCError)
+        case rpc(JSONRPCError)
         case foundation(NSError)
         case notInstalled(Provider)
         case timedOut(Provider, Duration)
@@ -274,8 +274,8 @@ struct AuthenticationPresentation: Sendable {
         case let failure as FileError: .file(failure)
         case let failure as ProcessError where failure.reason.is(\.cancelled): .cancelled
         case let failure as ProcessError: .process(failure)
-        case let failure as RPCError where failure.reason.is(\.cancelled): .cancelled
-        case let failure as RPCError: .rpc(failure)
+        case let failure as JSONRPCError where failure.reason.is(\.cancelled): .cancelled
+        case let failure as JSONRPCError: .rpc(failure)
         case let failure as SubprocessError: .process(ProcessError(.subprocess(failure)))
         case is Errno, is POSIXError, is CocoaError: .file(FileError(FileError.reason(classifying: error)))
         default: .foundation(error as NSError)

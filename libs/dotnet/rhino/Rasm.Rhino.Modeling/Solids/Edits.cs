@@ -24,9 +24,8 @@ public abstract partial record EdgeReplacement {
             extendSideEdges: static _ => (Method: BrepReplaceEdgeMethod.ExtendSideEdges, Guide: Option<Curve>.None),
             along: static replacement => (Method: BrepReplaceEdgeMethod.Curve, Guide: Some(replacement.Path))) switch {
                 var (method, guide) => Step.Derived<Brep>(brep =>
-                    from held in IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
-                    from replaced in Products.Of(() => brep.ReplaceEdge(held, method, guide.ValueUnsafe(), tolerances.Absolute))
-                    select replaced),
+                    IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
+                        .Bind(held => Products.Of(() => brep.ReplaceEdge(held, method, guide.ValueUnsafe(), tolerances.Absolute)))),
             };
 }
 
@@ -53,13 +52,12 @@ public static class SolidEdits {
 
     public static Step<Brep> RemoveHoles(Tolerances tolerances, Seq<int> loops)
         => Step.Derived<Brep>(brep =>
-            from inner in IO.lift(() => brep.Within(loops.Map(static loop => new ComponentIndex(ComponentIndexType.BrepLoop, loop))).Bind(held =>
+            IO.lift(() => brep.Within(loops.Map(static loop => new ComponentIndex(ComponentIndexType.BrepLoop, loop))).Bind(held =>
                 Products.Each(held, (loop, element) => brep.Loops[loop.Index].LoopType switch {
                     BrepLoopType.Inner => Fin.Succ(loop),
                     var type => Fault.Of(RhinoReason.Mismatched, (Loop: loop, Type: type), element),
                 })))
-            from removed in Products.Of(() => brep.RemoveHoles(inner, tolerances.Absolute))
-            select removed);
+                .Bind(inner => Products.Of(() => brep.RemoveHoles(inner, tolerances.Absolute))));
 
     // --- [EDGES]
 
@@ -78,12 +76,12 @@ public static class SolidEdits {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<(Brep Geometry, bool Complete)> Combine(Tolerances tolerances, Brep brep, Seq<int> vertexMarks, Seq<int> edgeMarks)
         => from complete in IO.lift(static () => new StrongBox<bool>())
-        from geometry in Native.Made<Brep>(brep, (source, made) => {
-            fixed (int* vertices = vertexMarks.AsSpan(), edges = edgeMarks.AsSpan())
-            fixed (bool* all = &complete.Value)
-                return NativeMethods.rasm_rhino_modeling_topology_combine(source, vertices, (nuint)vertexMarks.Count, edges, (nuint)edgeMarks.Count, tolerances.Absolute, made, all);
-        })
-        select (geometry, complete.Value);
+           from geometry in Native.Made<Brep>(brep, (source, made) => {
+               fixed (int* vertices = vertexMarks.AsSpan(), edges = edgeMarks.AsSpan())
+               fixed (bool* all = &complete.Value)
+                   return NativeMethods.rasm_rhino_modeling_topology_combine(source, vertices, (nuint)vertexMarks.Count, edges, (nuint)edgeMarks.Count, tolerances.Absolute, made, all);
+           })
+           select (geometry, complete.Value);
 
     [SupportedOSPlatform("macos")]
     public static Step<Brep> CollapseEdge(int edge, Option<int> vertex, bool closeTrimGap = true)

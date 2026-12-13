@@ -48,9 +48,8 @@ public struct CanvasStyle: Equatable, Sendable {
         public var zoomedInTolerance: CGFloat
         public var pixelGrid: CanvasGridPolicy
 
-        public init(
-            scaleRange: ClosedRange<CGFloat> = 0.5...5, stepFactor: CGFloat = 1.25, doubleClickScale: CGFloat = 2, zoomedInTolerance: CGFloat = 1.05, pixelGrid: CanvasGridPolicy = .pixelGrid
-        ) {
+        public init(scaleRange: ClosedRange<CGFloat> = 0.5...5, stepFactor: CGFloat = 1.25, doubleClickScale: CGFloat = 2, zoomedInTolerance: CGFloat = 1.05, pixelGrid: CanvasGridPolicy = .pixelGrid)
+        {
             let validRange = scaleRange.lowerBound > 0 && (1 / scaleRange.lowerBound).isFinite && scaleRange.upperBound.isFinite
             self.scaleRange = validRange ? scaleRange : 0.5...5
             self.stepFactor = stepFactor.isFinite && stepFactor > 1 ? stepFactor : 1.25
@@ -74,8 +73,8 @@ public struct CanvasStyle: Equatable, Sendable {
     public var image: Image
 
     public init(
-        grid: CanvasGridPolicy = .standard, wheelPolicy: CanvasWheelPolicy = .standard, panDragMinimumDistance: CGFloat = 10, handleDragMinimumDistance: CGFloat = 0,
-        keyboardNudgeStep: CGFloat = 1, zoomPresets: [CGFloat] = [0.5, 1.0, 2.0], zoomStepFactor: CGFloat = 1.25, image: Image = .standard
+        grid: CanvasGridPolicy = .standard, wheelPolicy: CanvasWheelPolicy = .standard, panDragMinimumDistance: CGFloat = 10, handleDragMinimumDistance: CGFloat = 0, keyboardNudgeStep: CGFloat = 1,
+        zoomPresets: [CGFloat] = [0.5, 1.0, 2.0], zoomStepFactor: CGFloat = 1.25, image: Image = .standard
     ) {
         self.grid = grid
         self.wheelPolicy = wheelPolicy

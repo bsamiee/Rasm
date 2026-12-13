@@ -142,10 +142,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                               slice.of(text.textStyleRanges.everyItem().getElements()),
                               Effect.fnUntraced(function* (range: TextStyleRange) {
                                   const refused = ObjectModelError.refused(range.toSpecifier());
-                                  const [held, base] = yield* Effect.all([
-                                      Properties.all(range),
-                                      Effect.try({ try: () => ({ ...range.appliedParagraphStyle.properties, ...Record.filter(range.appliedCharacterStyle.properties, (value) => !(value === null || value === '' || InDesign.nothing(value))) }), catch: refused }),
-                                  ]);
+                                  const [held, base] = yield* Effect.all([Properties.all(range), Effect.try({ try: () => ({ ...range.appliedParagraphStyle.properties, ...Record.filter(range.appliedCharacterStyle.properties, (value) => value !== null && value !== '' && !InDesign.nothing(value)) }), catch: refused })]);
                                   const [own, styled] = yield* Effect.all([readDiffering(range, held, { base, except: { ...run.fields, ...cases.Text.fields } }), TextSettings.read(range)]);
                                   return yield* Effect.try({ try: () => ({ ...Properties.picked(run, range, ['designAxes', 'settings', 'differing']), designAxes: Result.try(() => range.designAxes), settings: styled, differing: own }), catch: refused });
                               }),

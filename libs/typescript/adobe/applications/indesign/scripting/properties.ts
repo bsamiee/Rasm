@@ -70,7 +70,7 @@ const pickValue: (ast: SchemaAST.AST, value: unknown, skipped?: readonly Propert
                 const fields = Array.filterMap(signatures, ({ name, type }) =>
                     Predicate.isString(name) && !skipped.includes(name) && !Record.has(reference, name)
                         ? Result.try((): unknown => (name === '_tag' && SchemaAST.isLiteral(type) ? type.literal : Reflect.get(value, name))).pipe(
-                              Result.filterOrFail((property) => !(Predicate.isNullish(property) || InDesign.nothing(property)), Function.constVoid),
+                              Result.filterOrFail((property) => Predicate.isNotNullish(property) && !InDesign.nothing(property), Function.constVoid),
                               Result.map((property) => [name, pickValue(type, property)] as const),
                           )
                         : Result.failVoid,

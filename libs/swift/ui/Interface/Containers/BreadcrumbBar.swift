@@ -31,6 +31,22 @@ public struct BreadcrumbOption<ID: Hashable & Sendable>: Identifiable, Equatable
     }
 }
 
+public struct BreadcrumbMetrics: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var minimumCrumbWidth: CGFloat
+    public var compressionExponent: Double
+
+    public init(minimumCrumbWidth: CGFloat = 24, compressionExponent: Double = 5) {
+        self.minimumCrumbWidth = minimumCrumbWidth.isFinite && minimumCrumbWidth >= 0 ? minimumCrumbWidth : 24
+        self.compressionExponent = compressionExponent.isFinite && compressionExponent > 0 ? compressionExponent : 5
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var breadcrumbMetrics: BreadcrumbMetrics = .standard }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
@@ -38,6 +54,7 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     private let onSelect: @MainActor (ID) -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.breadcrumbMetrics) private var metrics
 
     public init(_ items: [BreadcrumbItem<ID>], onSelect: @escaping @MainActor (ID) -> Void) {
         self.items = items
@@ -47,7 +64,9 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     public var body: some View {
         let lastID = items.last?.id
 
-        BreadcrumbCompressionLayout(spacing: theme.spacing.xs) { ForEach(items) { item in crumbView(item, isCurrent: item.id == lastID) } }.accessibilityElement(children: .contain)
+        BreadcrumbCompressionLayout(spacing: theme.spacing.xs, minimumCrumbWidth: metrics.minimumCrumbWidth, compressionExponent: metrics.compressionExponent) {
+            ForEach(items) { item in crumbView(item, isCurrent: item.id == lastID) }
+        }.accessibilityElement(children: .contain)
     }
 
     private func crumbView(_ item: BreadcrumbItem<ID>, isCurrent: Bool) -> some View {
@@ -100,6 +119,8 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
 
 private struct BreadcrumbCompressionLayout: Layout {
     let spacing: CGFloat
+    let minimumCrumbWidth: CGFloat
+    let compressionExponent: Double
 
     func makeCache(subviews: Subviews) -> [CGSize] { subviews.map { subview in subview.sizeThatFits(.unspecified) } }
 
@@ -135,8 +156,8 @@ private struct BreadcrumbCompressionLayout: Layout {
         let scale = budget / idealTotal
         let compressed = ideal.enumerated().map { index, width in
             let progress = ideal.count > 1 ? Double(index) / Double(ideal.count - 1) : 1
-            let weight = pow(Double(scale), 5 * (1 - progress))
-            return max(min(24, width), width * CGFloat(weight))
+            let weight = pow(Double(scale), compressionExponent * (1 - progress))
+            return max(min(minimumCrumbWidth, width), width * CGFloat(weight))
         }
         let total = compressed.reduce(0, +)
         switch total {

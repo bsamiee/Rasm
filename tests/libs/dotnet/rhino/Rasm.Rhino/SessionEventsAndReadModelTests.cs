@@ -39,13 +39,11 @@ public sealed class SessionEventsAndReadModelTests {
             }));
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
             Task<Unit> closing = RhinoHost.RunAsync(Session.Close);
-            try
-            {
+            try {
                 await canceled.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
                 Assert.False(closing.IsCompleted);
                 Assert.False(running.IsCompleted);
-            } finally
-            {
+            } finally {
                 released.TrySetResult();
                 await closing.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
             }
@@ -119,18 +117,5 @@ public sealed class SessionEventsAndReadModelTests {
     }
 
     private static IO<Unit> Marked(Func<Option<uint>, IO<Unit>> post, uint serial, int count)
-        => Products.Each(toSeq(Enumerable.Repeat(Some(serial), count)).Map(post)).Bind(static _ => IdleTurn()).OnUiThread();
-
-    private static IO<Unit> IdleTurn()
-        => (from idle in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
-            from owned in use(() => {
-                EventHandler handler = (_, _) => idle.TrySetResult();
-                RhinoApp.Idle += handler;
-                return handler;
-            }, static handler => RhinoApp.Idle -= handler)
-            from passed in IO.liftVAsync(async env => {
-                await idle.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, env.Token).ConfigureAwait(false);
-                return unit;
-            })
-            select passed).Bracket();
+        => Products.Each(toSeq(Enumerable.Repeat(Some(serial), count)).Map(post)).OnUiThread().Bind(static _ => RhinoHost.IdleTurn);
 }

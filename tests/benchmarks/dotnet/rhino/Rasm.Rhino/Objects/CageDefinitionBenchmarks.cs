@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
@@ -49,8 +50,9 @@ public class CageDefinitionBenchmarks {
     private Unit Checked() {
         using MorphControl control = RhinoBenchHost.Run(ProceduralFixtures.Required(_cage).ToMorphControl([]));
         CageDefinition read = RhinoBenchHost.Run(CageDefinition.Read(control));
-        DigestValidator.RequireEqual($"cage-{PointsPerAxis}", PointsPerAxis * PointsPerAxis * PointsPerAxis, read.Points.Count);
-        DigestValidator.RequireEqual($"cage-{PointsPerAxis}-axis", PointsPerAxis, read.R.PointCount);
+        DigestValidator.RequireEqual(string.Create(CultureInfo.InvariantCulture, $"cage-{PointsPerAxis}"), PointsPerAxis * PointsPerAxis * PointsPerAxis, read.Points.Count);
+        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"cage-{PointsPerAxis}-axes"),
+            (read.R.PointCount, read.S.PointCount, read.T.PointCount) == (PointsPerAxis, PointsPerAxis, PointsPerAxis));
         return unit;
     }
 }

@@ -197,19 +197,23 @@ internal import TestingSupport
         expectNoDifference(root.returnTo(intCheckpoint, value: 6), .checkpointNotFound)
     }
 
-    @MainActor @Test(arguments: [1, 3]) func guidedFlowShowsTheSelectedStep(stepCount: Int) {
+    @MainActor @Test(arguments: [("welcome", "welcome"), ("configure", "configure"), ("finish", "finish"), ("retired", "welcome")])
+    func guidedFlowShowsTheSelectedStepOrRepairsTheSelection(selection: String, expected: String) {
         let steps = [
             GuidedStep(id: "welcome", title: "Welcome", subtitle: "Get started", systemImage: "sparkles"),
             GuidedStep(id: "configure", title: "Configure", subtitle: "Optional setup", isOptional: true), GuidedStep(id: "finish", title: "Finish", canAdvance: true)
         ]
-        let selected = steps[stepCount - 1]
+        var current = selection
         var seen: Set<String> = []
-        let flow = GuidedFlow(steps: Array(steps.prefix(stepCount)), currentStepID: .constant(selected.id)) { _ in
+        let flow = GuidedFlow(steps: steps, currentStepID: Binding(get: { current }, set: { current = $0 })) { _ in
         } content: { step in
             Text(step.title).onAppear { _ = seen.insert(step.id) }
         }
         let host = ViewRendering().host(flow, size: CGSize(width: 420, height: 300))
-        withExtendedLifetime(host) { #expect(seen == [selected.id]) }
+        withExtendedLifetime(host) {
+            #expect(seen == [expected])
+            #expect(current == expected)
+        }
     }
 
     @Test("ColorSwatch encodes linear RGB through ColorGamut.sRGB transfer curve") func colorSwatchSRGBEncoding() {

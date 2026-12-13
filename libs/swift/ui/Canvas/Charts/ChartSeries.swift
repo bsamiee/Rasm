@@ -343,7 +343,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
                 case (false, nil): nil
                 }
             return switch domain {
-            case (let span, let width)? where span.isFinite && width.isFinite && span > 0 && width > 0: (span, width)
+            case let candidate? where candidate.span.isFinite && candidate.minimumWidth.isFinite && candidate.span > 0 && candidate.minimumWidth > 0: candidate
             default: nil
             }
         }

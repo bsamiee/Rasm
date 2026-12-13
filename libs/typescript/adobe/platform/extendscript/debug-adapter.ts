@@ -161,7 +161,12 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             handleDebugProtocolMessage: (_, message) => {
                 [message]
                     .filter(isDirectMessage)
-                    .filter(({ sender }) => Option.exists(Ref.getUnsafe(state).host, ({ specifier }) => sender.split('#')[0] === specifier))
+                    .filter(({ sender }) =>
+                        Option.exists(Ref.getUnsafe(state).host, ({ specifier }) => {
+                            const engine = sender.indexOf('#');
+                            return sender.slice(0, engine === -1 ? undefined : engine) === specifier;
+                        }),
+                    )
                     .forEach(({ body }) => protocol.DeliverDirectMessage(listener, body));
                 return true;
             },

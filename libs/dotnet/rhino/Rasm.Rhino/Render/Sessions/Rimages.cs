@@ -41,8 +41,7 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
         Span2D<float> pixels = new(rgba, count, 4);
         using SpanOwner<float> plane = SpanOwner<float>.Allocate(count);
         Span<byte> lead = stackalloc byte[PlaneMark.Length + Unsafe.SizeOf<Guid>()];
-        for (int channel = 0; channel < planes.Count; channel++)
-        {
+        for (int channel = 0; channel < planes.Count; channel++) {
             file.Position = planes[channel].At;
             file.ReadExactly(lead);
             if (!Ascii.Equals(lead[..PlaneMark.Length], PlaneMark) || new Guid(lead[PlaneMark.Length..]) != planes[channel].Id)

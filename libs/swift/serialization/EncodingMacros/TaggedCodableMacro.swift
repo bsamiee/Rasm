@@ -209,9 +209,7 @@ extension TaggedUnion {
                 switch member {
                 case .keyed(let field): "try \(fields).encodeField(\(field.binding), forKey: \(field.key))"
                 case .flattened(_, let binding):
-                    labeled.isEmpty
-                        ? "try encoder.encodeTaggedPayload(\(binding), tag: \(key))"
-                        : "try encoder.encodeTaggedPayload(\(binding), tag: \(key), excluding: \(literal: labeled))"
+                    labeled.isEmpty ? "try encoder.encodeTaggedPayload(\(binding), tag: \(key))" : "try encoder.encodeTaggedPayload(\(binding), tag: \(key), excluding: \(literal: labeled))"
                 }
             }
             let pattern = enumCasePattern(entry.name, binding: entry.members.map { PatternSyntax(IdentifierPatternSyntax(identifier: $0.binding)) })

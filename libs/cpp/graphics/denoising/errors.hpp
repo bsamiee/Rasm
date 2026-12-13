@@ -32,10 +32,6 @@ struct rasm_metal_error {
 
 namespace graphics::denoising {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-inline constinit rasm_metal_error out_of_memory_error{.message = "out of memory"};
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Failure {
@@ -72,11 +68,16 @@ inline auto described_failure(rasm_metal_status status, std::string_view text) n
     return copied ? Failure{.status = status, .message = std::move(*copied)} : Failure{.status = rasm_metal_status_out_of_memory};
 }
 
+inline auto out_of_memory_error() noexcept -> rasm_metal_error& {
+    static constinit rasm_metal_error instance{.message = "out of memory"};
+    return instance;
+}
+
 inline auto write_error(std::optional<rasm_metal_error* _Nullable&> error_out, Failure failure) noexcept -> void {
     std::ranges::for_each(error_out, [&](rasm_metal_error* _Nullable& slot) {
         const bool described = !failure.message.empty();
         const auto allocated = described ? recover_oom([&] -> rasm_metal_error& { return std::make_unique<Owned_error>(std::move(failure.message)).release()->handle; }) : std::nullopt;
-        slot = allocated ? &*allocated : described || failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error : nullptr;
+        slot = allocated ? &*allocated : described || failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error() : nullptr;
     });
 }
 

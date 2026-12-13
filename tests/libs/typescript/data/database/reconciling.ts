@@ -4,7 +4,7 @@ import type { Engine } from '@rasm/database/engine';
 import { ReconciliationError } from '@rasm/database/errors';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
-import { Array, DateTime, Effect, Function, type Layer, Record, Schema, Struct } from 'effect';
+import { Array, DateTime, Effect, Function, type Layer, Order, Record, Schema, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -239,7 +239,14 @@ const Store = {
                 );
                 assert.deepStrictEqual(
                     { checked, stored: yield* sql`SELECT id FROM bounded ORDER BY 1` },
-                    { checked: bounds.map(({ field, accepted, refused }) => ({ field, accepted, refused, fault: store.check })), stored: bounds.map((_, index) => ({ id: `ok-${index}` })).toSorted((a, b) => a.id.localeCompare(b.id)) },
+                    {
+                        checked: bounds.map(({ field, accepted, refused }) => ({ field, accepted, refused, fault: store.check })),
+                        stored: Array.sortWith(
+                            bounds.map((_, index) => ({ id: `ok-${index}` })),
+                            Struct.get('id'),
+                            Order.String,
+                        ),
+                    },
                 );
             }),
         );

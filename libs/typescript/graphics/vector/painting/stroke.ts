@@ -11,8 +11,6 @@ import { Region } from '#/region';
 
 const MITER_LIMIT = 4;
 
-const SEPARATOR = /[\t\n\f\r ]*,[\t\n\f\r ]*|[\t\n\f\r ]+/u;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Dash = Schema.TaggedUnion({
@@ -59,7 +57,7 @@ const DashArray = Schema.String.pipe(
         SchemaTransformation.transform({
             decode: (text): readonly string[] => {
                 const list = String.trim(text);
-                return list === 'none' ? [] : list.split(SEPARATOR);
+                return list === 'none' ? [] : list.split(/[\t\n\f\r ]+(?:,[\t\n\f\r ]*)?|,[\t\n\f\r ]*/u);
             },
             encode: (lengths) => (Array.isReadonlyArrayNonEmpty(lengths) ? lengths.join(',') : 'none'),
         }),

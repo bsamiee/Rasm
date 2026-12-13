@@ -45,6 +45,18 @@ private struct ScratchSlab: Sendable {
 public struct ScratchArena: ~Copyable, Sendable {
     // --- [CONSTANTS]
 
+    public struct Configuration: Equatable, Sendable {
+        public var initialCapacity: Int
+        public var idleFrameRetention: Int
+
+        public static let standard = Self()
+
+        public init(initialCapacity: Int = 4_096, idleFrameRetention: Int = 60) {
+            self.initialCapacity = max(initialCapacity, 1)
+            self.idleFrameRetention = max(idleFrameRetention, 1)
+        }
+    }
+
     private static let minimumConstantBufferAlignment = MemoryLayout<UInt32>.alignment
 
     // --- [STATE]
@@ -59,7 +71,9 @@ public struct ScratchArena: ~Copyable, Sendable {
     private var activeOffset = 0
     private var modelHeap: (any MTLHeap)?
 
-    public init(device: any MTLDevice, initialCapacity: Int = 4_096) {
+    public init(device: any MTLDevice, configuration: Configuration) { self.init(device: device, initialCapacity: configuration.initialCapacity) }
+
+    public init(device: any MTLDevice, initialCapacity: Int = Configuration.standard.initialCapacity) {
         self.device = device
         let maximumCapacity = device.maxBufferLength
         self.maximumCapacity = maximumCapacity

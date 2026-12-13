@@ -60,7 +60,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         {
             let name = tcx.item_name(owner.to_def_id());
             emit(cx, MANUAL_DROP_GUARD, body.value.hir_id, tcx.def_span(owner), format!("`Drop` for `{name}` only runs its stored closure"), |diag| {
-                diag.help(format!("replace `{name}` with `core::mem::DropGuard::new((), |()| ..)` and call `DropGuard::dismiss` where code disarms the guard{}", self.gate));
+                diag.help(format!("replace `{name}` with `core::mem::DropGuard::new`{} using the callback as its value. `DropGuard::dismiss` returns that value without running it", self.gate));
             });
         }
     }

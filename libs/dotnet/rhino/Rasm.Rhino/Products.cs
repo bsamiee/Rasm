@@ -95,8 +95,9 @@ public static class Products {
         => items.Map(element).Strict().Traverse(static answer => answer).As();
 
     public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects)
-        => effects.Map<K<IO, T>>(static effect => effect).PartitionFallible<Error, IO, T>().As()
-            .Bind(static outcome => outcome.Fails.IsEmpty ? IO.pure(outcome.Succs) : IO.fail<Seq<T>>(Error.Many(outcome.Fails)));
+        => IO.lift(() => effects.FoldM((Fails: Seq<Error>(), Succs: Seq<T>()), static (state, effect) =>
+                effect.Match(value => (state.Fails, state.Succs.Add(value)), error => (state.Fails.Add(error), state.Succs))).As())
+            .Bind(static fold => fold.Bind(static state => state.Fails.IsEmpty ? IO.pure(state.Succs) : IO.fail<Seq<T>>(Error.Many(state.Fails))));
 
     // --- [RELEASES]
 

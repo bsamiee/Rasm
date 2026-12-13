@@ -42,8 +42,6 @@ public static class TargetProjections {
             onBreps: static (at, target) =>
                 from answered in Products.Many(() => (Curve.ProjectToBrep(at.Curves, target.Breps, target.Direction, at.Absolute, at.Loose, out int[]? sources, out int[]? targets), (Sources: sources, Targets: targets)))
                 select answered.Values.Zip(Conversions.Rows(answered.Out.Sources).Zip(Conversions.Rows(answered.Out.Targets)), static (curve, row) => (Curve: curve, Source: Some(row.First), Target: Some(row.Second))).Strict(),
-            onPlane: static (at, target) =>
-                from xform in IO.lift(() => target.Projection)
-                from projected in Products.Each(at.Curves.Map((curve, index) => Edits.Transformed(curve, xform).Map(moved => (Curve: moved, Source: Some(index), Target: Option<int>.None))))
-                select projected);
+            onPlane: static (at, target) => IO.lift(() => target.Projection).Bind(xform =>
+                Products.Each(at.Curves.Map((curve, index) => Edits.Transformed(curve, xform).Map(moved => (Curve: moved, Source: Some(index), Target: Option<int>.None))))));
 }

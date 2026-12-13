@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.UI.Snap;
 using Rasm.Benchmarking;
@@ -25,13 +26,12 @@ public class PlacementsBenchmarks {
     public PlacementsCase Case { get; init; } = Cases().First();
 
     public static IEnumerable<PlacementsCase> Cases()
-        => from components in new[] { 102, 1_002 }
-        from placement in new[] {
+        => from components in Seq(102, 1_002)
+        from placement in Seq(
             (Label: "tidy", Value: (ObjectPlacement)new ObjectPlacement.Tidy()),
             (Label: "layered", Value: new ObjectPlacement.Layered()),
-            (Label: "grid", Value: new ObjectPlacement.Grid(SnapSpace.CreateOrthogonal(0d, 0d, 25d))),
-        }
-        select new PlacementsCase($"{placement.Label}-{components}", components, placement.Value);
+            (Label: "grid", Value: new ObjectPlacement.Grid(SnapSpace.CreateOrthogonal(0d, 0d, 25d))))
+        select new PlacementsCase(string.Create(CultureInfo.InvariantCulture, $"{placement.Label}-{components}"), components, placement.Value);
 
     [GlobalSetup]
     public void Prepare() {

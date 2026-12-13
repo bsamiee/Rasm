@@ -107,7 +107,7 @@ Relay spawns one login shell at launch and drives each provider through its nati
 
 ## [06]-[INTERFACE]
 
-Menu bar extra uses a `StatusItemSession` popover with `OverlayCanvas` and a fitted `ScrollHost`:
+Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfaceDelegate`) with `WindowRoot` and a fitted native `ScrollView` (`.safeAreaBar`, `.scrollEdgeEffectStyle(.soft)`, concentric scroll indicators):
 - Cards name their provider after the email, as one email can hold a Claude and an OpenAI account
 - Gauges dim after a failed usage read. A stored reading loads as current unless the account requires sign-in
 - Current windows past their reset display Reset and an empty meter. Previous readings keep their last value and never block a current window

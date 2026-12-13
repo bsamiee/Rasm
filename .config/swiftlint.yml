@@ -73,7 +73,6 @@ only_rules:
     - nslocalizedstring_require_bundle
     - ns_number_init_as_function_reference
     - nsobject_prefer_isequal
-    - optional_data_string_conversion
     - optional_enum_case_matching
     - orphaned_doc_comment
     - overridden_super_call

@@ -35,11 +35,10 @@ public abstract partial record FacePatch {
             threeVertices: static patch => (Corners: Seq(patch.A, patch.B, patch.C), Edges: Seq<int>())) switch {
                 var (vertices, edges) => Step.Derived<Mesh>(mesh =>
                     from held in IO.lift(() =>
-                        from corners in Products.Each(vertices, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
+                        Products.Each(vertices, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
                             ? Fin.Succ(vertex)
                             : Fault.Of(RhinoReason.Mismatched, vertex.ComponentIndexType, at))
-                        from components in mesh.Within(corners + edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))
-                        select components)
+                            .Bind(corners => mesh.Within(corners + edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))))
                     from patched in Products.Accepted(() => mesh.PatchSingleFace(held))
                     select mesh),
             };

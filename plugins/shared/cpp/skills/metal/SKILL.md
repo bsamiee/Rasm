@@ -228,11 +228,11 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 
 - `-fmetal-math-fp32-functions=precise` (`MTLMathFloatingPointFunctionsPrecise`) selects precise FP32 `metal::` functions independently of math mode
 - `#pragma METAL fp math_mode(<mode>)` changes arithmetic in its scope. Called functions retain their settings
-- No pragma selects FP32 functions (`math_fp32_functions` is refused, as the pragma takes `contract` or `math_mode`), so a library sets `-fmetal-math-fp32-functions`, in Xcode `MTL_MATH_FP32_FUNCTIONS`, or picks `fast::` or `precise::` per call
-- `metal` reads `MACOSX_DEPLOYMENT_TARGET` from its environment and derives the target triple and language revision from it, so a command passes no `-std=metal*`
+- No pragma sets FP32 functions (`math_fp32_functions` fails); use `-fmetal-math-fp32-functions`, `MTL_MATH_FP32_FUNCTIONS`, or `fast::`/`precise::`
+- `metal` reads `MACOSX_DEPLOYMENT_TARGET` to derive target triple and language revision, so commands pass no `-std=metal*`
 - Use `#pragma METAL fp contract(off)` when separate rounding is required within an expression
 - Choose `metal::fast::` per call when its input domain, special values, and error meet the numerical contract
-- Use `precise::atan2` when either operand can be zero, `sinpi`, `cospi`, or `tanpi` for half-turn angles, and `copysign(powr(abs(x), 1.0F / 3.0F), x)` where `metal::cbrt` is absent
+- Use `precise::atan2` near zero, `sinpi`/`cospi`/`tanpi` for half turns, and `copysign(powr(abs(x), 1.0F / 3.0F), x)` where `metal::cbrt` is absent
 
 ## [05]-[COMMAND_QUEUES]
 

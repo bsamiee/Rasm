@@ -10,6 +10,7 @@ const BINDINGS = new Set<string>(['FunctionName', 'Variable']);
 const THUNKS = { Effect: ['callback', 'promise', 'sync', 'try', 'tryPromise'] };
 const isTransfer = Nodes.is('AwaitExpression', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'ThrowStatement', 'YieldExpression');
 const isVoidType = Nodes.is('TSUndefinedKeyword', 'TSVoidKeyword');
+const isHeader = Nodes.is('ForStatement', 'ForInStatement', 'ForOfStatement');
 const isNamespace = Nodes.is('TSModuleDeclaration');
 const procedures = new WeakMap<ESTree.Program, Map<ESTree.Node, boolean>>();
 
@@ -79,7 +80,7 @@ const noImperative = Rule.make(import.meta.url, {
         host: 'A host procedure keeps one `if` with no `else` and no `return`, `throw`, `break`, `continue`, `await`, or `yield` in its body',
     },
     check: {
-        VariableDeclaration: (node) => ((node.kind === 'let' || node.kind === 'var') && node.declare !== true && Nodes.closest(node, isNamespace)?.declare !== true ? [{ node, messageId: 'binding' }] : []),
+        VariableDeclaration: (node) => ((node.kind === 'let' || node.kind === 'var') && !isHeader(node.parent) && node.declare !== true && Nodes.closest(node, isNamespace)?.declare !== true ? [{ node, messageId: 'binding' }] : []),
         IfStatement: (node, { sourceCode }) => {
             const owner = sourceCode.getScope(node).variableScope.block;
             const [only, ...rest] = node.consequent.type === 'BlockStatement' ? node.consequent.body : [node.consequent];
@@ -109,7 +110,35 @@ const noImperative = Rule.make(import.meta.url, {
             const isExempt = isGuard || ((kind === 'host' || Nodes.isMainGuard(node)) && node.alternate === null && !Nodes.has(sourceCode, node.consequent, { matches: isTransfer, enters: isBody }));
             return isChained || isExempt ? [] : [{ node, messageId: kind }];
         },
-        'DoWhileStatement, ForInStatement, ForOfStatement, ForStatement, WhileStatement': (node) => [{ node, messageId: 'loop' }],
+        ForStatement: (node, { sourceCode }) => {
+            const { init, test, update, body } = node;
+            const counter = init?.type === 'VariableDeclaration' && init.kind === 'let' && init.declarations.length === 1 ? init.declarations[0] : undefined;
+            const step = (update?.type === 'UpdateExpression' && update.operator === '++' ? update.argument : undefined) ?? (update?.type === 'AssignmentExpression' && update.operator === '+=' && Nodes.isLiteral(update.right, 1) ? update.left : undefined);
+            const [only, ...others] = body.type === 'BlockStatement' ? body.body : [body];
+            const expression = only?.type === 'ExpressionStatement' && others.length === 0 ? only.expression : undefined;
+            const call = expression?.type === 'AwaitExpression' ? expression.argument : expression;
+            const parameter = (value: ESTree.Node): boolean => {
+                const definition = Scopes.definition(Scopes.resolve(sourceCode, value));
+                return definition?.type === 'Parameter' && definition.node === sourceCode.getScope(node).variableScope.block;
+            };
+            const repeat =
+                counter?.id.type === 'Identifier' &&
+                counter.init?.type === 'Literal' &&
+                typeof counter.init.value === 'number' &&
+                step?.type === 'Identifier' &&
+                step.name === counter.id.name &&
+                test?.type === 'BinaryExpression' &&
+                test.operator === '<' &&
+                test.left.type === 'Identifier' &&
+                test.left.name === counter.id.name &&
+                parameter(test.right) &&
+                call?.type === 'CallExpression' &&
+                call.arguments.length === 0 &&
+                !call.optional &&
+                parameter(call.callee);
+            return repeat ? [] : [{ node, messageId: 'loop' }];
+        },
+        'DoWhileStatement, ForInStatement, ForOfStatement, WhileStatement': (node) => [{ node, messageId: 'loop' }],
     },
 });
 

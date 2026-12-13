@@ -44,10 +44,10 @@ public import System
     }
 
     public static func catching<Value: ~Copyable>(at file: URL, _ body: () throws(any Error) -> Value) throws(Self) -> Value {
-        try catching(as: { error in .at(file, Self(reason(classifying: error))) }, body)
+        try catching(as: { error in .at(file, Self(error)) }, body)
     }
 
     public static func catching<Value: ~Copyable>(at file: URL, _ body: () async throws(any Error) -> Value) async throws(Self) -> Value {
-        try await catching(as: { error in .at(file, Self(reason(classifying: error))) }, body)
+        try await catching(as: { error in .at(file, Self(error)) }, body)
     }
 }

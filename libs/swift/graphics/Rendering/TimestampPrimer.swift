@@ -57,15 +57,17 @@ struct PassMeasurements: Sendable {
     func resolve() -> [PassTiming] {
         let stride = MemoryLayout<MTL4TimestampHeapEntry>.stride
         let range = 0..<(labels.count * 2)
-        switch try? heap.resolveCounterRange(range) {
-        case let data? where data.count >= range.count * stride:
-            let bytes = data.bytes
-            return labels.enumerated().compactMap { index, label in
-                let start = unsafe bytes.unsafeLoadUnaligned(fromByteOffset: index * 2 * stride, as: MTL4TimestampHeapEntry.self).timestamp
-                let end = unsafe bytes.unsafeLoadUnaligned(fromByteOffset: (index * 2 + 1) * stride, as: MTL4TimestampHeapEntry.self).timestamp
-                return start > 0 && end >= start ? PassTiming(label: label, sample: TimestampSample(startTicks: start, endTicks: end), timestampFrequency: frequency) : nil
-            }
-        default: return []
+        return switch Result(catching: { try heap.resolveCounterRange(range) }) {
+        case .success(let data?) where data.count >= range.count * stride:
+            {
+                let bytes = data.bytes
+                return labels.enumerated().compactMap { index, label in
+                    let start = unsafe bytes.unsafeLoadUnaligned(fromByteOffset: index * 2 * stride, as: MTL4TimestampHeapEntry.self).timestamp
+                    let end = unsafe bytes.unsafeLoadUnaligned(fromByteOffset: (index * 2 + 1) * stride, as: MTL4TimestampHeapEntry.self).timestamp
+                    return start > 0 && end >= start ? PassTiming(label: label, sample: TimestampSample(startTicks: start, endTicks: end), timestampFrequency: frequency) : nil
+                }
+            }()
+        default: []
         }
     }
 }
@@ -108,8 +110,20 @@ public struct TimestampPrimer: Sendable {
 public final class CounterHeapPool: Sendable {
     // --- [CONSTANTS]
 
-    public static let defaultSlotsPerHeap = 64
-    public static let maxLiveHeaps = 28
+    public struct Configuration: Equatable, Sendable {
+        public var slotsPerHeap: Int
+        public var maxLiveHeaps: Int
+
+        public static let standard = Self()
+
+        public init(slotsPerHeap: Int = 64, maxLiveHeaps: Int = 28) {
+            self.slotsPerHeap = max(slotsPerHeap, 2)
+            self.maxLiveHeaps = max(maxLiveHeaps, 1)
+        }
+    }
+
+    public static let defaultSlotsPerHeap = Configuration.standard.slotsPerHeap
+    public static let maxLiveHeaps = Configuration.standard.maxLiveHeaps
 
     // --- [STATE]
 
@@ -123,11 +137,15 @@ public final class CounterHeapPool: Sendable {
 
     private let device: any MTLDevice
     private let slotsPerHeap: Int
+    private let liveHeapLimit: Int
     private let state = Mutex(State())
 
-    public init(device: any MTLDevice, slotsPerHeap: Int = defaultSlotsPerHeap) {
+    public convenience init(device: any MTLDevice, slotsPerHeap: Int = defaultSlotsPerHeap) { self.init(device: device, configuration: Configuration(slotsPerHeap: slotsPerHeap)) }
+
+    public init(device: any MTLDevice, configuration: Configuration) {
         self.device = device
-        self.slotsPerHeap = max(slotsPerHeap, 2)
+        self.slotsPerHeap = configuration.slotsPerHeap
+        self.liveHeapLimit = configuration.maxLiveHeaps
     }
 
     // --- [POOLING]
@@ -142,10 +160,10 @@ public final class CounterHeapPool: Sendable {
                 return existing
             case nil:
                 switch held.liveCount {
-                case ..<Self.maxLiveHeaps:
+                case ..<liveHeapLimit:
                     held.allocating += 1
                     return nil
-                case let live: throw .init(.unmet(.capacity(live + 1, limit: Self.maxLiveHeaps)))
+                case let live: throw .init(.unmet(.capacity(live + 1, limit: liveHeapLimit)))
                 }
             }
         }
@@ -174,7 +192,7 @@ public final class CounterHeapPool: Sendable {
             case let checkedOut?:
                 checkedOut.invalidateCounterRange(0..<checkedOut.count)
                 held.available.append(checkedOut)
-            case nil: break
+            case nil: ()
             }
         }
     }

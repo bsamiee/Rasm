@@ -217,9 +217,7 @@ public actor ThemeStore {
                     let published = try publish(id: document.id, data: original, in: directory)
                     _ = try reconcile(in: directory)
                     return published
-                } catch where error.reason[case: \.duplicateDocument] == document.id {
-                    return try publishCopy(in: try reconcile(in: directory))
-                }
+                } catch  where error.reason[case: \.duplicateDocument] == document.id { return try publishCopy(in: try reconcile(in: directory)) }
             }
         }
     }

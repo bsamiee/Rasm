@@ -201,7 +201,7 @@
               cpp-format = {
                 packages = [
                   pkgs.gersemi
-                  llvm.clang-tools
+                  pkgs.local.clang-tools
                 ];
                 variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
               };

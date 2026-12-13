@@ -218,7 +218,7 @@ private struct PipelineCache<Key: Hashable & Sendable, Value: Sendable>: ~Copyab
                         case .success(let value): .ready(value)
                         case .failure: nil
                         }
-                default: break
+                default: ()
                 }
                 return outcome
             }
@@ -247,6 +247,10 @@ private struct PipelineCache<Key: Hashable & Sendable, Value: Sendable>: ~Copyab
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public actor PipelineLibrary {
+    // --- [CONSTANTS]
+
+    public static let bindingReflection: MTL4ShaderReflection = [.bindingInfo, .bufferTypeInfo]
+
     // --- [STATE]
 
     public nonisolated let device: any MTLDevice
@@ -346,7 +350,7 @@ public actor PipelineLibrary {
     ) async throws(RenderingError) -> any MTLRenderPipelineState {
         try validateFunctionNames([vertexFunction, fragmentFunction])
         switch (colorPixelFormats.count, rasterSampleCount) {
-        case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): break
+        case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): ()
         case (0...maximumColorAttachmentCount, _): throw .init(.unmet(.sampleCount(rasterSampleCount)))
         default: throw .init(.unmet(.capacity(colorPixelFormats.count, limit: maximumColorAttachmentCount)))
         }
@@ -366,9 +370,11 @@ public actor PipelineLibrary {
         }
     }
 
-    package nonisolated func directComputePipeline(functionName: String, constants: FunctionConstants, prepared: Bool) throws(RenderingError) -> any MTLComputePipelineState {
+    package nonisolated func directComputePipeline(
+        functionName: String, constants: FunctionConstants, reflection: MTL4ShaderReflection = [], prepared: Bool
+    ) throws(RenderingError) -> any MTLComputePipelineState {
         let key = ComputePipelineKey(
-            functionName: functionName, linkage: .unlinked, supportIndirectCommandBuffers: false, reflectionRawValue: 0, constants: try Self.validatedConstants(constants))
+            functionName: functionName, linkage: .unlinked, supportIndirectCommandBuffers: false, reflectionRawValue: reflection.rawValue, constants: try Self.validatedConstants(constants))
         return try computeCache.value(for: key, named: functionName, prepared: prepared) { () throws(RenderingError) in
             try validateFunctionNames(CollectionOfOne(functionName))
             let descriptor = Self.makeComputePipelineDescriptor(key, library: library)
@@ -379,13 +385,23 @@ public actor PipelineLibrary {
     }
 
     package nonisolated func directRenderPipeline(
-        vertex: String, fragment: String, format: MTLPixelFormat, blend: PipelineBlendMode, vertexConstants: FunctionConstants, prepared: Bool
+        vertex: String, fragment: String, colorPixelFormats: [MTLPixelFormat], blendModes: [PipelineBlendMode] = [], rasterSampleCount: Int = 1, writeMasks: [MTLColorWriteMask] = [],
+        functionConstants: FunctionConstants? = nil, vertexConstants: FunctionConstants? = nil, reflection: MTL4ShaderReflection = [], prepared: Bool
     ) throws(RenderingError) -> any MTLRenderPipelineState {
+        switch (colorPixelFormats.count, rasterSampleCount) {
+        case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): ()
+        case (0...maximumColorAttachmentCount, _): throw .init(.unmet(.sampleCount(rasterSampleCount)))
+        default: throw .init(.unmet(.capacity(colorPixelFormats.count, limit: maximumColorAttachmentCount)))
+        }
         let label = "\(vertex)+\(fragment)"
+        let attachments = colorPixelFormats.enumerated().map { index, pixelFormat in
+            RenderColorAttachment(
+                pixelFormat: pixelFormat, blendMode: index < blendModes.count ? blendModes[index] : .disabled, writeMaskRawValue: (index < writeMasks.count ? writeMasks[index] : .all).rawValue)
+        }
         let key = RenderPipelineKey(
-            vertexFunction: vertex, fragmentFunction: fragment, attachments: [.init(pixelFormat: format, blendMode: blend, writeMaskRawValue: MTLColorWriteMask.all.rawValue)], rasterSampleCount: 1,
-            vertexConstants: try Self.validatedConstants(vertexConstants), fragmentConstants: nil, supportIndirectCommandBuffers: false, colorAttachmentMappingState: .identity,
-            reflectionRawValue: 0)
+            vertexFunction: vertex, fragmentFunction: fragment, attachments: attachments, rasterSampleCount: rasterSampleCount,
+            vertexConstants: try Self.validatedConstants(vertexConstants ?? functionConstants), fragmentConstants: try Self.validatedConstants(functionConstants),
+            supportIndirectCommandBuffers: false, colorAttachmentMappingState: .identity, reflectionRawValue: reflection.rawValue)
         return try renderCache.value(for: key, named: label, prepared: prepared) { () throws(RenderingError) in
             try validateFunctionNames([vertex, fragment])
             let descriptor = try Self.makeRenderPipelineDescriptor(key, library: library)
@@ -393,6 +409,13 @@ public actor PipelineLibrary {
                 try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
             }
         }
+    }
+
+    package nonisolated func directRenderPipeline(
+        vertex: String, fragment: String, format: MTLPixelFormat, blend: PipelineBlendMode, vertexConstants: FunctionConstants, reflection: MTL4ShaderReflection = [], prepared: Bool
+    ) throws(RenderingError) -> any MTLRenderPipelineState {
+        try directRenderPipeline(
+            vertex: vertex, fragment: fragment, colorPixelFormats: [format], blendModes: [blend], vertexConstants: vertexConstants, reflection: reflection, prepared: prepared)
     }
 
     public func renderPipeline(
@@ -471,7 +494,7 @@ public actor PipelineLibrary {
     private nonisolated func validateFunctionNames(_ names: some Sequence<String>) throws(RenderingError) {
         switch names.first(where: { !functionNames.contains($0) }) {
         case let missing?: throw .init(.functionNotFound([missing]))
-        case nil: break
+        case nil: ()
         }
     }
 

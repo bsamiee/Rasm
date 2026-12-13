@@ -17,7 +17,6 @@ public enum InputEventRegime {
 
 [BenchmarkCategory("Input")]
 public class InputEventBenchmarks {
-    private const int Rows = 400;
     private Mount? _mount;
     private InputEvent? _input;
     private ulong _expected;
@@ -27,7 +26,7 @@ public class InputEventBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        Mount mount = MountFixtures.Mounted(Rows, TextCorpus.MixedBidi);
+        Mount mount = MountFixtures.Mounted(400, TextCorpus.MixedBidi);
         SKRect row = MountFixtures.Row(mount, 7u);
         SKPoint at = new(row.MidX, row.MidY);
         (_mount, _input) = Regime switch {

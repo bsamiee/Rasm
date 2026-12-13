@@ -1,5 +1,5 @@
+internal import CDarwin.Quarantine
 internal import CoreServices.LaunchServices
-internal import DarwinC.Quarantine
 package import Encoding
 package import Foundation
 
@@ -9,7 +9,12 @@ package struct Quarantine: Encodable, Hashable, Sendable {
     // --- [TYPES]
 
     package enum Kind: CaseIterable, Hashable, RawRepresentable, Sendable {
-        case webDownload, otherDownload, emailAttachment, instantMessageAttachment, calendarEventAttachment, otherAttachment
+        case webDownload
+        case otherDownload
+        case emailAttachment
+        case instantMessageAttachment
+        case calendarEventAttachment
+        case otherAttachment
 
         package init?(rawValue: String) {
             switch Self.allCases.first(where: { kind in kind.rawValue == rawValue }) {

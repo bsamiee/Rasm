@@ -82,7 +82,7 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const decode = Schema.decodeUnknownEffect(options);
     return Effect.fnUntraced(function* (raw: unknown) {
         const [stated, base] = yield* Effect.all([decode(raw), decodeRun(raw)]);
-        return { ...stated, dryRun: base.dryRun, __unparsed__: base.__unparsed__.filter((word) => !('dryRun' in options.fields && /^--(?:no-)?dry-?run(?:=|$)/iu.test(word))) };
+        return { ...stated, dryRun: base.dryRun, __unparsed__: 'dryRun' in options.fields ? base.__unparsed__.filter((word) => !/^--(?:no-)?dry-?run(?:=|$)/iu.test(word)) : base.__unparsed__ };
     });
 };
 

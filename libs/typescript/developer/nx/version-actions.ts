@@ -45,7 +45,7 @@ const DEPENDENCY_REASONS: ReadonlySet<string> = new Set<keyof typeof BUMP_TYPE_R
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeStableVersion = Schema.SemVerFromString.check(Schema.makeFilter((version) => !(SemVer.isPrerelease(version) || SemVer.hasBuild(version)), { expected: 'major.minor.patch' })).pipe(Schema.decodeEffect);
+const decodeStableVersion = Schema.SemVerFromString.check(Schema.makeFilter((version) => !SemVer.isPrerelease(version) && !SemVer.hasBuild(version), { expected: 'major.minor.patch' })).pipe(Schema.decodeEffect);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

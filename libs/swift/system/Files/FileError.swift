@@ -5,8 +5,8 @@ public import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage public struct FileError: ClassifyingError {
-    @CasePathable @ErrorReason public enum Reason {
+@DomainError public struct FileError {
+    @CasePathable public enum Reason {
         case watchFailed([FilePath])
         case exclusionFailed([FilePath])
         case invalidPath(URL)
@@ -32,7 +32,7 @@ public import System
         case let cocoa as CocoaError: .cocoa(cocoa)
         case let decoding as DecodingError: .decoding(decoding)
         case let encoding as Swift.EncodingError: .encoding(encoding)
-        case let failures as AggregateError<FileError>: .aggregate(failures)
+        case let failures as AggregateError<Self>: .aggregate(failures)
         default: .foundation(error as NSError)
         }
     }

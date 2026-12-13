@@ -29,9 +29,9 @@ public class DepthImageBenchmarks {
 
     public static IEnumerable<DepthImageCase> Cases()
         => from extent in new[] { (Label: "hd", Size: new Size(1_920, 1_080)), (Label: "uhd", Size: new Size(3_840, 2_160)) }
-        from workers in new[] { (Label: "serial", Count: 1), (Label: "parallel", Count: (int?)null) }
-        from clipped in new[] { (Label: "open", On: false), (Label: "clipped", On: true) }
-        select new DepthImageCase($"{extent.Label}-{workers.Label}-{clipped.Label}", extent.Size, workers.Count, clipped.On);
+           from workers in new[] { (Label: "serial", Count: 1), (Label: "parallel", Count: (int?)null) }
+           from clipped in new[] { (Label: "open", On: false), (Label: "clipped", On: true) }
+           select new DepthImageCase($"{extent.Label}-{workers.Label}-{clipped.Label}", extent.Size, workers.Count, clipped.On);
 
     [GlobalSetup]
     public void Prepare() {
@@ -59,12 +59,15 @@ public class DepthImageBenchmarks {
             DigestValidator.RequireEqual(Case.Name, _expected, Digest(Render()));
         } finally {
             _scene?.Projection.Dispose();
-            System.Array.ForEach<IDisposable>([.. _meshes], static mesh => mesh.Dispose());
+            toSeq(_meshes).Iter(static mesh => mesh.Dispose());
         }
     }
 
-    private static ulong Digest(DepthImage image)
-        => image.Depth.TryGetMemory(out ReadOnlyMemory<double> depth) && image.Ids.TryGetMemory(out ReadOnlyMemory<uint> ids)
+    private ulong Digest(DepthImage image) {
+        DigestValidator.Require(Case.Name, (image.Depth.Width, image.Depth.Height) == (Case.Extent.Width, Case.Extent.Height)
+            && (image.Ids.Width, image.Ids.Height) == (image.Depth.Width, image.Depth.Height));
+        return image.Depth.TryGetMemory(out ReadOnlyMemory<double> depth) && image.Ids.TryGetMemory(out ReadOnlyMemory<uint> ids) && ids.Span.ContainsAnyExcept(0u)
             ? DigestValidator.HashSpan(depth.Span) ^ DigestValidator.HashSpan(ids.Span)
-            : throw new InvalidDataException("Depth image planes are not contiguous.");
+            : throw new InvalidDataException("Depth image has noncontiguous planes or no visible geometry.");
+    }
 }

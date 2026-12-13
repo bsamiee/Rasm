@@ -38,8 +38,7 @@ extension View {
         isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil
     ) -> some View {
         modifier(
-            MarqueeSelectionModifier(
-                selection: selection, itemFrames: itemFrames, coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
+            MarqueeSelectionModifier(selection: selection, itemFrames: itemFrames, coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
     }
 }
 

@@ -235,12 +235,12 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                 linePlot(lines, interpolation: interpolation ?? .linear)
                 PointPlot(visible?.points ?? model.points, x: x, y: y).foregroundStyle(by: series).accessibilityHidden(true)
             }
-            switch inspectedPosition.flatMap({ position in model.readings[position].map { (position, $0) } }) {
-            case (let inspected, let values)?:
-                let position = PlottableValue.value(positionLabel, inspected)
+            switch inspectedPosition.flatMap({ position in model.readings[position].map { (position: position, values: $0) } }) {
+            case let entry?:
+                let position = PlottableValue.value(positionLabel, entry.position)
                 (model.verticalDomain ? RuleMark(y: position) : RuleMark(x: position)).foregroundStyle(theme.colors.secondary).annotation(
                     position: model.verticalDomain ? .trailing : .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
-                ) { ChartInspectionCallout(heading: inspectionHeading(inspected)) { ForEach(values.enumerated(), id: \.offset) { _, observation in inspectionReading(observation) } } }
+                ) { ChartInspectionCallout(heading: inspectionHeading(entry.position)) { ForEach(entry.values.enumerated(), id: \.offset) { _, observation in inspectionReading(observation) } } }
                 .accessibilityHidden(true)
             case nil: ChartContentBuilder.buildBlock()
             }
@@ -333,8 +333,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     private func nearestPosition(to raw: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
         switch model.readings[raw] {
         case .some: raw
-        case nil where model.categories.isEmpty:
-            model.nearest(partitioningAt: { $0 >= raw }, distance: { position in SeriesChartModel<Position>.distance(from: raw, to: position).map(abs) })
+        case nil where model.categories.isEmpty: model.nearest(partitioningAt: { $0 >= raw }, distance: { position in SeriesChartModel<Position>.distance(from: raw, to: position).map(abs) })
         case nil: nil
         }
     }

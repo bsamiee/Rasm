@@ -1,10 +1,10 @@
 public import Color
+public import Desktop
 internal import Encoding
 internal import Files
 internal import Foundation
-public import Desktop
 public import Keyboard
-internal import System
+public import System
 public import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -23,7 +23,16 @@ public struct WindowSettings: Codable, Equatable, Sendable {
     public var motion = WindowMotion.instant
     public var socket = Socket()
 
-    fileprivate enum CodingKeys: String, CodingKey { case policy, bindings, rules, zones, input, overlays, motion, socket }
+    fileprivate enum CodingKeys: String, CodingKey {
+        case policy
+        case bindings
+        case rules
+        case zones
+        case input
+        case overlays
+        case motion
+        case socket
+    }
 
     public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
         self.policy = policy
@@ -53,6 +62,8 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         overlays.focusBorder.clamp()
         overlays.navigation = overlays.navigation.clamped
         overlays.zones.clamp()
+        overlays.switcher.clamp()
+        overlays.proxy.clamp()
         socket.requestTimeout = socket.requestTimeout.map { duration in max(.zero, duration) }
         socket.maxConcurrentCalls = socket.maxConcurrentCalls.map { count in max(1, count) }
         socket.maxLineBytes = max(1, socket.maxLineBytes)
@@ -78,6 +89,8 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var zones = ZonePreviewConfiguration()
         public var focusBorder = FocusBorderConfiguration()
         public var navigation = WorkspaceNavigationConfiguration()
+        public var switcher = SwitcherConfiguration()
+        public var proxy = WindowProxyStyle()
         public var glassVariant: Int?
         public var forcesActiveAppearance: Bool?
         public var proxyPixelBudget: Int?
@@ -98,6 +111,11 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var maxLineBytes = Int.max
         public var allowedUID: UInt32?
 
+        public var allowedUser: UserID? {
+            get { allowedUID.map(UserID.init(rawValue:)) }
+            set { allowedUID = newValue?.rawValue }
+        }
+
         public init() {}
     }
 }
@@ -113,7 +131,11 @@ public enum WindowMotion: Codable, Equatable, Sendable {
     case frame(duration: Duration, interval: Duration)
     case proxy(duration: Duration, interval: Duration, mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
 
-    public enum ProxyRendering: String, Codable, Equatable, Sendable { case native, shader, combined }
+    public enum ProxyRendering: String, Codable, Equatable, Sendable {
+        case native
+        case shader
+        case combined
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -128,8 +150,8 @@ struct WindowSettingsFile: Sendable {
 
     // --- [PERSISTENCE]
 
-    func load() throws(ControlError) -> WindowSettings? {
-        try ControlError.catching(as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
+    func load() throws(WindowControlError) -> WindowSettings? {
+        try WindowControlError.catching(as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
             let url = path.url
             return try url.ifPresent {
                 let stored = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
@@ -148,8 +170,8 @@ struct WindowSettingsFile: Sendable {
         }
     }
 
-    func save(_ settings: WindowSettings) throws(ControlError) {
-        try ControlError.catching(as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
+    func save(_ settings: WindowSettings) throws(WindowControlError) {
+        try WindowControlError.catching(as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
             let base = try fields(of: defaults)
             let current = try fields(of: settings)
             let changed = Set(

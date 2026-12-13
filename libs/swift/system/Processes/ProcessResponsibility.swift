@@ -1,5 +1,5 @@
+internal import CDarwin.Quarantine
 package import Darwin
-internal import DarwinC.Quarantine
 package import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -19,7 +19,9 @@ package enum ProcessResponsibility {
     package static func disclaim() throws(Errno) {
         let process = getpid()
         let executable = try responsible(for: process) == process ? nil : ProcessInstance(of: process).executable()
-        try executable.map { path throws(Errno) in
+        switch executable {
+        case nil: ()
+        case let path?:
             var attributes: posix_spawnattr_t?
             let initialized = unsafe posix_spawnattr_init(&attributes)
             try requireSuccess(initialized)
@@ -32,9 +34,7 @@ package enum ProcessResponsibility {
     }
 
     private static func requireSuccess(_ status: Int32) throws(Errno) {
-        switch status {
-        case 0: ()
-        case let failure: throw .init(rawValue: failure)
-        }
+        let outcome: Result<Void, Errno> = status == 0 ? .success(()) : .failure(.init(rawValue: status))
+        try outcome.get()
     }
 }

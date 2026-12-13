@@ -42,18 +42,20 @@ public struct Terminal: ~Copyable, Sendable {
             switch buffer.baseAddress {
             case nil: throw .ioError
             case let base?:
-                try Self.check(unsafe ptsname_r(descriptor, base, buffer.count))
+                try Self.checkPOSIX(unsafe ptsname_r(descriptor, base, buffer.count))
                 return unsafe FilePath(platformString: base)
             }
         }
         let second = OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: FileDescriptor(rawValue: AT_FDCWD), .readWrite, options: [.init(rawValue: O_NOCTTY), .closeOnExec]))
-        try attributes.map { attributes throws(Errno) in
-            var value = attributes
-            try Self.check(unsafe tcsetattr(second.descriptor.rawValue, TCSANOW, &value))
+        switch attributes {
+        case var value?: try Self.check(unsafe tcsetattr(second.descriptor.rawValue, TCSANOW, &value))
+        case nil: ()
         }
-        try size.map { size throws(Errno) in
-            var value = size.winsize
-            try Self.check(unsafe ioctl(second.descriptor.rawValue, TIOCSWINSZ, &value))
+        switch size {
+        case let value?:
+            var window = value.winsize
+            try Self.check(unsafe ioctl(second.descriptor.rawValue, TIOCSWINSZ, &window))
+        case nil: ()
         }
         primary = first.intoRaw()
         secondary = second.intoRaw()
@@ -62,7 +64,10 @@ public struct Terminal: ~Copyable, Sendable {
 
     deinit {
         _ = Darwin.close(primary.rawValue)
-        _ = secondary.map { descriptor in Darwin.close(descriptor.rawValue) }
+        switch secondary {
+        case let descriptor?: _ = Darwin.close(descriptor.rawValue)
+        case nil: ()
+        }
     }
 
     public var size: Size {
@@ -78,12 +83,25 @@ public struct Terminal: ~Copyable, Sendable {
         try Self.check(unsafe ioctl(primary.rawValue, TIOCSWINSZ, &windowSize))
     }
 
-    public mutating func closeSecondary() throws(Errno) { _ = try secondary.take().map { descriptor throws(Errno) in try descriptor.closeTyped() } }
+    public mutating func closeSecondary() throws(Errno) {
+        switch secondary.take() {
+        case let descriptor?: try descriptor.closeTyped()
+        case nil: ()
+        }
+    }
 
     private static func check(_ status: Int32) throws(Errno) {
-        switch status {
-        case 0: break
-        default: throw Errno(rawValue: errno)
-        }
+        let outcome: Result<Void, Errno> = status == 0 ? .success(()) : .failure(Errno(rawValue: errno))
+        try outcome.get()
+    }
+
+    private static func checkPOSIX(_ status: Int32) throws(Errno) {
+        let outcome: Result<Void, Errno> =
+            switch status {
+            case 0: .success(())
+            case 1...: .failure(Errno(rawValue: status))
+            default: .failure(Errno(rawValue: errno))
+            }
+        try outcome.get()
     }
 }

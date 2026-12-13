@@ -124,19 +124,15 @@ public static class Fillets {
     // --- [EDGES]
 
     public static IO<Seq<Brep>> Edges(Tolerances tolerances, Brep brep, Map<int, Law> radii, Spacing sampling, BlendType blendType, RailType railType, bool setbackFillets)
-        => from held in IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, toSeq(radii.Keys)))
-        from filleted in toSeq(radii.Values).ForAll(static radius => radius is Law.Constant or Law.Linear)
-            ? Products.Many(() => Brep.CreateFilletEdges(brep, held, radii.Values.Select(static radius => radius.At(0d)), radii.Values.Select(static radius => radius.At(1d)),
-                blendType, railType, setbackFillets, tolerances.Absolute, tolerances.Angle))
-            : from distances in IO.lift(() => toSeq(radii.Keys).Traverse(edge => radii[edge] switch {
-                var radius => radius.Sampling(sampling).Along(tolerances, brep.Edges[edge])
-                    .Map(stations => (Edge: edge, Distances: stations.Map(station => new BrepEdgeFilletDistance(station.Parameter, radius.At(station.Normalized))).Strict())),
-            }).As())
-              from variable in Products.Many(() => Brep.CreateFilletEdgesVariableRadius(brep, held,
-                  distances.AsEnumerable().ToDictionary(static row => row.Edge, static IList<BrepEdgeFilletDistance> (row) => [.. row.Distances]),
-                  blendType, railType, setbackFillets, tolerances.Absolute, tolerances.Angle))
-              select variable
-        select filleted;
+        => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, toSeq(radii.Keys))).Bind(held =>
+            radii.Values.All(static radius => radius is Law.Constant or Law.Linear)
+                ? Products.Many(() => Brep.CreateFilletEdges(brep, held, radii.Values.Select(static radius => radius.At(0d)), radii.Values.Select(static radius => radius.At(1d)),
+                    blendType, railType, setbackFillets, tolerances.Absolute, tolerances.Angle))
+                : IO.lift(() => radii.Pairs.ToSeq().Traverse(row => row.Value.Sampling(sampling).Along(tolerances, brep.Edges[row.Key])
+                    .Map(stations => (row.Key, Distances: stations.Map(station => new BrepEdgeFilletDistance(station.Parameter, row.Value.At(station.Normalized)))))).As())
+                    .Bind(distances => Products.Many(() => Brep.CreateFilletEdgesVariableRadius(brep, held,
+                        distances.AsEnumerable().ToDictionary(static row => row.Key, static IList<BrepEdgeFilletDistance> (row) => [.. row.Distances]),
+                        blendType, railType, setbackFillets, tolerances.Absolute, tolerances.Angle))));
 
     // --- [SURFACES]
 
@@ -144,10 +140,9 @@ public static class Fillets {
         => contact.Switch(
             (Tolerance: tolerances.Absolute, Section: section, Options: options),
             faces: static (at, faces) => at.Options.TangentChain || at.Options.Split is FilletSurfaceSplitType.Split
-                ? from chamfered in IO.lift(Fault.Unless(at.Section is FilletSection.Lines || faces.SecondRadius.IsNone, RhinoReason.Unsupported, at.Section))
-                  from filleted in Configured(at.Section.Settings(faces.Radius, faces.SecondRadius.IfNone(faces.Radius), at.Tolerance, at.Options), at.Options, settings =>
-                      (Brep.CreateFilletSurface(faces.A, faces.UvA, faces.B, faces.UvB, settings, out Brep.FilletSurfaceResults? results), results))
-                  select filleted
+                ? IO.lift(Fault.Unless(at.Section is FilletSection.Lines || faces.SecondRadius.IsNone, RhinoReason.Unsupported, at.Section))
+                    .Bind(_ => Configured(at.Section.Settings(faces.Radius, faces.SecondRadius.IfNone(faces.Radius), at.Tolerance, at.Options), at.Options, settings =>
+                        (Brep.CreateFilletSurface(faces.A, faces.UvA, faces.B, faces.UvB, settings, out Brep.FilletSurfaceResults? results), results)))
                 : Emitted(() => faces.SecondRadius.Match(Some: second => new FilletEngine(faces, second, at.Tolerance), None: () => new FilletEngine(faces, at.Tolerance)), at.Section, at.Options),
             rail: static (at, rail) => Unchained(at.Options).Bind(_ => at.Section.Shape.Match(
                 Some: arc => Fitted(faceAngles: 2, (fillets, first, second) => (
@@ -159,10 +154,9 @@ public static class Fillets {
                     curve.Rail3d.FilletSurfaceToCurve(curve.Face, curve.T, curve.Uv.X, curve.Uv.Y, curve.Radius, at.Options.Alignment, at.Options.RailDegree, degree, sliders,
                         at.Options.BezierSurfaces, at.Tolerance, fillets, out double[]? fit), fit)),
                 (null, FilletSurfaceSplitType.Nothing or FilletSurfaceSplitType.Trim) => Emitted(() => new FilletEngine(curve, at.Tolerance), at.Section, at.Options),
-                _ => from blended in IO.lift(Fault.Unless(at.Section is not FilletSection.Lines, RhinoReason.Unsupported, at.Section))
-                     from filleted in Configured(at.Section.Settings(curve.Radius, curve.Radius, at.Tolerance, at.Options), at.Options, settings =>
-                         (Brep.CreateFilletSurfaceCurve(curve.Face, curve.Uv, curve.Rail3d, curve.T, settings, out Brep.FilletSurfaceResults? results), results))
-                     select filleted,
+                _ => IO.lift(Fault.Unless(at.Section is not FilletSection.Lines, RhinoReason.Unsupported, at.Section))
+                    .Bind(_ => Configured(at.Section.Settings(curve.Radius, curve.Radius, at.Tolerance, at.Options), at.Options, settings =>
+                        (Brep.CreateFilletSurfaceCurve(curve.Face, curve.Uv, curve.Rail3d, curve.T, settings, out Brep.FilletSurfaceResults? results), results))),
             }));
 
     private static IO<Unit> Unchained(FilletOptions options) => IO.lift(Fault.Unless(!options.TangentChain, RhinoReason.Unsupported, options));
@@ -172,22 +166,22 @@ public static class Fillets {
             settings.ContinueAcrossTangentFaces = options.TangentChain;
             return host(settings);
         }, member, line)
-        let kept = options.Split is not FilletSurfaceSplitType.Nothing
-        from result in Decoded(held?.Fillets, kept ? held?.OutBreps0 : null, kept ? held?.OutBreps1 : null, None, member, line)
-        select result;
+           let kept = options.Split is not FilletSurfaceSplitType.Nothing
+           from result in Decoded(held?.Fillets, kept ? held?.OutBreps0 : null, kept ? held?.OutBreps1 : null, None, member, line)
+           select result;
 
     private static IO<FilletResult> Emitted(Func<SurfaceFilletBase> make, FilletSection section, FilletOptions options, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from unsplit in IO.lift(Fault.Unless(options.Split is not FilletSurfaceSplitType.Split, RhinoReason.Unsupported, options))
-        from engine in use(make)
-        from initialized in Products.Accepted(engine.IsInitialized, member, line)
-        from made in Products.Accepted(() => {
-            List<Brep> fillets = [];
-            List<Brep> first = [];
-            List<Brep> second = [];
-            return (section.Emit(engine, options, fillets) && (options.Split is FilletSurfaceSplitType.Nothing || engine.TrimBreps(options.Extend, first, second)), (Fillets: fillets, First: first, Second: second));
-        }, member, line)
-        from result in Decoded(made.Fillets, made.First, made.Second, None, member, line)
-        select result;
+           from engine in use(make)
+           from initialized in Products.Accepted(engine.IsInitialized, member, line)
+           from made in Products.Accepted(() => {
+               List<Brep> fillets = [];
+               List<Brep> first = [];
+               List<Brep> second = [];
+               return (section.Emit(engine, options, fillets) && (options.Split is FilletSurfaceSplitType.Nothing || engine.TrimBreps(options.Extend, first, second)), (Fillets: fillets, First: first, Second: second));
+           }, member, line)
+           from result in Decoded(made.Fillets, made.First, made.Second, None, member, line)
+           select result;
 
     private static IO<FilletResult> Fitted(int faceAngles, Func<List<Brep>, List<Brep>, List<Brep>, (bool Accepted, double[]? Fit)> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from made in Products.Accepted(() => {
@@ -197,14 +191,14 @@ public static class Fillets {
             (bool accepted, double[]? fit) = host(fillets, first, second);
             return (accepted, (Fillets: fillets, First: first, Second: second, Fit: fit));
         }, member, line)
-        let fit = Conversions.Rows(made.Fit)
-        from measured in IO.lift(Fault.Unless(fit.Count >= faceAngles + 4, RhinoReason.Missing, (member, line)))
-        from result in Decoded(made.Fillets, made.First, made.Second, Some(new FilletFit(fit.Take(2), fit.Skip(2).Take(faceAngles), fit[faceAngles + 2], fit[faceAngles + 3])), member, line)
-        select result;
+           let fit = Conversions.Rows(made.Fit)
+           from measured in IO.lift(Fault.Unless(fit.Count >= faceAngles + 4, RhinoReason.Missing, (member, line)))
+           from result in Decoded(made.Fillets, made.First, made.Second, Some(new FilletFit(fit.Take(2), fit.Skip(2).Take(faceAngles), fit[faceAngles + 2], fit[faceAngles + 3])), member, line)
+           select result;
 
     private static IO<FilletResult> Decoded(IEnumerable<Brep>? fillets, IEnumerable<Brep>? first, IEnumerable<Brep>? second, Option<FilletFit> fit, string member, int line)
         => from made in Products.Many(() => fillets ?? [], required: false, member, line)
-        from trimmed0 in Products.Many(() => first ?? [], required: false, member, line)
-        from trimmed1 in Products.Many(() => second ?? [], required: false, member, line)
-        select new FilletResult(made, trimmed0, trimmed1, fit);
+           from trimmed0 in Products.Many(() => first ?? [], required: false, member, line)
+           from trimmed1 in Products.Many(() => second ?? [], required: false, member, line)
+           select new FilletResult(made, trimmed0, trimmed1, fit);
 }

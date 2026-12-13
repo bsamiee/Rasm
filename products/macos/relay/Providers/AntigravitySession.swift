@@ -5,9 +5,9 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import Hosting
+internal import JSONRPC
 internal import Logging
 internal import Processes
-internal import RPC
 internal import Subprocess
 internal import System
 
@@ -108,7 +108,7 @@ nonisolated struct AntigravitySession: Sendable {
             ]
             try settings.writeAtomically(JSONEncoder().encode(document))
             let watched = try FileDescriptor.open(directory.filePath, .readOnly, options: [.eventOnly, .closeOnExec])
-            defer { try? watched.close() }
+            defer { _ = Result(catching: { try watched.close() }) }
             let terminal = try Terminal()
             defer { _ = terminal.primary }
             let secondary =
@@ -194,17 +194,18 @@ nonisolated struct AntigravitySession: Sendable {
     private struct ACPAuthenticateParams: Encodable, Sendable { let methodId = "oauth-personal" }
 
     private func acp<Value: Sendable>(
-        in directory: URL, timeout: Duration, isolated: Bool = false, _ body: @escaping @Sendable (RPCConnection<ACPMethod, AccountError>) async throws(AccountError) -> Value
+        in directory: URL, timeout: Duration, isolated: Bool = false, _ body: @escaping @Sendable (Connection<ACPMethod, AccountError>) async throws(AccountError) -> Value
     ) async throws(AccountError) -> Value {
         let executable = try await Result { () async throws(SubprocessError) in try await Self.executable.resolveExecutablePath(in: .custom(environment)) }.mapError { failure in
             Self.processFailure(ProcessError(.subprocess(failure)))
         }.get()
         let invocation = invocation(
             isolated ? ["acp", "--gemini-dir", directory.filePath.string] : ["acp"], in: directory, updating: isolated ? ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"] : [:], executable: .path(executable))
-        let response = try await RPCConnection<ACPMethod, AccountError>.open(
+        let response = try await Connection<ACPMethod, AccountError>.open(
             to: .process(invocation), timeout: timeout,
-            handler: { _, _ throws(RPCError) in throw RPCError(.refused(JSONRPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method"))) },
-            failure: { failure in AccountError(AccountError.reason(classifying: failure)) }, { connection in await Result { () async throws(AccountError) in try await body(connection) } })
+            handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(.refused(.init(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method"))) },
+            failure: { failure in AccountError(AccountError.reason(classifying: failure)) },
+            { connection in await Result { () async throws(AccountError) in try await body(connection) } })
         return try response.value.get()
     }
 

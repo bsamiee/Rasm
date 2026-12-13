@@ -50,7 +50,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('keys', (method
             const [, expectedCert] = certOutput.stdout.trim().split(/\s+/u);
             const [, keyBody] = subject.publicKey.split(' ');
             assertTrue(typeof keyBody === 'string');
-            const expectedSha512 = `SHA512:${hash('sha512', Buffer.from(keyBody, 'base64'), 'base64').replace(/[=]+$/u, '')}`;
+            const expectedSha512 = `SHA512:${hash('sha512', Buffer.from(keyBody, 'base64'), 'buffer').toBase64({ omitPadding: true })}`;
             const fingerprints = Effect.all([SshKey.fingerprint(subject.publicKey, 'sha256'), SshKey.fingerprint(cert, 'sha256'), SshKey.fingerprint(subject.publicKey, 'sha512')]);
             assert.deepStrictEqual(yield* fingerprints, [expectedKey, expectedCert, expectedSha512]);
             assert.deepStrictEqual(yield* fingerprints.pipe(Effect.provide(Digest.layerWebCrypto)), [expectedKey, expectedCert, expectedSha512]);

@@ -89,12 +89,13 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
             HideSingleTab = true,
             Selected = Some(mainBar),
         };
+        ToolbarGroupRow reusedGroup = new(new CommandAppearance("ReusedGroup", "Reused Group"), IterableNE.create(new ToolbarTab(mainBar)));
         MenuExtension extension = MenuExtension.Of(["Tools", "Sample"], [[choiceA], [choiceB]])
             .ThrowIfFail() with { Platforms = RuiPlatforms.Mac };
 
         RuiFile declared = new() {
             Toolbars = [mainBar],
-            Groups = [mainGroup],
+            Groups = [mainGroup, reusedGroup],
             Extensions = [extension],
             Menus = [subMenu],
         };
@@ -129,9 +130,16 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         XElement sideTabXml = Assert.Single(sideGroupXml.Elements("tool_bar_group_item"));
         XElement detailGroupXml = Assert.Single(root.Element("tool_bar_groups")?.Elements("tool_bar_group") ?? [], static e => e.Element("text")?.Element("locale_1033")?.Value is "Detail Group");
         Assert.Equal(detailGroupXml.Attribute("guid")?.Value, sideTabXml.Element("sidebar")?.Value);
-        Guid sideBarId = (Guid)Assert.IsType<XElement>(sideTabXml.Element("tool_bar_id"));
-        XElement sideBarXml = Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], bar => (Guid?)bar.Attribute("guid") == sideBarId);
-        Assert.Equal("Mac", sideBarXml.Attribute("platforms")?.Value);
+        Assert.All(Seq(sideTabXml, Assert.Single(detailGroupXml.Elements("tool_bar_group_item"))), tab => {
+            Guid barId = (Guid)Assert.IsType<XElement>(tab.Element("tool_bar_id"));
+            XElement barXml = Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], bar => (Guid?)bar.Attribute("guid") == barId);
+            Assert.Equal("Mac", barXml.Attribute("platforms")?.Value);
+        });
+        XElement reusedGroupXml = Assert.Single(root.Element("tool_bar_groups")?.Elements("tool_bar_group") ?? [], static e => e.Element("text")?.Element("locale_1033")?.Value is "Reused Group");
+        Guid reusedBarId = (Guid)Assert.IsType<XElement>(Assert.Single(reusedGroupXml.Elements("tool_bar_group_item")).Element("tool_bar_id"));
+        Assert.NotEqual((Guid?)mainTabXml.Element("tool_bar_id"), reusedBarId);
+        XElement reusedBarXml = Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], bar => (Guid?)bar.Attribute("guid") == reusedBarId);
+        Assert.Equal(items.Select(static item => (Guid?)item.Element("left_macro_id")), reusedBarXml.Elements("tool_bar_item").Select(static item => (Guid?)item.Element("left_macro_id")));
         XElement dockInfo = Assert.IsType<XElement>(mainGroupXml.Element("dock_bar_info"));
         Assert.Equal("true", dockInfo.Attribute("floating")?.Value);
         Assert.Equal("12,24", dockInfo.Attribute("float_point")?.Value);

@@ -315,13 +315,11 @@ public static class Conduits {
             fixed (Guid* viewports = ports.AsSpan(), objects = ids)
             fixed (Plane* cuts = clipping.AsSpan())
             fixed (rasm_rhino_look_effect* entries = effects)
-            fixed (rasm_rhino_object_look* rows = rules)
-            {
+            fixed (rasm_rhino_object_look* rows = rules) {
                 int firstObject = 0;
                 int firstEffect = 0;
                 ReadOnlySpan<ObjectLook> configuredLooks = selected.AsSpan();
-                for (int index = 0; index < configuredLooks.Length; index++)
-                {
+                for (int index = 0; index < configuredLooks.Length; index++) {
                     (ObjectScope scope, Seq<LookEffect> rowEffects) = configuredLooks[index];
                     rules[index] = new() {
                         scope = new() { objects = objects + firstObject, count = (nuint)scope.Objects.Count, geometry = scope.Geometry, selection = (rasm_rhino_selection_scope)scope.Selection },

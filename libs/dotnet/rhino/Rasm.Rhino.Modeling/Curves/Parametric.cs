@@ -63,34 +63,32 @@ public static class CurveLowerings {
 
     extension(HermiteSpline spline) {
         public IO<NurbsCurve> ToNurbs(Plane frame)
-            => from pieces in Products.Each(spline.Spans.Map(span =>
+            => Products.Each(spline.Spans.Map(span =>
                 Nurbs(() => new BezierCurve([span.Start.ToPoint3d(frame), span.StartControl.ToPoint3d(frame), span.EndControl.ToPoint3d(frame), span.End.ToPoint3d(frame)]))))
-            from joined in Appended(pieces)
-            select joined;
+                .Bind(Appended);
     }
 
     extension(Ellipse ellipse) {
         public IO<NurbsCurve> ToNurbs(Interval angles)
             => from circle in Products.Of(() => NurbsCurve.CreateFromArc(new Arc(new Circle(ellipse.Plane, 1d), angles)))
-            from scaled in Products.Accepted(() => circle.Transform(Transform.Scale(ellipse.Plane, ellipse.Radius1, ellipse.Radius2, 1d)))
-            select circle;
+               from scaled in Products.Accepted(() => circle.Transform(Transform.Scale(ellipse.Plane, ellipse.Radius1, ellipse.Radius2, 1d)))
+               select circle;
     }
 
     // --- [CONVERSIONS]
 
     internal static IO<Seq<NurbsCurve>> Nurbs(Seq<Curve> curves) => Products.Many(() => curves.Map(static curve => curve.ToNurbsCurve()));
 
-    private static IO<NurbsCurve> Nurbs(Func<BezierCurve> create) => use(create).Bind(static bezier => Products.Of(() => bezier.ToNurbsCurve()));
+    private static IO<NurbsCurve> Nurbs(Func<BezierCurve> create) => use(create).Bind(static bezier => Products.Of(bezier.ToNurbsCurve)).Bracket();
 
     // --- [TRACING]
 
     internal static IO<NurbsCurve> Traced(Func<double, Point3d> point, Seq<double> joins, Tolerances tolerances)
-        => from pieces in Products.Each(joins.Zip(joins.Tail, static (start, end) => new Line(start, 0d, 0d, end, 0d, 0d)).Map(span =>
+        => Products.Each(joins.Zip(joins.Tail, static (start, end) => new Line(start, 0d, 0d, end, 0d, 0d)).Map(span =>
             from line in Products.Of(() => NurbsCurve.CreateFromLine(span))
             from morphed in Morphs.Morph(tolerances, Seq(line), new MorphKind.Point(at => point(at.X)), preserveStructure: false, quickPreview: false)
             select morphed[0]))
-        from joined in Appended(pieces)
-        select joined;
+            .Bind(Appended);
 
     private static IO<NurbsCurve> Appended(Seq<NurbsCurve> pieces)
         => Edits.Apply(Stage.Geometry<NurbsCurve>(), pieces[0], pieces.Tail.Map(static next => Step.Of<NurbsCurve>(whole => whole.Append(next))));

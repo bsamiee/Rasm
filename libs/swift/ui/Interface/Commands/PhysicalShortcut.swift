@@ -50,7 +50,7 @@ public struct PhysicalShortcut: Hashable, Sendable {
         let rightMask: UInt
     }
 
-    public static let functionKey = UInt16(Keyboard::Modifier.function.key.code)
+    fileprivate static let functionKey = UInt16(Keyboard::Modifier.function.key.code)
     private static let capsLockKey: UInt16 = 0x39
 
     private static let modifierPairs: [ModifierPair] = [
@@ -60,11 +60,11 @@ public struct PhysicalShortcut: Hashable, Sendable {
         ModifierPair(aggregate: .command, leftKey: UInt16(Keyboard::Modifier.command.key.code), leftMask: UInt(NX_DEVICELCMDKEYMASK), rightKey: 0x36, rightMask: UInt(NX_DEVICERCMDKEYMASK))
     ]
 
-    public static let aggregateModifiers = NSEvent.ModifierFlags([.function] + modifierPairs.map(\.aggregate))
+    static let aggregateModifiers = NSEvent.ModifierFlags([.function] + modifierPairs.map(\.aggregate))
 
     private static let sideModifiers = NSEvent.ModifierFlags(modifierPairs.flatMap { pair in [NSEvent.ModifierFlags(rawValue: pair.leftMask), NSEvent.ModifierFlags(rawValue: pair.rightMask)] })
 
-    public static let trackedModifiers: NSEvent.ModifierFlags = aggregateModifiers.union(sideModifiers)
+    private static let trackedModifiers: NSEvent.ModifierFlags = aggregateModifiers.union(sideModifiers)
 
     var matchModifiers: [NSEvent.ModifierFlags] {
         let activeSideMasks = Self.modifierPairs.compactMap { pair -> NSEvent.ModifierFlags? in
@@ -95,7 +95,7 @@ public struct PhysicalShortcut: Hashable, Sendable {
         return modifierPairs.reduce(base) { normalized, pair in flags.rawValue & (pair.leftMask | pair.rightMask) != 0 ? normalized.union(pair.aggregate) : normalized }
     }
 
-    public static func modifierGain(for key: UInt16, from previous: NSEvent.ModifierFlags, to current: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
+    fileprivate static func modifierGain(for key: UInt16, from previous: NSEvent.ModifierFlags, to current: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
         let gained = current.subtracting(previous)
         switch (key == functionKey, modifierPairs.first(where: { pair in pair.leftKey == key || pair.rightKey == key })) {
         case (true, _): return gained.intersection(.function)
@@ -108,19 +108,19 @@ public struct PhysicalShortcut: Hashable, Sendable {
     }
 }
 
-package struct PhysicalKeys: Equatable, Sendable {
+struct PhysicalKeys: Equatable, Sendable {
     // --- [STATE]
 
     private var pressed: [UInt16: UInt16] = [:]
     private var lastModifiers: NSEvent.ModifierFlags?
 
-    package init(modifiers: NSEvent.ModifierFlags? = nil) { lastModifiers = modifiers }
+    init(modifiers: NSEvent.ModifierFlags? = nil) { lastModifiers = modifiers }
 
-    package var isEmpty: Bool { pressed.isEmpty }
-    package var keyCodes: Set<UInt16> { Set(pressed.values) }
-    package var modifiers: NSEvent.ModifierFlags { lastModifiers ?? [] }
+    var isEmpty: Bool { pressed.isEmpty }
+    var keyCodes: Set<UInt16> { Set(pressed.values) }
+    var modifiers: NSEvent.ModifierFlags { lastModifiers ?? [] }
 
-    package static var heldModifiers: NSEvent.ModifierFlags {
+    static var heldModifiers: NSEvent.ModifierFlags {
         let base = PhysicalShortcut.normalizedModifiers(NSEvent.modifierFlags).subtracting(.function)
         return isFunctionHeld ? base.union(.function) : base
     }
@@ -129,7 +129,7 @@ package struct PhysicalKeys: Equatable, Sendable {
 
     // --- [EVENTS]
 
-    package mutating func updateModifiers(_ event: NSEvent) -> NSEvent.ModifierFlags {
+    mutating func updateModifiers(_ event: NSEvent) -> NSEvent.ModifierFlags {
         let isModifierEvent = event.type == .flagsChanged
         let isFunctionEvent = isModifierEvent && event.keyCode == PhysicalShortcut.functionKey
         let previous = lastModifiers ?? (!isFunctionEvent && Self.isFunctionHeld ? .function : [])
@@ -139,7 +139,7 @@ package struct PhysicalKeys: Equatable, Sendable {
         return isModifierEvent ? PhysicalShortcut.modifierGain(for: event.keyCode, from: previous, to: current) : []
     }
 
-    package mutating func press(_ key: UInt16) -> Bool {
+    mutating func press(_ key: UInt16) -> Bool {
         switch pressed[key] {
         case .some: return false
         case nil:
@@ -148,11 +148,11 @@ package struct PhysicalKeys: Equatable, Sendable {
         }
     }
 
-    package func hardwareKey(for key: UInt16) -> UInt16? { pressed[key] != nil ? key : pressed.first { entry in entry.value == key }?.key }
+    func hardwareKey(for key: UInt16) -> UInt16? { pressed[key] != nil ? key : pressed.first { entry in entry.value == key }?.key }
 
-    package mutating func release(_ hardwareKey: UInt16) { pressed.removeValue(forKey: hardwareKey) }
+    mutating func release(_ hardwareKey: UInt16) { pressed.removeValue(forKey: hardwareKey) }
 
-    package mutating func releaseAll() { pressed.removeAll() }
+    mutating func releaseAll() { pressed.removeAll() }
 
     private static func keyBeforeFunctionTranslation(_ key: UInt16) -> UInt16 {
         switch CGKeyCode(key) {

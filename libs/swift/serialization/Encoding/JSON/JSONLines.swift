@@ -95,9 +95,7 @@ public enum JSONLines: Sendable {
         }
     }
 
-    public static func decode<Value: Decodable>(
-        _ type: Value.Type, from line: Data, using decoder: JSONDecoder = JSONDecoder(dateDecodingStrategy: .iso8601)
-    ) throws(CodingError) -> Value {
+    public static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder = JSONDecoder(dateDecodingStrategy: .iso8601)) throws(CodingError) -> Value {
         let body = line.last == newline ? line.dropLast() : line
         return switch body.indices.first(where: { index in body[index] == 0 || body[index] == newline }) {
         case let stray?: throw CodingError(.unexpectedByte(body[stray], offset: body.distance(from: body.startIndex, to: stray)))

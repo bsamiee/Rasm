@@ -1,7 +1,6 @@
 #pragma once
 
 #include <ApplicationServices/ApplicationServices.h> // IWYU pragma: export
-#include <CoreFoundation/CFBase.h>
 #include <CoreGraphics/CGWindow.h>
 
 #ifdef __cplusplus

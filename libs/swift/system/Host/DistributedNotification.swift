@@ -11,10 +11,12 @@ public enum DistributedNotification: Sendable {
     private static let registry = CallbackRegistry<@Sendable (Notification) -> Void>()
 
     private static let callback: CFNotificationCallback = { _, observer, name, object, userInfo in
-        _ = name.map { cfName in
+        switch name {
+        case let cfName?:
             let sender = unsafe object.map { object in unsafe Unmanaged<CFString>.fromOpaque(object).takeUnretainedValue() as String }
             let notification = Notification(name: .init(cfName.rawValue as String), object: sender, userInfo: userInfo as? [AnyHashable: Any])
             unsafe registry[observer]?(notification)
+        case nil: ()
         }
     }
 
@@ -33,7 +35,12 @@ public enum DistributedNotification: Sendable {
         switch uniqueNames.first {
         case nil: continuation.finish()
         case .some:
-            let registration = registry.register { notification in _ = decoding(notification).map { element in continuation.yield(element) } }
+            let registration = registry.register { notification in
+                switch decoding(notification) {
+                case let element?: continuation.yield(element)
+                case nil: ()
+                }
+            }
             let center = CFNotificationCenterGetDistributedCenter()
             let cfObject = object.map { value in value as CFString }
             withExtendedLifetime(cfObject) {

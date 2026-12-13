@@ -37,20 +37,23 @@ public class AnalyticCurveBenchmarks {
         AnalyticCurve curve = Case.Curve().ThrowIfFail();
         _curve = curve;
         _parameters = [.. Generate.LinearSpaced(Samples, curve.Joins[0], curve.Joins[^1])];
+        Vector3D<double> start = curve.Switch(
+            trochoid: static arc => arc.Roll.Switch<Vector3D<double>>(
+                line: _ => new(0d, arc.RollingRadius - arc.Arm, 0d),
+                circle: roll => new((arc.RollingRadius * (roll.Fixed + ((double)roll.Side.Sign * roll.Rolling)) / roll.Rolling) - (roll.Side.Sign * arc.Arm), 0d, 0d)),
+            harmonic: static wave => wave.Terms.Fold(default(Vector3D<double>), static (sum, term) => sum + term.Cosine),
+            superformula: static shape => new(double.Pow(shape.Radii.A, shape.Exponents.N2 / shape.Exponents.N1), 0d, 0d),
+            intrinsic: static _ => default);
+        DigestValidator.RequireFiniteInRange(Case.Name, (curve.At(_parameters[0]) - start).Length(), 0d, 1e-10d);
         _expected = GeometryFixtures.Digest(Case.Name, At());
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]
-    public double At() {
-        AnalyticCurve curve = ProceduralFixtures.Required(_curve);
-        double total = 0d;
-        foreach (double t in _parameters.AsSpan()) {
-            Vector3D<double> point = curve.At(t);
-            total += point.X + point.Y + point.Z;
-        }
-
-        return total;
-    }
+    public double At()
+        => _parameters.Aggregate((Curve: ProceduralFixtures.Required(_curve), Total: 0d), static (state, t) => {
+            Vector3D<double> point = state.Curve.At(t);
+            return (state.Curve, state.Total + (point.X + point.Y + point.Z));
+        }).Total;
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(Case.Name, _expected, GeometryFixtures.Digest(Case.Name, At()));

@@ -2,8 +2,12 @@ import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Frame, type Page } from '@playwright/test';
 import { Color } from '@rasm/color/color';
 import { Accessibility } from '@rasm/testing/web/accessibility';
-import { Effect, Schema, Struct } from 'effect';
+import { Result, Schema, Struct } from 'effect';
 import { it } from '#/fixtures';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const INK = ['.query-input', '.telemetry-host', '.telemetry-count', '.kbd-chip', '.card[aria-selected="true"] .card-title', '.card[aria-selected="true"] .card-meta'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,81 +24,113 @@ const decodeAxeViolations = Schema.decodeUnknownSync(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseColor = (css: string) => Color.parse(css).pipe(Effect.fromResult, Effect.runSync);
+const parseColor = (css: string) => Color.parse(css).pipe(Result.getOrThrow);
 
-const runFrameAxe = async (frame: Frame, { translucent = [['.search-bar']] }: { readonly translucent?: readonly (readonly string[])[] } = {}) => {
-    const runWith = async (contextArg: unknown, options: unknown) => {
+const expectAccessible = ({ violations }: ReturnType<typeof decodeAxeViolations>) => expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+
+const auditPage = (page: Page) =>
+    new AxeBuilder({ page })
+        .setLegacyMode()
+        .withTags([...Accessibility.tags])
+        .analyze()
+        .then(expectAccessible);
+
+const auditOverlayAndFrame = async (page: Page, frame: Frame, translucent: readonly (readonly string[])[] = [['.search-bar']]) => {
+    await auditPage(page);
+    const runWith = async (scope: unknown, checks: unknown) => {
         const raw: unknown = await frame.evaluate(
-            ([ctx, opts]) => {
+            ([context, options]) => {
                 const axe: unknown = Reflect.get(globalThis, 'axe');
-                return typeof axe === 'object' && axe !== null && 'run' in axe && typeof axe.run === 'function' ? Promise.resolve(Reflect.apply(axe.run, axe, [ctx ?? document, opts])) : Promise.reject(new TypeError('axe-core was not injected into switcher frame'));
+                return typeof axe === 'object' && axe !== null && 'run' in axe && typeof axe.run === 'function' ? Promise.resolve(Reflect.apply(axe.run, axe, [context ?? document, options])) : Promise.reject(new TypeError('axe-core was not injected into switcher frame'));
             },
-            [contextArg, options] as const,
+            [scope, checks] as const,
         );
-        const { violations } = decodeAxeViolations(raw);
-        expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+        expectAccessible(decodeAxeViolations(raw));
     };
 
     await runWith(undefined, { runOnly: { type: 'tag', values: [...Accessibility.tags] }, rules: { 'color-contrast': { enabled: false } } });
     await runWith({ exclude: translucent }, { runOnly: { type: 'rule', values: ['color-contrast'] } });
 };
 
-const auditOverlayAndFrame = async (page: Page, frame: Frame, options: Parameters<typeof runFrameAxe>[1] = {}) => {
-    const host = await new AxeBuilder({ page })
-        .setLegacyMode(true)
-        .withTags([...Accessibility.tags])
-        .analyze();
-    expect(host.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
-    await runFrameAxe(frame, options);
-};
-
-const assertGlassBarContrast = async (frame: Frame, monolithBackgroundImage: string) => {
-    const stops = [...monolithBackgroundImage.matchAll(/(?:oklch|rgb|rgba|color|lab|lch)\([^)]+\)/giu)].map((match) => parseColor(match[0]));
-    expect(stops.length).toBeGreaterThanOrEqual(2);
-    const barColors = await frame.evaluate(() =>
-        ['.query-input', '.telemetry-host', '.telemetry-count', '.kbd-chip'].map((selector) => {
-            const el = document.querySelector(selector);
-            return el === null ? '' : getComputedStyle(el).color;
-        }),
-    );
-    const backdrops = [parseColor('#000000'), parseColor('#ffffff')];
-    const surfaces = stops.flatMap((stop) => backdrops.map((bg) => stop.compositeOver(bg)));
-    barColors.forEach((raw) => {
-        const ink = parseColor(raw);
-        surfaces.forEach((surface) => {
-            expect(ink.contrast(surface), `${raw} over composited glass ${surface.toCss()}`).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
-        });
-    });
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-(['dark', 'light'] as const).forEach((colorScheme) =>
-    it(`has zero axe violations in ${colorScheme} mode across overlay host, switcher iframe, and popup`, async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, monolith }) => {
+(
+    [
+        { colorScheme: 'dark', backdrop: '#ffffff' },
+        { colorScheme: 'light', backdrop: '#000000' },
+    ] as const
+).forEach(({ colorScheme, backdrop }) =>
+    it(`has accessible ${colorScheme} glass over ${backdrop} and an accessible toolbar popup`, async ({ page, fixtures, extension, openSite, openOverlay, dismissOverlay, monolith }) => {
         await openSite('https://docs.example/a11y', 'Accessibility Guide');
         await page.emulateMedia({ colorScheme });
         await page.goto(fixtures.url('/'));
+        await page.evaluate((color) => {
+            document.documentElement.style.backgroundColor = color;
+        }, backdrop);
         await page.bringToFront();
 
         const panel = await openOverlay(page, 'action');
-        const { backgroundImage } = await monolith(page);
+        expect(await monolith(page).then(Struct.get('backdropFilter'))).toMatch(/\bblur\(/u);
         await auditOverlayAndFrame(page, panel);
-        await assertGlassBarContrast(panel, backgroundImage);
-        const esc = page.keyboard.down('Escape').catch(() => undefined);
-        await waitClosed(page);
-        await Promise.race([esc, Promise.resolve()]);
-        await page.keyboard.up('Escape').catch(() => undefined);
+        await it.step('checks rendered search and selected-card text contrast', async () => {
+            const surface = panel.locator('.monolith');
+            const bounds = await surface.evaluate((root, selectors) => {
+                const { left, top } = root.getBoundingClientRect();
+                return selectors.flatMap((selector) =>
+                    [...root.querySelectorAll<HTMLElement>(selector)].map((element) => {
+                        const range = document.createRange();
+                        range.selectNodeContents(element);
+                        const input = element instanceof HTMLInputElement;
+                        const box = input ? element.getBoundingClientRect() : range.getBoundingClientRect();
+                        const x = Math.ceil(box.left - left);
+                        const y = Math.ceil(box.top - top);
+                        return { selector, ink: getComputedStyle(element, input && element.value === '' ? '::placeholder' : null).color, x, y, width: Math.floor(box.right - left) - x, height: Math.floor(box.bottom - top) - y };
+                    }),
+                );
+            }, INK);
+            expect(bounds.map(Struct.get('selector'))).toEqual(INK);
+
+            const screenshot = await surface.screenshot({ animations: 'disabled', scale: 'css', style: '.monolith * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }' });
+            const measured = await panel.evaluate(
+                async ({ image, regions }) => {
+                    const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(image)], { type: 'image/png' }));
+                    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+                    context?.drawImage(bitmap, 0, 0);
+                    bitmap.close();
+                    return regions.map(({ selector, ink, x, y, width, height }) => {
+                        const pixels = context?.getImageData(x, y, width, height).data;
+                        const data = pixels && new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+                        const colors = data
+                            ?.keys()
+                            .filter((index) => index % 4 === 0)
+                            .map((index) => data.subarray(index, index + 3).toHex());
+                        return { selector, ink, surfaces: [...new Set(colors)] };
+                    });
+                },
+                { image: screenshot.toString('base64'), regions: bounds },
+            );
+
+            measured.forEach(({ selector, ink, surfaces }) => {
+                expect(surfaces, selector).not.toHaveLength(0);
+                const text = parseColor(ink);
+                const least = surfaces.reduce((minimum, pixel) => {
+                    const background = parseColor(`#${pixel}`);
+                    return Math.min(minimum, text.compositeOver(background).contrast(background));
+                }, Infinity);
+                expect(least, `${selector} ink ${ink} over its rendered background`).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
+            });
+        });
+        await dismissOverlay(page);
 
         await page.goto('chrome://version/');
         const popup = await extension.popup(page);
-        await popup.emulateMedia({ colorScheme });
-        await expect(popup.locator('.monolith')).toHaveAttribute('data-ready', 'true');
-        const { violations } = await new AxeBuilder({ page: popup })
-            .setLegacyMode(true)
-            .withTags([...Accessibility.tags])
-            .analyze();
-        expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
-        await popup.close();
+        try {
+            await popup.emulateMedia({ colorScheme });
+            await expect(popup.locator('.monolith')).toHaveAttribute('data-ready', 'true');
+            await auditPage(popup);
+        } finally {
+            await popup.close();
+        }
     }),
 );
 
@@ -125,7 +161,7 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
     await page.emulateMedia({ contrast: 'more' });
     await expect.poll(monolithBorder).toBe('solid');
     await expect.poll(monolithBackdrop).toBe('none');
-    await auditOverlayAndFrame(page, panel, { translucent: [] });
+    await auditOverlayAndFrame(page, panel, []);
 
     await page.emulateMedia({ contrast: 'no-preference', forcedColors: 'active' });
     await expect.poll(monolithBorder).toBe('solid');
@@ -139,32 +175,3 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
     await expect(panel.locator('.overflow-chip.prev')).toHaveCSS('direction', 'ltr');
     await auditOverlayAndFrame(page, panel);
 });
-
-(['#ffffff', '#000000'] as const).forEach((backdropHex) =>
-    it(`meets WCAG 2.1 text contrast for computed scrim ink over ${backdropHex} host backdrop`, async ({ page, fixtures, openSite, openOverlay }) => {
-        await openSite('https://contrast.example/', 'Contrast Target');
-        await page.goto(fixtures.url(`/backdrop?color=${encodeURIComponent(backdropHex)}`));
-        await page.bringToFront();
-
-        const panel = await openOverlay(page, 'action');
-        const backdropCss = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-        const tokens = await panel.evaluate(() => {
-            const rootStyle = getComputedStyle(document.documentElement);
-            const title = document.querySelector('.card-title');
-            const meta = document.querySelector('.card-meta');
-            return {
-                scrimBg: rootStyle.getPropertyValue('--scrim-bg').trim(),
-                titleColor: title === null ? '' : getComputedStyle(title).color,
-                metaColor: meta === null ? '' : getComputedStyle(meta).color,
-            };
-        });
-
-        const backdrop = parseColor(backdropCss);
-        const scrim = parseColor(tokens.scrimBg).compositeOver(backdrop);
-        const titleInk = parseColor(tokens.titleColor);
-        const metaInk = parseColor(tokens.metaColor);
-
-        expect(titleInk.contrast(scrim), `title ink ${tokens.titleColor} over ${tokens.scrimBg} on ${backdropHex}`).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
-        expect(metaInk.contrast(scrim), `meta ink ${tokens.metaColor} over ${tokens.scrimBg} on ${backdropHex}`).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
-    }),
-);

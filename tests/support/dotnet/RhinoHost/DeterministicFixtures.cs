@@ -246,8 +246,7 @@ public static class DeterministicFixtures {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(spec.LayerCount, nameof(spec));
         const double CurveSpan = 80d;
         File3dm archive = new();
-        try
-        {
+        try {
             (ImmutableArray<int> layers, DeterministicLcg rng) = new DeterministicLcg(spec.Seed).Generate(spec.LayerCount, (cursor, index) => {
                 (Color color, DeterministicLcg next) = cursor.NextColor();
                 int added = archive.AllLayers.AddLayer(string.Create(CultureInfo.InvariantCulture, $"CorpusLayer_{index:D4}"), color);
@@ -273,8 +272,7 @@ public static class DeterministicFixtures {
                     : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus point {index}."));
             });
             return archive;
-        } catch
-        {
+        } catch {
             archive.Dispose();
             throw;
         }
@@ -345,15 +343,13 @@ public static class DeterministicFixtures {
 
     private static (int DefinitionIndex, DeterministicLcg Next) AddBlockDefinition(RhinoDoc doc, DeterministicLcg rng, int defIndex, int objectCount, string prefix) {
         (ImmutableArray<Brep> boxes, DeterministicLcg next) = rng.Generate(objectCount, (cursor, part) => BuildBrepBox(cursor, part, objectCount, cellSize: 4d, jitter: 0.5d));
-        try
-        {
+        try {
             string name = string.Create(CultureInfo.InvariantCulture, $"{prefix}_{defIndex:D4}");
             int added = doc.InstanceDefinitions.Add(name, "Deterministic benchmark block", Point3d.Origin, boxes);
             return added >= 0
                 ? (added, next)
                 : throw new InvalidOperationException($"Failed to add deterministic block definition '{name}'.");
-        } finally
-        {
+        } finally {
             toSeq(boxes).Iter(static box => box.Dispose());
         }
     }

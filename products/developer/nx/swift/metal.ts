@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, se
 import process from 'node:process';
 import { text } from 'node:stream/consumers';
 import { debuglog, parseArgs } from 'node:util';
-import { Array, Cause, Config, ConfigProvider, Effect, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Effect, Number, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -203,7 +203,7 @@ if (import.meta.main) {
             })
             .filter(({ direct, indirect }) => direct.length > 0 || indirect.length > 0);
         const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
-        const toolchain = chosen.length === 0 || (cacheDirectory ?? '') === '' ? [] : yield* Effect.all([xcrun(['metal', '--version']).pipe(Effect.map((version) => version.split('\n')[0])), xcrun(['--show-sdk-build-version'])], { concurrency: 'unbounded' });
+        const toolchain = chosen.length === 0 || (cacheDirectory ?? '') === '' ? [] : yield* Effect.all([xcrun(['metal', '--version']).pipe(Effect.map((version) => version.slice(0, Option.getOrUndefined(String.indexOf(version, '\n'))))), xcrun(['--show-sdk-build-version'])], { concurrency: 'unbounded' });
         const selected = chosen.map(({ group, options, changed, headers, direct, indirect }) => {
             const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
             const cache = Option.fromUndefinedOr(cacheDirectory).pipe(
@@ -289,7 +289,7 @@ if (import.meta.main) {
         const uniqueDiagnostics = new Map(
             reports.flatMap(({ diagnostics }) =>
                 diagnostics
-                    .split(/(?<!^In file included from [^\n]*\n)(?=^(?:In file included from |[^\n]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? generated\.$))/mu)
+                    .split(/(?<!^In file included from [^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]))(?=^(?:In file included from |[^\r\n\u2028\u2029]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? generated\.$))/mu)
                     .filter(Boolean)
                     .map((block) => [block.replace(/^(?:In file included from [^\n]*\n)+/u, ''), block] as const),
             ),

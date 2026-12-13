@@ -34,11 +34,9 @@ public sealed class MetalTests(Fixtures fixtures) {
                     args.IncludeBoundingBox(bounds);
             };
             DisplayPipeline.CalculateBoundingBox += include;
-            try
-            {
+            try {
                 Rectangle region = new(70, 25, 120, 110);
-                ((Color Top, Color Left, Color Bottom) colors, (float Top, float Left, float Bottom, float Min, float Max) depths) Capture(Size pixels)
-                {
+                ((Color Top, Color Left, Color Bottom) colors, (float Top, float Left, float Bottom, float Min, float Max) depths) Capture(Size pixels) {
                     Atom<Option<Rectangle>> samples = Atom(Option<Rectangle>.None);
                     EventHandler<DrawEventArgs> draw = (_, args) => {
                         if (args.RhinoDoc?.RuntimeSerialNumber != doc.RuntimeSerialNumber || args.Display.FrameSize != pixels)
@@ -46,14 +44,12 @@ public sealed class MetalTests(Fixtures fixtures) {
                         using IMTLCommandQueue queue = Session.RunSafe(Frame.Read(args.Display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Queue), CancellationToken.None).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Rhino did not expose a Metal command queue"));
                         args.Display.PushDepthTesting(enable: false);
                         args.Display.PushDepthWriting(enable: false);
-                        try
-                        {
+                        try {
                             RenderState.Around([RenderState.DepthTest(enabled: true), RenderState.DepthWrite(enabled: true)], pipeline => {
                                 pipeline.DrawMeshFalseColors(near);
                                 pipeline.DrawMeshFalseColors(far);
                             })(args.Display);
-                        } finally
-                        {
+                        } finally {
                             args.Display.PopDepthWriting();
                             args.Display.PopDepthTesting();
                         }
@@ -63,8 +59,7 @@ public sealed class MetalTests(Fixtures fixtures) {
                         samples.Swap(_ => Some(sampled));
                     };
                     DisplayPipeline.PostDrawObjects += draw;
-                    try
-                    {
+                    try {
                         return Session.RunSafe(Frame.CaptureDepth(view, pixels, captured => IO.lift(() => {
                             Bitmap bitmap = captured.Color;
                             Rectangle drawn = Assert.Single(samples.Value.ToSeq());
@@ -78,8 +73,7 @@ public sealed class MetalTests(Fixtures fixtures) {
                             return ((bitmap.GetPixel(drawn.Right - 1, drawn.Top), bitmap.GetPixel(drawn.Left, drawn.Top), bitmap.GetPixel(drawn.Right - 1, drawn.Bottom - 1)),
                                     (captured.Depth.Span[top, right], captured.Depth.Span[top, left], captured.Depth.Span[bottom, right], captured.Min, captured.Max));
                         }), Some(region)), CancellationToken.None).ThrowIfFail();
-                    } finally
-                    {
+                    } finally {
                         DisplayPipeline.PostDrawObjects -= draw;
                     }
                 }
@@ -101,8 +95,7 @@ public sealed class MetalTests(Fixtures fixtures) {
                 Assert.Equal(depths.Left, depths.Top, precision: 5);
                 Assert.Equal(depths.Bottom, depths.Min, precision: 5);
                 Assert.Equal(depths.Left, depths.Max, precision: 5);
-            } finally
-            {
+            } finally {
                 DisplayPipeline.CalculateBoundingBox -= include;
             }
         })));

@@ -202,12 +202,13 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
     private func visit(_ location: SettingsLocation, from active: SettingsPane.ID?) {
         let current = routes.plan.path.last ?? base ?? active
-        switch current == location.pane || routes.push(location.pane) {
-        case true:
+        let accepted = current == location.pane || routes.push(location.pane) ? location : nil
+        switch accepted {
+        case let destination?:
             reveal?.isPending = false
             let address = routes.context(for: routes.entries.last)?.address
-            reveal = location.row.flatMap { row in address.map { SettingsReveal(target: SettingsScrollID(address: $0, pane: location.pane, row: row)) } }
-        case false: break
+            reveal = destination.row.flatMap { row in address.map { SettingsReveal(target: SettingsScrollID(address: $0, pane: destination.pane, row: row)) } }
+        case nil: break
         }
     }
 

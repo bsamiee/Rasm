@@ -9,8 +9,7 @@ import { LintRule } from '#/lint-rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEPENDENT_UNIT = /^(?:r?(?:em|ex|cap|ch|ic|lh)|cq(?:[whib]|min|max))$/iu;
-const STYLE_RANGE = /style\(.*[<>]/isu;
-const TRANSITION = /^transition(?:-property)?$/iu;
+const STYLE_RANGE = /(?:style\(.*[<>]|\\)/isu;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,22 +43,20 @@ const requireTypedProperty = LintRule.make({
                 ...sheet.declarations.filter((decl) => STYLE_RANGE.test(decl.value)).map((node) => ({ node, context: 'style() range query' })),
                 ...sheet.atRules.filter((atRule) => Sheet.at('container')(atRule) && STYLE_RANGE.test(atRule.params)).map((node) => ({ node, context: '@container style() range query' })),
             ].flatMap(({ node, context }) => Value.reads(Value.of(node), { kind: 'style', rangeOnly: true, guarded: true, property: untyped(node, context) })),
-            ...sheet.declarations
-                .filter((decl) => TRANSITION.test(decl.prop) && decl.value.includes('--') && !(decl.parent !== undefined && Sheet.declarations(decl.parent).some((sibling) => sibling.prop.toLowerCase() === 'transition-behavior' && Value.idents(sibling).has('allow-discrete'))))
-                .flatMap((decl) => Value.split(Value.of(decl), 'comma').flatMap((group) => (group.some((item) => Option.contains(Value.ident(item), 'allow-discrete')) ? [] : Array.filterMap(group, Filter.fromPredicateOption(Value.dashed)).flatMap(untyped(decl, decl.prop))))),
+            ...sheet.containers.flatMap((container) => Sheet.transitions(Sheet.declarations(container))).flatMap(({ node, tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(untyped(node, node.prop)))),
             ...sheet.atRules
                 .filter(Sheet.isKeyframes)
                 .flatMap((atRule) =>
                     Record.values(
                         Array.groupBy(
-                            (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule).flatMap((stop) => Sheet.declarations(stop).filter((decl) => decl.prop.startsWith('--'))),
-                            (decl) => decl.prop,
+                            (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule).flatMap((stop) => Sheet.declarations(stop).flatMap((decl) => Option.toArray(Sheet.customProperty(decl)).map((name) => ({ decl, name })))),
+                            ({ name }) => name,
                         ),
                     ),
                 )
-                .flatMap((decls) =>
-                    !isTyped(decls[0].prop) && new Set(decls.map((decl) => decl.value.trim())).size >= 2 && decls.some((decl) => Value.of(decl).some((item) => Option.isSome(Value.color(item)) || (isTokenNode(item) && isTokenNumeric(item.value))))
-                        ? [{ node: decls[0], message: 'untyped' as const, args: [decls[0].prop, '@keyframes'] as const, span: { start: 0, end: decls[0].prop.length } }]
+                .flatMap((entries) =>
+                    !isTyped(entries[0].name) && new Set(entries.map(({ decl }) => decl.value.trim())).size >= 2 && entries.some(({ decl }) => Value.of(decl).some((item) => Option.isSome(Value.color(item)) || (isTokenNode(item) && isTokenNumeric(item.value))))
+                        ? [{ node: entries[0].decl, message: 'untyped' as const, args: [entries[0].name, '@keyframes'] as const, span: { start: 0, end: entries[0].decl.prop.length } }]
                         : [],
                 ),
         ];

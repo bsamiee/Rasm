@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Rhino.Persistence;
@@ -11,6 +12,7 @@ public class ArchiveDiffBenchmarks {
     private const int Objects = 10_000;
     private ArchiveGraph? _before;
     private ArchiveGraph? _after;
+    private (HashSet<Guid> Added, HashSet<Guid> Removed) _changes;
 
     [Params(1, 1_000)]
     public int Changed { get; init; }
@@ -20,9 +22,10 @@ public class ArchiveDiffBenchmarks {
         Building building = PersistenceFixtures.Built(Objects, seed: 342u);
         using (building.Archive) {
             _before = RhinoBenchHost.Run(Archives.Graph(building.Archive));
-            Seq<Guid> removed = toSeq(building.Archive.Objects.Take(Changed).Select(static held => held.Id)).Strict();
-            DigestValidator.Require($"diff-{Changed}-removed", removed.ForAll(building.Archive.Objects.Delete));
-            _ = PersistenceFixtures.Placed(building, Changed, start: Objects, seed: 343u);
+            Seq<Guid> removed = toSeq(building.Archive.Objects.Where(static held => !held.Attributes.IsInstanceDefinitionObject)
+                .Take(Changed).Select(static held => held.Id)).Strict();
+            DigestValidator.RequireEqual(Label, Changed, building.Archive.Objects.Delete(removed));
+            _changes = (toHashSet(PersistenceFixtures.Placed(building, Changed, start: Objects, seed: 343u)), toHashSet(removed));
             _after = RhinoBenchHost.Run(Archives.Graph(building.Archive));
         }
 
@@ -33,7 +36,13 @@ public class ArchiveDiffBenchmarks {
     public ArchiveDiff Of() => ArchiveDiff.Of(ProceduralFixtures.Required(_before), ProceduralFixtures.Required(_after));
 
     [GlobalCleanup]
-    public void Verify()
-        => DigestValidator.Require($"diff-{Changed}", Of() is { Added.Count: var added, Removed.Count: var removed, Linked.Count: var linked, Unlinked.Count: var unlinked }
-            && (added, removed) == (Changed, Changed) && linked >= Changed && unlinked >= Changed);
+    public void Verify() {
+        ArchiveDiff diff = Of();
+        DigestValidator.Require(Label, toHashSet(diff.Added.Select(static entry => entry.Id)) == _changes.Added
+            && toHashSet(diff.Removed.Select(static entry => entry.Id)) == _changes.Removed
+            && toHashSet(diff.Linked.Select(static edge => edge.Source.Id)) == _changes.Added
+            && toHashSet(diff.Unlinked.Select(static edge => edge.Source.Id)) == _changes.Removed);
+    }
+
+    private string Label => string.Create(CultureInfo.InvariantCulture, $"diff-{Changed}");
 }

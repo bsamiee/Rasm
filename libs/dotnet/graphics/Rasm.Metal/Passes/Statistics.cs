@@ -92,66 +92,60 @@ internal static class Statistics {
 
     internal static IO<Unit> Encode(CommandScope scope, Measurement measurement, MPSImage source, MPSImage destination)
         => from extent in source.Colored
-        from written in destination.Colored
-        from encoded in measurement.Switch(new Target(scope, source, destination, extent),
-            luminance: static (target, luminance) => Summarize(target, luminance.Statistic, luminance.Working),
-            percentiles: static (target, percentiles) => Rank(target, Luminance(Region(target.Extent), percentiles.Working), [percentiles.Low, percentiles.High]),
-            metering: static (target, metering) => Meter(target, metering.Meter, metering.Working),
-            scope: static (target, scope) => Scoped(target, scope.Kind),
-            clipping: Clip,
-            palette: static (target, palette) =>
-                from sized in IO.lift(Fault.Unless(palette.Size > 0, ImagingReason.Range, palette.Size))
-                from clustered in Cluster(target, Region(target.Extent, palette.Region), Clusters(palette.Size))
-                select clustered,
-            lighting: Light,
-            patches: static (target, patches) => Patches(target, patches.Placement),
-            comparison: static (target, comparison) =>
-                from reference in target.Scope.Image(comparison.Reference)
-                from compared in target.Scope.Execute(new FrameDifference(target.Extent), [target.Source, reference], [target.Destination])
-                select compared,
-            temperature: static (target, temperature) => (
-                from colors in target.Scratch
-                from sampled in target.Scope.Dispatch(new Color_samples { region = Region(target.Extent, temperature.Region) }, colors, [target.Source])
-                from total in Totaled(target.Scope, colors, Whole(target.Extent))
-                from placed in target.Scope.Copy(total, target.Destination, new Rectangle(0, 0, 1, 1), Point.Empty)
-                select placed).Bracket())
-        select encoded;
+           from written in destination.Colored
+           from encoded in measurement.Switch(new Target(scope, source, destination, extent),
+               luminance: static (target, luminance) => Summarize(target, luminance.Statistic, luminance.Working),
+               percentiles: static (target, percentiles) => Rank(target, Luminance(Region(target.Extent), percentiles.Working), [percentiles.Low, percentiles.High]),
+               metering: static (target, metering) => Meter(target, metering.Meter, metering.Working),
+               scope: static (target, scope) => Scoped(target, scope.Kind),
+               clipping: Clip,
+               palette: static (target, palette) =>
+                   IO.lift(Fault.Unless(palette.Size > 0, ImagingReason.Range, palette.Size))
+                       .Bind(_ => Cluster(target, Region(target.Extent, palette.Region), palette.Size)),
+               lighting: Light,
+               patches: static (target, patches) => Patches(target, patches.Placement),
+               comparison: static (target, comparison) =>
+                   target.Scope.Image(comparison.Reference).Bind(reference => target.Scope.Execute(new FrameDifference(target.Extent), [target.Source, reference], [target.Destination])),
+               temperature: static (target, temperature) => (
+                   from colors in target.Scratch
+                   from sampled in target.Scope.Dispatch(new Color_samples { region = Region(target.Extent, temperature.Region) }, colors, [target.Source])
+                   from total in Totaled(target.Scope, colors, Whole(target.Extent))
+                   from placed in target.Scope.Copy(total, target.Destination, new Rectangle(0, 0, 1, 1), Point.Empty)
+                   select placed).Bracket())
+           select encoded;
 
     // --- [REDUCTIONS]
 
     private static IO<MPSTemporaryImage> Totaled(CommandScope scope, MPSImage values, Rectangle region)
         => from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.NoSamples, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
-        from column in scope.Scratch(rows)
-        from total in scope.Scratch(Bounds)
-        from rowSum in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) })
-        from columnSum in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) })
-        from across in scope.Encode(rowSum, values, column)
-        from down in scope.Encode(columnSum, column, total)
-        select total;
+           from column in scope.Scratch(rows)
+           from total in scope.Scratch(Bounds)
+           from rowSum in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) })
+           from columnSum in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) })
+           from across in scope.Encode(rowSum, values, column)
+           from down in scope.Encode(columnSum, column, total)
+           select total;
 
     private static IO<Unit> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts, MPSImage destination)
         => parts.Map(static (part, index) => (part.Values, part.Region, Index: index))
-            .TraverseM(part =>
-                from total in Totaled(scope, part.Values, part.Region)
-                from placed in scope.Copy(total, destination, new Rectangle(0, 0, 1, 1), new Point(part.Index, 0))
-                select placed)
+            .TraverseM(part => Totaled(scope, part.Values, part.Region).Bind(total => scope.Copy(total, destination, new Rectangle(0, 0, 1, 1), new Point(part.Index, 0))))
             .As()
             .Map(static _ => unit);
 
     private static IO<Unit> Averaged<T>(Target target, T samples) where T : unmanaged
         => (from values in target.Scratch
-         from sampled in target.Scope.Dispatch(samples, values, [target.Source])
-         from total in Totaled(target.Scope, values, Whole(target.Extent))
-         from written in target.Scope.Dispatch(new Statistic_texel { reduced = Reduction.mean }, target.Destination, [total])
-         select written).Bracket();
+            from sampled in target.Scope.Dispatch(samples, values, [target.Source])
+            from total in Totaled(target.Scope, values, Whole(target.Extent))
+            from written in target.Scope.Dispatch(new Statistic_texel { reduced = Reduction.mean }, target.Destination, [total])
+            select written).Bracket();
 
     private static IO<Unit> Extreme(Target target, Luminance_samples samples, Reduction reduction)
         => (from values in target.Scratch
-         from pair in target.Scope.Scratch(Bounds)
-         from sampled in target.Scope.Dispatch(samples, values, [target.Source])
-         from bounded in target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d)), values, pair)
-         from written in target.Scope.Dispatch(new Statistic_texel { reduced = reduction }, target.Destination, [pair])
-         select written).Bracket();
+            from pair in target.Scope.Scratch(Bounds)
+            from sampled in target.Scope.Dispatch(samples, values, [target.Source])
+            from bounded in target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d)), values, pair)
+            from written in target.Scope.Dispatch(new Statistic_texel { reduced = reduction }, target.Destination, [pair])
+            select written).Bracket();
 
     // --- [LEVELS]
 
@@ -168,9 +162,9 @@ internal static class Statistics {
 
     private static IO<Unit> Rank(Target target, Luminance_samples samples, Seq<float> ranks)
         => (from levels in target.Scratch
-         from sampled in target.Scope.Dispatch(samples, levels, [target.Source])
-         from ranked in Sorting.Ranked(target.Scope, ranks, target.Extent, levels, target.Destination)
-         select ranked).Bracket();
+            from sampled in target.Scope.Dispatch(samples, levels, [target.Source])
+            from ranked in Sorting.Ranked(target.Scope, ranks, target.Extent, levels, target.Destination)
+            select ranked).Bracket();
 
     private static IO<Unit> Meter(Target target, Metering meter, Gamut working) {
         Rectangle window = meter.Window(target.Extent);
@@ -190,11 +184,11 @@ internal static class Statistics {
 
     private static IO<Unit> Clip(Target target, Measurement.Clipping clipping)
         => (from below in target.Scratch
-         from above in target.Scratch
-         from lowered in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.Low, above = false.Flag }, below, [target.Source])
-         from raised in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.High, above = true.Flag }, above, [target.Source])
-         from counted in Tabled(target.Scope, [(below, Whole(target.Extent)), (above, Whole(target.Extent))], target.Destination)
-         select counted).Bracket();
+            from above in target.Scratch
+            from lowered in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.Low, above = false.Flag }, below, [target.Source])
+            from raised in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.High, above = true.Flag }, above, [target.Source])
+            from counted in Tabled(target.Scope, [(below, Whole(target.Extent)), (above, Whole(target.Extent))], target.Destination)
+            select counted).Bracket();
 
     // --- [SCOPES]
 
@@ -206,10 +200,9 @@ internal static class Statistics {
             vectorscope: static (held, vectorscope) => Tallied(held, vectorscope,
                 plot => Parameters.Of(new Vectorscope_parameters { width = plot.Width, height = plot.Height, to_ypbpr = vectorscope.ToYpbpr, reach = vectorscope.Reach }).Called(ShaderCalls.Named(vectorscope))),
             chromaticity: static (held, chromaticity) =>
-                from linear in IO.lift(Fault.Unless(chromaticity.Signal.Transfer is Transfer.Linear, ImagingReason.Unsupported, chromaticity.Signal))
-                from tallied in Tallied(held, chromaticity,
-                    plot => Parameters.Of(new Chromaticity_parameters { width = plot.Width, height = plot.Height, to_xyz = chromaticity.Signal.Gamut.ToXyz }).Called(ShaderCalls.Named(chromaticity)))
-                select tallied);
+                IO.lift(Fault.Unless(chromaticity.Signal.Transfer is Transfer.Linear, ImagingReason.Unsupported, chromaticity.Signal))
+                    .Bind(_ => Tallied(held, chromaticity,
+                        plot => Parameters.Of(new Chromaticity_parameters { width = plot.Width, height = plot.Height, to_xyz = chromaticity.Signal.Gamut.ToXyz }).Called(ShaderCalls.Named(chromaticity)))));
 
     private static IO<Unit> Tallied(Target target, Scope kind, Func<PixelExtent, KernelDispatch> placement) {
         PixelExtent plot = Plot(kind, target.Extent);
@@ -244,7 +237,7 @@ internal static class Statistics {
                 Parameters.Of(new Histogram_parameters { luminance = histogram.Working.Luminance, bins_per_stop = histogram.BinsPerStop, bins = entries })
                     .Called("histogram_accumulate"),
                 target.Source, [], inputBuffer: Some(counts))
-            from written in target.Scope.Dispatch(Parameters.Empty.Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))
+            from written in target.Scope.Dispatch(Parameters.NoArguments.Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))
             select written).Bracket();
     }
 
@@ -252,10 +245,10 @@ internal static class Statistics {
 
     private static IO<Unit> Cluster(Target target, Sample_region region, int count)
         => (from clustered in CoreImagePasses.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
-         from labels in target.Scratch
-         from labelled in target.Scope.Dispatch("palette_labels", labels, [clustered.Colors, clustered.Means], count)
-         from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [clustered.Colors, labels], [target.Destination])
-         select gathered).Bracket();
+            from labels in target.Scratch
+            from labelled in target.Scope.Dispatch("palette_labels", labels, [clustered.Colors, clustered.Means], count)
+            from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [clustered.Colors, labels], [target.Destination])
+            select gathered).Bracket();
 
     // --- [LIGHTING]
 
@@ -310,12 +303,12 @@ internal static class Statistics {
 
     private static IO<MPSTemporaryImage> Banded(Target whole, LuminanceBand band, MPSImage levels)
         => from banded in whole.Scratch
-        from written in whole.Scope.Dispatch(
-            new Lighting_band {
-                floor = FrameStatistic.Floor, low = LuminanceBand.Places[band.Low], high = LuminanceBand.Places[band.High], placed = band.Placed.Flag, lifted = band.Lifted.Flag,
-            },
-            banded, [whole.Source, levels, whole.Destination])
-        select banded;
+           from written in whole.Scope.Dispatch(
+               new Lighting_band {
+                   floor = FrameStatistic.Floor, low = LuminanceBand.Places[band.Low], high = LuminanceBand.Places[band.High], placed = band.Placed.Flag, lifted = band.Lifted.Flag,
+               },
+               banded, [whole.Source, levels, whole.Destination])
+           select banded;
 
     // --- [CHARTS]
 

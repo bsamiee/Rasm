@@ -4,6 +4,7 @@ import { glob, open, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, matchesGlob, resolve, sep } from 'node:path';
 import process, { env } from 'node:process';
+import { locks } from 'node:worker_threads';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -53,72 +54,66 @@ const controller = new AbortController();
 const { signal } = controller;
 const offsets = new Map();
 const cooldowns = new Map();
-const pending = new Map();
 const rootWatchers = new Map();
 const guards = new Map();
 
-const inspectBoard = (boardPath, initial = false) => {
-    const inspection = Promise.resolve(pending.get(boardPath)).then(async () => {
-        const info = statSync(boardPath, { throwIfNoEntry: false });
-        const size = info?.isFile() ? info.size : 0;
-        const prior = offsets.get(boardPath);
-        const priorOffset = prior !== undefined && prior.dev === info?.dev && prior.ino === info?.ino && prior.offset <= size ? prior.offset : 0;
-        const start = initial ? size : priorOffset;
-        await using handle = size > start ? await open(boardPath, constants.O_RDONLY | constants.O_NONBLOCK) : null;
-        const { buffer, bytesRead } = handle === null ? { buffer: new Uint8Array(0), bytesRead: 0 } : await handle.read({ buffer: new Uint8Array(size - start), position: start });
-        const complete = buffer.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
-        offsets.set(boardPath, info?.isFile() ? { dev: info.dev, ino: info.ino, offset: start + complete } : undefined);
-        const candidates = decoder
-            .decode(buffer.subarray(0, complete))
-            .split('\n')
-            .values()
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map(parseJson)
-            .filter((msg) => typeof msg?.text === 'string')
-            .flatMap(({ agent, text: raw }) => {
-                const text = raw.trim();
-                const stall = /\[stall\]/iu.test(text);
-                const done = agent === 'coordinator' && /^\[done\](?=$|\s|[:\-—])/iu.test(text) && !/(?:^|[\s([])(?:@[a-z0-9][a-z0-9_-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])/iu.test(text);
-                return stall || done ? [{ agent: typeof agent === 'string' ? agent : '', text, stall, done }] : [];
-            })
-            .toArray();
-        const swarmDir = dirname(boardPath);
-        const { title, members } = parseJson(candidates.length === 0 || signal.aborted ? '' : await readFile(join(swarmDir, 'members.json'), 'utf-8').catch(() => '')) ?? {};
-        const subtitle = (typeof title === 'string' && title.trim()) || 'Swarm';
-        const swarmId = basename(dirname(dirname(swarmDir)));
-        const coordinatorId = members?.coordinator?.conversation_id;
-        const isOwned = !(typeof coordinatorId === 'string' && coordinatorId !== '' && coordinatorId !== swarmId);
-        const now = performance.now();
-        cooldowns
-            .entries()
-            .filter(([, at]) => now - at >= cooldown)
-            .forEach(([expired]) => cooldowns.delete(expired));
-        candidates
-            .map(({ agent, text, stall, done }) => {
-                const role = members?.[agent]?.role;
-                const canInferMonitor = typeof role !== 'string' || role === '' || role === 'worker';
-                const monitorStall = stall && (role === 'monitor' || (canInferMonitor && /^monitor(?:-\d+)?$/u.test(agent)));
-                const heading = monitorStall ? 'Antigravity Swarm Stall' : 'Antigravity Swarm Done';
-                return { text, heading, key: JSON.stringify([swarmId, heading]), isNotice: monitorStall || done };
-            })
-            .filter(({ isNotice, key }, index, notices) => isNotice && isOwned && !signal.aborted && !cooldowns.has(key) && notices.findIndex((notice) => notice.isNotice && notice.key === key) === index)
-            .forEach(({ text, heading, key }) => {
-                cooldowns.set(key, now);
-                const clean = text.replaceAll(/\s+/gu, ' ').trim();
-                const message = clean.length > 140 ? `${clean.slice(0, 139).replace(/[\uD800-\uDBFF]$/u, '')}…` : clean;
-                execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, message], { signal }, (error, _stdout, stderr) =>
-                    error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR' ? report(`osascript failed${typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : ''}`)(error) : undefined,
-                );
-            });
-    }).catch(report(`failed inspecting ${boardPath}`)).finally(() => {
-        if (pending.get(boardPath) === inspection) {
-            pending.delete(boardPath);
-        }
-    });
-    pending.set(boardPath, inspection);
-    return inspection;
-};
+const inspectBoard = (boardPath, initial = false) =>
+    locks
+        .request(boardPath, async () => {
+            const info = statSync(boardPath, { throwIfNoEntry: false });
+            const size = info?.isFile() ? info.size : 0;
+            const prior = offsets.get(boardPath);
+            const priorOffset = prior !== undefined && prior.dev === info?.dev && prior.ino === info?.ino && prior.offset <= size ? prior.offset : 0;
+            const start = initial ? size : priorOffset;
+            await using handle = size > start ? await open(boardPath, constants.O_RDONLY | constants.O_NONBLOCK) : null;
+            const { buffer, bytesRead } = handle === null ? { buffer: new Uint8Array(0), bytesRead: 0 } : await handle.read({ buffer: new Uint8Array(size - start), position: start });
+            const complete = buffer.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
+            offsets.set(boardPath, info?.isFile() ? { dev: info.dev, ino: info.ino, offset: start + complete } : undefined);
+            const candidates = decoder
+                .decode(buffer.subarray(0, complete))
+                .split('\n')
+                .values()
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map(parseJson)
+                .filter((msg) => typeof msg?.text === 'string')
+                .flatMap(({ agent, text: raw }) => {
+                    const text = raw.trim();
+                    const stall = /\[stall\]/iu.test(text);
+                    const done = agent === 'coordinator' && /^\[done\](?=$|\s|[:\-—])/iu.test(text) && !/(?:^|[\s([])(?:@[a-z0-9][a-z0-9_-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])/iu.test(text);
+                    return stall || done ? [{ agent: typeof agent === 'string' ? agent : '', text, stall, done }] : [];
+                })
+                .toArray();
+            const swarmDir = dirname(boardPath);
+            const { title, members } = parseJson(candidates.length === 0 || signal.aborted ? '' : await readFile(join(swarmDir, 'members.json'), 'utf-8').catch(() => '')) ?? {};
+            const subtitle = (typeof title === 'string' && title.trim()) || 'Swarm';
+            const swarmId = basename(dirname(dirname(swarmDir)));
+            const coordinatorId = members?.coordinator?.conversation_id;
+            const isOwned = !(typeof coordinatorId === 'string' && coordinatorId !== '' && coordinatorId !== swarmId);
+            const now = performance.now();
+            cooldowns
+                .entries()
+                .filter(([, at]) => now - at >= cooldown)
+                .forEach(([expired]) => cooldowns.delete(expired));
+            candidates
+                .map(({ agent, text, stall, done }) => {
+                    const role = members?.[agent]?.role;
+                    const canInferMonitor = typeof role !== 'string' || role === '' || role === 'worker';
+                    const monitorStall = stall && (role === 'monitor' || (canInferMonitor && /^monitor(?:-\d+)?$/u.test(agent)));
+                    const heading = monitorStall ? 'Antigravity Swarm Stall' : 'Antigravity Swarm Done';
+                    return { text, heading, key: JSON.stringify([swarmId, heading]), isNotice: monitorStall || done };
+                })
+                .filter(({ isNotice, key }, index, notices) => isNotice && isOwned && !signal.aborted && !cooldowns.has(key) && notices.findIndex((notice) => notice.isNotice && notice.key === key) === index)
+                .forEach(({ text, heading, key }) => {
+                    cooldowns.set(key, now);
+                    const clean = text.replaceAll(/\s+/gu, ' ').trim();
+                    const message = clean.length > 140 ? `${clean.slice(0, 139).replace(/[\uD800-\uDBFF]$/u, '')}…` : clean;
+                    execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, message], { signal }, (error, _stdout, stderr) =>
+                        error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR' ? report(`osascript failed${typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : ''}`)(error) : undefined,
+                    );
+                });
+        })
+        .catch(report(`failed inspecting ${boardPath}`));
 
 const scanRoot = async (root, initial, patterns = boardPatterns) => {
     const files = await Array.fromAsync(glob(patterns, { cwd: root }));

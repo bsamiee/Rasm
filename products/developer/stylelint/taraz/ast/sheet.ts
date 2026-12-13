@@ -1,5 +1,5 @@
 import { type LayerName, parse } from '@csstools/cascade-layer-name-parser';
-import { isTokenNode } from '@csstools/css-parser-algorithms';
+import { isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenString } from '@csstools/css-tokenizer';
 import { type CustomFunction, parseFromTokens } from '@csstools/custom-function-parser';
 import { type CustomMedia, type MediaFeature, parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
@@ -14,6 +14,8 @@ const CONTAINER_PROP = /^container(?:-type)?$/iu;
 const MEDIA_PRELUDE = /^(?:custom-media|import|media)$/iu;
 const MEDIA_FUNCTION = /media\(/iu;
 const KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/iu;
+const SUBSTITUTIONS = new Set(['var', 'env', 'attr', 'if']);
+const POSSIBLY_DISCRETE = new Set(['allow-discrete', 'inherit', 'revert', 'revert-layer']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -182,6 +184,21 @@ class Sheet extends Data.Class<{
 
     static declarations(container: Container): readonly Declaration[] {
         return (container.nodes ?? []).filter((child): child is Declaration => child instanceof Declaration);
+    }
+
+    static transitions(declarations: readonly Declaration[]) {
+        const effective = (longhand: string): Declaration | undefined => {
+            const matching = declarations.filter(({ prop }) => prop.toLowerCase() === 'transition' || prop.toLowerCase() === longhand);
+            return matching.findLast(({ important }) => important) ?? matching.at(-1);
+        };
+        return Array.fromNullishOr(effective('transition-property')).flatMap((node) => {
+            const modes = Array.fromNullishOr(effective('transition-behavior')).flatMap((behavior) => Value.split(Value.of(behavior), 'comma'));
+            return Value.split(Value.of(node), 'comma').map((tokens, index) => ({
+                node,
+                tokens,
+                mayAllowDiscrete: modes.length > 0 && modes[index % modes.length]?.some((token) => Option.exists(Value.ident(token), (name) => POSSIBLY_DISCRETE.has(name)) || (isFunctionNode(token) && (SUBSTITUTIONS.has(token.getName().toLowerCase()) || token.getName().startsWith('--')))) === true,
+            }));
+        });
     }
 
     static at(name: string) {

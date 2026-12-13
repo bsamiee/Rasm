@@ -104,8 +104,8 @@ public struct MenuBarClearance: Hashable, Sendable {
             written = try Int(unsafe query(capacity, buffer.baseAddress, &matched).checked(call) { matched })
         }
         return switch (ids.count < Int(capacity) ? ids : nil, retries > 0 ? retries - 1 : nil) {
-        case let (complete?, _): complete
-        case let (nil, remaining?): try unsafe listed(call, retries: remaining, query)
+        case (let complete?, _): complete
+        case (nil, let remaining?): try unsafe listed(call, retries: remaining, query)
         case (nil, nil): throw .init(.size(call, expected: Int(count), read: ids.count))
         }
     }
@@ -155,7 +155,12 @@ public struct MenuBarClearance: Hashable, Sendable {
 
     private static let reconfiguration = Broadcast<Void>()
 
-    private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in _ = (flags.contains(.beginConfigurationFlag) ? nil : flags).map { _ in reconfiguration.yield(()) } }
+    private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in
+        switch flags.intersection(.beginConfigurationFlag) {
+        case []: reconfiguration.yield(())
+        default: ()
+        }
+    }
 
     package static func changes() throws(DesktopError) -> AsyncStream<Void> {
         try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
@@ -208,7 +213,7 @@ public struct MenuBarClearance: Hashable, Sendable {
 
         public var notchRect: CGRect? {
             switch (auxiliaryTopLeftArea, auxiliaryTopRightArea) {
-            case let (left?, right?) where safeAreaInsets.top > 0 && right.minX > left.maxX:
+            case (let left?, let right?) where safeAreaInsets.top > 0 && right.minX > left.maxX:
                 CGRect(x: left.maxX, y: displayFrame.bounds.minY, width: right.minX - left.maxX, height: safeAreaInsets.top)
             case (.some, .some), (nil, _), (.some, nil): nil
             }

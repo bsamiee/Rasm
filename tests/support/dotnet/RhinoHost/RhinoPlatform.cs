@@ -200,8 +200,7 @@ internal static partial class RhinoProcess {
     private static Unit Pumped(Task<int> run) {
         HostUtils.OnExceptionReport += RhinoFaults.Current.Reported;
         RhinoApp.LicenseStateChanged += s_booted.LicenseChanged;
-        try
-        {
+        try {
             string[] arguments = OperatingSystem.IsMacOS() ? ["/batchmode", "/nosplash"] : ["/batchmode", "/nosplash", "/notemplate"];
             using RhinoCore core = new(arguments, RhinoPlatform.Mode switch {
                 RhinoMode.Headless => WindowStyle.NoWindow,
@@ -219,8 +218,7 @@ internal static partial class RhinoProcess {
             s_booted.Initialized(RhinoApp.CanSave);
             RhinoPlatform.Pump(core, Task.WhenAny(run, s_shutdownRequested.Task), HostKind);
             return unit;
-        } finally
-        {
+        } finally {
             RhinoApp.LicenseStateChanged -= s_booted.LicenseChanged;
             HostUtils.OnExceptionReport -= RhinoFaults.Current.Reported;
         }

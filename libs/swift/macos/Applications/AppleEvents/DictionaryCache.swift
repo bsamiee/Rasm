@@ -1,5 +1,5 @@
 internal import CasePathsCore
-internal import Caching
+internal import Containers
 internal import CoreServices.AE
 internal import CryptoKit
 internal import Encoding
@@ -11,6 +11,24 @@ package import Processes
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package actor DictionaryCache {
+    // --- [CONFIGURATION]
+
+    package struct Configuration: Equatable, Sendable {
+        package static let defaultCapacity = 64
+
+        package var cacheDirectory: URL?
+        package var fileCapacity: Int
+        package var bundleCapacity: Int
+        package var defaultDeadline: Duration?
+
+        package init(cacheDirectory: URL? = nil, fileCapacity: Int = Self.defaultCapacity, bundleCapacity: Int = Self.defaultCapacity, defaultDeadline: Duration? = nil) {
+            self.cacheDirectory = cacheDirectory
+            self.fileCapacity = max(1, fileCapacity)
+            self.bundleCapacity = max(1, bundleCapacity)
+            self.defaultDeadline = defaultDeadline
+        }
+    }
+
     // --- [SOURCES]
 
     private enum Source {
@@ -21,7 +39,7 @@ package actor DictionaryCache {
         func read() async throws(ApplicationError) -> ScriptingDictionary? {
             switch self {
             case .running(let process, _, _) where process.hasExited: nil
-            case .running(let process, let deadline, let cache): try await ScriptingDictionary.liveDefinition(of: process, within: deadline, cachingAt: cache)
+            case .running(let process, let deadline, let cache): try await DictionaryCache.liveDefinition(of: process, within: deadline, cachingAt: cache)
             case .file(let file): try ScriptingDictionary(ifPresent: file)
             case .bundle(let bundle): try await ScriptingDictionary.definition(terminology: bundle).map(ScriptingDictionary.init(definition:))
             }
@@ -38,14 +56,18 @@ package actor DictionaryCache {
         let deadline: Duration?
     }
 
-    private let cacheDirectory: URL?
+    private let configuration: Configuration
     private var files: BoundedCache<URL, (modified: Date, dictionary: ScriptingDictionary)>
     private var bundles: BoundedCache<URL, (definition: Definition, reading: Task<Result<ScriptingDictionary, ApplicationError>, Never>)>
 
-    package init(cacheDirectory: URL? = nil, capacity: Int = 64) {
-        self.cacheDirectory = cacheDirectory
-        files = BoundedCache(capacity: capacity)
-        bundles = BoundedCache(capacity: capacity)
+    package init(configuration: Configuration = .init()) {
+        self.configuration = configuration
+        files = BoundedCache(capacity: configuration.fileCapacity)
+        bundles = BoundedCache(capacity: configuration.bundleCapacity)
+    }
+
+    package init(cacheDirectory: URL? = nil, capacity: Int = Configuration.defaultCapacity) {
+        self.init(configuration: Configuration(cacheDirectory: cacheDirectory, fileCapacity: capacity, bundleCapacity: capacity))
     }
 
     // --- [READING]
@@ -66,20 +88,23 @@ package actor DictionaryCache {
         for installation: Installation, running processes: Set<ProcessInstance> = [], fallbackDefinition: URL? = nil, within deadline: Duration? = nil
     ) async throws(ApplicationError) -> ScriptingDictionary {
         let key = installation.url
+        let effectiveDeadline = deadline ?? configuration.defaultDeadline
         let installed = Bundle(url: key)
         let resources = [
             installation.scriptingDefinitionFile.flatMap { name in installed?.url(forResource: name, withExtension: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil) },
             installation.executableName.flatMap { name in installed?.url(forResource: name, withExtension: "sdef") }
         ].compactMap(\.self)
         let running = processes.lazy.filter { process in !process.hasExited }.max { first, second in (first.started, first.pid) < (second.started, second.pid) }
-        let cache = cacheDirectory.flatMap { directory in
+        let cache = configuration.cacheDirectory.flatMap { directory in
             installation.build.map { build in
                 let fingerprint = Data((key.absoluteString + "\n" + build).utf8)
                 return directory.appending(component: Hex.encode(SHA256.hash(data: fingerprint))).appendingPathExtension("sdef")
             }
         }
-        let dates = (resources + [cache, fallbackDefinition].compactMap(\.self)).map { file in try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-        let definition = Definition(installation: installation, resourceDates: dates, running: running, fallback: fallbackDefinition, deadline: deadline)
+        let dates: [Date?] = try (resources + [cache, fallbackDefinition].compactMap(\.self)).map { file throws(ApplicationError) in
+            try ApplicationError.catching { try file.ifPresent { try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } }
+        }
+        let definition = Definition(installation: installation, resourceDates: dates, running: running, fallback: fallbackDefinition, deadline: effectiveDeadline)
         let dynamic = installation.scriptingDefinitionIsDynamic
         let reading =
             switch bundles[key] {
@@ -87,17 +112,19 @@ package actor DictionaryCache {
             case .some, nil:
                 Task.detached {
                     let declared = [Source.bundle(key)] + resources.map(Source.file)
-                    let live = [running.map { process in Source.running(process, within: deadline, cache: cache) }, cache.map(Source.file), fallbackDefinition.map(Source.file)].compactMap(\.self)
+                    let live = [running.map { process in Source.running(process, within: effectiveDeadline, cache: cache) }, cache.map(Source.file), fallbackDefinition.map(Source.file)].compactMap(
+                        \.self)
                     let sources = dynamic ? live + declared : declared + live
                     return await Result { () async throws(ApplicationError) in try await Self.read(sources[...], of: key) }
                 }
             }
         bundles[key] = (definition, reading)
         let outcome = await reading.value
-        switch (outcome, dynamic) {
-        case (.success, false): break
-        case (.failure, _), (.success, true): bundles[key] = bundles[key].flatMap { entry in entry.reading == reading ? nil : entry }
-        }
+        bundles[key] =
+            switch (outcome, dynamic) {
+            case (.success, false): bundles[key]
+            case (.failure, _), (.success, true): bundles[key].flatMap { entry in entry.reading == reading ? nil : entry }
+            }
         try ApplicationError.catching { try Task.checkCancellation() }
         return try outcome.get()
     }
@@ -115,15 +142,11 @@ package actor DictionaryCache {
             }
         }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ScriptingDictionary {
-    fileprivate static func liveDefinition(of process: ProcessInstance, within deadline: Duration?, cachingAt cache: URL?) async throws(ApplicationError) -> Self {
-        let data = try await definition(of: NSAppleEventDescriptor(processIdentifier: process.pid), within: deadline)
-        let dictionary = try Self(definition: data)
-        do { try cache?.writeAtomically(data) } catch { Logger(label: String(reflecting: DictionaryCache.self)).error("cache write failed", error: error) }
+    private static func liveDefinition(of process: ProcessInstance, within deadline: Duration?, cachingAt cache: URL?) async throws(ApplicationError) -> ScriptingDictionary {
+        let data = try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process.pid), within: deadline)
+        let dictionary = try ScriptingDictionary(definition: data)
+        do throws(FileError) { try cache?.writeAtomically(data) } catch { Logger(label: String(reflecting: Self.self)).error("cache write failed", error: error) }
         return dictionary
     }
 }

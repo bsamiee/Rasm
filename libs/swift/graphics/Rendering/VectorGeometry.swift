@@ -1,11 +1,11 @@
 internal import Algorithms
-internal import Caching
+internal import Containers
 internal import Dispatch
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
-public import VectorLayout
 internal import Synchronization
+public import VectorLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -267,9 +267,11 @@ public struct VectorSceneData: Hashable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 actor VectorPreparation {
+    private static let defaultCacheCapacity = 8
+
     private let device: any MTLDevice
-    private var geometry = BoundedCache<VectorSceneData, VectorGeometryBuffers>(capacity: 8)
-    private var bins = BoundedCache<VectorSceneData, VectorSceneBuffers>(capacity: 8)
+    private var geometry = BoundedCache<VectorSceneData, VectorGeometryBuffers>(capacity: defaultCacheCapacity)
+    private var bins = BoundedCache<VectorSceneData, VectorSceneBuffers>(capacity: defaultCacheCapacity)
     private var pending: [VectorSceneData: Task<Result<VectorSceneBuffers, RenderingError>, Never>] = [:]
 
     init(device: any MTLDevice) { self.device = device }
@@ -287,19 +289,19 @@ actor VectorPreparation {
     func binned(for scene: VectorSceneData, ring: FrameRing, library: PipelineLibrary) async throws(RenderingError) -> VectorSceneBuffers {
         switch bins.touch(scene) {
         case let result?: return result
-        case nil: break
-        }
-        switch pending[scene] {
-        case let task?: return try await task.value.get()
         case nil:
-            let geometry = try raster(for: scene)
-            let task = Task { await Result { () async throws(RenderingError) in try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library, geometry: geometry) } }
-            pending[scene] = task
-            let outcome = await task.value
-            pending[scene] = nil
-            let built = try outcome.get()
-            bins.insert(built, forKey: scene)
-            return built
+            switch pending[scene] {
+            case let task?: return try await task.value.get()
+            case nil:
+                let geometry = try raster(for: scene)
+                let task = Task { await Result { () async throws(RenderingError) in try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library, geometry: geometry) } }
+                pending[scene] = task
+                let outcome = await task.value
+                pending[scene] = nil
+                let built = try outcome.get()
+                bins.insert(built, forKey: scene)
+                return built
+            }
         }
     }
 }
@@ -309,13 +311,32 @@ actor VectorPreparation {
 public enum VectorGeometry: Sendable {
     // --- [CONSTANTS]
 
-    public static let defaultTileSize: UInt32 = 16
-    private static let parallelPathThreshold = 16
-    private static let outlinerCosThreshold: Float = 0.70710678
-    private static let degenerateDistanceSquared: Float = 1e-10
-    private static let cubicFlatnessToleranceScaled: Float = 13.5
-    private static let maxCubicSubdivisionDepth = 4
-    private static let maxOutlinerSubdivisionDepth = 3
+    public struct Configuration: Equatable, Sendable {
+        public var tileSize: UInt32
+        public var parallelPathThreshold: Int
+        public var outlinerCosThreshold: Float
+        public var degenerateDistanceSquared: Float
+        public var cubicFlatnessToleranceScaled: Float
+        public var maxCubicSubdivisionDepth: Int
+        public var maxOutlinerSubdivisionDepth: Int
+
+        public static let standard = Self()
+
+        public init(
+            tileSize: UInt32 = 16, parallelPathThreshold: Int = 16, outlinerCosThreshold: Float = 0.70710678, degenerateDistanceSquared: Float = 1e-10,
+            cubicFlatnessToleranceScaled: Float = 13.5, maxCubicSubdivisionDepth: Int = 4, maxOutlinerSubdivisionDepth: Int = 3
+        ) {
+            self.tileSize = max(tileSize, 1)
+            self.parallelPathThreshold = max(parallelPathThreshold, 1)
+            self.outlinerCosThreshold = outlinerCosThreshold
+            self.degenerateDistanceSquared = max(degenerateDistanceSquared, 0)
+            self.cubicFlatnessToleranceScaled = max(cubicFlatnessToleranceScaled, 0)
+            self.maxCubicSubdivisionDepth = max(maxCubicSubdivisionDepth, 0)
+            self.maxOutlinerSubdivisionDepth = max(maxOutlinerSubdivisionDepth, 0)
+        }
+    }
+
+    public static let defaultTileSize: UInt32 = Configuration.standard.tileSize
 
     // --- [SCENE_BUILDING]
 
@@ -336,8 +357,12 @@ public enum VectorGeometry: Sendable {
         let clips: [(geometry: PreparedGeometry?, fillRule: VectorFillRule, opacity: Float)]
     }
 
-    public static func buildScene(paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, tileSize: UInt32 = defaultTileSize, backgroundColor: SIMD4<Float> = .zero) -> VectorSceneData {
-        let prepared = paths.count < parallelPathThreshold ? paths.compactMap(preparePath) : preparePathsConcurrently(paths)
+    public static func buildScene(
+        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, tileSize: UInt32 = defaultTileSize, backgroundColor: SIMD4<Float> = .zero,
+        configuration: Configuration = .standard
+    ) -> VectorSceneData {
+        let effectiveTileSize = tileSize == defaultTileSize ? configuration.tileSize : tileSize
+        let prepared = paths.count < configuration.parallelPathThreshold ? paths.compactMap { preparePath($0, configuration: configuration) } : preparePathsConcurrently(paths, configuration: configuration)
         let built = prepared.reduce(into: (primitives: [VectorPrimitiveDescriptor](), molecules: [Point16](), cache: [UInt64: [(offset: UInt32, count: UInt32, extent: SIMD2<Float>)]]())) {
             scene, item in
             func intern(_ geometry: PreparedGeometry) -> UInt32 {
@@ -368,33 +393,33 @@ public enum VectorGeometry: Sendable {
         }
 
         return VectorSceneData(
-            viewportWidth: max(viewportWidth, 1), viewportHeight: max(viewportHeight, 1), tileSize: max(tileSize, 1), backgroundColor: backgroundColor, primitives: built.primitives,
+            viewportWidth: max(viewportWidth, 1), viewportHeight: max(viewportHeight, 1), tileSize: max(effectiveTileSize, 1), backgroundColor: backgroundColor, primitives: built.primitives,
             molecules: built.molecules, deduplicatedGeometryCount: built.cache.values.reduce(0) { sum, entries in sum + entries.count })
     }
 
-    private static func preparePathsConcurrently(_ paths: [VectorPath]) -> [PreparedPath] {
+    private static func preparePathsConcurrently(_ paths: [VectorPath], configuration: Configuration) -> [PreparedPath] {
         let parallelism = ProcessInfo.processInfo.activeProcessorCount
         let batchSize = 1 + (paths.count - 1) / parallelism
         let batches = paths.chunks(ofCount: batchSize)
         let prepared = Mutex<[[PreparedPath]]>(Array(repeating: [], count: batches.count))
         DispatchQueue.concurrentPerform(iterations: batches.count) { index in
             let start = index * batchSize
-            let batch = paths[start..<(start + min(batchSize, paths.count - start))].compactMap(preparePath)
+            let batch = paths[start..<(start + min(batchSize, paths.count - start))].compactMap { preparePath($0, configuration: configuration) }
             prepared.withLock { $0[index] = batch }
         }
         return prepared.withLock { items in items.flatMap(\.self) }
     }
 
-    private static func preparePath(_ path: VectorPath) -> PreparedPath? {
-        prepareGeometry(path.segments).map { geometry in
+    private static func preparePath(_ path: VectorPath, configuration: Configuration) -> PreparedPath? {
+        prepareGeometry(path.segments, configuration: configuration).map { geometry in
             PreparedPath(
                 geometry: geometry, fillColor: path.fillColor, strokeColor: path.strokeColor, strokeWidth: path.strokeWidth.isFinite ? max(path.strokeWidth, 0) : 0, fillRule: path.fillRule,
-                blendMode: path.blendMode, clips: path.clips.map { clip in (geometry: prepareGeometry(clip.segments), fillRule: clip.fillRule, opacity: clip.opacity) })
+                blendMode: path.blendMode, clips: path.clips.map { clip in (geometry: prepareGeometry(clip.segments, configuration: configuration), fillRule: clip.fillRule, opacity: clip.opacity) })
         }
     }
 
-    private static func prepareGeometry(_ segments: [VectorSegment]) -> PreparedGeometry? {
-        let quadratics = flattenToMonotonicQuadratics(segments)
+    private static func prepareGeometry(_ segments: [VectorSegment], configuration: Configuration) -> PreparedGeometry? {
+        let quadratics = flattenToMonotonicQuadratics(segments, configuration: configuration)
         let bounds = computeBounds(of: quadratics)
         switch UInt32(exactly: quadratics.count) {
         case let count? where count > 0 && isFinite(bounds.lowHalf) && isFinite(bounds.highHalf):
@@ -433,8 +458,8 @@ public enum VectorGeometry: Sendable {
         }
     }
 
-    public static func subdivideOutliner(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
-        isFinite(p0) && isFinite(p1) && isFinite(p2) ? subdivideOutliner(p0, p1, p2, depth: 0) : []
+    public static func subdivideOutliner(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, configuration: Configuration = .standard) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+        isFinite(p0) && isFinite(p1) && isFinite(p2) ? subdivideOutliner(p0, p1, p2, depth: 0, configuration: configuration) : []
     }
 
     public static func contentDigest(_ molecules: [Point16], bounds: SIMD4<Float>) -> UInt64 { contentDigest(molecules.span, bounds: bounds) }
@@ -462,16 +487,16 @@ public enum VectorGeometry: Sendable {
 
     // --- [PRIVATE]
 
-    private static func subdivideOutliner(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, depth: Int) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+    private static func subdivideOutliner(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, depth: Int, configuration: Configuration) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         let d0 = p1 - p0
         let d1 = p2 - p1
         switch min(simd_length_squared(d0), simd_length_squared(d1)) {
-        case ...degenerateDistanceSquared: return simd_length_squared(p2 - p0) > degenerateDistanceSquared ? [(p0, p0 * 0.5 + p2 * 0.5, p2)] : []
+        case ...configuration.degenerateDistanceSquared: return simd_length_squared(p2 - p0) > configuration.degenerateDistanceSquared ? [(p0, p0 * 0.5 + p2 * 0.5, p2)] : []
         default:
             switch simd_dot(simd_normalize(d0), simd_normalize(d1)) {
-            case -Float.greatestFiniteMagnitude...outlinerCosThreshold where depth < maxOutlinerSubdivisionDepth:
+            case -Float.greatestFiniteMagnitude...configuration.outlinerCosThreshold where depth < configuration.maxOutlinerSubdivisionDepth:
                 let (left, right) = splitQuadratic(p0, p1, p2, at: 0.5)
-                return subdivideOutliner(left.p0, left.p1, left.p2, depth: depth + 1) + subdivideOutliner(right.p0, right.p1, right.p2, depth: depth + 1)
+                return subdivideOutliner(left.p0, left.p1, left.p2, depth: depth + 1, configuration: configuration) + subdivideOutliner(right.p0, right.p1, right.p2, depth: depth + 1, configuration: configuration)
             default: return [(p0, p1, p2)]
             }
         }
@@ -486,34 +511,35 @@ public enum VectorGeometry: Sendable {
         return ((p0, q0, mid), (mid, q1, p2))
     }
 
-    private static func flattenToMonotonicQuadratics(_ segments: [VectorSegment]) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+    private static func flattenToMonotonicQuadratics(_ segments: [VectorSegment], configuration: Configuration) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         segments.flatMap { segment -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] in
             let curves: [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] =
                 switch segment {
-                case .line(let a, let b): isFinite(a) && isFinite(b) && simd_length_squared(b - a) > degenerateDistanceSquared ? [(a, a * 0.5 + b * 0.5, b)] : []
+                case .line(let a, let b): isFinite(a) && isFinite(b) && simd_length_squared(b - a) > configuration.degenerateDistanceSquared ? [(a, a * 0.5 + b * 0.5, b)] : []
                 case .quadratic(let p0, let p1, let p2): [(p0, p1, p2)]
-                case .cubic(let p0, let p1, let p2, let p3): isFinite(p0) && isFinite(p1) && isFinite(p2) && isFinite(p3) ? approximateCubicAsQuadratics(p0, p1, p2, p3, depth: 0) : []
+                case .cubic(let p0, let p1, let p2, let p3): isFinite(p0) && isFinite(p1) && isFinite(p2) && isFinite(p3) ? approximateCubicAsQuadratics(p0, p1, p2, p3, depth: 0, configuration: configuration) : []
                 }
             switch segment {
             case .line: return curves
-            case .quadratic, .cubic: return curves.lazy.flatMap { quad in splitQuadraticMonotonic(quad.p0, quad.p1, quad.p2) }.flatMap { quad in subdivideOutliner(quad.p0, quad.p1, quad.p2) }
+            case .quadratic, .cubic: return curves.lazy.flatMap { quad in splitQuadraticMonotonic(quad.p0, quad.p1, quad.p2) }.flatMap { quad in subdivideOutliner(quad.p0, quad.p1, quad.p2, configuration: configuration) }
             }
         }
     }
 
     private static func approximateCubicAsQuadratics(
-        _ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, _ p3: SIMD2<Float>, depth: Int
+        _ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, _ p3: SIMD2<Float>, depth: Int, configuration: Configuration
     ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         let inflectionVector = p3 - 3 * p2 + 3 * p1 - p0
+        let tolerance = configuration.cubicFlatnessToleranceScaled
         switch simd_length_squared(inflectionVector) {
-        case (cubicFlatnessToleranceScaled * cubicFlatnessToleranceScaled).nextUp... where depth < maxCubicSubdivisionDepth:
+        case (tolerance * tolerance).nextUp... where depth < configuration.maxCubicSubdivisionDepth:
             let p01 = p0 * 0.5 + p1 * 0.5
             let p12 = p1 * 0.5 + p2 * 0.5
             let p23 = p2 * 0.5 + p3 * 0.5
             let p012 = p01 * 0.5 + p12 * 0.5
             let p123 = p12 * 0.5 + p23 * 0.5
             let mid = p012 * 0.5 + p123 * 0.5
-            return approximateCubicAsQuadratics(p0, p01, p012, mid, depth: depth + 1) + approximateCubicAsQuadratics(mid, p123, p23, p3, depth: depth + 1)
+            return approximateCubicAsQuadratics(p0, p01, p012, mid, depth: depth + 1, configuration: configuration) + approximateCubicAsQuadratics(mid, p123, p23, p3, depth: depth + 1, configuration: configuration)
         default:
             let m0 = simd_mix(p0, p1, SIMD2<Float>(repeating: 0.75))
             let m1 = simd_mix(p3, p2, SIMD2<Float>(repeating: 0.75))

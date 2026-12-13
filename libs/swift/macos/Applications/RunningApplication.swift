@@ -60,8 +60,13 @@ extension RunningApplication {
         let matchesTermination = isTermination && (true as? Value) == target
         let observations = [
             application.observe(termination, options: [.initial, .new]) { _, change in
-                _ = change.newValue.flatMap { terminated in terminated ? matchesTermination : nil }.map { matched in outcome.yield(matched) }
-            }, application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue.flatMap { value in value == target ? true : nil }.map { matched in outcome.yield(matched) } }
+                let report: (() -> Void)? = change.newValue == true ? { outcome.yield(matchesTermination) } : nil
+                report?()
+            },
+            application.observe(property, options: [.initial, .new]) { _, change in
+                let report: (() -> Void)? = change.newValue == target ? { outcome.yield(true) } : nil
+                report?()
+            }
         ]
         defer { observations.forEach { observation in observation.invalidate() } }
         let matched = await outcomes.first { _ in true } ?? false

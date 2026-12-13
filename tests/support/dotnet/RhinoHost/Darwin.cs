@@ -27,8 +27,7 @@ internal sealed partial class ScratchProfile : IDisposable {
 
     internal ScratchProfile(int major, string scratchPrefix, string hostKind) {
         _home = Directory.CreateTempSubdirectory(scratchPrefix);
-        try
-        {
+        try {
             string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             DirectoryInfo data = _home.CreateSubdirectory(Path.Combine("Library", "Application Support"));
             string release = string.Create(CultureInfo.InvariantCulture, $"{major}.0");
@@ -43,19 +42,16 @@ internal sealed partial class ScratchProfile : IDisposable {
 
             string preferences = Path.Combine(_home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
             SetVariables([_home.FullName, _home.FullName, _home.FullName, preferences, Path.Combine(_home.FullName, "alerts.log")], hostKind);
-        } catch
-        {
+        } catch {
             Dispose();
             throw;
         }
     }
 
     public void Dispose() {
-        try
-        {
+        try {
             _home.Delete(recursive: true);
-        } catch (DirectoryNotFoundException)
-        {
+        } catch (DirectoryNotFoundException) {
         }
     }
 
@@ -86,14 +82,12 @@ internal static partial class RhinoPlatform {
             throw new DirectoryNotFoundException($"Rhino application bundle '{application}' is missing.");
 
         ScratchProfile? profile = Environment.GetEnvironmentVariable(ScratchProfile.Root) is null ? new(SdkBuild.Major, scratchPrefix, hostKind) : null;
-        try
-        {
+        try {
             Environment.CurrentDirectory = Required(ScratchProfile.Root);
             InstallBackground();
             Resolver.Initialize(application);
             return profile;
-        } catch
-        {
+        } catch {
             profile?.Dispose();
             throw;
         }
@@ -120,12 +114,10 @@ internal static partial class RhinoPlatform {
 
     internal static partial void RequestWindowedLicense() {
         SetLicenseProgress(1);
-        try
-        {
+        try {
             if (!RhinoApp.RefreshRhinoLicense())
                 throw new InvalidOperationException($"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
-        } finally
-        {
+        } finally {
             SetLicenseProgress(0);
         }
     }
@@ -165,8 +157,7 @@ internal static partial class RhinoPlatform {
     }
 
     internal static partial void Close(RhinoDoc doc, string hostKind) {
-        if (doc.IsHeadless)
-        {
+        if (doc.IsHeadless) {
             doc.Dispose();
             return;
         }

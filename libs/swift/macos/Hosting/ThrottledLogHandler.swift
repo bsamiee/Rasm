@@ -1,8 +1,8 @@
+internal import Containers
 internal import Encoding
 internal import Foundation
 package import Logging
 internal import Synchronization
-internal import Caching
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,15 +35,27 @@ private final class Occurrences: Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package struct ThrottledLogHandler: LogHandler {
+    // --- [CONFIGURATION]
+
+    package struct Configuration: Equatable, Sendable {
+        package static let defaultCapacity = 1024
+
+        package var capacity: Int
+
+        package init(capacity: Int = Self.defaultCapacity) { self.capacity = max(1, capacity) }
+    }
+
     // --- [STATE]
 
     private var handler: any LogHandler
     private let occurrences: Occurrences
 
-    package init(_ handler: any LogHandler, capacity: Int = 1024) {
+    package init(_ handler: any LogHandler, configuration: Configuration = .init()) {
         self.handler = handler
-        occurrences = Occurrences(capacity: capacity)
+        occurrences = Occurrences(capacity: configuration.capacity)
     }
+
+    package init(_ handler: any LogHandler, capacity: Int) { self.init(handler, configuration: Configuration(capacity: capacity)) }
 
     package var logLevel: Logger.Level {
         get { handler.logLevel }
@@ -68,8 +80,7 @@ package struct ThrottledLogHandler: LogHandler {
     // --- [RECORDS]
 
     package func log(event: LogEvent) {
-        let available = handler.logLevel <= event.level ? event : nil
-        _ = available.map { event in
+        let outgoing: LogEvent? = (handler.logLevel <= event.level ? event : nil).flatMap { event in
             let diagnostic: Diagnostic =
                 event.error.map { error in
                     .error(
@@ -79,14 +90,18 @@ package struct ThrottledLogHandler: LogHandler {
                         })
                 } ?? .message(event.level, event.message.description, metadata: metadata.mapValues(\.description))
             let count = occurrences.record(diagnostic)
-            switch count {
-            case 1: handler.log(event: event)
+            return switch count {
+            case 1: event
             case let repeated where repeated.nonzeroBitCount == 1:
-                var passed = event
-                passed.metadata = (event.metadata ?? [:]).merging(["occurrences": .stringConvertible(count)]) { _, counted in counted }
-                handler.log(event: passed)
-            default: break
+                {
+                    var passed = event
+                    passed.metadata = (event.metadata ?? [:]).merging(["occurrences": .stringConvertible(count)]) { _, counted in counted }
+                    return passed
+                }()
+            default: nil
             }
         }
+        let emit: (() -> Void)? = outgoing.map { passed in { handler.log(event: passed) } }
+        emit?()
     }
 }

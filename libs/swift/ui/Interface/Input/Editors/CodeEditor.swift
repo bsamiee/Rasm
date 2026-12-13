@@ -80,13 +80,14 @@ struct EditorParkingState: Equatable, Sendable {
     var canToggleBreakpoints = true
     var folds = Set<Range<Int>>()
     var unfold: (@MainActor (Range<Int>) -> Void)?
+    var metrics = EditorMetrics.standard
 
     override var isFlipped: Bool { true }
 
     override var fittingSize: NSSize {
         let digits = max(2, String(max(1, lineIndex.lineCount)).count)
         let digitWidth = ceil(("8" as NSString).size(withAttributes: [.font: font]).width)
-        let width = max(38, CGFloat(digits) * digitWidth + 20)
+        let width = max(metrics.gutterMinimumWidth, CGFloat(digits) * digitWidth + metrics.gutterHorizontalPadding)
         return NSSize(width: width, height: NSView.noIntrinsicMetric)
     }
 
@@ -100,13 +101,15 @@ struct EditorParkingState: Equatable, Sendable {
     // --- [DRAWING]
 
     override func draw(_ dirtyRect: NSRect) {
-        resolvedTheme.map { theme in
+        switch resolvedTheme {
+        case let theme?:
             NSColor(cgColor: theme.gutterBackground.cgColor)?.setFill()
             dirtyRect.fill()
             NSColor(cgColor: theme.gutterDivider.cgColor)?.setFill()
             NSRect(x: bounds.maxX - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
 
-            textView.flatMap { textView in textView.textLayoutManager.flatMap { manager in manager.textContentManager.map { (textView, manager, $0) } } }.map { textView, manager, content in
+            switch textView.flatMap({ textView in textView.textLayoutManager.flatMap { manager in manager.textContentManager.map { (textView, manager, $0) } } }) {
+            case (let textView, let manager, let content)?:
                 let scrollOffsetY = textView.enclosingScrollView?.contentView.bounds.minY ?? 0
                 let insetTop = textView.textContainerOrigin.y
                 let visible = (scrollOffsetY - 40)...(scrollOffsetY + bounds.height + 40)
@@ -115,10 +118,13 @@ struct EditorParkingState: Equatable, Sendable {
                 let currentHighlight = NSColor(cgColor: theme[.currentLine].cgColor)
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = .right
+                let markerWidth = metrics.gutterDiffMarkerWidth
+                let dotSize = metrics.gutterBreakpointDiameter
 
                 let start =
                     manager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, visible.lowerBound - insetTop)))?.rangeInElement.location ?? manager.textViewportLayoutController.viewportRange?.location
-                start.map { start in
+                switch start {
+                case let start?:
                     _ = manager.enumerateTextLayoutFragments(from: start, options: [.ensuresExtraLineFragment]) { fragment in
                         let frame = fragment.layoutFragmentFrame
                         let y = frame.minY + insetTop
@@ -129,13 +135,17 @@ struct EditorParkingState: Equatable, Sendable {
                             let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
                             let line = lineIndex.lineIndex(atUTF16Offset: offset)
                             let yInGutter = y - scrollOffsetY
-                            (line == activeLineIndex ? currentHighlight : nil).map { color in
+                            switch line == activeLineIndex ? currentHighlight : nil {
+                            case let color?:
                                 color.setFill()
                                 NSRect(x: 0, y: yInGutter, width: bounds.width - 1, height: frame.height).fill()
+                            case nil: break
                             }
-                            diffMarkers[line].flatMap { marker in NSColor(cgColor: theme[marker.highlight].cgColor) }.map { color in
+                            switch diffMarkers[line].flatMap({ marker in NSColor(cgColor: theme[marker.highlight].cgColor) }) {
+                            case let color?:
                                 color.setFill()
-                                NSRect(x: bounds.width - 4, y: yInGutter + 1, width: 3, height: max(2, frame.height - 2)).fill()
+                                NSRect(x: bounds.width - markerWidth - 1, y: yInGutter + 1, width: markerWidth, height: max(2, frame.height - 2)).fill()
+                            case nil: break
                             }
                             let folded = folds.contains { fold in fold.lowerBound == lineIndex.lineRange(forLine: line).upperBound }
                             let label = "\(line + 1)\(folded ? " ▸" : "")" as NSString
@@ -143,15 +153,20 @@ struct EditorParkingState: Equatable, Sendable {
                             label.draw(in: NSRect(x: 4, y: yInGutter, width: bounds.width - 12, height: frame.height), withAttributes: attributes)
 
                             let focused = breakpoints?.wrappedValue.contains(line + 1) == true
-                            (focused ? NSColor(cgColor: theme[.diagnosticError].cgColor) ?? .systemRed : nil).map { ink in
+                            switch focused ? NSColor(cgColor: theme[.diagnosticError].cgColor) ?? .systemRed : nil {
+                            case let ink?:
                                 ink.setFill()
-                                NSBezierPath(ovalIn: NSRect(x: 4, y: yInGutter + max(0, (frame.height - 6) / 2), width: 6, height: 6)).fill()
+                                NSBezierPath(ovalIn: NSRect(x: 4, y: yInGutter + max(0, (frame.height - dotSize) / 2), width: dotSize, height: dotSize)).fill()
+                            case nil: break
                             }
                             return true
                         }
                     }
+                case nil: break
                 }
+            case nil: break
             }
+        case nil: break
         }
     }
 
@@ -180,7 +195,7 @@ struct EditorParkingState: Equatable, Sendable {
                             let fold = folds.filter({ fold in fold.lowerBound == end }).max(by: { first, next in first.upperBound < next.upperBound })
                             switch disclosure ? fold : nil {
                             case let fold?:
-                                unfold?(fold);
+                                unfold?(fold)
                                 return true
                             case nil: return toggleBreakpoint(atLine: line)
                             }
@@ -188,7 +203,10 @@ struct EditorParkingState: Equatable, Sendable {
                     }
                 }
             } ?? false
-        (toggled ? nil : event).map { super.mouseDown(with: $0) }
+        switch toggled ? nil : event {
+        case let event?: super.mouseDown(with: event)
+        case nil: break
+        }
     }
 }
 

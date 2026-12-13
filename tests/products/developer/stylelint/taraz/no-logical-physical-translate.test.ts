@@ -23,6 +23,8 @@ testRule({
     description: 'flags logical inline positioning paired with unguarded horizontal percentage translation',
     config: true,
     accept: [
+        { description: 'equivalent percentages cancel in a horizontal translation', code: '.tip { inset-inline-start: 50%; translate: calc(50% - 50%) 0; }' },
+        { description: 'equivalent absolute lengths cancel in inline-side positioning', code: '.tip[data-side=inline-end] { transform: translateX(calc(1in - 96px)); }' },
         { description: 'vertical percentage translation only', code: '.tip { inset-inline-start: 50%; translate: 0 -50%; }' },
         { description: ':dir()-scoped sign property in transform translateX', code: ':root:dir(rtl) { --dir: -1; } .tip { inset-inline-start: 50%; transform: translateX(calc(var(--dir) * -50%)); }' },
         { description: 'sibling :dir(rtl) override', code: '.tip { inset-inline-start: 50%; translate: -50% 0; } .tip:dir(rtl) { translate: 50% 0; }' },
@@ -32,6 +34,24 @@ testRule({
         { description: 'zero horizontal percentage translation', code: '.tip { inset-inline-start: 50%; translate: 0% -50%; }' },
     ],
     reject: [
+        {
+            description: 'a transform override cannot change the independent translate property',
+            code: '.tip { inset-inline-start: 50%; translate: -50% 0; } .tip:dir(rtl) { transform: rotate(30deg); }',
+            message: rejected('.tip', '-50%'),
+            line: 1,
+            column: 44,
+            endLine: 1,
+            endColumn: 48,
+        },
+        {
+            description: 'a descendant direction test cannot establish the subject direction',
+            code: '.tip:has(.item:dir(rtl)) { inset-inline-start: 50%; translate: -50% 0; }',
+            message: rejected('.tip:has(.item:dir(rtl))', '-50%'),
+            line: 1,
+            column: 64,
+            endLine: 1,
+            endColumn: 68,
+        },
         {
             description: 'inset-inline-start with unguarded horizontal translate',
             code: '.tip { inset-inline-start: 50%; translate: -50% 0; }',

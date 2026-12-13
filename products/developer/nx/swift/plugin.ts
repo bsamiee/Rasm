@@ -190,7 +190,7 @@ const describePackage = ({
             ...target,
             resources: resources.map(({ path }) => relativize(path)),
             at,
-            root: suite || !(isBenchmarkPackage || target.type === 'test' || target.name === described.name) ? at : root,
+            root: suite || (!isBenchmarkPackage && target.type !== 'test' && target.name !== described.name) ? at : root,
             bench: suite ? { gated: usesBenchmarkPlugin(plugins), linked: settings.flatMap(({ tool, kind: { linkedFramework } }) => (tool === 'linker' ? Array.fromNullishOr(linkedFramework).flatMap(({ value }) => Array.fromNullishOr(BENCH_HOSTS[value])) : []))[0] } : undefined,
             product: !isBenchmarkPackage && target.type === 'executable' ? executables.findLast(({ targets: members }) => members.includes(target.name))?.name : undefined,
             plist: bundled.find((held) => held === join(at, 'Info.plist')),
@@ -1081,7 +1081,7 @@ const plugin = Plugin({
                                       .filter((input) => !input.startsWith('!'))
                                       .flatMap(NxWorkspace.ancestorsOrSelf),
                               );
-                              return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !(Predicate.isString(input) && input.startsWith('!') && held.has(input.slice(1).replace(/\/\*\*\/\*$/u, ''))))), ...APPLE_TOOLCHAIN] : undefined;
+                              return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !Predicate.isString(input) || !input.startsWith('!') || !held.has(input.slice(1).replace(/\/\*\*\/\*$/u, '')))), ...APPLE_TOOLCHAIN] : undefined;
                           },
                       );
                       return {

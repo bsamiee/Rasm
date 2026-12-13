@@ -1,5 +1,5 @@
 private import AppKit
-private import Caching
+private import Containers
 public import CoreFoundation
 private import CoreText
 internal import Encoding

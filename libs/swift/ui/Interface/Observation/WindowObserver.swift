@@ -120,7 +120,10 @@ public enum WindowEvent: Equatable, Sendable {
         switch observedContentView {
         case let previous where previous === content: break
         default:
-            contentFrameObservation.take().map(center.removeObserver)
+            switch contentFrameObservation.take() {
+            case let observation?: center.removeObserver(observation)
+            case nil: break
+            }
             observedContentView = content
             contentFrameObservation = content.map { view in
                 view.postsFrameChangedNotifications = true
@@ -130,11 +133,17 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     private func tearDownObservers() {
-        contentFrameObservation.take().map(center.removeObserver)
+        switch contentFrameObservation.take() {
+        case let observation?: center.removeObserver(observation)
+        case nil: break
+        }
         observedContentView = nil
         observationTokens.forEach(center.removeObserver)
         observationTokens.removeAll()
-        workspaceObservationToken.take().map(workspaceCenter.removeObserver)
+        switch workspaceObservationToken.take() {
+        case let observation?: workspaceCenter.removeObserver(observation)
+        case nil: break
+        }
     }
 
     private func handleNotification(_ event: WindowEvent) {
@@ -153,19 +162,25 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     private func refreshState(emitting event: WindowEvent?) {
-        window.map { window in
+        switch window {
+        case let window?:
             trackContentView(of: window)
             let updated = WindowState(window: window)
-            switch state {
-            case updated: event.map { emit($0, state: updated) }
+            switch (state, event) {
+            case (updated, let event?): emit(event, state: updated)
+            case (updated, nil): break
             default:
                 state = updated
-                event.map { emit($0, state: updated) }
+                switch event {
+                case let event?: emit(event, state: updated)
+                case nil: break
+                }
                 switch state {
                 case updated: emit(.stateChanged(updated), state: updated)
                 default: break
                 }
             }
+        case nil: break
         }
     }
 
@@ -236,7 +251,10 @@ private struct WindowAttachmentProbeView: NSViewRepresentable {
 
     isolated deinit {
         attachment?.cancel()
-        handlerToken.map { observer?.removeHandler($0) }
+        switch handlerToken {
+        case let token?: observer?.removeHandler(token)
+        case nil: break
+        }
     }
 
     func scheduleAttachment(to window: NSWindow?) {
@@ -255,7 +273,10 @@ private struct WindowAttachmentProbeView: NSViewRepresentable {
         switch observer {
         case let current where current === nextObserver: break
         default:
-            handlerToken.take().map { observer?.removeHandler($0) }
+            switch handlerToken.take() {
+            case let token?: observer?.removeHandler(token)
+            case nil: break
+            }
             observer = nextObserver
             handlerToken = nextObserver?.addHandler { [weak self] event, state in
                 self?.onEvent?(event, state)

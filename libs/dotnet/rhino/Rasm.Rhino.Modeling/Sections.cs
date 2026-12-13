@@ -48,11 +48,11 @@ public static class Sections {
     // --- [CUTS]
 
     public static IO<Seq<Section>> Cut(Tolerances tolerances, SectionSubject source, Frames frames, bool joinCurves)
-        => from stations in IO.lift(frames.Stations(tolerances))
-        from cache in use(static () => new PlaneIntersectionCache())
-        from token in cancelToken
-        from sections in Products.Each(stations.Map((station, index) => Sectioned(tolerances, source, station.Frame, index, joinCurves, cache, token)))
-        select sections;
+        => (from stations in IO.lift(frames.Stations(tolerances))
+            from cache in use(static () => new PlaneIntersectionCache())
+            from token in cancelToken
+            from sections in Products.Each(stations.Map((station, index) => Sectioned(tolerances, source, station.Frame, index, joinCurves, cache, token)))
+            select sections).Bracket();
 
     private static IO<Section> Sectioned(Tolerances tolerances, SectionSubject source, Plane plane, int index, bool joinCurves, PlaneIntersectionCache cache, CancellationToken token)
         => source.Switch<(GeometryBase, bool, bool, RhinoDoc?)>(
@@ -72,25 +72,24 @@ public static class Sections {
 
     public static IO<Seq<(double Level, Seq<Curve> Curves)>> Levels(Tolerances tolerances, MeshField field, Seq<double> levels)
         => (from lifted in use(Products.Of(field.Mesh.DuplicateMesh))
-         from written in IO.lift(Products.Each(field.Values, (value, vertex) => Fault.Unless(
-             lifted.Vertices.SetVertex(vertex, field.Mesh.TextureCoordinates[vertex].X, field.Mesh.TextureCoordinates[vertex].Y, value), RhinoReason.Declined, value, vertex)))
-         from normals in IO.lift(lifted.RebuildNormals)
-         from cache in use(static () => new MeshIntersectionCache())
-         from sections in Products.Each(levels.Map((level, index) => Level(tolerances, field.Mesh, lifted, cache, level, index)))
-         select sections).Bracket();
+            from written in IO.lift(Products.Each(field.Values, (value, vertex) => Fault.Unless(
+                lifted.Vertices.SetVertex(vertex, field.Mesh.TextureCoordinates[vertex].X, field.Mesh.TextureCoordinates[vertex].Y, value), RhinoReason.Declined, value, vertex)))
+            from normals in IO.lift(lifted.RebuildNormals)
+            from cache in use(static () => new MeshIntersectionCache())
+            from sections in Products.Each(levels.Map((level, index) => Level(tolerances, field.Mesh, lifted, cache, level, index)))
+            select sections).Bracket();
 
     private static IO<(double Level, Seq<Curve> Curves)> Level(Tolerances tolerances, Mesh source, Mesh lifted, MeshIntersectionCache cache, double level, int index)
         => from loops in IO.lift(() => Products.Each(
             Conversions.Rows(Intersection.MeshPlane(lifted, cache, [new Plane(new Point3d(0d, 0d, level), Vector3d.ZAxis)], tolerances.MeshIntersection)),
             (loop, _) => Mapped(tolerances, source, lifted, loop, index)))
-        from pieces in Products.Many(() => loops.Map(static loop => loop.ToPolylineCurve()), required: false)
-        from curves in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute), required: false)
-        select (level, curves);
+           from pieces in Products.Many(() => loops.Map(static loop => loop.ToPolylineCurve()), required: false)
+           from curves in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute), required: false)
+           select (level, curves);
 
     private static Fin<Polyline> Mapped(Tolerances tolerances, Mesh source, Mesh lifted, Polyline loop, int index)
         => Products.Each(toSeq(loop), (point, _) =>
-                from found in Conversions.Required(lifted.ClosestMeshPoint(point, tolerances.MeshIntersection), index)
-                from mapped in Conversions.Required(Conversions.Present(source.PointAt(found.FaceIndex, found.T[0], found.T[1], found.T[2], found.T[3])), index)
-                select mapped)
+                Conversions.Required(lifted.ClosestMeshPoint(point, tolerances.MeshIntersection), index)
+                    .Bind(found => Conversions.Required(Conversions.Present(source.PointAt(found)), index)))
             .Map(static points => new Polyline(points));
 }

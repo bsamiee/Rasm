@@ -1,23 +1,14 @@
 public import AppKit
 public import CoreGraphics
-internal import Encoding
+internal import Desktop
 internal import Foundation
 public import Interface
 internal import Pointer
 public import SwiftUI
-internal import Desktop
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CanvasFit: Equatable, Sendable {
-    public let margin: CGFloat
-    public let maximumScale: CGFloat
-
-    public init(margin: CGFloat = 0, maximumScale: CGFloat = 1) {
-        self.margin = margin
-        self.maximumScale = maximumScale
-    }
-}
+private enum CanvasCoordinateSpace: Hashable { case viewport }
 
 public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
     case zoomIn
@@ -42,6 +33,18 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
         case .fit: content.flatMap { viewport.fitted(to: $0, in: bounds, policy: fit) } ?? viewport
         case .resetRotation: viewport.transformed(to: viewport.scale, rotation: .zero, anchoredAt: center)
         }
+    }
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct CanvasFit: Equatable, Sendable {
+    public let margin: CGFloat
+    public let maximumScale: CGFloat
+
+    public init(margin: CGFloat = 0, maximumScale: CGFloat = 1) {
+        self.margin = margin
+        self.maximumScale = maximumScale
     }
 }
 
@@ -189,7 +192,7 @@ public struct CanvasViewport: Equatable, Sendable {
 
     func removingRubberBand(_ rubberBand: RubberBand?, within contentBounds: CGRect?) -> Self {
         switch (rubberBand, offsetLimits(for: contentBounds)?.clamped(offset)) {
-        case let (rubberBand?, boundary?) where boundary != offset:
+        case (let rubberBand?, let boundary?) where boundary != offset:
             let delta = CGSize(
                 width: rubberBand.inverseOffset(for: offset.x - boundary.x, dimension: viewportSize.width) - (offset.x - boundary.x),
                 height: rubberBand.inverseOffset(for: offset.y - boundary.y, dimension: viewportSize.height) - (offset.y - boundary.y))
@@ -213,7 +216,7 @@ public struct CanvasViewport: Equatable, Sendable {
                 Self.offsetRange(contentStart: projected.minX, contentLength: projected.width, viewportLength: viewportSize.width),
                 Self.offsetRange(contentStart: projected.minY, contentLength: projected.height, viewportLength: viewportSize.height)
             ) {
-            case let (x?, y?): return OffsetLimits(x: x, y: y)
+            case (let x?, let y?): return OffsetLimits(x: x, y: y)
             default: return nil
             }
         default: return nil
@@ -313,7 +316,7 @@ struct LogZoomSpring: Equatable, Sendable {
 
     init?(startScale: CGFloat, targetScale: CGFloat, anchor: CGPoint, initialLogVelocity: Double = 0, spring: Spring = .snappy) {
         switch (startScale, targetScale) {
-        case let (startScale, targetScale) where startScale.isFinite && startScale > 0 && targetScale.isFinite && targetScale > 0 && anchor.isFinite && initialLogVelocity.isFinite:
+        case (let startScale, let targetScale) where startScale.isFinite && startScale > 0 && targetScale.isFinite && targetScale > 0 && anchor.isFinite && initialLogVelocity.isFinite:
             let delta = log(targetScale) - log(startScale)
             self.startScale = startScale
             self.targetScale = targetScale
@@ -338,7 +341,15 @@ struct LogZoomSpring: Equatable, Sendable {
 }
 
 public struct CanvasWheelPolicy: Equatable, Sendable {
-    public enum ZoomDirection: Equatable, Sendable { case scrolling, physical }
+    public enum ZoomDirection: Equatable, Sendable {
+        case scrolling
+        case physical
+    }
+
+    public static let defaultPanPointsPerLine = CGSize(width: 10, height: 10)
+    public static let defaultZoomPointsPerLine: CGFloat = 10
+    public static let defaultZoomDistance: CGFloat = 100
+    public static let standard = Self()
 
     public let zoomModifiers: NSEvent.ModifierFlags
     public let panPointsPerLine: CGSize
@@ -347,13 +358,13 @@ public struct CanvasWheelPolicy: Equatable, Sendable {
     public let zoomDirection: ZoomDirection
 
     public init(
-        zoomModifiers: NSEvent.ModifierFlags = [.command, .control], panPointsPerLine: CGSize = CGSize(width: 10, height: 10), zoomPointsPerLine: CGFloat = 10, zoomDistance: CGFloat = 100,
-        zoomDirection: ZoomDirection = .physical
+        zoomModifiers: NSEvent.ModifierFlags = [.command, .control], panPointsPerLine: CGSize = Self.defaultPanPointsPerLine, zoomPointsPerLine: CGFloat = Self.defaultZoomPointsPerLine,
+        zoomDistance: CGFloat = Self.defaultZoomDistance, zoomDirection: ZoomDirection = .physical
     ) {
         self.zoomModifiers = zoomModifiers
         self.panPointsPerLine = CGSize(width: panPointsPerLine.width.isFinite ? max(0, panPointsPerLine.width) : 0, height: panPointsPerLine.height.isFinite ? max(0, panPointsPerLine.height) : 0)
         self.zoomPointsPerLine = zoomPointsPerLine.isFinite ? max(0, zoomPointsPerLine) : 0
-        self.zoomDistance = zoomDistance.isFinite && zoomDistance > 0 ? zoomDistance : 100
+        self.zoomDistance = zoomDistance.isFinite && zoomDistance > 0 ? zoomDistance : Self.defaultZoomDistance
         self.zoomDirection = zoomDirection
     }
 }
@@ -383,7 +394,3 @@ enum CanvasWheelMode: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace { public static var canvasViewport: Self { .named(CanvasCoordinateSpace.viewport) } }
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-private enum CanvasCoordinateSpace: Hashable { case viewport }

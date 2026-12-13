@@ -1,53 +1,96 @@
 internal import CasePathsCore
 public import Configuration
 public import Foundation
-package import Logging
+internal import Logging
 internal import OrderedCollections
 internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct AppIdentity: Sendable {
-    package final class UnrecognizedSettings: AccessReporter {
+    public struct Configuration: Equatable, Sendable {
+        public static let defaultOutputDirectoryKey: ConfigKey = "output.dir"
+        public static let defaultStateDirectoryKey: ConfigKey = "state.dir"
+
+        public var identifier: String
+        public var version: String?
+        public var build: String?
+        public var environmentPrefix: String
+        public var defaultLogsDirectory: URL
+        public var defaultStateDirectory: URL
+        public var outputDirectoryKey: ConfigKey
+        public var stateDirectoryKey: ConfigKey
+
+        public init(
+            identifier: String,
+            version: String? = nil,
+            build: String? = nil,
+            environmentPrefix: String? = nil,
+            defaultLogsDirectory: URL? = nil,
+            defaultStateDirectory: URL? = nil,
+            outputDirectoryKey: ConfigKey = Self.defaultOutputDirectoryKey,
+            stateDirectoryKey: ConfigKey = Self.defaultStateDirectoryKey
+        ) {
+            self.identifier = identifier
+            self.version = version
+            self.build = build
+            self.environmentPrefix = environmentPrefix ?? identifier.split(separator: ".").last.map(String.init) ?? identifier
+            self.defaultLogsDirectory = defaultLogsDirectory ?? .libraryDirectory.appending(components: "Logs", identifier, directoryHint: .isDirectory)
+            self.defaultStateDirectory = defaultStateDirectory ?? .applicationSupportDirectory.appending(path: identifier, directoryHint: .isDirectory)
+            self.outputDirectoryKey = outputDirectoryKey
+            self.stateDirectoryKey = stateDirectoryKey
+        }
+
+        public static func bundle(_ bundle: Bundle = .main, process: ProcessInfo = .processInfo) -> Self {
+            Self(
+                identifier: bundle.bundleIdentifier ?? process.processName,
+                version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                build: bundle.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String)
+        }
+    }
+
+    final class UnrecognizedSettings: AccessReporter {
         private let raw: ConfigReader
         private let state = Mutex<(reports: OrderedDictionary<String, Logging.Logger.Metadata>, logged: Int, accepted: [AbsoluteConfigKey: [String]])>(([:], 0, [:]))
 
         fileprivate init(raw: ConfigReader) { self.raw = raw }
 
-        package func key(_ key: ConfigKey, accepting values: [String]) -> ConfigKey {
+        func key(_ key: ConfigKey, accepting values: [String]) -> ConfigKey {
             state.withLock { state in state.accepted[AbsoluteConfigKey(key)] = values }
             return key
         }
 
-        package func report(_ event: AccessEvent) {
+        func report(_ event: AccessEvent) {
             let key = event.metadata.key
-            let failure: (cause: any Error, accepted: [String]?)? =
-                switch (event.providerResults.last?.result[case: \.failure], event.conversionError) {
-                case let (mismatch?, _): (mismatch, nil)
-                case let (nil, conversion?): (conversion, state.withLock { state in state.accepted[key] })
-                case (nil, nil): nil
-                }
-            _ = failure.map { failure in
-                add(
-                    variable: key.description, value: raw.string(forKey: ConfigKey(key.components)) ?? String(describing: failure.cause),
-                    accepted: failure.accepted ?? [event.metadata.valueType.rawValue])
+            state.withLock { state in
+                let entry: (value: String, accepted: [String])? =
+                    switch (event.providerResults.last?.result[case: \.failure], event.conversionError) {
+                    case (let mismatch?, _): (raw.string(forKey: ConfigKey(key.components)) ?? String(describing: mismatch), [event.metadata.valueType.rawValue])
+                    case (nil, let conversion?): (raw.string(forKey: ConfigKey(key.components)) ?? String(describing: conversion), state.accepted[key] ?? [event.metadata.valueType.rawValue])
+                    case (nil, nil): nil
+                    }
+                state.reports[key.description] =
+                    state.reports[key.description]
+                    ?? entry.map { entry in
+                        ["variable": .string(key.description), "value": .string(entry.value), "accepted": .string(entry.accepted.joined(separator: ", "))]
+                    }
             }
         }
 
-        package func add(variable: String, value: String, accepted: [String]) {
+        func add(variable: String, value: String, accepted: [String]) {
             state.withLock { state in
                 state.reports.merge([variable: ["variable": .string(variable), "value": .string(value), "accepted": .string(accepted.joined(separator: ", "))]]) { first, _ in first }
             }
         }
 
-        package func log(to logger: Logging.Logger) {
+        func log(to logger: Logging.Logger) {
             state.withLock { state in state.reports.values.dropFirst(exchange(&state.logged, with: state.reports.count)) }.forEach { metadata in
                 logger.warning("Setting value unrecognized, default stands", metadata: metadata)
             }
         }
     }
 
-    public static let current = Self()
+    public static let current = Self(configuration: .bundle())
 
     public let identifier: String
     public let version: String?
@@ -55,28 +98,25 @@ public struct AppIdentity: Sendable {
     public let logs: URL
     public let state: URL
     public let settings: ConfigReader
-    package let unrecognized: UnrecognizedSettings
+    let unrecognized: UnrecognizedSettings
     private let stored: MutableInMemoryProvider
 
-    package var preferences: [AbsoluteConfigKey: ConfigValue] { UserDefaults.standard.configValues(of: identifier) }
+    var preferences: [AbsoluteConfigKey: ConfigValue] { UserDefaults.standard.configValues(of: identifier) }
 
-    private init() {
-        let bundle = Bundle.main
-        let identifier = bundle.bundleIdentifier ?? ProcessInfo.processInfo.processName
-        let name = identifier.split(separator: ".").last.map(String.init) ?? identifier
+    public init(configuration: Configuration) {
+        let identifier = configuration.identifier
+        let name = configuration.environmentPrefix
         let stored = MutableInMemoryProvider(name: identifier, initialValues: UserDefaults.standard.configValues(of: identifier))
         let providers: [any ConfigProvider] = [EnvironmentVariablesProvider().prefixKeys(with: [name]), stored]
         let unrecognized = UnrecognizedSettings(raw: ConfigReader(providers: providers))
         let settings = ConfigReader(providers: providers, accessReporter: unrecognized)
         self.identifier = identifier
-        version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        build = bundle.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
+        version = configuration.version
+        build = configuration.build
         logs =
-            settings.string(forKey: "output.dir").map { path in URL(filePath: path, directoryHint: .isDirectory).appending(components: name, "logs", directoryHint: .isDirectory) }
-            ?? .libraryDirectory.appending(components: "Logs", identifier, directoryHint: .isDirectory)
-        state =
-            settings.string(forKey: "state.dir").map { path in URL(filePath: path, directoryHint: .isDirectory) }
-            ?? .applicationSupportDirectory.appending(path: identifier, directoryHint: .isDirectory)
+            settings.string(forKey: configuration.outputDirectoryKey).map { path in URL(filePath: path, directoryHint: .isDirectory).appending(components: name, "logs", directoryHint: .isDirectory) }
+            ?? configuration.defaultLogsDirectory
+        state = settings.string(forKey: configuration.stateDirectoryKey).map { path in URL(filePath: path, directoryHint: .isDirectory) } ?? configuration.defaultStateDirectory
         self.settings = settings
         self.unrecognized = unrecognized
         self.stored = stored

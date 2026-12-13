@@ -1,4 +1,4 @@
-import { Duration, Effect, flow, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
+import { Array, Duration, Effect, flow, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { parseDictionary, serializeDictionary, Token } from 'structured-headers';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -6,7 +6,7 @@ import { parseDictionary, serializeDictionary, Token } from 'structured-headers'
 const Delta = Schema.Natural.pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: flow(Duration.toSeconds, Math.floor) })), Schema.optionalKey);
 const Flag = Schema.Literal(true).pipe(Schema.optionalKey);
 const Argument = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean]);
-const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.decodeTo(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+.^`|~-]+$/u))), SchemaTransformation.transform({ decode: flow(String.trim, String.split(/\s*,\s*/u)), encode: (names) => names.join(', ') })))]).pipe(
+const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.decodeTo(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+.^`|~-]+$/u))), SchemaTransformation.transform({ decode: flow(String.split(','), Array.map(String.trim)), encode: (names) => names.join(', ') })))]).pipe(
     Schema.optionalKey,
 );
 

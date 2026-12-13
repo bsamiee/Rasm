@@ -1,10 +1,10 @@
-internal import Encoding
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
 internal import Concurrency
 @unsafe @preconcurrency package import CoreFoundation
 internal import CoreGraphics
 internal import Dispatch
+internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 internal import Processes
@@ -68,7 +68,6 @@ package final class AXObserverSession: Sendable {
     private final class Shared: Sendable {
         let registrations: Registrations
         private let source: RunLoopSource
-        private let thread: DedicatedRunLoopThread?
 
         private static let callback: AXObserverCallbackWithInfo = { _, element, notification, info, context in
             unsafe AXObserverSession.handlers[context]?(
@@ -84,21 +83,10 @@ package final class AXObserverSession: Sendable {
                 case (.success, let observer?): observer
                 case (let status, _): throw WindowServerError(status)
                 }
-            let (loop, thread): (CFRunLoop, DedicatedRunLoopThread?) =
-                switch runLoop {
-                case let loop?: (loop, nil)
-                case nil:
-                    {
-                        let started = DedicatedRunLoopThread(name: "Accessibility.observer.\(pid)")
-                        return (started.runLoop, started)
-                    }()
-                }
-            self.thread = thread
+            let loop = runLoop ?? RunLoopPool.accessibilityObservers.runLoop
             registrations = Registrations(observer: observer, process: process)
             source = RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: loop)
         }
-
-        deinit { thread?.stop() }
     }
 
     private final class Registrations: Sendable {
@@ -172,7 +160,10 @@ package final class AXObserverSession: Sendable {
         func retire(_ target: Target, for id: UUID, within timeout: Duration) {
             let deadline = ContinuousClock.now + timeout
             let orphan = delivery.state.withLock { $0.unsubscribe(id, from: target).orphan }
-            _ = orphan.map { generation in queue.async { [weak self] in _ = self?.detach(target, generation: generation, by: deadline, timeout: timeout) } }
+            switch orphan {
+            case let generation?: queue.async { [weak self] in _ = self?.detach(target, generation: generation, by: deadline, timeout: timeout) }
+            case nil: ()
+            }
         }
 
         private func scheduleCleanup() {
@@ -184,7 +175,10 @@ package final class AXObserverSession: Sendable {
                 default: return nil
                 }
             }
-            deadline.map { deadline in queue.asyncAfter(deadline: deadline) { [weak self] in self?.retryCleanup() } }
+            switch deadline {
+            case let deadline?: queue.asyncAfter(deadline: deadline) { [weak self] in self?.retryCleanup() }
+            case nil: ()
+            }
         }
 
         private func retryCleanup() {
@@ -192,7 +186,10 @@ package final class AXObserverSession: Sendable {
                 current.retryScheduled = false
                 return current.targets.first { $0.value.retryTimeout != nil }
             }
-            _ = next.flatMap { target, held in held.retryTimeout.map { timeout in detach(target, generation: held.generation, by: ContinuousClock.now + timeout, timeout: timeout) } }
+            switch next.flatMap({ target, held in held.retryTimeout.map { (target, held.generation, $0) } }) {
+            case (let target, let generation, let timeout)?: _ = detach(target, generation: generation, by: ContinuousClock.now + timeout, timeout: timeout)
+            case nil: ()
+            }
             scheduleCleanup()
         }
 
@@ -200,7 +197,7 @@ package final class AXObserverSession: Sendable {
             _ target: Target, generation: UUID, by deadline: ContinuousClock.Instant, timeout: Duration = AXWorkerPolicy.default.observerDetachTimeout
         ) -> (answer: AXError, retry: Bool) {
             switch delivery.state.withLock({ $0.targets[target] }) {
-            case let held? where held.generation == generation && held.subscribers.isEmpty: break
+            case let held? where held.generation == generation && held.subscribers.isEmpty: ()
             default: return (.notificationNotRegistered, false)
             }
             let remaining = Float(ContinuousClock.now.duration(to: deadline) / .seconds(1))
@@ -300,7 +297,7 @@ package final class AXObserverSession: Sendable {
         }
         switch answers.first(where: { _, answer in answer != .success && answer != .notificationAlreadyRegistered }) {
         case nil: return invalidate
-        case let (notification, answer)?:
+        case (_, let answer)?:
             invalidate()
             throw WindowServerError(answer)
         }
@@ -336,8 +333,8 @@ final class AXWindowIdentityCache: Sendable {
             let now = ContinuousClock.now
             observer =
                 switch observer {
-                case let .tracking(session): .tracking(session)
-                case let .unavailable(until) where until > now: .unavailable(until: until)
+                case .tracking(let session): .tracking(session)
+                case .unavailable(let until) where until > now: .unavailable(until: until)
                 case .unavailable, nil:
                     switch observe() {
                     case .success(let session): .tracking(session)
@@ -397,19 +394,21 @@ final class AXWindowIdentityCache: Sendable {
         state.withLock { current in
             switch (current?.ids[element], tracked) {
             case (nil, _): session?.retireNotification(.uiElementDestroyed, for: element)
-            case (.some, .success), (.some, .notificationAlreadyRegistered): break
+            case (.some, .success), (.some, .notificationAlreadyRegistered): ()
             case (let held?, _) where held == id:
                 _ = current?.remove(id)
                 session?.retireNotification(.uiElementDestroyed, for: element)
-            case (.some, _): break
+            case (.some, _): ()
             }
         }
     }
 
     func remove(_ id: CGWindowID) {
         state.withLock { current in
-            let element = current?.remove(id)
-            _ = element.map { element in current?.observer?.session?.retireNotification(.uiElementDestroyed, for: element) }
+            switch current?.remove(id) {
+            case let element?: current?.observer?.session?.retireNotification(.uiElementDestroyed, for: element)
+            case nil: ()
+            }
         }
     }
 

@@ -45,7 +45,12 @@ extension LayoutAxis {
 public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, CaseIterable {
     // --- [PROPERTIES]
 
-    public enum Kind: String, Hashable, Codable, Sendable, CaseIterable { case tiles, accordion, tabbed, stacked }
+    public enum Kind: String, Hashable, Codable, Sendable, CaseIterable {
+        case tiles
+        case accordion
+        case tabbed
+        case stacked
+    }
 
     public let kind: Kind
     public let axis: LayoutAxis
@@ -371,13 +376,13 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
 
     private func activating(_ index: Int, with replacement: Self, holding target: WindowID) -> Self {
         switch (self, children[index], replacement) {
-        case let (.container(style, weights, children, _), .leaf, .split(axis, ratio, first, second)) where style == ContainerStyle(kind: .tiles, axis: axis):
+        case (.container(let style, let weights, let children, _), .leaf, .split(let axis, let ratio, let first, let second)) where style == ContainerStyle(kind: .tiles, axis: axis):
             Self.container(
                 style,
                 zip(children, Self.validWeights(weights, count: children.count)).enumerated().flatMap { offset, entry -> [(Self, Double)] in
                     offset == index ? [(first, max(.leastNonzeroMagnitude, entry.1 * ratio)), (second, max(.leastNonzeroMagnitude, entry.1 * (1 - ratio)))] : [entry]
                 }, activeIndex: index + (first.contains(target) ? 1 : 0))
-        case let (.container(style, weights, children, _), _, _):
+        case (.container(let style, let weights, let children, _), _, _):
             Self.container(
                 style, zip(children, Self.validWeights(weights, count: children.count)).enumerated().map { offset, entry in offset == index ? (replacement, entry.1) : entry }, activeIndex: index)
         case (.split, _, _), (.leaf, _, _): replacingChild(at: index, with: replacement)
@@ -527,7 +532,13 @@ extension TilingNode: Codable where WindowID: Codable {}
 public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [PROPERTIES]
 
-    public enum MemberState: String, Hashable, Codable, Sendable { case tiled, floating, fullscreen, minimized, hidden }
+    public enum MemberState: String, Hashable, Codable, Sendable {
+        case tiled
+        case floating
+        case fullscreen
+        case minimized
+        case hidden
+    }
 
     public let root: TilingNode<WindowID>?
     public let maxLeafMembers: Int
@@ -619,14 +630,14 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func resizing(_ divider: TilingNode<WindowID>.Divider, to point: CGPoint, from origin: CGPoint) -> Self {
         switch (divider.before.node.activeWindow, divider.after.node.activeWindow, divider.ratio(movingTo: point, from: origin)) {
-        case let (first?, second?, ratio?): with(root: root?.updatingSplitRatio(between: first, and: second, along: divider.axis, ratio: ratio))
+        case (let first?, let second?, let ratio?): with(root: root?.updatingSplitRatio(between: first, and: second, along: divider.axis, ratio: ratio))
         case (_, _, _): self
         }
     }
 
     package func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self {
         switch (divider.before.node.activeWindow, divider.after.node.activeWindow) {
-        case let (first?, second?):
+        case (let first?, let second?):
             original.root?.splitRatio(between: first, and: second, along: divider.axis).map { ratio in
                 with(root: root?.updatingSplitRatio(between: first, and: second, along: divider.axis, ratio: ratio))
             } ?? self
@@ -701,7 +712,14 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 }
 
 extension TilingWorkspace: Codable where WindowID: Codable {
-    private enum CodingKeys: String, CodingKey { case root, states, frozenFocus, maxLeafMembers, floating, policy }
+    private enum CodingKeys: String, CodingKey {
+        case root
+        case states
+        case frozenFocus
+        case maxLeafMembers
+        case floating
+        case policy
+    }
 
     private struct Policy: Decodable { let maxLeafMembers: Int }
 

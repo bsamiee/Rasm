@@ -99,7 +99,7 @@ public enum ImageThumbnail: Equatable, Sendable {
         try withImageDestination(to: url, as: type, count: indices.count, options: options) { destination, _ throws(RenderingError) in
             switch (frames, CGImageSourceCopyProperties(source, nil)) {
             case (.all, let properties?): CGImageDestinationSetProperties(destination, properties)
-            default: break
+            default: ()
             }
             let options = [kCGImageDestinationPreserveGainMap: true] as CFDictionary
             _ = try indices.map { index throws(RenderingError) in
@@ -123,10 +123,12 @@ public enum ImageThumbnail: Equatable, Sendable {
         switch self {
         case .file(let url):
             FilePath(url).flatMap { path in
-                (try? path.stat()).map { status in
+                switch Result(catching: { try path.stat() }) {
+                case .success(let status):
                     var revision = status
                     revision.st_atim = status.st_mtim
                     return revision
+                case .failure: return nil
                 }
             }
         default: nil

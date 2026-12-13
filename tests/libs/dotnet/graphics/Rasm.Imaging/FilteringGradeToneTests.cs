@@ -68,7 +68,7 @@ public sealed class FilteringGradeToneTests {
         GradingHueCurve neutralHue = GradingHueCurve.Neutral(GradingStyle.Linear);
         Assert.True(neutralHue.Graded(GradingStyle.Linear, Gamut.StandardRgb).IsNone);
         PointCurve shifted = PointCurve.Create([new(0f, 0.1f), new(0.25f, 0.3f), new(0.5f, 0.5f), new(0.75f, 0.8f)]);
-        GradingHueCurve edited = GradingHueCurve.Create(neutralHue.Curves.SetItem(HueCurveKind.HueHue, shifted));
+        Assert.True(GradingHueCurve.TryCreate(neutralHue.Curves.SetItem(HueCurveKind.HueHue, shifted), out GradingHueCurve? edited));
         ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ToSeq()));
         CurveKnots knots = hueTransform.Curves[HueCurveKind.HueHue];
         Assert.Equal(Some(1f), knots.Period);

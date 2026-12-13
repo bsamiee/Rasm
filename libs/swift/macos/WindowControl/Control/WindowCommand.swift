@@ -1,10 +1,10 @@
 internal import Algorithms
 internal import CoreGraphics
+public import Desktop
 internal import Encoding
 public import Foundation
 internal import Synchronization
 public import Tagged
-public import Desktop
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -193,241 +193,152 @@ extension CustomAnchor {
     }
 }
 
-public enum PlacementPreset: String, CaseIterable, Hashable, Codable, Sendable {
+public struct GridCell: Hashable, Codable, Sendable {
+    public let columns: Int
+    public let rows: Int
+    public let column: Int
+    public let row: Int
+    public let columnSpan: Int
+    public let rowSpan: Int
+
+    public init(columns: Int, rows: Int, column: Int = 0, row: Int = 0, columnSpan: Int = 1, rowSpan: Int = 1) {
+        (self.columns, self.rows, self.column, self.row, self.columnSpan, self.rowSpan) = (columns, rows, column, row, columnSpan, rowSpan)
+    }
+
+    public var region: CGRect { WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row, columnSpan: columnSpan, rowSpan: rowSpan) }
+}
+
+@TaggedCodable public enum PlacementPreset: Hashable, Sendable {
+    // --- [DEFAULTS]
+
+    public struct Defaults: Hashable, Codable, Sendable {
+        public static let standard = Self()
+
+        public var almostMaximizeMargin = 0.05
+        public var sidebarFraction = 0.22
+
+        public init(almostMaximizeMargin: Double = 0.05, sidebarFraction: Double = 0.22) { (self.almostMaximizeMargin, self.sidebarFraction) = (almostMaximizeMargin, sidebarFraction) }
+    }
+
+    public struct CatalogEntry: Hashable, Sendable {
+        public let id: String
+        public let title: String
+        public let preset: PlacementPreset
+
+        public init(id: String, title: String, preset: PlacementPreset) { (self.id, self.title, self.preset) = (id, title, preset) }
+    }
+
     // --- [CASES]
 
-    case leftHalf = "left-half"
-    case rightHalf = "right-half"
-    case topHalf = "top-half"
-    case bottomHalf = "bottom-half"
-    case centerHalf = "center-half"
-    case verticalCenterHalf = "vertical-center-half"
-    case topLeft = "top-left"
-    case topRight = "top-right"
-    case bottomLeft = "bottom-left"
-    case bottomRight = "bottom-right"
-    case leftThird = "left-third"
-    case centerThird = "center-third"
-    case rightThird = "right-third"
-    case leftTwoThirds = "left-two-thirds"
-    case centerTwoThirds = "center-two-thirds"
-    case rightTwoThirds = "right-two-thirds"
-    case topThird = "top-third"
-    case middleThird = "middle-third"
-    case bottomThird = "bottom-third"
-    case topTwoThirds = "top-two-thirds"
-    case bottomTwoThirds = "bottom-two-thirds"
-    case firstFourth = "first-fourth"
-    case secondFourth = "second-fourth"
-    case thirdFourth = "third-fourth"
-    case lastFourth = "last-fourth"
-    case leftThreeFourths = "left-three-fourths"
-    case centerThreeFourths = "center-three-fourths"
-    case rightThreeFourths = "right-three-fourths"
-    case topLeftThird = "top-left-third"
-    case topRightThird = "top-right-third"
-    case bottomLeftThird = "bottom-left-third"
-    case bottomRightThird = "bottom-right-third"
-    case topLeftSixth = "top-left-sixth"
-    case topCenterSixth = "top-center-sixth"
-    case topRightSixth = "top-right-sixth"
-    case bottomLeftSixth = "bottom-left-sixth"
-    case bottomCenterSixth = "bottom-center-sixth"
-    case bottomRightSixth = "bottom-right-sixth"
-    case topLeftEighth = "top-left-eighth"
-    case topCenterLeftEighth = "top-center-left-eighth"
-    case topCenterRightEighth = "top-center-right-eighth"
-    case topRightEighth = "top-right-eighth"
-    case bottomLeftEighth = "bottom-left-eighth"
-    case bottomCenterLeftEighth = "bottom-center-left-eighth"
-    case bottomCenterRightEighth = "bottom-center-right-eighth"
-    case bottomRightEighth = "bottom-right-eighth"
-    case topLeftNinth = "top-left-ninth"
-    case topCenterNinth = "top-center-ninth"
-    case topRightNinth = "top-right-ninth"
-    case middleLeftNinth = "middle-left-ninth"
-    case middleCenterNinth = "middle-center-ninth"
-    case middleRightNinth = "middle-right-ninth"
-    case bottomLeftNinth = "bottom-left-ninth"
-    case bottomCenterNinth = "bottom-center-ninth"
-    case bottomRightNinth = "bottom-right-ninth"
-    case topLeftTwelfth = "top-left-twelfth"
-    case topCenterLeftTwelfth = "top-center-left-twelfth"
-    case topCenterRightTwelfth = "top-center-right-twelfth"
-    case topRightTwelfth = "top-right-twelfth"
-    case middleLeftTwelfth = "middle-left-twelfth"
-    case middleCenterLeftTwelfth = "middle-center-left-twelfth"
-    case middleCenterRightTwelfth = "middle-center-right-twelfth"
-    case middleRightTwelfth = "middle-right-twelfth"
-    case bottomLeftTwelfth = "bottom-left-twelfth"
-    case bottomCenterLeftTwelfth = "bottom-center-left-twelfth"
-    case bottomCenterRightTwelfth = "bottom-center-right-twelfth"
-    case bottomRightTwelfth = "bottom-right-twelfth"
-    case topLeftSixteenth = "top-left-sixteenth"
-    case topCenterLeftSixteenth = "top-center-left-sixteenth"
-    case topCenterRightSixteenth = "top-center-right-sixteenth"
-    case topRightSixteenth = "top-right-sixteenth"
-    case upperMiddleLeftSixteenth = "upper-middle-left-sixteenth"
-    case upperMiddleCenterLeftSixteenth = "upper-middle-center-left-sixteenth"
-    case upperMiddleCenterRightSixteenth = "upper-middle-center-right-sixteenth"
-    case upperMiddleRightSixteenth = "upper-middle-right-sixteenth"
-    case lowerMiddleLeftSixteenth = "lower-middle-left-sixteenth"
-    case lowerMiddleCenterLeftSixteenth = "lower-middle-center-left-sixteenth"
-    case lowerMiddleCenterRightSixteenth = "lower-middle-center-right-sixteenth"
-    case lowerMiddleRightSixteenth = "lower-middle-right-sixteenth"
-    case bottomLeftSixteenth = "bottom-left-sixteenth"
-    case bottomCenterLeftSixteenth = "bottom-center-left-sixteenth"
-    case bottomCenterRightSixteenth = "bottom-center-right-sixteenth"
-    case bottomRightSixteenth = "bottom-right-sixteenth"
-    case firstVerticalSixth = "first-vertical-sixth"
-    case secondVerticalSixth = "second-vertical-sixth"
-    case thirdVerticalSixth = "third-vertical-sixth"
-    case fourthVerticalSixth = "fourth-vertical-sixth"
-    case fifthVerticalSixth = "fifth-vertical-sixth"
-    case lastVerticalSixth = "last-vertical-sixth"
-    case firstVerticalEighth = "first-vertical-eighth"
-    case secondVerticalEighth = "second-vertical-eighth"
-    case thirdVerticalEighth = "third-vertical-eighth"
-    case fourthVerticalEighth = "fourth-vertical-eighth"
-    case fifthVerticalEighth = "fifth-vertical-eighth"
-    case sixthVerticalEighth = "sixth-vertical-eighth"
-    case seventhVerticalEighth = "seventh-vertical-eighth"
-    case lastVerticalEighth = "last-vertical-eighth"
+    case grid(cell: GridCell)
     case maximize
-    case almostMaximize = "almost-maximize"
-    case maximizeWidth = "maximize-width"
-    case maximizeHeight = "maximize-height"
-    case todo
-    case center
-    case macOSCenter = "macos-center"
-    case reasonableSize = "reasonable-size"
+    case inset(margin: Double)
+    case maximizeAxis(axis: LayoutAxis)
+    case edgeBand(edge: DisplayDirection, fraction: Double)
+    case anchor(anchor: CustomAnchor)
+    case reasonableSize
     case fill
-    case doubleWidth = "double-width"
-    case doubleHeight = "double-height"
-    case halveWidth = "halve-width"
-    case halveHeight = "halve-height"
+    case scale(axis: LayoutAxis, factor: Double)
+
+    // --- [PRESETS]
+
+    public static let leftHalf: Self = .grid(cell: GridCell(columns: 2, rows: 1, column: 0))
+    public static let rightHalf: Self = .grid(cell: GridCell(columns: 2, rows: 1, column: 1))
+    public static let topHalf: Self = .grid(cell: GridCell(columns: 1, rows: 2, row: 0))
+    public static let bottomHalf: Self = .grid(cell: GridCell(columns: 1, rows: 2, row: 1))
+    public static let centerHalf: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 1, columnSpan: 2))
+    public static let verticalCenterHalf: Self = .grid(cell: GridCell(columns: 1, rows: 4, row: 1, rowSpan: 2))
+    public static let topLeft: Self = .grid(cell: GridCell(columns: 2, rows: 2, column: 0, row: 0))
+    public static let topRight: Self = .grid(cell: GridCell(columns: 2, rows: 2, column: 1, row: 0))
+    public static let bottomLeft: Self = .grid(cell: GridCell(columns: 2, rows: 2, column: 0, row: 1))
+    public static let bottomRight: Self = .grid(cell: GridCell(columns: 2, rows: 2, column: 1, row: 1))
+    public static let leftThird: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 0))
+    public static let centerThird: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 1))
+    public static let rightThird: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 2))
+    public static let leftTwoThirds: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 0, columnSpan: 2))
+    public static let centerTwoThirds: Self = .grid(cell: GridCell(columns: 6, rows: 1, column: 1, columnSpan: 4))
+    public static let rightTwoThirds: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 1, columnSpan: 2))
+    public static let topThird: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 0))
+    public static let middleThird: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 1))
+    public static let bottomThird: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 2))
+    public static let topTwoThirds: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 0, rowSpan: 2))
+    public static let bottomTwoThirds: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 1, rowSpan: 2))
+    public static let firstFourth: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 0))
+    public static let secondFourth: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 1))
+    public static let thirdFourth: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 2))
+    public static let lastFourth: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 3))
+    public static let leftThreeFourths: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 0, columnSpan: 3))
+    public static let centerThreeFourths: Self = .grid(cell: GridCell(columns: 8, rows: 1, column: 1, columnSpan: 6))
+    public static let rightThreeFourths: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 1, columnSpan: 3))
+    public static let almostMaximize: Self = .inset(margin: Defaults.standard.almostMaximizeMargin)
+    public static let maximizeWidth: Self = .maximizeAxis(axis: .horizontal)
+    public static let maximizeHeight: Self = .maximizeAxis(axis: .vertical)
+    public static let todo: Self = .edgeBand(edge: .right, fraction: Defaults.standard.sidebarFraction)
+    public static let center: Self = .anchor(anchor: .center)
+    public static let macOSCenter: Self = .anchor(anchor: .macOSCenter)
+    public static let doubleWidth: Self = .scale(axis: .horizontal, factor: 2)
+    public static let doubleHeight: Self = .scale(axis: .vertical, factor: 2)
+    public static let halveWidth: Self = .scale(axis: .horizontal, factor: 0.5)
+    public static let halveHeight: Self = .scale(axis: .vertical, factor: 0.5)
+
+    // --- [CATALOG]
+
+    public static let catalog: [CatalogEntry] = {
+        func entry(_ id: String, _ preset: Self, title: String? = nil) -> CatalogEntry {
+            CatalogEntry(id: id, title: title ?? id.replacingOccurrences(of: "-", with: " ").capitalized, preset: preset)
+        }
+        func matrix(rows: [String], columns: [String], suffix: String, columnSpan: Int = 1) -> [CatalogEntry] {
+            let totalColumns = columns.count + columnSpan - 1
+            return product(rows.indexed(), columns.indexed()).map { row, column in
+                entry("\(row.element)-\(column.element)-\(suffix)", .grid(cell: GridCell(columns: totalColumns, rows: rows.count, column: column.index, row: row.index, columnSpan: columnSpan)))
+            }
+        }
+        func strips(_ names: [String], suffix: String) -> [CatalogEntry] {
+            names.indexed().map { index, name in entry("\(name)-\(suffix)", .grid(cell: GridCell(columns: names.count, rows: 1, column: index))) }
+        }
+        let twoRows = ["top", "bottom"]
+        let threeRows = ["top", "middle", "bottom"]
+        let fourRows = ["top", "upper-middle", "lower-middle", "bottom"]
+        let twoCols = ["left", "right"]
+        let threeCols = ["left", "center", "right"]
+        let fourCols = ["left", "center-left", "center-right", "right"]
+        return [
+            entry("left-half", .leftHalf), entry("right-half", .rightHalf), entry("top-half", .topHalf), entry("bottom-half", .bottomHalf), entry("center-half", .centerHalf),
+            entry("vertical-center-half", .verticalCenterHalf), entry("top-left", .topLeft, title: "Top Left Quarter"), entry("top-right", .topRight, title: "Top Right Quarter"),
+            entry("bottom-left", .bottomLeft, title: "Bottom Left Quarter"), entry("bottom-right", .bottomRight, title: "Bottom Right Quarter"), entry("left-third", .leftThird),
+            entry("center-third", .centerThird), entry("right-third", .rightThird), entry("left-two-thirds", .leftTwoThirds), entry("center-two-thirds", .centerTwoThirds),
+            entry("right-two-thirds", .rightTwoThirds), entry("top-third", .topThird), entry("middle-third", .middleThird), entry("bottom-third", .bottomThird),
+            entry("top-two-thirds", .topTwoThirds), entry("bottom-two-thirds", .bottomTwoThirds), entry("first-fourth", .firstFourth), entry("second-fourth", .secondFourth),
+            entry("third-fourth", .thirdFourth), entry("last-fourth", .lastFourth), entry("left-three-fourths", .leftThreeFourths), entry("center-three-fourths", .centerThreeFourths),
+            entry("right-three-fourths", .rightThreeFourths)
+        ] + matrix(rows: twoRows, columns: twoCols, suffix: "third", columnSpan: 2) + matrix(rows: twoRows, columns: threeCols, suffix: "sixth")
+            + matrix(rows: twoRows, columns: fourCols, suffix: "eighth") + matrix(rows: threeRows, columns: threeCols, suffix: "ninth") + matrix(rows: threeRows, columns: fourCols, suffix: "twelfth")
+            + matrix(rows: fourRows, columns: fourCols, suffix: "sixteenth") + strips(["first", "second", "third", "fourth", "fifth", "last"], suffix: "vertical-sixth")
+            + strips(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "last"], suffix: "vertical-eighth") + [
+                entry("maximize", .maximize), entry("almost-maximize", .almostMaximize), entry("maximize-width", .maximizeWidth), entry("maximize-height", .maximizeHeight), entry("todo", .todo),
+                entry("center", .center), entry("macos-center", .macOSCenter, title: "macOS Center"), entry("reasonable-size", .reasonableSize), entry("fill", .fill, title: "Fill Empty Space"),
+                entry("double-width", .doubleWidth), entry("double-height", .doubleHeight), entry("halve-width", .halveWidth), entry("halve-height", .halveHeight)
+            ]
+    }()
 
     // --- [COMMAND]
 
     public var command: WindowCommand { .place(action: action) }
 
-    var action: WindowAction {
+    public var action: WindowAction {
         switch self {
-        case .leftHalf: .region(rect: WindowPlacement.leftHalf)
-        case .rightHalf: .region(rect: WindowPlacement.rightHalf)
-        case .topHalf: Self.grid(1, 2, column: 0, row: 0)
-        case .bottomHalf: .region(rect: WindowPlacement.bottomHalf)
-        case .centerHalf: Self.grid(4, 1, column: 1, row: 0, columnSpan: 2)
-        case .verticalCenterHalf: Self.grid(1, 4, column: 0, row: 1, rowSpan: 2)
-        case .topLeft: Self.grid(2, 2, column: 0, row: 0)
-        case .topRight: Self.grid(2, 2, column: 1, row: 0)
-        case .bottomLeft: Self.grid(2, 2, column: 0, row: 1)
-        case .bottomRight: Self.grid(2, 2, column: 1, row: 1)
-        case .leftThird: .region(rect: WindowPlacement.leftThird)
-        case .centerThird: .region(rect: WindowPlacement.centerThird)
-        case .rightThird: .region(rect: WindowPlacement.rightThird)
-        case .leftTwoThirds: Self.grid(3, 1, column: 0, row: 0, columnSpan: 2)
-        case .centerTwoThirds: Self.grid(6, 1, column: 1, row: 0, columnSpan: 4)
-        case .rightTwoThirds: .region(rect: WindowPlacement.rightTwoThirds)
-        case .topThird: Self.grid(1, 3, column: 0, row: 0)
-        case .middleThird: Self.grid(1, 3, column: 0, row: 1)
-        case .bottomThird: Self.grid(1, 3, column: 0, row: 2)
-        case .topTwoThirds: Self.grid(1, 3, column: 0, row: 0, rowSpan: 2)
-        case .bottomTwoThirds: Self.grid(1, 3, column: 0, row: 1, rowSpan: 2)
-        case .firstFourth: Self.grid(4, 1, column: 0, row: 0)
-        case .secondFourth: Self.grid(4, 1, column: 1, row: 0)
-        case .thirdFourth: Self.grid(4, 1, column: 2, row: 0)
-        case .lastFourth: Self.grid(4, 1, column: 3, row: 0)
-        case .leftThreeFourths: Self.grid(4, 1, column: 0, row: 0, columnSpan: 3)
-        case .centerThreeFourths: Self.grid(8, 1, column: 1, row: 0, columnSpan: 6)
-        case .rightThreeFourths: Self.grid(4, 1, column: 1, row: 0, columnSpan: 3)
-        case .topLeftThird: Self.grid(3, 2, column: 0, row: 0, columnSpan: 2)
-        case .topRightThird: Self.grid(3, 2, column: 1, row: 0, columnSpan: 2)
-        case .bottomLeftThird: Self.grid(3, 2, column: 0, row: 1, columnSpan: 2)
-        case .bottomRightThird: Self.grid(3, 2, column: 1, row: 1, columnSpan: 2)
-        case .topLeftSixth: Self.grid(3, 2, column: 0, row: 0)
-        case .topCenterSixth: Self.grid(3, 2, column: 1, row: 0)
-        case .topRightSixth: Self.grid(3, 2, column: 2, row: 0)
-        case .bottomLeftSixth: Self.grid(3, 2, column: 0, row: 1)
-        case .bottomCenterSixth: Self.grid(3, 2, column: 1, row: 1)
-        case .bottomRightSixth: Self.grid(3, 2, column: 2, row: 1)
-        case .topLeftEighth: Self.grid(4, 2, column: 0, row: 0)
-        case .topCenterLeftEighth: Self.grid(4, 2, column: 1, row: 0)
-        case .topCenterRightEighth: Self.grid(4, 2, column: 2, row: 0)
-        case .topRightEighth: Self.grid(4, 2, column: 3, row: 0)
-        case .bottomLeftEighth: Self.grid(4, 2, column: 0, row: 1)
-        case .bottomCenterLeftEighth: Self.grid(4, 2, column: 1, row: 1)
-        case .bottomCenterRightEighth: Self.grid(4, 2, column: 2, row: 1)
-        case .bottomRightEighth: Self.grid(4, 2, column: 3, row: 1)
-        case .topLeftNinth: Self.grid(3, 3, column: 0, row: 0)
-        case .topCenterNinth: Self.grid(3, 3, column: 1, row: 0)
-        case .topRightNinth: Self.grid(3, 3, column: 2, row: 0)
-        case .middleLeftNinth: Self.grid(3, 3, column: 0, row: 1)
-        case .middleCenterNinth: Self.grid(3, 3, column: 1, row: 1)
-        case .middleRightNinth: Self.grid(3, 3, column: 2, row: 1)
-        case .bottomLeftNinth: Self.grid(3, 3, column: 0, row: 2)
-        case .bottomCenterNinth: Self.grid(3, 3, column: 1, row: 2)
-        case .bottomRightNinth: Self.grid(3, 3, column: 2, row: 2)
-        case .topLeftTwelfth: Self.grid(4, 3, column: 0, row: 0)
-        case .topCenterLeftTwelfth: Self.grid(4, 3, column: 1, row: 0)
-        case .topCenterRightTwelfth: Self.grid(4, 3, column: 2, row: 0)
-        case .topRightTwelfth: Self.grid(4, 3, column: 3, row: 0)
-        case .middleLeftTwelfth: Self.grid(4, 3, column: 0, row: 1)
-        case .middleCenterLeftTwelfth: Self.grid(4, 3, column: 1, row: 1)
-        case .middleCenterRightTwelfth: Self.grid(4, 3, column: 2, row: 1)
-        case .middleRightTwelfth: Self.grid(4, 3, column: 3, row: 1)
-        case .bottomLeftTwelfth: Self.grid(4, 3, column: 0, row: 2)
-        case .bottomCenterLeftTwelfth: Self.grid(4, 3, column: 1, row: 2)
-        case .bottomCenterRightTwelfth: Self.grid(4, 3, column: 2, row: 2)
-        case .bottomRightTwelfth: Self.grid(4, 3, column: 3, row: 2)
-        case .topLeftSixteenth: Self.grid(4, 4, column: 0, row: 0)
-        case .topCenterLeftSixteenth: Self.grid(4, 4, column: 1, row: 0)
-        case .topCenterRightSixteenth: Self.grid(4, 4, column: 2, row: 0)
-        case .topRightSixteenth: Self.grid(4, 4, column: 3, row: 0)
-        case .upperMiddleLeftSixteenth: Self.grid(4, 4, column: 0, row: 1)
-        case .upperMiddleCenterLeftSixteenth: Self.grid(4, 4, column: 1, row: 1)
-        case .upperMiddleCenterRightSixteenth: Self.grid(4, 4, column: 2, row: 1)
-        case .upperMiddleRightSixteenth: Self.grid(4, 4, column: 3, row: 1)
-        case .lowerMiddleLeftSixteenth: Self.grid(4, 4, column: 0, row: 2)
-        case .lowerMiddleCenterLeftSixteenth: Self.grid(4, 4, column: 1, row: 2)
-        case .lowerMiddleCenterRightSixteenth: Self.grid(4, 4, column: 2, row: 2)
-        case .lowerMiddleRightSixteenth: Self.grid(4, 4, column: 3, row: 2)
-        case .bottomLeftSixteenth: Self.grid(4, 4, column: 0, row: 3)
-        case .bottomCenterLeftSixteenth: Self.grid(4, 4, column: 1, row: 3)
-        case .bottomCenterRightSixteenth: Self.grid(4, 4, column: 2, row: 3)
-        case .bottomRightSixteenth: Self.grid(4, 4, column: 3, row: 3)
-        case .firstVerticalSixth: Self.grid(6, 1, column: 0, row: 0)
-        case .secondVerticalSixth: Self.grid(6, 1, column: 1, row: 0)
-        case .thirdVerticalSixth: Self.grid(6, 1, column: 2, row: 0)
-        case .fourthVerticalSixth: Self.grid(6, 1, column: 3, row: 0)
-        case .fifthVerticalSixth: Self.grid(6, 1, column: 4, row: 0)
-        case .lastVerticalSixth: Self.grid(6, 1, column: 5, row: 0)
-        case .firstVerticalEighth: Self.grid(8, 1, column: 0, row: 0)
-        case .secondVerticalEighth: Self.grid(8, 1, column: 1, row: 0)
-        case .thirdVerticalEighth: Self.grid(8, 1, column: 2, row: 0)
-        case .fourthVerticalEighth: Self.grid(8, 1, column: 3, row: 0)
-        case .fifthVerticalEighth: Self.grid(8, 1, column: 4, row: 0)
-        case .sixthVerticalEighth: Self.grid(8, 1, column: 5, row: 0)
-        case .seventhVerticalEighth: Self.grid(8, 1, column: 6, row: 0)
-        case .lastVerticalEighth: Self.grid(8, 1, column: 7, row: 0)
+        case .grid(let cell): .region(rect: cell.region)
         case .maximize: .region(rect: WindowPlacement.maximize)
-        case .almostMaximize: .region(rect: CGRect(x: 0.05, y: 0.05, width: 0.9, height: 0.9))
-        case .maximizeWidth: .maximizeAxis(axis: .horizontal)
-        case .maximizeHeight: .maximizeAxis(axis: .vertical)
-        case .todo: .region(rect: CGRect(x: 0.78, y: 0, width: 0.22, height: 1))
-        case .center: .custom(placement: CustomPlacement(positionMode: .anchor(anchor: .center)))
-        case .macOSCenter: .custom(placement: CustomPlacement(positionMode: .anchor(anchor: .macOSCenter)))
+        case .inset(let margin):
+            let clamped = min(max(margin, 0), 0.45)
+            return .region(rect: CGRect(x: clamped, y: clamped, width: 1 - 2 * clamped, height: 1 - 2 * clamped))
+        case .maximizeAxis(let axis): .maximizeAxis(axis: axis)
+        case .edgeBand(let edge, let fraction): .region(rect: WindowPlacement.maximize.divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
+        case .anchor(let anchor): .custom(placement: CustomPlacement(positionMode: .anchor(anchor: anchor)))
         case .reasonableSize: .reasonableSize
         case .fill: .fill(avoiding: [])
-        case .doubleWidth: .scale(axes: [.horizontal], factor: 2, minimum: nil)
-        case .doubleHeight: .scale(axes: [.vertical], factor: 2, minimum: nil)
-        case .halveWidth: .scale(axes: [.horizontal], factor: 0.5, minimum: nil)
-        case .halveHeight: .scale(axes: [.vertical], factor: 0.5, minimum: nil)
+        case .scale(let axis, let factor): .scale(axes: [axis], factor: factor, minimum: nil)
         }
-    }
-
-    private static func grid(_ columns: Int, _ rows: Int, column: Int, row: Int, columnSpan: Int = 1, rowSpan: Int = 1) -> WindowAction {
-        .region(rect: WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row, columnSpan: columnSpan, rowSpan: rowSpan))
     }
 }
 
@@ -516,11 +427,11 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
     private let expression: Mutex<Regex<AnyRegexOutput>>
 
     public init?(rawValue: String) {
-        switch try? Regex<AnyRegexOutput>(rawValue) {
-        case let regex?:
+        switch Result(catching: { try Regex<AnyRegexOutput>(rawValue) }) {
+        case .success(let regex):
             self.rawValue = rawValue
             expression = Mutex(regex)
-        case nil: return nil
+        case .failure: return nil
         }
     }
 

@@ -26,7 +26,8 @@ public struct OptionSetMacro: MemberMacro, ExtensionMacro, Sendable {
         let initOverrides = annotated.members.flatMap { node in
             node.projecting { member -> [InitializerDeclSyntax] in
                 switch member.as(InitializerDeclSyntax.self) {
-                case let initializer? where initializer.optionalMark == nil && initializer.genericParameterClause == nil && initializer.signature.parameterClause.parameters.count == 1
+                case let initializer?
+                where initializer.optionalMark == nil && initializer.genericParameterClause == nil && initializer.signature.parameterClause.parameters.count == 1
                     && initializer.signature.parameterClause.parameters.first?.firstName.text == "rawValue":
                     [initializer]
                 default: []
@@ -49,8 +50,7 @@ public struct OptionSetMacro: MemberMacro, ExtensionMacro, Sendable {
     }
 
     public static func expansion(
-        of _: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
-        in _: some MacroExpansionContext
+        of _: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax], in _: some MacroExpansionContext
     ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
         let qualified = protocols.compactMap(nominalName).map { TypeSyntax("Swift::\(raw: $0)") }
         return declaration.is(StructDeclSyntax.self) && !qualified.isEmpty ? [extensionDeclaration(of: type, conformingTo: qualified) {}] : []
@@ -93,8 +93,7 @@ public struct OptionSetMacro: MemberMacro, ExtensionMacro, Sendable {
     ) throws(DiagnosticsError) -> [DeclSyntax] {
         switch cases.first(where: { $0.unconditional == nil }) {
         case .some: throw DiagnosticsError(refusing: nested, "Add an integer raw type to Options (e.g. enum Options: Int) when using #if branches")
-        case nil:
-            cases.compactMap(\.unconditional).enumerated().map { index, entry in "\(access) static let \(entry.name.trimmed) = Self(rawValue: 1 << \(raw: index))" }
+        case nil: cases.compactMap(\.unconditional).enumerated().map { index, entry in "\(access) static let \(entry.name.trimmed) = Self(rawValue: 1 << \(raw: index))" }
         }
     }
 }

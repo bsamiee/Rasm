@@ -49,7 +49,7 @@ internal static class MountFixtures {
 
     internal static View List(int rows, TextCorpus script, int changed = 0) {
         Seq<int> indices = toSeq(Range(0, rows));
-        Seq<Key> keys = indices.Map(Key (index) => new Key.Ordinal((uint)index)).Strict();
+        Seq<Key> keys = indices.Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
         return new Part.Choice(keys, keys.Head, static _ => IO.pure(unit)).Drawn(
             indices.Map(View (index) => new View.Flex(PhysicalAxis.Horizontal, [
                 new View.Text([ProceduralFixtures.CreateTextCorpus(32, script, (uint)index + (changed > 0 && index % (rows / changed) is 0 ? 10_001u : 1u))]) { MaxLines = 1, Width = Sizing.Grow.Unit },

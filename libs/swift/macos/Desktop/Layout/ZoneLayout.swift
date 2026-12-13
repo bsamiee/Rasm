@@ -89,8 +89,8 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
                 let boundary = occupied.dropFirst().first { abs(origins[$0] - target) <= 1e-9 }
                 let track = (span.min...span.max).first { target < origins[$0] + tracks[$0] }
                 return switch (boundary, track, track.map { target - origins[$0] }) {
-                case let (boundary?, _, _): (tracks, lines, boundary)
-                case let (nil, track?, offset?) where offset > 0 && offset < tracks[track]:
+                case (let boundary?, _, _): (tracks, lines, boundary)
+                case (nil, let track?, let offset?) where offset > 0 && offset < tracks[track]:
                     (Array(tracks[..<track]) + [offset, tracks[track] - offset] + tracks[(track + 1)...], Array(lines[...track]) + lines[track...], track + 1)
                 case (nil, _, _): nil
                 }
@@ -199,12 +199,24 @@ public struct CanvasZoneModel: Hashable, Codable, Sendable {
     case priorityGrid(count: Int)
     case canvas(CanvasZoneModel)
 
+    public struct FocusMetrics: Hashable, Sendable {
+        public static let standard = Self()
+
+        public let sizeRatio: CGFloat
+        public let maximumInset: CGFloat
+
+        public init(sizeRatio: CGFloat = 0.4, maximumInset: CGFloat = 100) {
+            self.sizeRatio = min(max(0.1, sizeRatio), 1)
+            self.maximumInset = max(0, maximumInset)
+        }
+    }
+
     // --- [GEOMETRY]
 
-    fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
+    fileprivate func resolved(in bounds: CGRect, gap: Double, focusMetrics: FocusMetrics = .standard) -> [CGRect] {
         switch self {
         case .blank: []
-        case .focus(let count, let offset): Self.cascade(count, offset: offset, in: bounds)
+        case .focus(let count, let offset): Self.cascade(count, offset: offset, in: bounds, metrics: focusMetrics)
         case .columns(let count): Self.divisions(max(1, count), in: bounds, gap: gap)
         case .rows(let count): Self.divisions(max(1, count), in: bounds.facing(.down), gap: gap).map { rect in rect.facing(.down) }
         case .grid(let grid): grid.resolved(in: bounds, gap: gap)
@@ -213,9 +225,9 @@ public struct CanvasZoneModel: Hashable, Codable, Sendable {
         }
     }
 
-    private static func cascade(_ count: Int, offset: Double, in bounds: CGRect) -> [CGRect] {
-        let size = CGSize(width: bounds.width * 0.4, height: bounds.height * 0.4)
-        let inset = CGSize(width: min(100, bounds.width - size.width), height: min(100, bounds.height - size.height))
+    private static func cascade(_ count: Int, offset: Double, in bounds: CGRect, metrics: FocusMetrics) -> [CGRect] {
+        let size = CGSize(width: bounds.width * metrics.sizeRatio, height: bounds.height * metrics.sizeRatio)
+        let inset = CGSize(width: min(metrics.maximumInset, bounds.width - size.width), height: min(metrics.maximumInset, bounds.height - size.height))
         let steps = Double(max(1, count - 1))
         let step = min(max(0, offset), (bounds.width - size.width - inset.width) / steps, (bounds.height - size.height - inset.height) / steps)
         return (0..<max(0, count)).map { index in
@@ -244,14 +256,26 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
 
     // --- [INITIALIZATION]
 
+    public struct Defaults: Hashable, Sendable {
+        public static let standard = Self()
+
+        public let sensitivityRadius: Double
+        public let spacing: Double
+
+        public init(sensitivityRadius: Double = 20, spacing: Double = 16) {
+            self.sensitivityRadius = max(0, sensitivityRadius)
+            self.spacing = max(0, spacing)
+        }
+    }
+
     public init(
-        name: String, kind: ZoneLayoutKind, id: UUID = UUID(), sensitivityRadius: Double = 20, showSpacing: Bool? = nil, spacing: Double? = nil, quickHotkey: Int? = nil,
+        name: String, kind: ZoneLayoutKind, id: UUID = UUID(), sensitivityRadius: Double = Defaults.standard.sensitivityRadius, showSpacing: Bool? = nil, spacing: Double? = nil, quickHotkey: Int? = nil,
         overlappingAlgorithm: OverlappingZonesAlgorithm = .smallest
     ) {
         let standard: Double =
             switch kind {
             case .canvas: 0
-            case .blank, .focus, .columns, .rows, .grid, .priorityGrid: 16
+            case .blank, .focus, .columns, .rows, .grid, .priorityGrid: Defaults.standard.spacing
             }
         let spacing = max(0, spacing ?? standard)
         (self.id, self.name, self.kind, self.sensitivityRadius, self.showSpacing, self.spacing) = (id, name, kind, max(0, sensitivityRadius), showSpacing ?? (spacing > 0), spacing)

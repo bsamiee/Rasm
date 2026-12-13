@@ -7,12 +7,12 @@ public import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage(kern_return_t.self, domain: NSMachErrorDomain) public struct MachStatus: StatusCode {
+@DomainError(kern_return_t.self, domain: NSMachErrorDomain) public struct MachStatus {
     public var name: String { unsafe mach_error_string(code).map { message in unsafe String(cString: message) } ?? String(code) }
 }
 
-@ErrorStorage public struct ProcessError: ClassifyingError {
-    @CasePathable @ErrorReason public enum Reason {
+@DomainError public struct ProcessError {
+    @CasePathable public enum Reason {
         case subprocess(SubprocessError)
         case coding(CodingError)
         case exit(Executable, TerminationStatus, standardError: String)

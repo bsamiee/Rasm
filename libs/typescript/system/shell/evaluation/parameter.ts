@@ -190,9 +190,18 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ascii = Option.liftPredicate((text: string) => /^\p{ASCII}*$/u.test(text));
+const trailingSlash = /(?<!\/)\/+$/u;
 const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option<string>) => Option.Option<string>> = {
-    t: (text) => Option.some(Array.lastNonEmpty(String.split(text.replace(/\/+$/u, ''), '/'))),
-    h: (text) => Option.some(/^\/|\/[^/]/u.test(text) ? text.replace(/(?<=.)\/*[^/]*\/*$/su, '') : '.'),
+    t: (text) => {
+        const path = text.replace(trailingSlash, '');
+        return Option.some(path.slice(path.lastIndexOf('/') + 1));
+    },
+    h: (text) => {
+        const path = text.replace(trailingSlash, '');
+        const slash = path.lastIndexOf('/');
+        const head = slash === -1 ? '' : path.slice(0, slash).replace(trailingSlash, '');
+        return Option.some(head || (text.startsWith('/') ? '/' : '.'));
+    },
     r: (text) => Option.some(text.replace(/\.[^./]*$/u, '')),
     e: (text) => Option.some(/(?<=\.)[^./]*$/u.exec(text)?.[0] ?? ''),
     l: (text) => Option.map(ascii(text), String.toLowerCase),

@@ -152,8 +152,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
         using SpanOwner<double> scratch = SpanOwner<double>.Allocate(written.Length, AllocationMode.Clear);
         Span<double> other = scratch.Span;
         read(items[0], written);
-        foreach (TItem item in items.Tail)
-        {
+        foreach (TItem item in items.Tail) {
             read(item, other);
             for (int at = 0; at < written.Length; at++)
                 written[at] = Conversions.Unset(Conversions.Present(written[at].Equals(other[at]), written[at]));
@@ -259,8 +258,7 @@ internal sealed unsafe class WidgetPeer<T>(
     public override void Dispose() {
         DisplayList? spare;
         Option<Accepted> shown;
-        lock (_buffers)
-        {
+        lock (_buffers) {
             _closed = true;
             spare = _spare;
             _spare = null;
@@ -277,8 +275,7 @@ internal sealed unsafe class WidgetPeer<T>(
 
     private rasm_rhino_status Registered(rasm_rhino_session* session, void* context, rasm_rhino_handle* list, Candidate pending, Accepted fresh) {
         rasm_rhino_status status = fresh.List.Add(session, new rasm_rhino_display_callbacks { on = &Raised, released = &Native.Released, context = context }, list);
-        if (status is rasm_rhino_status.done)
-        {
+        if (status is rasm_rhino_status.done) {
             _handle = *list;
             return Installed(at: null, pending, fresh) ? status : rasm_rhino_status.declined;
         }
@@ -405,8 +402,7 @@ internal sealed unsafe class WidgetPeer<T>(
     private rasm_rhino_presence_flags Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? rasm_rhino_presence_flags.follows : default;
 
     private bool Installed(Accepted? at, Candidate pending, Accepted next) {
-        lock (_buffers)
-        {
+        lock (_buffers) {
             if (_closed || !Showing(at))
                 return false;
             _ = atomic(() => _peer.Value = _peer.Value with { Shown = Some(next) });
@@ -419,19 +415,16 @@ internal sealed unsafe class WidgetPeer<T>(
 
     private Candidate Rented() {
         Candidate pending;
-        lock (_buffers)
-        {
+        lock (_buffers) {
             ObjectDisposedException.ThrowIf(_closed, this);
             pending = new Candidate(this, _spare, images);
             _spare = null;
         }
 
-        try
-        {
+        try {
             pending.List.Clear();
             return pending;
-        } catch
-        {
+        } catch {
             pending.Dispose();
             throw;
         }
@@ -441,10 +434,8 @@ internal sealed unsafe class WidgetPeer<T>(
         if (list is null)
             return;
 
-        lock (_buffers)
-        {
-            if (!_closed && _spare is null)
-            {
+        lock (_buffers) {
+            if (!_closed && _spare is null) {
                 _spare = list;
                 return;
             }
@@ -464,8 +455,7 @@ internal sealed unsafe class WidgetPeer<T>(
             rasm_rhino_status status = DisplayList.SetValues(session, _handle, values.AsSpan(0, at.Declared.Width), default);
             if (status is not rasm_rhino_status.done)
                 return status;
-            lock (_buffers)
-            {
+            lock (_buffers) {
                 if (!Showing(at))
                     return rasm_rhino_status.declined;
                 at.List.Values.Clear();
@@ -500,11 +490,9 @@ internal sealed unsafe class WidgetPeer<T>(
              }).OnUiThread())).Uninterruptible();
 
     private static Fin<Unit> Transfer(ObjectTable objects, RhinoObject made, uint serial, nint native, void** replacement) {
-        try
-        {
+        try {
             Track(objects, serial, made, native);
-        } catch
-        {
+        } catch {
             Optional(Tracked(objects))
                 .Filter(tracked => tracked.TryGetValue(serial, out RhinoObject? found) && ReferenceEquals(found, made))
                 .Iter(tracked => tracked.Remove(serial));
@@ -620,8 +608,7 @@ public static unsafe class Hosts {
                 },
             }, (rasm_rhino_handle*)state.Out),
             objectHost: static (state, held) => {
-                fixed (Guid* ids = held.Associated.AsSpan())
-                {
+                fixed (Guid* ids = held.Associated.AsSpan()) {
                     rasm_rhino_status status = Add((rasm_rhino_session*)state.Session, state.List, rasm_rhino_host_kind.widget, new() {
                         widget = new() {
                             associated = ids,

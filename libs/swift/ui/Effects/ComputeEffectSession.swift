@@ -49,11 +49,11 @@ public final class ComputeEffectSession: Sendable {
         let revision = graph.historyRevision
         return try storage.held.withLock { held throws(RenderingError) in
             switch held.queue ?? queue {
-            case let bound where bound === queue && queue.device === device: break
+            case let bound where bound === queue && queue.device === device: ()
             default: throw .init(.unmet(.sameRing))
             }
             switch held.revision {
-            case revision: break
+            case revision: ()
             default:
                 held.resources.removeAll(keepingCapacity: true)
                 held.revision = revision
@@ -61,10 +61,8 @@ public final class ComputeEffectSession: Sendable {
             let slot = ResourceSlot(scope: scope, effect: ObjectIdentifier(effect))
             let current = held.resources[slot].flatMap { entry -> Value? in
                 switch entry.key {
-                case let previous as (repeat each Key):
-                    for case false in repeat ((each previous) == (each key)) { return nil }
-                    return entry.value as? Value
-                default: return nil
+                case let previous as (repeat each Key) where Self.packsEqual(previous, key): entry.value as? Value
+                default: nil
                 }
             }
             switch current {
@@ -107,11 +105,24 @@ public final class ComputeEffectSession: Sendable {
         try created(1...device.maxBufferLength ~= length ? device.makeBuffer(length: length, options: options) : nil, .buffer(bytes: length), label: label)
     }
 
+    internal func initializationMarker(label: String) throws(RenderingError) -> any MTLBuffer {
+        let marker = try makeBuffer(length: MemoryLayout<UInt32>.size, options: .storageModeShared, label: label)
+        unsafe marker.contents().storeBytes(of: UInt32.zero, as: UInt32.self)
+        return marker
+    }
+
     private func created<Resource: MTLResource>(_ resource: Resource?, _ missing: RenderingError.Resource, label: String) throws(RenderingError) -> Resource {
         resource?.label = label
         return switch resource {
         case let resource?: resource
         case nil: throw RenderingError(.unavailable(missing))
         }
+    }
+
+    private static func packsEqual<each Element: Equatable>(_ lhs: (repeat each Element), _ rhs: (repeat each Element)) -> Bool {
+        var matches = true
+        func check<T: Equatable>(_ left: T, _ right: T) { matches = matches && left == right }
+        repeat check(each lhs, each rhs)
+        return matches
     }
 }

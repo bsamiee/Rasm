@@ -368,8 +368,7 @@ public static class Gizmos {
                ? IO.fail<rasm_rhino_gumball_drag>(Fault.Of(RhinoReason.OutOfRange, drag.Snap))
                : Native.Call<rasm_rhino_gumball_drag>((doc.RuntimeSerialNumber, drag.Objects), (_, output) => {
                    fixed (Guid* ids = drag.Objects.AsSpan())
-                   fixed (Vector3d* vectors = along.Map(Conversions.Unset).AsSpan())
-                   {
+                   fixed (Vector3d* vectors = along.Map(Conversions.Unset).AsSpan()) {
                        rasm_rhino_gumball spec = new() {
                            frame = new() { plane = drag.Frame.Plane, scale_grip_distance = drag.Frame.ScaleGripDistance, scale_mode = drag.Frame.ScaleMode },
                            appearance = drag.Appearance.Lowered,

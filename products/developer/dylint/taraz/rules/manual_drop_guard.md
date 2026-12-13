@@ -17,9 +17,7 @@ impl<F: FnMut()> Drop for OnExit<F> {
 ```
 
 ```rust
-let guard = DropGuard::new((), |()| cleanup());
+let guard = DropGuard::new(cleanup, |mut cleanup| cleanup());
 ```
 
-- Code disarming the guard calls `DropGuard::dismiss`
-- Crates stating `rust-version` get reports once the replacing API is stable, and other crates get the `#![feature(..)]` the rewrite needs
-- Diagnostics state the rewrite in their help, with no automatic fix
+- `DropGuard::dismiss` returns the stored callback. With an optional callback, run the present value in the drop closure.

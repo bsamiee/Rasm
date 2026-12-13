@@ -34,8 +34,7 @@ public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
     public func load() throws(FileError) -> [Entry] {
         switch FilePath(url) {
         case nil: throw FileError(.invalidPath(url))
-        case .some:
-            try FileError.catching { try url.ifPresent { try Data(contentsOf: url) }.map { data in try decoder.decode([Entry].self, from: data) } ?? [] }
+        case .some: try FileError.catching { try url.ifPresent { try Data(contentsOf: url) }.map { data in try decoder.decode([Entry].self, from: data) } ?? [] }
         }
     }
 
@@ -47,7 +46,10 @@ public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
     public func remove() throws(FileError) {
         switch FilePath(url) {
         case nil: throw FileError(.invalidPath(url))
-        case let file?: _ = try FileError.catching(as: FileError.system(file)) { () throws(Errno) in try url.ifPresent { () throws(Errno) in try fileCall { unsafe file.withPlatformString { path in unsafe unlink(path) } } } }
+        case let file?:
+            _ = try FileError.catching(as: FileError.system(file)) { () throws(Errno) in
+                try url.ifPresent { () throws(Errno) in try fileCall { unsafe file.withPlatformString { path in unsafe unlink(path) } } }
+            }
         }
     }
 }

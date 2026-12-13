@@ -112,9 +112,11 @@ public struct PressureStageMachine: Equatable, Sendable {
     private func receive(_ phase: NSEvent.Phase, sample: NSEvent? = nil) {
         let next = PressureStageMachine.transition(
             from: PressureStageMachine.Phase(appKitState: state), isCancelled: phase.contains(.cancelled), isEnded: phase.contains(.ended), stage: sample?.stage, minimumStage: minimumStage)
-        next.map { phase in
+        switch next {
+        case let phase?:
             self.sample = phase == .began || phase == .changed ? sample : nil
             state = phase.appKitState
+        case nil: break
         }
     }
 }
@@ -192,11 +194,13 @@ private struct PressureGestureRepresentable: NSGestureRecognizerRepresentable {
     func handleNSGestureRecognizerAction(_ recognizer: PressureRecognizer, context: Context) {
         switch recognizer.state {
         case .began, .changed:
-            recognizer.sample.map { event in
+            switch recognizer.sample {
+            case let event?:
                 perform(
                     PressureSample(
                         location: context.converter.localLocation, pressure: event.pressure, stage: event.stage, stageTransition: event.stageTransition, behavior: event.pressureBehavior,
                         modifiers: EventModifiers(appKitFlags: event.modifierFlags)))
+            case nil: break
             }
         case .ended, .cancelled: perform(nil)
         default: break

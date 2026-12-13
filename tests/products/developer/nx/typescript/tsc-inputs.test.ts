@@ -3,8 +3,9 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter, type Record } from 'effect';
+import { Formatter, type Record, String } from 'effect';
 import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
@@ -47,11 +48,11 @@ const OXLINT = {
 const compiled = (workspace: Workspace, folder: string, ...args: readonly string[]) => spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/tsc'), [...args, '--pretty', 'false'], { cwd: join(workspace.root, folder), encoding: 'utf-8' })).stdout;
 
 const listed = (workspace: Workspace, folder: string, program: string) =>
-    compiled(workspace, folder, '-p', program, '--listFilesOnly')
-        .split('\n')
-        .filter((file) => file.length > 0)
+    Iterator.from(String.linesIterator(compiled(workspace, folder, '-p', program, '--listFilesOnly')))
+        .filter(String.isNonEmpty)
         .map((file) => relative(workspace.root, file))
-        .filter((file) => !(file.startsWith('..') || file.includes('node_modules')));
+        .filter(NxWorkspace.isWorkspacePath)
+        .toArray();
 
 const graphed = async (workspace: Workspace): Promise<ProjectGraph> => ({ ...(await workspace.graph(plugin)), externalNodes: TYPESCRIPT });
 
@@ -153,7 +154,11 @@ describe('check hashes the files tsc reads', () => {
         });
         const graph = await graphed(workspace);
 
-        const built = [...compiled(workspace, '.', '--build', '--dry', '--verbose').matchAll(/^\s+\* (?<config>\S+)$/gmu)].map(({ groups }) => groups?.['config'] ?? '');
+        const built = Iterator.from(String.linesIterator(compiled(workspace, '.', '--build', '--dry', '--verbose')))
+            .map(String.trimStart)
+            .filter(String.startsWith('* '))
+            .map((line) => line.slice(2))
+            .toArray();
         const { files } = await workspace.planned({ graph, project: 'root', target: 'build' });
         const hashed = new Set(files);
 

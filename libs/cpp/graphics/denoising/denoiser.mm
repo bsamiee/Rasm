@@ -273,7 +273,7 @@ auto submit_filter(rasm_metal_denoiser& denoiser, oidn::FilterRef filter) -> std
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" uint64_t rasm_metal_denoiser_interface_digest(void) noexcept { return RASM_DENOISING_INTERFACE_DIGEST; }
+extern "C" uint64_t rasm_metal_denoiser_interface_digest() noexcept { return RASM_DENOISING_INTERFACE_DIGEST; }
 
 extern "C" const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error) noexcept { return error != nullptr ? error->message : ""; }
 

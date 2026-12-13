@@ -37,6 +37,12 @@ impl Calibration for Gauge {
     fn adjust(value: u32) -> u64 { u64::from(value).strict_add(1) }
 }
 
+impl Calibration for u8 {
+    type Value = u32;
+
+    fn adjust(value: u32) -> u64 { u64::from(value.min(u32::from(Self::MAX))) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn scaled(value: u32, factor: u32) -> u32 { value.strict_mul(factor) } //~ forwarding_function
@@ -96,5 +102,5 @@ async fn main() {
     discarded(5);
     relayed(6);
     black_box(awaited(7).await);
-    black_box((parsed("42").ok(), signature_bytes(b"magic"), relayed_prefix::<1>(b"magic"), gauge_calibration(4)));
+    black_box((parsed("42").ok(), signature_bytes(b"magic"), relayed_prefix::<1>(b"magic"), gauge_calibration(4), calibrated::<u8>(256)));
 }

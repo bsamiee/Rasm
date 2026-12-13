@@ -107,9 +107,9 @@ public enum OptionPresentation: Hashable, Sendable {
     case menu
     case segmented
     case radioGroup
-    case inlineList(searchable: Bool = false, maxHeight: CGFloat = 240)
-    case popover(searchable: Bool = true, maxHeight: CGFloat = 280)
-    case comboBox(maxHeight: CGFloat = 240)
+    case inlineList(searchable: Bool = false, maxHeight: CGFloat = PanelMetrics.standard.fallbackHeight)
+    case popover(searchable: Bool = true, maxHeight: CGFloat = PanelMetrics.standard.dialogMinWidth)
+    case comboBox(maxHeight: CGFloat = PanelMetrics.standard.fallbackHeight)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -241,7 +241,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 }.buttonStyle(.plain).focused($triggerFocused).focusEffectDisabled().focusVisibleRing(isFocused: triggerFocused, in: shape).surface(.control(), in: shape).accessibilityLabel(
                     Text(title)
                 ).accessibilityValue(selectedSummary(selectedItems)).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
-                    list(searchable: searchable, maxHeight: maxHeight, dismiss: true).frame(minWidth: 220).padding(theme.spacing.xs)
+                    list(searchable: searchable, maxHeight: maxHeight, dismiss: true).frame(minWidth: theme.panels.popoverMinWidth).padding(theme.spacing.xs)
                 }
             case .comboBox(let maxHeight): comboBox(maxHeight: maxHeight)
             }
@@ -334,9 +334,11 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 case .active: segmentPreview = target
                 case .ended:
                     segmentPreview = nil
-                    target.map { id in
+                    switch target {
+                    case let id?:
                         focusedSegment = id
                         activate(id)
+                    case nil: break
                     }
                 case .cancelled: segmentPreview = nil
                 case .idle, .pending: break
@@ -358,21 +360,47 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         }
     }
 
-    private var radioGroup: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            ForEach(leaves) { item in
-                let checked = Binding<SelectionState>(get: { selection.isSelected(item.id) ? .selected : .unselected }, set: { _, transaction in activate(item.id, transaction: transaction) })
-                TriStateToggle(state: checked, presentation: selection.allowsMultiple ? .checkbox : .radio) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                            optionLabel(item).font(theme.typography.body)
-                            item.subtitle.map { Text($0).font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
+    @ContentBuilder private var radioGroup: some View {
+        switch selection {
+        case .single(let binding):
+            Picker(selection: Binding(get: { binding.wrappedValue }, set: { id, transaction in activate(id, transaction: transaction) })) {
+                ForEach(leaves) { item in radioRowLabel(item).tag(item.id).disabled(!canActivate(item)) }
+            } label: {
+                Text(title)
+            }.pickerStyle(.radioGroup).labelsHidden()
+        case .optional(let binding):
+            Picker(
+                selection: Binding<ID?>(
+                    get: { binding.wrappedValue },
+                    set: { id, transaction in
+                        switch id {
+                        case let selected?: activate(selected, transaction: transaction)
+                        case nil: selection.clear()
                         }
-                        accessory(item)
-                    }
-                }.disabled(!canActivate(item))
+                    })
+            ) {
+                ForEach(leaves) { item in radioRowLabel(item).tag(Optional(item.id)).disabled(!canActivate(item)) }
+            } label: {
+                Text(title)
+            }.pickerStyle(.radioGroup).labelsHidden()
+        case .multiple:
+            VStack(alignment: .leading, spacing: theme.spacing.xs) {
+                ForEach(leaves) { item in
+                    let checked = Binding<Bool>(get: { selection.isSelected(item.id) }, set: { _, transaction in activate(item.id, transaction: transaction) })
+                    Toggle(isOn: checked) { radioRowLabel(item) }.toggleStyle(.checkbox).disabled(!canActivate(item))
+                }
+            }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
+        }
+    }
+
+    private func radioRowLabel(_ item: OptionItem<ID>) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: theme.spacing.xxs) {
+                optionLabel(item).font(theme.typography.body)
+                item.subtitle.map { Text($0).font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
             }
-        }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
+            accessory(item)
+        }
     }
 
     private func optionLabel(_ item: OptionItem<ID>) -> some View {
@@ -424,7 +452,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             }.onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { moveHighlight($0, query: draft ?? "", opens: true) }.onKeyPress(.escape, action: dismissWithEscape).onKeyPress(
                 .delete
             ) { text.wrappedValue.isEmpty && !fieldHasMarkedText && removeLastToken() ? .handled : .ignored }.popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
-                list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: 220).padding(theme.spacing.xs)
+                list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: theme.panels.popoverMinWidth).padding(theme.spacing.xs)
             }
         }
     }
@@ -465,8 +493,10 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     private func activateHighlighted(query: String, dismiss: Bool) {
         let eligible = eligibleIDs(query: query)
-        let target = highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? eligible.first
-        target.map { activate($0, dismiss: dismiss) }
+        switch highlightedID.flatMap({ eligible.contains($0) ? $0 : nil }) ?? eligible.first {
+        case let target?: activate(target, dismiss: dismiss)
+        case nil: break
+        }
     }
 
     private func removeLastToken() -> Bool {

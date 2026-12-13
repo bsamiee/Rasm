@@ -25,12 +25,13 @@ const grammar = new Grammar({
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('parses scopes, field aliases, shared-key flags, negations, phrases, and exact UTF-16 spans', () => {
-    const input = String.raw`🚀 /A site:github.com -g:"Work \"Ops\"" is:silent -is:pinned tag:v2 "exact phrase" -"bad idea" -draft --keep search`;
+    const input = String.raw`🚀 /A site:github.com -g:"Work \"Ops\""g:"Adjacent group" is:silent -is:pinned tag:v2 "exact phrase" -"bad idea" -draft --keep search`;
     const parsed = grammar.parse(input);
     assert.deepStrictEqual(parsed.scopes, ['active']);
     assert.deepStrictEqual(parsed.filters, [
         { key: 'host', value: 'github.com', negated: false },
         { key: 'group', value: 'Work "Ops"', negated: true },
+        { key: 'group', value: 'Adjacent group', negated: false },
         { key: 'muted', value: 'silent', negated: false },
         { key: 'pinned', value: 'pinned', negated: true },
         { key: 'tag', value: 'v2', negated: false },
@@ -46,6 +47,7 @@ it('parses scopes, field aliases, shared-key flags, negations, phrases, and exac
             { _tag: 'Scope', slice: '/A' },
             { _tag: 'Filter', slice: 'site:github.com' },
             { _tag: 'Filter', slice: String.raw`-g:"Work \"Ops\""` },
+            { _tag: 'Filter', slice: 'g:"Adjacent group"' },
             { _tag: 'Filter', slice: 'is:silent' },
             { _tag: 'Filter', slice: '-is:pinned' },
             { _tag: 'Filter', slice: 'tag:v2' },

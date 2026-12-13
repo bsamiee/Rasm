@@ -4,10 +4,11 @@ public import Encoding
 public import Files
 public import Foundation
 public import LightweightCodeRequirements
+internal import Privacy
 public import Processes
+public import Search
 internal import Security
 public import System
-public import Search
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -45,12 +46,9 @@ public import Search
 
         public static func == (lhs: Self, rhs: Self) -> Bool { lhs.wireCase == rhs.wireCase }
 
-        package static let automationSettings =
-            URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Automation") ?? URL(filePath: "/System/Applications/System Settings.app")
-
         public var recoverySuggestion: String? {
             switch self {
-            case .notPermitted: "Allow Automation access for the target application in System Settings (\(Self.automationSettings.absoluteString))."
+            case .notPermitted: "Allow Automation access for the target application in System Settings (\(Permission.appleEvents.settingsURL.absoluteString))."
             case .absent, .alreadyRunning, .notRunning, .outsideScope, .refused, .noExecutable, .cancelled, .undeclared, .invalidDefinition, .encodingFailed, .activating, .osa, .undelivered,
                 .unanswered, .replied, .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint, .process, .unmatched, .file,
                 .system, .foundation:
@@ -97,7 +95,7 @@ public import Search
         }
     }
 
-    package init(security error: any Error) {
+    init(security error: any Error) {
         let native = error as NSError
         switch (native.domain, Int32(exactly: native.code)) {
         case (NSOSStatusErrorDomain, let status?): self.init(security: status, error: native)
@@ -105,7 +103,7 @@ public import Search
         }
     }
 
-    package init(security status: OSStatus, error: (any Error)? = nil) {
+    init(security status: OSStatus, error: (any Error)? = nil) {
         let reason: Reason =
             switch status {
             case errSecItemNotFound: .itemNotFound

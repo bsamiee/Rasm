@@ -52,7 +52,7 @@ public sealed class PlanarAndFieldsTests {
     [Fact]
     public async Task InvalidPlaneIsRejectedBeforeAnalysis() {
         PlanarGeometry input = PlanarGeometry.Validated([Point3d.Origin], [], []).ThrowIfFail();
-        Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(Planar.EnclosingRectangle(ModelGrid.Model, Plane.Unset, input))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(Planar.EnclosingRectangle(ModelGrid.Model, default, input))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     // --- [ENCLOSURES]

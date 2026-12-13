@@ -149,7 +149,7 @@ const narrow = (descriptors: Array.NonEmptyReadonlyArray<Descriptor>, stages: re
                         Option.flatMap(({ min, max }) => {
                             const { from, up: rising, bound, open } = stage.search;
                             const value = rising ? Math.max(from, min) : Math.min(from, max);
-                            return Number.between(value, { minimum: Math.max(rising ? from : bound, min), maximum: Math.min(rising ? bound : from, max) }) && !(open && value === bound) ? Option.some(value) : Option.none();
+                            return Option.liftPredicate(value, (candidate) => (!open || candidate !== bound) && Number.between(candidate, { minimum: Math.max(rising ? from : bound, min), maximum: Math.min(rising ? bound : from, max) }));
                         }),
                         Option.toArray,
                     ),

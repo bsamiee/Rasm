@@ -14,6 +14,9 @@ namespace Taraz.Analyzers.Code;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
+
+    // --- [RULES]
+
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> writable = [.. types.Present("System.Span`1", "System.Numerics.Tensors.TensorSpan`1", "CommunityToolkit.HighPerformance.Span2D`1", "CommunityToolkit.HighPerformance.Enumerables.RefEnumerable`1").Where(static type => !Sourced(type))];
@@ -48,8 +51,8 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
         ConditionalWeakTable<IOperation, ImmutableHashSet<ISymbol>> arrays = new();
 
         bool Writable(ITypeSymbol? type) => Among(type, writable);
-        IEnumerable<IOperation> Transferred(IInvocationOperation call) =>
-            call.Instance is { } instance && Among(call.TargetMethod, inPlace) ? [instance]
+        IEnumerable<IOperation> Transferred(IInvocationOperation call)
+            => call.Instance is { } instance && Among(call.TargetMethod, inPlace) ? [instance]
             : Among(call.TargetMethod, transfers) ? call.Arguments.Where(argument => Writable(argument.Parameter?.Type)).Select(static argument => argument.Value)
             : [];
 
@@ -72,8 +75,8 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
             && call.Arguments.Any(static argument => argument.Value is IInterpolatedStringHandlerCreationOperation)
             && call.Descendants().Any(held => Indexed(held) is not null);
 
-        ImmutableArray<IOperation> SourceActions(IMethodSymbol method, SemanticModel model, CancellationToken token) =>
-            method is { ReturnsVoid: true, IsAbstract: false } && (!method.IsVirtual && !method.IsOverride || method.IsSealed || method.ContainingType.IsSealed)
+        ImmutableArray<IOperation> SourceActions(IMethodSymbol method, SemanticModel model, CancellationToken token)
+            => method is { ReturnsVoid: true, IsAbstract: false } && ((!method.IsVirtual && !method.IsOverride) || method.IsSealed || method.ContainingType.IsSealed)
             && method.DeclaringSyntaxReferences.Any(declaration => declaration.SyntaxTree == model.SyntaxTree)
                 ? source.GetOrAdd(method.OriginalDefinition, held => [
                     .. from reference in held.DeclaringSyntaxReferences
@@ -90,7 +93,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                 ])
                 : [];
         bool NativeAction(IOperation operation) => operation switch {
-            IInvocationOperation call => call.TargetMethod is { MethodKind: MethodKind.Ordinary, ReturnsVoid: true } method && !Sourced(method)
+            IInvocationOperation call => (call.TargetMethod is { MethodKind: MethodKind.Ordinary, ReturnsVoid: true } method && !Sourced(method))
                 || Among(call.TargetMethod, saveLayers) || Transferred(call).Any(),
             IConditionalAccessOperation conditional => NativeAction(Stripped(conditional.WhenNotNull)),
             ISimpleAssignmentOperation { Target: IDiscardOperation, Value: IInvocationOperation call } =>
@@ -100,13 +103,13 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
         };
         bool Acts(IOperation operation, CancellationToken token) => NativeAction(operation)
             || (operation is IInvocationOperation { SemanticModel: { } model } call && Sourced(call.TargetMethod)
-                && effects.GetOrAdd(call.TargetMethod.OriginalDefinition, method => ControlFlow.Trace<IMethodSymbol, IOperation>([method], held => {
+                && effects.GetOrAdd(call.TargetMethod.OriginalDefinition, method => ControlFlow.Trace([method], held => {
                     ImmutableArray<IOperation> actions = SourceActions(held, model, token);
                     return (actions.OfType<IInvocationOperation>().Select(static step => step.TargetMethod.OriginalDefinition), actions.Where(NativeAction));
                 }, depthFirst: false, token).Any()));
 
-        IEnumerable<IOperation> BufferWrites(IOperation operation, CancellationToken token) =>
-            operation switch {
+        IEnumerable<IOperation> BufferWrites(IOperation operation, CancellationToken token)
+            => operation switch {
                 IInvocationOperation call when Transferred(call).ToImmutableArray() is { IsEmpty: false } written => written,
                 IInvocationOperation { SemanticModel: { } model } call => from argument in call.Arguments
                     where Writable(argument.Parameter?.Type)
@@ -114,18 +117,18 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                         ? Transferred(invocation) : Slots(Destination(action)).Select(Storage).OfType<IOperation>())
                         .Any(view => Variable(Stripped(view)) is IParameterSymbol parameter && Same(parameter, argument.Parameter))
                     select argument.Value,
-                _ => Slots(Destination(operation)).Select(Storage).OfType<IOperation>(),
+                _ when Destination(operation) is { } target => Slots(target).Select(Storage).OfType<IOperation>(),
+                _ => [],
             };
         ImmutableHashSet<ISymbol> FreshArrays(IOperation extent) {
-            ILookup<ILocalSymbol, ILocalReferenceOperation> uses = extent.Descendants().OfType<ILocalReferenceOperation>()
+            ILookup<ISymbol?, ILocalReferenceOperation> uses = extent.Descendants().OfType<ILocalReferenceOperation>()
                 .ToLookup(static read => read.Local, SymbolEqualityComparer.Default);
             return [with(SymbolEqualityComparer.Default), .. extent.Descendants().OfType<IVariableDeclaratorOperation>()
-                .Where(declared => Extent(declared) == extent && declared.Initializer?.Value is { } value && Stripped(value) switch {
+                .Where(declared => Extent(declared) == extent && declared.Initializer?.Value is { } value && (Stripped(value) switch {
                     IArrayCreationOperation { Type: IArrayTypeSymbol { Rank: 1 } } => true,
                     IInvocationOperation allocation => Among(allocation.TargetMethod, allocate),
                     _ => false,
-                })
-                .Where(declared => uses[declared.Symbol].All(read => Extent(read) == extent && Consumer(read) switch {
+                }) && uses[declared.Symbol].All(read => Extent(read) == extent && Consumer(read) switch {
                     IArrayElementReferenceOperation element => Chain<IOperation>(element, static held => held.Parent switch {
                         IFieldReferenceOperation { Field.ContainingType.IsValueType: true } field when field.Instance == held => field,
                         IPropertyReferenceOperation { Property.ContainingType.IsValueType: true } property when property.Instance == held => property,
@@ -144,25 +147,25 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
 
         (ImmutableHashSet<ISymbol> State, ImmutableHashSet<IOperation> Borrowed)? Kernel(ILoopOperation loop, CancellationToken token) {
             IOperation extent = Extent(loop);
-            ImmutableArray<IOperation> body = [.. loop.Body.DescendantsAndSelf().Where(held => Extent(held) == extent)];
+            ImmutableArray<IOperation> body = [.. loop.Body.DescendantsAndSelf().Where(held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation) && Extent(held) == extent)];
             ImmutableArray<IOperation> statements = [.. body.OfType<IExpressionStatementOperation>().Select(static statement => statement.Operation)];
             ImmutableHashSet<ISymbol> fresh = body.Any(static held => held is IArrayElementReferenceOperation) ? arrays.GetValue(extent, FreshArrays) : [];
             bool Owns(IOperation buffer) => Writable(buffer.Type) || (Variable(Stripped(buffer)) is { } array && fresh.Contains(array));
             bool Reads(IOperation value) => value.DescendantsAndSelf().Any(held => Indexed(held) is not null);
-            bool reads = body.Any(held => Indexed(held) is not null) || loop is IForEachLoopOperation each && Among(Stripped(each.Collection).Type, views);
+            bool reads = body.Any(held => Indexed(held) is not null) || (loop is IForEachLoopOperation each && Among(Stripped(each.Collection).Type, views));
             ILookup<IOperation, IOperation> writes = (from operation in body
                 from buffer in BufferWrites(operation, token)
                 where operation is IInvocationOperation || Owns(buffer)
                 select (operation, buffer)).ToLookup(static row => row.operation, static row => row.buffer);
-            ImmutableHashSet<IOperation> text = body.OfType<IInvocationOperation>().Where(WritesText).ToImmutableHashSet<IOperation>();
+            ImmutableHashSet<IOperation> text = [.. body.OfType<IInvocationOperation>().Where(WritesText)];
             ImmutableHashSet<ISymbol> streams = writes.Select(static row => row.Key).OfType<IInvocationOperation>()
                 .Where(call => Among(call.TargetMethod, streamReads)).Select(static call => call.Instance is { } receiver ? Variable(Stripped(receiver)) : null)
                 .OfType<ISymbol>().ToImmutableHashSet(SymbolEqualityComparer.Default);
             bool Seeks(IOperation operation) => operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property, Instance: { } receiver } }
                 && Overridden(property).Any(member => Same(member, position)) && Variable(Stripped(receiver)) is { } owner && streams.Contains(owner);
-            ImmutableHashSet<IOperation> borrowed = !writes.Any() || body.Any(static held => held is IBranchOperation { BranchKind: BranchKind.GoTo })
+            ImmutableHashSet<IOperation> borrowed = writes.Count is 0 || body.Any(static held => held is IBranchOperation { BranchKind: BranchKind.GoTo })
                 ? [] : Borrowed(body, statements, writes);
-            ImmutableHashSet<IOperation> actions = reads ? statements.Where(operation => Acts(operation, token)).ToImmutableHashSet() : [];
+            ImmutableHashSet<IOperation> actions = reads ? [.. statements.OfType<IInvocationOperation>().Where(call => Acts(call, token))] : [];
             ImmutableArray<ICompoundAssignmentOperation> totals = loop is IForEachLoopOperation iterated && Among(Stripped(iterated.Collection).Type, views)
                 ? [.. from step in body.OfType<ICompoundAssignmentOperation>()
                    where step.OperatorKind is BinaryOperatorKind.Add && Reassigned(step) is { } local
@@ -175,13 +178,13 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
             bool scanning = loop is IWhileLoopOperation && test is not null && Reads(test) && body.Select(Reassigned).OfType<ILocalSymbol>().Intersect(Locals(test), SymbolEqualityComparer.Default).Any();
             return (writes.Count > 0 || !totals.IsEmpty || !text.IsEmpty || !actions.IsEmpty || scanning)
                 && statements.All(operation => writes.Contains(operation) || borrowed.Contains(operation) || text.Contains(operation) || actions.Contains(operation) || Seeks(operation)
-                    || Destination(operation) is { } destination && Slots(destination).All(target => target is ILocalReferenceOperation { Local.IsRef: false } or IDiscardOperation
-                        || Storage(target) is { } buffer && Owns(buffer)))
+                    || (Destination(operation) is { } destination && Slots(destination).All(target => target is ILocalReferenceOperation { Local.IsRef: false } or IDiscardOperation
+                        || (Storage(target) is { } buffer && Owns(buffer)))))
                 ? (State(), borrowed)
                 : null;
 
             ImmutableHashSet<ISymbol> State() {
-                var definitions = body.SelectMany(static operation => operation switch {
+                ILookup<ISymbol?, IOperation> definitions = body.SelectMany(static operation => operation switch {
                     IVariableDeclaratorOperation { Initializer.Value: { } value } declared => [(Local: declared.Symbol, Value: value)],
                     IAssignmentOperation assignment => Slots(assignment.Target).Select(Variable).OfType<ILocalSymbol>().Select(local => (Local: local, assignment.Value)),
                     _ => [],
@@ -195,44 +198,47 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
         ImmutableHashSet<IOperation> Borrowed(ImmutableArray<IOperation> body, ImmutableArray<IOperation> statements, ILookup<IOperation, IOperation> writes) {
             ImmutableArray<IInvocationOperation> calls = [.. statements.OfType<IInvocationOperation>().Where(call => call.TargetMethod.ReturnsVoid && !writes.Contains(call)
                 && call.Arguments.Any(argument => Among(argument.Parameter?.Type, views)))];
-            if (calls.IsEmpty) return [];
+            if (calls.IsEmpty)
+                return [];
 
             ImmutableHashSet<ISymbol> rebound = body.Where(static held => Variable(held) is not null && Written(held)).Select(Variable).OfType<ISymbol>().ToImmutableHashSet(SymbolEqualityComparer.Default);
-            ImmutableDictionary<ILocalSymbol, IOperation> aliases = body.OfType<IVariableDeclaratorOperation>().Where(static declaration => declaration.Initializer is not null)
-                .ToImmutableDictionary(static declaration => declaration.Symbol, static declaration => declaration.Initializer!.Value, SymbolEqualityComparer.Default);
+            ILookup<ISymbol?, IOperation> aliases = (from declaration in body.OfType<IVariableDeclaratorOperation>()
+                let initial = declaration.Initializer?.Value
+                where initial is not null
+                select (declaration.Symbol, initial)).ToLookup(static row => row.Symbol, static row => row.initial, SymbolEqualityComparer.Default);
             (ISymbol? Root, IPropertySymbol? Projection) Region(IOperation value, bool destination) => Stripped(value) switch {
                 IPropertyReferenceOperation { Property: var property, Instance: { } instance } when Among(property.ContainingType, spanOwners)
                     && Variable(Stripped(instance)) is { } owner && !rebound.Contains(owner) => (owner, property),
                 IConversionOperation conversion when Among(conversion.OperatorMethod, viewConversions) => Region(conversion.Operand, destination),
                 IInvocationOperation call when (Among(call.TargetMethod, reshape) || (destination && Among(call.TargetMethod, columns))) && Receiver(call) is { } receiver => Region(receiver, destination),
-                ILocalReferenceOperation local when aliases.TryGetValue(local.Local, out IOperation? initial) && !rebound.Contains(local.Local) && initial.Syntax.Span.End < local.Syntax.SpanStart =>
+                ILocalReferenceOperation local when !rebound.Contains(local.Local) && aliases[local.Local].FirstOrDefault() is { } initial && initial.Syntax.Span.End < local.Syntax.SpanStart =>
                     Region(initial, destination) is { Root: not null } root ? root : (local.Local, null),
                 var variable when Variable(variable) is { } symbol && !rebound.Contains(symbol) => (symbol, null),
                 _ => default,
             };
-            var produced = (from write in writes
-                where write.Key.Parent is IExpressionStatementOperation && write.Key is IInvocationOperation
-                from buffer in write
-                let region = Region(buffer, destination: true)
+            ILookup<ISymbol?, (IOperation Site, IPropertySymbol? Projection)> accesses = (from write in writes
+                from access in write.Key switch {
+                    IInvocationOperation { Parent: IExpressionStatementOperation site } => write.Select(view => (Site: (IOperation)site, View: view)),
+                    IAssignmentOperation assignment => from operation in assignment.Value.DescendantsAndSelf()
+                        let view = Indexed(operation)
+                        where view is not null
+                        select (Site: operation, View: view),
+                    _ => [],
+                }
+                let region = Region(access.View, destination: access.Site is IExpressionStatementOperation)
                 where region.Root is not null
-                select (Site: write.Key.Parent, Region: region)).ToLookup(static entry => entry.Region.Root, SymbolEqualityComparer.Default);
-            var consumed = (from write in writes.Select(static entry => entry.Key).OfType<IAssignmentOperation>()
-                from read in write.Value.DescendantsAndSelf()
-                let view = Indexed(read)
-                where view is not null
-                let region = Region(view, destination: false)
-                where region.Root is not null
-                select (Site: read, Region: region)).ToLookup(static entry => entry.Region.Root, SymbolEqualityComparer.Default);
+                select (region.Root, access.Site, region.Projection)).ToLookup(static ISymbol? (row) => row.Root,
+                    static (IOperation Site, IPropertySymbol? Projection) (row) => (row.Site, row.Projection), SymbolEqualityComparer.Default);
             return [.. from call in calls
                        where call.Arguments.Any(argument => Among(argument.Parameter?.Type, views) && Region(argument.Value, destination: false) is { Root: { } root, Projection: var projection }
-                           && (produced[root].Any(before => SymbolEqualityComparer.Default.Equals(before.Region.Projection, projection) && Precedes(before.Site, call))
-                               || (call.TargetMethod.MethodKind is MethodKind.DelegateInvoke && Writable(argument.Parameter?.Type)
-                                   && consumed[root].Any(after => SymbolEqualityComparer.Default.Equals(after.Region.Projection, projection) && Precedes(call.Parent!, after.Site)))))
+                           && accesses[root].Any(access => SymbolEqualityComparer.Default.Equals(access.Projection, projection) && (access.Site is IExpressionStatementOperation before
+                               ? Precedes(before, call)
+                               : call.TargetMethod.MethodKind is MethodKind.DelegateInvoke && Writable(argument.Parameter?.Type) && Precedes(call.Parent!, access.Site))))
                        select call];
         }
 
-        (ImmutableHashSet<ISymbol> State, ImmutableHashSet<IOperation> Borrowed)? Within(ILoopOperation loop, CancellationToken token) =>
-            kernels.GetOrAdd(loop, held => Kernel(held, token));
+        (ImmutableHashSet<ISymbol> State, ImmutableHashSet<IOperation> Borrowed)? Within(ILoopOperation loop, CancellationToken token)
+            => kernels.GetOrAdd(loop, held => Kernel(held, token));
         bool Branch(IOperation branch, CancellationToken token) => branch switch {
             IBlockOperation body => !body.Operations.IsEmpty && body.Operations.All(step => Branch(step, token)),
             IExpressionStatementOperation step => Acts(Stripped(step.Operation), token) || Loops(step).Any(loop => Within(loop, token)?.Borrowed.Contains(step.Operation) is true),
@@ -241,11 +247,11 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
         };
         bool Shaped(IOperation statement, CancellationToken token) => statement switch {
             IConditionalOperation { WhenTrue: var yes, WhenFalse: { } no } =>
-                Assigned(Single(yes)) is { } target && Same(Assigned(Single(no)), target) || Returned(yes) && Returned(no) || Branch(yes, token) && Branch(no, token),
+                (Assigned(Single(yes)) is { } target && Same(Assigned(Single(no)), target)) || (Returned(yes) && Returned(no)) || (Branch(yes, token) && Branch(no, token)),
             IConditionalOperation { WhenTrue: var yes, WhenFalse: null } conditional => Terminates(yes) || Branch(yes, token)
-                || Single(yes) is IInvocationOperation { TargetMethod.ReturnsVoid: true } && EnclosingOperations(conditional).OfType<ITryOperation>().Any(attempt =>
+                || (Single(yes) is IInvocationOperation { TargetMethod.ReturnsVoid: true } && EnclosingOperations(conditional).OfType<ITryOperation>().Any(attempt =>
                     attempt.Finally is { } cleanup && cleanup.Syntax.Span.Contains(conditional.Syntax.Span)
-                    && Locals(conditional.Condition).Any(local => attempt.Body.Descendants().Any(step => Extent(step) == Extent(conditional) && Same(Reassigned(step), local)))),
+                    && Locals(conditional.Condition).Any(local => attempt.Body.Descendants().Any(step => Same(Reassigned(step), local) && Extent(step) == Extent(conditional))))),
             ISwitchOperation { Cases: var cases } => cases.Select(static section => section.Body.Where(static step => step is not IBranchOperation { BranchKind: BranchKind.Break }).ToImmutableArray())
                 .ToImmutableArray() is var bodies && bodies.All(static body => body is [var only] && (Returned(only) || Assigned(Single(only)) is not null))
                 && !bodies.Select(static body => Assigned(Single(body[0]))).Distinct(SymbolEqualityComparer.Default).Skip(1).Any(),
@@ -271,27 +277,27 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
 
     // --- [SCOPES]
 
-    private static IEnumerable<IOperation> EnclosingOperations(IOperation operation) =>
-        Chain(operation.Parent, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation));
+    private static IEnumerable<IOperation> EnclosingOperations(IOperation operation)
+        => Chain(operation.Parent, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation));
 
     private static IEnumerable<ILoopOperation> Loops(IOperation operation) => EnclosingOperations(operation).OfType<ILoopOperation>();
 
-    private static bool Precedes(IOperation first, IOperation last) =>
-        Chain(first, static held => held.Parent switch {
+    private static bool Precedes(IOperation first, IOperation last)
+        => Chain(first, static held => held.Parent switch {
             ILoopOperation loop => loop,
             IBlockOperation { Parent: ILoopOperation loop } => loop,
             _ => null,
         }).Any(producer => EnclosingOperations(last).Any(consumer =>
             consumer.Parent is IBlockOperation block && block == producer.Parent && consumer.Syntax.SpanStart > producer.Syntax.SpanStart));
 
-    private static bool SingleAssignment(IOperation operation, ILocalSymbol local, CancellationToken token) =>
-        operation is ISimpleAssignmentOperation && !Loops(operation).Any() && Extent(operation) is { } extent
+    private static bool SingleAssignment(IOperation operation, ILocalSymbol local, CancellationToken token)
+        => operation is ISimpleAssignmentOperation && !Loops(operation).Any() && Extent(operation) is { } extent
         && local.DeclaringSyntaxReferences is [var declaration] && extent.Syntax.Span.Contains(declaration.Span)
         && (declaration.GetSyntax(token) is VariableDeclaratorSyntax { Initializer: null }
             || EnclosingOperations(operation).OfType<ITryOperation>().Any(attempt => attempt.Finally is { } cleanup
                 && attempt.Body.Syntax.Span.Contains(operation.Syntax.Span) && Locals(cleanup).Contains(local, SymbolEqualityComparer.Default)))
         && !extent.Descendants().Any(held => held is IBranchOperation { BranchKind: BranchKind.GoTo }
-            || held is ILocalReferenceOperation read && read.Parent != operation && Same(read.Local, local) && Written(read));
+            || (held is ILocalReferenceOperation read && read.Parent != operation && Same(read.Local, local) && Written(read)));
 
     private static bool Hosted(ISymbol owner) => owner is IMethodSymbol { ReturnsVoid: true } method
         && !method.ContainingType.IsAnonymousType && Fulfills(method, static held => !Sourced(held));

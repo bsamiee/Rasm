@@ -49,21 +49,21 @@ auto screen_of(CRhinoViewport& viewport, Projection projection) -> std::optional
 }
 
 auto digest_of(std::ranges::input_range auto&& parts) -> std::uint64_t {
-    return std::ranges::fold_left(parts, digest_seed, [](std::uint64_t digest, std::uint64_t part) { return mix_u64(digest, part); });
+    return std::ranges::fold_left(std::forward<decltype(parts)>(parts), digest_seed, [](std::uint64_t digest, std::uint64_t part) static { return mix_u64(digest, part); });
 }
 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <Projection Kind>
-[[gnu::noinline, gnu::aligned(128)]] auto pick(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto pick(benchmark::State& state, Projection projection) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
     CRhinoViewport viewport;
-    const auto world_to_screen = screen_of(viewport, Kind);
+    const auto world_to_screen = screen_of(viewport, projection);
     const auto list = list_of(display_list_of(count, list_components, lcg, chained, marker_of));
-    const auto targets = std::views::indices(pointer_count) | std::views::transform([&lcg, count](std::size_t) { return static_cast<std::uint32_t>(lcg.next_index(count)); }) | std::ranges::to<std::vector>();
+    const auto targets =
+        std::views::indices(pointer_count) | std::views::transform([&lcg, count](std::size_t) { return static_cast<std::uint32_t>(lcg.next_index(count)); }) | std::ranges::to<std::vector>();
     const std::uint64_t expected_digest = digest_of(targets | std::views::transform([](std::uint32_t part) { return std::uint64_t{part} + 1U; }));
     verify_oracle(state, world_to_screen && list, "the viewport or display list fixture was refused");
     std::ranges::for_each(world_to_screen && list ? std::optional{*list} : std::nullopt, [&](const std::shared_ptr<List>& held) {
@@ -82,8 +82,5 @@ template <Projection Kind>
         state.SetComplexityN(state.range(0));
     });
 }
-
-template auto pick<Projection::perspective>(benchmark::State& state) -> void;
-template auto pick<Projection::parallel>(benchmark::State& state) -> void;
 
 }

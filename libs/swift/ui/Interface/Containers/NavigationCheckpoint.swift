@@ -1,6 +1,6 @@
 internal import ConcurrencyExtras
-internal import OrderedCollections
 public import Foundation
+internal import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,7 +30,8 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     @discardableResult public func returnTo<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, value: Value, ignoringLocks: Bool = false) -> NavigationReturnResult {
         let target = isActive() ? registry.checkpoint(checkpoint, from: address) : nil
         switch target {
-        case let (address, unwind, deliver)?:
+        case let matched?:
+            let (address, unwind, deliver) = matched
             let children = unwindChildren(address)
             let removed = unwind.removed + children.flatMap(\.removed)
             switch ignoringLocks ? nil : registry.blockingLock(removing: removed) {
@@ -70,7 +71,12 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     }
 
     func register<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, token: UUID, context: NavigationContext, handler: @escaping @MainActor (Value) -> Void) {
-        claims[token] = Claim(checkpoint: AnyHashable(checkpoint), address: context.address, isActive: context.isActive, unwind: context.unwind) { value in (value as? Value).map(handler) }
+        claims[token] = Claim(checkpoint: AnyHashable(checkpoint), address: context.address, isActive: context.isActive, unwind: context.unwind) { value in
+            switch value {
+            case let typed as Value: handler(typed)
+            default: break
+            }
+        }
     }
 
     func checkpoint<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, from address: [UUID]) -> ([UUID], NavigationUnwind, @MainActor (any Sendable) -> Void)? {
@@ -152,6 +158,9 @@ private struct NavigationClaimModifier<Revision: Equatable>: ViewModifier {
 
     private func update() {
         claim.update(context)
-        context.map { install($0, claim.token) }
+        switch context {
+        case let context?: install(context, claim.token)
+        case nil: break
+        }
     }
 }

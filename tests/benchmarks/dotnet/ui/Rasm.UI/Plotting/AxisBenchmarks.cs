@@ -19,7 +19,6 @@ public enum AxisRegime {
 
 [BenchmarkCategory("Plotting")]
 public class AxisBenchmarks {
-    private const float Least = 0.05f;
     private Axis? _axis;
     private ulong _expected;
 
@@ -39,7 +38,7 @@ public class AxisBenchmarks {
     }
 
     [Benchmark]
-    public Seq<Tick> Ticks() => ProceduralFixtures.Required(_axis).Ticks(Least).Strict();
+    public Seq<Tick> Ticks() => ProceduralFixtures.Required(_axis).Ticks(0.05f).Strict();
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Ticks), _expected, Digest());

@@ -60,7 +60,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             this.pieces,
             Array.last,
             Option.filter(Equal.equals(Piece.Wild({ text: '/**' }))),
-            Option.map(() => this.prefix.replace(/\/+$/u, '') || '/'),
+            Option.map(() => this.prefix.replace(/(?<!\/)\/+$/u, '') || '/'),
         );
     }
 
@@ -143,7 +143,8 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     static fromSegments(segments: readonly SegmentInput[], { options, zsh }: Dialect, glob: Option.Option<Matching['_tag']>): Field {
         const paths = Option.contains(glob, 'Paths');
         const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
-        const globbed = Option.isSome(glob) && (!paths || options.glob) && (zsh ? /[*?(]|\[.+\]/su : /[*?]|\[.+\]/su).test(active);
+        const bracket = active.indexOf('[');
+        const globbed = Option.isSome(glob) && (!paths || options.glob) && (/[*?]/u.test(active) || (zsh && active.includes('(')) || (bracket !== -1 && active.lastIndexOf(']') > bracket + 1));
         const pieces = segments.map(
             Match.type<SegmentInput>().pipe(
                 Match.when({ _tag: 'Unknown' }, ({ origin }) => Piece.Unknown({ origin })),
@@ -161,11 +162,13 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
             { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
         );
-        const stars = zsh ? /\\[\s\S]|\*{2,}(?!\/)/gu : /\\[\s\S]|\*{2,}/gu;
         const matching = globbed
             ? Option.some(
                   paths
-                      ? Matching.Paths({ glob: Option.map(pattern, (text) => Glob.make(zsh || !options.globstar ? text.replaceAll(stars, (found) => (found.startsWith('\\') ? found : '*')) : text, { dot: options.dotglob })), unmatched })
+                      ? Matching.Paths({
+                            glob: Option.map(pattern, (text) => Glob.make(zsh || !options.globstar ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsu, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text, { dot: options.dotglob })),
+                            unmatched,
+                        })
                       : Matching.Strings({ glob: Option.map(pattern, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) }),
               )
             : Option.none();

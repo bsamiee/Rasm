@@ -1,11 +1,11 @@
-internal import Encoding
 internal import AppKit
 package import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
+package import Desktop
+internal import Encoding
 internal import Foundation
 package import Rendering
 internal import Synchronization
-package import Desktop
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -141,8 +141,8 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
             let prior = held[display?.id].flatMap { entry in entry.bounds == display?.bounds ? entry.sample : nil }
             let chosen: Sample =
                 switch prior {
-                case let .ready(taken, palette) where taken.duration(to: now) < maximumAge: .ready(taken: taken, palette: palette)
-                case let .reading(id, task) where maximumAge > .zero: .reading(id: id, task: task)
+                case .ready(let taken, let palette) where taken.duration(to: now) < maximumAge: .ready(taken: taken, palette: palette)
+                case .reading(let id, let task) where maximumAge > .zero: .reading(id: id, task: task)
                 case .ready, .reading, nil: .reading(id: UUID(), task: Task { [self] in await Result { () async throws(WindowServerError) -> AccentPalette in try await sample(display) } })
                 }
             held[display?.id] = (display?.bounds, chosen)
@@ -163,7 +163,7 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
                 case .success(.wallpaper(let windowID, let palette)): held[display?.id] = (display?.bounds, .ready(taken: now, palette: .wallpaper(windowID: windowID, palette: palette)))
                 case .success(.system), .success(.custom), .failure: held[display?.id] = nil
                 }
-            case .reading, .ready, nil: break
+            case .reading, .ready, nil: ()
             }
         }
         try WindowServerError.catching { try Task.checkCancellation() }

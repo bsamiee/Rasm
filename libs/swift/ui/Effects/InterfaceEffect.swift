@@ -1,9 +1,9 @@
-internal import Interface
 public import CoreGraphics
+internal import EffectsLayout
 internal import Foundation
+internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShaderLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -102,13 +102,18 @@ public struct SelectionAnts: Equatable, Sendable {
         distance: any MTLTexture, into output: any MTLTexture, graph: inout PassGraph, encoding: Distance = .signed, over source: (any MTLTexture)? = nil, phase: CGFloat = 0,
         context: EffectContext = .idle
     ) throws(RenderingError) {
-        try dispatchEffectKernel(
-            "interface_selection_ants_kernel", uniforms: uniforms(phase: phase, pixel: 1, distance: encoding, context: context), output: output, reads: [distance, source], graph: &graph)
+        let pass = EffectLibrary.pass(
+            "interface_selection_ants_kernel", textures: [output, distance, source], buffers: [.value(uniforms(phase: phase, pixel: 1, distance: encoding, context: context))])
+        try EffectLibrary.encode([pass], into: &graph)
     }
 }
 
 public struct VoiceOrbActivity: Equatable, Sendable {
-    public enum State: Equatable, Sendable { case listening, thinking, speaking }
+    public enum State: Equatable, Sendable {
+        case listening
+        case thinking
+        case speaking
+    }
 
     public let phase: Double
     public let level: Double
@@ -330,31 +335,5 @@ extension VisualEffect {
         let local = InterfaceEffect.Pointer(at: CGPoint(x: pointer.position.x - origin.x, y: pointer.position.y - origin.y), presence: pointer.presence)
         return surfaceEffect(
             InterfaceEffect.pointerLight(local, radius: radius, color: color, borderWidth: borderWidth, cornerRadius: cornerRadius, fillIntensity: fillIntensity), in: proxy, context: context)
-    }
-}
-
-internal func dispatchEffectKernel(_ function: String, uniforms: some BitwiseCopyable, output: any MTLTexture, reads: [(any MTLTexture)?], graph: inout PassGraph) throws(RenderingError) {
-    let inputs = reads.compactMap(\.self)
-    try RenderingError.require(graph.commandQueue.device === output.device && inputs.allSatisfy { input in input.device === output.device }, .sameDevice)
-    try RenderingError.require(output.textureType == .type2D, .textureType(output.textureType))
-    try RenderingError.require(!output.isFramebufferOnly && (output.usage.isEmpty || output.usage.contains(.shaderWrite)), .textureUsage(output.usage))
-    _ = try inputs.map { input throws(RenderingError) in
-        try RenderingError.require(input.textureType == .type2D, .textureType(input.textureType))
-        try RenderingError.require(!input.isFramebufferOnly && (input.usage.isEmpty || input.usage.contains(.shaderRead)), .textureUsage(input.usage))
-    }
-    try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, output) }, .disjointStorage)
-    let pipeline = try EffectLibrary.computePipeline(function, device: output.device)
-    let constants = try graph.scratch.allocate(uniforms)
-    let table = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset)], textures: [output] + reads)
-    let usages =
-        [PassResourceUsage(resource: output, access: .write(stages: .dispatch)), PassResourceUsage(resource: constants.buffer, access: .read(stages: .dispatch))]
-        + inputs.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
-    let grid = MTLSize(width: output.width, height: output.height, depth: 1)
-    let width = pipeline.threadExecutionWidth
-    let threads = MTLSize(width: width, height: min(max(1, output.height), pipeline.maxTotalThreadsPerThreadgroup / width), depth: 1)
-    try graph.computePass(label: function, usages: usages) { scope in
-        scope.setComputePipelineState(pipeline)
-        scope.setArgumentTable(table)
-        scope.dispatchThreads(grid, threadsPerThreadgroup: threads)
     }
 }

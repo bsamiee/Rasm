@@ -1,10 +1,10 @@
-internal import Caching
+internal import Containers
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
 public import Foundation
-public import ImageIO
 internal import IOSurface
+public import ImageIO
 internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
@@ -229,7 +229,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         let firstRow = Int32(exactly: floor(topLeftRegion.minY / dimension))
         let lastRow = Int32(exactly: ceil(topLeftRegion.maxY / dimension) - 1)
         return switch (firstColumn, lastColumn, firstRow, lastRow) {
-        case let (left?, right?, top?, bottom?) where right >= left && bottom >= top && Double(Int(right) - Int(left) + 1) * Double(Int(bottom) - Int(top) + 1) < Double(tiles.count):
+        case (let left?, let right?, let top?, let bottom?) where right >= left && bottom >= top && Double(Int(right) - Int(left) + 1) * Double(Int(bottom) - Int(top) + 1) < Double(tiles.count):
             (top...bottom).flatMap { y in
                 (left...right).compactMap { x in
                     let coordinate = TileCoordinate(x: x, y: y, level: level)
@@ -413,9 +413,32 @@ public struct RasterSnapshot: Equatable, Sendable {
 public final class RasterCache: Sendable {
     // --- [CONSTANTS]
 
-    public static let maxEditBakeDimension = 2_560
-    public static let defaultFrameTTL: UInt64 = 90
-    public static let defaultIdleDuration: Duration = .seconds(3)
+    public struct Configuration: Equatable, Sendable {
+        public var frameTTL: UInt64
+        public var idleDuration: Duration
+        public var maxEntriesPerTier: Int
+        public var maxBytesPerTier: Int?
+        public var maxEditBakeDimension: Int
+        public var pressurePolicy: PressurePolicy
+
+        public static let standard = Self()
+
+        public init(
+            frameTTL: UInt64 = 90, idleDuration: Duration = .seconds(3), maxEntriesPerTier: Int = 64, maxBytesPerTier: Int? = nil, maxEditBakeDimension: Int = 2_560,
+            pressurePolicy: PressurePolicy = .manual
+        ) {
+            self.frameTTL = max(frameTTL, 1)
+            self.idleDuration = idleDuration
+            self.maxEntriesPerTier = max(maxEntriesPerTier, 1)
+            self.maxBytesPerTier = maxBytesPerTier
+            self.maxEditBakeDimension = max(maxEditBakeDimension, 1)
+            self.pressurePolicy = pressurePolicy
+        }
+    }
+
+    public static let maxEditBakeDimension = Configuration.standard.maxEditBakeDimension
+    public static let defaultFrameTTL: UInt64 = Configuration.standard.frameTTL
+    public static let defaultIdleDuration: Duration = Configuration.standard.idleDuration
 
     // --- [MODELS]
 
@@ -478,22 +501,30 @@ public final class RasterCache: Sendable {
 
     private let frameTTL: UInt64
     private let idleDuration: Duration
+    private let editBakeDimensionLimit: Int
     private let elapsed: @Sendable () -> Duration
     private let state: Mutex<CacheState>
     private let pressure = PressureSubscription()
 
-    public init<C: Clock<Duration>>(
+    public convenience init<C: Clock<Duration>>(
         frameTTL: UInt64 = defaultFrameTTL, idleDuration: Duration = defaultIdleDuration, maxEntriesPerTier: Int = 64, maxBytesPerTier: Int? = nil, clock: C = ContinuousClock(),
         pressurePolicy: PressurePolicy = .manual
     ) {
+        self.init(
+            configuration: Configuration(
+                frameTTL: frameTTL, idleDuration: idleDuration, maxEntriesPerTier: maxEntriesPerTier, maxBytesPerTier: maxBytesPerTier, pressurePolicy: pressurePolicy), clock: clock)
+    }
+
+    public init<C: Clock<Duration>>(configuration: Configuration, clock: C = ContinuousClock()) {
         let start = clock.now
-        self.frameTTL = max(frameTTL, 1)
-        self.idleDuration = idleDuration
+        self.frameTTL = configuration.frameTTL
+        self.idleDuration = configuration.idleDuration
+        self.editBakeDimensionLimit = configuration.maxEditBakeDimension
         self.elapsed = { start.duration(to: clock.now) }
-        let tier = BoundedCache<RasterCacheKey, CacheEntry>(capacity: maxEntriesPerTier, costLimit: maxBytesPerTier) { _, entry in (entry.allocatedSize, entry.pinned) }
+        let tier = BoundedCache<RasterCacheKey, CacheEntry>(capacity: configuration.maxEntriesPerTier, costLimit: configuration.maxBytesPerTier) { _, entry in (entry.allocatedSize, entry.pinned) }
         self.state = Mutex(CacheState(entries: Dictionary(uniqueKeysWithValues: CacheTier.allCases.map { ($0, tier) })))
-        switch pressurePolicy {
-        case .manual: break
+        switch configuration.pressurePolicy {
+        case .manual: ()
         case .automatic: observeSystemPressure()
         }
     }
@@ -621,7 +652,7 @@ public final class RasterCache: Sendable {
         return try await prepare(key) { () async throws(RenderingError) in
             let image = revision.image()
             let longest = max(width, height)
-            let scale: CGFloat = longest > Self.maxEditBakeDimension ? CGFloat(Self.maxEditBakeDimension) / CGFloat(longest) : 1
+            let scale: CGFloat = longest > editBakeDimensionLimit ? CGFloat(editBakeDimensionLimit) / CGFloat(longest) : 1
             let targetWidth = max(1, Int((CGFloat(width) * scale).rounded()))
             let targetHeight = max(1, Int((CGFloat(height) * scale).rounded()))
             let prepared = scale < 1 ? image.transformed(by: CGAffineTransform(scaleX: scale, y: scale), highQualityDownsample: true) : image

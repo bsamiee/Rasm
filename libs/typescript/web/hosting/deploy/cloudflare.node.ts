@@ -164,7 +164,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 Effect.filterMapOrFail(
                     (decoded) =>
                         Array.match(
-                            decoded.searchParams.filter(([key, value]) => !(key === 'sslmode' && value === 'require')).map(([key]) => `${variable}?${key}`),
+                            decoded.searchParams.filter(([key, value]) => key !== 'sslmode' || value !== 'require').map(([key]) => `${variable}?${key}`),
                             { onEmpty: () => Result.succeed(decoded), onNonEmpty: Result.fail },
                         ),
                     (fields) => HostingError.of({ _tag: 'Unsupported', fields }, 'Hyperdrive'),
@@ -371,7 +371,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                         Match.discriminators('type')({
                             secret: () => Config.Redacted(variable).pipe(Effect.map((value) => ({ text: secret(Redacted.value(value)) }))),
                             text: ({ value }) => Effect.succeed({ text: value }),
-                            json: ({ value }) => Effect.succeed({ json: jsonStringify(value) }),
+                            json: ({ value }) => Effect.succeed({ json: pipe(Option.fromNullOr(value), Option.map(jsonStringify), Option.getOrUndefined) }),
                             d1: ({ id, name }) => Effect.succeed({ id: id ?? UndefinedOr.map(name, (database) => d1[database]?.id) }),
                             r2: ({ name, jurisdiction }) => Effect.succeed({ bucketName: UndefinedOr.map(name, qualify), jurisdiction: jurisdiction === 'default' ? undefined : jurisdiction }),
                             kv: ({ id }) => Effect.succeed({ namespaceId: id ?? kv[variable]?.id }),

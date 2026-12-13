@@ -132,8 +132,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     [InlineData(64)]
     public async Task FloatingTiffDecodesHalfSingleAndDoublePrecisionSamples(int bits) {
         string path = Path.Combine(_folder.FullName, string.Create(CultureInfo.InvariantCulture, $"fp-{bits}.tif"));
-        using (Tiff tiff = Tiff.Open(path, "w"))
-        {
+        using (Tiff tiff = Tiff.Open(path, "w")) {
             Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 2));
             Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
             Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, bits));
@@ -157,8 +156,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     [Fact]
     public async Task FloatingTiffDecodesPlanarSeparateTiledAndGrayscaleMinIsBlack() {
         string separatePath = Path.Combine(_folder.FullName, "separate.tif");
-        using (Tiff tiff = Tiff.Open(separatePath, "w"))
-        {
+        using (Tiff tiff = Tiff.Open(separatePath, "w")) {
             Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 2));
             Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
             Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 32));
@@ -176,8 +174,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         Assert.Equal([0.1f, 0.2f, 0.3f, 1f, 0.4f, 0.5f, 0.6f, 1f], separate.Block.ToArray());
 
         string grayPath = Path.Combine(_folder.FullName, "gray.tif");
-        using (Tiff tiff = Tiff.Open(grayPath, "w"))
-        {
+        using (Tiff tiff = Tiff.Open(grayPath, "w")) {
             Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 2));
             Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
             Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 32));
@@ -192,8 +189,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         Assert.Equal([0.25f, 0.25f, 0.25f, 1f, 0.75f, 0.75f, 0.75f, 1f], gray.Block.ToArray());
 
         string tiledPath = Path.Combine(_folder.FullName, "tiled.tif");
-        using (Tiff tiff = Tiff.Open(tiledPath, "w"))
-        {
+        using (Tiff tiff = Tiff.Open(tiledPath, "w")) {
             Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 18));
             Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 17));
             Assert.True(tiff.SetField(TiffTag.TILEWIDTH, 16));
@@ -218,17 +214,14 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     public void Dispose() => _folder.Delete(recursive: true);
 
     internal static Tiff OpenTagged(string path, params TiffFieldInfo[] fields) {
-        lock (s_tagRegistration)
-        {
+        lock (s_tagRegistration) {
             Tiff.TiffExtendProc? previous = Tiff.SetTagExtender(tiff => {
                 if (string.Equals(tiff.FileName(), path, StringComparison.Ordinal))
                     tiff.MergeFieldInfo(fields, fields.Length);
             });
-            try
-            {
+            try {
                 return Tiff.Open(path, "r") ?? throw FailException.ForFailure($"Could not read TIFF {path}");
-            } finally
-            {
+            } finally {
                 Tiff.SetTagExtender(previous);
             }
         }

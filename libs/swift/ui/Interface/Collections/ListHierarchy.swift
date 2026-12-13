@@ -68,7 +68,12 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
     }
 
     func includingAncestors(of matches: Set<Item.ID>) -> Set<Item.ID> {
-        rows.values.reversed().reduce(into: matches) { included, row in (included.contains(row.id) ? row.parent : nil).map { parent in _ = included.insert(parent) } }
+        rows.values.reversed().reduce(into: matches) { included, row in
+            switch (included.contains(row.id), row.parent) {
+            case (true, let parent?): _ = included.insert(parent)
+            default: break
+            }
+        }
     }
 
     func visible(expanded: Set<Item.ID>, including included: Set<Item.ID>? = nil) -> [Row] {
@@ -146,13 +151,16 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
                 return Array(existing[..<split]) + incoming + Array(existing[split...])
             }
         }
-        let edits = rows.values.reversed().lazy.filter { row in affected.contains(row.id) }.reduce(into: [Item.ID: Item]()) { edits, row in
-            path.map { children in
-                var item = row.item
-                item[keyPath: children] = content(row.id, edits)
-                edits[row.id] = item
+        let edits: [Item.ID: Item] =
+            switch path {
+            case let children?:
+                rows.values.reversed().lazy.filter { row in affected.contains(row.id) }.reduce(into: [:]) { edits, row in
+                    var item = row.item
+                    item[keyPath: children] = content(row.id, edits)
+                    edits[row.id] = item
+                }
+            case nil: [:]
             }
-        }
         return content(nil, edits)
     }
 }

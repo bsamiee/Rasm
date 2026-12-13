@@ -24,7 +24,10 @@ const SUBSTITUTIONS = new Set(['var', 'env', 'attr']);
 const alternatives = (fn: FunctionNode): readonly (readonly ComponentValue[])[] =>
     Match.value(fn.getName().toLowerCase()).pipe(
         Match.when('if', () => Value.branches(fn).map(({ value }) => value)),
-        Match.when((name) => SUBSTITUTIONS.has(name), () => Value.args(fn).slice(1)),
+        Match.when(
+            (name) => SUBSTITUTIONS.has(name),
+            () => Value.args(fn).slice(1),
+        ),
         Match.orElse(Array.empty<ComponentValue[]>),
     );
 

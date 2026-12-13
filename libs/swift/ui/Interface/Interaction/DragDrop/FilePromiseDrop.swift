@@ -23,7 +23,8 @@ public struct FileCandidateMetadata: Equatable, Sendable {
 
     public init?(url: URL) {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isPackageKey, .contentTypeKey]
-        switch url.isFileURL ? try? url.resourceValues(forKeys: keys) : nil {
+        let values = url.isFileURL ? Result(catching: { try url.resourceValues(forKeys: keys) })[case: \.success] : nil
+        switch values {
         case let info?:
             let contentType = info.contentType
             let isPackage = info.isPackage == true || contentType?.conforms(to: .package) == true
@@ -146,10 +147,11 @@ public final class FilePromise: NSFilePromiseProvider {
 
     public var policy = FileDropPolicy() {
         didSet {
-            let changed = oldValue == policy ? nil : policy
-            changed.map { _ in
+            switch oldValue == policy ? nil : policy {
+            case .some:
                 clearTarget()
                 activeReceives.removeAll()
+            case nil: break
             }
         }
     }
@@ -208,17 +210,23 @@ public final class FilePromise: NSFilePromiseProvider {
     public override func wantsPeriodicDraggingUpdates() -> Bool { isTargeted && enclosingScrollView != nil }
 
     public override func updateDraggingItemsForDrag(_ sender: (any NSDraggingInfo)?) {
-        sender.map { sender in
+        switch sender {
+        case let sender?:
             let accepted = acceptedIndices(in: sender)
             unsafe sender.enumerateDraggingItems(options: .clearNonenumeratedImages, for: self, classes: [NSFilePromiseReceiver.self, NSURL.self], searchOptions: [:]) { item, index, _ in
                 switch (accepted.contains(index), item.imageComponentsProvider) {
-                case (true, _): self.hiddenPreviews.removeValue(forKey: index).map { preview in item.imageComponentsProvider = preview.image }
+                case (true, _):
+                    switch self.hiddenPreviews.removeValue(forKey: index) {
+                    case let preview?: item.imageComponentsProvider = preview.image
+                    case nil: break
+                    }
                 case (false, let preview?) where self.hiddenPreviews[index] == nil:
                     self.hiddenPreviews[index] = (item, preview)
                     item.imageComponentsProvider = nil
                 case (false, _): item.imageComponentsProvider = nil
                 }
             }
+        case nil: break
         }
     }
 
@@ -302,7 +310,7 @@ public final class FilePromise: NSFilePromiseProvider {
                 queue.cancelAllOperations()
                 queue.isSuspended = false
                 switch temporaryDestination {
-                case let temporary?: _ = try? FileManager.default.removeItem(at: temporary)
+                case let temporary?: _ = Result(catching: { try FileManager.default.removeItem(at: temporary) })
                 case nil: break
                 }
                 return false
@@ -316,11 +324,13 @@ public final class FilePromise: NSFilePromiseProvider {
                 let active = self?.activeReceives.remove(id) != nil && self?.policy == importPolicy
                 let handedOff: Set<URL> = active ? importPolicy.withAcceptedFiles(files, url: \.self) { accepted in !accepted.isEmpty && importer?(accepted) == true ? Set(accepted) : [] } : []
                 switch (temporaryDestination, handedOff.first) {
-                case (let temporary?, nil): _ = try? FileManager.default.removeItem(at: temporary)
+                case (let temporary?, nil): _ = Result(catching: { try FileManager.default.removeItem(at: temporary) })
                 case (let temporary?, .some):
                     let retainedNames = Set(handedOff.map(\.lastPathComponent))
-                    let children = (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? []
-                    children.filter { child in !retainedNames.contains(child.lastPathComponent) }.forEach { _ = try? FileManager.default.removeItem(at: $0) }
+                    let children = Result(catching: { try FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil) })[case: \.success] ?? []
+                    children.filter { child in !retainedNames.contains(child.lastPathComponent) }.forEach { child in
+                        _ = Result(catching: { try FileManager.default.removeItem(at: child) })
+                    }
                 case (nil, _): break
                 }
             }
@@ -386,7 +396,50 @@ private struct FilePromiseDropModifier: ViewModifier {
         }.onDisappear { report(false) }
     }
 
-    private func report(_ targeted: Bool) { isTargeted.flatMap { binding in binding.wrappedValue == targeted ? nil : binding }.map { binding in binding.wrappedValue = targeted } }
+    private func report(_ targeted: Bool) {
+        switch isTargeted.flatMap({ binding in binding.wrappedValue == targeted ? nil : binding }) {
+        case let binding?: binding.wrappedValue = targeted
+        case nil: break
+        }
+    }
+}
+
+private extension NSScrollView {
+    func scrollAtDragEdge(windowLocation: CGPoint, elapsed: TimeInterval) {
+        let clip = contentView
+        let visible = clip.bounds
+        let point = clip.convert(windowLocation, from: nil)
+        let document = clip.documentRect
+        let duration = elapsed.isFinite ? min(max(elapsed, 0), 0.1) : 0
+        let trackingRegion = visible.insetBy(dx: -visible.width / 4, dy: -visible.height / 4)
+        switch !document.isNull && !document.isInfinite && trackingRegion.contains(point) ? point : nil {
+        case let point?:
+            let origin = CGPoint(
+                x: dragOrigin(at: point.x, visible: visible.minX...visible.maxX, available: document.minX...document.maxX, elapsed: duration),
+                y: dragOrigin(at: point.y, visible: visible.minY...visible.maxY, available: document.minY...document.maxY, elapsed: duration))
+            switch origin == visible.origin ? nil : origin {
+            case let target?:
+                clip.scroll(to: target)
+                reflectScrolledClipView(clip)
+            case nil: break
+            }
+        case nil: break
+        }
+    }
+
+    func dragOrigin(at point: CGFloat, visible: ClosedRange<CGFloat>, available: ClosedRange<CGFloat>, elapsed: TimeInterval) -> CGFloat {
+        let origin = visible.lowerBound
+        let length = visible.upperBound - origin
+        let band = min(44, length / 4)
+        switch band {
+        case let band where band > 0 && available.upperBound - available.lowerBound > length:
+            let towardStart = min(max(1 - (point - origin) / band, 0), 1)
+            let towardEnd = min(max(1 - (visible.upperBound - point) / band, 0), 1)
+            let delta = (towardEnd * towardEnd - towardStart * towardStart) * 2 * length * elapsed
+            return delta == 0 ? origin : min(max(origin + delta, available.lowerBound), available.upperBound - length)
+        default: return origin
+        }
+    }
 }
 
 private struct FilePromiseDropRepresentable: NSViewRepresentable {

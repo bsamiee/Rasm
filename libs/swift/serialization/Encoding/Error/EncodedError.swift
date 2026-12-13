@@ -57,9 +57,7 @@ public struct EncodedError: Encodable, Sendable {
         self.configuration = configuration
     }
 
-    public init(error: any Error, causes: CausePolicy = .hoist, maximumDepth: Int = 2) {
-        self.init(error: error, configuration: Configuration(causes: causes, maximumDepth: maximumDepth))
-    }
+    public init(error: any Error, causes: CausePolicy = .hoist, maximumDepth: Int = 2) { self.init(error: error, configuration: Configuration(causes: causes, maximumDepth: maximumDepth)) }
 
     public func causes(underlying: @escaping (Cause) -> [any Error] = \.underlyingErrors, stoppingAt matches: (any Error) -> Bool = { _ in false }) -> [Cause] {
         let root = Cause(error, parent: nil, depth: 0)
@@ -107,9 +105,7 @@ public struct EncodedError: Encodable, Sendable {
                 try fields.encodeIfPresent(node.bridged.localizedRecoverySuggestion, forKey: .recoverySuggestion)
             }
         }
-        try nodes.indices.dropFirst(index + 1).first { nodes[$0].parent == index }.map { child throws(EncodingError) in
-            try encodeNode(at: child, in: nodes, to: fields.superEncoder(forKey: .cause))
-        }
+        try nodes.indices.dropFirst(index + 1).first { nodes[$0].parent == index }.map { child throws(EncodingError) in try encodeNode(at: child, in: nodes, to: fields.superEncoder(forKey: .cause)) }
     }
 }
 

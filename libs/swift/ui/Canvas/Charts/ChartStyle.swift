@@ -14,8 +14,7 @@ public struct ChartStyle: Equatable, Hashable, Sendable {
         public var intensityStops: [Double]
 
         public init(
-            cellSize: CGFloat = 13, cellFillRatio: Double = 0.84, legendSwatchScale: CGFloat = 0.78, legendSwatchCornerRatio: CGFloat = 0.25,
-            intensityStops: [Double] = [0.0, 0.25, 0.5, 0.75, 1.0]
+            cellSize: CGFloat = 13, cellFillRatio: Double = 0.84, legendSwatchScale: CGFloat = 0.78, legendSwatchCornerRatio: CGFloat = 0.25, intensityStops: [Double] = [0.0, 0.25, 0.5, 0.75, 1.0]
         ) {
             self.cellSize = cellSize.isFinite && cellSize > 0 ? cellSize : 13
             self.cellFillRatio = cellFillRatio.isFinite && cellFillRatio > 0 ? min(cellFillRatio, 1) : 0.84

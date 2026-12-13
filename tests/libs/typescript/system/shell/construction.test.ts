@@ -51,7 +51,7 @@ it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('con
                     [Result.match(attempt, { onFailure: ({ reason }) => [reason, named[shell].supports('commandQuotes')], onSuccess: () => [] }), ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input']))],
                     [
                         Result.isFailure(attempt) ? [{ _tag: 'Construction', hole: 6, kind: 'Braces' }, false] : [],
-                        [...(Result.isSuccess(attempt) ? [{ args: [held === right ? 'same' : 'apart', held, `<${held}>`, `<${held}>`, held.replace(/\n+$/u, ''), `<${held}>`, `<${held}>`, 'first', ...list, 'last', binary, ...operands, 'kept'], input: '' }] : []), { args: [], input: `<${body}>\n` }],
+                        [...(Result.isSuccess(attempt) ? [{ args: [held === right ? 'same' : 'apart', held, `<${held}>`, `<${held}>`, held.replace(/(?<!\n)\n+$/u, ''), `<${held}>`, `<${held}>`, 'first', ...list, 'last', binary, ...operands, 'kept'], input: '' }] : []), { args: [], input: `<${body}>\n` }],
                     ],
                 );
             }),

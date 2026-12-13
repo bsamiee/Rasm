@@ -68,12 +68,12 @@ internal sealed class Desktop : IDisposable {
         string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         string profile = Path.Combine("McNeel", "Rhinoceros", s_hostFamily);
         string[] seeds = [Path.Combine("McNeel", "RegInfo.json"), Path.Combine(profile, "License Manager"), Path.Combine(profile, "keypairs")];
-        foreach (string relative in seeds.Select(seed => Path.Combine(owner, seed))
-                     .SelectMany(static source => File.Exists(source) ? [source] : Directory.Exists(source) ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) : [])) {
-            string target = Path.Combine(support, Path.GetRelativePath(owner, relative));
-            Directory.CreateDirectory(Parent(target));
-            File.Copy(relative, target);
-        }
+        toSeq(seeds.Select(seed => Path.Combine(owner, seed))
+            .SelectMany(static source => File.Exists(source) ? [source] : Directory.Exists(source) ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) : [])).Iter(file => {
+                string target = Path.Combine(support, Path.GetRelativePath(owner, file));
+                Directory.CreateDirectory(Parent(target));
+                File.Copy(file, target);
+            });
 
         string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
         string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
@@ -98,14 +98,17 @@ internal sealed class Desktop : IDisposable {
         Assert.All(entries, entry => {
             using Stream contents = entry.Open();
             string digest = Convert.ToHexString(SHA256.HashData(contents));
-            Assert.All<string>(entry.FullName is "manifest.yml" ? [installed] : [installed, published], root => VerifyAsset(Path.Combine(root, entry.FullName), digest));
+            Assert.All<string>(entry.FullName is "manifest.yml" ? [installed] : [installed, published], root => {
+                string path = Path.Combine(root, entry.FullName);
+                string found = Digest(path);
+                Assert.True(string.Equals(digest, found, StringComparison.Ordinal), $"{archive} SHA-256 {digest} differs from {path} SHA-256 {found}");
+            });
         });
+    }
 
-        void VerifyAsset(string path, string digest) {
-            using FileStream file = File.OpenRead(path);
-            string found = Convert.ToHexString(SHA256.HashData(file));
-            Assert.True(string.Equals(digest, found, StringComparison.Ordinal), $"{archive} SHA-256 {digest} differs from {path} SHA-256 {found}");
-        }
+    internal static string Digest(string path) {
+        using FileStream file = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(file));
     }
 
     public void Dispose() => _scratch.Delete(recursive: true);
@@ -134,28 +137,19 @@ internal sealed class Desktop : IDisposable {
         start.Environment["RASM_DARKROOM_TEST_FIRST_SHELL"] = first;
         start.Environment["RASM_DARKROOM_TEST_SECOND_SHELL"] = second;
         start.Environment["RASM_DARKROOM_TEST_DEFERRED"] = held;
-        bool profiling = Scene.ProfileRequested;
-        if (!profiling)
-            start.Environment.Remove(Scene.CyclesProfiling);
-        if (job is null)
-            start.Environment.Remove("DARKROOM_RENDER_JOB");
-        else
-            start.Environment["DARKROOM_RENDER_JOB"] = job;
-        start.Environment.Remove("DARKROOM_RENDER_PARENT");
+        Optional(job).Iter(path => start.Environment["DARKROOM_RENDER_JOB"] = path);
 
         using Process host = Process.Start(start) ?? throw new InvalidOperationException("Rhino did not start.");
-        Task exited = host.WaitForExitAsync(CancellationToken.None);
         Task<string> stdout = host.StandardOutput.ReadToEndAsync(CancellationToken.None);
         Task<string> stderr = host.StandardError.ReadToEndAsync(CancellationToken.None);
-        string? progress = null;
+        string report = Path.Combine(Root, $"{mode}.report");
+        string hostReceipt = Path.Combine(Root, $"{mode}.host");
         try {
-            string report = Path.Combine(Root, $"{mode}.report");
             _ = await ObserveAsync(() => CommandReceipt(report), host, cancellation).ConfigureAwait(false);
-            string[] receipt = await File.ReadAllLinesAsync(Path.Combine(Root, $"{mode}.host"), cancellation).ConfigureAwait(false);
+            string[] receipt = await File.ReadAllLinesAsync(hostReceipt, cancellation).ConfigureAwait(false);
             Assert.Equal(host.Id, int.Parse(receipt[0], CultureInfo.InvariantCulture));
-            progress = receipt[1];
-            string relative = Path.GetRelativePath(support, progress);
-            Assert.False(relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative), $"Queue progress escaped the scratch profile at {progress}");
+            string progress = receipt[1];
+            Assert.True(Scene.DirectoryUnder(support, progress), $"Queue progress escaped the scratch profile at {progress}");
             Assert.Equal(ReportName, Path.GetFileName(progress));
 
             string timing = await ObserveAsync(() => {
@@ -163,27 +157,24 @@ internal sealed class Desktop : IDisposable {
                 return InspectProgress(progress, job);
             }, host, cancellation).ConfigureAwait(false);
             Guid[] sessions = [.. Directory.GetFiles(Root, mode + ".*.session").Order(StringComparer.Ordinal).Select(static path => Guid.Parse(File.ReadAllText(path)))];
-            Assert.Equal(5, sessions.Length);
+            Assert.Equal(Scene.FrameCount, sessions.Length);
             Assert.Equal(sessions.Length, sessions.Distinct().Count());
             Assert.DoesNotContain(Guid.Empty, sessions);
-            if (job is null)
-                await File.WriteAllTextAsync(Path.Combine(Root, $"{mode}.quit"), contents: "quit", cancellation).ConfigureAwait(false);
+            await (job is null ? File.WriteAllTextAsync(Path.Combine(Root, $"{mode}.quit"), contents: "quit", cancellation) : Task.CompletedTask).ConfigureAwait(false);
             _ = await ObserveAsync(() => {
                 string? command = CommandReceipt(report);
                 return host.HasExited ? command : null;
             }, host, cancellation).ConfigureAwait(false);
-            await exited.WaitAsync(cancellation).ConfigureAwait(false);
             Assert.Equal(0, host.ExitCode);
             string errors = await stderr.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellation).ConfigureAwait(false);
             string[] conflicts = [.. errors.Split('\n').Where(static line => line.Contains(" is implemented in both ", StringComparison.Ordinal)
                 && line.Contains("librasm-rhino.dylib", StringComparison.Ordinal))];
             Assert.Empty(conflicts);
             Assert.False(Directory.Exists(Path.Combine(home, "McNeel")), $"Rhino used a relative application data path in {home}");
-            string run = $"{string.Join(Environment.NewLine, receipt.Skip(2))}\n{mode} saved render sessions {string.Join(", ", sessions)}";
-            string render = profiling
+            string render = Scene.ProfileRequested
                 ? ProfileReceipts(mode, await stdout.WaitAsync(cancellation).ConfigureAwait(false), sessions, job is null)
                 : $"{mode} frame durations {timing}";
-            run += "\n" + render;
+            string run = $"{string.Join(Environment.NewLine, receipt.Skip(2))}\n{mode} saved render sessions {string.Join(", ", sessions)}\n{render}";
             return job is not null
                 ? run
                 : $"{run}\n{mode} viewport display technology {await File.ReadAllTextAsync(Path.Combine(Root, mode + ".viewport"), cancellation).ConfigureAwait(false)}";
@@ -191,9 +182,8 @@ internal sealed class Desktop : IDisposable {
             await StopAsync(host).ConfigureAwait(false);
             string? outText = stdout.IsCompletedSuccessfully ? await stdout.ConfigureAwait(false) : null;
             string? errText = stderr.IsCompletedSuccessfully ? await stderr.ConfigureAwait(false) : null;
-            string? queue = progress is null ? null : Diagnostic(progress);
-            string? report = Diagnostic(Path.Combine(Root, $"{mode}.report"));
-            throw new InvalidOperationException($"{mode} Rhino run failed.\n{error.Message}\n{report}\n{queue}\n{outText}\n{errText}", error);
+            string? queue = Diagnostic(hostReceipt)?.Split('\n') is [_, var path, ..] && Scene.DirectoryUnder(support, path) ? Diagnostic(path) : null;
+            throw new InvalidOperationException($"{mode} Rhino run failed.\n{error.Message}\n{Diagnostic(report)}\n{queue}\n{outText}\n{errText}", error);
         }
     }
 
@@ -238,52 +228,37 @@ internal sealed class Desktop : IDisposable {
     }
 
     private async Task<string> ObserveAsync(Func<string?> observed, Process host, CancellationToken cancellation) {
-        Channel<bool> changed = Channel.CreateBounded<bool>(1);
+        Channel<Unit> changed = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
         using FileSystemWatcher files = new(Root) { IncludeSubdirectories = true };
         files.Created += Changed;
         files.Changed += Changed;
         files.Renamed += Changed;
         files.Error += (_, args) => changed.Writer.TryComplete(args.GetException());
         files.EnableRaisingEvents = true;
-        using CancellationTokenSource stopped = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        Task exited = host.WaitForExitAsync(stopped.Token);
-        IOException? transient = null;
-        while (true) {
-            string? answer = Read();
-            if (answer is not null) {
-                await stopped.CancelAsync().ConfigureAwait(false);
-                return answer;
-            }
-
-            Task<bool> eventReceived = changed.Reader.ReadAsync(stopped.Token).AsTask();
-            if (await Task.WhenAny(eventReceived, exited).ConfigureAwait(false) == exited) {
-                await exited.ConfigureAwait(false);
-                await stopped.CancelAsync().ConfigureAwait(false);
-                return Read() ?? throw new InvalidOperationException("Rhino exited before publishing its receipt.", transient);
-            }
-
-            _ = await eventReceived.ConfigureAwait(false);
+        host.Exited += Changed;
+        try {
+            host.EnableRaisingEvents = true;
+            return await changed.Reader.ReadAllAsync(cancellation).Prepend(unit).Select(_ => Read(host.HasExited))
+                .OfType<string>().FirstAsync(cancellation).ConfigureAwait(false);
+        } finally {
+            host.Exited -= Changed;
         }
 
-        string? Read() {
+        string? Read(bool exited) {
             try {
-                string? value = observed();
-                if (value is not null)
-                    transient = null;
-                return value;
-            } catch (IOException error) {
-                transient = error;
+                return observed() ?? (exited ? throw new InvalidOperationException("Rhino exited before publishing its receipt.") : null);
+            } catch (IOException) when (!exited) {
                 return null;
             }
         }
 
-        void Changed(object _, FileSystemEventArgs __) => changed.Writer.TryWrite(item: true);
+        void Changed(object? _, EventArgs __) => changed.Writer.TryWrite(unit);
     }
 
     private static string? CommandReceipt(string path) {
         string? report = ReadText(path);
         if (report is not null)
-            Assert.StartsWith("Success\n", report, StringComparison.Ordinal);
+            Assert.StartsWith(Scene.SuccessReceipt, report, StringComparison.Ordinal);
         return report;
     }
 
@@ -315,9 +290,9 @@ internal sealed class Desktop : IDisposable {
         Assert.Equal("succeeded", ended.GetString());
         Assert.Equal(job, record.TryGetProperty("Job", out JsonElement savedJob) ? savedJob.GetString() : null);
         JsonElement entry = Assert.Single(record.GetProperty("Entries").EnumerateArray());
-        Assert.Equal(4, entry.GetProperty("Last").GetInt32());
+        Assert.Equal(Scene.FrameCount - 1, entry.GetProperty("Last").GetInt32());
         JsonElement times = entry.GetProperty("Times");
-        Assert.Equal(5, times.GetArrayLength());
+        Assert.Equal(Scene.FrameCount, times.GetArrayLength());
         return times.GetRawText();
     }
 
@@ -328,8 +303,11 @@ internal sealed class Desktop : IDisposable {
             "-p", Profile, "-D", $"owner={Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}", "-D", $"scratch={Parent(home)}",
             executable, .. arguments,
         ], home);
-        foreach (string variable in start.Environment.Keys.Where(static name => name.StartsWith("XDG_", StringComparison.Ordinal) && name.EndsWith("_HOME", StringComparison.Ordinal)).ToArray())
-            start.Environment.Remove(variable);
+        toSeq(start.Environment.Keys.Where(static name => name switch {
+            "DARKROOM_RENDER_JOB" or "DARKROOM_RENDER_PARENT" => true,
+            Scene.CyclesProfiling => !Scene.ProfileRequested,
+            _ => name.StartsWith("XDG_", StringComparison.Ordinal) && name.EndsWith("_HOME", StringComparison.Ordinal),
+        })).Strict().Iter(name => start.Environment.Remove(name));
         start.Environment["HOME"] = home;
         start.Environment["CFFIXED_USER_HOME"] = home;
         return start;

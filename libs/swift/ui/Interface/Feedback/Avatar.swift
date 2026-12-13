@@ -47,6 +47,33 @@ public struct AvatarDescriptor: Hashable, Sendable {
     }
 }
 
+public struct AvatarMetrics: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var initialsFontScale: CGFloat
+    public var initialsMinimumScaleFactor: CGFloat
+    public var placeholderSymbolScale: CGFloat
+    public var presenceIndicatorScale: CGFloat
+    public var stackOverlap: CGFloat
+    public var overflowMinimumScaleFactor: CGFloat
+
+    public init(
+        initialsFontScale: CGFloat = 0.38, initialsMinimumScaleFactor: CGFloat = 0.7, placeholderSymbolScale: CGFloat = 0.44, presenceIndicatorScale: CGFloat = 1.0 / 3.0, stackOverlap: CGFloat = 0.28,
+        overflowMinimumScaleFactor: CGFloat = 0.5
+    ) {
+        self.initialsFontScale = initialsFontScale.isFinite && initialsFontScale > 0 ? initialsFontScale : 0.38
+        self.initialsMinimumScaleFactor = initialsMinimumScaleFactor.isFinite && initialsMinimumScaleFactor > 0 ? min(1, initialsMinimumScaleFactor) : 0.7
+        self.placeholderSymbolScale = placeholderSymbolScale.isFinite && placeholderSymbolScale > 0 ? placeholderSymbolScale : 0.44
+        self.presenceIndicatorScale = presenceIndicatorScale.isFinite && presenceIndicatorScale > 0 ? min(1, presenceIndicatorScale) : 1.0 / 3.0
+        self.stackOverlap = stackOverlap.isFinite ? min(1, max(0, stackOverlap)) : 0.28
+        self.overflowMinimumScaleFactor = overflowMinimumScaleFactor.isFinite && overflowMinimumScaleFactor > 0 ? min(1, overflowMinimumScaleFactor) : 0.5
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var avatarMetrics: AvatarMetrics = .standard }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Avatar<Artwork: View>: View {
@@ -55,7 +82,9 @@ public struct Avatar<Artwork: View>: View {
     private let artwork: Artwork?
 
     @Environment(\.theme) private var theme
+    @Environment(\.avatarMetrics) private var metrics
     @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     private var sizing = AvatarSizing()
 
@@ -85,19 +114,22 @@ public struct Avatar<Artwork: View>: View {
             Circle().fill(tint)
             switch (artwork, descriptor.initials) {
             case (let artwork?, _): artwork.scaledToFill().frame(width: size, height: size).clipShape(Circle())
-            case (nil, let initials?): Text(verbatim: initials).lineLimit(1).minimumScaleFactor(0.7).font(.system(size: size * 0.38, weight: .semibold, design: .rounded)).foregroundStyle(ink)
-            case (nil, nil): Image(systemName: "person.fill").font(.system(size: size * 0.44)).foregroundStyle(ink)
+            case (nil, let initials?):
+                Text(verbatim: initials).lineLimit(1).minimumScaleFactor(metrics.initialsMinimumScaleFactor).font(.system(size: size * metrics.initialsFontScale, weight: .semibold, design: .rounded))
+                    .foregroundStyle(ink)
+            case (nil, nil): Image(systemName: "person.fill").font(.system(size: size * metrics.placeholderSymbolScale)).foregroundStyle(ink)
             }
         }.frame(width: size, height: size).clipShape(Circle()).hairlineBorder(theme.colors.borderSubtle, in: Circle()).overlay(alignment: .bottomTrailing) {
             descriptor.presence.map { presence in
                 let traits = presence.traits
                 let symbol = differentiateWithoutColor ? traits.symbol : nil
-                let dot = min(size, max(pixelLength, VerticalTextMetrics.snappedToPixel(size / 3, pixelLength: pixelLength)))
+                let border = hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)
+                let dot = min(size, max(border, VerticalTextMetrics.snappedToPixel(size * metrics.presenceIndicatorScale, pixelLength: pixelLength)))
                 return ZStack {
                     Circle().fill(theme.colors.surface)
                     switch symbol {
-                    case let symbol?: Image(systemName: symbol).font(.system(size: max(pixelLength, dot - 2 * pixelLength))).accessibilityHidden(true)
-                    case nil: Circle().inset(by: pixelLength)
+                    case let symbol?: Image(systemName: symbol).font(.system(size: max(border, dot - 2 * border))).accessibilityHidden(true)
+                    case nil: Circle().inset(by: border)
                     }
                 }.foregroundStyle(theme.colors.foreground(theme.colors[traits.role], on: theme.colors.surface, requirement: .ui)).frame(width: dot, height: dot)
             }
@@ -110,27 +142,28 @@ public struct AvatarStack<Person: Identifiable, Artwork: View>: View {
     private let people: [Person]
     private let maximumVisible: Int?
     private let diameter: CGFloat?
-    private let overlap: CGFloat
+    private let overlap: CGFloat?
     private let descriptor: (Person) -> AvatarDescriptor
     private let artwork: (Person) -> Artwork?
 
     @Environment(\.theme) private var theme
+    @Environment(\.avatarMetrics) private var metrics
     @Environment(\.pixelLength) private var pixelLength
     private var sizing = AvatarSizing()
 
     public init(
-        _ people: some RandomAccessCollection<Person>, maximumVisible: Int? = nil, diameter: CGFloat? = nil, overlap: CGFloat = 0.28, descriptor: @escaping (Person) -> AvatarDescriptor,
+        _ people: some RandomAccessCollection<Person>, maximumVisible: Int? = nil, diameter: CGFloat? = nil, overlap: CGFloat? = nil, descriptor: @escaping (Person) -> AvatarDescriptor,
         @ContentBuilder artwork: @escaping (Person) -> Artwork?
     ) {
         self.people = people.uniqued(on: \.id)
         self.maximumVisible = maximumVisible
         self.diameter = diameter
-        self.overlap = overlap.isFinite ? min(1, max(0, overlap)) : 0.28
+        self.overlap = overlap.flatMap { value in value.isFinite ? min(1, max(0, value)) : nil }
         self.descriptor = descriptor
         self.artwork = artwork
     }
 
-    public init(_ people: some RandomAccessCollection<Person>, maximumVisible: Int? = nil, diameter: CGFloat? = nil, overlap: CGFloat = 0.28, descriptor: @escaping (Person) -> AvatarDescriptor)
+    public init(_ people: some RandomAccessCollection<Person>, maximumVisible: Int? = nil, diameter: CGFloat? = nil, overlap: CGFloat? = nil, descriptor: @escaping (Person) -> AvatarDescriptor)
     where Artwork == EmptyView { self.init(people, maximumVisible: maximumVisible, diameter: diameter, overlap: overlap, descriptor: descriptor) { _ in EmptyView?.none } }
 
     public var body: some View {
@@ -138,7 +171,8 @@ public struct AvatarStack<Person: Identifiable, Artwork: View>: View {
         let limit = min(count, max(0, maximumVisible ?? count))
         let slots = limit + (limit < count ? 1 : 0)
         let size = sizing.diameter(diameter)
-        let depth = min(max(0, size - pixelLength), VerticalTextMetrics.snappedToPixel(size * overlap, pixelLength: pixelLength))
+        let resolvedOverlap = overlap ?? metrics.stackOverlap
+        let depth = min(max(0, size - pixelLength), VerticalTextMetrics.snappedToPixel(size * resolvedOverlap, pixelLength: pixelLength))
         let step = size - depth
         let idealWidth = size + CGFloat(max(0, slots - 1)) * step
 
@@ -156,10 +190,10 @@ public struct AvatarStack<Person: Identifiable, Artwork: View>: View {
                     Group {
                         ForEach(people.prefix(visible)) { person in Avatar(descriptor(person), diameter: size) { artwork(person) } }
                         overflow > 0
-                            ? Text("+\(overflow)", bundle: .module).font(theme.typography.caption.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).padding(
-                                .horizontal, pixelLength
-                            ).foregroundStyle(theme.colors.secondary).frame(width: size, height: size).background(theme.colors.raisedSurface, in: shape).accessibilityLabel(
-                                Text("\(overflow) more", bundle: .module)) : nil
+                            ? Text("+\(overflow)", bundle: .module).font(theme.typography.caption.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(
+                                metrics.overflowMinimumScaleFactor
+                            ).padding(.horizontal, pixelLength).foregroundStyle(theme.colors.secondary).frame(width: size, height: size).background(theme.colors.raisedSurface, in: shape)
+                                .accessibilityLabel(Text("\(overflow) more", bundle: .module)) : nil
                     }.hairlineBorder(theme.colors.surface, in: shape)
                 }
             }.frame(minWidth: size, idealWidth: idealWidth, maxWidth: idealWidth, alignment: .leading).frame(height: size).accessibilityElement(children: .contain)

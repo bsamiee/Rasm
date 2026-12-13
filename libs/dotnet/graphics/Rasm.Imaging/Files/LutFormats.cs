@@ -279,8 +279,7 @@ public sealed partial class LutFormat {
         bool[] filled = new bool[records.Height];
         Span2D<float> nodes = new(samples, filled.Length, 3);
         Vector3 limit = new(size - 1);
-        for (int row = 0; row < records.Height; row++)
-        {
+        for (int row = 0; row < records.Height; row++) {
             ReadOnlySpan<float> record = records.GetRowSpan(row);
             Vector3 index = new(record);
             if (Vector3.Clamp(Vector3.Truncate(index), Vector3.Zero, limit) != index || (((((int)index.Z * size) + (int)index.Y) * size) + (int)index.X is var node && filled[node]))
@@ -400,8 +399,7 @@ public sealed partial class LutFormat {
     }
 
     private static bool Appended<T>(ReadOnlySpan<char> text, List<T> values) where T : struct, INumberBase<T> {
-        foreach (System.Range range in text.SplitAny([]))
-        {
+        foreach (System.Range range in text.SplitAny([])) {
             ReadOnlySpan<char> token = text[range];
             if (T.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out T value))
                 values.Add(value);
@@ -434,14 +432,12 @@ public sealed partial class LutFormat {
             Dictionary<string, (string Value, int Line)> stated = [with(StringComparer.Ordinal)];
             (List<float> values, List<(int Start, int End, int Line)> rows, int number) = ([], [], 0);
             Span<System.Range> split = stackalloc System.Range[2];
-            foreach (ReadOnlySpan<char> raw in text.AsSpan().EnumerateLines())
-            {
+            foreach (ReadOnlySpan<char> raw in text.AsSpan().EnumerateLines()) {
                 ReadOnlySpan<char> line = raw.Trim();
                 (int start, number) = (values.Count, number + 1);
                 if (line is [] or ['#', ..])
                     continue;
-                if (Appended(line, values))
-                {
+                if (Appended(line, values)) {
                     rows.Add((start, values.Count, number));
                     continue;
                 }

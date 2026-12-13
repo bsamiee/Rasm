@@ -145,8 +145,10 @@ private struct ValueScrubbingModifier: ViewModifier {
         @MainActor var current: Double { value.wrappedValue }
 
         @MainActor func write(_ next: Double) {
-            let updated = next.bitPattern == current.bitPattern ? nil : next
-            updated.map { value.wrappedValue = $0 }
+            switch next.bitPattern == current.bitPattern ? nil : next {
+            case let updated?: value.wrappedValue = updated
+            case nil: break
+            }
         }
     }
 
@@ -196,17 +198,17 @@ private struct ValueScrubbingModifier: ViewModifier {
             case .vertical: .vertical
             case nil: .free
             }
-        let cursor: CursorStyle =
+        let pointerStyle: PointerStyle =
             switch wheelAxis {
             case .horizontal: .columnResize(directions: .all)
             case .vertical: .rowResize(directions: .all)
             case nil: .rectSelection
             }
-        let interactive = content.cursorStyle(isEnabled ? cursor : nil).pointerDrag(Drag.Configuration(axisLock: axisLock), isEnabled: isEnabled, onTransition: handleDrag).onKeyPress(
+        let interactive = content.pointerStyle(isEnabled ? pointerStyle : nil).pointerDrag(Drag.Configuration(axisLock: axisLock), isEnabled: isEnabled, onTransition: handleDrag).onKeyPress(
             keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat], action: handleKeyPress
         ).onChange(of: isEnabled) { _, enabled in (enabled ? nil : reset)?() }.onChange(of: channels.mapValues(\.scale)) { _, _ in finishWheel() }.onDisappear(perform: reset)
         switch (wheelAxis, wheelAxis.flatMap { channels[$0] }) {
-        case let (axis?, channel?):
+        case (let axis?, let channel?):
             let handoff = wheel?.sequence.pendingSnap
             interactive.onRoutedWheel { delivery in handleScroll(delivery, on: axis, through: channel) }.accessibilityRespondsToUserInteraction(isEnabled).accessibilityAdjustableAction { direction in
                 adjust(channel, direction: direction)
@@ -214,8 +216,10 @@ private struct ValueScrubbingModifier: ViewModifier {
                 switch handoff {
                 case let expected?:
                     let delay = WheelSequence<WheelAnchor>.handoffDelay
-                    let completed = (try? await Task.sleep(for: delay)) != nil
-                    (completed && !Task.isCancelled && wheel?.sequence == expected ? finishWheel : nil)?()
+                    switch await Result({ () async throws(CancellationError) in try await Task.sleep(for: delay) }) {
+                    case .success where !Task.isCancelled && wheel?.sequence == expected: finishWheel()
+                    case .success, .failure: break
+                    }
                 case nil: break
                 }
             }
@@ -245,10 +249,15 @@ private struct ValueScrubbingModifier: ViewModifier {
         finishWheel()
         let current = channel.current
         let next = channel.scale.advance(current, steps: 1, scaleMultiplier: offset)
-        (next.bitPattern == current.bitPattern ? nil : next).map { next in
+        switch next.bitPattern == current.bitPattern ? nil : next {
+        case let next?:
             onEditingChanged?(true)
-            (channel.current.bitPattern == current.bitPattern ? next : nil).map(channel.write)
+            switch channel.current.bitPattern == current.bitPattern ? next : nil {
+            case let value?: channel.write(value)
+            case nil: break
+            }
             onEditingChanged?(false)
+        case nil: break
         }
     }
 
@@ -256,10 +265,16 @@ private struct ValueScrubbingModifier: ViewModifier {
         let steps = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: axes, layoutDirection: layoutDirection)
         switch (isEnabled, session, steps) {
         case (true, nil, let steps?) where steps.x != 0:
-            channels[.horizontal].map { adjust($0, by: steps.x) }
+            switch channels[.horizontal] {
+            case let channel?: adjust(channel, by: steps.x)
+            case nil: break
+            }
             return .handled
         case (true, nil, let steps?):
-            channels[.vertical].map { adjust($0, by: steps.y) }
+            switch channels[.vertical] {
+            case let channel?: adjust(channel, by: steps.y)
+            case nil: break
+            }
             return .handled
         default: return .ignored
         }
@@ -278,7 +293,10 @@ private struct ValueScrubbingModifier: ViewModifier {
             case let active?: updateDrag(active, from: sample)
             }
         case (.ended, let sample?) where isEnabled:
-            session.map { updateDrag($0, from: sample) }
+            switch session {
+            case let active?: updateDrag(active, from: sample)
+            case nil: break
+            }
             finishDrag(reverts: false)
         case (.ended, _): finishDrag(reverts: false)
         case (.cancelled, _): finishDrag(reverts: true)
@@ -289,7 +307,8 @@ private struct ValueScrubbingModifier: ViewModifier {
     private func updateDrag(_ active: DragEdit, from sample: Drag.Sample) {
         let displayed = values
         let stillEditing = active.values.current.mapValues(\.bitPattern) == displayed.mapValues(\.bitPattern)
-        (stillEditing ? active : nil).map { active in
+        switch stillEditing ? active : nil {
+        case let active?:
             let precision = ScrubPrecision(modifiers: sample.modifiers)
             let samePrecision = active.precision == precision
             let base = samePrecision ? active.base : displayed
@@ -297,21 +316,36 @@ private struct ValueScrubbingModifier: ViewModifier {
             let movement = CGSize(width: sample.translation.width - anchor.width, height: sample.translation.height - anchor.height)
             Axis.allCases.forEach { axis in
                 switch (channels[axis], base[axis]) {
-                case let (channel?, start?):
+                case (let channel?, let start?):
                     let steps = ValueScrubbingMath.signedStepDelta(translation: movement, axis: axis, pointsPerStep: stepDistance, layoutDirection: layoutDirection, modifiers: sample.modifiers)
-                    channel.scale.dragged(from: channel.scale.clamp(start), by: steps, precision: precision).map(channel.write)
+                    switch channel.scale.dragged(from: channel.scale.clamp(start), by: steps, precision: precision) {
+                    case let updated?: channel.write(updated)
+                    case nil: break
+                    }
                 default: break
                 }
             }
             session = DragEdit(values: active.values.updating(values), base: base, translation: anchor, precision: precision)
+        case nil: break
         }
     }
 
     private func finishDrag(reverts: Bool) {
-        session.take().map { active in
+        switch session.take() {
+        case let active?:
             let origin = reverts && active.values.current.mapValues(\.bitPattern) == values.mapValues(\.bitPattern) ? active.values.origin : nil
-            origin.map { origin in Axis.allCases.forEach { axis in origin[axis].map { channels[axis]?.write($0) } } }
+            switch origin {
+            case let origin?:
+                Axis.allCases.forEach { axis in
+                    switch (channels[axis], origin[axis]) {
+                    case (let channel?, let value?): channel.write(value)
+                    default: break
+                    }
+                }
+            case nil: break
+            }
             onEditingChanged?(false)
+        case nil: break
         }
     }
 
@@ -320,7 +354,12 @@ private struct ValueScrubbingModifier: ViewModifier {
         finishWheel()
     }
 
-    private func finishWheel() { wheel.take().map { _ in onEditingChanged?(false) } }
+    private func finishWheel() {
+        switch wheel.take() {
+        case .some: onEditingChanged?(false)
+        case nil: break
+        }
+    }
 
     private func handleScroll(_ delivery: WheelDelivery, on axis: Axis, through channel: Channel) -> Bool {
         switch delivery {
@@ -355,7 +394,10 @@ private struct ValueScrubbingModifier: ViewModifier {
         return outcome.map { next in
             let beganEditing = next.consumed && wheel == nil
             (beganEditing ? onEditingChanged : nil)?(true)
-            (next.position.value.bitPattern != fresh.value.bitPattern && channel.current.bitPattern == fresh.value.bitPattern ? next.position.value : nil).map(channel.write)
+            switch next.position.value.bitPattern != fresh.value.bitPattern && channel.current.bitPattern == fresh.value.bitPattern ? next.position.value : nil {
+            case let value?: channel.write(value)
+            case nil: break
+            }
             let accepted = channel.current.bitPattern == next.position.value.bitPattern
             let updated = accepted ? next.sequence : next.sequence.rejectingWrite(for: sample, committed: channel.current.bitPattern != fresh.value.bitPattern)
             switch (impulse, updated == .idle) {

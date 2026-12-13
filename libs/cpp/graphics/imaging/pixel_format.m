@@ -4,8 +4,8 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define TEXEL(Component, Scalar, Channels) ((Pixel_format_layout){.block = {sizeof(Scalar) * Channels, 1, 1}, .component = MTLDataType##Component, .channels = Channels})
-#define BLOCK(Bytes, Width, Height) ((Pixel_format_layout){.block = {Bytes, Width, Height}, .component = MTLDataTypeNone, .channels = 0})
+#define TEXEL(Component, Scalar, Channels) ((Pixel_format_layout){.block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels)})
+#define BLOCK(Bytes, Width, Height) ((Pixel_format_layout){.block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone, .channels = 0})
 #define ASTC(Width, Height) \
     case MTLPixelFormatASTC_##Width##x##Height##_sRGB: \
     case MTLPixelFormatASTC_##Width##x##Height##_LDR: \
@@ -179,7 +179,7 @@ Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption opt
 Pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options) { return pixel_format_layout(format, options).block; }
 
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, Pixel_block block) {
-    const size_t buffer_texture_width = 1ULL << 28;
+    const size_t buffer_texture_width = 1ULL << 28U;
     const size_t volume_texture_width = 2048;
     const size_t standard_texture_width = 16384;
     const size_t extended_texture_width = 32768;

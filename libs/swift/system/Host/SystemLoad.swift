@@ -1,13 +1,18 @@
 public import Darwin
 internal import Encoding
-internal import System
 internal import Processes
+internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct SystemLoad: Encodable, Sendable {
     public struct Interval: Encodable, Sendable {
-        private enum CodingKeys: CodingKey { case processorIdle, processorsIdle, vmStatistics, end }
+        private enum CodingKeys: CodingKey {
+            case processorIdle
+            case processorsIdle
+            case vmStatistics
+            case end
+        }
 
         public let start: SystemLoad
         public let end: SystemLoad
@@ -44,7 +49,12 @@ public struct SystemLoad: Encodable, Sendable {
         }
     }
 
-    private enum CodingKeys: CodingKey { case vmStatistics, swapUsage, memoryFreePercentage, loadAverage }
+    private enum CodingKeys: CodingKey {
+        case vmStatistics
+        case swapUsage
+        case memoryFreePercentage
+        case loadAverage
+    }
 
     fileprivate static let vmDescriptors: KeyValuePairs<String, @Sendable (vm_statistics64) -> UInt64> = [
         "free_count": { stats in UInt64(stats.free_count) }, "active_count": { stats in UInt64(stats.active_count) }, "inactive_count": { stats in UInt64(stats.inactive_count) },

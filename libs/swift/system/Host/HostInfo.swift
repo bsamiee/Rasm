@@ -8,7 +8,7 @@ internal import System
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct HostInfo: Sendable {
-    public struct PerformanceLevel: Sendable {
+    public struct PerformanceLevel: Equatable, Hashable, Sendable {
         public let name: String
         public let physicalCPU: Int
         public let physicalCPUMax: Int
@@ -37,7 +37,9 @@ extension HostInfo.PerformanceLevel {
         let prefix = "hw.perflevel\(level)."
         func count(_ field: String) throws(HostError) -> Int { try Int(Sysctl.value(prefix + field, as: Int32.self)) }
         func cache(_ field: String) throws(HostError) -> Int? {
-            do throws(HostError) { return try count(field) } catch where error.reason[case: \.system].map({ failure in [Errno.invalidArgument, .noSuchFileOrDirectory].contains(failure.1) }) == true { return nil }
+            do throws(HostError) { return try count(field) } catch  where error.reason[case: \.system].map({ failure in [Errno.invalidArgument, .noSuchFileOrDirectory].contains(failure.1) }) == true {
+                return nil
+            }
         }
         try self.init(
             name: Sysctl.string("hw.perflevel\(level).name"), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"),

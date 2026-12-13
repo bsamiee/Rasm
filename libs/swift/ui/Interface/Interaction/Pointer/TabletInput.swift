@@ -307,7 +307,7 @@ public struct TabletSample: Equatable, Sendable {
                 .pressure, .tabletPoint, .tabletProximity
             ]) { [weak self, weak window] event in
                 switch (self, window) {
-                case let (view?, window?): view.route(event, in: window)
+                case (let view?, let window?): view.route(event, in: window)
                 default: break
                 }
                 return event
@@ -337,7 +337,10 @@ public struct TabletSample: Equatable, Sendable {
             hoverArea = area
         case (true, .some, let window?, .some): mouseMoves = mouseMoves ?? MouseMoveDelivery.acquire(for: window)
         default:
-            hoverArea.take().map(removeTrackingArea)
+            switch hoverArea.take() {
+            case let area?: removeTrackingArea(area)
+            case nil: break
+            }
             mouseMoves = nil
         }
     }
@@ -361,7 +364,11 @@ public struct TabletSample: Equatable, Sendable {
 
     private func route(_ event: NSEvent, in window: NSWindow) {
         switch (event.pointerSubtype, event.type) {
-        case (.tabletProximity, _): TabletProximity(event: event).map { receiveProximity($0, report: window === (event.window ?? NSApp.keyWindow)) }
+        case (.tabletProximity, _):
+            switch TabletProximity(event: event) {
+            case let proximity?: receiveProximity(proximity, report: window === (event.window ?? NSApp.keyWindow))
+            case nil: break
+            }
         case (.tabletPoint, _): routedTabletEvent = (event, receiveTabletPoint(event, in: window))
         case (_, .mouseCancelled) where event.window === window: cancelActiveStroke()
         case (.mouseEvent, _), (.touch, _), (nil, .pressure): _ = receiveMouse(event, via: .monitor)
@@ -405,7 +412,10 @@ public struct TabletSample: Equatable, Sendable {
     }
 
     public override func tabletProximity(with event: NSEvent) {
-        TabletProximity(event: event).map { receiveProximity($0, report: true) }
+        switch TabletProximity(event: event) {
+        case let proximity?: receiveProximity(proximity, report: true)
+        case nil: break
+        }
         super.tabletProximity(with: event)
     }
 
@@ -414,7 +424,12 @@ public struct TabletSample: Equatable, Sendable {
         super.mouseCancelled(with: event)
     }
 
-    public func cancelActiveStroke() { lastSample.take().map { _ in onSample?(.cancelled, nil) } }
+    public func cancelActiveStroke() {
+        switch lastSample.take() {
+        case .some: onSample?(.cancelled, nil)
+        case nil: break
+        }
+    }
 
     // --- [MOUSE]
 
@@ -441,7 +456,10 @@ public struct TabletSample: Equatable, Sendable {
                 onSample?(.ended, sample)
             case (.leftMouseDragged, let previous?, _) where source == previous.source && event.timestamp >= previous.timestamp,
                 (.pressure, let previous?, _) where event.timestamp >= previous.timestamp:
-                sample.map { updateStroke(from: previous, to: $0) }
+                switch sample {
+                case let updated?: updateStroke(from: previous, to: updated)
+                case nil: break
+                }
             default: return .observed
             }
             return .handled
@@ -506,7 +524,10 @@ public struct TabletSample: Equatable, Sendable {
             onSample?(.ended, sample)
             return delivery
         case (true, let previous?, true, _) where previous.source == source && event.timestamp >= previous.timestamp:
-            sample.map { updateStroke(from: previous, to: $0) }
+            switch sample {
+            case let updated?: updateStroke(from: previous, to: updated)
+            case nil: break
+            }
             return delivery
         case (true, _, false, let sample?) where onHover != nil && containsInput(at: sample.location, in: window):
             onHover?(sample)
@@ -516,11 +537,11 @@ public struct TabletSample: Equatable, Sendable {
     }
 
     private func updateStroke(from previous: TabletSample, to sample: TabletSample) {
-        switch sample {
-        case previous: break
-        default:
-            lastSample = sample
-            onSample?(.changed, sample)
+        switch sample == previous ? nil : sample {
+        case let updated?:
+            lastSample = updated
+            onSample?(.changed, updated)
+        case nil: break
         }
     }
 }

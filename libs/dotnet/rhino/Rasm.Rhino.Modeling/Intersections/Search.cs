@@ -17,29 +17,39 @@ public static class Search {
     public static IO<Seq<(int A, int B)>> Overlaps(Sets<BoundingBox> boxes, double tolerance)
         => boxes.Switch(
             tolerance,
-            within: static (distance, within) => Planted(within.Items, tree =>
-                Collected(found => tree.SearchOverlaps(distance, found, tag: null), static found => (A: found.Id, B: found.IdB))),
-            between: static (distance, between) => Planted(between.A, treeA => Planted(between.B, treeB =>
-                Collected(found => RTree.SearchOverlaps(treeA, treeB, distance, found), static found => (A: found.Id, B: found.IdB)))));
+            within: static (distance, within) => Planted(within.Items, (tree, _) =>
+                IO.lift(() => Collected(found => tree.SearchOverlaps(distance, found, tag: null), static found => (A: found.Id, B: found.IdB)))),
+            between: static (distance, between) => Planted(between.A, (treeA, _) => Planted(between.B, (treeB, _) =>
+                IO.lift(() => Collected(found => RTree.SearchOverlaps(treeA, treeB, distance, found), static found => (A: found.Id, B: found.IdB))))));
 
     public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> items, Seq<SearchRegion> queries)
         => items.IsEmpty
             ? IO.pure(queries.Map(static _ => Seq<int>()))
-            : Planted(items, tree => Products.Each(queries.Map(query => query.Switch(
-                tree,
-                boundingBox: static (held, box) => Collected(found => held.Search(box, found), static found => found.Id),
-                sphere: static (held, sphere) => Collected(found => held.Search(sphere, found), static found => found.Id)))));
+            : Planted(items, (tree, token) => IO.lift(() => Products.Each(queries, (query, _) => {
+                token.ThrowIfCancellationRequested();
+                return query.Switch(tree,
+                    boundingBox: static (held, box) => Collected(found => held.Search(box, found), static found => found.Id),
+                    sphere: static (held, sphere) => Collected(found => held.Search(sphere, found), static found => found.Id));
+            })));
 
-    private static IO<T> Planted<T>(Seq<BoundingBox> boxes, Func<RTree, IO<T>> body)
+    private static IO<T> Planted<T>(Seq<BoundingBox> boxes, Func<RTree, CancellationToken, IO<T>> body)
         => (from tree in use(static () => new RTree())
-         from planted in Products.Each(boxes.Map((box, index) => Products.Accepted(() => tree.Insert(box, index))))
-         from found in body(tree)
-         select found).Bracket();
+            from token in cancelToken
+            from _ in IO.lift(() => {
+                Seq<Error> failures = boxes.Index().Aggregate(Seq<Error>(), (held, box) => {
+                    token.ThrowIfCancellationRequested();
+                    return tree.Insert(box.Item, box.Index) ? held : held.Add(Fault.Of(RhinoReason.Declined, box.Item, box.Index));
+                });
+                return failures.IsEmpty ? Fin.Succ(unit) : Error.Many(failures);
+            })
+            from found in body(tree, token)
+            select found).Bracket();
 
-    private static IO<Seq<T>> Collected<T>(Func<EventHandler<RTreeEventArgs>, bool> search, Func<RTreeEventArgs, T> row)
-        => from rows in IO.lift(static () => new List<T>())
-        from searched in Products.Accepted(() => search((_, found) => rows.Add(row(found))))
-        select toSeq(rows).Strict();
+    private static Fin<Seq<T>> Collected<T>(Func<EventHandler<RTreeEventArgs>, bool> search, Func<RTreeEventArgs, T> row) {
+        List<T> rows = [];
+        return Fault.Unless(search((_, found) => rows.Add(row(found))), RhinoReason.Declined, nameof(RTree.Search))
+            .Map(_ => toSeq(rows).Strict());
+    }
 
     // --- [CURVES]
 

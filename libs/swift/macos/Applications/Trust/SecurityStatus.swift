@@ -23,7 +23,7 @@ internal import Security
     switch copied(call) {
     case (errSecSuccess, let value?): value
     case (errSecSuccess, nil): throw .init(.absent)
-    case let (status, _): throw .init(security: status)
+    case (let status, _): throw .init(security: status)
     }
 }
 

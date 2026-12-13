@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { posix, relative, resolve } from 'node:path';
+import { dirname, posix, relative, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
@@ -14,7 +14,6 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DRIVE_ROOT = /^[A-Za-z]:$/u;
 const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[/\\]|\\\\)/u;
 const CLEANER = `${NxWorkspace.library.name}:clean`;
 const MACHINE_ENV_VARS = new Set(['HOME', 'USER', 'USERNAME', 'USERPROFILE', 'LOGNAME', 'HOSTNAME', 'TMPDIR', 'TEMP', 'TMP', 'PWD', 'OLDPWD', 'SHELL', 'PATH', 'SSH_AUTH_SOCK']);
@@ -42,8 +41,9 @@ const collectStrings = (value: unknown, at: string): readonly (readonly [at: str
     );
 
 const literalFolder = (pattern: string) => {
-    const normalized = posix.normalize(normalizePath(pattern)).replace(/(?<=.)\/+$/u, '');
-    return posix.normalize(Array.takeWhile(normalized.split('/'), (segment) => escapeGlob(segment) === segment).join('/'));
+    const normalized = posix.normalize(normalizePath(pattern));
+    const segments = Array.takeWhile(normalized.split('/'), (segment) => escapeGlob(segment) === segment);
+    return posix.normalize(segments.join('/')).replace(/(?<=.)\/$/u, '');
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -57,9 +57,8 @@ const rule = createConformanceRule({
             const { root } = tree;
             const machinePattern = pipe(
                 [root, homedir(), tmpdir()],
-                Array.flatMap((folder) => [folder, UndefinedOr.liftThrowable((held: string) => realpathSync(held))(folder) ?? folder]),
-                Array.map((folder) => folder.replace(/[/\\]+$/u, '')),
-                Array.filter((folder) => folder.length > 1 && !DRIVE_ROOT.test(folder)),
+                Array.flatMap((folder) => [resolve(folder), ...Array.fromNullishOr(UndefinedOr.liftThrowable((held: string) => realpathSync(held))(folder))]),
+                Array.filter((folder) => dirname(folder) !== folder),
                 Array.dedupe,
                 Array.sort(Order.flip(Order.mapInput(Order.Number, (folder: string) => folder.length))),
                 Option.liftPredicate(Array.isReadonlyArrayNonEmpty),

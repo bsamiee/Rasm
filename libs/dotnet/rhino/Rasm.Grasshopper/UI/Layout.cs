@@ -128,36 +128,32 @@ public static class Placements {
 
     private sealed record Nudge(Document Document, HashMap<Guid, PivotAction> Started);
 
-    public static IO<Unit> Nudging(Canvas canvas, IO<bool> enabled)
-        => from gesture in use(IO.lift(static () => Ref(Option<Nudge>.None)), Ended)
-        from pressed in Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => (
-                from direction in Direction(args.Key)
-                from step in args.Modifiers switch {
-                    Keys.None => Some(new SizeF(1f, 1f)),
-                    Keys.Shift => Some(new SizeF(LayoutAxis.Horizontal.Gap(SnappingSettings.Current), LayoutAxis.Vertical.Gap(SnappingSettings.Current))),
-                    _ => Option<SizeF>.None,
-                }
-                select direction * step).Filter(_ => !args.Handled).Match(
-            Some: offset =>
-                from moved in when(gesture.Value.Exists(held => !ReferenceEquals(held.Document, canvas.Document)), Ended(gesture)).As()
-                from allowed in enabled
-                   from nudged in IO.lift(() => (
-                       from document in Optional(canvas.Document)
-                       where allowed && canvas.AllowedActions.AllowDrag
-                       let rows = Rows(document, toHashSet(toSeq(document.Objects.SelectedObjects).Bind(item => Movable(document, item))))
-                       where !rows.IsEmpty
-                       select (document, rows)).Iter(move => {
-                           atomic(() => gesture.Swap(held => Some(new Nudge(move.document,
-                               held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()).TryAddRange(move.rows.Map(static row => (row.InstanceId, new PivotAction(row))))))));
-                           move.rows.Iter(row => row.Attributes.Pivot += offset);
-                           args.Handled = true;
-                           canvas.Invalidate();
-                       }))
-                select unit,
-            None: static () => unitIO))
-        from released in Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyUp += h, h => canvas.KeyUp -= h).Attach(args => when(Direction(args.Key).IsSome, Ended(gesture)).As())
-        from blurred in Subscriptions.Inline<EventArgs>(h => canvas.LostFocus += h, h => canvas.LostFocus -= h).Attach(_ => Ended(gesture))
-        select unit;
+    public static IO<Unit> Nudging(Canvas canvas, IO<bool> enabled) {
+        return use(IO.lift(static () => Ref(Option<Nudge>.None)), Ended).Bind(gesture =>
+            Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args =>
+               Direction(args.Key).Filter(_ => !args.Handled).Bind(direction => args.Modifiers switch {
+                   Keys.None => Some(direction),
+                   Keys.Shift => Some(direction * new SizeF(LayoutAxis.Horizontal.Gap(SnappingSettings.Current), LayoutAxis.Vertical.Gap(SnappingSettings.Current))),
+                   _ => None,
+               }).Match(
+                   Some: offset => when(IO.lift(() => gesture.Value.Exists(held => !ReferenceEquals(held.Document, canvas.Document))), Ended(gesture)).As()
+                       >> enabled.Bind(allowed => IO.lift(() => Move(gesture, args, offset, allowed))),
+                   None: static () => unitIO))
+            >> Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyUp += h, h => canvas.KeyUp -= h).Attach(args => when(Direction(args.Key).IsSome, Ended(gesture)).As())
+            >> Subscriptions.Inline<EventArgs>(h => canvas.LostFocus += h, h => canvas.LostFocus -= h).Attach(_ => Ended(gesture)));
+
+        void Move(Ref<Option<Nudge>> gesture, KeyEventArgs args, SizeF offset, bool allowed)
+            => Optional(canvas.Document).Filter(_ => allowed && canvas.AllowedActions.AllowDrag)
+                .Map(static document => (Document: document, Rows: Rows(document, toHashSet(toSeq(document.Objects.SelectedObjects).Bind(item => Movable(document, item))))))
+                .Filter(static move => !move.Rows.IsEmpty)
+                .Iter(move => {
+                    Seq<(Guid, PivotAction)> saved = move.Rows.Map(static row => (row.InstanceId, new PivotAction(row))).Strict();
+                    atomic(() => gesture.Swap(held => Some(new Nudge(move.Document, held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()).TryAddRange(saved)))));
+                    move.Rows.Iter(row => row.Attributes.Pivot += offset);
+                    args.Handled = true;
+                    canvas.Invalidate();
+                });
+    }
 
     private static Option<SizeF> Direction(Keys key)
         => key switch {
@@ -170,9 +166,9 @@ public static class Placements {
 
     private static IO<Unit> Ended(Ref<Option<Nudge>> gesture)
         => from held in gesture.Exchange(static _ => None)
-        from committed in held.Traverse(static nudge => DocumentEdits.Commit(nudge.Document, Named("Nudge", nudge.Started.Count), actions =>
-            IO.lift(() => nudge.Started.Values.Iter(action => actions.Add(action))))).As()
-        select unit;
+           from committed in held.Traverse(static nudge => DocumentEdits.Commit(nudge.Document, Named("Nudge", nudge.Started.Count), actions =>
+               IO.lift(() => nudge.Started.Values.Iter(action => actions.Add(action))))).As()
+           select unit;
 
     // --- [ARRANGEMENT]
 

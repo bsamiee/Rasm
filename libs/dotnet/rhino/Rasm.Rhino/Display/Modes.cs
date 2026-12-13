@@ -337,13 +337,11 @@ public static class DisplayModes {
         => IO.lift(() => {
             ModeRow[] rows = table.Ordered;
             string characters = string.Concat(rows.SelectMany(static row => new[] { row.Section, row.Name, row.Value }));
-            fixed (char* start = characters)
-            {
+            fixed (char* start = characters) {
                 nint units = (nint)start;
                 rasm_rhino_mode_row[] values = [.. rows.Zip(toSeq(rows).Scan(0, static (offset, row) => offset + (row.Section?.Length ?? 0) + row.Name.Length + row.Value.Length),
                     (row, offset) => Encoded(row, (char*)units + offset))];
-                fixed (rasm_rhino_mode_row* pinned = values)
-                {
+                fixed (rasm_rhino_mode_row* pinned = values) {
                     rasm_rhino_status status = NativeMethods.rasm_rhino_document_display_mode_rows_write((void*)NonConstPointer(mode), pinned, (nuint)values.Length);
                     GC.KeepAlive(mode);
                     return status.ToFin(mode.Id, unit);

@@ -20,7 +20,12 @@ internal import Keyboard
         EventMonitor(NSEvent.addGlobalMonitorForEvents(matching: mask) { event in MainActor.assumeIsolated { handler(event) } })
     }
 
-    package func cancel() { token.take().map(NSEvent.removeMonitor) }
+    package func cancel() {
+        switch token.take() {
+        case let active?: NSEvent.removeMonitor(active)
+        case nil: break
+        }
+    }
 
     static func escape(in window: NSWindow, since timestamp: TimeInterval, cancel: @escaping @MainActor () -> Bool) -> EventMonitor {
         local(matching: .keyDown) { [weak window] event in

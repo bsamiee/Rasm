@@ -72,9 +72,9 @@ const Scopes = {
                 : object.properties.reduceRight<ESTree.Node | null | undefined>((later, field) => {
                       const key = Nodes.key(field);
                       const inherited = key === '__proto__' && field.type === 'Property' && !field.computed && !field.shorthand && !field.method;
-                      const value = key === name && field.type === 'Property' && field.kind === 'init' ? field.value : undefined;
+                      const supplied = key === name && field.type === 'Property' && field.kind === 'init' ? field.value : undefined;
                       const missing = key !== undefined && key !== name && !inherited;
-                      const own = missing ? null : value;
+                      const own = missing ? null : supplied;
                       const result = later === null && field.type === 'SpreadElement' ? read(field.argument, new Set([...seen, object])) : own;
                       return later === null ? result : later;
                   }, null);

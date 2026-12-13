@@ -1,7 +1,7 @@
 public import AppIntents
+internal import Desktop
 internal import Foundation
 internal import Tagged
-internal import Desktop
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,19 +12,7 @@ public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
     public static let defaultQuery = WindowCommandEntityQuery()
 
     public static let catalog: [Self] =
-        PlacementPreset.allCases.map { preset in
-            let title =
-                switch preset {
-                case .topLeft: "Top Left Quarter"
-                case .topRight: "Top Right Quarter"
-                case .bottomLeft: "Bottom Left Quarter"
-                case .bottomRight: "Bottom Right Quarter"
-                case .macOSCenter: "macOS Center"
-                case .fill: "Fill Empty Space"
-                default: preset.rawValue.replacingOccurrences(of: "-", with: " ").capitalized
-                }
-            return Self(id: preset.rawValue, title: title, command: preset.command)
-        } + [
+        PlacementPreset.catalog.map { entry in Self(id: entry.id, title: entry.title, command: entry.preset.command) } + [
             Self(id: "stash-left", title: "Stash Left", command: .stash(edge: .left)), Self(id: "stash-right", title: "Stash Right", command: .stash(edge: .right)),
             Self(id: "unstash-left", title: "Unstash Left", command: .unstash(edge: .left)), Self(id: "unstash-right", title: "Unstash Right", command: .unstash(edge: .right)),
             Self(id: "tile-promote", title: "Promote Tiled Window", command: .tilePromote), Self(id: "tile-toggle-float", title: "Toggle Float", command: .tileToggleFloat),
@@ -52,7 +40,9 @@ public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
 public struct WindowCommandEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     public init() {}
 
-    public func entities(for identifiers: [WindowCommandEntity.ID]) -> [WindowCommandEntity] { WindowCommandEntity.catalog.filter { [wanted = Set(identifiers)] entity in wanted.contains(entity.id) } }
+    public func entities(for identifiers: [WindowCommandEntity.ID]) -> [WindowCommandEntity] {
+        WindowCommandEntity.catalog.filter { [wanted = Set(identifiers)] entity in wanted.contains(entity.id) }
+    }
 
     public func entities(matching string: String) -> [WindowCommandEntity] {
         WindowCommandEntity.catalog.filter { [needle = string.trimmingCharacters(in: .whitespacesAndNewlines)] entity in
@@ -80,12 +70,12 @@ public struct PlaceWindowIntent: AppIntent {
 
     public init(command: WindowCommandEntity, windowID: Int? = nil) { (self.command, self.windowID) = (command, windowID) }
 
-    public func perform() async throws(ControlError) -> some IntentResult {
+    public func perform() async throws(WindowControlError) -> some IntentResult {
         let target: WindowTarget =
-            try windowID.map { identifier throws(ControlError) in
+            try windowID.map { identifier throws(WindowControlError) in
                 switch WindowSnapshot.ID(exactly: identifier) {
                 case let id?: .window(id: id)
-                case nil: throw ControlError(.unknownTarget("window:\(identifier)"))
+                case nil: throw WindowControlError(.unknownTarget("window:\(identifier)"))
                 }
             } ?? .focused
         _ = try await controller.execute(command.command, target: target)
@@ -105,7 +95,7 @@ public struct ApplyWorkspaceLayoutIntent: AppIntent {
 
     public init(layoutName: String) { self.layoutName = layoutName }
 
-    public func perform() async throws(ControlError) -> some IntentResult {
+    public func perform() async throws(WindowControlError) -> some IntentResult {
         _ = try await controller.execute(.workspace(action: .applyNamed(name: layoutName)))
         return .result()
     }
@@ -122,7 +112,7 @@ public struct CaptureWorkspaceLayoutIntent: AppIntent {
 
     public init() {}
 
-    public func perform() async throws(ControlError) -> some IntentResult {
+    public func perform() async throws(WindowControlError) -> some IntentResult {
         _ = try await controller.execute(.workspace(action: .capture(named: layoutName, reviewing: review)))
         return .result()
     }
@@ -140,7 +130,7 @@ public struct SwitchWorkspaceIntent: AppIntent {
 
     public init(workspaceSlot: Int) { self.workspaceSlot = workspaceSlot }
 
-    public func perform() async throws(ControlError) -> some IntentResult {
+    public func perform() async throws(WindowControlError) -> some IntentResult {
         _ = try await controller.execute(.workspace(action: .switchTo(slot: .init(rawValue: workspaceSlot))))
         return .result()
     }

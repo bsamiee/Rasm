@@ -25,8 +25,7 @@ public abstract partial record Thumbnail {
                 + linework.Lines.CurveShapes.Filter(static points => points.Count > 1).Map(static points => (Closed: false, Points: points))
                 + linework.Lines.TextSurfaceShapes.Filter(static points => points.Count > 1).Map(static points => (Closed: true, Points: points))),
             hatching: static (at, hatching) => {
-                if (hatching.Lines.IsEmpty)
-                {
+                if (hatching.Lines.IsEmpty) {
                     at.Graphics.FillRectangle(at.Color, at.Bounds);
                     return;
                 }

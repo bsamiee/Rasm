@@ -68,21 +68,39 @@ extension Notice {
     ) { self.init(title: title, message: message, severity: severity, image: image, details: details, progress: progress.map { $0.value.map(Progress.fraction) ?? .indeterminate }, action: action) }
 }
 
+public struct NoticeMetrics: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var overlayMaxWidth: CGFloat
+    public var automaticTimeout: Duration
+    public var slideOffset: CGFloat
+
+    public init(overlayMaxWidth: CGFloat = 360, automaticTimeout: Duration = .seconds(4), slideOffset: CGFloat = MotionScale.defaultSlideFadeOffset) {
+        self.overlayMaxWidth = overlayMaxWidth.isFinite && overlayMaxWidth > 0 ? overlayMaxWidth : 360
+        self.automaticTimeout = max(.zero, automaticTimeout)
+        self.slideOffset = slideOffset.isFinite && slideOffset >= 0 ? slideOffset : MotionScale.defaultSlideFadeOffset
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var noticeMetrics: NoticeMetrics = .standard }
 
 extension OverlayController {
     @discardableResult public func presentNotice(
-        _ notice: Notice, replacing previous: OverlayHandle<Void>? = nil, lane: OverlayLane = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true
+        _ notice: Notice, replacing previous: OverlayHandle<Void>? = nil, lane: OverlayLane = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
     ) -> OverlayHandle<Void> {
+        let defaults = metrics ?? .standard
         let timeout: Duration? =
             switch (lifetime, notice.severity, notice.details, notice.progress, notice.action) {
             case (.after(let duration), _, _, _, _): duration
-            case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil): .seconds(4)
+            case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil): defaults.automaticTimeout
             case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
             }
         let descriptor = OverlayDescriptor<Void>(
-            lane: lane, priority: notice.severity.traits.priority, timeout: timeout, transition: .slide(edge: .bottom, offset: 12), announcement: announces ? notice.announcement : nil)
-        return present(descriptor, replacing: previous) { NoticeBanner(notice: notice, presentation: .overlay).frame(maxWidth: 360).padding() }
+            lane: lane, priority: notice.severity.traits.priority, timeout: timeout, transition: .slide(edge: .bottom, offset: defaults.slideOffset),
+            announcement: announces ? notice.announcement : nil)
+        return present(descriptor, replacing: previous) { NoticeOverlayContainer(notice: notice, maxWidth: metrics?.overlayMaxWidth) }
     }
 }
 
@@ -169,3 +187,13 @@ public struct NoticeBanner: View {
 }
 
 extension NoticeBanner { public init(_ notice: Notice, onDismiss: (@MainActor () -> Void)? = nil) { self.init(notice: notice, presentation: .inline(onDismiss: onDismiss)) } }
+
+private struct NoticeOverlayContainer: View {
+    let notice: Notice
+    let maxWidth: CGFloat?
+
+    @Environment(\.theme) private var theme
+    @Environment(\.noticeMetrics) private var metrics
+
+    var body: some View { NoticeBanner(notice: notice, presentation: .overlay).frame(maxWidth: maxWidth ?? metrics.overlayMaxWidth).padding(theme.spacing.contentPadding) }
+}

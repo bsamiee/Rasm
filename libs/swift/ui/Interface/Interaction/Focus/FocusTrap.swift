@@ -116,7 +116,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
             case (false, _):
                 let target = restoresFocus ? removed.view : nil
                 return switch (removed.window, target) {
-                case let (window?, view?) where Self.canRestore(view, in: window, requireKeyWindow: requireKeyWindow): window.makeFirstResponder(view)
+                case (let window?, let view?) where Self.canRestore(view, in: window, requireKeyWindow: requireKeyWindow): window.makeFirstResponder(view)
                 default: false
                 }
             }
@@ -314,8 +314,10 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
         func deactivate() {
             let ending = activation.take()
             ending?.input.removeTrap(self)
-            guard let id = ending?.restoreID else { return }
-            _ = stack?.pop(id: id, restoresFocus: allowsRestoration(), requireKeyWindow: false)
+            switch ending?.restoreID {
+            case let id?: _ = stack?.pop(id: id, restoresFocus: allowsRestoration(), requireKeyWindow: false)
+            case nil: break
+            }
         }
     }
 }

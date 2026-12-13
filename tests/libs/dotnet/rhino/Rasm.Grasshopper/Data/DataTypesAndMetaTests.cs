@@ -1,6 +1,8 @@
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
+using Grasshopper2.Types.Assistant;
 using Grasshopper2.Types.Conversion;
+using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Data;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
@@ -64,4 +66,21 @@ public sealed class DataTypesAndMetaTests {
         Assert.Equal(Seq((true, 0), (true, 1), (true, 2), (true, int.MaxValue)), rounded);
         Assert.False(overflow);
     }
+
+    // --- [PERSISTENCE]
+
+    [Fact]
+    public async Task VersionAssistantRestoresAnArchivedKeyAndRejectsZeroAndMissingKeys() => await RhinoHost.RunAsync((DataTypes.Value<OutputVersion, int, Fault<RhinoReason>>() >> IO.lift(static () => {
+        ITypeAssistant<OutputVersion>? assistant = TypeAssistantServer.Find<OutputVersion>();
+        Assert.NotNull(assistant);
+        Node archive = Node.Create(nameof(OutputVersion));
+        Assert.True(assistant.Write(archive, "Version", OutputVersion.Validated(37).ThrowIfFail()));
+        archive.Integer32("Invalid", 0);
+        GrasshopperIO.IReader read = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
+        Assert.Equal(37, read.Integer32("Version"));
+        Assert.True(assistant.Read(read, "Version", out OutputVersion restored));
+        Assert.Equal(37, (int)restored);
+        Assert.False(assistant.Read(read, "Invalid", out _));
+        Assert.False(assistant.Read(read, "Missing", out _));
+    })).OnUiThread());
 }

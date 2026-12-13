@@ -21,6 +21,27 @@ struct MainThreadStallSample: Equatable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct MainThreadWatchdog: Sendable {
+    // --- [CONFIGURATION]
+
+    struct Configuration: Equatable, Sendable {
+        static let defaultInterval: Duration = .milliseconds(250)
+        static let defaultThreshold: Duration = .milliseconds(500)
+        static let defaultCapacity = 8
+        static let defaultMaxFrames = 64
+
+        var interval: Duration
+        var threshold: Duration
+        var capacity: Int
+        var maxFrames: Int
+
+        init(interval: Duration = Self.defaultInterval, threshold: Duration = Self.defaultThreshold, capacity: Int = Self.defaultCapacity, maxFrames: Int = Self.defaultMaxFrames) {
+            self.interval = max(.nanoseconds(1), interval)
+            self.threshold = max(.zero, threshold)
+            self.capacity = max(1, capacity)
+            self.maxFrames = max(0, maxFrames)
+        }
+    }
+
     // --- [STATE]
 
     let interval: Duration
@@ -31,17 +52,32 @@ struct MainThreadWatchdog: Sendable {
     let sampler: @Sendable (UInt32) -> [StackFrame]
 
     init(
-        interval: Duration = .milliseconds(250), threshold: Duration = .milliseconds(500), capacity: Int = 8,
+        configuration: Configuration = .init(),
         ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
-        sampler: @escaping @Sendable (UInt32) -> [StackFrame] = { thread in Self.sampleThread(thread) }
+        sampler: (@Sendable (UInt32) -> [StackFrame])? = nil
     ) {
-        (self.interval, self.threshold, self.capacity, self.ping, self.sampler) = (max(.nanoseconds(1), interval), max(.zero, threshold), max(1, capacity), ping, sampler)
+        let maxFrames = configuration.maxFrames
+        (interval, threshold, capacity, self.ping) = (configuration.interval, configuration.threshold, configuration.capacity, ping)
+        self.sampler = sampler ?? { thread in Self.sampleThread(thread, maxFrames: maxFrames) }
         mainThread = pthread_main_np() == 1 ? unsafe pthread_mach_thread_np(pthread_self()) : 0
+    }
+
+    init(
+        interval: Duration = Configuration.defaultInterval,
+        threshold: Duration = Configuration.defaultThreshold,
+        capacity: Int = Configuration.defaultCapacity,
+        maxFrames: Int = Configuration.defaultMaxFrames,
+        ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
+        sampler: (@Sendable (UInt32) -> [StackFrame])? = nil
+    ) {
+        self.init(configuration: Configuration(interval: interval, threshold: threshold, capacity: capacity, maxFrames: maxFrames), ping: ping, sampler: sampler)
     }
 
     // --- [MONITORING]
 
     private static let queue = DispatchSerialQueue(label: String(reflecting: Self.self), qos: .userInitiated)
+    private static let pointerAuthenticationMask: UInt64 = 0x0000_7FFF_FFFF_FFFF
+    private static let maximumFrameLimit = 128
 
     func samples<C: Clock<Duration> & Sendable>(clock: C = SuspendingClock()) -> AsyncStream<MainThreadStallSample> {
         let (stream, continuation) = AsyncStream.makeStream(of: MainThreadStallSample.self, bufferingPolicy: .bufferingNewest(capacity))
@@ -62,7 +98,8 @@ struct MainThreadWatchdog: Sendable {
                     case (true, _?): []
                     case (false, _): nil
                     }
-                _ = frames.map { frames in continuation.yield(MainThreadStallSample(observedLatency: latency, threshold: threshold, frames: frames)) }
+                let emit: (() -> Void)? = frames.map { frames in { continuation.yield(MainThreadStallSample(observedLatency: latency, threshold: threshold, frames: frames)) } }
+                emit?()
                 return answered.map { _ in (sent: send(at: now), reported: false) } ?? (previous.sent, previous.reported || unreported)
             }
         }
@@ -72,14 +109,14 @@ struct MainThreadWatchdog: Sendable {
 
     // --- [SAMPLING]
 
-    static func stripPointerAuthentication(_ address: UInt64) -> UInt64 { address & 0x0000_7FFF_FFFF_FFFF }
+    static func stripPointerAuthentication(_ address: UInt64) -> UInt64 { address & pointerAuthenticationMask }
 
-    static func sampleThread(_ thread: UInt32, maxFrames: Int = 64) -> [StackFrame] {
+    static func sampleThread(_ thread: UInt32, maxFrames: Int = Configuration.defaultMaxFrames) -> [StackFrame] {
         #if arch(arm64)
             var token = mach_port_t(MACH_PORT_NULL)
             var state = arm_thread_state64_t()
             var count = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
-            let (current, limit, size) = (unsafe pthread_mach_thread_np(pthread_self()), min(max(0, maxFrames), 128), mach_vm_size_t(MemoryLayout<(UInt64, UInt64)>.size))
+            let (current, limit, size) = (unsafe pthread_mach_thread_np(pthread_self()), min(max(0, maxFrames), maximumFrameLimit), mach_vm_size_t(MemoryLayout<(UInt64, UInt64)>.size))
             let suspended: mach_port_t? =
                 switch (thread, limit) {
                 case (0, _), (current, _), (_, 0): nil
@@ -107,12 +144,17 @@ struct MainThreadWatchdog: Sendable {
                 default: (0, 0)
                 }
             }
-            _ = suspended.map(thread_resume2)
+            let resume: (() -> Void)? = suspended.map { token in { _ = thread_resume2(token) } }
+            resume?()
             let returns: ArraySlice<UInt64> = chain.indices.dropFirst().map { index in chain[index].ret }.prefix { ret in ret != 0 }
             let addresses: [UInt64] = ([pc, lr == pc || lr == returns.first ? 0 : lr] + returns).filter { address in address != 0 }
             return addresses.prefix(limit).map { address in
-                var info = unsafe Dl_info()
-                _ = unsafe UnsafeRawPointer(bitPattern: UInt(address)).map { pointer in unsafe dladdr(pointer, &info) }
+                let info: Dl_info =
+                    unsafe UnsafeRawPointer(bitPattern: UInt(address)).map { pointer in
+                        var symbol = unsafe Dl_info()
+                        _ = unsafe dladdr(pointer, &symbol)
+                        return unsafe symbol
+                    } ?? unsafe Dl_info()
                 return StackFrame(
                     address: address, symbol: unsafe info.dli_sname.map { name in unsafe String(cString: name) }, image: unsafe info.dli_fname.map { path in unsafe String(cString: path) },
                     offset: unsafe info.dli_saddr.map { start in address - min(address, UInt64(UInt(bitPattern: start))) } ?? 0)

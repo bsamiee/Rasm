@@ -82,7 +82,12 @@ extension EnvironmentValues {
         rebuild()
     }
 
-    fileprivate func unregister(_ source: Namespace.ID) { registrations.removeValue(forKey: source).map { _ in rebuild() } }
+    fileprivate func unregister(_ source: Namespace.ID) {
+        switch registrations.removeValue(forKey: source) {
+        case .some: rebuild()
+        case nil: break
+        }
+    }
 
     func rebuild() {
         let ranked = registrations.values.compactMap { contribution in
@@ -182,8 +187,10 @@ extension EnvironmentValues {
 
     fileprivate func handleShortcutPriority(_ event: NSEvent, in window: NSWindow, firstResponder: NSResponder?) -> Bool {
         shortcutPriorities.values.reversed().contains { priority in
-            allowsWindowRoute(overlay: priority.overlayID)
-                && priority.view.map { view in (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor && priority.handle(event, firstResponder) } == true
+            switch priority.view {
+            case let view? where allowsWindowRoute(overlay: priority.overlayID) && (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor: priority.handle(event, firstResponder)
+            default: false
+            }
         }
     }
 
@@ -222,8 +229,7 @@ extension EnvironmentValues {
                     case let command?: try await command.action()
                     case nil: throw CancellationError()
                     }
-                }
-            ) { [weak self] outcome in self?.complete(key, outcome: outcome) }
+                }, onCompletion: { [weak self] outcome in self?.complete(key, outcome: outcome) })
             return accepted
         default: return false
         }
@@ -240,7 +246,10 @@ extension EnvironmentValues {
         switch outcome {
         case .some(.success) where registrations[key.source]?.commands.last(where: { $0.id == key.id })?.presentation.recordsRecent == true:
             recent = inventory.recording(key.id, in: recent, limit: recentLimit)
-            storage.map { UserDefaults.standard.set(recent.map(\.rawValue), forKey: $0) }
+            switch storage {
+            case let storageKey?: UserDefaults.standard.set(recent.map(\.rawValue), forKey: storageKey)
+            case nil: break
+            }
         case .some(.success), nil: break
         case .some(.failure(let error)): onFailure?(error)
         }
@@ -276,12 +285,15 @@ enum WindowCommandAdmission: Equatable {
     case keyboard
 }
 
-@MainActor @Observable fileprivate final class WindowCommands {
+@MainActor @Observable private final class WindowCommands {
     // --- [REGISTRATION]
 
     private struct Registration { weak var center: CommandCenter? }
 
-    private enum PointerSelection { case scope(ObjectIdentifier), outsideScopes }
+    private enum PointerSelection {
+        case scope(ObjectIdentifier)
+        case outsideScopes
+    }
 
     private static let registry = NSMapTable<NSWindow, WindowCommands>.weakToWeakObjects()
 
@@ -334,11 +346,9 @@ enum WindowCommandAdmission: Equatable {
     }
 
     private func close() {
-        window.map { window in
-            switch Self.registry.object(forKey: window) {
-            case let routing? where routing === self: Self.registry.removeObject(forKey: window)
-            default: break
-            }
+        switch window {
+        case let window? where Self.registry.object(forKey: window) === self: Self.registry.removeObject(forKey: window)
+        default: break
         }
         window = nil
         observation = nil
@@ -417,10 +427,10 @@ enum WindowCommandAdmission: Equatable {
             case nil: owner(at: responderBounds, among: eligible) ?? retained ?? eligible.first
             }
         switch next {
-        case let current where current === selected: break
-        default:
+        case let updated where updated !== selected:
             reset()
-            selected = next
+            selected = updated
+        default: break
         }
     }
 
@@ -433,12 +443,15 @@ enum WindowCommandAdmission: Equatable {
 
     private func followResponder() {
         let responder = FocusRestoreStack.unwrapResponder(window?.firstResponder)
-        switch observedResponder {
-        case let previous where previous === responder: break
-        default:
-            observedResponder = responder
-            owner(at: responderBounds, among: eligibleCenters).map { _ in pointerSelection = nil }
+        switch responder {
+        case let updated where updated !== observedResponder:
+            observedResponder = updated
+            switch owner(at: responderBounds, among: eligibleCenters) {
+            case .some: pointerSelection = nil
+            case nil: break
+            }
             reconcile()
+        default: break
         }
     }
 
@@ -472,7 +485,11 @@ enum WindowCommandAdmission: Equatable {
             default: break
             }
             return false
-        case .keyDown, .keyUp, .flagsChanged: return window.map { window in (event.window ?? NSApp.keyWindow) === window && window.isKeyWindow && handleKeyboard(event, in: window) } ?? false
+        case .keyDown, .keyUp, .flagsChanged:
+            switch window {
+            case let window? where (event.window ?? NSApp.keyWindow) === window && window.isKeyWindow: return handleKeyboard(event, in: window)
+            default: return false
+            }
         default: return false
         }
     }
@@ -497,9 +514,11 @@ enum WindowCommandAdmission: Equatable {
             return handleKeyDown(event, in: window, centers: centers)
         case .keyUp:
             _ = keys.updateModifiers(event)
-            keys.hardwareKey(for: event.keyCode).map { key in
+            switch keys.hardwareKey(for: event.keyCode) {
+            case let key?:
                 keys.release(key)
                 consumedKeys.remove(key)
+            case nil: break
             }
             return false
         case .flagsChanged:
@@ -521,7 +540,10 @@ enum WindowCommandAdmission: Equatable {
                 inserted
                 && (handleTextSelection(event, responder: responder) || centers.first?.handleShortcutPriority(event, in: window, firstResponder: responder) == true
                     || submit(in: centers) { inventory in physicalCommand(in: inventory) ?? logicalCommand(matching: event, in: inventory, firstResponder: responder) })
-            _ = (accepted ? code : nil).map { consumedKeys.insert($0) }
+            switch accepted ? code : nil {
+            case let key?: _ = consumedKeys.insert(key)
+            case nil: break
+            }
             return accepted
         }
     }
@@ -539,7 +561,10 @@ enum WindowCommandAdmission: Equatable {
 
     private func submit(in centers: [CommandCenter], matching: (CommandInventory) -> CommandID?) -> Bool {
         let match = centers.firstNonNil { center -> (CommandCenter, CommandID)? in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil } }
-        return match.map { center, id in center.submitFromWindow(id) } ?? false
+        return switch match {
+        case let matched?: matched.0.submitFromWindow(matched.1)
+        case nil: false
+        }
     }
 
     private func physicalCommand(in inventory: CommandInventory, gained side: NSEvent.ModifierFlags? = nil) -> CommandID? {
@@ -582,14 +607,18 @@ enum WindowCommandAdmission: Equatable {
     }
 
     private func reconcile(_ center: CommandCenter) {
-        let next = (isMounted ? window : nil).map(WindowCommands.mounted(in:))
-        switch routing {
-        case let current where current === next: break
-        default:
+        let next: WindowCommands? =
+            switch isMounted ? window : nil {
+            case let attached?: WindowCommands.mounted(in: attached)
+            case nil: nil
+            }
+        switch next {
+        case let updated where updated !== routing:
             let id = ObjectIdentifier(self)
             routing?.unregister(id)
-            routing = next
-            next?.register(center, for: id)
+            routing = updated
+            updated?.register(center, for: id)
+        default: break
         }
     }
 }
@@ -709,15 +738,18 @@ private struct CommandSection: ViewModifier {
 
     private func install(_ next: CommandContribution?) {
         let previous = registered
-        switch previous {
-        case next: break
-        default:
-            registered = next
+        switch next {
+        case let updated where updated != previous:
+            registered = updated
             switch previous {
-            case let old? where old.center !== next?.center || old.source != next?.source: old.center?.unregister(old.source)
+            case let old? where old.center !== updated?.center || old.source != updated?.source: old.center?.unregister(old.source)
             default: break
             }
-            next.map { contribution in contribution.center?.register(contribution) }
+            switch updated {
+            case let contribution?: contribution.center?.register(contribution)
+            case nil: break
+            }
+        default: break
         }
     }
 }

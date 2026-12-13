@@ -17,7 +17,7 @@ const spectrum = { canvas: { width: 20, height: 20 }, padding: 1, stroke: { widt
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Version = Schema.SemVerFromString.check(Schema.makeFilter((version) => !(SemVer.isPrerelease(version) || SemVer.hasBuild(version)), { expected: 'major.minor.patch' }));
+const Version = Schema.SemVerFromString.check(Schema.makeFilter((version) => !SemVer.isPrerelease(version) && !SemVer.hasBuild(version), { expected: 'major.minor.patch' }));
 const Flag = Schema.optionalKey(Schema.Boolean);
 const Size = Schema.optionalKey(Schema.Struct({ width: Schema.Finite, height: Schema.Finite }));
 const Side = Schema.Int.check(Schema.isGreaterThan(0));

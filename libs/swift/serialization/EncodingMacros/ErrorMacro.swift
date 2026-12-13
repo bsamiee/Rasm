@@ -12,15 +12,14 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
     ) throws(DiagnosticsError) -> [DeclSyntax] { try errorStorageMembers(macro: "@DomainError", of: attribute, on: declaration, in: context) }
 
     public static func expansion(
-        of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingAttributesFor member: some DeclSyntaxProtocol, in _: some MacroExpansionContext
+        of attribute: AttributeSyntax, attachedTo _: some DeclGroupSyntax, providingAttributesFor member: some DeclSyntaxProtocol, in _: some MacroExpansionContext
     ) throws(DiagnosticsError) -> [AttributeSyntax] {
         switch (statusCodeArgument(of: attribute), member.as(EnumDeclSyntax.self)) {
         case (.none, let reasonEnum?) where unescape(reasonEnum.name) == "Reason":
             let existing = reasonEnum.attributes.compactMap { $0.as(AttributeSyntax.self) }.first { nominalName(of: $0.attributeName) == "ErrorReason" }
             let explicitTag = attribute.argument(named: "tag")
             return switch (existing, explicitTag) {
-            case (.some, .some(let tag)) where !tag.is(NilLiteralExprSyntax.self):
-                throw DiagnosticsError(refusing: attribute, "Specify the error tag in @DomainError or @ErrorReason, not both")
+            case (.some, .some(let tag)) where !tag.is(NilLiteralExprSyntax.self): throw DiagnosticsError(refusing: attribute, "Specify the error tag in @DomainError or @ErrorReason, not both")
             case (.some, _): []
             case (nil, let tag?) where !tag.is(NilLiteralExprSyntax.self): ["@ErrorReason(tag: \(tag.trimmed))"]
             case (nil, _): ["@ErrorReason"]
@@ -35,10 +34,8 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
     ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
         switch (declaration.as(StructDeclSyntax.self), statusCodeArgument(of: attribute)) {
         case (nil, _): []
-        case (.some, .some):
-            protocols.contains { nominalName(of: $0) == "StatusCode" } ? [extensionDeclaration(of: type, conformingTo: ["Encoding::StatusCode"]) {}] : []
-        case (let target?, nil):
-            try domainConformance(on: target, of: type, conformingTo: protocols, in: context)
+        case (.some, .some): protocols.contains { nominalName(of: $0) == "StatusCode" } ? [extensionDeclaration(of: type, conformingTo: ["Encoding::StatusCode"]) {}] : []
+        case (let target?, nil): try domainConformance(on: target, of: type, conformingTo: protocols, in: context)
         }
     }
 
@@ -53,9 +50,8 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
             return unescape(function.name) == "reason" && function.modifiers.contains { $0.name.tokenKind == .keyword(.static) } && parameters.count == 1
                 && parameters.first?.firstName.text == "classifying"
         }
-        let conformance: [TypeSyntax] = classifies
-            ? (requested.contains("ClassifyingError") ? ["Encoding::ClassifyingError"] : [])
-            : (requested.contains("DomainError") ? ["Encoding::DomainError"] : [])
+        let conformance: [TypeSyntax] =
+            classifies ? (requested.contains("ClassifyingError") ? ["Encoding::ClassifyingError"] : []) : (requested.contains("DomainError") ? ["Encoding::DomainError"] : [])
         return conformance.isEmpty ? [] : [extensionDeclaration(of: type, conformingTo: conformance) {}]
     }
 }
@@ -79,8 +75,7 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
         try validate(
             collisionDiagnostics(
                 in: nodes, keyedBy: { unescape($0.name) },
-                diagnose: { entry, name in Diagnostic(node: entry.name, message: MacroExpansionErrorMessage("Duplicate or overloaded case '\(name)' is not supported by @ErrorReason")) }),
-            in: context)
+                diagnose: { entry, name in Diagnostic(node: entry.name, message: MacroExpansionErrorMessage("Duplicate or overloaded case '\(name)' is not supported by @ErrorReason")) }), in: context)
 
         let overrides = analysis.members.flatMap { node in
             node.projecting { member -> [PatternBindingSyntax] in
@@ -145,10 +140,12 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
             members.map { MemberBlockItemSyntax(decl: $0) }
         }
         let equatable: [ExtensionDeclSyntax] =
-            !requested.contains("Equatable") ? []
-            : customEquality ? [extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"]) {}]
-            : analysis.genericNames.isEmpty ? []
-            : [extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"], whereClause: whereClause(for: payloads, conformingTo: "Swift::Equatable", on: analysis)) {}]
+            !requested.contains("Equatable")
+            ? []
+            : customEquality
+                ? [extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"]) {}]
+                : analysis.genericNames.isEmpty
+                    ? [] : [extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"], whereClause: whereClause(for: payloads, conformingTo: "Swift::Equatable", on: analysis)) {}]
         return [reason] + equatable
     }
 
@@ -211,9 +208,7 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
     }
 }
 
-private func statusCodeArgument(of attribute: AttributeSyntax) -> ExprSyntax? {
-    attribute.arguments?.as(LabeledExprListSyntax.self)?.first.flatMap { $0.label == nil ? $0.expression : nil }
-}
+private func statusCodeArgument(of attribute: AttributeSyntax) -> ExprSyntax? { attribute.arguments?.as(LabeledExprListSyntax.self)?.first.flatMap { $0.label == nil ? $0.expression : nil } }
 
 private func errorStorageMembers(macro: String, of attribute: AttributeSyntax, on declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) -> [DeclSyntax] {
     let structDecl =

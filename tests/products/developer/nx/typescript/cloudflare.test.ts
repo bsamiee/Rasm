@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { loadConfig } from '@cloudflare/config';
 import plugin from '@rasm/nx-typescript';
 import { typegen } from '@rasm/nx-typescript/executors/typegen/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Option, Record } from 'effect';
@@ -40,7 +41,11 @@ describe('Worker binding type generation', () => {
         const graph = await workspace.install(CONFIG_MANIFEST).write(EDGE).graph(plugin);
 
         const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
-        const reported = [...dependencies].map((at) => relative(workspace.root, at)).filter((at) => !(at.startsWith('..') || at.includes('node_modules')));
+        const reported = dependencies
+            .values()
+            .map((at) => relative(workspace.root, at))
+            .filter(NxWorkspace.isWorkspacePath)
+            .toArray();
         const { external, files } = await workspace.planned({ graph: { ...graph, externalNodes: EXTERNALS }, project: 'edge', target: 'typegen' });
         const hashed = new Set(files);
 

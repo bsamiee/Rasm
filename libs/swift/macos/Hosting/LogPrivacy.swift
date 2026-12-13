@@ -1,8 +1,8 @@
-package import Logging
+public import Logging
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum LogPrivacy: Int64, Logger.MetadataValueAttributes.Attribute {
+public enum LogPrivacy: Int64, Logger.MetadataValueAttributes.Attribute {
     case `private`
     case `public`
 
@@ -18,5 +18,5 @@ package enum LogPrivacy: Int64, Logger.MetadataValueAttributes.Attribute {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Logger.MetadataValue.StringInterpolation {
-    package mutating func appendInterpolation(_ value: some Any, privacy: LogPrivacy) { appendInterpolation(value) { attributes in attributes[LogPrivacy.self] = privacy } }
+    public mutating func appendInterpolation(_ value: some Any, privacy: LogPrivacy) { appendInterpolation(value) { attributes in attributes[LogPrivacy.self] = privacy } }
 }

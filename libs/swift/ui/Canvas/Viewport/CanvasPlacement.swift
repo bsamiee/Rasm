@@ -1,6 +1,5 @@
 public import CoreGraphics
 internal import Desktop
-internal import Encoding
 public import Foundation
 internal import Interface
 public import SwiftUI
@@ -21,7 +20,10 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
     private let viewportRadii: ClosedRange<CGFloat>
     private let switchingDistance: CGFloat
 
-    public init?(targets: [ID: CGPoint], excluding movingID: ID, viewportRadii: ClosedRange<CGFloat> = 8...12, switchingDistance: CGFloat = 2) {
+    public init?(
+        targets: [ID: CGPoint], excluding movingID: ID, viewportRadii: ClosedRange<CGFloat> = CanvasStyle.defaultSnappingViewportRadii,
+        switchingDistance: CGFloat = CanvasStyle.defaultSnappingSwitchingDistance
+    ) {
         switch viewportRadii {
         case let radii where radii.lowerBound >= 0 && radii.upperBound.isFinite && switchingDistance.isFinite && switchingDistance >= 0:
             self.targets = targets.filter { entry in entry.key != movingID && entry.value.isFinite }
@@ -31,7 +33,7 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
         }
     }
 
-    package func target(near point: CGPoint, in transform: CGAffineTransform, retaining lockedID: ID?) -> [ID: CGPoint].Element? {
+    func target(near point: CGPoint, in transform: CGAffineTransform, retaining lockedID: ID?) -> [ID: CGPoint].Element? {
         func candidate(_ id: ID, _ target: CGPoint) -> (id: ID, target: CGPoint, distance: CGFloat)? {
             let projected = target.applying(transform)
             let distance = hypot(projected.x - point.x, projected.y - point.y)
@@ -94,7 +96,7 @@ extension View {
     public func canvasPlacement(_ placement: CanvasPlacement) -> some View { modifier(CanvasPlacementModifier(placement: placement)) }
 
     public func canvasPlacement<Handle: View, ID: Comparable & Hashable & Sendable>(
-        _ position: Binding<CGPoint>, handleAccessibilityLabel: LocalizedStringResource, anchor: UnitPoint = .topLeading, isDragEnabled: Bool = true, keyboardStep: CGFloat = 1,
+        _ position: Binding<CGPoint>, handleAccessibilityLabel: LocalizedStringResource, anchor: UnitPoint = .topLeading, isDragEnabled: Bool = true, keyboardStep: CGFloat? = nil,
         handleAlignment: Alignment = .topTrailing, snapping: CanvasPointSnapping<ID>? = Optional<CanvasPointSnapping<UUID>>.none, @ContentBuilder handle: () -> Handle
     ) -> some View {
         modifier(
@@ -126,21 +128,24 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     @Binding var position: CGPoint
     let anchor: UnitPoint
     let isDragEnabled: Bool
-    let keyboardStep: CGFloat
+    let keyboardStep: CGFloat?
     let handleAlignment: Alignment
     let handleAccessibilityLabel: LocalizedStringResource
     let snapping: CanvasPointSnapping<ID>?
     let handle: Handle
     @Environment(\.canvasPlacementViewport) private var viewport
+    @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var handleFocused: Bool
     @State private var drag: CanvasPlacementDrag<ID>?
 
     // --- [PRESENTATION]
 
+    private var resolvedKeyboardStep: CGFloat { keyboardStep ?? canvasStyle.keyboardNudgeStep }
+
     private var canMove: Bool { isEnabled && isDragEnabled && viewport != nil && position.isFinite }
 
-    private var canNudge: Bool { canMove && drag == nil && keyboardStep.isFinite && keyboardStep > 0 }
+    private var canNudge: Bool { canMove && drag == nil && resolvedKeyboardStep.isFinite && resolvedKeyboardStep > 0 }
 
     private var activeDrag: CanvasPlacementDrag<ID>? { canMove && drag?.origin == position ? drag : nil }
 
@@ -156,7 +161,8 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
 
     private var movementHandle: some View {
         handle.contentShape(.interaction, Rectangle()).focusable(canMove, interactions: .edit).focused($handleFocused).pointerDrag(
-            Drag.Configuration(minimumDistance: 0, isCancellableByScrollGesture: true, cancelsOnEscape: true), coordinateSpace: .canvasViewport, isEnabled: canMove, onTransition: handleDragTransition
+            Drag.Configuration(minimumDistance: canvasStyle.handleDragMinimumDistance, isCancellableByScrollGesture: true, cancelsOnEscape: true), coordinateSpace: .canvasViewport, isEnabled: canMove,
+            onTransition: handleDragTransition
         ).onKeyPress(keys: Set(Self.nudges.map(\.key))) { press in
             switch (press.modifiers.isEmpty, Self.nudges.first { nudge in nudge.key == press.key }) {
             case (true, let command?) where nudge(by: command.direction): .handled
@@ -167,7 +173,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
             case (true, _):
                 ForEach(Self.nudges, id: \.key) { command in
                     Button {
-                        _ = nudge(by: command.direction)
+                        nudge(by: command.direction)
                     } label: {
                         command.label
                     }
@@ -201,8 +207,11 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
                 }
             case (let context?, .ended, let sample?, let current?):
                 let destination = current.projecting(at: sample.location, in: context).point(in: context)
-                _ = drag.take()
-                _ = destination.map(commit)
+                drag = nil
+                switch destination {
+                case let point?: commit(point)
+                case nil: break
+                }
             case (_, .ended, _, _), (_, .cancelled, _, _), (nil, _, _, _): drag = nil
             default: break
             }
@@ -216,17 +225,18 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         ]
     }
 
-    private func nudge(by direction: CGSize) -> Bool {
+    @discardableResult private func nudge(by direction: CGSize) -> Bool {
         switch viewport {
         case let viewport? where canNudge:
+            let step = resolvedKeyboardStep
             let inverse = CGAffineTransform(scaleX: 1 / viewport.scale, y: 1 / viewport.scale).rotated(by: -viewport.rotation.radians)
-            let delta = CGSize(width: direction.width * keyboardStep, height: direction.height * keyboardStep).applying(inverse)
+            let delta = CGSize(width: direction.width * step, height: direction.height * step).applying(inverse)
             return commit(CGPoint(x: position.x + delta.width, y: position.y + delta.height))
         default: return false
         }
     }
 
-    private func commit(_ destination: CGPoint) -> Bool {
+    @discardableResult private func commit(_ destination: CGPoint) -> Bool {
         switch destination {
         case let point where point.isFinite && point != position:
             position = point
@@ -252,7 +262,7 @@ struct CanvasPlacementLayout: Layout {
                 let center = CGPoint(x: worldBounds.midX, y: worldBounds.midY).applying(transform)
                 let scaledSize = CGSize(width: worldBounds.width * viewport.scale, height: worldBounds.height * viewport.scale)
                 switch (center, scaledSize) {
-                case let (center, size) where center.isFinite && size.isFinite: subview.place(at: center, anchor: .center, proposal: ProposedViewSize(size))
+                case (let center, let size) where center.isFinite && size.isFinite: subview.place(at: center, anchor: .center, proposal: ProposedViewSize(size))
                 default: break
                 }
             case .point(let worldPoint, let anchor):

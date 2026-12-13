@@ -35,7 +35,8 @@
             "hidden": true,
             "environment": {
                 "CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*$env{CLANG_TIDY_MODE}",
-                "CLANG_TIDY_MODE": ""
+                "CLANG_TIDY_MODE": "",
+                "CLANGD_FLAGS": "--query-driver"
             },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",

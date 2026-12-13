@@ -11,7 +11,7 @@ Cases, each named by its option:
 - `startingStyleDiscrete` -> `@starting-style` on an element transitioning `display`, `overlay`, or `content-visibility` without `allow-discrete`
 - `scrollStateWithoutContainer` -> unnamed `@container scroll-state()` query with no `container-type: scroll-state` in reach
 
-Isolating declarations are `filter`, `mask`, `clip-path`, `mix-blend-mode`, `opacity` below 1, opacity fades, and `will-change` or `contain` layer hints. On a `::before` or `::after` pseudo-element of the enclosing rule, they leave the blur unreported.
+Backdrop roots include active `filter`, `mask`, `clip-path`, `backdrop-filter`, `mix-blend-mode`, opacity below 1, and `will-change` naming those properties. Nested selectors must target descendants of the backdrop root. [Backdrop roots](https://drafts.csswg.org/filter-effects-2/#BackdropRoot)
 
 Reach covers the stylesheet and its Stylelint `referenceFiles`.
 

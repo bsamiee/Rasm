@@ -52,8 +52,8 @@ public enum IOPolicy: Hashable, Sendable {
         switch self {
         case .disk(let priority): (IOPOL_TYPE_DISK, .thread, priority.value)
         case .updatesAccessTimes(let updates): (IOPOL_TYPE_VFS_ATIME_UPDATES, .thread, updates ? IOPOL_ATIME_UPDATES_DEFAULT : IOPOL_ATIME_UPDATES_OFF)
-        case .materializesDatalessFiles(true?): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, .thread, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
-        case .materializesDatalessFiles(false?): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, .thread, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+        case .materializesDatalessFiles(let materialize?):
+            (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, .thread, materialize ? IOPOL_MATERIALIZE_DATALESS_FILES_ON : IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
         case .materializesDatalessFiles(nil): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, .thread, IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT)
         case .resolvesTriggers(let resolves): (IOPOL_TYPE_VFS_TRIGGER_RESOLVE, .process, resolves ? IOPOL_VFS_TRIGGER_RESOLVE_DEFAULT : IOPOL_VFS_TRIGGER_RESOLVE_OFF)
         case .forcesNoDataVolume(let forces): (IOPOL_TYPE_VFS_STATFS_NO_DATA_VOLUME, .process, forces ? IOPOL_VFS_STATFS_FORCE_NO_DATA_VOLUME : IOPOL_VFS_STATFS_NO_DATA_VOLUME_DEFAULT)
@@ -86,10 +86,9 @@ extension IOPolicy.Scope {
         case .thread: return try operation()
         case .process:
             var thread: UInt64 = 0
-            switch unsafe pthread_threadid_np(nil, &thread) {
-            case 0: break
-            case let status: throw Errno(rawValue: status)
-            }
+            let status = unsafe pthread_threadid_np(nil, &thread)
+            let identity: Result<Void, Errno> = status == 0 ? .success(()) : .failure(Errno(rawValue: status))
+            try identity.get()
             let reservation: (() -> Void)? = try processPolicyOwner.withLock { owner throws(Errno) in
                 switch owner {
                 case nil:

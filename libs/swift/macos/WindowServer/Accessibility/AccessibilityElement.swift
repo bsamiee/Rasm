@@ -230,7 +230,7 @@ public struct AccessibilityElement: Identifiable, Hashable, Sendable {
 extension [NSAccessibility.Attribute: AttributeValue] {
     package var frame: CGRect? {
         switch (self[.position]?.point, self[.size]?.size) {
-        case let (origin?, size?): CGRect(origin: origin, size: size)
+        case (let origin?, let size?): CGRect(origin: origin, size: size)
         case (_, _): nil
         }
     }
@@ -376,9 +376,9 @@ extension AXUIElement {
         sequence(first: (link: Result<AXUIElement, WindowServerError>.success(self), seen: Set([self]))) { prior in
             let read = prior.link[case: \.success].map { element in element.rawAttribute(.parent) }
             return switch (read?.answer, read?.value.flatMap(Self.decode)) {
-            case let (.success?, parent?) where !prior.seen.contains(parent): (.success(parent), prior.seen.union([parent]))
+            case (.success?, let parent?) where !prior.seen.contains(parent): (.success(parent), prior.seen.union([parent]))
             case (.success, _), (.attributeUnsupported, _), (.noValue, _), (nil, _): nil
-            case let (refused?, _): (.failure(WindowServerError(refused)), prior.seen)
+            case (let refused?, _): (.failure(WindowServerError(refused)), prior.seen)
             }
         }.prefix(Self.maxAncestorDepth + 1).lazy.map(\.link)
     }

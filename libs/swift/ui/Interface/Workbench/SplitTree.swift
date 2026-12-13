@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import Desktop
 internal import Encoding
@@ -20,7 +21,7 @@ public enum SplitPlacement: Hashable, Codable, CaseIterable, Sendable {
         }
     }
 
-    public var placesTargetFirst: Bool {
+    fileprivate var placesTargetFirst: Bool {
         switch self {
         case .trailing, .bottom: true
         case .leading, .top: false
@@ -116,19 +117,19 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
         fileprivate func nodes(visibleOnly: Bool = false) -> some Sequence<Self> {
             sequence(state: [self]) { pending in
-                pending.popLast().map { node in
-                    switch node {
-                    case .split(let split):
-                        switch visibleOnly ? split.collapsedBranch : nil {
-                        case .first: pending.append(split.second)
-                        case .second: pending.append(split.first)
-                        case nil:
-                            pending.append(split.second)
-                            pending.append(split.first)
-                        }
-                    case .empty, .leaf: break
+                switch pending.popLast() {
+                case .split(let split):
+                    switch visibleOnly ? split.collapsedBranch : nil {
+                    case .first: pending.append(split.second)
+                    case .second: pending.append(split.first)
+                    case nil:
+                        pending.append(split.second)
+                        pending.append(split.first)
                     }
-                    return node
+                    return .split(split)
+                case .empty: return .empty
+                case .leaf(let pane): return .leaf(pane)
+                case nil: return nil
                 }
             }
         }
@@ -145,18 +146,22 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
     public init() { self.init(admitted: .empty, zoomedPane: nil) }
 
     public init?(root: Node, zoomedPane: PaneID? = nil) {
-        var panes: Set<PaneID> = []
-        var splits: Set<UUID> = []
-        let duplicate = root.nodes().first { node in
+        let nodes = Array(root.nodes())
+        let leafIDs = nodes.compactMap { node -> PaneID? in
             switch node {
-            case .leaf(let pane): !panes.insert(pane).inserted
-            case .split(let split): !splits.insert(split.id).inserted
-            case .empty: false
+            case .leaf(let pane): pane
+            case .empty, .split: nil
             }
         }
-        switch duplicate {
-        case nil: self.init(admitted: root.fold(empty: .empty, leaf: Node.leaf) { split, first, second in split.joining(first, second) }, zoomedPane: zoomedPane)
-        case .some: return nil
+        let splitIDs = nodes.compactMap { node -> UUID? in
+            switch node {
+            case .split(let split): split.id
+            case .empty, .leaf: nil
+            }
+        }
+        switch (leafIDs.count == Set(leafIDs).count, splitIDs.count == Set(splitIDs).count) {
+        case (true, true): self.init(admitted: root.fold(empty: .empty, leaf: Node.leaf, split: { split, first, second in split.joining(first, second) }), zoomedPane: zoomedPane)
+        case (false, _), (_, false): return nil
         }
     }
 
@@ -185,12 +190,12 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
     public func path(to pane: PaneID) -> [Branch]? { root.path(to: pane) }
 
     func enclosingSplitID(of pane: PaneID) -> UUID? {
-        root.nodes().lazy.compactMap { node -> UUID? in
+        root.nodes().firstNonNil { node in
             switch node {
             case .split(let split) where split.first == .leaf(pane) || split.second == .leaf(pane): split.id
             default: nil
             }
-        }.first { _ in true }
+        }
     }
 
     public func hasSameTopology(as other: Self) -> Bool { zoomedPane == other.zoomedPane && root.hasSameTopology(as: other.root) }
@@ -228,23 +233,28 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public func resizing(splitID: UUID, ratio: Double, collapsedBranch: Branch? = nil) -> Self {
         Self(
-            admitted: root.fold(empty: .empty, leaf: Node.leaf) { split, first, second in
-                let ratio = collapsedBranch == nil ? ratio : split.ratio
-                return split.id == splitID ? .split(Split(axis: split.axis, first: first, second: second, ratio: ratio, id: splitID, collapsedBranch: collapsedBranch)) : split.joining(first, second)
-            }, zoomedPane: zoomedPane)
+            admitted: root.fold(
+                empty: .empty, leaf: Node.leaf,
+                split: { split, first, second in
+                    let ratio = collapsedBranch == nil ? ratio : split.ratio
+                    return split.id == splitID
+                        ? .split(Split(axis: split.axis, first: first, second: second, ratio: ratio, id: splitID, collapsedBranch: collapsedBranch)) : split.joining(first, second)
+                }), zoomedPane: zoomedPane)
     }
 
     func admittingCollapse(where canCollapse: (PaneID) -> Bool) -> Self {
         Self(
-            admitted: root.fold(empty: .empty, leaf: Node.leaf) { split, first, second in
-                let collapsed = split.collapsedBranch.flatMap { branch in
-                    switch branch == .first ? first : second {
-                    case .leaf(let pane) where canCollapse(pane): branch
-                    default: nil
+            admitted: root.fold(
+                empty: .empty, leaf: Node.leaf,
+                split: { split, first, second in
+                    let collapsed = split.collapsedBranch.flatMap { branch in
+                        switch branch == .first ? first : second {
+                        case .leaf(let pane) where canCollapse(pane): branch
+                        default: nil
+                        }
                     }
-                }
-                return split.joining(first, second, collapse: collapsed)
-            }, zoomedPane: zoomedPane)
+                    return split.joining(first, second, collapse: collapsed)
+                }), zoomedPane: zoomedPane)
     }
 
     public func swapping(_ firstPane: PaneID, with secondPane: PaneID) -> Self {
@@ -254,24 +264,28 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
     }
 
     public func equalized() -> Self {
-        let equalized = root.fold(empty: (Node.empty, CGSize.zero), leaf: { (Node.leaf($0), CGSize(width: 1, height: 1)) }) { split, first, second in
-            let width = split.axis == .horizontal ? first.1.width + second.1.width : max(first.1.width, second.1.width)
-            let height = split.axis == .vertical ? first.1.height + second.1.height : max(first.1.height, second.1.height)
-            let weight = CGSize(width: width, height: height)
-            let axis = split.axis.lanes.length
-            let ratio = first.1[keyPath: axis] / max(1, weight[keyPath: axis])
-            return (.split(Split(axis: split.axis, first: first.0, second: second.0, ratio: ratio, id: split.id)), weight)
-        }
+        let equalized = root.fold(
+            empty: (Node.empty, CGSize.zero), leaf: { pane in (Node.leaf(pane), CGSize(width: 1, height: 1)) },
+            split: { split, first, second in
+                let width = split.axis == .horizontal ? first.1.width + second.1.width : max(first.1.width, second.1.width)
+                let height = split.axis == .vertical ? first.1.height + second.1.height : max(first.1.height, second.1.height)
+                let weight = CGSize(width: width, height: height)
+                let axis = split.axis.lanes.length
+                let ratio = first.1[keyPath: axis] / max(1, weight[keyPath: axis])
+                return (.split(Split(axis: split.axis, first: first.0, second: second.0, ratio: ratio, id: split.id)), weight)
+            })
         return Self(admitted: equalized.0, zoomedPane: zoomedPane)
     }
 
     func revealing(_ pane: PaneID) -> Self {
-        let visible = root.fold(empty: (Node.empty, false), leaf: { (.leaf($0), $0 == pane) }) { split, first, second in
-            let contains = first.1 || second.1
-            let collapsed = (first.1 && split.collapsedBranch == .first) || (second.1 && split.collapsedBranch == .second)
-            let updated = Split(axis: split.axis, first: first.0, second: second.0, ratio: split.ratio, id: split.id, collapsedBranch: collapsed ? nil : split.collapsedBranch)
-            return (.split(updated), contains)
-        }
+        let visible = root.fold(
+            empty: (Node.empty, false), leaf: { leaf in (.leaf(leaf), leaf == pane) },
+            split: { split, first, second in
+                let contains = first.1 || second.1
+                let collapsed = (first.1 && split.collapsedBranch == .first) || (second.1 && split.collapsedBranch == .second)
+                let updated = Split(axis: split.axis, first: first.0, second: second.0, ratio: split.ratio, id: split.id, collapsedBranch: collapsed ? nil : split.collapsedBranch)
+                return (.split(updated), contains)
+            })
         return visible.1 ? Self(admitted: visible.0, zoomedPane: zoomedPane == pane ? pane : nil) : self
     }
 
@@ -355,19 +369,21 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     private static func frameEntries(node: Node, bounds: CGRect) -> some Sequence<(PaneID, CGRect)> {
         sequence(state: [(node, bounds)]) { pending in
-            pending.popLast().map { node, bounds in
-                switch node {
+            switch pending.popLast() {
+            case let entry?:
+                switch entry.0 {
                 case .split(let split):
-                    let (first, second) = split.partition(bounds)
+                    let (first, second) = split.partition(entry.1)
                     pending.append((split.second, second))
                     pending.append((split.first, first))
-                case .empty, .leaf: break
+                    return (.split(split), entry.1)
+                case .empty, .leaf: return entry
                 }
-                return (node, bounds)
+            case nil: return nil
             }
-        }.lazy.compactMap { node, bounds in
+        }.lazy.compactMap { node, rect in
             switch node {
-            case .leaf(let pane): (pane, bounds)
+            case .leaf(let pane): (pane, rect)
             case .empty, .split: nil
             }
         }
@@ -375,7 +391,14 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 }
 
 extension SplitTree.Split: Codable where PaneID: Codable {
-    private enum CodingKeys: String, CodingKey { case id, axis, ratio, first, second, collapsedBranch }
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case axis
+        case ratio
+        case first
+        case second
+        case collapsedBranch
+    }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
@@ -390,7 +413,10 @@ extension SplitTree.Split: Codable where PaneID: Codable {
 extension SplitTree.Node: Codable where PaneID: Codable {}
 
 extension SplitTree: Codable where PaneID: Codable {
-    private enum CodingKeys: String, CodingKey { case root, zoomedPane }
+    private enum CodingKeys: String, CodingKey {
+        case root
+        case zoomedPane
+    }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
@@ -425,7 +451,10 @@ public struct WorkbenchWindowState<Pane: Hashable & Sendable>: Equatable, Sendab
 }
 
 extension WorkbenchWindowState: Codable where Pane: Codable {
-    private enum CodingKeys: String, CodingKey { case tree, activePane }
+    private enum CodingKeys: String, CodingKey {
+        case tree
+        case activePane
+    }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
@@ -460,8 +489,7 @@ struct SplitTreeHistory<PaneID: Hashable & Sendable>: Equatable, Sendable {
     func admitting(_ transform: (SplitTree<PaneID>) -> SplitTree<PaneID>) -> Self {
         let admitted = transform(current)
         func admittingStack(_ stack: [SplitTree<PaneID>]) -> [SplitTree<PaneID>] {
-            let layouts = stack.map(transform) + [admitted]
-            return zip(layouts, layouts.dropFirst()).compactMap { previous, next in previous == next ? nil : previous }
+            (stack.map(transform) + [admitted]).adjacentPairs().compactMap { previous, next in previous == next ? nil : previous }
         }
         return Self(initial: admitted, maxDepth: maxDepth, undoStack: admittingStack(undoStack), redoStack: admittingStack(redoStack))
     }

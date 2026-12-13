@@ -1,9 +1,9 @@
-public import AppKit
 private import AVFoundation
-internal import Caching
+public import AppKit
+internal import Containers
 internal import CoreText
-public import DeveloperToolsSupport
 internal import Desktop
+public import DeveloperToolsSupport
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -140,18 +140,25 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
             NSBezierPath(roundedRect: column, xRadius: StatusItemGlyphMetrics.sparklineCornerRadius, yRadius: StatusItemGlyphMetrics.sparklineCornerRadius).fill()
         }
 
-        spec.stackedLines.map { lines in
+        switch spec.stackedLines {
+        case let lines?:
             let rowHeight = bounds.height * 0.5
             let font = NSFont.monospacedDigitSystemFont(ofSize: StatusItemGlyphMetrics.stackedFontSize * proportion, weight: .semibold)
             [lines.bottom, lines.top].enumerated().forEach { index, value in
                 let row = CGRect(x: bounds.minX, y: bounds.minY + CGFloat(index) * rowHeight, width: bounds.width, height: rowHeight)
                 drawText(value, font: font, ink: ink, in: row, scale: scale, context: context)
             }
+        case nil: break
         }
 
-        let statusDot: StatusItemGlyphBadge? = spec.hasStatusDot ? .dot : nil
-        statusDot.map { drawBadge($0, atBottom: true, ink: ink, in: bounds, proportion: proportion, scale: scale, context: context) }
-        spec.badge.map { drawBadge($0, atBottom: false, ink: ink, in: bounds, proportion: proportion, scale: scale, context: context) }
+        switch spec.hasStatusDot ? StatusItemGlyphBadge.dot : nil {
+        case let dot?: drawBadge(dot, atBottom: true, ink: ink, in: bounds, proportion: proportion, scale: scale, context: context)
+        case nil: break
+        }
+        switch spec.badge {
+        case let badge?: drawBadge(badge, atBottom: false, ink: ink, in: bounds, proportion: proportion, scale: scale, context: context)
+        case nil: break
+        }
     }
 
     private nonisolated static func drawBadge(_ badge: StatusItemGlyphBadge, atBottom: Bool, ink: NSColor, in bounds: CGRect, proportion: CGFloat, scale: CGFloat, context: CGContext?) {
@@ -180,11 +187,13 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
         ink.setFill()
         NSBezierPath(roundedRect: badgeRect, xRadius: badgeRect.height * 0.5, yRadius: badgeRect.height * 0.5).fill()
 
-        text.map { label in
+        switch text {
+        case let label?:
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current?.compositingOperation = .destinationOut
             drawText(label, font: font, ink: .black, in: badgeRect.insetBy(dx: labelInset, dy: 0), scale: scale, context: context)
             NSGraphicsContext.restoreGraphicsState()
+        case nil: break
         }
     }
 
@@ -195,7 +204,8 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
             let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
             let visible = CTLineGetTypographicBounds(line, nil, nil, nil) > bounds.width ? CTLineCreateTruncatedLine(line, bounds.width, .end, ellipsis) : line
-            visible.map { line in
+            switch visible {
+            case let line?:
                 let pathBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
                 let inkBounds = pathBounds.isFiniteNonEmpty ? pathBounds : CTLineGetBoundsWithOptions(line, [])
                 context.saveGState()
@@ -204,6 +214,7 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
                 context.textPosition = CGPoint(x: bounds.midX - inkBounds.midX, y: bounds.midY - inkBounds.midY).pixelAligned(scale: scale)
                 CTLineDraw(line, context)
                 context.restoreGState()
+            case nil: break
             }
         default: break
         }

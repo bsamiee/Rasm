@@ -81,7 +81,14 @@ const claudeCodePlugin = Object.assign(
                                                 chunkFileNames: posix.join(posix.dirname(Mod.hooks), '[name]-[hash].js'),
                                                 codeSplitting: {
                                                     groups: [
-                                                        { name: (id) => posix.basename(id.split('?', 1)[0] ?? id), test: /\.json(?:\?|$)/u, priority: 1 },
+                                                        {
+                                                            name: (id) => {
+                                                                const query = id.indexOf('?');
+                                                                return posix.basename(id.slice(0, query === -1 ? undefined : query));
+                                                            },
+                                                            test: /\.json(?:\?|$)/u,
+                                                            priority: 1,
+                                                        },
                                                         { name: 'library', test: new RegExp(`^(?!${RegExp.escape(join(resolve(root), sep))})`, 'u') },
                                                     ],
                                                 },

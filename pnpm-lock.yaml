@@ -267,12 +267,18 @@ catalogs:
     '@csstools/selector-resolve-nested':
       specifier: 4.0.2
       version: 4.0.2
+    '@csstools/stylelint-no-invalid-at-import-rules-when-bundling':
+      specifier: 5.0.0
+      version: 5.0.0
     '@decimalturn/toml-patch':
       specifier: 3.3.5
       version: 3.3.5
     '@double-great/stylelint-a11y':
       specifier: 3.8.4
       version: 3.8.4
+    '@e18e/eslint-plugin':
+      specifier: 0.8.1
+      version: 0.8.1
     '@e2b/dockerfile-utils':
       specifier: 0.1.2
       version: 0.1.2
@@ -396,6 +402,9 @@ catalogs:
     '@morev/stylelint-testing-library':
       specifier: 1.2.0
       version: 1.2.0
+    '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown':
+      specifier: 4.0.0
+      version: 4.0.0
     '@myriaddreamin/typst-ts-node-compiler':
       specifier: 0.8.0-rc4
       version: 0.8.0-rc4
@@ -693,6 +702,15 @@ catalogs:
     eslint:
       specifier: 10.16.0
       version: 10.16.0
+    eslint-plugin-de-morgan:
+      specifier: 2.3.0
+      version: 2.3.0
+    eslint-plugin-playwright:
+      specifier: 2.12.2
+      version: 2.12.2
+    eslint-plugin-regexp:
+      specifier: 3.3.3
+      version: 3.3.3
     fast-png:
       specifier: 8.0.0
       version: 8.0.0
@@ -1041,9 +1059,15 @@ importers:
       '@csstools/css-syntax-patches-for-csstree':
         specifier: 'catalog:'
         version: 1.1.17(@types/css-tree@3.2.0)(css-tree@3.2.1)
+      '@csstools/stylelint-no-invalid-at-import-rules-when-bundling':
+        specifier: 'catalog:'
+        version: 5.0.0(stylelint@18.2.0(@types/css-tree@3.2.0))
       '@double-great/stylelint-a11y':
         specifier: 'catalog:'
         version: 3.8.4(stylelint@18.2.0(@types/css-tree@3.2.0))
+      '@e18e/eslint-plugin':
+        specifier: 'catalog:'
+        version: 0.8.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(oxlint@1.97.0)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -1056,6 +1080,9 @@ importers:
       '@modelcontextprotocol/conformance':
         specifier: 'catalog:'
         version: 0.2.0-alpha.12(@types/express@4.17.25)(supports-color@10.2.2)
+      '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown':
+        specifier: 'catalog:'
+        version: 4.0.0(stylelint@18.2.0(@types/css-tree@3.2.0))
       '@nx/conformance':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(@nx/js@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2))
@@ -1173,6 +1200,15 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
+      eslint-plugin-de-morgan:
+        specifier: 'catalog:'
+        version: 2.3.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
+      eslint-plugin-playwright:
+        specifier: 'catalog:'
+        version: 2.12.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
+      eslint-plugin-regexp:
+        specifier: 'catalog:'
+        version: 3.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       html-validate:
         specifier: 'catalog:'
         version: 11.28.0(vitest@5.2.0-beta.2)
@@ -8212,6 +8248,12 @@ packages:
       '@types/postcss-selector-parser':
         optional: true
 
+  '@csstools/stylelint-no-invalid-at-import-rules-when-bundling@5.0.0':
+    resolution: {integrity: sha512-pRNxa8dXbP2dbOYDMO1Mvr/xJ/30tA4lzHao4xKB37GRmB8jya3JMhR64aJrLsPVzKh/P8DjTA05k9/MPrkQAA==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      stylelint: ^18.0.0
+
   '@decimalturn/toml-patch@3.3.5':
     resolution: {integrity: sha512-wDpbuGijCxafoiTksxv8K85f/7KwRyd3+YegiwU5f3ztBZ7mr9YhA8J8wKq1lQmcXMuun2/cukTUQ5Rd+eJJ1g==}
     engines: {node: '>=16'}
@@ -8328,6 +8370,17 @@ packages:
       stylelint: '>=16.7.0'
     peerDependenciesMeta:
       '@types/stylelint':
+        optional: true
+
+  '@e18e/eslint-plugin@0.8.1':
+    resolution: {integrity: sha512-OV3T7l0r52/IglskdAuoO+BJyzsCs7AcIHpwpBMlIMO0+3RHskM2h5MuHdLuesIhSRhwCURGMKtp/XwnfXrfxg==}
+    peerDependencies:
+      eslint: ^9.0.0 || ^10.0.0
+      oxlint: ^1.72.0
+    peerDependenciesMeta:
+      eslint:
+        optional: true
+      oxlint:
         optional: true
 
   '@e2b/dockerfile-utils@0.1.2':
@@ -8838,11 +8891,7 @@ packages:
     resolution: {integrity: sha512-cuadcxVFE8sDK6iWJbs8Sn0av2Nrh2QSGQhVlBW9AaAHqHwjWsZHT8LJ4hFGPh7ASBV2deFdM7H/DPjulmh8rg==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
     peerDependencies:
-      '@types/eslint': '*'
       eslint: ^6.0.0 || ^7.0.0 || >=8.0.0
-    peerDependenciesMeta:
-      '@types/eslint':
-        optional: true
 
   '@eslint-community/regexpp@4.12.3':
     resolution: {integrity: sha512-R76UKbvsqI68DJJVTVyqFKqU98CN4+B+acxNfEA2IFarSzP0SjtKf/3+fFiXzTyv5Fj3PxLkGHe2wnVWWMxobQ==}
@@ -9521,6 +9570,11 @@ packages:
   '@morev/utils@3.15.0':
     resolution: {integrity: sha512-QkoY06KcfDV6bYKamC/iFOXfoBn+JkZbKkGS5oOSTyAXtl5aHpW/N2gWJ8tAtbhSqkj2ZZA3Fo2jJYqL5SiDLw==}
     engines: {node: '>=18'}
+
+  '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown@4.0.0':
+    resolution: {integrity: sha512-pdX1xOpL3VVGtf2764mG0wJuuQCzyYore3KdSmJ8h0NMi8yrkeqoxOOoDyAYT7EU5ublKmchQ9oPkAJJif2xZg==}
+    peerDependencies:
+      stylelint: ^18.0.0
 
   '@myriaddreamin/typst-ts-node-compiler-android-arm-eabi@0.8.0-rc4':
     resolution: {integrity: sha512-c6yf++kWaK9K+FTmXniFhdRBjtpDJKC+RXxEaty+aQ+SL0RPKG33uigZsUOty/C861x5NZWNLef6A+jDAxoZVw==}
@@ -13683,6 +13737,10 @@ packages:
   commander@2.20.3:
     resolution: {integrity: sha512-GpVkmM8vF2vQUkj2LvZmD35JxeJOLCwJ9cUkugyk2nuhbv3+mJvpLYYt+0+USMxE+oj+ey/lJEnhZw75x/OMcQ==}
 
+  comment-parser@1.4.11:
+    resolution: {integrity: sha512-bZMt5Mw4GgsMmnOZ5mHsHzyexC5JgzDbyMk5P0/RMqVPbK9sL+qOQyTGO95xCWQ8VhUzCbTdKkgcgGuofaVjuw==}
+    engines: {node: '>= 12.0.0'}
+
   compress-commons@6.0.2:
     resolution: {integrity: sha512-6FqVXeETqWPoGcfzrXb37E50NP0LXT8kAMu5ooZayhWWdgEY4lBEEcbQNXtkuKQsGduxiIcI4gOTsxTmuq/bSg==}
     engines: {node: '>= 14'}
@@ -14081,6 +14139,27 @@ packages:
   escape-string-regexp@4.0.0:
     resolution: {integrity: sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==}
     engines: {node: '>=10'}
+
+  eslint-plugin-de-morgan@2.3.0:
+    resolution: {integrity: sha512-Q4d3J/HtOZUXHH6ULO20t/8gaVNY8WuYRG0553eH4Di4pWAQ93Zt3aKkz8ur4hLH6un9ifu6ThFG5kD8ewMu+w==}
+    engines: {node: ^20.0.0 || >=22.0.0}
+    peerDependencies:
+      eslint: ^8.45.0 || ^9.0.0 || ^10.0.0
+    peerDependenciesMeta:
+      eslint:
+        optional: true
+
+  eslint-plugin-playwright@2.12.2:
+    resolution: {integrity: sha512-sYRCyAEACD3URVoFTfldZcvZNdlJ1r5414gilOTsDCu26PY7l4dUl/3o9ohIEltZgaDS1VXD1mG5xU1KlIGJSw==}
+    engines: {node: '>=16.9.0'}
+    peerDependencies:
+      eslint: '>=8.40.0'
+
+  eslint-plugin-regexp@3.3.3:
+    resolution: {integrity: sha512-bIpFf1uL9AB6MY5cDUXL2lrfuBA+/WLc1AwC+56OsHWo93zoKQ4EcAQ+wsOxq5ozLC9xfTYAb4Si+0w0Ll1hYA==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+    peerDependencies:
+      eslint: '>=9.38.0'
 
   eslint-scope@9.1.2:
     resolution: {integrity: sha512-xS90H51cKw0jltxmvmHy2Iai1LIqrfbw57b79w/J7MfvDfkIkFZ+kj6zC3BjtUwh150HsSSdxXZcsuv72miDFQ==}
@@ -14812,6 +14891,10 @@ packages:
   jscolorengine@1.7.3:
     resolution: {integrity: sha512-4goSeVdYUmmPgvFq6eqcODBW3lWT+ULeJ93jfjxzooelvWWtLZlGqNe4jdkqje3F9Kq+mdx1Ly0UcLclEBIH7Q==}
 
+  jsdoc-type-pratt-parser@9.5.1:
+    resolution: {integrity: sha512-kdYJpnvQhLMYvnVVvRjn8SC/o/7bBF3sh6L+ByjLcmc+14XTAZSjJYrIUP8QFcbbhQmwPWzIWTOEHcUoXaiO3A==}
+    engines: {node: ^22.22.2 || >=24.15.0}
+
   jsesc@3.1.0:
     resolution: {integrity: sha512-/sM3dO2FOzXjKQhJuo0Q173wf2KOo8t4I8vHy6lF9poUp7bKT0/NHE8fPX23PwfhnykfqnC2xRxOnVw5XuGIaA==}
     engines: {node: '>=6'}
@@ -15202,6 +15285,9 @@ packages:
 
   module-details-from-path@1.0.4:
     resolution: {integrity: sha512-EGWKgxALGMgzvxYF1UyGTy0HXX/2vHLkw6+NvDKW2jypWbHpjQuj4UMcqQWXHERJhVGKikolT06G3bcKe4fi7w==}
+
+  module-replacements@3.5.0:
+    resolution: {integrity: sha512-rYIN16WtNwd6oDKs/JbH/8hI1C8cfASTrtkhYELheFhwqr8RgPDWahJY8AxRNcloCMreaLty/ZB3uUZEj5d/nQ==}
 
   moo@0.5.3:
     resolution: {integrity: sha512-m2fmM2dDm7GZQsY7KK2cme8agi+AAljILjQnof7p1ZMDe6dQ4bdnSMx0cPppudoeNv5hEFQirN6u+O4fDE0IWA==}
@@ -15851,12 +15937,20 @@ packages:
     resolution: {integrity: sha512-mV96ZKxQ4CGn3SyEGaY0Lb9YA443mdVey3c+mdr0NAUaBxiOZGoYCWX8PoM55kictSOmxlJRtZJxIsmZm3jL+w==}
     engines: {node: '>= 20.0.0'}
 
+  refa@0.12.1:
+    resolution: {integrity: sha512-J8rn6v4DBb2nnFqkqwy6/NnTYMcgLA+sLr0iIO41qpv0n+ngb7ksag2tMRl0inb1bbO/esUwzW1vbJi7K0sI0g==}
+    engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
+
   regenerate-unicode-properties@10.3.0:
     resolution: {integrity: sha512-9ns8odR8e9q3otKeHj3DE80jZYKg6zVeZKE+zQmRKXFoVUcuiTGeO6iusDhPRoIQQPVPRvH+SfBhrTud4eczuw==}
     engines: {node: '>=4'}
 
   regenerate@1.5.0:
     resolution: {integrity: sha512-1s+CxXjJ71i7LNVy8nYwg47XV4y6lAnOEhsMtSKq3WpmPfhl9LuKlTqKIn/3yUpE8lBz+W+TT88Bxyhnr0U4yw==}
+
+  regexp-ast-analysis@0.7.1:
+    resolution: {integrity: sha512-sZuz1dYW/ZsfG17WSAG7eS85r5a0dDsvg+7BiiYR5o6lKCAtUrEwdmRmaGF6rwVj3LcmAeYkOWKEPlbPzN3Y3A==}
+    engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
 
   regexpu-core@6.5.4:
     resolution: {integrity: sha512-VpdamrZ9bw4YmvMZfTA3Yg8IHU9Guvg21bonvgjC4l3KfBkOqCPJesHakz7cQeE4Vh4zz4r4Gy6igAcnJxZv9g==}
@@ -16095,6 +16189,10 @@ packages:
   sax@1.6.1:
     resolution: {integrity: sha512-42tBVwLWnaQvW5zc4HbZrTuWccECCZfBi92FDuwtqxasH+JbPB3/FOKb1m222K42R4WxuxzzMsTswfzgtSu64Q==}
     engines: {node: '>=11.0.0'}
+
+  scslre@0.3.0:
+    resolution: {integrity: sha512-3A6sD0WYP7+QrjbfNA2FN3FsOaGGFoekCVgTyypy53gPxhbkCIjtO6YWgdrfM+n/8sI8JeXZOIxsHjMTNxQ4nQ==}
+    engines: {node: ^14.0.0 || >=16.0.0}
 
   semver@6.3.2:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
@@ -16833,6 +16931,10 @@ packages:
   vary@1.1.2:
     resolution: {integrity: sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==}
     engines: {node: '>= 0.8'}
+
+  verkit@0.4.1:
+    resolution: {integrity: sha512-mMVzj0TXExtVdlDEq+Mzp0eyOuyznNpFobNM3uAqe3HVm/Ps2c+u17BligMkZjZCA6EiXpoon8iRTer3iu40SQ==}
+    engines: {node: '>=18.12.0'}
 
   verkit@0.5.0:
     resolution: {integrity: sha512-u4J1hr6Y+C/hit34GwL3eIcUf3wngT8TlYUjK7tk0jxydKLAq3sYvifjdTDA6U3KCKRcQCQDGf/srjxfZF3l7g==}
@@ -18597,6 +18699,14 @@ snapshots:
     dependencies:
       postcss-selector-parser: 7.2.1
 
+  '@csstools/stylelint-no-invalid-at-import-rules-when-bundling@5.0.0(stylelint@18.2.0(@types/css-tree@3.2.0))':
+    dependencies:
+      '@csstools/css-parser-algorithms': 4.0.3(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-tokenizer': 4.0.3
+      stylelint: 18.2.0(@types/css-tree@3.2.0)
+    transitivePeerDependencies:
+      - '@types/csstools__css-tokenizer'
+
   '@decimalturn/toml-patch@3.3.5': {}
 
   '@devframes/agentic@1.4.0(crossws@0.4.17(srvx@1.0.10))(devframe@1.4.0)':
@@ -18691,6 +18801,15 @@ snapshots:
       postcss: 8.5.34
       postcss-selector-parser: 7.2.1
       stylelint: 18.2.0(@types/css-tree@3.2.0)
+
+  '@e18e/eslint-plugin@0.8.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(oxlint@1.97.0)':
+    dependencies:
+      empathic: 2.1.0
+      module-replacements: 3.5.0
+      verkit: 0.4.1
+    optionalDependencies:
+      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
+      oxlint: 1.97.0
 
   '@e2b/dockerfile-utils@0.1.2': {}
 
@@ -19572,6 +19691,11 @@ snapshots:
       fast-equals: 5.4.8
       ohash: 1.1.6
       type-fest: 4.41.0
+
+  '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown@4.0.0(stylelint@18.2.0(@types/css-tree@3.2.0))':
+    dependencies:
+      postcss-selector-parser: 7.2.1
+      stylelint: 18.2.0(@types/css-tree@3.2.0)
 
   '@myriaddreamin/typst-ts-node-compiler-android-arm-eabi@0.8.0-rc4':
     optional: true
@@ -23216,6 +23340,8 @@ snapshots:
 
   commander@2.20.3: {}
 
+  comment-parser@1.4.11: {}
+
   compress-commons@6.0.2:
     dependencies:
       crc-32: 1.2.2
@@ -23584,6 +23710,26 @@ snapshots:
 
   escape-string-regexp@4.0.0: {}
 
+  eslint-plugin-de-morgan@2.3.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
+    optionalDependencies:
+      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
+
+  eslint-plugin-playwright@2.12.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
+    dependencies:
+      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
+      globals: 17.15.0
+
+  eslint-plugin-regexp@3.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
+    dependencies:
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
+      '@eslint-community/regexpp': 4.12.3
+      comment-parser: 1.4.11
+      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
+      jsdoc-type-pratt-parser: 9.5.1
+      refa: 0.12.1
+      regexp-ast-analysis: 0.7.1
+      scslre: 0.3.0
+
   eslint-scope@9.1.2:
     dependencies:
       '@types/esrecurse': 4.3.1
@@ -23631,7 +23777,6 @@ snapshots:
       jiti: 2.7.0
     transitivePeerDependencies:
       - '@types/acorn'
-      - '@types/eslint'
       - '@types/keyv'
       - supports-color
 
@@ -24366,6 +24511,10 @@ snapshots:
 
   jscolorengine@1.7.3(patch_hash=9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643): {}
 
+  jsdoc-type-pratt-parser@9.5.1:
+    dependencies:
+      '@types/estree': 1.0.10
+
   jsesc@3.1.0: {}
 
   json-bigint@1.0.0:
@@ -24755,6 +24904,8 @@ snapshots:
       ufo: 1.6.4
 
   module-details-from-path@1.0.4: {}
+
+  module-replacements@3.5.0: {}
 
   moo@0.5.3: {}
 
@@ -25457,11 +25608,20 @@ snapshots:
       - '@node-rs/xxhash'
       - '@opentelemetry/api'
 
+  refa@0.12.1:
+    dependencies:
+      '@eslint-community/regexpp': 4.12.3
+
   regenerate-unicode-properties@10.3.0:
     dependencies:
       regenerate: 1.5.0
 
   regenerate@1.5.0: {}
+
+  regexp-ast-analysis@0.7.1:
+    dependencies:
+      '@eslint-community/regexpp': 4.12.3
+      refa: 0.12.1
 
   regexpu-core@6.5.4:
     dependencies:
@@ -25668,6 +25828,12 @@ snapshots:
   safer-buffer@2.1.2: {}
 
   sax@1.6.1: {}
+
+  scslre@0.3.0:
+    dependencies:
+      '@eslint-community/regexpp': 4.12.3
+      refa: 0.12.1
+      regexp-ast-analysis: 0.7.1
 
   semver@6.3.2: {}
 
@@ -26412,6 +26578,8 @@ snapshots:
   validator@13.15.35: {}
 
   vary@1.1.2: {}
+
+  verkit@0.4.1: {}
 
   verkit@0.5.0: {}
 

@@ -38,8 +38,8 @@ Modules have no entry file: the compiler reads every source of a target folder i
 - Modules expose their own `public` declarations alone, as `@_exported import` turns a module into a barrel of another's API
 - Executable and plugin targets hold one `@main` type in a file of its name, as `main.swift` runs top-level statements in file order
 - Macro targets hold one `@main` `CompilerPlugin` listing every macro type, and each `public macro` sits beside the type its expansion serves
-- App products with tests keep their `@main` type in the app project, excluded from the app's library target holding every other source, while single-file headless apps keep `@main` in their library target so workspace builds check them
-- Library views, panels, and engines parameterize visual tokens, dimensions, timings, and limits through typed options structs or `@Entry` environment values with platform HIG defaults, leaving product styling to app composition roots
+- Multi-file apps exclude `@main` into the app project for test imports; single-file headless apps keep `@main` in their library target
+- Library UI and engines expose dimensions, timings, and limits via typed tokens or `@Entry` values with HIG defaults, leaving styling to apps
 
 | [INDEX] | [SMELL]                                                 | [REBUILD]                                                        |
 | :-----: | :------------------------------------------------------ | :--------------------------------------------------------------- |
@@ -105,8 +105,8 @@ Folders inside a target change no name, access level, or import, as every file j
 Metal sources sit in the `Metal/` folder of the module whose Swift encodes their dispatch, and that module loads their `default.metallib` from `Bundle.module`, as the main bundle's default library holds no library module's shaders:
 - Headers sit at the deepest `Metal/` level holding every source including them, and a domain of sibling sources takes a subfolder
 - `Metal/` subfolders take the `snake_case` form of the Swift domain folder dispatching their sources (`Viewport/`, `viewport/`)
-- Structures Swift and MSL share sit once in a C header module both import, with `static_assert` size, alignment, and offset checks compiled on both sides
-- Shaders and headers a C++ package owns stay at its path and reach Swift through a `.systemLibrary` or C target declared there, taking `clang-tidy` checks from that CMake project alone
+- Structures Swift and MSL share sit once in a C header module with `static_assert` size, alignment, and offset checks on both sides
+- Shaders and headers a C++ package owns stay at its path, reached through a C or `.systemLibrary` target checked by that CMake project alone
 - Metallibs link every source of their module and of its direct C dependencies, so entry point names stay unique across them
 
 | [INDEX] | [SMELL]                                                      | [REBUILD]                                              |
@@ -123,7 +123,7 @@ Targets SwiftPM declares by kind serve library modules and sit in the category o
 - C-family targets hold sources at target root, and public headers, `module.modulemap`, and `.apinotes` in `include/`, which SwiftPM reads by default
 - Header-only C modules are `.systemLibrary` targets at their module map's folder
 - Platform symbols no SDK module exports take one header-only `.systemLibrary` per platform, so its clients link no private framework
-- Private framework calls share one Objective-C++ `<Platform>SPI` target (`include/module.modulemap` and `<Platform>SPI.apinotes`) weak-linking each framework, kept behind `internal import` by its Swift wrapper module
+- Private framework calls share one weak-linked Objective-C++ `<Platform>SPI` target (`include/module.modulemap` and `.apinotes`), kept `internal`
 - Modules declaring macros take one `.macro` target in their category folder, as each macro target builds an executable linking swift-syntax
 - Macros more than one module expands sit in the lowest module they all import, so one macro target serves them
 - Build tool plugins and their executables sit in the field category of the sources they compile, one plugin serving every module holding them

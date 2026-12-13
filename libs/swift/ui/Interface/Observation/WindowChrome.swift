@@ -93,14 +93,20 @@ public struct WindowChromeConfiguration: Equatable, Sendable {
 
 @MainActor package enum WindowChrome {
     public static func apply(_ configuration: WindowChromeConfiguration, to window: NSWindow) {
-        configuration.titlebarAppearsTransparent.map { window.titlebarAppearsTransparent = $0 }
-        configuration.titleVisibility.map { window.titleVisibility = $0 }
-        configuration.isMovableByWindowBackground.map { window.isMovableByWindowBackground = $0 }
-        configuration.allowsToolTipsWhenApplicationIsInactive.map { window.allowsToolTipsWhenApplicationIsInactive = $0 }
-        configuration.toolbarStyle.map { window.toolbarStyle = $0 }
-        configuration.hasShadow.map { window.hasShadow = $0 }
-        configuration.isOpaque.map { window.isOpaque = $0 }
-        configuration.ignoresMouseEvents.map { window.ignoresMouseEvents = $0 }
+        func assign<Value>(_ value: Value?, to keyPath: ReferenceWritableKeyPath<NSWindow, Value>) {
+            switch value {
+            case let value?: window[keyPath: keyPath] = value
+            case nil: break
+            }
+        }
+        assign(configuration.titlebarAppearsTransparent, to: \.titlebarAppearsTransparent)
+        assign(configuration.titleVisibility, to: \.titleVisibility)
+        assign(configuration.isMovableByWindowBackground, to: \.isMovableByWindowBackground)
+        assign(configuration.allowsToolTipsWhenApplicationIsInactive, to: \.allowsToolTipsWhenApplicationIsInactive)
+        assign(configuration.toolbarStyle, to: \.toolbarStyle)
+        assign(configuration.hasShadow, to: \.hasShadow)
+        assign(configuration.isOpaque, to: \.isOpaque)
+        assign(configuration.ignoresMouseEvents, to: \.ignoresMouseEvents)
 
         let managed: Set<NSWindow.ButtonType> = [.closeButton, .miniaturizeButton, .zoomButton, .toolbarButton, .documentIconButton, .documentVersionsButton]
         managed.union(configuration.hiddenButtons).union(configuration.disabledButtons).forEach { kind in
@@ -114,7 +120,14 @@ public struct WindowChromeConfiguration: Equatable, Sendable {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extension View {
-    public func windowChrome(_ configuration: WindowChromeConfiguration) -> some View { observeWindow { window in window.map { WindowChrome.apply(configuration, to: $0) } } }
+    public func windowChrome(_ configuration: WindowChromeConfiguration) -> some View {
+        observeWindow { window in
+            switch window {
+            case let window?: WindowChrome.apply(configuration, to: window)
+            case nil: break
+            }
+        }
+    }
 
     public func allowsInactiveWindowTooltips(_ enabled: Bool = true) -> some View { observeWindow { $0?.allowsToolTipsWhenApplicationIsInactive = enabled } }
 }

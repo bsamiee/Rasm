@@ -35,8 +35,10 @@ public struct MarkdownEditingConfiguration: Sendable {
 
     public init(baseURL: URL? = nil, highlight: CodeHighlighter? = nil, open: (@MainActor @Sendable (Link) -> Bool)? = nil) {
         parse = { source in
-            (try? AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true), baseURL: baseURL))
-                ?? AttributedString(source)
+            switch Result(catching: { try AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true), baseURL: baseURL) }) {
+            case .success(let parsed): parsed
+            case .failure: AttributedString(source)
+            }
         }
         directiveRole = { _ in nil }
         self.highlight = highlight
@@ -48,9 +50,14 @@ public struct MarkdownEditingConfiguration: Sendable {
         open: (@MainActor @Sendable (Link) -> Bool)? = nil
     ) {
         parse = { source in
-            (try? AttributedString(
-                markdown: source, including: directives, options: .init(allowsExtendedAttributes: true, failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true),
-                baseURL: baseURL)) ?? AttributedString(source)
+            switch Result(catching: {
+                try AttributedString(
+                    markdown: source, including: directives, options: .init(allowsExtendedAttributes: true, failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true),
+                    baseURL: baseURL)
+            }) {
+            case .success(let parsed): parsed
+            case .failure: AttributedString(source)
+            }
         }
         directiveRole = role
         self.highlight = highlight
@@ -92,14 +99,17 @@ struct MarkdownSourceRendering: Sendable {
                 target: run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document), role: configuration.directiveRole(run.attributes))
         }
         let spans = await withTaskGroup(of: (Int, [CodeSyntaxSpan]).self) { group in
-            configuration.highlight.map { highlighter in
+            switch configuration.highlight {
+            case let highlighter?:
                 sourceRuns.forEach { run, range in
-                    run.presentationIntent?.components.first.flatMap { component -> (String?, String)? in
+                    let block: (String?, String)? = run.presentationIntent?.components.first.flatMap { component in
                         switch component.kind {
                         case .codeBlock(let language): (language, String(parsed[run.range].characters))
                         default: nil
                         }
-                    }.map { language, code in
+                    }
+                    switch block {
+                    case (let language, let code)?:
                         group.addTask {
                             let running = !Task.isCancelled
                             let snapshot = running ? await highlighter.highlight(language, code) : nil
@@ -124,8 +134,10 @@ struct MarkdownSourceRendering: Sendable {
                             }
                             return (range.location, mapped)
                         }
+                    case nil: break
                     }
                 }
+            case nil: break
             }
             let blocks = await group.reduce(into: [(Int, [CodeSyntaxSpan])]()) { blocks, block in blocks.append(block) }
             return blocks.sorted { first, next in first.0 < next.0 }.flatMap(\.1)

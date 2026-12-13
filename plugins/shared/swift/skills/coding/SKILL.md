@@ -514,8 +514,8 @@ public struct Session<Link: Transport>: Sendable {
 - Overloads differing only in a defaulted label stay ambiguous at a call omitting both, and an overload with no default wins over one with it
 - Defaults fix a generic parameter (`returning _: T.Type = JSON.self`, `(some Encodable)? = Never?.none`), where a `nil` default leaves it uninferred
 - Options most callers leave alone form one struct with a declared `init` defaulting every parameter, so a caller names only the fields it changes
-- UI and system libraries expose dimensions, radii, timings, cache limits, and retry bounds as typed tokens or `@Entry` values with platform HIG defaults, reading `systemPrefersReducedResourceUsage` and `accessibilityReduceMotion`
-- Scrollable SwiftUI panels compose native `ScrollView`, `.scrollEdgeEffectStyle(.soft)`, `.safeAreaBar`, concentric `.contentMargins(..., for: .scrollIndicators)`, `.scrollPosition`, and `.pointerStyle(_:)` in place of AppKit `NSScrollView` or `NSCursor` wrappers
+- Libraries expose radii, spacings, timings, and limits as typed tokens or `@Entry` values with HIG defaults, reading reduced-resource hints
+- Scrollable SwiftUI panels use `ScrollView`, `.scrollEdgeEffectStyle(.soft)`, `.safeAreaBar`, concentric `.contentMargins`, and `.pointerStyle(_:)`
 - Resources closing through an `await` open around a body (`withSession(to:) { session in ... }`), as `deinit` cannot suspend
 - Resources closing through a plain call are `~Copyable` values closing in `deinit`
 - Long-running work is `func run() async throws(E)` in a task its caller owns, where a `start()` and `stop()` pair hides one

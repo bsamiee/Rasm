@@ -109,8 +109,8 @@ CheckOptions:
     cppcoreguidelines-avoid-capturing-lambda-coroutines.AllowExplicitObjectParameters: true
     cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
     misc-const-correctness.WarnPointersAsValues: true
-    # Include the public header when LLVM resolves a symbol to a libc++ detail or an SDK subframework inside an Apple umbrella
-    misc-include-cleaner.IgnoreHeaders: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
+    # Include the public header when LLVM resolves a symbol to a libc++ detail or an SDK subframework inside an Apple umbrella; C23 makes `static_assert` a keyword while `portability-restrict-system-includes` bans `<assert.h>`
+    misc-include-cleaner.IgnoreHeaders: '<assert\.h>;/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     performance-inefficient-string-concatenation.StrictMode: true

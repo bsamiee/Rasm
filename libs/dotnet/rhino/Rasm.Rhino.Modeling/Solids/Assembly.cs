@@ -45,7 +45,9 @@ public static class SolidAssembly {
            from vertices in Products.Each(topology.Vertices, (vertex, at) => Conversions.Required(brep.Vertices.Add(vertex.Point, Conversions.Unset(vertex.Tolerance)), at))
            from edges in Products.Each(topology.Edges, (edge, at) =>
                (Picked(vertices, edge.Start, at), Picked(vertices, edge.End, at), Picked(curves, edge.Curve, at))
-                   .Apply((start, end, curve) => Conversions.Required(brep.Edges.Add(start, end, curve, edge.Domain.IfNone(Interval.Unset), Conversions.Unset(edge.Tolerance)), at))
+                   .Apply((start, end, curve) => Conversions.Required(edge.Domain.Match(
+                       Some: domain => brep.Edges.Add(start, end, curve, domain, Conversions.Unset(edge.Tolerance)),
+                       None: () => brep.Edges.Add(start, end, curve, Conversions.Unset(edge.Tolerance))), at))
                    .As().Flatten())
            from trims in Products.Each(topology.Faces, (face, at) =>
                from surface in Picked(surfaces, face.Surface, at)
@@ -60,9 +62,8 @@ public static class SolidAssembly {
             trimmed: static (of, trimmed) => {
                 of.Face.OrientationIsReversed = trimmed.Reversed;
                 return Products.Each(toSeq(trimmed.Loops), (loop, _) =>
-                        from added in Conversions.Required(of.Face.Brep.Loops.Add(loop.Type, of.Face), of.At)
-                        from trims in Products.Each(toSeq(loop.Trims), (trim, _) => Trimmed((added, of.Vertices, of.Edges, of.At), trim))
-                        select trims)
+                        Conversions.Required(of.Face.Brep.Loops.Add(loop.Type, of.Face), of.At).Bind(added =>
+                            Products.Each(toSeq(loop.Trims), (trim, _) => Trimmed((added, of.Vertices, of.Edges, of.At), trim))))
                     .Map(static loops => loops.Flatten());
             },
             planar: static (of, planar) => Products.Each(toSeq(planar.Loops), (loop, _) =>
@@ -89,11 +90,12 @@ public static class SolidAssembly {
     // --- [EXTRUSIONS]
 
     public static IO<Extrusion> ProfiledExtrusion(Plane plane, double height, Curve outerProfile, Seq<Curve> innerProfiles, bool cap)
-        => Products.Each(outerProfile.Cons(innerProfiles).Map(profile => Edits.Transformed(profile, Transform.PlaneToPlane(plane, Plane.WorldXY)))).Bind(profiles =>
-            (from made in use(static () => new Extrusion())
-             from pathed in Products.Accepted(() => made.SetPathAndUp(plane.PointAt(0d, 0d, Math.Min(height, 0d)), plane.PointAt(0d, 0d, Math.Max(height, 0d)), plane.YAxis))
-             from bounded in Products.Accepted(() => made.SetOuterProfile(profiles[0], cap))
-             from added in profiles.Tail.TraverseM(profile => Products.Accepted(() => made.AddInnerProfile(profile))).As()
-             from valid in IO.lift(Fault.Unless(made.IsValidWithLog(out string log), RhinoReason.Invalid, log))
-             select made).BracketFail());
+        => (from made in use(static () => new Extrusion())
+            from pathed in Products.Accepted(() => made.SetPathAndUp(plane.PointAt(0d, 0d, Math.Min(height, 0d)), plane.PointAt(0d, 0d, Math.Max(height, 0d)), plane.YAxis))
+            let toProfilePlane = Transform.PlaneToPlane(plane, Plane.WorldXY)
+            from bounded in use(Edits.Transformed(outerProfile, toProfilePlane)).Bind(profile => Products.Accepted(() => made.SetOuterProfile(profile, cap))).Bracket()
+            from added in innerProfiles.TraverseM(inner => use(Edits.Transformed(inner, toProfilePlane))
+                .Bind(profile => Products.Accepted(() => made.AddInnerProfile(profile))).Bracket()).As()
+            from valid in IO.lift(Fault.Unless(made.IsValidWithLog(out string log), RhinoReason.Invalid, log))
+            select made).BracketFail();
 }

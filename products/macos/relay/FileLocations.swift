@@ -2,9 +2,9 @@ internal import Applications
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Hosting
 internal import Subprocess
 internal import System
-import Hosting
 
 // --- [MODELS] --------------------------------------------------------------------------
 

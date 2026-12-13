@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Formatter, Record, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -61,10 +61,24 @@ describe('one MSBuild run per batch', () => {
             ),
         );
 
-        expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, errors: terminalOutput.match(/\w+\.cs\(\d+,\d+\): error CS\d+/gu) ?? [] }] as const)).toStrictEqual({
-            'lib:build': { success: true, errors: [] },
-            'app:build': { success: true, errors: [] },
-            'bad:build': { success: false, errors: ['Broken.cs(3,57): error CS0103'] },
+        expect(
+            Record.fromIterableWith(
+                ran,
+                ({ task, result: { success, terminalOutput } }) =>
+                    [
+                        task,
+                        {
+                            success,
+                            lines: Iterator.from(String.linesIterator(terminalOutput))
+                                .map((line) => basename(line))
+                                .toArray(),
+                        },
+                    ] as const,
+            ),
+        ).toStrictEqual({
+            'lib:build': { success: true, lines: [] },
+            'app:build': { success: true, lines: [] },
+            'bad:build': { success: false, lines: ["Broken.cs(3,57): error CS0103: The name 'Missing' does not exist in the current context"] },
         });
     });
 
@@ -91,7 +105,10 @@ describe('one MSBuild run per batch', () => {
     test('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project([]), ...declared({ lib: [] }) }).graph({});
 
-        await expect(Array.fromAsync(build({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context({ graph, project: 'lib', target: 'build' })))).rejects.toThrow(/error MSB1001: .*\n.*--unknown/su);
+        await expect(Array.fromAsync(build({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context({ graph, project: 'lib', target: 'build' })))).rejects.toMatchObject({
+            message: expect.stringContaining('error MSB1001: Unknown switch.'),
+            stdout: expect.stringContaining('Switch: --unknown'),
+        });
     });
 
     test('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {

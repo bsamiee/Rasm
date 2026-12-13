@@ -9,10 +9,10 @@ public struct LayoutThatFits: Layout {
     public struct CacheData: ~Sendable {
         let configurationID: UUID
         var layoutCaches: [AnyLayout.Cache]
-        var selection: Selection?
+        fileprivate var selection: Selection?
     }
 
-    struct Selection {
+    fileprivate struct Selection {
         let proposal: ProposedViewSize
         let index: Int
         let size: CGSize
@@ -44,7 +44,7 @@ public struct LayoutThatFits: Layout {
 
     public func updateCache(_ cache: inout CacheData, subviews: Subviews) {
         switch cache.configurationID {
-        case configurationID:
+        case let current where current == configurationID:
             layouts.indices.forEach { index in layouts[index].updateCache(&cache.layoutCaches[index], subviews: subviews) }
             cache.selection = nil
         default: cache = makeCache(subviews: subviews)
@@ -79,7 +79,12 @@ public struct LayoutThatFits: Layout {
     // --- [SELECTION]
 
     private func withSelectedLayout<Result>(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData, fallback: Result, body: (AnyLayout, inout AnyLayout.Cache) -> Result) -> Result
-    { selectLayout(for: proposal, subviews: subviews, cache: &cache).map { selected in body(layouts[selected.index], &cache.layoutCaches[selected.index]) } ?? fallback }
+    {
+        switch selectLayout(for: proposal, subviews: subviews, cache: &cache) {
+        case let selected?: body(layouts[selected.index], &cache.layoutCaches[selected.index])
+        case nil: fallback
+        }
+    }
 
     private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> Selection? {
         cache = cache.configurationID == configurationID ? cache : makeCache(subviews: subviews)

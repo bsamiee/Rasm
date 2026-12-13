@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -49,7 +50,7 @@ public unsafe class NativeBenchmarks {
 
     private Unit Delivered() {
         int before = _received.Value;
-        DigestValidator.Require($"dispatch-{Events}", Dispatch() == Events && _received.Value - before == Events);
+        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"dispatch-{Events}"), Dispatch() == Events && _received.Value - before == Events);
         return unit;
     }
 }

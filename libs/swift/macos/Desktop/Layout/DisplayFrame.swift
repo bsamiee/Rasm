@@ -162,7 +162,20 @@ public struct DisplayFrame: Identifiable, Hashable, Codable, Sendable {
 
     public var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
 
-    private enum CodingKeys: String, CodingKey { case id, uuid, bounds, usableBounds, diagonalInches, bezel = "bezelRadii", scale, isMain, isBuiltIn, isAsleep, isOnline, rotation }
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case uuid
+        case bounds
+        case usableBounds
+        case diagonalInches
+        case bezel = "bezelRadii"
+        case scale
+        case isMain
+        case isBuiltIn
+        case isAsleep
+        case isOnline
+        case rotation
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

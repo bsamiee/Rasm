@@ -102,7 +102,7 @@ public struct SwipeVelocityTracker: Hashable, Sendable {
 
     public var estimatedVelocity: Double {
         switch (samples.first, samples.last) {
-        case let (first?, last?) where last.time - first.time > 1e-5: (last.position - first.position) / (last.time - first.time)
+        case (let first?, let last?) where last.time - first.time > 1e-5: (last.position - first.position) / (last.time - first.time)
         default: 0
         }
     }
@@ -118,8 +118,8 @@ public struct SwipeVelocityTracker: Hashable, Sendable {
 
     package func velocity(releasedAt time: Double, fallback: Double) -> Double {
         switch (samples.first, samples.last) {
-        case let (_, last?) where time.isFinite && time - last.time > windowDuration: 0
-        case let (first?, last?) where last.time > first.time: estimatedVelocity
+        case (_, let last?) where time.isFinite && time - last.time > windowDuration: 0
+        case (let first?, let last?) where last.time > first.time: estimatedVelocity
         case (_, _): fallback.isFinite ? fallback : 0
         }
     }

@@ -1,6 +1,6 @@
-@unsafe @preconcurrency internal import CoreFoundation
 internal import AsyncAlgorithms
 internal import Concurrency
+@unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 public import Desktop
 internal import Encoding
@@ -316,10 +316,10 @@ extension ServerConnection {
             }
         let display = candidates.count == 1 ? candidates.first : nil
         return switch (display, display?.activation, display?.spaceID(for: target)) {
-        case let (display?, .some(.current(current)), spaceID?): NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
-        case (_, .some(.current), _): throw WindowServerError(.refused)
-        case (_, .some(.transitioning), _): throw WindowServerError(.refused)
-        case (_, .some(.unavailable), _): throw WindowServerError(.unanswered)
+        case (let display?, .current(let current)?, let spaceID?): NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
+        case (_, .current?, _): throw WindowServerError(.refused)
+        case (_, .transitioning?, _): throw WindowServerError(.refused)
+        case (_, .unavailable?, _): throw WindowServerError(.unanswered)
         case (_, nil, _): throw candidates.isEmpty ? WindowServerError(.absent) : WindowServerError(.refused)
         }
     }
@@ -346,7 +346,7 @@ extension ServerConnection {
                 _ = await Task.withTimeout(timeout, clock: clock) {
                     await merge(events, AsyncTimerSequence(interval: interval, clock: clock).map { _ in () }).contains { _ in active() == resolved.spaceID }
                 }
-            default: break
+            default: ()
             }
             try WindowServerError.catching { try Task.checkCancellation() }
             return switch active() {
@@ -455,7 +455,7 @@ extension WindowRecord {
         let bounds = (window[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
         let appearance = (window[kCGWindowLayer as String] as? Int32, window[kCGWindowAlpha as String] as? Float)
         switch (id, owner, bounds, appearance) {
-        case let (id?, owner?, bounds?, (level?, alpha?)) where id != kCGNullWindowID && owner > 0:
+        case (let id?, let owner?, let bounds?, (let level?, let alpha?)) where id != kCGNullWindowID && owner > 0:
             self.init(id: id, ownerPID: owner, bounds: bounds)
             hasPrivateMetadata = false
             self.level = level

@@ -88,7 +88,7 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({
     readVersion: ({ manifest: [, version] }) => Effect.succeed(version),
     readRegistry: ({ actions, tree, options: { yak } }, { file }) => {
         const archive = Option.liftPredicate(file, Predicate.isString).pipe(Option.filter(String.isNonEmpty));
-        const url = `${(yak?.source ?? 'https://yak.rhino3d.com').replace(/\/+$/u, '')}/versions/${encodeURIComponent(yak?.name ?? actions.projectGraphNode.name)}`;
+        const url = `${(yak?.source ?? 'https://yak.rhino3d.com').replace(/(?<!\/)\/+$/u, '')}/versions/${encodeURIComponent(yak?.name ?? actions.projectGraphNode.name)}`;
         const search = ['dotnet', 'package', 'search', actions.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'] as const;
         return yak !== undefined || Option.exists(archive, String.endsWith('.yak'))
             ? HttpClient.get(url).pipe(

@@ -41,18 +41,13 @@ public class ScalarFieldBenchmarks {
         _lattice = [.. from x in axis from y in axis from z in axis select new Vector3D<double>(x, y, z)];
         toSeq(samples).Iter(sample =>
             DigestValidator.RequireFiniteInRange(Case.Name, field.Distance(sample.Point), sample.Distance - 1e-12d, sample.Distance + 1e-12d));
-        _expected = GeometryFixtures.Digest(Case.Name, _lattice.Aggregate(0d, (total, point) => total + field.Distance(point)));
-        Verify();
+        _expected = GeometryFixtures.Digest(Case.Name, Distance());
     }
 
     [Benchmark(OperationsPerInvoke = Queries)]
-    public double Distance() {
-        ScalarField field = ProceduralFixtures.Required(_field);
-        double total = 0d;
-        foreach (Vector3D<double> query in _lattice.AsSpan())
-            total += field.Distance(query);
-        return total;
-    }
+    public double Distance()
+        => _lattice.Aggregate((Field: ProceduralFixtures.Required(_field), Total: 0d), static (state, query) =>
+            (state.Field, state.Total + state.Field.Distance(query))).Total;
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(Case.Name, _expected, GeometryFixtures.Digest(Case.Name, Distance()));

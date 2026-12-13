@@ -1,7 +1,7 @@
 internal import AppKit
 public import CoreGraphics
-public import DeveloperToolsSupport
 internal import Desktop
+public import DeveloperToolsSupport
 public import Foundation
 public import SwiftUI
 public import UniformTypeIdentifiers
@@ -83,6 +83,18 @@ public enum SymbolSource: Equatable, Sendable {
     indirect case contentType(UTType, rules: FileIconRules = FileIconRules(), folderState: FileIconRules.FolderState? = nil)
 }
 
+public struct GlyphMetrics: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var defaultSize: CGFloat?
+
+    public init(defaultSize: CGFloat? = nil) { self.defaultSize = defaultSize.flatMap { value in value.isFinite && value >= 0 ? value : nil } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var glyphMetrics: GlyphMetrics = .standard }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Glyph: View {
@@ -90,6 +102,7 @@ public struct Glyph: View {
     private let label: Text?
     private let size: CGFloat?
     @Environment(\.font) private var font
+    @Environment(\.glyphMetrics) private var metrics
     @State private var resolvedFile: (source: SymbolSource, icon: SymbolSource)?
 
     public init(_ source: SymbolSource, size: CGFloat? = nil, accessibilityLabel: Text? = nil) {
@@ -98,13 +111,16 @@ public struct Glyph: View {
         label = accessibilityLabel
     }
 
+    private var resolvedSize: CGFloat? { size ?? metrics.defaultSize }
+
     public var body: some View {
         Group {
             switch source {
             case .file, .contentType: renderedSource.task(id: source) { await resolveFileIcon() }
             case .system, .resource, .image, .drawing: renderedSource
             }
-        }.frame(width: size, height: size).accessibilityElement(children: .ignore).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityAddTraits(.isImage).accessibilityHidden(label == nil)
+        }.frame(width: resolvedSize, height: resolvedSize).accessibilityElement(children: .ignore).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityAddTraits(.isImage).accessibilityHidden(
+            label == nil)
     }
 
     @ViewBuilder private var renderedSource: some View {
@@ -120,7 +136,7 @@ public struct Glyph: View {
         case .drawing(let drawing): Canvas { context, canvasSize in draw(drawing, in: canvasSize, context: &context) }
         case .file(_, _, let state), .contentType(_, _, let state):
             switch icon {
-            case let alternate?: Self(alternate, size: size)
+            case let alternate?: Self(alternate, size: resolvedSize)
             case nil:
                 let name =
                     switch state {
@@ -133,10 +149,10 @@ public struct Glyph: View {
         }
     }
 
-    private var symbolFont: Font? { size.map { .system(size: $0) } ?? font }
+    private var symbolFont: Font? { resolvedSize.map { .system(size: $0) } ?? font }
 
     @ViewBuilder private func renderedImage(_ image: Image) -> some View {
-        switch size {
+        switch resolvedSize {
         case .some: image.resizable().scaledToFit()
         case nil: image
         }

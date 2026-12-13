@@ -81,8 +81,8 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all).concentricScrollIndicators(edges: showsHeader ? [] : .top)
 
         Group {
-            switch showsHeader {
-            case true:
+            switch steps.count {
+            case 2...:
                 scroll.safeAreaBar(edge: .top, spacing: 0) {
                     StepProgress(
                         steps, layout: .horizontal,
@@ -96,7 +96,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                     ) { step in Text(step.title).lineLimit(1) }.padding(.horizontal, theme.spacing.contentPadding).padding(.top, theme.spacing.contentPadding).padding(
                         .bottom, theme.spacing.md)
                 }
-            case false: scroll
+            default: scroll
             }
         }.safeAreaBar(edge: .bottom, spacing: 0) {
             HStack(spacing: theme.spacing.sm) {

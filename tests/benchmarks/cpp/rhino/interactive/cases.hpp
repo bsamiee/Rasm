@@ -29,17 +29,14 @@ inline constexpr std::uint32_t interactive_seed = 0xD15E'2026U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <Program Kind>
-auto evaluate(benchmark::State& state) -> void;
+auto evaluate(benchmark::State& state, Program program) -> void;
 
-template <Motion Kind>
-auto prepare(benchmark::State& state) -> void;
+auto prepare(benchmark::State& state, Motion motion) -> void;
 
 auto validate_list_rows(benchmark::State& state) -> void;
 
 auto set_list_values(benchmark::State& state) -> void;
 
-template <Projection Kind>
-auto pick(benchmark::State& state) -> void;
+auto pick(benchmark::State& state, Projection projection) -> void;
 
 }

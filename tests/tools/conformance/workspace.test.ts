@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { resolveRule } from '@nx/conformance/resolve-rule';
-import { Record } from 'effect';
+import { Record, String } from 'effect';
 import { assert, describe, expect, it } from 'vitest';
 import { reported } from '#/workspace';
 
@@ -9,7 +9,7 @@ import { reported } from '#/workspace';
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 
 const loaded = await resolveRule({ rule: './tools/conformance/workspace/rule.ts' });
-assert(loaded.data !== null, String(loaded.error));
+assert(loaded.data !== null, loaded.error?.message);
 const { ruleModule } = loaded.data;
 const checked = reported(ruleModule, undefined);
 
@@ -137,6 +137,6 @@ describe('workspace', () => {
 
         const rejected = await Promise.all(invalidSpecs.map((spec) => resolveRule(spec)));
 
-        expect(rejected.map(({ error }) => error?.message.split('\n')[0])).toStrictEqual(invalidSpecs.map(({ rule }) => `The options given to rule "${rule}" could not be validated against its schema.`));
+        expect(rejected.map(({ error }) => Iterator.from(String.linesIterator(error?.message ?? '')).next().value)).toStrictEqual(invalidSpecs.map(({ rule }) => `The options given to rule "${rule}" could not be validated against its schema.`));
     });
 });

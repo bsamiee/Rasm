@@ -57,12 +57,12 @@ public sealed class SectionsProximityShapesSubDsTests {
     public async Task TranslatedBoxCutsAtEachRequestedPlaneWithoutMovingTheSource() {
         using Brep box = new Box(new BoundingBox(0, 0, 4, 8, 6, 14)).ToBrep();
         SectionSubject subject = SectionSubject.Shape.Of(box).ThrowIfFail() with { Xform = Transform.Translation(17, -9, 10) };
-        Plane lower = new(new Point3d(0, 0, 17), Vector3d.ZAxis);
-        Plane upper = new(new Point3d(0, 0, 21), Vector3d.ZAxis);
+        Plane lowerPlane = new(new Point3d(0, 0, 17), Vector3d.ZAxis);
+        Plane upperPlane = new(new Point3d(0, 0, 21), Vector3d.ZAxis);
 
-        Seq<Section> sections = await RhinoHost.RunAsync(Sections.Cut(ModelGrid.Model, subject, new Frames.Through([lower, upper]), joinCurves: true));
+        Seq<Section> sections = await RhinoHost.RunAsync(Sections.Cut(ModelGrid.Model, subject, new Frames.Through([lowerPlane, upperPlane]), joinCurves: true));
 
-        Assert.Collection(sections, section => AssertBoxSection(section, lower), section => AssertBoxSection(section, upper));
+        Assert.Collection(sections, section => AssertBoxSection(section, lowerPlane), section => AssertBoxSection(section, upperPlane));
         BoundingBox bounds = box.GetBoundingBox(accurate: true);
         Assert.Equal((new Point3d(0, 0, 4), new Point3d(8, 6, 14)), (bounds.Min, bounds.Max));
     }
@@ -350,10 +350,10 @@ public sealed class SectionsProximityShapesSubDsTests {
     [Fact]
     public async Task BridgingTwoEdgesOfOneBoundaryIsRepeatedAndLeavesItsFacesUntouched() {
         using SubD subd = Caps(new MeshFace(4, 5, 6, 7));
-        uint[] lower = [.. subd.Edges.Where(static edge => AtHeight(edge, 0d)).Select(static edge => edge.Id)];
+        uint[] bottomEdges = [.. subd.Edges.Where(static edge => AtHeight(edge, 0d)).Select(static edge => edge.Id)];
 
-        Assert.Equal(4, lower.Length);
-        Fault<RhinoReason> fault = (await SubDs.Bridge(lower[0], lower[1]).Run(subd).RequireFailureAsync()).Single<Fault<RhinoReason>>();
+        Assert.Equal(4, bottomEdges.Length);
+        Fault<RhinoReason> fault = (await SubDs.Bridge(bottomEdges[0], bottomEdges[1]).Run(subd).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Repeated, fault.Reason);
         Assert.Equal((2, 8), (subd.Faces.Count, subd.Edges.Count));
     }
@@ -361,12 +361,12 @@ public sealed class SectionsProximityShapesSubDsTests {
     [Fact]
     public async Task BridgingBoundariesWithUnequalEdgeCountsIsMismatched() {
         using SubD subd = Caps(new MeshFace(4, 5, 6));
-        uint lower = subd.Edges.First(static edge => AtHeight(edge, 0d)).Id;
-        uint upper = subd.Edges.First(static edge => AtHeight(edge, 8d)).Id;
+        uint bottomEdge = subd.Edges.First(static edge => AtHeight(edge, 0d)).Id;
+        uint topEdge = subd.Edges.First(static edge => AtHeight(edge, 8d)).Id;
 
         Assert.Equal(4, subd.Edges.Count(static edge => AtHeight(edge, 0d)));
         Assert.Equal(3, subd.Edges.Count(static edge => AtHeight(edge, 8d)));
-        Fault<RhinoReason> fault = (await SubDs.Bridge(lower, upper).Run(subd).RequireFailureAsync()).Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = (await SubDs.Bridge(bottomEdge, topEdge).Run(subd).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Mismatched, fault.Reason);
         Assert.Equal((2, 7), (subd.Faces.Count, subd.Edges.Count));
     }
@@ -374,10 +374,10 @@ public sealed class SectionsProximityShapesSubDsTests {
     [Fact]
     public async Task BridgingOppositelyOrientedLoopsPairsCorrespondingCornersAndClosesTheSubD() {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
-        uint lower = caps.Edges.Single(static edge => AtHeight(edge, 0d) && edge.VertexFrom.ControlNetPoint.Y is 0d && edge.VertexTo.ControlNetPoint.Y is 0d).Id;
-        uint upper = caps.Edges.Single(static edge => AtHeight(edge, 8d) && edge.VertexFrom.ControlNetPoint.Y is 0d && edge.VertexTo.ControlNetPoint.Y is 0d).Id;
+        uint bottomEdge = caps.Edges.Single(static edge => AtHeight(edge, 0d) && edge.VertexFrom.ControlNetPoint.Y is 0d && edge.VertexTo.ControlNetPoint.Y is 0d).Id;
+        uint topEdge = caps.Edges.Single(static edge => AtHeight(edge, 8d) && edge.VertexFrom.ControlNetPoint.Y is 0d && edge.VertexTo.ControlNetPoint.Y is 0d).Id;
 
-        using SubD bridged = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<SubD>(), caps, [SubDs.Bridge(lower, upper)]));
+        using SubD bridged = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<SubD>(), caps, [SubDs.Bridge(bottomEdge, topEdge)]));
 
         Assert.True(bridged.IsValidWithLog(out string log), log);
         Assert.True(bridged.IsSolid);

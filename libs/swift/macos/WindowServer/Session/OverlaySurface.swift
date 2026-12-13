@@ -1,8 +1,8 @@
 package import AppKit
 package import CoreGraphics
+package import Desktop
 internal import MacOSSPI
 package import QuartzCore
-package import Desktop
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,15 +15,21 @@ package enum OverlayCapability: CaseIterable, Sendable {
     fileprivate var isPresent: Bool {
         switch self {
         case .layerRim:
-            unsafe class_getInstanceMethod(CALayer.self, #selector(getter: CALayer.cornerRadii)).flatMap { method in unsafe method_getTypeEncoding(method) }.map { encoding in
-                unsafe String(cString: encoding)
-            }?.hasPrefix("{CACornerRadii={CGSize=dd}{CGSize=dd}{CGSize=dd}{CGSize=dd}}") == true
-                && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
-                    CALayer.instancesRespond(to:))
+            unsafe class_getInstanceMethod(CALayer.self, #selector(getter: CALayer.cornerRadii))
+                .flatMap { method in unsafe method_getTypeEncoding(method) }
+                .map { encoding in unsafe String(cString: encoding) }?
+                .hasPrefix("{CACornerRadii={CGSize=dd}{CGSize=dd}{CGSize=dd}{CGSize=dd}}") == true
+                && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)]
+                    .allSatisfy(CALayer.instancesRespond(to:))
         case .layerContext:
-            SLSSetWindowLayerContext != nil && NSClassFromString("CAContext") != nil && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
-                && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
-        case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
+            SLSSetWindowLayerContext != nil
+                && NSClassFromString("CAContext") != nil
+                && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
+                && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(setter: CAContext.invalidate)]
+                    .allSatisfy(CAContext.instancesRespond(to:))
+        case .glassVariant:
+            [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)]
+                .allSatisfy(NSGlassEffectView.instancesRespond(to:))
         case .sdfLayer: NSClassFromString("CASDFLayer") != nil
         }
     }
@@ -48,12 +54,16 @@ package enum OverlayCapability: CaseIterable, Sendable {
     // --- [INITIALIZATION]
 
     package init(
-        frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+        frame: CGRect,
+        connectionID: Int32? = nil,
+        backingScale: CGFloat = 2,
+        ignoreForScreenCapture: Bool = true,
+        colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(WindowServerError) {
         let connection = try SkyLightRegistry.connectionID(connectionID)
         let (create, release) =
             switch (unsafe SLSNewWindow, SLSReleaseWindow) {
-            case let (create?, release?): unsafe (create, release)
+            case (let create?, let release?): unsafe (create, release)
             default: throw WindowServerError(CGError.notImplemented)
             }
         let context: CAContext =
@@ -64,12 +74,14 @@ package enum OverlayCapability: CaseIterable, Sendable {
         var window = kCGNullWindowID
         var pendingContext: CAContext? = context
         defer {
-            _ = pendingContext.map { context in
+            switch pendingContext {
+            case let pending?:
                 switch window {
-                case kCGNullWindowID: break
+                case kCGNullWindowID: ()
                 default: release(connection, window)
                 }
-                context.invalidate()
+                pending.invalidate()
+            case nil: ()
             }
         }
         let region = try SkyLightRegistry.region(frame)
@@ -94,12 +106,14 @@ package enum OverlayCapability: CaseIterable, Sendable {
 
     package func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(WindowServerError) {
         let scale = backingScale ?? layer.contentsScale
-        _ = try ((frame, layer.contentsScale) == (nextFrame, scale) ? nil : nextFrame).map { nextFrame throws(WindowServerError) in
-            try commit([.shape(windowID, nextFrame)], synchronous: synchronous)
+        switch (frame, layer.contentsScale) == (nextFrame, scale) ? nil : nextFrame {
+        case let updated?:
+            try commit([.shape(windowID, updated)], synchronous: synchronous)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: nextFrame.size), scale, nextFrame)
+            (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: updated.size), scale, updated)
             CATransaction.commit()
+        case nil: ()
         }
     }
 
@@ -117,21 +131,30 @@ package enum OverlayCapability: CaseIterable, Sendable {
 extension CALayer {
     @discardableResult package func applyRim(cornerRadii radii: BezelRadii, color: CGColor?, width: Double, opacity: Float = 1, softRim: Bool = false) -> Bool {
         let corner = { (radius: Double) in CGSize(width: radius, height: radius) }
-        let rimmed: Void? = (OverlaySurface.capabilities.contains(.layerRim) ? self : nil).map { layer in
+        switch OverlaySurface.capabilities.contains(.layerRim) ? self : nil {
+        case let layer?:
             layer.cornerRadii = CACornerRadii(
-                top_left: corner(radii.topLeading), top_right: corner(radii.topTrailing), bottom_right: corner(radii.bottomTrailing), bottom_left: corner(radii.bottomLeading))
+                topLeft: corner(radii.topLeading),
+                topRight: corner(radii.topTrailing),
+                bottomRight: corner(radii.bottomTrailing),
+                bottomLeft: corner(radii.bottomLeading)
+            )
             (layer.rimColor, layer.rimWidth, layer.rimOpacity) = (color, width, opacity)
             (layer.responds(to: #selector(setter: Self.softRim)) ? layer : nil)?.softRim = softRim
+            return true
+        case nil: return false
         }
-        return rimmed != nil
     }
 }
 
 extension NSGlassEffectView {
+    private static let variantRange = 0...21
+
     package var overlayVariant: Int? { OverlaySurface.capabilities.contains(.glassVariant) ? _variant : nil }
 
     @discardableResult package func applyVariant(_ variant: Int) -> Bool {
-        let (varied, clamped) = (OverlaySurface.capabilities.contains(.glassVariant) ? self : nil, min(max(variant, 0), 21))
+        let clamped = min(max(variant, Self.variantRange.lowerBound), Self.variantRange.upperBound)
+        let varied = OverlaySurface.capabilities.contains(.glassVariant) ? self : nil
         varied?._variant = clamped
         return varied?._variant == clamped
     }

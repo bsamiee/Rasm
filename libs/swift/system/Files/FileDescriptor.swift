@@ -2,8 +2,8 @@ internal import Darwin
 public import Dispatch
 internal import Encoding
 public import Foundation
-public import System
 internal import Synchronization
+public import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -95,40 +95,43 @@ private final class ChunkReader: Sendable {
     }
 
     private func readAvailable() {
-        let request = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
+        let waiting = state.withLock { state -> Bool in
             switch state {
-            case .reading(let reply): reply
-            case .inactive, .suspended, .ended: nil
+            case .reading: true
+            case .inactive, .suspended, .ended: false
             }
         }
-        _ = request.map { _ in
-            let result = Result { () throws(Errno) -> Data? in
-                var chunk = Data(count: max(1, min(Int(clamping: source.data), chunkSize)))
-                let count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in
-                    try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor, buffer.baseAddress, buffer.count) }
-                }
-                chunk.count = count
-                return count == 0 ? nil : chunk
+        let completion: (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? = waiting ? readNextChunk() : nil
+        switch completion {
+        case .some((let reply, let outcome)): reply.resume(returning: outcome)
+        case nil: ()
+        }
+    }
+
+    private func readNextChunk() -> (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? {
+        let result = Result { () throws(Errno) -> Data? in
+            var chunk = Data(count: max(1, min(Int(clamping: source.data), chunkSize)))
+            let count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor, buffer.baseAddress, buffer.count) } }
+            chunk.count = count
+            return count == 0 ? nil : chunk
+        }
+        return state.withLock { state -> (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? in
+            switch (state, result) {
+            case (.reading, .failure(.wouldBlock)): return nil
+            case (.reading(let reply), .success(let data?)):
+                state = .suspended
+                source.suspend()
+                return (reply, .success(data))
+            case (.reading(let reply), .success(nil)):
+                state = .ended
+                source.cancel()
+                return (reply, nil)
+            case (.reading(let reply), .failure(let error)):
+                state = .ended
+                source.cancel()
+                return (reply, .failure(error))
+            case (.inactive, _), (.suspended, _), (.ended, _): return nil
             }
-            let completion = state.withLock { state -> (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? in
-                switch (state, result) {
-                case (.reading, .failure(.wouldBlock)): return nil
-                case (.reading(let reply), .success(let data?)):
-                    state = .suspended
-                    source.suspend()
-                    return (reply, .success(data))
-                case (.reading(let reply), .success(nil)):
-                    state = .ended
-                    source.cancel()
-                    return (reply, nil)
-                case (.reading(let reply), .failure(let error)):
-                    state = .ended
-                    source.cancel()
-                    return (reply, .failure(error))
-                case (.inactive, _), (.suspended, _), (.ended, _): return nil
-                }
-            }
-            _ = completion.map { reply, outcome in reply.resume(returning: outcome) }
         }
     }
 
@@ -158,25 +161,23 @@ private final class ChunkReader: Sendable {
 extension FileDescriptor {
     // --- [OPTIONS]
 
-    public struct CloneOptions: OptionSet, Sendable {
+    public struct ChunkConfiguration: Equatable, Sendable {
+        public var chunkSize: Int
+
+        public init(chunkSize: Int = 64 << 10) { self.chunkSize = max(1, chunkSize) }
+    }
+
+    @OptionSet<UInt32> public struct CloneOptions {
         public static let noOwnerCopy = Self(rawValue: UInt32(CLONE_NOOWNERCOPY))
         public static let acl = Self(rawValue: UInt32(CLONE_ACL))
         public static let noFollowAny = Self(rawValue: UInt32(CLONE_NOFOLLOW_ANY))
         public static let resolveBeneath = Self(rawValue: UInt32(CLONE_RESOLVE_BENEATH))
-
-        public let rawValue: UInt32
-
-        public init(rawValue: UInt32) { self.rawValue = rawValue }
     }
 
-    public struct ExtendedAttributeOptions: OptionSet, Sendable {
+    @OptionSet<Int32> public struct ExtendedAttributeOptions {
         public static let create = Self(rawValue: XATTR_CREATE)
         public static let replace = Self(rawValue: XATTR_REPLACE)
         public static let showCompression = Self(rawValue: XATTR_SHOWCOMPRESSION)
-
-        public let rawValue: Int32
-
-        public init(rawValue: Int32) { self.rawValue = rawValue }
     }
 
     public enum Flush: Sendable {
@@ -194,9 +195,9 @@ extension FileDescriptor {
     public static func open(
         _ path: FilePath, relativeTo directory: FileDescriptor, _ mode: AccessMode, options: OpenOptions = OpenOptions(), permissions: FilePermissions? = nil, retryOnInterrupt: Bool = true
     ) throws(Errno) -> FileDescriptor {
-        switch (permissions, options.contains(.create)) {
-        case (nil, true): throw .invalidArgument
-        case (let permissions, _):
+        switch permissions {
+        case nil where options.contains(.create): throw .invalidArgument
+        case let permissions:
             try FileDescriptor(
                 rawValue: fileCall(retryingInterrupts: retryOnInterrupt) {
                     unsafe path.withPlatformString { platformPath in unsafe openat(directory.rawValue, platformPath, mode.rawValue | options.rawValue, permissions?.rawValue ?? 0) }
@@ -244,10 +245,10 @@ extension FileDescriptor {
         }
     }
 
-    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> AsyncStream<Result<Data, Errno>> {
+    public func chunks(configuration: ChunkConfiguration, queue: DispatchQueue = .global()) -> AsyncStream<Result<Data, Errno>> {
         do throws(Errno) {
             let descriptor = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, 0) }
-            let reader = ChunkReader(descriptor: descriptor, chunkSize: max(1, chunkSize), queue: queue)
+            let reader = ChunkReader(descriptor: descriptor, chunkSize: configuration.chunkSize, queue: queue)
             return AsyncStream(unfolding: reader.next, onCancel: reader.stop)
         } catch {
             let (stream, continuation) = AsyncStream<Result<Data, Errno>>.makeStream(bufferingPolicy: .bufferingOldest(1))
@@ -257,14 +258,14 @@ extension FileDescriptor {
         }
     }
 
+    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> AsyncStream<Result<Data, Errno>> {
+        chunks(configuration: ChunkConfiguration(chunkSize: chunkSize), queue: queue)
+    }
+
     // --- [TRANSFER]
 
     public func clone(to destination: FilePath, relativeTo directory: FileDescriptor? = nil, options: CloneOptions = []) throws(Errno) {
-        let cloned: Int32 = unsafe destination.withPlatformString { path in unsafe fclonefileat(rawValue, directory?.rawValue ?? AT_FDCWD, path, options.rawValue) }
-        switch cloned {
-        case 0: break
-        default: throw Errno(rawValue: errno)
-        }
+        _ = try fileCall { unsafe destination.withPlatformString { path in unsafe fclonefileat(rawValue, directory?.rawValue ?? AT_FDCWD, path, options.rawValue) } }
     }
 
     // --- [LOCKING]
@@ -276,17 +277,20 @@ extension FileDescriptor {
 
     public func lock(_ kind: LockKind) async throws(Errno) {
         switch try tryLock(kind) {
-        case .acquired: break
-        case .contended:
-            let events = try FileEvent.events(of: self, eventMask: .funlock)
-            let terminal = await events.map { _ in Result { () throws(Errno) in try tryLock(kind) } }.first { attempt in
-                switch attempt {
-                case .success(.contended): false
-                case .success(.acquired), .failure: true
-                }
-            }
-            _ = try (terminal ?? .failure(.canceled)).get()
+        case .acquired: ()
+        case .contended: try await waitForLock(kind)
         }
+    }
+
+    private func waitForLock(_ kind: LockKind) async throws(Errno) {
+        let events = try FileEvent.events(of: self, eventMask: .funlock)
+        let terminal = await events.map { _ in Result { () throws(Errno) in try tryLock(kind) } }.first { attempt in
+            switch attempt {
+            case .success(.contended): false
+            case .success(.acquired), .failure: true
+            }
+        }
+        _ = try (terminal ?? .failure(.canceled)).get()
     }
 
     public func unlock() throws(Errno) { _ = try fileCall(retryingInterrupts: true) { flock(rawValue, LOCK_UN) } }
@@ -301,7 +305,7 @@ extension FileDescriptor {
         do throws(Errno) {
             _ = try fileCall(retryingInterrupts: true) { flock(rawValue, operation | LOCK_NB) }
             return .acquired
-        } catch where error == .wouldBlock { return .contended }
+        } catch  where error == .wouldBlock { return .contended }
     }
 
     // --- [SYNCHRONIZATION]
@@ -315,8 +319,9 @@ extension FileDescriptor {
         let devices: [DeviceID] = try descriptors.map { descriptor throws(Errno) in try descriptor.stat().deviceID }
         let barriers: [DeviceID: FileDescriptor] = Dictionary(zip(devices, descriptors), uniquingKeysWith: { _, last in last })
         let issued = Set(barriers.values)
-        _ = try descriptors.lazy.filter { descriptor in !issued.contains(descriptor) }.map { descriptor throws(Errno) in try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
-        _ = try descriptors.lazy.filter(issued.contains).map { descriptor throws(Errno) in try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, command) } }
+        try descriptors.lazy.filter { descriptor in !issued.contains(descriptor) }.reduce(()) { _, descriptor throws(Errno) in _ = try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) }
+        }
+        try descriptors.lazy.filter(issued.contains).reduce(()) { _, descriptor throws(Errno) in _ = try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, command) } }
     }
 
     // --- [EXTENDED_ATTRIBUTES]
@@ -337,10 +342,12 @@ extension FileDescriptor {
             case let value?: unsafe value.withUnsafeBytes { buffer in unsafe fsetxattr(rawValue, name, buffer.baseAddress, buffer.count, 0, options.rawValue) }
             case nil: unsafe fremovexattr(rawValue, name, options.rawValue)
             }
-        switch (status, value, Errno(rawValue: errno)) {
-        case (0, _, _), (_, nil, .attributeNotFound): break
-        case (_, _, let failure): throw failure
-        }
+        let outcome: Result<Void, Errno> =
+            switch (status, value, Errno(rawValue: errno)) {
+            case (0, _, _), (_, nil, .attributeNotFound): .success(())
+            case (_, _, let failure): .failure(failure)
+            }
+        try outcome.get()
     }
 
     private static func sized(_ read: (UnsafeMutableRawBufferPointer) -> Int) throws(Errno) -> Data {

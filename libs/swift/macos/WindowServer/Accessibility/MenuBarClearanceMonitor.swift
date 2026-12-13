@@ -1,11 +1,11 @@
-package import CoreGraphics
-internal import Encoding
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import Concurrency
+package import CoreGraphics
 package import Desktop
 internal import Dispatch
+internal import Encoding
 internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -75,7 +75,7 @@ package final class MenuBarClearanceMonitor: Sendable {
         latest.withLock { current in
             let next = update(current ?? [])
             switch exchange(&current, with: next) {
-            case let previous? where previous == next: break
+            case let previous? where previous == next: ()
             case .some, nil: samples.yield(.success(next))
             }
         }
@@ -111,12 +111,17 @@ package final class MenuBarClearanceMonitor: Sendable {
             ]).map { _ in () }
             let changes = merge(displays, windows).debounce(for: settlingInterval, clock: clock)
             let task = Task { [weak self] in
-                do {
+                let outcome = await Result { () async throws(any Error) in
                     try await chain([()].async, changes).buffer(policy: .bufferingLatest(1)).forEach { _ in
                         try Task.checkCancellation()
                         _ = await self?.refresh()
                     }
-                } catch  where Task.isCancelled {} catch { self?.samples.yield(.failure(WindowServerError(error))) }
+                }
+                switch outcome {
+                case .success: ()
+                case .failure where Task.isCancelled: ()
+                case .failure(let error): self?.samples.yield(.failure(WindowServerError(error)))
+                }
             }
             return { task.cancel() }
         }

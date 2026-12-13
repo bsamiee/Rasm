@@ -33,52 +33,10 @@ use tokio::time::Instant;
 
 #[derive(Clone, Copy)]
 struct Usage {
-    cpu: Option<[Duration; 2]> = None,
+    cpu: Result<[Duration; 2], Duration>,
     switches: Option<[u64; 2]> = None,
     faults: Option<[u64; 2]> = None,
-    ticks: Option<[u64; 2]> = None,
     threads: Option<i64> = None,
-}
-
-impl Usage {
-    #[cfg_attr(windows, expect(clippy::missing_const_for_fn, reason = "Unix arms read getrusage and pidinfo, and only the Windows arm reads no usage"))]
-    fn read(pid: Pid) -> Self {
-        #[cfg(unix)]
-        let own = Some(pid.as_u32()).filter(|pid| *pid == process::id()).and_then(|_| {
-            let usage = getrusage(UsageWho::RUSAGE_SELF);
-            usage.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "resource usage unreadable")).ok()
-        });
-        #[cfg(target_os = "macos")]
-        let task = i32::try_from(pid.as_u32()).ok().and_then(|pid| {
-            let task = pidinfo::<TaskInfo>(pid, 0);
-            task.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = error.as_str(), { PROCESS_PID } = pid, "task information unreadable")).ok()
-        });
-        cfg_select! {
-            unix => Self {
-                cpu: own.and_then(|usage| [usage.user_time(), usage.system_time()].try_map(|spent| u64::try_from(spent.num_microseconds()).ok().map(Duration::from_micros))),
-                switches: own.and_then(|usage| [usage.voluntary_context_switches(), usage.involuntary_context_switches()].try_map(|count| u64::try_from(count).ok())),
-                faults: own.and_then(|usage| [usage.major_page_faults(), usage.minor_page_faults()].try_map(|count| u64::try_from(count).ok())),
-                #[cfg(target_os = "macos")]
-                ticks: task.map(|task| [task.pti_total_user, task.pti_total_system]),
-                #[cfg(target_os = "macos")]
-                threads: task.map(|task| i64::from(task.pti_threadnum)),
-                ..
-            },
-            _ => {{
-                let _: Pid = pid;
-                Self { .. }
-            }}
-        }
-    }
-
-    fn cpu(self, spent: Duration) -> Result<[Duration; 2], Duration> {
-        let split = || {
-            let ticks @ [user, system] = self.ticks?;
-            let whole = u128::from(user).checked_add(u128::from(system))?;
-            ticks.try_map(|part| u64::try_from(spent.as_nanos().checked_mul(u128::from(part))?.checked_div(whole)?).ok().map(Duration::from_nanos))
-        };
-        self.cpu.or_else(split).ok_or(spent)
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -87,11 +45,48 @@ pub fn process<I>(provider: &dyn MeterProvider, pids: impl Fn() -> I + Send + Sy
 where I: IntoIterator<Item = u32> {
     fn measured<I, T>((listed, held): &(impl Fn() -> I, Mutex<(System, Vec<(Pid, Usage)>, Option<Instant>)>), measure: impl Fn(&Process, Usage) -> T) -> Vec<(KeyValue, T)>
     where I: IntoIterator<Item = u32> {
+        let usage = |observed: &Process| {
+            let total = Duration::from_millis(observed.accumulated_cpu_time());
+            #[cfg(unix)]
+            let own = (observed.pid().as_u32() == process::id())
+                .then(|| getrusage(UsageWho::RUSAGE_SELF))
+                .and_then(|usage| usage.inspect_err(|source| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(source), "resource usage unreadable")).ok());
+            #[cfg(target_os = "macos")]
+            let task = i32::try_from(observed.pid().as_u32())
+                .ok()
+                .and_then(|pid| pidinfo::<TaskInfo>(pid, 0).inspect_err(|source| tracing::debug!({ EXCEPTION_MESSAGE } = source.as_str(), { PROCESS_PID } = pid, "task information unreadable")).ok());
+            #[cfg(target_os = "macos")]
+            let split = || {
+                let task = task?;
+                let user = u128::from(task.pti_total_user);
+                let ticks = user + u128::from(task.pti_total_system);
+                let user = Duration::from_nanos_u128(total.as_nanos().checked_mul(user)?.checked_div(ticks)?);
+                Some([user, total - user])
+            };
+            #[cfg(unix)]
+            let modes = own.and_then(|usage| [usage.user_time(), usage.system_time()].try_map(|spent| u64::try_from(spent.num_microseconds()).ok().map(Duration::from_micros)));
+            Usage {
+                cpu: cfg_select! {
+                    target_os = "macos" => modes.or_else(split).ok_or(total),
+                    unix => modes.ok_or(total),
+                    _ => Err(total),
+                },
+                #[cfg(unix)]
+                switches: own.and_then(|usage| [usage.voluntary_context_switches(), usage.involuntary_context_switches()].try_map(|count| u64::try_from(count).ok())),
+                #[cfg(unix)]
+                faults: own.and_then(|usage| [usage.major_page_faults(), usage.minor_page_faults()].try_map(|count| u64::try_from(count).ok())),
+                #[cfg(target_os = "macos")]
+                threads: task.map(|task| i64::from(task.pti_threadnum)),
+                ..
+            }
+        };
         held.with_mut(|(system, pids, refreshed)| {
             *refreshed = refreshed.filter(|at| at.elapsed() < MINIMUM_CPU_UPDATE_INTERVAL).or_else(|| {
-                let named = Vec::from_iter(listed().into_iter().map(Pid::from_u32));
+                let mut named = Vec::from_iter(listed().into_iter().map(Pid::from_u32));
+                named.sort_unstable();
+                named.dedup();
                 system.refresh_processes_specifics(ProcessesToUpdate::Some(&named), true, ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage().with_tasks());
-                *pids = named.into_iter().map(|pid| (pid, Usage::read(pid))).collect();
+                *pids = named.into_iter().filter_map(|pid| Some((pid, usage(system.process(pid)?)))).collect();
                 Some(Instant::now())
             });
             pids.iter().filter_map(|&(pid, usage)| Some((KeyValue::new(PROCESS_PID, i64::from(pid.as_u32())), measure(system.process(pid)?, usage)))).collect()
@@ -135,7 +130,7 @@ where I: IntoIterator<Item = u32> {
         .f64_observable_counter(PROCESS_CPU_TIME)
         .with_unit(SECONDS)
         .with_callback(move |observer| {
-            measured(&pids, |process, usage| usage.cpu(Duration::from_millis(process.accumulated_cpu_time()))).into_iter().for_each(|(pid, cpu)| match cpu {
+            measured(&pids, |_, usage| usage.cpu).into_iter().for_each(|(pid, cpu)| match cpu {
                 Ok(modes) => iter::zip(["user", "system"], modes).for_each(|(mode, spent)| observer.observe(spent.as_secs_f64(), &[pid.clone(), KeyValue::new(CPU_MODE, mode)])),
                 Err(total) => observer.observe(total.as_secs_f64(), &[pid]),
             })

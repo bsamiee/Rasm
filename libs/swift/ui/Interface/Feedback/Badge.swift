@@ -24,6 +24,41 @@ extension Palette.Role {
     }
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct BadgeMetrics: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var horizontalInset: CGFloat?
+    public var verticalInset: CGFloat?
+    public var miniVerticalScale: CGFloat
+    public var statusDotCapHeightScale: CGFloat
+    public var borderWidthMultiplier: CGFloat
+
+    public init(horizontalInset: CGFloat? = nil, verticalInset: CGFloat? = nil, miniVerticalScale: CGFloat = 0.5, statusDotCapHeightScale: CGFloat = 0.5, borderWidthMultiplier: CGFloat = 1) {
+        self.horizontalInset = horizontalInset.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.verticalInset = verticalInset.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.miniVerticalScale = miniVerticalScale.isFinite && miniVerticalScale > 0 ? miniVerticalScale : 0.5
+        self.statusDotCapHeightScale = statusDotCapHeightScale.isFinite && statusDotCapHeightScale > 0 ? statusDotCapHeightScale : 0.5
+        self.borderWidthMultiplier = borderWidthMultiplier.isFinite && borderWidthMultiplier >= 0 ? borderWidthMultiplier : 1
+    }
+
+    func resolvedInsets(for controlSize: ControlSize, spacing: SpacingScale) -> (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) {
+        let defaults: (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) =
+            switch controlSize {
+            case .mini: (.caption2, spacing.sm, spacing.xxs * miniVerticalScale)
+            case .small: (.caption, spacing.sm, spacing.xxs)
+            case .large, .extraLarge: (.callout, spacing.md, spacing.xs)
+            case .regular, _: (.footnote, spacing.sm, spacing.xxs)
+            }
+        return (defaults.role, horizontalInset ?? defaults.horizontal, verticalInset ?? defaults.vertical)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var badgeMetrics: BadgeMetrics = .standard }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Badge<Leading: View, Trailing: View>: View {
@@ -40,6 +75,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
     private let trailing: Trailing
 
     @Environment(\.theme) private var theme
+    @Environment(\.badgeMetrics) private var badgeMetrics
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.controlSize) private var controlSize
     @Environment(\.pixelLength) private var pixelLength
@@ -53,15 +89,9 @@ public struct Badge<Leading: View, Trailing: View>: View {
         let preferred = tint ?? colors[tone == .secondary ? .primary : tone]
         let (symbol, wash) = tone.status
         let hasAccessories = Leading.self != EmptyView.self || Trailing.self != EmptyView.self || onRemove != nil
-        let metrics: (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) =
-            switch controlSize {
-            case .mini: (.caption2, spacing.sm, spacing.xxs / 2)
-            case .small: (.caption, spacing.sm, spacing.xxs)
-            case .large, .extraLarge: (.callout, spacing.md, spacing.xs)
-            case .regular, _: (.footnote, spacing.sm, spacing.xxs)
-            }
+        let metrics = badgeMetrics.resolvedInsets(for: controlSize, spacing: spacing)
         let font = fonts.font(for: metrics.role)
-        let mark = max(pixelLength, VerticalTextMetrics.snappedToPixel(fonts.opticalCapHeight(for: metrics.role, in: fontContext) / 2, pixelLength: pixelLength))
+        let mark = max(pixelLength, VerticalTextMetrics.snappedToPixel(fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale, pixelLength: pixelLength))
         let style: (fill: AdaptiveColor?, glass: SurfaceTier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =
             switch appearance {
             case .subtle: (colors[isSelected ? .selected : wash], nil, preferred, colors.borderSubtle, differentiateWithoutColor)
@@ -91,7 +121,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
         }.foregroundStyle(ink).padding(.horizontal, metrics.horizontal).padding(.vertical, metrics.vertical).background {
             style.fill.map { fill in shape.fill(fill) }
             style.glass.map { tier in SwiftUI.Color.clear.surface(tier, in: shape) }
-        }.hairlineBorder(isSelected ? colors.accent : style.border, in: shape, widthMultiplier: isSelected || style.drawsBorder ? 1 : 0).accessibilityElement(
+        }.hairlineBorder(isSelected ? colors.accent : style.border, in: shape, widthMultiplier: isSelected || style.drawsBorder ? badgeMetrics.borderWidthMultiplier : 0).accessibilityElement(
             children: hasAccessories ? .contain : .combine
         ).selectionCue(isSelected, in: shape)
     }

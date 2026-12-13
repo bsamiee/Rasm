@@ -1,3 +1,4 @@
+internal import Encoding
 public import Foundation
 internal import Observation
 public import SwiftUI
@@ -82,7 +83,12 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
 
     public func canStep(_ direction: NavigationDirection) -> Bool { parent?.isActive() != false && successor(direction).map { registry.blockingLock(removing: removed(by: $0)) == nil } == true }
 
-    @discardableResult public func step(_ direction: NavigationDirection) -> Bool { successor(direction).map { commit($0) } ?? false }
+    @discardableResult public func step(_ direction: NavigationDirection) -> Bool {
+        switch successor(direction) {
+        case let updated?: commit(updated)
+        case nil: false
+        }
+    }
 
     private func successor(_ direction: NavigationDirection) -> State? {
         switch (direction, presented) {
@@ -138,10 +144,10 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
         let addresses = removed(by: updated)
         let removedScope = addresses.first
         let lock = ignoringLocks || removedScope == nil ? nil : registry.blockingLock(removing: addresses)
-        switch (parent?.isActive(), lock, updated) {
-        case (false?, _, _), (_, _?, _): return false
-        case (_, nil, state): return true
-        case (_, nil, _):
+        switch (parent?.isActive(), lock) {
+        case (false?, _), (_, _?): return false
+        case (_, nil) where updated == state: return true
+        case (_, nil):
             state = updated
             hasNavigated = true
             switch removedScope {
@@ -228,12 +234,14 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
         let alive: @MainActor () -> Bool = { [weak lifetime, weak routes] in lifetime != nil && routes?.parent?.address == parentAddress }
         let path = Binding(
             get: { routes.entries }, set: { updated, transaction in withTransaction(transaction) { routes.replacePath(updated, from: alive() ? renderedPath : nil, presenting: renderedSheet) } })
-        let sheet = Binding<NavigationRoutes<Route>.Entry?>(get: { routes.presented }) { updated, transaction in
-            switch (alive(), updated, renderedSheet) {
-            case (true, nil, let entry?): withTransaction(transaction) { routes.dismiss(entry) }
-            default: break
-            }
-        }
+        let sheet = Binding<NavigationRoutes<Route>.Entry?>(
+            get: { routes.presented },
+            set: { updated, transaction in
+                switch (alive(), updated, renderedSheet) {
+                case (true, nil, let entry?): withTransaction(transaction) { routes.dismiss(entry) }
+                default: break
+                }
+            })
 
         return NavigationStack(path: path) {
             root.environment(\.navigationContext, routes.context(lifetime: alive)).navigationDestination(for: NavigationRoutes<Route>.Entry.self) { entry in
@@ -246,7 +254,7 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
             let locked = context.flatMap { scope in scope.registry.blockingLock(removing: [scope.address]) } != nil
             destination(entry.route).environment(\.navigationContext, context).interactiveDismissDisabled(locked)
         }.onChange(of: parentAddress, initial: true) { routes.parent = parent }.onOpenURL { url in
-            switch (alive() ? routeURL(url) : nil) {
+            switch alive() ? routeURL(url) : nil {
             case let plan?: _ = routes.open(plan)
             case nil: break
             }
@@ -273,14 +281,30 @@ private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: View
         content.onChange(of: routes.plan, initial: true) { _, plan in
             switch (ready, routes.hasNavigated) {
             case (false, false):
-                let restored = saved.flatMap { data in try? JSONDecoder().decode(NavigationPlan<Route>.self, from: data) }
-                _ = restored.flatMap { validating($0) ? $0 : nil }.map { routes.open($0) }
+                switch saved.flatMap(decode) {
+                case let restored? where validating(restored): _ = routes.open(restored)
+                default: break
+                }
                 ready = true
-                saved = try? JSONEncoder().encode(routes.plan)
+                saved = encode(routes.plan)
             case (_, true), (true, false):
                 ready = true
-                saved = try? JSONEncoder().encode(plan)
+                saved = encode(plan)
             }
+        }
+    }
+
+    private func decode(_ data: Data) -> NavigationPlan<Route>? {
+        switch Result(catching: { () throws(DecodingError) in try DecodingError.converting(at: []) { try JSONDecoder().decode(NavigationPlan<Route>.self, from: data) } }) {
+        case .success(let plan): plan
+        case .failure: nil
+        }
+    }
+
+    private func encode(_ plan: NavigationPlan<Route>) -> Data? {
+        switch Result(catching: { () throws(EncodingError) in try EncodingError.converting(plan, at: []) { try JSONEncoder().encode(plan) } }) {
+        case .success(let data): data
+        case .failure: nil
         }
     }
 }

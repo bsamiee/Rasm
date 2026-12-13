@@ -56,13 +56,12 @@ impl RotatingFile {
         let named = fs_err::read_dir(directory)?
             .map(|entry| {
                 let entry = entry?;
-                let index = entry.file_name().to_str().and_then(|file| file.strip_prefix(&prefix)).and_then(|suffix| match suffix.as_bytes() {
-                    [head @ b'1'..=b'9', tail @ ..] => tail.iter().try_fold(usize::from(head - b'0'), |total, byte| match byte {
-                        b'0'..=b'9' => total.checked_mul(10)?.checked_add(usize::from(byte - b'0')),
-                        _ => None,
-                    }),
-                    _ => None,
-                });
+                let index = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|file| file.strip_prefix(&prefix))
+                    .filter(|suffix| matches!(suffix.as_bytes(), [b'1'..=b'9', ..]))
+                    .and_then(|suffix| suffix.parse::<usize>().ok());
                 Ok::<_, io::Error>(index.map(|index| (index, entry)))
             })
             .filter_map(Result::transpose);
@@ -70,7 +69,7 @@ impl RotatingFile {
             .map(|entry| {
                 let (index, entry) = entry?;
                 let modified = age(entry.metadata()?.modified()?, now)?;
-                (index <= count && modified < *self.rotation.age).then_some(Some(index)).map_or_else(|| fs_err::remove_file(entry.path()).map(|()| None), Ok)
+                if index <= count && modified < *self.rotation.age { Ok(Some(index)) } else { fs_err::remove_file(entry.path()).map(|()| None) }
             })
             .filter_map(Result::transpose)
             .collect()
@@ -89,15 +88,6 @@ impl RotatingFile {
         }
         self.identity = identity(&held);
         Ok(())
-    }
-
-    fn rotated(&mut self, now: Timestamp) -> io::Result<()> {
-        let backup = |index: usize| match index {
-            0 => self.path.clone(),
-            index => Utf8PathBuf::from(format!("{}.{index}", self.path)),
-        };
-        self.retained(self.rotation.files.get() - 1, now)?.into_iter().rev().chain([0]).try_for_each(|index| fs_err::rename(backup(index), backup(index + 1)))?;
-        self.reopened(now)
     }
 }
 
@@ -120,7 +110,14 @@ impl Write for RotatingFile {
             Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(None),
             Err(error) => Err(error),
         }?;
-        (held.len() > 0 && (held.len().saturating_add(bytes) > self.rotation.bytes.get() || born.is_some_and(|born| born >= *self.rotation.age))).then(|| self.rotated(now)).transpose()?;
+        (held.len() > 0 && (held.len().saturating_add(bytes) > self.rotation.bytes.get() || born.is_some_and(|born| born >= *self.rotation.age)))
+            .then(|| {
+                let backup = |index| Utf8PathBuf::from(format!("{}.{index}", self.path));
+                self.retained(self.rotation.files.get() - 1, now)?.into_iter().rev().try_for_each(|index| fs_err::rename(backup(index), backup(index + 1)))?;
+                fs_err::rename(&self.path, backup(1))?;
+                self.reopened(now)
+            })
+            .transpose()?;
         let written = self.file.write_all(buf).map(|()| buf.len());
         drop(lock);
         written

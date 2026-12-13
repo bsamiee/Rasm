@@ -124,8 +124,7 @@ public abstract partial record ImageFile {
             Associated(straight[..associated.Length], associated.Span);
             ReadOnlySpan2D<float> samples = MemoryMarshal.Cast<Vector4, float>(layer.Channels.Color ? associated.Span : straight).AsSpan2D(count, 4);
             ChannelBuffer[] buffers = new ChannelBuffer[layer.Channels.Names.Count];
-            for (int component = 0; component < buffers.Length; component++)
-            {
+            for (int component = 0; component < buffers.Length; component++) {
                 samples.GetColumn(component).CopyTo(plane.Span);
                 depth.Encode(plane.Span, encoded.Span);
                 buffers[component] = new ChannelBuffer(prefix + layer.Channels.Names[component], storage, encoded.Span);
@@ -222,8 +221,7 @@ public abstract partial record ImageFile {
            select new PixelFrame(Point.Empty, header.Extent, header.Extent, block => {
                Span2D<Vector4> canvas = MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(header.Extent.Height, header.Extent.Width);
                canvas.Clear();
-               for (int y = placed.Top; y < placed.Bottom; y++)
-               {
+               for (int y = placed.Top; y < placed.Bottom; y++) {
                    Span<Vector4> line = canvas.GetRowSpan(y)[placed.Left..placed.Right];
                    ReadOnlySpan2D<float> source = samples.Data
                        .Slice((((y - origin.Y) * samples.Width) + (placed.Left - origin.X)) * samples.Channels, placed.Width * samples.Channels)

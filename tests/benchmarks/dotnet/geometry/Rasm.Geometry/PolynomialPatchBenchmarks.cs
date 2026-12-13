@@ -1,5 +1,6 @@
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
+using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using Rasm.Benchmarking;
 
@@ -24,8 +25,13 @@ public class PolynomialPatchBenchmarks {
             return (bias + (index % cells / side * 0.1d) + (index % side * 0.15d) + delta, next);
         }).Items;
         Seq<Matrix<double>> components = toSeq(Range(0, 4)).Map(component => Matrix<double>.Build.DenseOfRowMajor(side, side, values.Skip(component * cells).Take(cells))).Strict();
-        _patch = new PolynomialPatch(HomogeneousGrid.Validated(components[0], components[1], components[2], components[3]).ThrowIfFail(), ParameterSpan.Validated(0.1d, 0.9d).ThrowIfFail(), ParameterSpan.Validated(0.15d, 0.85d).ThrowIfFail());
-        _expected = Digest(Net());
+        PolynomialPatch patch = new(HomogeneousGrid.Validated(components[0], components[1], components[2], components[3]).ThrowIfFail(),
+            ParameterSpan.Validated(0.1d, 0.9d).ThrowIfFail(), ParameterSpan.Validated(0.15d, 0.85d).ThrowIfFail());
+        _patch = patch;
+        HomogeneousGrid net = Net();
+        double corner = Polynomial.Evaluate(patch.U.Start, [.. components[0].EnumerateRows().Select(row => Polynomial.Evaluate(patch.V.Start, [.. row]))]);
+        DigestValidator.RequireFiniteInRange(Label, net.X[0, 0], corner - 1e-12d, corner + 1e-12d);
+        _expected = Digest(net);
     }
 
     [Benchmark]

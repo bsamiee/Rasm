@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter } from 'effect';
+import { Formatter, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
 
@@ -86,18 +86,18 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
         const { success } = await workspace.execute(releasePublish, { graph, project: 'Relay', target: 'nx-release-publish', configuration: 'release' });
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8').trim();
 
+        const calls = Iterator.from(String.linesIterator(read('rclone.log'))).toArray();
+
         expect({
             success,
             key: read('appcast-key.txt'),
-            rcloneCalls: read('rclone.log').split('\n').length,
-            rcloneProvider: read('rclone.log').split('\n')[0]?.startsWith('Cloudflare | sync :s3:feeds/Relay '),
+            calls,
             uploaded: read('uploaded-files.txt').split('\n').toSorted(),
             args: read('appcast-args.txt').split('\n').slice(0, 5),
         }).toStrictEqual({
             success: true,
             key: 'fixture-key',
-            rcloneCalls: 2,
-            rcloneProvider: true,
+            calls: [expect.stringMatching(/^Cloudflare \| sync :s3:feeds\/Relay /u), expect.stringMatching(/^Cloudflare \| sync .+ :s3:feeds\/Relay$/u)],
             uploaded: ['Relay-1.0.0.dmg', 'appcast.xml'],
             args: ['--ed-key-file', '-', '--download-url-prefix', `http://127.0.0.1:${port}/Relay/`, '--auto-prune-update-files'],
         });

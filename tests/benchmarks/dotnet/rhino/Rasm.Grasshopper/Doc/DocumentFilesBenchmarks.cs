@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Doc;
 using Rasm.Benchmarking;
@@ -43,7 +44,7 @@ public class DocumentFilesBenchmarks {
 
     private Unit Restored() {
         (int objects, int wires) = RhinoBenchHost.Run(Opened(static restored => (restored.Objects.Count, WireGraph.Of(restored.Objects.Connectivity).Graph.EdgeCount)));
-        DigestValidator.Require($"files-{Components}", objects == ProceduralFixtures.Required(_ladder).Document.Objects.Count && wires == DocFixtures.Wires(Components));
+        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"files-{Components}"), objects == ProceduralFixtures.Required(_ladder).Document.Objects.Count && wires == DocFixtures.Wires(Components));
         return unit;
     }
 }

@@ -1,6 +1,6 @@
 import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenNumber, isTokenNumeric, NumberType } from '@csstools/css-tokenizer';
-import { Array, Effect, Match, Option, Schema } from 'effect';
+import { Array, Chunk, Effect, HashMap, Match, Option, Schema } from 'effect';
 import type { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -22,9 +22,6 @@ const ASCII_UPPER = /[A-Z]/gu;
 const OPTIONS = {
     minRun: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
     includeNthOfType: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-    minVariants: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
-    minSharedProperties: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(2))),
-    minSimilarity: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0.8))),
     tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
 };
 
@@ -54,36 +51,37 @@ const selectVariant = Match.fn((node: selectorParser.Node, _includeNthOfType: bo
 const hasNumber = (nodes: readonly ComponentValue[]): boolean => nodes.some((node) => (isTokenNode(node) && isTokenNumeric(node.value)) || (isFunctionNode(node) && Value.isMath(node) && hasNumber(node.value)));
 
 const REPORTS = {
-    string: (family: string, members: readonly Member[], { minSharedProperties, minSimilarity, minVariants }: Options) => {
+    string: (family: string, members: readonly Member[]) => {
         const candidates = members.flatMap(({ ast, rule, variant }) => {
-            const declarations = Sheet.declarations(rule);
-            const properties = new Set(
-                declarations
-                    .values()
-                    .filter((decl) => !decl.prop.startsWith('--'))
-                    .map((decl) => decl.prop.toLowerCase()),
-            );
-            return properties.size < minSharedProperties || Selector.nodes(ast).some((node) => selectorParser.isPseudo(node) && INTERACTIVE_PSEUDOS.has(node.value.toLowerCase()))
+            const declarations = Sheet.declarations(rule).filter((decl) => Option.isNone(Sheet.customProperty(decl)));
+            const display = declarations.filter((decl) => decl.prop.toLowerCase() === 'display');
+            const style = display.findLast(({ important }) => important) ?? display.at(-1);
+            return declarations.length < 2 || Selector.nodes(ast).some((node) => selectorParser.isPseudo(node) && INTERACTIVE_PSEUDOS.has(node.value.toLowerCase()))
                 ? []
-                : [
-                      {
-                          rule,
-                          variant,
-                          properties,
-                          display: Array.findFirst(declarations, (decl) => decl.prop.toLowerCase() === 'display').pipe(Option.map((decl) => Value.text(Value.of(decl)).toLowerCase())),
+                : [{
+                      rule,
+                      variant,
+                      signature: {
+                          declarations: declarations.map(({ prop, important }) => [prop.toLowerCase(), important === true] as const),
+                          display: style === undefined ? undefined : Value.text(Value.of(style)).toLowerCase(),
                       },
-                  ];
+                  }];
         });
-        return Option.toArray(
-            Array.findFirst(candidates, (seed) => {
-                const matching = candidates.filter(({ properties }) => {
-                    const shared = seed.properties.intersection(properties).size;
-                    return shared >= minSharedProperties && shared / (seed.properties.size + properties.size - shared) >= minSimilarity;
-                });
-                const variants = new Set(matching.map(({ variant }) => variant)).size;
-                return variants >= minVariants && new Set(matching.flatMap(({ display }) => Option.toArray(display))).size <= 1 ? Option.map(Array.head(matching), ({ rule }) => ({ node: rule, message: 'attribute' as const, args: [variants, family] as const })) : Option.none();
-            }),
-        );
+        return Array.match(candidates, {
+            onEmpty: Array.empty,
+            onNonEmpty: ([first]) =>
+                Array.fromIterable(
+                    HashMap.values(candidates.reduce(
+                        (groups, candidate) => HashMap.modifyAt(groups, candidate.signature, (held) =>
+                            Option.some(Chunk.append(Option.getOrElse(held, Chunk.empty<typeof first>), candidate)),
+                        ),
+                        HashMap.empty<typeof first.signature, Chunk.Chunk<typeof first>>(),
+                    )),
+                ).flatMap((group) => {
+                    const variants = new Set(Iterator.from(group).map(({ variant }) => variant)).size;
+                    return variants < 2 ? [] : Option.toArray(Chunk.head(group)).map(({ rule }) => ({ node: rule, message: 'attribute' as const, args: [variants, family] as const }));
+                }),
+        });
     },
     number: (family: string, members: readonly Member[], { minRun }: Options) =>
         Map.groupBy(
@@ -95,7 +93,7 @@ const REPORTS = {
                     const nodes = Value.significant(Value.of(decl));
                     const [only] = nodes;
                     const sample = nodes.length === 1 && only !== undefined && isTokenNode(only) && isTokenNumeric(only.value) && Number.isFinite(only.value[4].value) ? Option.some({ value: only.value[4].value, unit: isTokenDimension(only.value) ? only.value[4].unit.toLowerCase() : only.value[0] }) : Option.none();
-                    return typeof variant === 'number' && !decl.prop.startsWith('--') && (Option.isSome(sample) || hasNumber(nodes)) ? [{ index: variant, rule, countAll, property: decl.prop.toLowerCase(), value: Value.text(nodes), sample }] : [];
+                    return typeof variant === 'number' && Option.isNone(Sheet.customProperty(decl)) && (Option.isSome(sample) || hasNumber(nodes)) ? [{ index: variant, rule, countAll, property: decl.prop.toLowerCase(), value: Value.text(nodes), sample }] : [];
                 });
             }),
             ({ property }) => property,
@@ -150,7 +148,7 @@ const noVariantLadder = LintRule.make({
             .flatMap(([family, members]) =>
                 Array.match(members, {
                     onEmpty: Array.empty,
-                    onNonEmpty: ([{ variant }]) => [...REPORTS[typeof variant === 'number' ? 'number' : 'string'](family, members, options)],
+                    onNonEmpty: ([{ variant }]) => typeof variant === 'number' ? REPORTS.number(family, members, options).toArray() : REPORTS.string(family, members),
                 }),
             ),
 });

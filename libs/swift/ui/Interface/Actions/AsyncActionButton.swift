@@ -260,8 +260,9 @@ public struct SurfaceButtonStyle: ButtonStyle {
             }
         }.contentShape([.interaction, .focusEffect], outline).interactiveControl(execution: actionExecution, isPressed: configuration.isPressed, in: outline) { state in
             isHovered = state.pointer == .hovered
-        }.focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isEnabled && configuration.isPressed && motionPolicy.permitsSpatialMotion ? theme.controls.pressScaleFactor : 1.0)
-            .motionAnimation(.micro, value: configuration.isPressed)
+        }.focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(
+            isEnabled && configuration.isPressed && motionPolicy.permitsSpatialMotion ? theme.controls.pressScaleFactor : 1.0
+        ).motionAnimation(.micro, value: configuration.isPressed)
     }
 
     // --- [APPEARANCE]

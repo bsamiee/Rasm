@@ -142,12 +142,12 @@ const unreal = executor(
                               [
                                   ...stated,
                                   ...archived.filter((file) => /\.(?:exe|msi)$/iu.test(file)).map((file) => `${file} is an .exe or .msi (Fab 4.3.6.1.e)`),
-                                  ...Array.dedupe(segments.filter(([, folder, nested]) => !(folder === 'Source' && nested === 'ThirdParty')).flat())
+                                  ...Array.dedupe(segments.filter(([, folder, nested]) => folder !== 'Source' || nested !== 'ThirdParty').flat())
                                       .filter((segment) => !/^\w+(?:\.\w+)*$/u.test(segment))
                                       .map((segment) => `${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`),
                                   ...archived.filter((file) => /^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file)).map((file) => `${file} is build output (Fab 4.3.7.3.a)`),
-                                  ...Array.dedupe(segments.flatMap((segment) => segment.slice(1, -1).slice(0, 1)))
-                                      .filter((folder) => !(['Config', 'Content', 'Resources', 'Source'].includes(folder) || Record.has(FilterPlugin, `/${folder}/...`)))
+                                  ...Array.dedupe(segments.flatMap((segment) => (segment.length > 2 ? segment.slice(1, 2) : [])))
+                                      .filter((folder) => !['Config', 'Content', 'Resources', 'Source'].includes(folder) && !Record.has(FilterPlugin, `/${folder}/...`))
                                       .map((folder) => `${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`),
                                   ...archived.filter(({ length }) => length > 170).map((file) => `${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`),
                               ],

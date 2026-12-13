@@ -59,22 +59,22 @@ public static class Measurements {
                select (parts, total);
 
         private IO<Seq<T>> Placed(MassSubject subject, int index)
-            => from source in subject.Source.Switch(
+            => subject.Source.Switch(
                 shape: static shape => shape.Geometry switch {
-                    BrepFace face => Products.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false)),
-                    Extrusion extrusion => Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)),
-                    Surface surface => Products.Of<GeometryBase>(surface.ToBrep),
+                    BrepFace face => use(Products.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
+                    Extrusion extrusion => use(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
+                    Surface surface => use(Products.Of<GeometryBase>(surface.ToBrep)),
                     var geometry => IO.pure(geometry),
                 },
-                limit: static limit => Products.Of<GeometryBase>(() => limit.Subdivision.ToBrep(limit.Options)))
-               from parts in subject.Placements.IsEmpty
+                limit: static limit => use(Products.Of<GeometryBase>(() => limit.Subdivision.ToBrep(limit.Options))))
+               .Bind(source => subject.Placements.IsEmpty
                    ? Compute(source, index).Map(static part => Seq(part))
                    : Moved.Filter(_ => subject.Placements.Exists(Similar)).Match(
-                       Some: move => Compute(source, index).Bind(IO<Seq<T>> (computed) => Products.Each(subject.Placements.Map(xform => Similar(xform)
-                           ? Products.Of(() => Weighted([computed], [1.0])).Bind(copy => IO.lift(move(copy, xform)))
+                       Some: move => use(Compute(source, index)).Bind(IO<Seq<T>> (computed) => Products.Each(subject.Placements.Map(xform => Similar(xform)
+                           ? Products.Acquired(Products.Of(() => Weighted([computed], [1d]))).Bind(copy => IO.lift(move(copy, xform))).BracketFail()
                            : Recomputed(source, xform, index)))),
-                       None: () => Products.Each(subject.Placements.Map(xform => Recomputed(source, xform, index))))
-               select parts;
+                       None: () => Products.Each(subject.Placements.Map(xform => Recomputed(source, xform, index)))))
+               .Bracket();
 
         private IO<T> Recomputed(GeometryBase source, Transform xform, int index)
             => use(Edits.Transformed(source, xform)).Bind(placed => Compute(placed, index)).Bracket();

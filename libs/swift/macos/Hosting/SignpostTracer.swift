@@ -9,8 +9,7 @@ struct SignpostTracer: Tracer {
     // --- [SPANS]
 
     struct Span: Tracing.Span {
-        static let name: StaticString = "span"
-
+        let name: StaticString
         let span: any Tracing.Span
         let signposter: OSSignposter
         let interval: OSSignpostIntervalState
@@ -35,20 +34,27 @@ struct SignpostTracer: Tracer {
         }
 
         func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
-            signposter.endInterval(Self.name, interval)
+            signposter.endInterval(name, interval)
             span.end(at: instant())
         }
     }
 
     let signposter: OSSignposter
     let tracer: any Tracer
+    let intervalName: StaticString
+
+    init(signposter: OSSignposter, tracer: any Tracer, intervalName: StaticString = "span") {
+        self.signposter = signposter
+        self.tracer = tracer
+        self.intervalName = intervalName
+    }
 
     func startSpan<Instant: TracerInstant>(
         _ operationName: String, context: @autoclosure () -> InstrumentationContext, ofKind kind: SpanKind, at instant: @autoclosure () -> Instant, function: String, file fileID: String, line: UInt
     ) -> Span {
-        let interval = signposter.beginInterval(Span.name, id: signposter.makeSignpostID(), "\(operationName, privacy: .public)")
+        let interval = signposter.beginInterval(intervalName, id: signposter.makeSignpostID(), "\(operationName, privacy: .public)")
         let span = tracer.startSpan(operationName, context: context(), ofKind: kind, at: instant(), function: function, file: fileID, line: line)
-        return Span(span: span, signposter: signposter, interval: interval)
+        return Span(name: intervalName, span: span, signposter: signposter, interval: interval)
     }
 
     @available(*, deprecated) func forceFlush() { tracer.forceFlush() }

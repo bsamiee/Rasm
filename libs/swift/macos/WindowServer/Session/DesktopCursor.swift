@@ -1,9 +1,9 @@
-package import Encoding
 internal import AppKit
 package import CasePaths
 package import CoreGraphics
 internal import CryptoKit
 internal import Dispatch
+package import Encoding
 internal import MacOSSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -145,7 +145,7 @@ private actor SystemCursors {
             let image = connection.withQueryConnection { id in CursorImage.system(state.cursor).read(connectionID: id) }
             let named: (SHA256.Digest, String)? =
                 switch (image, name) {
-                case let (image?, name?): (image.digest, name)
+                case (let image?, let name?): (image.digest, name)
                 case (nil, _), (_, nil): nil
                 }
             state = (state.cursor + 1, name == nil && image == nil ? state.misses + 1 : 0)

@@ -24,8 +24,8 @@ extension Collection where Element: Sendable {
             var ordered = [Output?](repeating: nil, count: size)
             func submit(_ group: inout TaskGroup<(offset: Int, outcome: Result<Output, E>)>) {
                 switch pending.next() {
-                case let (offset, element)?: group.addTask { (offset, await Result { () async throws(E) in try await transform(element) }) }
-                case nil: break
+                case .some((let offset, let element)): group.addTask { (offset, await Result { () async throws(E) in try await transform(element) }) }
+                case nil: ()
                 }
             }
 

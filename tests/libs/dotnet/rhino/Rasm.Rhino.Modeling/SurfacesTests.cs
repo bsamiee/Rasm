@@ -180,6 +180,27 @@ public sealed class SurfacesTests {
         }
     }
 
+    // --- [UNROLLING]
+
+    [Fact]
+    public async Task JoinedUnrollReportsTheMissingActiveDocumentBeforeEnteringRhino() {
+        Assert.True(await RhinoHost.RunAsync(IO.lift(static () => RhinoDoc.ActiveDoc is null).OnUiThread()));
+        using PlaneSurface plane = new(Plane.WorldXY, new Interval(0d, 8d), new Interval(0d, 5d));
+        Fault<RhinoReason> fault = (await RhinoHost.RunSafeAsync(Flattening.Unroll(ModelGrid.Model, plane, None, [], [], [])))
+            .RequireFailure().Single<Fault<RhinoReason>>();
+        Assert.Equal(RhinoReason.Missing, fault.Reason);
+    }
+
+    [Fact]
+    public async Task ExplodedUnrollKeepsAreaAndFollowingPointsWithoutAnActiveDocument() {
+        Assert.True(await RhinoHost.RunAsync(IO.lift(static () => RhinoDoc.ActiveDoc is null).OnUiThread()));
+        using PlaneSurface plane = new(Plane.WorldXY, new Interval(0d, 8d), new Interval(0d, 5d));
+        UnrollResult unfolded = await RhinoHost.RunAsync(Flattening.Unroll(ModelGrid.Model, plane, Some(0d), [], [new Point3d(2d, 3d, 0d)], []));
+        using Brep panel = Assert.Single(unfolded.Flat);
+        Assert.Equal(40d, panel.GetArea(), ModelGrid.Model.Absolute);
+        Assert.Single(unfolded.Points);
+    }
+
     // --- [LOWERINGS]
 
     [Fact]

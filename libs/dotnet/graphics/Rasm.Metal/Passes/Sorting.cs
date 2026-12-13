@@ -97,13 +97,13 @@ internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Dept
 
     private MPSGraphTensor Extreme(MPSGraph graph, MPSGraphTensor level, MPSGraphTensor valid, MPSGraphTensor total, MPSGraphTensor ranks, MPSGraphTensor ascending) {
         MPSGraphTensor upper = graph.Sort(graph.TopK(graph.If(valid, level, graph.Scalar(double.NegativeInfinity)), 0, (nuint)Depth, name: null)[0], 0, descending: true, name: null);
-        MPSGraphTensor lower = graph.Sort(graph.BottomK(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, (nuint)Depth, name: null)[0], 0, descending: false, name: null);
+        MPSGraphTensor lowest = graph.Sort(graph.BottomK(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, (nuint)Depth, name: null)[0], 0, descending: false, name: null);
         MPSGraphTensor deepest = graph.Int(Depth - 1);
         MPSGraphTensor descending = graph.Sub(graph.Sub(total, graph.Int(1)), ascending);
         return graph.If(
             graph.GreaterThanOrEqualTo(ranks, graph.Scalar(0.5d), name: null),
             graph.Pick(upper, graph.Max(graph.Min(descending, deepest), graph.Int(0))),
-            graph.Pick(lower, graph.Min(ascending, deepest)));
+            graph.Pick(lowest, graph.Min(ascending, deepest)));
     }
 }
 
@@ -142,8 +142,7 @@ internal sealed record OccupiedMeans(int Count) : GraphPass {
 
 internal static class Sorting {
     internal static IO<Unit> Sorted(CommandScope scope, SortOrder order, MPSImage input, MPSImage destination)
-        => from extent in input.Colored
-        from encoded in order.Switch((Scope: scope, Extent: extent, Input: input, Destination: destination),
+        => input.Colored.Bind(extent => order.Switch((Scope: scope, Extent: extent, Input: input, Destination: destination),
             spans: static (state, spans) => (
                 from keys in state.Scope.Scratch(state.Extent)
                 from _ in state.Scope.Dispatch(
@@ -153,26 +152,24 @@ internal static class Sorting {
                     keys, [state.Input])
                 from sorted in state.Scope.Execute(new SpanSort(state.Extent), [state.Input, keys], [state.Destination])
                 select sorted).Bracket(),
-            keyed: static (state, keyed) => state.Scope.Execute(new ChannelSort(state.Extent, keyed.Channel, keyed.Descending), [state.Input], [state.Destination]))
-        select encoded;
+            keyed: static (state, keyed) => state.Scope.Execute(new ChannelSort(state.Extent, keyed.Channel, keyed.Descending), [state.Input], [state.Destination])));
 
     internal static IO<Unit> Ranked(CommandScope scope, Seq<float> ranks, PixelExtent extent, MPSImage levels, MPSImage destination)
         => (from strip in IO.lift(PixelExtent.Validated(ranks.Count, 1).Bind(TexturePool.Bounded))
-         from validated in IO.lift(Fault.Unless(ranks.ForAll(static rank => rank is >= 0f and <= 1f), ImagingReason.Range, ranks))
-         from held in scope.Table(PixelTable.Row([.. ranks.Map(static rank => new Vector4(rank, 0f, 0f, 0f))]))
-         from ranked in scope.Execute(new Quantiles(extent, strip, Depth(extent, ranks)), [levels, held], [destination])
-         select ranked).Bracket();
+            from validated in IO.lift(Fault.Unless(ranks.ForAll(static rank => rank is >= 0f and <= 1f), ImagingReason.Range, ranks))
+            from held in scope.Table(PixelTable.Row([.. ranks.Map(static rank => new Vector4(rank, 0f, 0f, 0f))]))
+            from ranked in scope.Execute(new Quantiles(extent, strip, Depth(extent, ranks)), [levels, held], [destination])
+            select ranked).Bracket();
 
     internal static IO<Unit> Accumulate(CommandScope scope, ImageFilter.CumulativeSum sum, PixelExtent extent, MPSImage source, MPSImage destination)
-        => from _ in IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis))
-        from summed in scope.Execute(new PrefixSum(extent, sum.Axis, sum.Exclusive), [source], [destination])
-        select summed;
+        => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis))
+            .Bind(_ => scope.Execute(new PrefixSum(extent, sum.Axis, sum.Exclusive), [source], [destination]));
 
     internal static IO<Unit> Score(CommandScope scope, ImageFilter.NormalScores scores, PixelExtent extent, MPSImage source, MPSImage destination)
         => (from ranks in scope.Scratch(extent)
-         from ranked in scope.Execute(new AverageRanks(extent), [source], [ranks])
-         from mapped in scope.Dispatch(Parameters.Empty.Called(ShaderCalls.Named(scores)), destination, [ranks])
-         select mapped).Bracket();
+            from ranked in scope.Execute(new AverageRanks(extent), [source], [ranks])
+            from mapped in scope.Dispatch(Parameters.NoArguments.Called(ShaderCalls.Named(scores)), destination, [ranks])
+            select mapped).Bracket();
 
     private static int Depth(PixelExtent extent, Seq<float> ranks) {
         long count = (long)extent.Width * extent.Height;

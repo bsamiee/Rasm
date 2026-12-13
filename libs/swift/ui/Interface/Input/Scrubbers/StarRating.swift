@@ -37,7 +37,11 @@ public struct StarRatingScale: Equatable, Hashable, Sendable {
 public struct StarRating: View {
     // --- [STATE]
 
-    private enum Access { case editable, readOnly, disabled }
+    private enum Access {
+        case editable
+        case readOnly
+        case disabled
+    }
 
     private let title: LocalizedStringResource
     @Binding private var rating: Double
@@ -102,7 +106,7 @@ public struct StarRating: View {
                 stripWidth = width
             }.onHoverIntent(onSample: { sample in hoveredRating = isInteractive && sample.isInside && drag == nil && stripWidth > 0 ? rating(at: sample.location.x) : nil }) { hovering in
                 hoveredRating = hovering ? hoveredRating : nil
-            }.pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .horizontal), isEnabled: isInteractive, onTransition: handleDrag).cursorStyle(isInteractive ? .link : nil).focusVisibleRing(
+            }.pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .horizontal), isEnabled: isInteractive, onTransition: handleDrag).pointerStyle(isInteractive ? .link : nil).focusVisibleRing(
                 isFocused: isFocused
             ).focusable(isInteractive).focused($isFocused).focusEffectDisabled().onKeyPress(
                 keys: [.leftArrow, .rightArrow, .downArrow, .delete, .home, .end], phases: [.down, .repeat], action: handleKeyPress)
@@ -115,13 +119,11 @@ public struct StarRating: View {
         switch access {
         case .editable:
             control.accessibilityAdjustableAction { direction in
-                let offset: Double? =
-                    switch (drag, direction) {
-                    case (nil, .increment): scale.step
-                    case (nil, .decrement): -scale.step
-                    default: nil
-                    }
-                offset.map { write(scale.clamped(current + $0)) }
+                switch (drag, direction) {
+                case (nil, .increment): write(scale.clamped(current + scale.step))
+                case (nil, .decrement): write(scale.clamped(current - scale.step))
+                default: ()
+                }
             }
         case .readOnly, .disabled: control
         }
@@ -147,7 +149,7 @@ public struct StarRating: View {
             case nil:
                 drag = (ScrubSession(origin: rating), false)
                 isFocused = true
-            case .some: break
+            case .some: ()
             }
             hoveredRating = nil
             switch drag {
@@ -155,33 +157,41 @@ public struct StarRating: View {
                 write(rating(at: sample.location.x))
                 let moved = state.moved || abs(sample.translation.width) >= Drag.Configuration().minimumDistance
                 drag = (state.values.updating(rating), moved)
-            default: break
+            case .some, nil: ()
             }
         case (.ended, let sample?) where isInteractive && stripWidth > 0:
-            drag.take().map { state in
+            switch drag.take() {
+            case let state? where state.values.current.bitPattern == rating.bitPattern:
                 let candidate = rating(at: sample.location.x)
                 let tapped = !state.moved && abs(sample.translation.width) < Drag.Configuration().minimumDistance
-                let next = tapped && scale.allowsClear && scale.clamped(state.values.origin) == candidate ? 0 : candidate
-                (state.values.current.bitPattern == rating.bitPattern ? next : nil).map(write)
+                write(tapped && scale.allowsClear && scale.clamped(state.values.origin) == candidate ? 0 : candidate)
+            case .some, nil: ()
             }
             hoveredRating = nil
         case (.ended, _):
             drag = nil
             hoveredRating = nil
         case (.cancelled, _): cancelDrag()
-        case (.idle, _), (.pending, _), (.active, _): break
+        case (.idle, _), (.pending, _), (.active, _): ()
         }
     }
 
     private func cancelDrag() {
-        drag.take().flatMap { $0.values.current.bitPattern == rating.bitPattern ? $0.values.origin : nil }.map { rating = $0 }
+        switch drag.take() {
+        case let state? where state.values.current.bitPattern == rating.bitPattern: rating = state.values.origin
+        case .some, nil: ()
+        }
         hoveredRating = nil
     }
 
     private func write(_ next: Double) {
         let previous = rating.bitPattern
-        (next.bitPattern == previous ? nil : next).map { rating = $0 }
-        feedback &+= rating.bitPattern == previous ? 0 : 1
+        switch next.bitPattern == previous ? nil : next {
+        case let updated?:
+            rating = updated
+            feedback &+= rating.bitPattern == previous ? 0 : 1
+        case nil: ()
+        }
     }
 
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
@@ -195,11 +205,13 @@ public struct StarRating: View {
             write(press.key == .home ? scale.minimum : Double(scale.maximum))
             return .handled
         case (true, _, _):
-            return ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection).map { delta in
+            switch ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection) {
+            case let delta?:
                 let ticks = delta.x.sign == .minus ? min(-1, delta.x) : max(1, delta.x)
                 write(scale.clamped(current + scale.step * ticks))
                 return .handled
-            } ?? .ignored
+            case nil: return .ignored
+            }
         default: return .ignored
         }
     }

@@ -5,9 +5,9 @@ internal import CasePathsCore
 internal import Encoding
 internal import Files
 package import Foundation
+internal import Search
 internal import System
 internal import UniformTypeIdentifiers
-internal import Search
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -17,6 +17,16 @@ extension Installation {
         package let unreadable: [ApplicationError]
 
         package init(installations: [Installation], unreadable: [ApplicationError]) { (self.installations, self.unreadable) = (installations, unreadable) }
+    }
+
+    package struct SearchConfiguration: Equatable, Sendable {
+        package var bufferCapacity: Int
+        package var fileEventLatency: Duration
+
+        package init(bufferCapacity: Int = 1, fileEventLatency: Duration = .zero) {
+            self.bufferCapacity = max(1, bufferCapacity)
+            self.fileEventLatency = max(.zero, fileEventLatency)
+        }
     }
 }
 
@@ -34,24 +44,27 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation {
-    @MainActor package static func search(_ predicate: NSPredicate, in directories: [URL]) -> some AsyncSequence<Listing, Never> & Sendable {
-        let (listings, continuation) = AsyncStream<Listing>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    @MainActor package static func search(_ predicate: NSPredicate, in directories: [URL], configuration: SearchConfiguration = .init()) -> some AsyncSequence<Listing, Never> & Sendable {
+        let bufferCapacity = configuration.bufferCapacity
+        let (listings, continuation) = AsyncStream<Listing>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
         let following = Task { @MainActor in
             let query = NSMetadataQuery()
             let applications = NSPredicate(format: "%K == %@", NSMetadataItemContentTypeKey, UTType.applicationBundle.identifier)
-            let updates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage<NSMetadataQuery>.self, bufferSize: 1)
-            let (launches, launched) = AsyncStream<[ApplicationError]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let updates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage<NSMetadataQuery>.self, bufferSize: bufferCapacity)
+            let (launches, launched) = AsyncStream<[ApplicationError]>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
             let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in
-                _ = [change.oldValue, change.newValue].compacted().joined().first { application in application.activationPolicy == .regular }.map { _ in launched.yield([]) }
+                let notify: (() -> Void)? =
+                    [change.oldValue, change.newValue].compacted().joined().contains { application in application.activationPolicy == .regular } ? { launched.yield([]) } : nil
+                notify?()
             }
-            var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: 1).makeAsyncIterator()
+            var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: bufferCapacity).makeAsyncIterator()
             query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [applications, spotlight(predicate, within: applications, unknown: applications)])
             query.searchScopes = directories
             query.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemDisplayNameKey, ascending: true)]
             query.operationQueue = .main
             let started = query.start()
             let roots = directories.isEmpty ? FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask) : directories
-            let files = FileEvent.events(of: roots)
+            let files = FileEvent.events(of: roots, latency: configuration.fileEventLatency)
             defer {
                 observation.invalidate()
                 launched.finish()
@@ -101,10 +114,8 @@ extension Installation {
         defer { query.enableUpdates() }
         return (0..<query.resultCount).map { index in
             switch query.value(ofAttribute: NSMetadataItemPathKey, forResultAt: index) as? String {
-            case let path?: return .success(URL(filePath: path, directoryHint: .isDirectory))
-            case nil:
-                let name = query.value(ofAttribute: NSMetadataItemDisplayNameKey, forResultAt: index) as? String
-                return .failure(.init(.absent))
+            case let path?: .success(URL(filePath: path, directoryHint: .isDirectory))
+            case nil: .failure(.init(.absent))
             }
         }
     }
@@ -120,7 +131,7 @@ extension Installation {
                             switch Result(catching: { try candidate.resourceValues(forKeys: Set(keys)).contentType }) {
                             case .success(let type) where type?.conforms(to: .applicationBundle) == true: .success(candidate)
                             case .success: nil
-                            case .failure(let error): .failure(ApplicationError(classifying: error))
+                            case .failure(let error): .failure(ApplicationError(error))
                             }
                         }
                     })
@@ -131,12 +142,13 @@ extension Installation {
 
     package static func opening(_ document: URL, matching predicate: NSPredicate = NSPredicate(value: true)) async throws(ApplicationError) -> Listing {
         let file = FilePath(document)
+        let subject = file?.string ?? document.absoluteString
         _ = try ApplicationError.catching { try file.map { _ in try document.checkResourceIsReachable() } }
         let (listing, _) = await read([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
         let matched = listing.installations.filter { installation in installation.matches(predicate) }
         return switch matched.first {
         case .some: Listing(installations: matched, unreadable: listing.unreadable)
-        case nil: throw .init(.unmatched(SearchError(candidates: listing.installations.map(\.name))))
+        case nil: throw .init(.unmatched(SearchError(subject: "application opening \(subject)", candidates: listing.installations.map(\.name))))
         }
     }
 

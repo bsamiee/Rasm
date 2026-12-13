@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Rhino.Persistence;
@@ -22,9 +24,9 @@ public class ArchivesBenchmarks {
     public ArchivesCase Case { get; init; } = Cases().First();
 
     public static IEnumerable<ArchivesCase> Cases()
-        => from objects in new[] { 100, 10_000 }
-        from regime in new[] { ArchivesRegime.Resolved, ArchivesRegime.Dangling }
-        select new ArchivesCase($"{objects}-{regime.ToString().ToLowerInvariant()}", objects, regime);
+        => from objects in Seq(100, 10_000)
+           from regime in Enum.GetValues<ArchivesRegime>()
+           select new ArchivesCase(string.Create(CultureInfo.InvariantCulture, $"{objects}-{JsonNamingPolicy.KebabCaseLower.ConvertName(regime.ToString())}"), objects, regime);
 
     [GlobalSetup]
     public void Prepare() {
@@ -32,6 +34,9 @@ public class ArchivesBenchmarks {
         int broken = PersistenceFixtures.Broken(_building, Case.Regime);
         ArchiveGraph graph = Graph();
         DigestValidator.RequireEqual(Case.Name, broken, graph.Dangling.Count);
+        DigestValidator.Require(Case.Name, graph.Components.VertexCount >= Case.Objects
+            && graph.Coverage.Find(RelationKind.OnLayer).IfNone(0) >= Case.Objects
+            && graph.Dangling.ForAll(static link => link.Kind == RelationKind.UsesMaterial));
         _expected = DigestValidator.RequireNonZeroDigest(Case.Name, PersistenceFixtures.Digest(graph));
     }
 

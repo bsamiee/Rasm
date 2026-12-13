@@ -22,5 +22,5 @@ extension ErrorReason {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@attached(extension, conformances: ErrorReason, Equatable, Sendable, names: named(errorTag), named(caseName), named(wireCase), named(underlyingErrors))
-public macro ErrorReason(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "ErrorReasonMacro")
+@attached(extension, conformances: ErrorReason, Equatable, Sendable, names: named(errorTag), named(caseName), named(wireCase), named(underlyingErrors)) public macro ErrorReason(tag: String? = nil) =
+    #externalMacro(module: "EncodingMacros", type: "ErrorReasonMacro")

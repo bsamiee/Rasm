@@ -73,9 +73,8 @@ public sealed record Loft(Seq<Curve> Sections) {
 
     public IO<SubD> ToSubD(int divisions, bool corners, bool creases)
         => Ends is LoftEnds.Fitted { Start.IsNone: true, End.IsNone: true, Fit: CurveFit.AsIs }
-            ? from sections in CurveLowerings.Nurbs(Sections)
-              from made in Products.Of(() => SubD.CreateFromLoft(sections, Closed, corners, creases, divisions))
-              select made
+            ? Products.Acquired(CurveLowerings.Nurbs(Sections))
+                .Bind(sections => Products.Of(() => SubD.CreateFromLoft(sections, Closed, corners, creases, divisions))).Bracket()
             : IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, Ends));
 
     private static (Point3d Apex, Option<BrepTrim> Trim) Placed(Option<LoftEnd> end)
@@ -110,10 +109,8 @@ public static class Lofts {
         => loft.Switch(
             (First: first, Second: second),
             density: static (rails, density) => Products.Many(() => Brep.CreateDevelopableLoft(rails.First, rails.Second, density.Reverse0, density.Reverse1, density.Count)),
-            rulings: static (rails, rulings) =>
-                from nurbs in CurveLowerings.Nurbs([rails.First, rails.Second])
-                from lofted in Products.Many(() => Brep.CreateDevelopableLoft(nurbs[0], nurbs[1], rulings.Fixed))
-                select lofted);
+            rulings: static (rails, rulings) => Products.Acquired(CurveLowerings.Nurbs([rails.First, rails.Second]))
+                .Bind(nurbs => Products.Many(() => Brep.CreateDevelopableLoft(nurbs[0], nurbs[1], rulings.Fixed))).Bracket());
 
     // --- [NETWORKS]
 
@@ -127,12 +124,12 @@ public static class Lofts {
 
     private static IO<NurbsSurface> Networked(Func<(NurbsSurface? Surface, int Error)> network, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from made in IO.lift(network)
-        from held in Products.Maybe(() => made.Surface, member, line)
-        let failure = (NetworkFailure)made.Error
-        from surface in IO.lift(failure is NetworkFailure.None
-            ? held.ToFin(Fault.Of(RhinoReason.Missing, (member, line)))
-            : Fault.Of(RhinoReason.Declined, failure))
-        select surface;
+           from held in Products.Maybe(() => made.Surface, member, line)
+           let failure = (NetworkFailure)made.Error
+           from surface in IO.lift(failure is NetworkFailure.None
+               ? held.ToFin(Fault.Of(RhinoReason.Missing, (member, line)))
+               : Fault.Of(RhinoReason.Declined, failure))
+           select surface;
 
     // --- [PATCHES]
 
@@ -140,7 +137,7 @@ public static class Lofts {
         Seq<Brep.CurveConstraint> edges, Seq<Brep.CurveConstraint> internalCurves, Seq<Brep.PointConstraint> points, Brep.VariationalPatchSettings settings,
         bool multiThreading, Option<IProgress<double>> progress)
         => from patched in IO.lift(env => (Patch: Brep.CreateVariationalPatch(edges, internalCurves, points, settings, multiThreading, env.Token, progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result))
-        from held in Products.Maybe(() => patched.Patch)
-        from patch in IO.lift(Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
-        select (patch, patched.Result);
+           from held in Products.Maybe(() => patched.Patch)
+           from patch in IO.lift(Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
+           select (patch, patched.Result);
 }

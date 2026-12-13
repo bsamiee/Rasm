@@ -54,7 +54,7 @@ public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashabl
             }
         }
         switch transition {
-        case .retainCurrent: break
+        case .retainCurrent: ()
         case .advance, .reverse, .selectCurrent, .resumeCurrent, .restart:
             cursors[key] = index.map { Cursor(step: steps[$0], index: $0, origin: origin ?? cursor?.origin) }
             origins[key.windowID] = index.flatMap { _ in origin } ?? origins[key.windowID]

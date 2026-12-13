@@ -13,7 +13,11 @@ public enum ColorRole: CaseIterable, Hashable, Sendable {
 }
 
 public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
-    case extendedLinearDisplayP3, displayP3, extendedLinearSRGB, extendedSRGB, sRGB
+    case extendedLinearDisplayP3
+    case displayP3
+    case extendedLinearSRGB
+    case extendedSRGB
+    case sRGB
 
     public var name: CFString {
         switch self {
@@ -103,31 +107,31 @@ public struct PixelContract: Hashable, Sendable {
 
     public func alphaMode(for role: ColorRole) -> CIRenderDestinationAlphaMode { traits(for: role).alpha }
 
-    public func colorSpaceName(for role: ColorRole) -> CFString? { traits(for: role).space }
+    public func colorSpaceName(for role: ColorRole) -> CFString? { traits(for: role).space?.name }
 
-    private func traits(for role: ColorRole) -> (pixel: MTLPixelFormat, ci: CIFormat, alpha: CIRenderDestinationAlphaMode, space: CFString?) {
-        let linear = prefersDisplayP3 ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.extendedLinearSRGB
+    private func traits(for role: ColorRole) -> (pixel: MTLPixelFormat, ci: CIFormat, alpha: CIRenderDestinationAlphaMode, space: PixelColorSpace?) {
+        let linear: PixelColorSpace = prefersDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB
         return switch role {
         case .working, .intermediate: (.rgba16Float, .RGBAh, .premultiplied, linear)
         case .drawable:
             switch drawableOverride?.pixelFormat ?? (dynamicRange.isExtended ? .rgba16Float : .bgr10a2Unorm) {
-            case .rgba16Float: (.rgba16Float, .RGBAh, .premultiplied, drawableColorSpace.name)
-            case .bgra8Unorm: (.bgra8Unorm, .BGRA8, .premultiplied, drawableColorSpace.name)
-            case .bgra8Unorm_srgb: (.bgra8Unorm_srgb, .BGRA8, .premultiplied, drawableColorSpace.name)
-            case .rgba8Unorm: (.rgba8Unorm, .RGBA8, .premultiplied, drawableColorSpace.name)
-            case .rgba8Unorm_srgb: (.rgba8Unorm_srgb, .RGBA8, .premultiplied, drawableColorSpace.name)
-            case .bgr10a2Unorm: (.bgr10a2Unorm, .RGB10, .premultiplied, drawableColorSpace.name)
-            case let format: (format, .RGBAh, .premultiplied, drawableColorSpace.name)
+            case .rgba16Float: (.rgba16Float, .RGBAh, .premultiplied, drawableColorSpace)
+            case .bgra8Unorm: (.bgra8Unorm, .BGRA8, .premultiplied, drawableColorSpace)
+            case .bgra8Unorm_srgb: (.bgra8Unorm_srgb, .BGRA8, .premultiplied, drawableColorSpace)
+            case .rgba8Unorm: (.rgba8Unorm, .RGBA8, .premultiplied, drawableColorSpace)
+            case .rgba8Unorm_srgb: (.rgba8Unorm_srgb, .RGBA8, .premultiplied, drawableColorSpace)
+            case .bgr10a2Unorm: (.bgr10a2Unorm, .RGB10, .premultiplied, drawableColorSpace)
+            case let format: (format, .RGBAh, .premultiplied, drawableColorSpace)
             }
         case .mask: (.r8Unorm, .R8, .none, nil)
         }
     }
 
     public func colorSpace(for role: ColorRole) throws(RenderingError) -> CGColorSpace? {
-        try colorSpaceName(for: role).map { name throws(RenderingError) in
-            switch CGColorSpace(name: name) {
-            case let space?: space
-            case nil: throw .init(.colorSpaceUnavailable(name as String))
+        try traits(for: role).space.map { space throws(RenderingError) in
+            switch space.cgColorSpace {
+            case let cgSpace?: cgSpace
+            case nil: throw .init(.colorSpaceUnavailable(space))
             }
         }
     }
@@ -187,7 +191,7 @@ extension CGRect {
         }
         let rounded = integral
         return switch (Int(exactly: rounded.width), Int(exactly: rounded.height)) {
-        case let (width?, height?) where width > 0 && height > 0 && rounded.hasFinitePixels: (rounded, width, height)
+        case (let width?, let height?) where width > 0 && height > 0 && rounded.hasFinitePixels: (rounded, width, height)
         default: throw .init(.unmet(.region))
         }
     }

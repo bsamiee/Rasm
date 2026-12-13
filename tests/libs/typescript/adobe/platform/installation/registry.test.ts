@@ -135,7 +135,7 @@ describe('ProductRegistry.VersionOrder', () => {
             assert.strictEqual(ab, Order.Number(versionKey(a), versionKey(b)));
             assert.strictEqual(ProductRegistry.VersionOrder(va, va), 0);
             assert.strictEqual(ab, ba === 0 ? 0 : -ba);
-            assert.isTrue(!(ab <= 0 && bc <= 0) || ac <= 0);
+            assert.isTrue(ab > 0 || bc > 0 || ac <= 0);
         },
         { arbitrary: { runs: 100, seed: 42 } },
     );

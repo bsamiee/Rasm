@@ -6,7 +6,7 @@
 
 Each message names its case:
 - `untyped` -> custom property in a `style()` range query, a transition without `allow-discrete`, or `@keyframes` stops of differing values
-- `dependentInitialValue` -> typed `@property` `initial-value` in a font, viewport, or container unit, or a percentage its `syntax` excludes
+- `dependentInitialValue` -> typed `@property` `initial-value` in a font or container unit
 
 Typed registrations hold a `syntax` other than `"*"` in the stylesheet or its Stylelint `referenceFiles`.
 
@@ -22,7 +22,7 @@ Rejected:
 
 ```css
 .a { opacity: if(style(--tier > 0): 1; else: 0); transition: --glow 200ms; }
-@property --hero-h { syntax: "<length>"; inherits: false; initial-value: 100dvb; }
+@property --hero-h { syntax: "<length>"; inherits: false; initial-value: 100cqb; }
 ```
 
 Accepted:

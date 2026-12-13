@@ -26,11 +26,13 @@ enum Sysctl {
         try unsafe readKernel { buffer throws(HostError) in
             var size: Int = buffer.count
             let status: Int32 = unsafe read(buffer.baseAddress, &size)
-            switch (status, size) {
-            case (0, buffer.count): break
-            case (0, _): throw HostError(.size(query, expected: buffer.count, read: size))
-            default: throw HostError(.system(query, Errno(rawValue: errno)))
-            }
+            let outcome: Result<Void, HostError> =
+                switch (status, size) {
+                case (0, buffer.count): .success(())
+                case (0, _): .failure(HostError(.size(query, expected: buffer.count, read: size)))
+                default: .failure(HostError(.system(query, Errno(rawValue: errno))))
+                }
+            try outcome.get()
         }
     }
 

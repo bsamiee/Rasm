@@ -6,7 +6,8 @@ import taraz from 'oxlint-plugin-taraz/plugin.config';
 
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
-    jsPlugins: ['@adobe/eslint-plugin-premierepro'],
+    jsPlugins: ['@adobe/eslint-plugin-premierepro', '@e18e/eslint-plugin', 'eslint-plugin-de-morgan', 'eslint-plugin-regexp'],
+    settings: { playwright: { globalAliases: { test: ['it', 'portfolio'] } } },
     extends: [taraz],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
     options: { typeAware: true, denyWarnings: true, reportUnusedDisableDirectives: 'error', respectEslintDisableDirectives: false },
@@ -21,6 +22,19 @@ export default defineConfig({
                 .filter(([, { meta }]) => meta.docs?.requiresTypeChecking !== true)
                 .map(([name]) => [`@adobe/premierepro/${name}`, 'error']),
         ),
+
+        // --- [DE_MORGAN]
+
+        'de-morgan/no-negated-conjunction': 'error',
+        'de-morgan/no-negated-disjunction': 'error',
+
+        // --- [E18E]
+
+        'e18e/prefer-get-or-insert': 'error',
+        'e18e/prefer-slice-over-split-index': 'error',
+        'e18e/prefer-static-collator': 'error',
+        'e18e/prefer-throw-if-no-entry': 'error',
+        'e18e/prefer-url-canparse': 'error',
 
         // --- [EFFECTTSGO]
 
@@ -49,6 +63,7 @@ export default defineConfig({
         'max-params': 'off',
         'max-statements': 'off',
         'new-cap': ['error', { capIsNew: false }],
+        'no-await-in-loop': 'off',
         'no-bitwise': 'off',
         'no-magic-numbers': 'off',
         'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }],
@@ -221,6 +236,15 @@ export default defineConfig({
         'promise/prefer-await-to-then': 'off',
         'promise/valid-params': 'off',
 
+        // --- [REGEXP]
+
+        'regexp/no-dupe-disjunctions': 'error',
+        'regexp/no-super-linear-backtracking': 'error',
+        'regexp/no-super-linear-move': 'error',
+        'regexp/no-unused-capturing-group': 'error',
+        'regexp/optimal-lookaround-quantifier': 'error',
+        'regexp/use-ignore-case': 'error',
+
         // --- [TYPESCRIPT]
 
         'typescript/ban-types': 'off',
@@ -338,6 +362,18 @@ export default defineConfig({
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
             excludeFiles: ['**/*.node.ts', '**/node.ts', '**/bun.ts', '**/*.config.ts', '**/vite*.ts', '**/codegen.ts', '**/codegen/**', '**/testing/**', '**/*.test.ts', '**/*.spec.ts', '**/tests/**', '**/libs/typescript/messaging/schema-registry/**', '**/libs/typescript/network/ssh/**'],
             rules: { 'import/no-nodejs-modules': 'error' },
+        },
+        {
+            files: ['**/*.spec.ts'],
+            jsPlugins: ['eslint-plugin-playwright'],
+            rules: {
+                'playwright/no-element-handle': 'error',
+                'playwright/no-networkidle': 'error',
+                'playwright/no-unused-locators': 'error',
+                'playwright/no-wait-for-timeout': 'error',
+                'playwright/prefer-locator': 'error',
+                'playwright/prefer-web-first-assertions': 'error',
+            },
         },
         {
             files: ['**/*.test.ts'],

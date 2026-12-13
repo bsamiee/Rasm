@@ -228,7 +228,7 @@ public static class Toolbars {
         => platform == RuiPlatforms.Both || (platform == RuiPlatforms.Mac ? OperatingSystem.IsMacOS() : OperatingSystem.IsWindows());
 
     private static IO<Unit> Placed(Guid file, Seq<(Guid Id, bool Visible)> rows) {
-        IO<bool> layout = IO.lift<bool>(() =>
+        IO<bool> layout = IO.lift(() =>
             (from groups in OpenGroups(file)
              let byId = toHashMap(groups.Map(static bar => (bar.Id, bar)))
              from matched in rows.Traverse(row => byId.Find(row.Id).Map(bar => (Group: bar, row.Visible))).As()
@@ -239,7 +239,7 @@ public static class Toolbars {
                select unit;
 
         static bool Confirmed(Seq<(ToolbarGroup Group, bool Visible)> matched) {
-            matched.Filter(static row => row.Group.Visible != row.Visible).Iter(static row => { row.Group.Visible = row.Visible; });
+            matched.Filter(static row => row.Group.Visible != row.Visible).Iter(static row => row.Group.Visible = row.Visible);
             return matched.ForAll(static row => row.Group.Visible == row.Visible);
         }
     }

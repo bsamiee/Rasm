@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Data;
 using Grasshopper2.Parameters.Special;
@@ -24,8 +25,7 @@ public sealed record BakesCase(string Name, int Items, BakesRegime Regime) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Components")]
-public class BakesBenchmarks {
-    private const string Process = "Facade Anchors";
+public class BakesBenchmarks : IDisposable {
     private static readonly Guid s_process = new(0x5241534d, 0x0042, 0x0041, 0x4b, 0x45, 0, 0, 0, 0, 0, 1);
     private Tree<Point3d>? _anchors;
     private File3dm? _baked;
@@ -35,9 +35,9 @@ public class BakesBenchmarks {
     public BakesCase Case { get; init; } = Cases().First();
 
     public static IEnumerable<BakesCase> Cases()
-        => from items in new[] { 1_000, 100_000 }
-        from regime in new[] { BakesRegime.Replace, BakesRegime.Add }
-        select new BakesCase($"{regime.ToString().ToLowerInvariant()}-{items}", items, regime);
+        => from items in Seq(1_000, 100_000)
+        from regime in Seq((Name: "replace", Value: BakesRegime.Replace), (Name: "add", Value: BakesRegime.Add))
+        select new BakesCase(string.Create(CultureInfo.InvariantCulture, $"{regime.Name}-{items}"), items, regime.Value);
 
     [GlobalSetup]
     public void Prepare() {
@@ -64,12 +64,24 @@ public class BakesBenchmarks {
         try {
             DigestValidator.RequireEqual(Case.Name, _expected, Digest(Reconcile()));
         } finally {
-            _baked?.Dispose();
+            Dispose();
         }
     }
 
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        if (!disposing)
+            return;
+        _baked?.Dispose();
+        _baked = null;
+    }
+
     private Seq<Guid> Reconciled(File3dm target)
-        => RhinoBenchHost.Run(Bakes.Reconcile(target, Process, s_process, ProceduralFixtures.Required(_anchors), StashOverwriteMode.Overwrite));
+        => RhinoBenchHost.Run(Bakes.Reconcile(target, "Facade Anchors", s_process, ProceduralFixtures.Required(_anchors), StashOverwriteMode.Overwrite));
 
     private Seq<Guid> Added() {
         using File3dm target = new();

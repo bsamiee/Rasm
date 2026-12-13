@@ -5,16 +5,16 @@ package import CoreGraphics
 internal import CoreImage.CIFilterBuiltins
 package import CoreMedia
 internal import CoreVideo
-internal import VideoToolbox
+internal import Desktop
 internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency package import IOSurface
-package import Rendering
-@unsafe @preconcurrency package import Metal
 internal import MacOSSPI
+@unsafe @preconcurrency package import Metal
+package import Rendering
 @unsafe @preconcurrency package import ScreenCaptureKit
-internal import Desktop
 internal import Synchronization
+internal import VideoToolbox
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -149,7 +149,14 @@ package struct StreamedWindowFrame: Sendable {
 
         package init(scope: Scope) { self.scope = scope }
 
-        deinit { storage.withLock { $0.session.map(VTPixelTransferSessionInvalidate) } }
+        deinit {
+            storage.withLock { held in
+                switch held.session {
+                case let session?: VTPixelTransferSessionInvalidate(session)
+                case nil: ()
+                }
+            }
+        }
 
         package func frame(_ sample: CMSampleBuffer, info: ScreenFrameInfo) throws(WindowServerError) -> StreamedWindowFrame {
             let source =
@@ -327,7 +334,7 @@ struct Shot: Sendable {
         let size = fittedPixelSize(for: output, at: density, longestSide: nil)
         let image = try await capture(size: size) { config in
             switch filter.style {
-            case .window: break
+            case .window: ()
             default:
                 config.sourceRect = output == source ? .zero : output.offsetBy(dx: -source.minX, dy: -source.minY)
                 config.ignoreClipping = ignoreShadows
@@ -443,14 +450,14 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
                     terminal.withLock { state in
                         switch state {
                         case .running: output.continuation.yield(.success(frame))
-                        case .ended: break
+                        case .ended: ()
                         }
                     }
                 } catch { finish(error) }
-            default: break
+            default: ()
             }
         case (.audio, true), (.microphone, true): sound?(sample, type)
-        default: break
+        default: ()
         }
     }
 
@@ -464,7 +471,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
                 state = .ended(reason)
                 switch reason {
                 case let failure?: output.continuation.yield(.failure(failure))
-                case nil: break
+                case nil: ()
                 }
                 output.continuation.finish()
                 return reason
@@ -708,7 +715,7 @@ package struct CaptureService: Sendable {
         _ ids: [CGWindowID], family: [WindowRecord], bounds: CGRect, viewport: CGRect, shot: Shot
     ) throws(WindowServerError) -> (image: CGImage, bounds: CGRect, children: [CGWindowID]) {
         switch (shot.ignoreShadows, shot.dynamicRange) {
-        case (true, .sdr): break
+        case (true, .sdr): ()
         default: throw .init(.refused)
         }
         try WindowServerError.check(viewport.isFiniteNonEmpty ? .success : .illegalArgument)
@@ -718,7 +725,7 @@ package struct CaptureService: Sendable {
             let actualOwners = Dictionary(observed.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
             let confirmed = ids.filter { id in knownOwners[id].map { actualOwners[id] == $0 } ?? true }
             switch confirmed.first {
-            case let root? where root == ids.first: break
+            case let root? where root == ids.first: ()
             case .some, nil: throw .init(.absent)
             }
             let batch = source.backingStore(confirmed, backingStoreOptions, query)
@@ -759,7 +766,10 @@ private func maximumAlpha(of image: CGImage, using context: CIContext) -> Float 
     probe.inputImage = CIImage(cgImage: image)
     probe.extent = CGRect(x: 0, y: 0, width: image.width, height: image.height)
     var peak = SIMD4<Float>.zero
-    _ = probe.outputImage.map { output in unsafe context.render(output, toBitmap: &peak, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil) }
+    switch probe.outputImage {
+    case let output?: unsafe context.render(output, toBitmap: &peak, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil)
+    case nil: ()
+    }
     return peak.w
 }
 

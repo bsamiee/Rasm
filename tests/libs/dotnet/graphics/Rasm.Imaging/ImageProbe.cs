@@ -78,11 +78,9 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-        try
-        {
+        try {
             _ = _worker is { } worker ? await RetireAsync(worker, terminate: false).ConfigureAwait(false) : null;
-        } finally
-        {
+        } finally {
             _gate.Dispose();
         }
     }
@@ -107,12 +105,10 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     private async Task<TResult> CallAsync<TResult>(object request, CancellationToken cancellation) {
         string line = JsonSerializer.Serialize(request, s_json);
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
+        try {
             cancellation.ThrowIfCancellationRequested();
             return await ExchangeAsync<TResult>(_worker ??= Start(), line, cancellation).ConfigureAwait(false);
-        } finally
-        {
+        } finally {
             _gate.Release();
         }
     }
@@ -129,8 +125,7 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     private async ValueTask<TResult> ExchangeAsync<TResult>((Process Process, StringBuilder Errors) worker, string line, CancellationToken cancellation) {
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromMinutes(1));
-        try
-        {
+        try {
             await worker.Process.StandardInput.WriteLineAsync(line.AsMemory(), deadline.Token).ConfigureAwait(false);
             string reply = await worker.Process.StandardOutput.ReadLineAsync(deadline.Token).ConfigureAwait(false)
                 ?? throw new EndOfStreamException("Image probe closed stdout before replying");
@@ -139,8 +134,7 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
                 document.RootElement.TryGetProperty("error", out JsonElement refusal) ? refusal.GetString() : reply);
             return document.RootElement.GetProperty("result").Deserialize<TResult>(s_json)
                 ?? throw new JsonException("Image probe returned a null result");
-        } catch (Exception error) when (error is IOException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {
+        } catch (Exception error) when (error is IOException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException) {
             string exit = await RetireAsync(worker, terminate: error is not EndOfStreamException).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
             throw error is OperationCanceledException ? new TimeoutException(exit, error) : new InvalidOperationException(exit, error);
@@ -151,22 +145,18 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
         _worker = null;
         using Process process = worker.Process;
         using StreamReader output = process.StandardOutput;
-        try
-        {
+        try {
             if (terminate)
                 Kill(process);
-            try
-            {
+            try {
                 await process.StandardInput.DisposeAsync().ConfigureAwait(false);
-            } catch (IOException)
-            {
+            } catch (IOException) {
                 Kill(process);
             }
 
             using CancellationTokenSource deadline = new(s_shutdown);
             await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
-        } catch (OperationCanceledException)
-        {
+        } catch (OperationCanceledException) {
             Kill(process);
             using CancellationTokenSource deadline = new(s_shutdown);
             await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
@@ -174,10 +164,8 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
 
         return string.Create(CultureInfo.InvariantCulture, $"Image probe exited with code {process.ExitCode}. {worker.Errors}");
 
-        static void Kill(Process process)
-        {
-            try
-            {
+        static void Kill(Process process) {
+            try {
                 if (!process.HasExited)
                     process.Kill(entireProcessTree: true);
             } catch (InvalidOperationException) when (process.HasExited) { }

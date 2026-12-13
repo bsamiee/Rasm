@@ -1,9 +1,9 @@
 internal import AppKit
 internal import Concurrency
-internal import Observation
 internal import CoreGraphics
 public import Foundation
 public import Keyboard
+internal import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,6 +20,192 @@ public enum ShortcutRecorderValidation: Equatable, Sendable {
         case .requiresModifier: .invalid(Text("Include Command, Control or Option.", bundle: .module))
         case .reservedBySystem: .invalid(Text("This shortcut is reserved by the system.", bundle: .module))
         case .conflict(let owner): .warning(Text("Already assigned to \(owner).", bundle: .module))
+        }
+    }
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+private enum ShortcutDestination {
+    case system(Binding<SystemShortcut?>, (@MainActor (SystemShortcut) -> ShortcutRecorderValidation)?)
+    case chord(Binding<KeyChord?>, (@MainActor (KeyChord) -> ShortcutRecorderValidation)?)
+    case physical(Binding<PhysicalShortcut?>, (@MainActor (PhysicalShortcut) -> ShortcutRecorderValidation)?)
+
+    var capturesMultipleKeys: Bool {
+        switch self {
+        case .physical: true
+        case .system, .chord: false
+        }
+    }
+
+    @MainActor var label: String? {
+        switch self {
+        case .system(let shortcut, _): shortcut.wrappedValue.map(ShortcutDisplayFormatter.format)
+        case .chord(let shortcut, _): shortcut.wrappedValue.map(ShortcutDisplayFormatter.format)
+        case .physical(let shortcut, _): shortcut.wrappedValue.map(ShortcutDisplayFormatter.format)
+        }
+    }
+
+    @MainActor func clear() {
+        switch self {
+        case .system(let shortcut, _): shortcut.wrappedValue = nil
+        case .chord(let shortcut, _): shortcut.wrappedValue = nil
+        case .physical(let shortcut, _): shortcut.wrappedValue = nil
+        }
+    }
+
+    @MainActor func validation(for candidate: PhysicalShortcut) -> ShortcutRecorderValidation {
+        switch self {
+        case .system(_, let validate): candidate.systemShortcut.map { validate?($0) ?? .valid } ?? .requiresModifier
+        case .chord(_, let validate): candidate.systemShortcut.map { shortcut in validate?(shortcut.chord) ?? .valid } ?? .requiresModifier
+        case .physical(_, let validate): validate?(candidate) ?? .valid
+        }
+    }
+
+    @MainActor func store(_ candidate: PhysicalShortcut) {
+        switch self {
+        case .system(let shortcut, _):
+            switch candidate.systemShortcut {
+            case let resolved?: shortcut.wrappedValue = resolved
+            case nil: ()
+            }
+        case .chord(let shortcut, _):
+            switch candidate.systemShortcut {
+            case let resolved?: shortcut.wrappedValue = resolved.chord
+            case nil: ()
+            }
+        case .physical(let shortcut, _): shortcut.wrappedValue = candidate
+        }
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@MainActor @Observable private final class ShortcutCaptureSession {
+    private struct Capture {
+        var keys: PhysicalKeys
+        var candidate: PhysicalShortcut?
+    }
+
+    @ObservationIgnored private var monitors: (monitor: EventMonitor, suspension: GlobalHotKey.Suspension, center: CommandCenter?)?
+    private var capture: Capture?
+    private(set) var validation: ShortcutRecorderValidation = .valid
+
+    var isRecording: Bool { capture != nil }
+
+    var preview: String? {
+        capture.flatMap { state in
+            let preview = state.candidate.map(ShortcutDisplayFormatter.format) ?? ShortcutDisplayFormatter.modifierPrefix(for: state.keys.modifiers)
+            return preview.isEmpty ? nil : preview
+        }
+    }
+
+    private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking && !isSecureInputEnabled() }
+
+    isolated deinit { stop() }
+
+    func start(windowNumber: Int, destination: ShortcutDestination, requiresPrimaryModifier: Bool, commandCenter: CommandCenter?) {
+        stop()
+        switch canMonitor ? windowNumber : nil {
+        case let targetWindow?:
+            let monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
+                switch self {
+                case let session? where !session.canMonitor:
+                    session.stop()
+                    return event
+                case let session? where event.windowNumber == targetWindow: return session.receive(event, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier) ? nil : event
+                default: return event
+                }
+            }
+            switch monitor.isActive ? monitor : nil {
+            case let installed?:
+                commandCenter?.setShortcutSuspended(true, by: self)
+                monitors = (installed, GlobalHotKey.Suspension(), commandCenter)
+                capture = Capture(keys: PhysicalKeys(modifiers: PhysicalKeys.heldModifiers))
+                validation = .valid
+            case nil: ()
+            }
+        case nil: ()
+        }
+    }
+
+    func stop() {
+        switch monitors.take() {
+        case let active?:
+            active.monitor.cancel()
+            active.center?.setShortcutSuspended(false, by: self)
+        case nil: ()
+        }
+        capture = nil
+    }
+
+    func clear(_ destination: ShortcutDestination) {
+        validation = .valid
+        destination.clear()
+    }
+
+    private func receive(_ event: NSEvent, destination: ShortcutDestination, requiresPrimaryModifier: Bool) -> Bool {
+        switch capture {
+        case nil: return false
+        case let previous?:
+            var keys = previous.keys
+            _ = keys.updateModifiers(event)
+            let code = CGKeyCode(event.keyCode)
+            switch event.type {
+            case .flagsChanged:
+                capture = Capture(keys: keys, candidate: previous.candidate)
+                return false
+            case .keyUp where previous.candidate != nil && keys.hardwareKey(for: event.keyCode) != nil:
+                keys.releaseAll()
+                capture = Capture(keys: keys)
+                switch previous.candidate {
+                case let pending?: commit(pending, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier)
+                case nil: ()
+                }
+                return true
+            case .keyDown where event.isARepeat: return true
+            case .keyDown where previous.candidate == nil && keys.modifiers.isEmpty && [Key.Special.escape.codes.key, Key.Special.delete.codes.key, Key.Special.forwardDelete.codes.key].contains(code):
+                switch code {
+                case Key.Special.escape.codes.key: stop()
+                default: clearAndStop(destination)
+                }
+                return true
+            case .keyDown:
+                let candidate = keys.press(event.keyCode) ? PhysicalShortcut(keyCodes: keys.keyCodes, modifiers: keys.modifiers) : nil
+                switch (candidate, destination.capturesMultipleKeys) {
+                case (let candidate?, true): capture = Capture(keys: keys, candidate: candidate)
+                case (let candidate?, false):
+                    keys.releaseAll()
+                    capture = Capture(keys: keys)
+                    commit(candidate, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier)
+                case (nil, _): ()
+                }
+                return true
+            default: return false
+            }
+        }
+    }
+
+    private func clearAndStop(_ destination: ShortcutDestination) {
+        clear(destination)
+        stop()
+    }
+
+    private func commit(_ candidate: PhysicalShortcut, destination: ShortcutDestination, requiresPrimaryModifier: Bool) {
+        let primaryFlags: NSEvent.ModifierFlags = [.command, .control, .option]
+        let needsModifier = requiresPrimaryModifier && candidate.modifiers.isDisjoint(with: primaryFlags) && !candidate.keyCodes.allSatisfy(ShortcutDisplayFormatter.isFunctionKey)
+        let reserved: Set<SystemShortcut> =
+            switch Result(catching: { () throws(KeyboardError) in try KeyboardLayout.reservedShortcuts }) {
+            case .success(let shortcuts): shortcuts
+            case .failure: []
+            }
+        let constituents = candidate.keyCodes.compactMap { PhysicalShortcut(keyCodes: [$0], modifiers: candidate.modifiers)?.systemShortcut }
+        validation = needsModifier ? .requiresModifier : constituents.contains(where: reserved.contains) ? .reservedBySystem : destination.validation(for: candidate)
+        switch validation {
+        case .requiresModifier, .reservedBySystem: ()
+        case .valid, .conflict:
+            destination.store(candidate)
+            stop()
         }
     }
 }
@@ -108,167 +294,6 @@ enum ShortcutDisplayFormatter: Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-private enum ShortcutDestination {
-    case system(Binding<SystemShortcut?>, (@MainActor (SystemShortcut) -> ShortcutRecorderValidation)?)
-    case chord(Binding<KeyChord?>, (@MainActor (KeyChord) -> ShortcutRecorderValidation)?)
-    case physical(Binding<PhysicalShortcut?>, (@MainActor (PhysicalShortcut) -> ShortcutRecorderValidation)?)
-
-    var capturesMultipleKeys: Bool {
-        switch self {
-        case .physical: true
-        case .system, .chord: false
-        }
-    }
-
-    @MainActor var label: String? {
-        switch self {
-        case .system(let shortcut, _): shortcut.wrappedValue.map(ShortcutDisplayFormatter.format)
-        case .chord(let shortcut, _): shortcut.wrappedValue.map(ShortcutDisplayFormatter.format)
-        case .physical(let shortcut, _): shortcut.wrappedValue.map(ShortcutDisplayFormatter.format)
-        }
-    }
-
-    @MainActor func clear() {
-        switch self {
-        case .system(let shortcut, _): shortcut.wrappedValue = nil
-        case .chord(let shortcut, _): shortcut.wrappedValue = nil
-        case .physical(let shortcut, _): shortcut.wrappedValue = nil
-        }
-    }
-
-    @MainActor func validation(for candidate: PhysicalShortcut) -> ShortcutRecorderValidation {
-        switch self {
-        case .system(_, let validate): candidate.systemShortcut.map { validate?($0) ?? .valid } ?? .requiresModifier
-        case .chord(_, let validate): candidate.systemShortcut.map { shortcut in validate?(shortcut.chord) ?? .valid } ?? .requiresModifier
-        case .physical(_, let validate): validate?(candidate) ?? .valid
-        }
-    }
-
-    @MainActor func store(_ candidate: PhysicalShortcut) {
-        switch self {
-        case .system(let shortcut, _): candidate.systemShortcut.map { shortcut.wrappedValue = $0 }
-        case .chord(let shortcut, _): candidate.systemShortcut.map { system in shortcut.wrappedValue = system.chord }
-        case .physical(let shortcut, _): shortcut.wrappedValue = candidate
-        }
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor @Observable private final class ShortcutCaptureSession {
-    private struct Capture {
-        var keys: PhysicalKeys
-        var candidate: PhysicalShortcut?
-    }
-
-    @ObservationIgnored private var monitors: (monitor: EventMonitor, suspension: GlobalHotKey.Suspension, center: CommandCenter?)?
-    private var capture: Capture?
-    private(set) var validation: ShortcutRecorderValidation = .valid
-
-    var isRecording: Bool { capture != nil }
-
-    var preview: String? {
-        capture.flatMap { state in
-            let preview = state.candidate.map(ShortcutDisplayFormatter.format) ?? ShortcutDisplayFormatter.modifierPrefix(for: state.keys.modifiers)
-            return preview.isEmpty ? nil : preview
-        }
-    }
-
-    private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking && !isSecureInputEnabled() }
-
-    isolated deinit { stop() }
-
-    func start(windowNumber: Int, destination: ShortcutDestination, requiresPrimaryModifier: Bool, commandCenter: CommandCenter?) {
-        stop()
-        let eligibleWindow: Int? = canMonitor ? windowNumber : nil
-        eligibleWindow.map { windowNumber in
-            let monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-                switch self {
-                case let session? where !session.canMonitor:
-                    session.stop()
-                    return event
-                case let session? where event.windowNumber == windowNumber: return session.receive(event, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier) ? nil : event
-                default: return event
-                }
-            }
-            (monitor.isActive ? monitor : nil).map { installed in
-                commandCenter?.setShortcutSuspended(true, by: self)
-                monitors = (installed, GlobalHotKey.Suspension(), commandCenter)
-                capture = Capture(keys: PhysicalKeys(modifiers: PhysicalKeys.heldModifiers))
-                validation = .valid
-            }
-        }
-    }
-
-    func stop() {
-        monitors.take().map { active in
-            active.monitor.cancel()
-            active.center?.setShortcutSuspended(false, by: self)
-        }
-        capture = nil
-    }
-
-    func clear(_ destination: ShortcutDestination) {
-        validation = .valid
-        destination.clear()
-    }
-
-    private func receive(_ event: NSEvent, destination: ShortcutDestination, requiresPrimaryModifier: Bool) -> Bool {
-        capture.map { previous in
-            var keys = previous.keys
-            _ = keys.updateModifiers(event)
-            let code = CGKeyCode(event.keyCode)
-            switch event.type {
-            case .flagsChanged:
-                capture = Capture(keys: keys, candidate: previous.candidate)
-                return false
-            case .keyUp where previous.candidate != nil && keys.hardwareKey(for: event.keyCode) != nil:
-                keys.releaseAll()
-                capture = Capture(keys: keys)
-                previous.candidate.map { commit($0, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier) }
-                return true
-            case .keyDown where event.isARepeat: return true
-            case .keyDown where previous.candidate == nil && keys.modifiers.isEmpty && [Key.Special.escape.codes.key, Key.Special.delete.codes.key, Key.Special.forwardDelete.codes.key].contains(code):
-                code == Key.Special.escape.codes.key ? stop() : clearAndStop(destination)
-                return true
-            case .keyDown:
-                let candidate = keys.press(event.keyCode) ? PhysicalShortcut(keyCodes: keys.keyCodes, modifiers: keys.modifiers) : nil
-                switch (candidate, destination.capturesMultipleKeys) {
-                case (let candidate?, true): capture = Capture(keys: keys, candidate: candidate)
-                case (let candidate?, false):
-                    keys.releaseAll()
-                    capture = Capture(keys: keys)
-                    commit(candidate, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier)
-                case (nil, _): break
-                }
-                return true
-            default: return false
-            }
-        } ?? false
-    }
-
-    private func clearAndStop(_ destination: ShortcutDestination) {
-        clear(destination)
-        stop()
-    }
-
-    private func commit(_ candidate: PhysicalShortcut, destination: ShortcutDestination, requiresPrimaryModifier: Bool) {
-        let primaryFlags: NSEvent.ModifierFlags = [.command, .control, .option]
-        let needsModifier = requiresPrimaryModifier && candidate.modifiers.isDisjoint(with: primaryFlags) && !candidate.keyCodes.allSatisfy(ShortcutDisplayFormatter.isFunctionKey)
-        let reserved = (try? KeyboardLayout.reservedShortcuts) ?? []
-        let constituents = candidate.keyCodes.compactMap { PhysicalShortcut(keyCodes: [$0], modifiers: candidate.modifiers)?.systemShortcut }
-        validation = needsModifier ? .requiresModifier : constituents.contains(where: reserved.contains) ? .reservedBySystem : destination.validation(for: candidate)
-        switch validation {
-        case .requiresModifier, .reservedBySystem: break
-        case .valid, .conflict:
-            destination.store(candidate)
-            stop()
-        }
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct ShortcutRecorder: View {
@@ -329,7 +354,7 @@ public struct ShortcutRecorder: View {
                 case (false, let windowNumber?):
                     isFocused = true
                     session.start(windowNumber: windowNumber, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier, commandCenter: commandCenter)
-                case (false, nil): break
+                case (false, nil): ()
                 }
             } label: {
                 display.font(theme.typography.code).foregroundStyle(theme.colors[recording ? .accent : label == nil ? .secondary : .primary]).padding(.horizontal, theme.spacing.sm)
@@ -340,7 +365,7 @@ public struct ShortcutRecorder: View {
             case (false, _?): FieldClearButton(label: LocalizedStringResource("Clear shortcut", bundle: .module)) { session.clear(destination) }
             default: EmptyView()
             }
-        }.modifier(FieldChromeModifier(validation: session.validation.fieldValidation, isFocused: isFocused || recording, alwaysShowsFocus: recording, cursor: nil)).task {
+        }.modifier(FieldChromeModifier(validation: session.validation.fieldValidation, isFocused: isFocused || recording, alwaysShowsFocus: recording, pointerStyle: nil)).task {
             await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 }
         }.onWindowEvent(onWindowChange: { window in
             let updated = window?.windowNumber
@@ -349,7 +374,7 @@ public struct ShortcutRecorder: View {
         }) { event, _ in
             switch event {
             case .resignedKey, .applicationDeactivated, .willClose, .miniaturized: session.stop()
-            default: break
+            default: ()
             }
         }.onChange(of: isFocused && isEnabled) { _, available in (available ? nil : session)?.stop() }.onDisappear(perform: session.stop)
     }

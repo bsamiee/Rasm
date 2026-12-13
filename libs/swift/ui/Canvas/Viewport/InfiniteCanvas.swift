@@ -1,17 +1,15 @@
-public import Interface
-internal import AppKit
+internal import Algorithms
 public import CoreGraphics
 internal import Desktop
 public import Effects
 internal import Foundation
-internal import Encoding
+public import Interface
 internal import Pointer
 public import SwiftUI
-internal import Algorithms
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum CanvasViewportPresentation: Sendable {
+enum CanvasViewportPresentation: Sendable {
     case live
     case presented(CanvasViewport?)
 }
@@ -30,28 +28,6 @@ public struct CanvasNavigation: OptionSet, Sendable {
     public let rawValue: UInt8
 
     public init(rawValue: UInt8) { self.rawValue = rawValue }
-}
-
-public struct CanvasGridPolicy: Equatable, Sendable {
-    public let pattern: FieldEffect.GridPattern
-    public let spacing: CGFloat
-    public let minimumSpacing: CGFloat
-    public let diameter: CGFloat
-    public let strokeWidth: CGFloat
-    public let color: Color?
-    public let opacity: CGFloat
-
-    public init(
-        pattern: FieldEffect.GridPattern = .dots, spacing: CGFloat = 24, minimumSpacing: CGFloat = 12, diameter: CGFloat = 2, strokeWidth: CGFloat = 1, color: Color? = nil, opacity: CGFloat = 0.45
-    ) {
-        self.pattern = pattern
-        self.spacing = spacing.isFinite ? max(4, spacing) : 24
-        self.minimumSpacing = minimumSpacing.isFinite ? max(4, minimumSpacing) : 12
-        self.diameter = diameter.isFinite ? max(0, diameter) : 2
-        self.strokeWidth = strokeWidth.isFinite ? max(0, strokeWidth) : 1
-        self.color = color
-        self.opacity = opacity.isFinite ? min(max(0, opacity), 1) : 0.45
-    }
 }
 
 private struct CanvasDrag {
@@ -143,7 +119,7 @@ private struct CanvasInertia {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry fileprivate var canvasFit = CanvasFit() }
+extension EnvironmentValues { @Entry var canvasFit = CanvasFit() }
 
 public struct InfiniteCanvas<Content: View, Background: View>: View {
     @Binding private var viewport: CanvasViewport
@@ -154,6 +130,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @State private var interruptedSources: Set<CanvasGesture.Source> = []
     @State private var inertia: CanvasInertia?
     @State private var wheel: (mode: CanvasWheelMode, policy: CanvasWheelPolicy)?
+    @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.displayScale) private var displayScale
     @Environment(\.renderActivity) private var renderActivity
@@ -165,16 +142,26 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private let rubberBand: RubberBand?
     private let isNavigationEnabled: Bool
     private let navigation: CanvasNavigation
-    private let wheelPolicy: CanvasWheelPolicy
+    private let requestedWheelPolicy: CanvasWheelPolicy?
     private let onSelection: ((CGPoint) -> Void)?
     private let onNavigation: (() -> Void)?
     private let background: (CanvasViewport) -> Background
     private let content: (CanvasViewport) -> Content
 
     public init(
-        viewport: Binding<CanvasViewport>, presentation: CanvasViewportPresentation = .live, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
-        isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy = .init(), onNavigation: (() -> Void)? = nil,
-        onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
+        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil,
+        @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+    ) {
+        self.init(
+            viewport: viewport, presentation: .live, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
+            wheelPolicy: wheelPolicy, onNavigation: onNavigation, onSelection: onSelection, background: background, content: content)
+    }
+
+    init(
+        viewport: Binding<CanvasViewport>, presentation: CanvasViewportPresentation, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
+        isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil,
+        @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         _viewport = viewport
         self.presentation = presentation
@@ -183,12 +170,14 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         self.rubberBand = rubberBand
         self.isNavigationEnabled = isNavigationEnabled
         self.navigation = navigation
-        self.wheelPolicy = wheelPolicy
+        requestedWheelPolicy = wheelPolicy
         self.onSelection = onSelection
         self.onNavigation = onNavigation
         self.background = background
         self.content = content
     }
+
+    private var wheelPolicy: CanvasWheelPolicy { requestedWheelPolicy ?? canvasStyle.wheelPolicy }
 
     private var navigable: Bool { isNavigationEnabled && isEnabled }
 
@@ -211,7 +200,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             let requested = activeViewport
             CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map(content) }.environment(\.canvasPlacementViewport, displayed).environment(\.canvasFit, fit).background {
                 Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
-                    .init(minimumDistance: 10), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
+                    .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
                 ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
             }.simultaneousGesture(transformGesture, isEnabled: navigable && !navigation.isDisjoint(with: [.magnify, .rotate])).onChange(of: timeline.date) { _, date in
                 advanceInertia(at: date.timeIntervalSinceReferenceDate)
@@ -262,11 +251,11 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private var selectionGesture: some Gesture {
         SpatialTapGesture(coordinateSpace: .canvasViewport, inputKinds: [.pointer, .directTouch]).onEnded { value in
-            switch contentViewport.flatMap({ FinitePoint(value.location.applying($0.viewportToWorld)) }) {
-            case let point?:
+            switch contentViewport.map({ value.location.applying($0.viewportToWorld) }) {
+            case let point? where point.isFinite:
                 focused = canNavigateWithKeyboard
-                onSelection?(point.cgPoint)
-            case nil: break
+                onSelection?(point)
+            default: break
             }
         }
     }
@@ -297,7 +286,10 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         switch (navigable && !interruptedSources.contains(input.source), drag) {
         case (true, let current?) where current.source == input.source && current.origin == viewport: drag = tracking(input, from: current)
         case (true, _) where drag == nil || input.source == .transform && drag?.source != .transform:
-            drag.map { _ = interruptedSources.insert($0.source) }
+            switch drag {
+            case let previous?: _ = interruptedSources.insert(previous.source)
+            case nil: break
+            }
             let base = viewport.removingRubberBand(rubberBand, within: contentBounds)
             inertia = nil
             wheel = nil
@@ -348,9 +340,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private func constrainViewport(replacing previous: CanvasViewport) {
         let constrained = previous.constrained(to: contentBounds)
-        switch viewport {
-        case previous where constrained != previous: viewport = constrained
-        default: break
+        switch viewport == previous && constrained != previous ? constrained : nil {
+        case let updated?: viewport = updated
+        case nil: break
         }
     }
 
@@ -450,9 +442,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 case (.cancel, _), (.momentumEnd, _), (.momentumCancel, _), (.release, .zoom): wheel = nil
                 default: break
                 }
-                switch proposed {
-                case viewport: break
-                default: viewport = proposed
+                switch proposed == viewport ? nil : proposed {
+                case let updated?: viewport = updated
+                case nil: break
                 }
                 return true
             case .some:
@@ -468,8 +460,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 extension InfiniteCanvas where Background == CanvasDotGrid {
     public init(
         viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
-        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy = .init(), grid: CanvasGridPolicy = .init(), onNavigation: (() -> Void)? = nil,
-        onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, grid: CanvasGridPolicy? = nil, onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil,
+        @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         self.init(
             viewport: viewport, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation, wheelPolicy: wheelPolicy,
@@ -481,7 +473,11 @@ private enum CanvasGesture: Equatable {
     case pan(Source, CGSize, CGVector, TimeInterval)
     case transform(CGFloat, Angle, CGPoint?)
 
-    enum Source: Hashable { case pointer, touch, transform }
+    enum Source: Hashable {
+        case pointer
+        case touch
+        case transform
+    }
 
     var source: Source {
         switch self {
@@ -506,23 +502,27 @@ private enum CanvasGesture: Equatable {
 }
 
 public struct CanvasDotGrid: View {
+    @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     private let viewport: CanvasViewport
-    private let policy: CanvasGridPolicy
+    private let requestedPolicy: CanvasGridPolicy?
 
-    public init(viewport: CanvasViewport, policy: CanvasGridPolicy = CanvasGridPolicy()) {
+    public init(viewport: CanvasViewport, policy: CanvasGridPolicy? = nil) {
         self.viewport = viewport
-        self.policy = policy
+        requestedPolicy = policy
     }
 
+    private var policy: CanvasGridPolicy { requestedPolicy ?? canvasStyle.grid }
+
     public var body: some View {
+        let activePolicy = policy
         let pixels = viewport.showsPixelGrid
-        let step = pixels ? max(4, viewport.scale) : resolvedStep
-        let pattern: FieldEffect.GridPattern = pixels ? .grid : policy.pattern
-        let radius = min(policy.diameter, step) / 2
-        let color = policy.color ?? theme.colors.border.color(for: colorScheme, contrast: contrast).swiftUIColor
+        let step = pixels ? max(CanvasGridPolicy.minimumAllowedSpacing, viewport.scale) : resolvedStep(for: activePolicy)
+        let pattern: FieldEffect.GridPattern = pixels ? .grid : activePolicy.pattern
+        let radius = min(activePolicy.diameter, step) / 2
+        let color = activePolicy.color ?? theme.colors.border.color(for: colorScheme, contrast: contrast).swiftUIColor
 
         GeometryReader { proxy in
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
@@ -534,45 +534,50 @@ public struct CanvasDotGrid: View {
             let phaseX = (anchor.x + unrotated.width / 2 - step / 2).truncatingRemainder(dividingBy: period)
             let phaseY = (anchor.y + unrotated.height / 2 - step / 2).truncatingRemainder(dividingBy: period)
             Color.clear.frame(width: unrotated.width + 2 * period, height: unrotated.height + 2 * period).surfaceEffect(
-                FieldEffect.patternGrid(pattern: pattern, spacing: step, strokeWidth: policy.strokeWidth, dotRadius: radius, color: color, opacity: policy.opacity)
+                FieldEffect.patternGrid(pattern: pattern, spacing: step, strokeWidth: activePolicy.strokeWidth, dotRadius: radius, color: color, opacity: activePolicy.opacity)
             ).offset(x: phaseX, y: phaseY).rotationEffect(viewport.rotation).position(center)
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private var resolvedStep: CGFloat {
-        let base = policy.spacing * viewport.scale
+    private func resolvedStep(for activePolicy: CanvasGridPolicy) -> CGFloat {
+        let base = activePolicy.spacing * viewport.scale
         switch base {
         case _ where base.isFinite && base > 0:
-            let power = max(0, ceil(log2(policy.minimumSpacing) - log2(base)))
+            let power = max(0, ceil(log2(activePolicy.minimumSpacing) - log2(base)))
             let step = base * exp2(power)
-            return step.isFinite ? step : policy.minimumSpacing
-        default: return policy.minimumSpacing
+            return step.isFinite ? step : activePolicy.minimumSpacing
+        default: return activePolicy.minimumSpacing
         }
     }
 }
 
 public struct CanvasZoomControls: View {
+    @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.canvasFit) private var inheritedFit
     @Binding private var viewport: CanvasViewport
     private let bounds: CGRect
     private let contentBounds: CGRect?
     private let fit: CanvasFit?
-    private let presets: [CGFloat]
-    private let stepFactor: CGFloat
+    private let requestedPresets: [CGFloat]?
+    private let requestedStepFactor: CGFloat?
 
-    public init(viewport: Binding<CanvasViewport>, bounds: CGRect, contentBounds: CGRect? = nil, fit: CanvasFit? = nil, presets: [CGFloat] = [0.5, 1.0, 2.0], stepFactor: CGFloat = 1.25) {
+    public init(viewport: Binding<CanvasViewport>, bounds: CGRect, contentBounds: CGRect? = nil, fit: CanvasFit? = nil, presets: [CGFloat]? = nil, stepFactor: CGFloat? = nil) {
         _viewport = viewport
         self.bounds = bounds
         self.contentBounds = contentBounds
         self.fit = fit
-        self.presets = presets
-        self.stepFactor = stepFactor.isFinite && stepFactor > 1 ? stepFactor : 1.25
+        requestedPresets = presets
+        requestedStepFactor = stepFactor.flatMap { factor in factor.isFinite && factor > 1 ? factor : nil }
     }
+
+    private var activePresets: [CGFloat] { requestedPresets ?? canvasStyle.zoomPresets }
+
+    private var activeStepFactor: CGFloat { requestedStepFactor ?? canvasStyle.zoomStepFactor }
 
     public var body: some View {
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let validPresets = presets.filter(viewport.scaleRange.contains)
+        let validPresets = activePresets.filter(viewport.scaleRange.contains)
         GlassEffectContainer(spacing: theme.spacing.sm) {
             ControlGroup {
                 button(.zoomOut).labelStyle(.iconOnly)
@@ -609,7 +614,7 @@ public struct CanvasZoomControls: View {
 
     private func button(_ action: CanvasZoomAction) -> some View {
         let controls = action.controls
-        let target = action.applying(to: viewport, in: bounds, content: contentBounds, fit: fit ?? inheritedFit, step: stepFactor)
+        let target = action.applying(to: viewport, in: bounds, content: contentBounds, fit: fit ?? inheritedFit, step: activeStepFactor)
         return Button(controls.title, systemImage: controls.symbol) { viewport = target }.disabled(target == viewport)
     }
 

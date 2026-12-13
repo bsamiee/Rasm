@@ -15,8 +15,7 @@ public sealed record BakeSurface(RhinoObject Owner) {
 
     internal unsafe T WithNative<T>(Func<rasm_rhino_bake_surface, T> work) {
         uint[] parents = [.. Ancestry.Map(static instance => instance.RuntimeSerialNumber)];
-        fixed (uint* held = parents)
-        {
+        fixed (uint* held = parents) {
             T result = work(new rasm_rhino_bake_surface {
                 ancestors = held,
                 material = (void*)Material.Map(static material => material.CppPointer).IfNone(nint.Zero),

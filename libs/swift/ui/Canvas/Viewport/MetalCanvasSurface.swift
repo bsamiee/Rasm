@@ -20,7 +20,7 @@ public struct CanvasPresentation<Content: Equatable & Sendable>: Equatable, Send
     public let content: Content
     public let revision: UInt64?
 
-    fileprivate func damage(from presented: Self?, comparing worldDamage: (Content, Content) -> CGRect?) -> CanvasFrame<Content>.Damage {
+    func damage(from presented: Self?, comparing worldDamage: (Content, Content) -> CGRect?) -> CanvasFrame<Content>.Damage {
         switch presented {
         case let previous? where previous.viewport == viewport && previous.revision == revision:
             let bounds = previous.content == content ? CGRect.null : worldDamage(previous.content, content)
@@ -111,8 +111,26 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     }
 
     public var body: some View {
-        let (passes, worldDamage, displayed) = (passes, worldDamage, presented)
-        let build: @Sendable (Frame, CanvasPresentation<Content>, EffectContext, EffectBudget) throws(RenderingError) -> [Pass] = { frame, requested, context, budget throws(RenderingError) in
+        let displayed = presented
+        let build = Self.makePassBuilder(passes: passes, worldDamage: worldDamage, displayed: displayed)
+        InfiniteCanvas(
+            viewport: $viewport, presentation: .presented(displayed?.viewport), contentBounds: contentBounds, isNavigationEnabled: isNavigationEnabled,
+            onSelection: displayed.flatMap { snapshot in onSelection.map { select in { select($0, snapshot) } } },
+            background: { current in
+                let requested = CanvasPresentation(viewport: current, content: content, revision: revision)
+                let scheduling: MetalSurfaceScheduling<CanvasPresentation<Content>> =
+                    switch mode {
+                    case .synchronizedWithOverlays: .onDemandPasses(state: requested, bundle: bundle, revision: requested.revision, passes: build)
+                    case .dedicatedRenderThread(let stackSize): .dedicatedPasses(stackSize: stackSize ?? MetalSurfaceRenderThread.defaultStackSize, state: requested, bundle: bundle, passes: build)
+                    }
+                MetalSurface(scheduling: scheduling, configuration: configuration) { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } }.allowsHitTesting(false)
+            }, content: { _ in displayed.map(overlay) })
+    }
+
+    private static func makePassBuilder(
+        passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass], worldDamage: @escaping @Sendable (Content, Content) -> CGRect?, displayed: CanvasPresentation<Content>?
+    ) -> @Sendable (Frame, CanvasPresentation<Content>, EffectContext, EffectBudget) throws(RenderingError) -> [Pass] {
+        { frame, requested, context, budget in
             let viewport = requested.viewport
             let size = viewport.viewportSize
             let scale = viewport.backingScale
@@ -126,17 +144,5 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
             default: throw RenderingError(.cancelled)
             }
         }
-        InfiniteCanvas(
-            viewport: $viewport, presentation: .presented(displayed?.viewport), contentBounds: contentBounds, isNavigationEnabled: isNavigationEnabled,
-            onSelection: displayed.flatMap { snapshot in onSelection.map { select in { select($0, snapshot) } } },
-            background: { current in
-                let requested = CanvasPresentation(viewport: current, content: content, revision: revision)
-                let scheduling: MetalSurfaceScheduling<CanvasPresentation<Content>> =
-                    switch mode {
-                    case .synchronizedWithOverlays: .onDemandPasses(state: requested, bundle: bundle, revision: requested.revision, passes: build)
-                    case .dedicatedRenderThread(let stackSize): .dedicatedPasses(stackSize: stackSize ?? MetalSurfaceRenderThread.defaultStackSize, state: requested, bundle: bundle, passes: build)
-                    }
-                MetalSurface(scheduling: scheduling, configuration: configuration) { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } }.allowsHitTesting(false)
-            }, content: { _ in displayed.map(overlay) })
     }
 }

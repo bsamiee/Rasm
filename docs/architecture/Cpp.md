@@ -48,7 +48,7 @@ Packages declare one primary target named for the package, and a second target o
 C++ reads no file as a package root, so `CMakeLists.txt` roots each package and a source entry file exists only where a reader requires one:
 - `CMakeLists.txt` declares targets, links, and file sets by role, its `HEADERS` set holding the package's public headers
 - Manifests glob their own folder with `CONFIGURE_DEPENDS` where extension decides role, and list files where one extension takes 2 roles
-- `module.modulemap` exists where Swift imports a package, one `header` line per public header, `<Module>.apinotes` beside it, both listed in a `clang_module` file set so header verification skips them
+- `module.modulemap` and `<Module>.apinotes` sit beside `CMakeLists.txt` in a `clang_module` file set so header verification skips them
 - `module.cppm` exists where a package is a named module, holding `export module <category>.<package>;` and `export import :<concept>;` per partition
 - Packages whose operations refuse declare one refusal enumeration in `errors.hpp`, and the C status of a published C ABI in `errors.h` beside it
 - Components of one shared library read both files from the component every other one links, declaring none of their own
@@ -153,7 +153,7 @@ Header, units, and kernels of one concept sit together in its domain folder, fil
 Objective-C, Objective-C++, and MSL files sit in the package of their domain beside the C and C++ they share:
 - `.mm` units hold calls into Objective-C frameworks or SDK headers needing them, and C++ logic stays in `.cpp` and `.hpp` files every family compiles
 - `.m` units define C declarations over Apple frameworks where no C++ takes part
-- Layouts host and shader share are freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks that C++, MSL, Swift, and C# compile at the level of `.metal` files reading them
+- Shared host/shader layouts sit in freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks beside `.metal`
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
 - `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
 

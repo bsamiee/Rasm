@@ -7,7 +7,7 @@ internal import notify
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage(UInt32.self, domain: "com.apple.notify") public struct NotifyStatus: StatusCode {
+@DomainError(UInt32.self, domain: "com.apple.notify") public struct NotifyStatus {
     public var name: String {
         switch Int32(bitPattern: code) {
         case NOTIFY_STATUS_OK: "ok"
@@ -30,6 +30,18 @@ internal import notify
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public struct DarwinNotification: ~Copyable, Sendable {
+    // --- [CONFIGURATION]
+
+    public struct ObservationOptions: Sendable {
+        public var queue: DispatchQueue
+        public var bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy
+
+        public init(queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) {
+            self.queue = queue
+            self.bufferingPolicy = bufferingPolicy
+        }
+    }
+
     // --- [REGISTRATION]
 
     public let name: String
@@ -37,18 +49,26 @@ public struct DarwinNotification: ~Copyable, Sendable {
 
     public init(name: String) { self.name = name }
 
-    deinit { _ = token.map(notify_cancel) }
+    deinit {
+        switch token {
+        case let registered?: _ = notify_cancel(registered)
+        case nil: ()
+        }
+    }
 
     // --- [STATE]
 
     public var state: UInt64 {
-        get throws(NotifyStatus) {
-            switch token {
-            case let reading?: return try Self.read(reading)
-            case nil:
-                let reading = try Self.register(name)
-                defer { _ = notify_cancel(reading) }
-                return try Self.read(reading)
+        get throws(HostError) {
+            let name = name
+            return try HostError.catching(as: { status in .notify(.notification(name), status) }) { () throws(NotifyStatus) in
+                switch token {
+                case let reading?: return try Self.read(reading)
+                case nil:
+                    let reading = try Self.register(name)
+                    defer { _ = notify_cancel(reading) }
+                    return try Self.read(reading)
+                }
             }
         }
     }
@@ -65,24 +85,18 @@ public struct DarwinNotification: ~Copyable, Sendable {
             try Self.check(notify_set_state(holding, state))
             return try Self.read(holding)
         }
-        switch current {
-        case state: break
-        default: throw .init(.readBack(.notification(name), current))
-        }
+        let outcome: Result<Void, HostError> = current == state ? .success(()) : .failure(.init(.readBack(.notification(name), current)))
+        try outcome.get()
     }
 
     private static func check(_ status: UInt32) throws(NotifyStatus) {
-        switch status {
-        case UInt32(NOTIFY_STATUS_OK): break
-        default: throw NotifyStatus(status)
-        }
+        let outcome: Result<Void, NotifyStatus> = status == UInt32(NOTIFY_STATUS_OK) ? .success(()) : .failure(NotifyStatus(status))
+        try outcome.get()
     }
 
     private static func validate(_ name: String) throws(NotifyStatus) {
-        switch name.utf8.firstIndex(of: 0) {
-        case .some: throw NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME))
-        case nil: break
-        }
+        let outcome: Result<Void, NotifyStatus> = name.utf8.firstIndex(of: 0) == nil ? .success(()) : .failure(NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME)))
+        try outcome.get()
     }
 
     private static func register(_ name: String) throws(NotifyStatus) -> Int32 {
@@ -111,30 +125,33 @@ public struct DarwinNotification: ~Copyable, Sendable {
     static func validatePostPermission(name: String, euid: uid_t) throws(HostError) {
         let own = "user.uid.\(euid)"
         let reserved: Bool = name.hasPrefix("com.apple.system.") || (name.hasPrefix("user.uid.") && name != own && !name.hasPrefix(own + "."))
-        switch euid {
-        case 0: break
-        case _ where reserved: throw .init(.reserved(.notification(name), euid))
-        default: break
-        }
+        let outcome: Result<Void, HostError> = euid != 0 && reserved ? .failure(.init(.reserved(.notification(name), euid))) : .success(())
+        try outcome.get()
     }
 
-    public func notifications(queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(NotifyStatus) -> AsyncStream<Void> {
-        try Self.observe([name], queue: queue, bufferingPolicy: bufferingPolicy)
+    public func notifications(options: ObservationOptions) throws(HostError) -> AsyncStream<Void> { try Self.observe([name], options: options) }
+
+    public func notifications(queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(HostError) -> AsyncStream<Void> {
+        try Self.observe([name], options: ObservationOptions(queue: queue, bufferingPolicy: bufferingPolicy))
     }
 
-    public static func observe(
-        _ names: some Sequence<String>, queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)
-    ) throws(NotifyStatus) -> AsyncStream<Void> {
-        let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: bufferingPolicy)
+    public static func observe(_ names: some Sequence<String>, options: ObservationOptions) throws(HostError) -> AsyncStream<Void> {
+        let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: options.bufferingPolicy)
         let uniqueNames = OrderedSet(names)
         switch uniqueNames.count {
         case 0: delivery.finish()
         default:
-            let registrations = try uniqueNames.map { name throws(NotifyStatus) in try Subscription(name: name, queue: queue, delivery: delivery) }
+            let registrations = try uniqueNames.map { name throws(HostError) in
+                try HostError.catching(as: { status in .notify(.notification(name), status) }) { () throws(NotifyStatus) in try Subscription(name: name, queue: options.queue, delivery: delivery) }
+            }
             delivery.onTermination = { _ in withExtendedLifetime(registrations) {} }
         }
         return wakes
     }
+
+    public static func observe(
+        _ names: some Sequence<String>, queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)
+    ) throws(HostError) -> AsyncStream<Void> { try observe(names, options: ObservationOptions(queue: queue, bufferingPolicy: bufferingPolicy)) }
 
     private final class Subscription: Sendable {
         private let token: Int32

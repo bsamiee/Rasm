@@ -192,10 +192,8 @@ public abstract partial record ImageFile {
                 using SpanOwner<float> samples = SpanOwner<float>.Allocate(frame.Size.Width);
                 using SpanOwner<byte> encoded = SpanOwner<byte>.Allocate(frame.Size.Width * depth.SampleBytes);
                 output.Write([2, 0]);
-                using (ZLibStream zlib = new(output, CompressionLevel.Optimal, leaveOpen: true))
-                {
-                    for (int y = 0; y < frame.Size.Height && !token.IsCancellationRequested; y++)
-                    {
+                using (ZLibStream zlib = new(output, CompressionLevel.Optimal, leaveOpen: true)) {
+                    for (int y = 0; y < frame.Size.Height && !token.IsCancellationRequested; y++) {
                         MemoryMarshal.Cast<Vector4, float>(frame.View.Span.GetRowSpan(y)).AsSpan2D(frame.Size.Width, 4).GetColumn(component).CopyTo(samples.Span);
                         depth.Encode(samples.Span, encoded.Span);
                         depth.ToBigEndian(encoded.Span);

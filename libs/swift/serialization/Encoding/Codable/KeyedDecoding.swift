@@ -13,9 +13,15 @@ extension KeyedDecodingAdapter {
     package func prepareOptionalKey(_ key: Key) throws(DecodingError) -> BaseKey? { contains(key) ? try prepareKey(key) : nil }
 
     package func decodeNil(forKey key: Key) throws(DecodingError) -> Bool { try DecodingError.converting(at: codingPath + [key]) { try base.decodeNil(forKey: prepareKey(key)) } }
-    package func decode(_ type: Int128.Type, forKey key: Key) throws(DecodingError) -> Int128 { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
-    package func decode(_ type: UInt128.Type, forKey key: Key) throws(DecodingError) -> UInt128 { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
-    package func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws(DecodingError) -> T { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
+    package func decode(_ type: Int128.Type, forKey key: Key) throws(DecodingError) -> Int128 {
+        try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) }
+    }
+    package func decode(_ type: UInt128.Type, forKey key: Key) throws(DecodingError) -> UInt128 {
+        try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) }
+    }
+    package func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws(DecodingError) -> T {
+        try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) }
+    }
 
     package func decodeIfPresent(_ type: Int128.Type, forKey key: Key) throws(DecodingError) -> Int128? {
         try DecodingError.converting(at: codingPath + [key]) { try prepareOptionalKey(key).flatMap { try base.decodeIfPresent(type, forKey: $0) } }

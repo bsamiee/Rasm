@@ -47,11 +47,15 @@ package enum FrameMotionPolicy: Hashable, Sendable {
             switch (cadence, Task.isCancelled ? nil : elapsed.withLock { state in state.take() }) {
             case (_, nil): nil
             case (let cadence?, let last?):
-                (try? await clock.sleep(until: started.advanced(by: min(last + cadence.step, cadence.duration)), tolerance: nil)).flatMap { _ -> FrameTiming? in
-                    let reached = min(started.duration(to: clock.now), cadence.duration)
-                    let timing = FrameTiming(elapsed: reached, duration: cadence.duration, easedProgress: value(at: reached / cadence.duration))
-                    elapsed.withLock { state in state = timing.isFinal ? nil : reached }
-                    return Task.isCancelled ? nil : timing
+                switch await Result(catching: { () async throws(CancellationError) in try await clock.sleep(until: started.advanced(by: min(last + cadence.step, cadence.duration)), tolerance: nil) }) {
+                case .success:
+                    {
+                        let reached = min(started.duration(to: clock.now), cadence.duration)
+                        let timing = FrameTiming(elapsed: reached, duration: cadence.duration, easedProgress: value(at: reached / cadence.duration))
+                        elapsed.withLock { state in state = timing.isFinal ? nil : reached }
+                        return Task.isCancelled ? nil : timing
+                    }()
+                case .failure: nil
                 }
             case (nil, _?): FrameTiming(elapsed: .zero, duration: .zero, easedProgress: 1)
             }

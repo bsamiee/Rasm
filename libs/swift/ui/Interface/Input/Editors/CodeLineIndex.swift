@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Foundation
+internal import _RopeModule
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -52,50 +53,186 @@ public struct CodeLinePosition: Hashable, Sendable {
     }
 }
 
+private struct LineSummary: RopeSummary {
+    static let maxNodeSize = 16
+    static let zero = Self(lineCount: 0, utf16Length: 0)
+
+    var lineCount: Int
+    var utf16Length: Int
+
+    var isZero: Bool { lineCount == 0 && utf16Length == 0 }
+
+    mutating func add(_ other: Self) {
+        lineCount += other.lineCount
+        utf16Length += other.utf16Length
+    }
+
+    mutating func subtract(_ other: Self) {
+        lineCount -= other.lineCount
+        utf16Length -= other.utf16Length
+    }
+}
+
+private struct LineBlock: RopeElement, Equatable, Sendable {
+    static let maxCount = 64
+    static let minCount = 32
+
+    var lengths: [Int]
+    var summary: LineSummary
+
+    var isEmpty: Bool { lengths.isEmpty }
+    var isUndersized: Bool { lengths.count < Self.minCount }
+
+    init(lengths: [Int]) {
+        self.lengths = lengths
+        summary = Self.summarize(lengths)
+    }
+
+    static func summarize(_ lengths: [Int]) -> LineSummary { LineSummary(lineCount: lengths.count, utf16Length: lengths.reduce(0, +)) }
+
+    static func chunked(_ lengths: [Int]) -> [Self] {
+        switch lengths.count {
+        case 0: []
+        case ...maxCount: [Self(lengths: lengths)]
+        default:
+            stride(from: 0, to: lengths.count, by: maxCount).map { start in
+                let end = min(start + maxCount, lengths.count)
+                return Self(lengths: Array(lengths[start..<end]))
+            }
+        }
+    }
+
+    func invariantCheck() {}
+
+    mutating func split(at index: Int) -> Self {
+        let right = Array(lengths[index...])
+        lengths.removeSubrange(index...)
+        summary = Self.summarize(lengths)
+        return Self(lengths: right)
+    }
+
+    mutating func rebalance(nextNeighbor right: inout Self) -> Bool {
+        let combined = lengths + right.lengths
+        switch combined.count {
+        case ...Self.maxCount:
+            lengths = combined
+            summary = Self.summarize(combined)
+            right = Self(lengths: [])
+            return true
+        default:
+            let midpoint = combined.count / 2
+            lengths = Array(combined[..<midpoint])
+            summary = Self.summarize(lengths)
+            right = Self(lengths: Array(combined[midpoint...]))
+            return false
+        }
+    }
+
+    func prefixUTF16(upTo localLine: Int) -> Int { lengths.prefix(localLine).reduce(0, +) }
+
+    func lineOffset(containingUTF16 offset: Int) -> Int {
+        lengths.lazy.reductions(0, +).dropFirst().prefix { end in end <= offset }.count
+    }
+}
+
+private struct LineCountMetric: RopeMetric {
+    func size(of summary: LineSummary) -> Int { summary.lineCount }
+
+    func index(at offset: Int, in _: LineBlock) -> Int { offset }
+}
+
+private struct UTF16Metric: RopeMetric {
+    func size(of summary: LineSummary) -> Int { summary.utf16Length }
+
+    func index(at offset: Int, in element: LineBlock) -> Int {
+        offset >= element.summary.utf16Length ? element.lengths.count : element.lineOffset(containingUTF16: offset)
+    }
+}
+
 struct CodeLineIndex: Equatable, Sendable {
     // --- [STATE]
 
-    private(set) var lineStarts = [0]
-    private(set) var utf16Length = 0
+    private var rope: Rope<LineBlock>
+
+    var lineCount: Int { rope.summary.lineCount }
+    var utf16Length: Int { rope.summary.utf16Length }
 
     init(text: String = "") {
-        let text = text as NSString
-        update(text: text, editedRange: NSRange(location: 0, length: text.length))
+        rope = Rope([LineBlock(lengths: [0])])
+        let source = text as NSString
+        update(text: source, editedRange: NSRange(location: 0, length: source.length))
     }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.lineCount == rhs.lineCount && lhs.utf16Length == rhs.utf16Length && lhs.rope.lazy.flatMap(\.lengths).elementsEqual(rhs.rope.lazy.flatMap(\.lengths))
+    }
+
+    // --- [MUTATIONS]
 
     mutating func update(text: NSString, editedRange: NSRange) {
         let shift = text.length - utf16Length
-        let first = lineIndex(atUTF16Offset: max(0, editedRange.location - 1)) + 1
+        let firstLine = lineIndex(atUTF16Offset: max(0, editedRange.location - 1))
         let oldEnd = editedRange.upperBound - shift
-        let last = lineStarts.partitioningIndex { start in start - 1 > oldEnd }
-        let suffix = lineStarts[last...].map { $0 + shift }
-        let inserted = sequence(first: lineStarts[first - 1]) { start in
-            switch start {
-            case ..<text.length:
-                var (next, contentsEnd) = (0, 0)
-                unsafe text.getLineStart(nil, end: &next, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
-                return contentsEnd < next ? next : nil
-            default: return nil
+        let lastLine = oldEnd + 1 < utf16Length ? min(lineCount, lineIndex(atUTF16Offset: oldEnd + 1) + 1) : lineCount
+        let regionStart = lineStart(forLine: firstLine)
+        let reachesEnd = lastLine >= lineCount
+        let regionEnd = reachesEnd ? text.length : lineStart(forLine: lastLine) + shift
+        let scanned = Self.scanLineLengths(in: text, from: regionStart, to: regionEnd, includeTrailingEmptyLine: reachesEnd)
+        rope.replaceSubrange(firstLine..<lastLine, in: LineCountMetric(), with: LineBlock.chunked(scanned))
+    }
+
+    private static func scanLineLengths(in text: NSString, from start: Int, to end: Int, includeTrailingEmptyLine: Bool) -> [Int] {
+        switch start {
+        case ..<end:
+            let steps = sequence(state: (cursor: start, emittedTrailing: false)) { state -> Int? in
+                switch state.cursor {
+                case ..<end:
+                    var (next, contentsEnd) = (0, 0)
+                    unsafe text.getLineStart(nil, end: &next, contentsEnd: &contentsEnd, for: NSRange(location: state.cursor, length: 0))
+                    let length = next - state.cursor
+                    state.cursor = next
+                    state.emittedTrailing = next == end && includeTrailingEmptyLine && contentsEnd < next
+                    return length
+                case _ where state.emittedTrailing:
+                    state.emittedTrailing = false
+                    return 0
+                default: return nil
+                }
             }
-        }.dropFirst().prefix { start in suffix.first.map { start < $0 } ?? true }
-        lineStarts.replaceSubrange(first..., with: Array(inserted) + suffix)
-        utf16Length = text.length
+            return Array(steps)
+        default: return includeTrailingEmptyLine ? [0] : []
+        }
     }
 
     // --- [QUERIES]
 
-    var lineCount: Int { lineStarts.count }
+    func lineStart(forLine line: Int) -> Int {
+        let clamped = min(max(line, 0), lineCount - 1)
+        let (index, local) = rope.find(at: clamped, in: LineCountMetric(), preferEnd: false)
+        return rope.offset(of: index, in: UTF16Metric()) + rope[index].prefixUTF16(upTo: local)
+    }
 
-    func lineIndex(atUTF16Offset offset: Int) -> Int { max(lineStarts.partitioningIndex { start in start > offset }, 1) - 1 }
+    func lineIndex(atUTF16Offset offset: Int) -> Int {
+        switch offset {
+        case ...0: return 0
+        case utf16Length...: return lineCount - 1
+        default:
+            let (index, remaining) = rope.find(at: offset, in: UTF16Metric(), preferEnd: false)
+            return rope.offset(of: index, in: LineCountMetric()) + rope[index].lineOffset(containingUTF16: remaining)
+        }
+    }
 
     func lineRange(forLine line: Int) -> NSRange {
-        let line = min(max(line, 0), lineStarts.count - 1)
-        return NSRange(lineStarts[line]..<(lineStarts.dropFirst(line + 1).first ?? utf16Length))
+        let clamped = min(max(line, 0), lineCount - 1)
+        let (index, local) = rope.find(at: clamped, in: LineCountMetric(), preferEnd: false)
+        let block = rope[index]
+        let start = rope.offset(of: index, in: UTF16Metric()) + block.prefixUTF16(upTo: local)
+        return NSRange(location: start, length: block.lengths[local])
     }
 
     func position(atUTF16Offset offset: Int) -> CodeLinePosition {
         let line = lineIndex(atUTF16Offset: offset)
-        return CodeLinePosition(line: line, column: min(offset, utf16Length) - lineStarts[line])
+        return CodeLinePosition(line: line, column: min(max(offset, 0), utf16Length) - lineStart(forLine: line))
     }
 
     func utf16Offset(at position: CodeLinePosition) -> Int {
@@ -127,7 +264,8 @@ extension CodeLineIndex {
 
     func moving(_ selected: RangeSet<Int>, down: Bool, in text: String, selections: [NSRange], folds: Set<Range<Int>>) -> (text: String, selections: [NSRange], folds: Set<Range<Int>>) {
         let source = text as NSString
-        let lastLine = lineCount - (lineStarts.last == utf16Length && lineCount > 1 ? 2 : 1)
+        let hasTrailingEmptyLine = lineCount > 1 && lineStart(forLine: lineCount - 1) == utf16Length
+        let lastLine = lineCount - (hasTrailingEmptyLine ? 2 : 1)
         let indices = 0...lastLine
         let blocks = selected.ranges.filter { block in down ? block.upperBound <= lastLine : block.lowerBound > 0 && block.lowerBound <= lastLine }
         let changes = Dictionary(
@@ -150,7 +288,7 @@ extension CodeLineIndex {
         let offset = { (position: Int, isEnd: Bool) in
             let line = lineIndex(atUTF16Offset: max(0, position - (isEnd ? 1 : 0)))
             let target = destinations[line] ?? line
-            return index.lineStarts[target] + min(position - lineStarts[line], index.lineRange(forLine: target).length)
+            return index.lineStart(forLine: target) + min(position - lineStart(forLine: line), index.lineRange(forLine: target).length)
         }
         let movedSelections = selections.map { range in
             let start = offset(range.location, false)

@@ -75,13 +75,11 @@ const WHITE_SPACE = {
                 Option.filter(
                     (pair) =>
                         !run.includes('\n') ||
-                        !(
-                            pair.includes('\u{200B}') ||
-                            pair.every((character) => {
+                        (!pair.includes('\u{200B}') &&
+                            pair.some((character) => {
                                 const point = character.codePointAt(0) ?? 0;
-                                return JOINED.has(EastAsianWidth.forChar(point)) && Script.forChar(point) !== Script.Hangul;
-                            })
-                        ),
+                                return !JOINED.has(EastAsianWidth.forChar(point)) || Script.forChar(point) === Script.Hangul;
+                            })),
                 ),
                 Option.match({ onNone: () => '', onSome: () => ' ' }),
             ),

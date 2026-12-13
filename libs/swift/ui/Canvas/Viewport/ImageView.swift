@@ -4,8 +4,8 @@ internal import Desktop
 public import Effects
 internal import Encoding
 internal import Foundation
-public import Rendering
 internal import Interface
+public import Rendering
 public import SwiftUI
 internal import System
 
@@ -20,25 +20,25 @@ public struct ThumbnailRequest: Equatable, Sendable {
     private let source: Source
     private let maximumPixelDimension: Int
 
-    public init(thumbnail: ImageThumbnail, maximumPixelDimension: Int, at index: Int? = nil, range: DynamicRangeMode? = nil) {
+    init(thumbnail: ImageThumbnail, maximumPixelDimension: Int, at index: Int? = nil, range: DynamicRangeMode? = nil) {
         source = .encoded(thumbnail, thumbnail.fileVersion, index: index, range: range)
         self.maximumPixelDimension = maximumPixelDimension
     }
 
-    public init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil) {
+    init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil) {
         source = .raster(raster, region: region)
         self.maximumPixelDimension = maximumPixelDimension
     }
 
-    fileprivate func image(scale: CGFloat) async throws(RenderingError) -> Image {
+    func image(scale: CGFloat) async throws(RenderingError) -> Image {
         let pixels: CGImage =
             switch source {
-            case let .encoded(thumbnail, version, index, range):
+            case .encoded(let thumbnail, let version, let index, let range):
                 switch (try await thumbnail.decode(maximumPixelDimension: maximumPixelDimension, at: index, range: range), thumbnail.fileVersion) {
                 case (let decoded, version): decoded
                 default: throw RenderingError(.cancelled)
                 }
-            case let .raster(revision, region): try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region)
+            case .raster(let revision, let region): try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region)
             }
         let dynamicRange: Image.DynamicRange? =
             switch source {
@@ -108,9 +108,7 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
 
     public init(
         request: Request?, retainsPreviousImage: Bool = false, fetch: @escaping @Sendable (Request) async throws(Failure) -> Image, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
-    ) {
-        self.init(request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, fetch: { value, _ throws(Failure) in try await fetch(value) }, content: content)
-    }
+    ) { self.init(request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, fetch: { value, _ throws(Failure) in try await fetch(value) }, content: content) }
 
     private init(
         request: Request?, retainsPreviousImage: Bool, fetchScale: ImageFetchScale, fetch: @escaping @Sendable (Request, CGFloat?) async throws(Failure) -> Image,
@@ -174,7 +172,7 @@ extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingEr
         @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
     ) { self.init(ThumbnailRequest(raster: raster, maximumPixelDimension: maximumPixelDimension, region: region), scale: scale, retainsPreviousImage: retainsPreviousImage, content: content) }
 
-    fileprivate init(_ request: ThumbnailRequest?, scale: CGFloat?, retainsPreviousImage: Bool = false, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content) {
+    init(_ request: ThumbnailRequest?, scale: CGFloat?, retainsPreviousImage: Bool = false, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content) {
         let validOverride = scale.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.init(
             request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .display(override: validOverride),
@@ -188,71 +186,88 @@ public struct ZoomableImage: View {
         case raster(RasterRevision, maximumPixelDimension: Int)
     }
 
+    @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.renderActivity) private var renderActivity
+    @Environment(\.suppressesPointerHover) private var suppressesPointerHover
+    @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
     @Binding private var scale: CGFloat
     @State private var viewport: CanvasViewport
     @State private var appliedGeometry: ImageGeometry?
-    private enum ZoomTarget { case fit, scale }
+    private enum ZoomTarget {
+        case fit
+        case scale
+    }
 
     @State private var zoom: (spring: LogZoomSpring, startedAt: TimeInterval, fits: ZoomTarget)?
 
     private let source: Source
     private let layoutPolicy: ImageLayoutPolicy
     private let pixelSize: CGSize?
-    private let pixelGrid: CanvasGridPolicy?
+    private let showsPixelGrid: Bool
+    private let requestedPixelGrid: CanvasGridPolicy?
     private let shortcuts: CanvasZoomShortcuts
-    private let stepFactor: CGFloat
-    private let doubleClickScale: CGFloat
+    private let requestedStepFactor: CGFloat?
+    private let requestedDoubleClickScale: CGFloat?
 
     public init?(
-        _ image: Image, aspectRatio: CGFloat, scale: Binding<CGFloat>, scaleRange: ClosedRange<CGFloat> = 0.5...5,
+        _ image: Image, aspectRatio: CGFloat, scale: Binding<CGFloat>, scaleRange: ClosedRange<CGFloat> = CanvasStyle.Image.standard.scaleRange,
         nearestSamplingMinimumZoom: CGFloat = CanvasViewport.defaultNearestSamplingMinimumZoom, pixelGridMinimumZoom: CGFloat = CanvasViewport.defaultPixelGridMinimumZoom, pixelSize: CGSize? = nil,
-        stepFactor: CGFloat = 1.25, doubleClickScale: CGFloat = 2, pixelGrid: CanvasGridPolicy? = .init(pattern: .grid, opacity: 0.315), shortcuts: CanvasZoomShortcuts = .init()
+        stepFactor: CGFloat? = nil, doubleClickScale: CGFloat? = nil, showsPixelGrid: Bool = true, pixelGrid: CanvasGridPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init()
     ) {
         self.init(
             source: .display(image), aspectRatio: aspectRatio, scale: scale, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom,
-            pixelSize: pixelSize, stepFactor: stepFactor, doubleClickScale: doubleClickScale, pixelGrid: pixelGrid, shortcuts: shortcuts)
+            pixelSize: pixelSize, stepFactor: stepFactor, doubleClickScale: doubleClickScale, showsPixelGrid: showsPixelGrid, pixelGrid: pixelGrid, shortcuts: shortcuts)
     }
 
     public init?(
-        _ raster: RasterRevision, scale: Binding<CGFloat>, maximumPreviewPixelDimension: Int = RasterCache.maxEditBakeDimension, scaleRange: ClosedRange<CGFloat> = 0.5...5,
-        nearestSamplingMinimumZoom: CGFloat = CanvasViewport.defaultNearestSamplingMinimumZoom, pixelGridMinimumZoom: CGFloat = CanvasViewport.defaultPixelGridMinimumZoom, stepFactor: CGFloat = 1.25,
-        doubleClickScale: CGFloat = 2, pixelGrid: CanvasGridPolicy? = .init(pattern: .grid, opacity: 0.315), shortcuts: CanvasZoomShortcuts = .init()
+        _ raster: RasterRevision, scale: Binding<CGFloat>, maximumPreviewPixelDimension: Int = RasterCache.maxEditBakeDimension,
+        scaleRange: ClosedRange<CGFloat> = CanvasStyle.Image.standard.scaleRange, nearestSamplingMinimumZoom: CGFloat = CanvasViewport.defaultNearestSamplingMinimumZoom,
+        pixelGridMinimumZoom: CGFloat = CanvasViewport.defaultPixelGridMinimumZoom, stepFactor: CGFloat? = nil, doubleClickScale: CGFloat? = nil, showsPixelGrid: Bool = true,
+        pixelGrid: CanvasGridPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init()
     ) {
         switch maximumPreviewPixelDimension {
         case 1...:
             self.init(
                 source: .raster(raster, maximumPixelDimension: maximumPreviewPixelDimension), aspectRatio: raster.bounds.width / raster.bounds.height, scale: scale, scaleRange: scaleRange,
                 nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom, pixelSize: raster.bounds.size, stepFactor: stepFactor,
-                doubleClickScale: doubleClickScale, pixelGrid: pixelGrid, shortcuts: shortcuts)
+                doubleClickScale: doubleClickScale, showsPixelGrid: showsPixelGrid, pixelGrid: pixelGrid, shortcuts: shortcuts)
         default: return nil
         }
     }
 
     private init?(
         source: Source, aspectRatio: CGFloat, scale: Binding<CGFloat>, scaleRange: ClosedRange<CGFloat>, nearestSamplingMinimumZoom: CGFloat, pixelGridMinimumZoom: CGFloat, pixelSize: CGSize?,
-        stepFactor: CGFloat, doubleClickScale: CGFloat, pixelGrid: CanvasGridPolicy?, shortcuts: CanvasZoomShortcuts
+        stepFactor: CGFloat?, doubleClickScale: CGFloat?, showsPixelGrid: Bool, pixelGrid: CanvasGridPolicy?, shortcuts: CanvasZoomShortcuts
     ) {
         let initialScale = scale.wrappedValue.isFinite ? scale.wrappedValue : 1
         let initialViewport = CanvasViewport(
             scale: initialScale, followsFit: initialScale == 1, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom)
+        let validStep = stepFactor.map { factor in factor.isFinite && factor > 1 } ?? true
+        let validDoubleClick = doubleClickScale.map { factor in factor.isFinite && factor > 1 } ?? true
         switch initialViewport {
-        case let initial? where aspectRatio.isFinite && aspectRatio > 0 && stepFactor.isFinite && stepFactor > 1 && doubleClickScale.isFinite && doubleClickScale > 1:
+        case let initial? where aspectRatio.isFinite && aspectRatio > 0 && validStep && validDoubleClick:
             self.source = source
             layoutPolicy = ImageLayoutPolicy(aspectRatio: aspectRatio, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom)
             self.pixelSize = pixelSize.flatMap { pixels in pixels.width.isFinite && pixels.height.isFinite && pixels.width > 0 && pixels.height > 0 ? pixels : nil }
-            self.pixelGrid = pixelGrid
+            self.showsPixelGrid = showsPixelGrid
+            requestedPixelGrid = pixelGrid
             self.shortcuts = shortcuts
-            self.stepFactor = stepFactor
-            self.doubleClickScale = doubleClickScale
+            requestedStepFactor = stepFactor
+            requestedDoubleClickScale = doubleClickScale
             _scale = scale
             _viewport = State(initialValue: initial)
         default: return nil
         }
     }
+
+    private var stepFactor: CGFloat { requestedStepFactor ?? canvasStyle.image.stepFactor }
+
+    private var doubleClickScale: CGFloat { requestedDoubleClickScale ?? canvasStyle.image.doubleClickScale }
+
+    private var pixelGrid: CanvasGridPolicy? { showsPixelGrid ? requestedPixelGrid ?? canvasStyle.image.pixelGrid : nil }
 
     private var fitsScale: CGFloat { min(viewport.scaleRange.upperBound, max(1, viewport.scaleRange.lowerBound)) }
 
@@ -260,7 +275,7 @@ public struct ZoomableImage: View {
 
     private var imageBounds: CGRect { appliedGeometry?.imageBounds ?? .zero }
 
-    private var isZoomedIn: Bool { viewport.scale > fitsScale * 1.05 }
+    private var isZoomedIn: Bool { viewport.scale > fitsScale * canvasStyle.image.zoomedInTolerance }
 
     private var animates: Bool { motionPolicy == .system && !renderActivity.isPaused && isEnabled }
 
@@ -277,7 +292,9 @@ public struct ZoomableImage: View {
                 }, background: { _ in Color.clear }, content: imageContent
             ).onChange(of: timeline.date) { _, time in advanceZoom(at: time.timeIntervalSinceReferenceDate) }
         }
-        let navigation = canvas.focusable(isEnabled).focused($focused).cursorStyle(isEnabled ? (isZoomedIn ? .zoomOut : .zoomIn) : nil).onTapGesture(count: 2, coordinateSpace: .local) { location in
+        let navigation = canvas.focusable(isEnabled).focused($focused).pointerStyle(isEnabled && !suppressesPointerHover ? (isZoomedIn ? .zoomOut : .zoomIn) : nil).onTapGesture(
+            count: 2, coordinateSpace: .local
+        ) { location in
             switch location {
             case let anchor where isEnabled && anchor.isFinite:
                 focused = true
@@ -320,7 +337,7 @@ public struct ZoomableImage: View {
         let interpolation: Image.Interpolation = pixelScale * active.backingScale >= active.nearestSamplingMinimumZoom ? .none : .high
         switch source {
         case .display(let image): image.interpolation(interpolation).resizable().canvasPlacement(.bounds(imageBounds))
-        case let .raster(revision, maximum):
+        case .raster(let revision, let maximum):
             let detail = rasterDetail(for: revision, maximum: maximum, viewport: active)
             FetchedImage(raster: revision, maximumPixelDimension: maximum, scale: 1) { base in
                 FetchedImage(detail.map { ThumbnailRequest(raster: revision, maximumPixelDimension: maximum, region: $0.region) }, scale: 1) { detailPhase in
@@ -373,20 +390,20 @@ public struct ZoomableImage: View {
         let layoutChanged = appliedGeometry != next.geometry
         let configured = layoutChanged ? viewport(in: next.geometry, replacing: imageBounds) : viewport
         let request = externalRequest ? next.requestedScale : nil
-        switch (appliedGeometry, request) {
-        case (next.geometry, nil): break
-        default:
-            appliedGeometry = next.geometry
+        switch appliedGeometry == next.geometry && request == nil ? nil : next.geometry {
+        case let updated?:
+            appliedGeometry = updated
             zoom = nil
+        case nil: break
         }
         let nextViewport = request.map { configured.transformed(to: $0, rotation: configured.rotation, anchoredAt: configured.center).constrained(to: next.geometry.imageBounds) } ?? configured
-        switch viewport {
-        case nextViewport: break
-        default: viewport = nextViewport
+        switch viewport == nextViewport ? nil : nextViewport {
+        case let updated?: viewport = updated
+        case nil: break
         }
-        switch scale {
-        case nextViewport.scale: break
-        default: scale = nextViewport.scale
+        switch scale == nextViewport.scale ? nil : nextViewport.scale {
+        case let updated?: scale = updated
+        case nil: break
         }
     }
 
@@ -440,7 +457,7 @@ public struct ZoomableImage: View {
 
     private func animateZoom(to requested: CGFloat, at anchor: CGPoint, fits: ZoomTarget = .scale) {
         let target = min(viewport.scaleRange.upperBound, max(viewport.scaleRange.lowerBound, requested))
-        switch animates ? LogZoomSpring(startScale: viewport.scale, targetScale: target, anchor: anchor) : nil {
+        switch animates ? LogZoomSpring(startScale: viewport.scale, targetScale: target, anchor: anchor, spring: theme.motion.snappy) : nil {
         case let spring? where spring.settlingDuration > 0: zoom = (spring, Date.timeIntervalSinceReferenceDate, fits)
         default:
             zoom = nil

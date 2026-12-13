@@ -1,7 +1,32 @@
-internal import CasePathsCore
 public import Foundation
 internal import IdentifiedCollections
 public import SwiftUI
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct FilterBarMetrics: Codable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var editorPopoverMinWidth: CGFloat
+    public var choiceSearchThreshold: Int
+    public var controlSpacing: CGFloat?
+    public var pillSpacing: CGFloat?
+    public var editorPadding: CGFloat?
+
+    public init(editorPopoverMinWidth: CGFloat = 260, choiceSearchThreshold: Int = 6, controlSpacing: CGFloat? = nil, pillSpacing: CGFloat? = nil, editorPadding: CGFloat? = nil) {
+        self.editorPopoverMinWidth = editorPopoverMinWidth.isFinite && editorPopoverMinWidth > 0 ? editorPopoverMinWidth : 260
+        self.choiceSearchThreshold = max(0, choiceSearchThreshold)
+        self.controlSpacing = controlSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.pillSpacing = pillSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.editorPadding = editorPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var filterBarMetrics = FilterBarMetrics.standard }
+
+extension View { public func filterBarMetrics(_ metrics: FilterBarMetrics) -> some View { environment(\.filterBarMetrics, metrics) } }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -14,6 +39,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
     private let searchPrompt: LocalizedStringResource
 
     @Environment(\.theme) private var theme
+    @Environment(\.filterBarMetrics) private var metrics
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
@@ -30,8 +56,9 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
     // --- [BODY]
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            HStack(spacing: theme.spacing.xs) {
+        let spacing = metrics.controlSpacing ?? theme.spacing.xs
+        VStack(alignment: .leading, spacing: spacing) {
+            HStack(spacing: spacing) {
                 (showsSearchField ? searchPrompt : nil).map { prompt in FieldControl(prompt, mode: .search($query.searchText, prompt: Text(prompt)), chrome: .inset) }
 
                 fields.isEmpty ? nil : addFilterMenu
@@ -48,10 +75,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             }
 
             switch query.criteria.first {
-            case .some:
-                FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
-                    ForEach(query.criteria) { criterion in criterionPill(criterion: criterion, descriptor: fields[id: criterion.fieldID]) }
-                }
+            case .some: FlowLayout(spacing: spacing, lineSpacing: spacing) { ForEach(query.criteria) { criterion in criterionPill(criterion: criterion, descriptor: fields[id: criterion.fieldID]) } }
             case nil: EmptyView()
             }
         }.onChange(of: query.criteria.map(\.id)) { _, ids in editingCriterionID = editingCriterionID.flatMap { ids.contains($0) ? $0 : nil } }.motionAnimation(.micro, value: query.criteria.map(\.id))
@@ -97,9 +121,11 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             get: { query.criteria.first { $0.id == value.id } ?? value },
             set: { updated, transaction in
                 var current = query
-                current.criteria.firstIndex { $0.id == value.id && $0.fieldID == value.fieldID }.map { index in
+                switch current.criteria.firstIndex(where: { $0.id == value.id && $0.fieldID == value.fieldID }) {
+                case let index?:
                     current.criteria[index] = updated
                     $query.transaction(transaction).wrappedValue = current
+                case nil: ()
                 }
             })
         let isPopoverPresented = Binding<Bool>(
@@ -114,7 +140,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
         let comparison = Text(value.condition.operatorLabel)
         let summaryLabel = summaryValue.isEmpty ? Text("\(title): \(comparison)", bundle: .module) : Text("\(title) \(comparison) \(Text(verbatim: summaryValue))", bundle: .module)
 
-        return HStack(spacing: theme.spacing.xxs) {
+        return HStack(spacing: metrics.pillSpacing ?? theme.spacing.xxs) {
             Button {
                 editingCriterionID = value.id
             } label: {
@@ -132,7 +158,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
                 Image(systemName: "xmark").font(theme.typography.caption2).foregroundStyle(theme.colors.muted)
             }.buttonStyle(.plain).accessibilityLabel(Text("Remove \(summaryLabel)", bundle: .module))
         }.disabled(!isEnabled).popover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
-            descriptor.map { field in FilterCriterionEditor(criterion: criterion, descriptor: field).frame(minWidth: 260).padding(theme.spacing.sm) }
+            descriptor.map { field in FilterCriterionEditor(criterion: criterion, descriptor: field).frame(minWidth: metrics.editorPopoverMinWidth).padding(metrics.editorPadding ?? theme.spacing.sm) }
         }
     }
 }
@@ -142,10 +168,11 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
     let descriptor: FilterFieldDescriptor<FieldID>
 
     @Environment(\.theme) private var theme
+    @Environment(\.filterBarMetrics) private var metrics
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
-            HStack(spacing: theme.spacing.xs) {
+            HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
                 Text(descriptor.title).font(theme.typography.headline)
                 Spacer(minLength: 0)
                 Toggle(isOn: $criterion.isEnabled) { Text("Enabled", bundle: .module) }.labelsHidden().toggleStyle(.control(.switch))
@@ -193,8 +220,18 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
         case .isEmpty: EmptyView()
         default:
             let text = Binding(
-                get: { criterion.condition[case: \.text]?.1 ?? needle },
-                set: { updated, transaction in criterion.condition[case: \.text].map { current in $criterion.condition.transaction(transaction).wrappedValue = .text(current.0, updated) } })
+                get: {
+                    switch criterion.condition {
+                    case .text(_, let value): value
+                    default: needle
+                    }
+                },
+                set: { updated, transaction in
+                    switch criterion.condition {
+                    case .text(let current, _): $criterion.condition.transaction(transaction).wrappedValue = .text(current, updated)
+                    default: ()
+                    }
+                })
             FieldControl(LocalizedStringResource("Value", bundle: .module), mode: .plain(text, prompt: Text("Value", bundle: .module)), chrome: .inset)
         }
     }
@@ -217,14 +254,20 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
                     case nil: isLower ? LocalizedStringResource("Lower bound", bundle: .module) : LocalizedStringResource("Upper bound", bundle: .module)
                     }
                 let binding = Binding(
-                    get: { criterion.condition[case: \.numberRange].map { $0[keyPath: endpoint] } ?? criterion.condition[case: \.number]?.1 ?? range[keyPath: endpoint] },
+                    get: {
+                        switch criterion.condition {
+                        case .numberRange(let current): current[keyPath: endpoint]
+                        case .number(_, let value): value
+                        default: range[keyPath: endpoint]
+                        }
+                    },
                     set: { updated, transaction in
                         let value = bounds.map { limits in min(max(updated, limits.lowerBound), limits.upperBound) } ?? updated
                         let condition = $criterion.condition.transaction(transaction)
                         switch condition.wrappedValue {
                         case .number(let current, _): condition.wrappedValue = .number(current, value)
                         case .numberRange(let current): condition.wrappedValue = .numberRange(isLower ? value...max(value, current.upperBound) : min(value, current.lowerBound)...value)
-                        default: break
+                        default: ()
                         }
                     })
                 return FieldControl(title, mode: .numeric(binding, scale: scale), chrome: .inset).disabled(bounds.map { limits in limits.lowerBound == limits.upperBound } ?? false)
@@ -241,13 +284,33 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
         switch op {
         case .some:
             let selection = Binding(
-                get: { criterion.condition[case: \.date]?.1 ?? range.lowerBound },
-                set: { updated, transaction in criterion.condition[case: \.date].map { current in $criterion.condition.transaction(transaction).wrappedValue = .date(current.0, updated) } })
+                get: {
+                    switch criterion.condition {
+                    case .date(_, let date): date
+                    default: range.lowerBound
+                    }
+                },
+                set: { updated, transaction in
+                    switch criterion.condition {
+                    case .date(let current, _): $criterion.condition.transaction(transaction).wrappedValue = .date(current, updated)
+                    default: ()
+                    }
+                })
             DateControl(LocalizedStringResource("Date", bundle: .module), selection: .single(selection), in: bounds, presentation: .compact())
         case nil:
             let selection = Binding(
-                get: { criterion.condition[case: \.dateRange] ?? range },
-                set: { updated, transaction in criterion.condition[case: \.dateRange].map { _ in $criterion.condition.transaction(transaction).wrappedValue = .dateRange(updated) } })
+                get: {
+                    switch criterion.condition {
+                    case .dateRange(let current): current
+                    default: range
+                    }
+                },
+                set: { updated, transaction in
+                    switch criterion.condition {
+                    case .dateRange: $criterion.condition.transaction(transaction).wrappedValue = .dateRange(updated)
+                    default: ()
+                    }
+                })
             DateControl(LocalizedStringResource("Date Range", bundle: .module), selection: .range(selection), in: bounds)
         }
     }
@@ -256,8 +319,19 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
         operatorPicker(op, among: ChoiceFilterOperator.allCases, label: \.label) { .choice($0, selected) }
 
         let selection = Binding(
-            get: { criterion.condition[case: \.choice]?.1 ?? selected },
-            set: { updated, transaction in criterion.condition[case: \.choice].map { current in $criterion.condition.transaction(transaction).wrappedValue = .choice(current.0, updated) } })
-        OptionControl(LocalizedStringResource("Options", bundle: .module), items: options, selection: .multiple(selection), presentation: .inlineList(searchable: options.count > 6))
+            get: {
+                switch criterion.condition {
+                case .choice(_, let current): current
+                default: selected
+                }
+            },
+            set: { updated, transaction in
+                switch criterion.condition {
+                case .choice(let current, _): $criterion.condition.transaction(transaction).wrappedValue = .choice(current, updated)
+                default: ()
+                }
+            })
+        OptionControl(
+            LocalizedStringResource("Options", bundle: .module), items: options, selection: .multiple(selection), presentation: .inlineList(searchable: options.count > metrics.choiceSearchThreshold))
     }
 }

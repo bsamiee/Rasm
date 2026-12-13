@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -106,16 +107,20 @@ internal static class RuiFiles {
         => from file in PlugInRegistry.Identity(plugIn).MapFail(error => Fault.Of(RuiReason.Unidentified, plugIn.GetName().Name, inner: error))
            let text = Translations.Read(plugIn)
            let platform = Targeted(plugIn)
-           let groups = declared.Groups.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static held => Tabs(held).Choose(static tab => tab.Sidebar))))
-               .Filter(static held => !Tabs(held).IsEmpty)
+           let groups = Groups(declared.Groups)
+           let tabs = groups.Bind(held => Tabs(held.Group, held.Scope).Map(tab => (Id: TabId(Toolbars.GroupId(file, held.Group), tab.Index), tab.Toolbar, tab.Scope)))
+           let copies = toSeq(tabs.GroupBy(tab => BarId(file, tab.Toolbar, tab.Scope)).SelectMany(static held =>
+               held.DistinctBy(static tab => tab.Id).Skip(1).Select(tab => (Tab: tab.Id, Bar: Uuid.NewNameBased(held.Key, tab.Id.ToString("D")), tab.Toolbar, tab.Scope))))
+           let copied = toHashMap(copies.Map(static held => (held.Tab, held.Bar)))
            let defaultIcon = IconResource.PlugIn(plugIn)
-           let toolbars = Reached(declared.Toolbars.Map(static toolbar => (Toolbar: toolbar, Scope: toolbar.Appearance.Platforms)) + groups.Bind(static root => Tabs(root).Map(static held => (held.Toolbar, held.Scope))))
+           let toolbars = Reached(declared.Toolbars.Map(static toolbar => (Toolbar: toolbar, Scope: toolbar.Appearance.Platforms)) + tabs.Map(static tab => (tab.Toolbar, tab.Scope)))
            let macros = Macros(toolbars.Bind(static held => held.Toolbar.Groups) + declared.Extensions.Bind(static menu => menu.Groups) + declared.Menus.Bind(static menu => menu.Groups))
            let arts = toSeq((toolbars.Choose(held => held.Toolbar.Appearance.Icon | defaultIcon) + macros.Choose(static held => held.Appearance.Icon)).DistinctBy(art => IconId(file, art)))
            from elements in (
                    arts.Traverse(art => Icon(file, platform, art)).As(),
-                   toolbars.Traverse(held => Bar(file, text, held.Toolbar, held.Scope, defaultIcon)).As().Bind(Unique),
-                   Unique(groups.Map(toolbarGroup => Group(file, text, toolbarGroup))),
+                   (toolbars.Map(held => (Id: BarId(file, held.Toolbar, held.Scope), held.Toolbar, held.Scope)) + copies.Map(static held => (Id: held.Bar, held.Toolbar, held.Scope)))
+                       .Traverse(held => Bar(file, text, held.Id, held.Toolbar, held.Scope, defaultIcon)).As().Bind(Unique),
+                   Unique(groups.Map(held => Group(file, text, held.Group, held.Scope, copied))),
                    Unique(macros.Map(held => MacroItem(file, text, held.Macro, held.Appearance))),
                    Commanded(registered, macros))
                .Apply(static (icons, bars, tabbed, scripts, _) => (Icons: icons, Bars: bars, Groups: tabbed, Macros: scripts)).As()
@@ -149,11 +154,20 @@ internal static class RuiFiles {
 
     // --- [REACH]
 
-    private static Seq<(ToolbarRow Toolbar, RuiPlatforms Scope, int Index, Option<ToolbarGroupRow> Sidebar)> Tabs(ToolbarGroupRow owner)
+    private static Seq<(ToolbarGroupRow Group, RuiPlatforms Scope)> Groups(Seq<ToolbarGroupRow> declared)
+        => toSeq(declared.SelectMany(static root => SuperEnumerable.TraverseDepthFirst((Group: root, Scope: root.Appearance.Platforms),
+                static held => Tabs(held.Group, held.Scope).Choose(static tab => tab.Sidebar)))
+            .Where(static held => !Tabs(held.Group, held.Scope).IsEmpty)
+            .GroupBy(static held => held.Group, ReferenceEqualityComparer.Instance)
+            .Select(static rows => (rows.First().Group, rows.Select(static row => row.Scope).Distinct().Take(2).ToArray() is [var only] ? only : RuiPlatforms.Both)));
+
+    private static Seq<(ToolbarRow Toolbar, RuiPlatforms Scope, int Index, Option<(ToolbarGroupRow Group, RuiPlatforms Scope)> Sidebar)> Tabs(ToolbarGroupRow owner, RuiPlatforms allowed)
         => from held in toSeq(owner.Tabs).Map(static (tab, index) => (Tab: tab, Index: index))
-           from scope in Within(owner.Appearance.Platforms, held.Tab.Toolbar.Appearance.Platforms).ToSeq()
-           let sidebar = held.Tab.Sidebar.Filter(side => Within(scope, side.Appearance.Platforms)
-               .Exists(allowed => toSeq(side.Tabs).Exists(tab => Within(allowed, tab.Toolbar.Appearance.Platforms).IsSome)))
+           from scope in Within(allowed, held.Tab.Toolbar.Appearance.Platforms).ToSeq()
+           let sidebar = from groupRow in held.Tab.Sidebar
+                         from platform in Within(scope, groupRow.Appearance.Platforms)
+                         where toSeq(groupRow.Tabs).Exists(tab => Within(platform, tab.Toolbar.Appearance.Platforms).IsSome)
+                         select (Group: groupRow, Scope: platform)
            select (held.Tab.Toolbar, scope, held.Index, sidebar);
 
     private static Seq<(ToolbarRow Toolbar, RuiPlatforms Scope)> Reached(Seq<(ToolbarRow Toolbar, RuiPlatforms Scope)> toolbars)
@@ -195,6 +209,8 @@ internal static class RuiFiles {
             var id => Uuid.NewNameBased(id, scope.Key),
         };
 
+    private static Guid TabId(Guid groupId, int index) => Toolbars.ItemId(groupId, "tool_bar_group_item", index);
+
     private static Guid MacroId(Guid file, Option<Macro> macro, CommandAppearance appearance) => Uuid.NewNameBased(file, $"macro_item/{appearance.Name}/{macro.Map(static held => held.Text).IfNone("")}");
 
     private static Guid IconId(Guid file, IconResource art) => Uuid.NewNameBased(file, $"icon/{art.Assembly.GetName().Name}/{art.Id}");
@@ -211,14 +227,14 @@ internal static class RuiFiles {
             _ => None,
         };
 
-    private static XElement Group(Guid file, Translations text, ToolbarGroupRow group)
-        => (Id: Toolbars.GroupId(file, group), Tabs: Tabs(group)) switch {
+    private static XElement Group(Guid file, Translations text, ToolbarGroupRow group, RuiPlatforms scope, HashMap<Guid, Guid> copied)
+        => (Id: Toolbars.GroupId(file, group), Tabs: Tabs(group, scope)) switch {
             var (id, tabs) => new("tool_bar_group",
                 new XAttribute("guid", id),
                 new XAttribute("dock_bar_guid64", Uuid.NewNameBased(id, "dock_bar")),
                 new XAttribute("hide_single_tab", group.HideSingleTab),
                 group.Selected.Bind(selected => tabs.Find(held => string.Equals(held.Toolbar.Appearance.Name, selected.Appearance.Name, StringComparison.Ordinal)))
-                    .Map(held => new XAttribute("active_tool_bar_group", Toolbars.ItemId(id, "tool_bar_group_item", held.Index))).ToSeq(),
+                    .Map(held => new XAttribute("active_tool_bar_group", TabId(id, held.Index))).ToSeq(),
                 text.Of("text", group.Appearance.Caption),
                 new XElement("dock_bar_info",
                     new XAttribute("visible", group.Visible),
@@ -228,18 +244,19 @@ internal static class RuiFiles {
                     (group.Placement as ToolbarPlacement.Floating)?.Bounds.ToSeq().Bind(static bounds => Seq(
                         new XAttribute("float_point", string.Create(CultureInfo.InvariantCulture, $"{bounds.X},{bounds.Y}")),
                         new XAttribute("float_size", string.Create(CultureInfo.InvariantCulture, $"{bounds.Width},{bounds.Height}"))))),
-                tabs.Map(held => new XElement("tool_bar_group_item",
-                    new XAttribute("guid", Toolbars.ItemId(id, "tool_bar_group_item", held.Index)),
-                    text.Of("text", held.Toolbar.Appearance.Caption),
-                    held.Sidebar.Map(sidebar => new XElement("sidebar", Toolbars.GroupId(file, sidebar))).ToSeq(),
-                    new XElement("tool_bar_id", BarId(file, held.Toolbar, held.Scope))))),
+                tabs.Map(held => TabId(id, held.Index) switch {
+                    var tabId => new XElement("tool_bar_group_item",
+                        new XAttribute("guid", tabId),
+                        text.Of("text", held.Toolbar.Appearance.Caption),
+                        held.Sidebar.Map(sidebar => new XElement("sidebar", Toolbars.GroupId(file, sidebar.Group))).ToSeq(),
+                        new XElement("tool_bar_id", copied.Find(tabId).IfNone(() => BarId(file, held.Toolbar, held.Scope)))),
+                })),
         };
 
-    private static Fin<XElement> Bar(Guid file, Translations text, ToolbarRow toolbar, RuiPlatforms scope, Option<IconResource> defaultIcon)
+    private static Fin<XElement> Bar(Guid file, Translations text, Guid id, ToolbarRow toolbar, RuiPlatforms scope, Option<IconResource> defaultIcon)
         => from groups in toolbar.Groups.Map(cluster => cluster.Choose(command => Within(scope, command.Appearance.Platforms).Map(platform => (Command: command, Platform: platform))))
             .Filter(static cluster => !cluster.IsEmpty)
             .Traverse(cluster => cluster.Traverse(held => Button(file, text, held.Command, held.Platform)).As()).As()
-           let id = BarId(file, toolbar, scope)
            select new XElement("tool_bar",
                new XAttribute("guid", id),
                Bitmap(file, toolbar.Appearance with { Icon = toolbar.Appearance.Icon | defaultIcon }).ToSeq(),

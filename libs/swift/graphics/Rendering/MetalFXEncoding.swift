@@ -1,4 +1,4 @@
-internal import Caching
+internal import Containers
 internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
@@ -29,8 +29,10 @@ final class MetalFXResources: Sendable {
         let mode: MTLFXSpatialScalerColorProcessingMode
     }
 
+    private static let defaultSpatialCacheCapacity = 8
+
     private let compiler = Mutex<(any MTL4Compiler)?>(nil)
-    private let spatialScalers = Mutex(BoundedCache<SpatialKey, any MTL4FXSpatialScaler>(capacity: 8))
+    private let spatialScalers = Mutex(BoundedCache<SpatialKey, any MTL4FXSpatialScaler>(capacity: defaultSpatialCacheCapacity))
 
     func compiler(for device: any MTLDevice) throws(RenderingError) -> any MTL4Compiler {
         try compiler.withLock { compiler throws(RenderingError) in

@@ -22,6 +22,8 @@ public static class Conversions {
 
     public static double Unset(Option<double> scalar) => scalar.IfNone(RhinoMath.UnsetValue);
 
+    internal static Interval Unset(Option<Interval> domain) => domain.IfNone(Interval.Unset);
+
     public static Point3d Unset(Option<Point3d> point) => point.IfNone(Point3d.Unset);
 
     public static Vector3d Unset(Option<Vector3d> vector) => vector.IfNone(Vector3d.Unset);

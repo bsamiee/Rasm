@@ -57,8 +57,7 @@ public sealed partial record Gamut : IConvertible<string> {
         Chromaticity white = rgb.WhitePoint.Chromaticity;
         return Validated(Moved(rgb.ChromaticityR, inset.X, rotation.X), Moved(rgb.ChromaticityG, inset.Y, rotation.Y), Moved(rgb.ChromaticityB, inset.Z, rotation.Z), rgb.WhitePoint);
 
-        Chromaticity Moved(Chromaticity primary, double share, double turn)
-        {
+        Chromaticity Moved(Chromaticity primary, double share, double turn) {
             (double sin, double cos) = double.SinCos(double.Atan2(primary.Y - white.Y, primary.X - white.X) + turn);
             (double red, double green, double blue) = new Unicolour(own, ColourSpace.Xyz, cos, sin, -cos - sin).RgbLinear.Tuple;
             double reach = (share - 1d) * white.Y / double.Min(red, double.Min(green, blue));

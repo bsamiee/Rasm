@@ -162,7 +162,7 @@ const test = executor(
             );
             return found;
         });
-        const owner = parse(projectFile).name.replace(/[. ]+$/u, '') || 'unknown';
+        const owner = parse(projectFile).name.replace(/(?<![. ])[. ]+$/u, '') || 'unknown';
         return yield* runner === 'microsoft.testing.platform'
             ? runSuite(reports, ['--project', projectFile, '--results-directory-layout', 'per-module', '--minimum-expected-tests', '1', '--report-trx', ...orchestrator], ['--minimum-expected-tests', '1', ...forwarded]).pipe(
                   Effect.map((found) =>

@@ -24,7 +24,7 @@ public import Tagged
             self = try DecodingError.converting(at: decoder.codingPath) {
                 let value = try decoder.singleValueContainer()
                 return try value.decodeIfMatching(Bool.self).map(Self.bool) ?? value.decodeIfMatching(Double.self).map(Self.number) ?? value.decodeIfMatching(CGRect.self).map(Self.rect)
-                    ?? (try? value.decode(Date.self)).map(Self.date) ?? .text(value.decode(String.self))
+                    ?? value.decodeIfMatching(Date.self).map(Self.date) ?? .text(value.decode(String.self))
             }
         }
 

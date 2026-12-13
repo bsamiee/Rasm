@@ -45,7 +45,9 @@ public class HermiteSplineBenchmarks {
     private string Label => string.Create(CultureInfo.InvariantCulture, $"HermiteSpline.Tcb {Stations} {Regime}");
 
     private ulong Digest(HermiteSpline spline) {
-        DigestValidator.Require(Label, spline.Spans.Count == (Regime is HermiteSplineRegime.Closed ? Stations : Stations - 1));
+        bool closed = Regime is HermiteSplineRegime.Closed;
+        DigestValidator.Require(Label, spline.Spans.Count == (closed ? Stations : Stations - 1)
+            && !(spline.Spans[0].Start - _stations[0]).IsNonZero && !(spline.Spans[^1].End - _stations[closed ? 0 : Stations - 1]).IsNonZero);
         return DigestValidator.RequireNonZeroDigest(Label, DigestValidator.HashSpan([.. spline.Spans.Bind(static span => Seq(span.Start, span.StartControl, span.EndControl, span.End))]));
     }
 }

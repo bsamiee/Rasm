@@ -43,7 +43,8 @@ impl Answer {
 struct Fixture {
     language: Language,
     file: PathBuf,
-    statement: &'static str,
+    statement: String,
+    line: usize,
     program: PathBuf,
     launcher: Vec<String>,
 }
@@ -55,15 +56,18 @@ impl Fixture {
             assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
             Ok(String::from_utf8(output.stdout)?.trim().to_owned())
         }
-        let (path, statement) = match language {
+        let (path, marker) = match language {
             Language::Javascript => ("javascript/app.ts", "const following = value + names.length;"),
             Language::Python => ("python/app.py", "following = value + len(names)"),
             Language::Dotnet => ("dotnet/Program.cs", "int following = value + names.Length;"),
             Language::Cpp => ("cpp/main.cpp", "std::cout << following << std::endl;"),
             Language::Rust => ("rust/main.rs", "let following = value + names.len();"),
-            Language::Swift => ("swift/main.swift", "let following = value + names.count"),
+            Language::Swift => ("swift/main.swift", "// @breakpoint"),
         };
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(path);
+        let source = fs_err::tokio::read_to_string(&file).await?;
+        let mut marked = source.lines().map(str::trim).enumerate().filter(|(_, line)| line.ends_with(marker));
+        let (index, statement) = marked.next().filter(|_| marked.next().is_none()).ok_or_else(|| TestError::Statement { file: file.clone(), marker })?;
         let compiled = folder.join("program");
         let (program, launcher) = match language {
             Language::Javascript => (file.clone(), vec!["node".to_owned()]),
@@ -82,7 +86,7 @@ impl Fixture {
                 (compiled, Vec::new())
             }
         };
-        Ok(Self { language, file, statement, program, launcher })
+        Ok(Self { language, file, statement: statement.to_owned(), line: index.strict_add(1), program, launcher })
     }
 
     fn session(&self, action: &str, target: Value) -> Value {
@@ -98,11 +102,7 @@ impl Fixture {
         )
     }
 
-    async fn location(&self) -> Result<String, TestError> {
-        let text = fs_err::tokio::read_to_string(&self.file).await?;
-        let index = text.lines().position(|line| line.trim() == self.statement).ok_or_else(|| TestError::Statement { file: self.file.clone(), statement: self.statement })?;
-        Ok(format!("{}:{}", self.file.display(), index.strict_add(1)))
-    }
+    fn location(&self) -> String { format!("{}:{}", self.file.display(), self.line) }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -125,8 +125,8 @@ enum TestError {
     ParsePid(#[from] ParseIntError),
     #[error(transparent)]
     Sysinfo(#[from] sysinfo::Error),
-    #[error("statement {statement} absent from {}", file.display())]
-    Statement { file: PathBuf, statement: &'static str },
+    #[error("breakpoint marker {marker} must identify one line in {}", file.display())]
+    Statement { file: PathBuf, marker: &'static str },
     #[error("evaluate result absent")]
     EvaluateResult,
     #[error("child stdin absent")]
@@ -236,7 +236,7 @@ async fn scoped(language: Language, test: impl AsyncFnOnce(&Path, &Fixture) -> R
 #[tokio::test(flavor = "multi_thread")]
 async fn launched_program_stops_at_its_statement_continues_and_restarts(#[case] language: Language) -> Result<(), Scope> {
     scoped(language, async |folder, fixture| {
-        let (agent, location) = (Agent::started(folder).await?, fixture.location().await?);
+        let (agent, location) = (Agent::started(folder).await?, fixture.location());
         let launched = agent.call("session", fixture.session("launch", json!({ "program": fixture.program, "cwd": folder, "wait_seconds": 60 }))).await?;
         let session = launched.facts("session").first().copied().map(str::to_owned).ok_or(TestError::SessionId)?;
         let stopped = |answer: &Answer| answer.facts("frame 0").contains(&location.as_str());
@@ -265,7 +265,7 @@ async fn launched_program_stops_at_its_statement_continues_and_restarts(#[case] 
 #[tokio::test(flavor = "multi_thread")]
 async fn attached_program_under_its_own_tmpdir_stops_and_runs_on_once_detached(#[case] language: Language) -> Result<(), Scope> {
     scoped(language, async |folder, fixture| {
-        let (agent, location, mut paced) = (Agent::started(folder).await?, fixture.location().await?, Paced::started(fixture, folder).await?);
+        let (agent, location, mut paced) = (Agent::started(folder).await?, fixture.location(), Paced::started(fixture, folder).await?);
         let attached = agent.call("session", fixture.session("attach", paced.target.clone())).await?;
         let session = attached.facts("session").first().copied().map(str::to_owned).ok_or(TestError::SessionId)?;
         paced.step().await?;

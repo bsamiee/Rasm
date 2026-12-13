@@ -3,7 +3,7 @@ import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, FileSystem, HashMap, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, HashMap, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -253,7 +253,7 @@ const plugin = Plugin({
                                           ? Record.collect(
                                                 Array.groupBy(
                                                     prepared.flatMap(({ benches, tests }) => [...benches, ...tests]),
-                                                    ({ home }) => (home === '.' ? '.' : (home.split('/')[0] ?? home)),
+                                                    ({ home }) => home.slice(0, Option.getOrUndefined(String.indexOf(home, '/'))),
                                                 ),
                                                 (prefix, entries) =>
                                                     entries.length >= 2

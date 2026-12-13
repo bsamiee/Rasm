@@ -1,10 +1,16 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Scopes } from '#/ast/scopes';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly subject: ESTree.Node | undefined; readonly rest: readonly ESTree.Node[] };
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TIMEOUTS = new Set(['timeout', 'timeoutOption', 'timeoutOrElse']);
+const COMPOSES_EFFECT = new Set(['andThen', 'as', 'asVoid', 'catch', 'catchCause', 'catchTag', 'ensuring', 'flatMap', 'map', 'mapBoth', 'mapError', 'onExit', 'provide', 'scoped', 'tap', 'tapError', 'withSpan']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,6 +49,19 @@ const Pipes = {
         const direct = parent?.type === 'CallExpression' && parent.arguments[0] === node ? { node: parent, callee: parent.callee, subject: node, rest: parent.arguments.slice(1) } : method;
         const chained = position !== -1 && following === undefined && parent !== null ? Pipes.next(sourceCode, parent) : direct;
         return following === undefined ? chained : step(following, node);
+    },
+    cancellation: (sourceCode: SourceCode, node: ESTree.Node): 'timeout' | 'race' | undefined => {
+        const next = Pipes.next(sourceCode, node);
+        const callee = Scopes.origin(sourceCode, next?.callee);
+        const operation = Members.of(sourceCode, Nodes.head(callee));
+        const name = operation?.module === 'Effect' ? operation.name : '';
+        const option = callee?.type === 'CallExpression' ? callee.arguments[0] : next?.rest[0];
+        const duration = name === 'timeoutOrElse' ? Scopes.property(sourceCode, option, 'duration') : option;
+        const value = Scopes.value(sourceCode, duration)?.value;
+        const indefinite = value === Infinity || value === 'Infinity' || Members.is(sourceCode, Scopes.origin(sourceCode, duration), { Duration: ['infinity'] });
+        const timed = TIMEOUTS.has(name) && !indefinite ? 'timeout' : undefined;
+        const raced = (name === 'race' || name === 'raceFirst') && !Members.is(sourceCode, Scopes.origin(sourceCode, option), { Effect: ['never'] }) ? 'race' : undefined;
+        return timed ?? raced ?? (next !== undefined && (TIMEOUTS.has(name) || COMPOSES_EFFECT.has(name)) ? Pipes.cancellation(sourceCode, next.node) : undefined);
     },
 } as const;
 

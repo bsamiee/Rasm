@@ -12,7 +12,7 @@ type Span<S extends string, K extends string> = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TOKEN = /-?(?:[^\s":]+:"(?:\\.|[^"\\])*(?:"|$)|"(?:\\.|[^"\\])*(?:"|$)|[^\s]+)/gu;
+const TOKEN = /(?<![^\s"])-?(?:[^\s":]+:"(?:\\.|[^"\\])*(?:"|$)|"(?:\\.|[^"\\])*(?:"|$)|[^\s]+)/gu;
 const ESCAPED_CLOSING_QUOTE = /(?<!\\)(?:\\\\)*\\"$/u;
 const ESCAPED_CHAR = /\\(?<escaped>.)/gu;
 

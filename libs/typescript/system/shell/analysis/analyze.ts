@@ -788,7 +788,7 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
             context,
         )((scope) => {
             const exports = clause.variant?.value === 'export' || clause.args.some(({ name, value }) => name === null && value?.parts[0]?.type === 'Lit' && /^-[^-]*x/u.test(value.parts[0].value));
-            const dynamic = clause.args.some(({ name, value }) => name === null && value !== null && !(value.parts[0]?.type === 'Lit' && /^[-+]/u.test(value.parts[0].value)));
+            const dynamic = clause.args.some(({ name, value }) => name === null && value !== null && (value.parts[0]?.type !== 'Lit' || !/^[-+]/u.test(value.parts[0].value)));
             const next = clause.args.reduce(
                 (held, declared) =>
                     Option.match(Option.fromNullOr(declared.name), {

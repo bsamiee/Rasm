@@ -23,7 +23,10 @@ nonisolated struct KeychainItem: Sendable {
     func read() async throws(AccountError) -> Data? {
         try await Self.security(["find-generic-password", "-a", account, "-s", service, "-w"]).map { printed in
             let text = printed.hasSuffix("\n") ? printed.dropLast() : printed[...]
-            return (try? Hex.decode(text, as: Data.self)) ?? Data(text.utf8)
+            return switch Result(catching: { try Hex.decode(text, as: Data.self) }) {
+            case .success(let decoded): decoded
+            case .failure: Data(text.utf8)
+            }
         }
     }
 

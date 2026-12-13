@@ -98,7 +98,11 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
 }
 
 extension WorkbenchTabGroup: Codable where Document: Codable {
-    private enum CodingKeys: String, CodingKey { case tabs, path, forward }
+    private enum CodingKeys: String, CodingKey {
+        case tabs
+        case path
+        case forward
+    }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
@@ -211,7 +215,10 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
 }
 
 extension WorkbenchTabLayout: Codable where Pane: Codable, Document: Codable {
-    private enum CodingKeys: String, CodingKey { case window, groups }
+    private enum CodingKeys: String, CodingKey {
+        case window
+        case groups
+    }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {

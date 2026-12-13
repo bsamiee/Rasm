@@ -87,8 +87,7 @@ public abstract partial record DisplayImage {
                 return NativeMethods.rasm_rhino_display_image_define(session, &definition, image);
             },
             pixels: static pixels => (session, image) => {
-                fixed (byte* bytes = pixels.Data.Span)
-                {
+                fixed (byte* bytes = pixels.Data.Span) {
                     rasm_rhino_image_definition definition = new() {
                         kind = rasm_rhino_image_kind.bitmap,
                         content = new() {
@@ -221,17 +220,13 @@ public abstract class RenderState {
                 GC.KeepAlive(Projected);
                 return status;
             }).ThrowIfFail();
-            try
-            {
+            try {
                 Edits.Iter(edit => edit(pipeline.DisplayPipelineAttributes));
                 draw(pipeline);
-            } finally
-            {
-                try
-                {
+            } finally {
+                try {
                     pipeline.Flush();
-                } finally
-                {
+                } finally {
                     Session.Run(() => Native.Invoke<Unit>(viewport, (_, _) =>
                         NativeMethods.rasm_rhino_display_frame_pop((void*)address, (rasm_rhino_prior_frame*)saved)), unit, nameof(AroundFrame));
                 }
@@ -317,11 +312,9 @@ public abstract class RenderState {
     private static Managed Pushed<T>(Func<DisplayPipeline, T> push, Action<DisplayPipeline, T> pop)
         => new((pipeline, draw) => {
             T held = push(pipeline);
-            try
-            {
+            try {
                 draw(pipeline);
-            } finally
-            {
+            } finally {
                 pop(pipeline, held);
             }
         });

@@ -15,6 +15,22 @@ public enum FindOption: String, Codable, Hashable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var summaryMinWidth: CGFloat
+    public var optionButtonSize: CGFloat
+    public var contentPadding: CGFloat?
+    public var controlSpacing: CGFloat?
+
+    public init(summaryMinWidth: CGFloat = 52, optionButtonSize: CGFloat = 22, contentPadding: CGFloat? = nil, controlSpacing: CGFloat? = nil) {
+        self.summaryMinWidth = summaryMinWidth.isFinite && summaryMinWidth >= 0 ? summaryMinWidth : 52
+        self.optionButtonSize = optionButtonSize.isFinite && optionButtonSize > 0 ? optionButtonSize : 22
+        self.contentPadding = contentPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.controlSpacing = controlSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+    }
+}
+
 public struct FindQuery: Hashable, Sendable {
     public enum Replacement: Hashable, Sendable {
         case active
@@ -125,9 +141,9 @@ public struct FindQuery: Hashable, Sendable {
         case "": return nil
         default:
             let previous = currentSearch
-            switch previous?.input {
-            case input: return previous
-            default:
+            switch previous {
+            case let cached? where cached.input == input: return cached
+            case .some, nil:
                 let compiled: Result<NSRegularExpression, InterfaceError> =
                     previous?.expression.map(Result.success)
                     ?? Result { () throws(InterfaceError) in
@@ -201,6 +217,12 @@ public struct FindQuery: Hashable, Sendable {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var findReplacePanelMetrics = FindReplacePanelMetrics.standard }
+
+extension View { public func findReplacePanelMetrics(_ metrics: FindReplacePanelMetrics) -> some View { environment(\.findReplacePanelMetrics, metrics) } }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct FindReplacePanel: View {
@@ -230,6 +252,7 @@ public struct FindReplacePanel: View {
     private let onDismiss: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.findReplacePanelMetrics) private var metrics
     @State private var isReplaceExpanded = true
     @FocusState private var focusedOption: FindOption?
 
@@ -244,7 +267,7 @@ public struct FindReplacePanel: View {
             switch document {
             case .editable, .session:
                 DisclosureGroup(isExpanded: $isReplaceExpanded) {
-                    HStack(spacing: theme.spacing.xs) {
+                    HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
                         FieldControl(LocalizedStringResource("Replace", bundle: .module), mode: .plain($query.replacement, prompt: Text("Replace", bundle: .module)), chrome: .inset)
                         Button(LocalizedStringResource("Replace", bundle: .module)) { replace(.active, matching: input, revision: revision) }.disabled(!canReplace)
                         Button(LocalizedStringResource("Replace All", bundle: .module)) { replace(.all, matching: input, revision: revision) }.disabled(!canReplaceAll)
@@ -254,12 +277,9 @@ public struct FindReplacePanel: View {
                 }.disclosureGroupStyle(.automatic)
             case .readOnly: findRow(result)
             }
-        }.padding(theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).onExitCommand { (fieldHasMarkedText ? nil : onDismiss)?() }.task(id: input) {
+        }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).onExitCommand { (fieldHasMarkedText ? nil : onDismiss)?() }.task(id: input) {
             let result = await query.search(input)
-            switch searchInput {
-            case input where !Task.isCancelled: query.publish(result)
-            default: break
-            }
+            (searchInput == input && !Task.isCancelled ? { query.publish(result) } : nil)?()
         }.motionAnimation(.snappy, value: isReplaceExpanded)
     }
 
@@ -269,23 +289,20 @@ public struct FindReplacePanel: View {
     }
 
     private func replace(_ scope: FindQuery.Replacement, matching input: FindQuery.SearchInput, revision: Int?) {
-        switch searchInput {
-        case input:
-            switch (query.plan(for: input, replacing: scope), document, revision) {
-            case (let plan?, .editable(let text), _):
-                text.wrappedValue = plan.edit.applying(to: input.text)
-                query.publish(query.resolve(searchInput), advancing: plan)
-            case (let plan?, .session(let session), let revision?):
-                let action = scope == .all ? String(localized: "Replace All", bundle: .module) : String(localized: "Replace", bundle: .module)
-                switch session.replace(plan.edit, at: revision, selectionStart: input.ranges == nil ? .after : .before, actionName: action) {
-                case let content?:
-                    let updated = query.input(for: content.string, ranges: input.ranges.map { _ in session.selectedRanges })
-                    query.publish(query.resolve(updated), advancing: plan)
-                case nil: break
-                }
-            default: break
+        let plan = searchInput == input ? query.plan(for: input, replacing: scope) : nil
+        switch (plan, document, revision) {
+        case (let plan?, .editable(let text), _):
+            text.wrappedValue = plan.edit.applying(to: input.text)
+            query.publish(query.resolve(searchInput), advancing: plan)
+        case (let plan?, .session(let session), let revision?):
+            let action = scope == .all ? String(localized: "Replace All", bundle: .module) : String(localized: "Replace", bundle: .module)
+            switch session.replace(plan.edit, at: revision, selectionStart: input.ranges == nil ? .after : .before, actionName: action) {
+            case let content?:
+                let updated = query.input(for: content.string, ranges: input.ranges.map { _ in session.selectedRanges })
+                query.publish(query.resolve(updated), advancing: plan)
+            case nil: ()
             }
-        default: break
+        case (nil, _, _), (.some, .readOnly, _), (.some, .session, nil): ()
         }
     }
 
@@ -299,16 +316,16 @@ public struct FindReplacePanel: View {
             case (let count?, nil, let index?): Text("\(Text(index + 1, format: .number)) of \(Text(count, format: .number))", bundle: .module)
             case (let count?, nil, nil): Text(count, format: .number)
             }
-        return HStack(spacing: theme.spacing.xs) {
+        return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             FieldControl(
                 LocalizedStringResource("Find", bundle: .module),
                 mode: .search($query.pattern, prompt: Text("Find", bundle: .module)) {
                     switch result {
                     case .some: query.step(by: 1)
-                    case nil: break
+                    case nil: ()
                     }
                 }, validation: validation, chrome: .inset)
-            summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: 52, alignment: .trailing)
+            summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: metrics.summaryMinWidth, alignment: .trailing)
             optionToggle(.caseSensitive, LocalizedStringResource("Match case", bundle: .module), systemImage: "textformat")
             optionToggle(.wholeWord, LocalizedStringResource("Whole word", bundle: .module), systemImage: "character.textbox")
             optionToggle(.regularExpression, LocalizedStringResource("Regular expression", bundle: .module), systemImage: "asterisk")
@@ -330,8 +347,9 @@ public struct FindReplacePanel: View {
         return Button {
             query.options.formSymmetricDifference([option])
         } label: {
-            Label(title, systemImage: systemImage).font(theme.typography.caption).foregroundStyle(theme.colors[isOn ? .accent : .secondary]).frame(width: 22, height: 22).background(
-                isOn ? theme.colors[.selected].swiftUIColor : .clear, in: theme.surfaceShape(.control))
+            Label(title, systemImage: systemImage).font(theme.typography.caption).foregroundStyle(theme.colors[isOn ? .accent : .secondary]).frame(
+                width: metrics.optionButtonSize, height: metrics.optionButtonSize
+            ).background(isOn ? theme.colors[.selected].swiftUIColor : .clear, in: theme.surfaceShape(.control))
         }.buttonStyle(.plain).focused($focusedOption, equals: option).focusEffectDisabled().focusVisibleRing(isFocused: focusedOption == option).accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

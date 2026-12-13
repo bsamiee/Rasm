@@ -54,6 +54,9 @@ public:
     explicit constexpr Pool(std::uint32_t serial) noexcept
         : serial_{serial} {}
 
+    ~Pool() = default;
+    Pool(const Pool&) = delete("a pool owns one serial and its issued handles");
+    auto operator=(const Pool&) -> Pool& = delete("a pool owns one serial and its issued handles");
     Pool(Pool&&) = delete("a pool owns one serial and its issued handles");
     auto operator=(Pool&&) -> Pool& = delete("a pool owns one serial and its issued handles");
 

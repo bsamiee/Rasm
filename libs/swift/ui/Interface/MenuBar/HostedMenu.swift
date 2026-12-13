@@ -1,5 +1,5 @@
 public import AppKit
-private import Caching
+private import Containers
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -139,22 +139,32 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         let isMounted = unsafe window != nil
-        item.map { synchronize(with: $0, highlighted: isMounted && $0.isHighlighted) }
+        switch item {
+        case let item?: synchronize(with: item, highlighted: isMounted && item.isHighlighted)
+        case nil: break
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        item.map { item in
+        switch item {
+        case let item?:
             let isHighlighted =
                 switch unsafe item.menu {
                 case let menu as InteractiveStatusMenu where menu.delegate === menu: isRowHighlighted
                 default: unsafe window != nil && item.isHighlighted
                 }
             synchronize(with: item, highlighted: isHighlighted)
+        case nil: break
         }
         super.draw(dirtyRect)
     }
 
-    func updateHighlight(_ highlighted: Bool) { item.map { synchronize(with: $0, highlighted: highlighted) } }
+    func updateHighlight(_ highlighted: Bool) {
+        switch item {
+        case let item?: synchronize(with: item, highlighted: highlighted)
+        case nil: break
+        }
+    }
 
     private func synchronize(with item: NSMenuItem, highlighted: Bool) {
         let font = unsafe item.menu?.font ?? .menuFont(ofSize: 0)
@@ -188,7 +198,11 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
                 case 0...: menu.performActionForItem(at: index)
                 default: break
                 }
-            case nil: item.action.map { _ = NSApplication.shared.sendAction($0, to: item.target, from: item) }
+            case nil:
+                switch item.action {
+                case let action?: _ = NSApplication.shared.sendAction(action, to: item.target, from: item)
+                case nil: break
+                }
             }
         default: break
         }

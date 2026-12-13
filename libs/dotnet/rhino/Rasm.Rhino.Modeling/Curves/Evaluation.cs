@@ -57,24 +57,23 @@ public static class CurveEvaluation {
             onSegment: static (held, address) => held.Within(ComponentIndexType.PolycurveSegment, Seq(address.Segment)).Bind(_ => {
                 PolyCurve polycurve = (PolyCurve)held;
                 using Curve segment = polycurve.SegmentCurve(address.Segment);
-                return from local in Conversions.Within(segment.Domain, address.T)
-                       from t in Conversions.Required(Conversions.Present(polycurve.PolyCurveParameter(address.Segment, local)))
-                       select t;
+                return Conversions.Within(segment.Domain, address.T)
+                    .Bind(local => Conversions.Required(Conversions.Present(polycurve.PolyCurveParameter(address.Segment, local))));
             }));
 
     // --- [JETS]
 
     public static Fin<CurveJet> Jet(Curve curve, CurveAddress at, int order, CurveEvaluationSide side)
         => from t in Resolve(curve, at)
-        from tangent in Conversions.Required(Conversions.Present(curve.TangentAt(t)).Filter(static tangent => !tangent.IsTiny()))
-        from derivatives in Conversions.Required(curve.DerivativeAt(t, order, side))
-        select new CurveJet(CurveSample.Of(curve, t), tangent, curve.CurvatureAt(t), curve.TorsionAt(t), toSeq(derivatives).Tail.Strict());
+           from tangent in Conversions.Required(Conversions.Present(curve.TangentAt(t)).Filter(static tangent => !tangent.IsTiny()))
+           from derivatives in Conversions.Required(curve.DerivativeAt(t, order, side))
+           select new CurveJet(CurveSample.Of(curve, t), tangent, curve.CurvatureAt(t), curve.TorsionAt(t), toSeq(derivatives).Tail.Strict());
 
     public static Fin<double> LengthAt(Curve curve, CurveAddress at)
         => from t in Resolve(curve, at)
-        let length = curve.GetLength(new Interval(curve.Domain.T0, t))
-        from measured in Fault.Unless(length > 0d || t == curve.Domain.T0, RhinoReason.Declined, t).Map(_ => length)
-        select measured;
+           let length = curve.GetLength(new Interval(curve.Domain.T0, t))
+           from measured in Fault.Unless(length > 0d || t == curve.Domain.T0, RhinoReason.Declined, t).Map(_ => length)
+           select measured;
 
     // --- [SCANS]
 

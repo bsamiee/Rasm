@@ -9,7 +9,6 @@ import { Rule } from '#/rule';
 
 const FOLDS = new Set(['at', 'join', 'reduce']);
 const PRESERVES_COMPLETION = new Set(['as', 'drop', 'dropRight', 'filter', 'filterMap', 'map', 'rechunk', 'scan']);
-const EFFECT_DEADLINES = { Effect: ['timeout', 'timeoutOption', 'timeoutOrElse', 'race', 'raceFirst'] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,7 +28,12 @@ const completion = (sourceCode: SourceCode, stages: readonly ESTree.Node[], seen
         const capture = name === 'fromEventListener' ? Scopes.value(sourceCode, options) : undefined;
         const listener = options === undefined || (capture !== undefined && (capture.value === undefined || typeof capture.value === 'boolean')) || once === null || Scopes.value(sourceCode, once)?.value === false;
         const periodic = name === 'never' || name === 'tick' || name === 'iterate';
-        const endless = prior === undefined && (periodic || (name === 'fromEventListener' && tail !== undefined && listener) || (name === 'fromSchedule' && Members.is(sourceCode, Scopes.origin(sourceCode, head), { Schedule: ['forever'] })) || (name === 'range' && Number.isFinite(Scopes.value(sourceCode, head)?.value) && Scopes.value(sourceCode, tail)?.value === Infinity));
+        const endless =
+            prior === undefined &&
+            (periodic ||
+                (name === 'fromEventListener' && tail !== undefined && listener) ||
+                (name === 'fromSchedule' && Members.is(sourceCode, Scopes.origin(sourceCode, head), { Schedule: ['forever'] })) ||
+                (name === 'range' && Number.isFinite(Scopes.value(sourceCode, head)?.value) && Scopes.value(sourceCode, tail)?.value === Infinity));
         const repeated = repeats && incoming() !== 'unknown';
         const preserved = passes ? incoming() : undefined;
         const source = prior === undefined && (name === 'make' || name === 'succeed') ? 'finite' : 'unknown';
@@ -37,16 +41,6 @@ const completion = (sourceCode: SourceCode, stages: readonly ESTree.Node[], seen
     };
     const nested = Pipes.steps(sourceCode, start);
     return start === undefined || seen.has(start) ? 'unknown' : steps.reduce((prior, stage) => apply(Scopes.origin(sourceCode, stage), prior), nested.length === 0 ? apply(start) : completion(sourceCode, nested, active));
-};
-
-const deadline = (sourceCode: SourceCode, effect: ESTree.Node): boolean => {
-    const next = Pipes.next(sourceCode, effect);
-    const callee = Nodes.head(next?.callee);
-    const option = next?.callee.type === 'CallExpression' ? next.callee.arguments[0] : next?.rest[0];
-    const duration = Members.is(sourceCode, callee, { Effect: ['timeoutOrElse'] }) ? Scopes.property(sourceCode, option, 'duration') : option;
-    const value = Scopes.value(sourceCode, duration)?.value;
-    const indefinite = value === Infinity || value === 'Infinity' || Members.is(sourceCode, Scopes.origin(sourceCode, duration), { Duration: ['infinity'] });
-    return next !== undefined && ((!indefinite && Members.is(sourceCode, callee, EFFECT_DEADLINES)) || (Members.of(sourceCode, callee)?.module === 'Effect' && deadline(sourceCode, next.node)));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -72,7 +66,7 @@ const noFoldOverRunCollect = Rule.make(import.meta.url, {
                 const steps = Pipes.steps(sourceCode, collected.parent);
                 const at = steps.indexOf(collected);
                 const argument = collected.type === 'CallExpression' ? collected.arguments.slice(0, 1) : [];
-                const noEnd = completion(sourceCode, at > 0 ? steps.slice(0, at) : argument) === 'open' && !deadline(sourceCode, collected);
+                const noEnd = completion(sourceCode, at > 0 ? steps.slice(0, at) : argument) === 'open' && Pipes.cancellation(sourceCode, collected) === undefined;
                 const { parent } = Pipes.result(sourceCode, collected);
                 const consumer = parent?.type === 'YieldExpression' ? parent.parent : null;
                 const callee = consumer?.type === 'CallExpression' && consumer.arguments.length === 1 ? consumer.callee : undefined;

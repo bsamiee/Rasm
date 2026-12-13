@@ -156,7 +156,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
             coordinate(of: bounded).flatMap { coordinate in
                 let index = coordinate.rounded(.down)
                 switch (tick(at: index), tick(at: index + 1)) {
-                case let (lower?, upper?): return nearestStop(to: bounded, between: (lower, upper), moving: sign)
+                case (let lower?, let upper?): return nearestStop(to: bounded, between: (lower, upper), moving: sign)
                 case (nil, let upper): return upper
                 case (let lower, nil): return lower
                 }
@@ -166,7 +166,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
 
     public func ticks(fitting count: Int) -> [Double] {
         switch (grid, grid?.indices) {
-        case let (grid?, indices?) where count > 0:
+        case (let grid?, let indices?) where count > 0:
             let first = restriction.map { firstStop(after: $0.lowerBound, in: grid, strict: false) } ?? indices.lowerBound
             let end = restriction.map { firstStop(after: $0.upperBound, in: grid, strict: true) } ?? indices.upperBound
             return end - first <= count ? (first..<end).map { stop(at: Double($0), in: grid) } : []
@@ -259,15 +259,15 @@ public struct NumericScale: Equatable, Hashable, Sendable {
 
     public func fraction(_ value: Double) -> Double? {
         switch (boundedRange, span) {
-        case let (range?, span?) where span > 0 && span.isFinite: (clamp(value) - range.lowerBound) / span
+        case (let range?, let span?) where span > 0 && span.isFinite: (clamp(value) - range.lowerBound) / span
         default: nil
         }
     }
 
     public func value(atFraction fraction: Double) -> Double? {
         switch (boundedRange, span, fraction) {
-        case let (range?, _, fraction) where fraction.isFinite && fraction >= 1: range.upperBound
-        case let (range?, span?, fraction) where fraction.isFinite && span.isFinite: clamp(range.lowerBound.addingProduct(max(fraction, 0), span))
+        case (let range?, _, let fraction) where fraction.isFinite && fraction >= 1: range.upperBound
+        case (let range?, let span?, let fraction) where fraction.isFinite && span.isFinite: clamp(range.lowerBound.addingProduct(max(fraction, 0), span))
         default: nil
         }
     }

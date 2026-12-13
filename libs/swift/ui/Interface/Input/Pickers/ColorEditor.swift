@@ -19,6 +19,92 @@ extension ColorGamut {
     }
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct ColorEditorMetrics: Codable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var headerTitleSpacing: CGFloat
+    public var contrastBadgeVerticalPadding: CGFloat?
+    public var eyedropperButtonSize: CGFloat
+    public var planeHeight: CGFloat
+    public var planeGridColumns: Int
+    public var planeGridRows: Int
+    public var planeThumbDiameter: CGFloat
+    public var planeThumbBorderMultiplier: CGFloat
+    public var planeThumbShadowRadius: CGFloat
+    public var channelLabelWidth: CGFloat
+    public var editorSwatchSize: CGFloat
+    public var swatchBarSize: CGFloat
+    public var swatchMinSize: CGFloat
+    public var selectedSwatchBorderMultiplier: CGFloat
+    public var swatchBorderMultiplier: CGFloat
+    public var checkerboardTileSize: CGFloat
+
+    public init(
+        headerTitleSpacing: CGFloat = 1, contrastBadgeVerticalPadding: CGFloat? = nil, eyedropperButtonSize: CGFloat = 26, planeHeight: CGFloat = 136, planeGridColumns: Int = 28,
+        planeGridRows: Int = 20, planeThumbDiameter: CGFloat = 14, planeThumbBorderMultiplier: CGFloat = 2, planeThumbShadowRadius: CGFloat = 2, channelLabelWidth: CGFloat = 52,
+        editorSwatchSize: CGFloat = 20, swatchBarSize: CGFloat = 24, swatchMinSize: CGFloat = 12, selectedSwatchBorderMultiplier: CGFloat = 2, swatchBorderMultiplier: CGFloat = 1,
+        checkerboardTileSize: CGFloat = 5
+    ) {
+        self.headerTitleSpacing = headerTitleSpacing.isFinite && headerTitleSpacing >= 0 ? headerTitleSpacing : 1
+        self.contrastBadgeVerticalPadding = contrastBadgeVerticalPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.eyedropperButtonSize = eyedropperButtonSize.isFinite && eyedropperButtonSize > 0 ? eyedropperButtonSize : 26
+        self.planeHeight = planeHeight.isFinite && planeHeight > 0 ? planeHeight : 136
+        self.planeGridColumns = max(2, planeGridColumns)
+        self.planeGridRows = max(2, planeGridRows)
+        self.planeThumbDiameter = planeThumbDiameter.isFinite && planeThumbDiameter > 0 ? planeThumbDiameter : 14
+        self.planeThumbBorderMultiplier = planeThumbBorderMultiplier.isFinite && planeThumbBorderMultiplier >= 0 ? planeThumbBorderMultiplier : 2
+        self.planeThumbShadowRadius = planeThumbShadowRadius.isFinite && planeThumbShadowRadius >= 0 ? planeThumbShadowRadius : 2
+        self.channelLabelWidth = channelLabelWidth.isFinite && channelLabelWidth >= 0 ? channelLabelWidth : 52
+        self.swatchMinSize = swatchMinSize.isFinite && swatchMinSize > 0 ? swatchMinSize : 12
+        self.editorSwatchSize = max(self.swatchMinSize, editorSwatchSize.isFinite ? editorSwatchSize : 20)
+        self.swatchBarSize = max(self.swatchMinSize, swatchBarSize.isFinite ? swatchBarSize : 24)
+        self.selectedSwatchBorderMultiplier = selectedSwatchBorderMultiplier.isFinite && selectedSwatchBorderMultiplier >= 0 ? selectedSwatchBorderMultiplier : 2
+        self.swatchBorderMultiplier = swatchBorderMultiplier.isFinite && swatchBorderMultiplier >= 0 ? swatchBorderMultiplier : 1
+        self.checkerboardTileSize = checkerboardTileSize.isFinite ? max(2, checkerboardTileSize) : 5
+    }
+}
+
+public struct ColorSwatch: Equatable, Hashable, Sendable {
+    public let color: PerceptualColor
+    public let weight: Double?
+    public let label: LocalizedStringResource?
+
+    public init(color: PerceptualColor, weight: Double? = nil, label: LocalizedStringResource? = nil) {
+        self.color = color
+        self.weight = weight.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
+        self.label = label
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(color)
+        hasher.combine(weight)
+        hasher.combine(label?.key)
+    }
+
+    var encodedSRGBBytes: (red: Int, green: Int, blue: Int) {
+        let encoded = ColorGamut.sRGB.encodeTransfer(color.linear(.sRGB))
+        let red = Self.quantizedByte(encoded.x)
+        let green = Self.quantizedByte(encoded.y)
+        let blue = Self.quantizedByte(encoded.z)
+        return (red: red, green: green, blue: blue)
+    }
+
+    var prefersLightForeground: Bool { PerceptualColor.prefersLightForeground(linearSRGB: color.linear(.sRGB)) }
+
+    private static func quantizedByte(_ channel: Double) -> Int {
+        let clamped = min(max(channel, 0), 1)
+        return Int((clamped * 255).rounded())
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var colorEditorMetrics = ColorEditorMetrics.standard }
+
+extension View { public func colorEditorMetrics(_ metrics: ColorEditorMetrics) -> some View { environment(\.colorEditorMetrics, metrics) } }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct ColorEditor: View {
@@ -32,6 +118,7 @@ public struct ColorEditor: View {
     private let gamuts: [ColorGamut]
 
     @Environment(\.theme) private var theme
+    @Environment(\.colorEditorMetrics) private var metrics
     @Environment(\.isEnabled) private var isEnabled
     @State private var selectedGamut: ColorGamut = .displayP3
     @State private var retainedHue: Double = 240.0
@@ -86,20 +173,20 @@ public struct ColorEditor: View {
             supportsOpacity ? opacitySlider : nil
             hexAndGamutRow
             swatches.isEmpty ? nil : swatchStrip
-        }.padding(theme.spacing.sm).surface(.panel, in: shape).onChange(of: oklch.hue, initial: true) { _, hue in hue.map { retainedHue = $0 } }.onChange(of: gamuts) { _, choices in
+        }.padding(theme.spacing.sm).surface(.panel, in: shape).onChange(of: oklch.hue, initial: true) { _, hue in retainedHue = hue ?? retainedHue }.onChange(of: gamuts) { _, choices in
             selectedGamut = choices.contains(selectedGamut) ? selectedGamut : choices.first ?? .displayP3
         }.task(id: request?.id) {
             switch request {
             case let request? where isEnabled:
                 let sample = await NSColorSampler().sample()
-                switch (!Task.isCancelled && sampling?.id == request.id, sample) {
-                case (true, let sample?) where color == request.expected:
-                    PerceptualColor(cgColor: sample.cgColor).map { resolved in color = supportsOpacity ? resolved : resolved.withAlpha(1) }
+                switch (!Task.isCancelled && sampling?.id == request.id, sample.flatMap { PerceptualColor(cgColor: $0.cgColor) }) {
+                case (true, let resolved?) where color == request.expected:
+                    color = supportsOpacity ? resolved : resolved.withAlpha(1)
                     sampling = nil
                 case (true, _): sampling = nil
-                default: break
+                case (false, _): ()
                 }
-            default: break
+            case .some, nil: ()
             }
         }.onChange(of: isEnabled) { _, enabled in sampling = enabled ? sampling : nil }.onDisappear { sampling = nil }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
     }
@@ -111,11 +198,14 @@ public struct ColorEditor: View {
             let nativeColor = Binding(
                 get: { color.swiftUIColor },
                 set: { updated, transaction in
-                    PerceptualColor(cgColor: NSColor(updated).cgColor).map { resolved in $color.transaction(transaction).wrappedValue = supportsOpacity ? resolved : resolved.withAlpha(1) }
+                    switch PerceptualColor(cgColor: NSColor(updated).cgColor) {
+                    case let resolved?: $color.transaction(transaction).wrappedValue = supportsOpacity ? resolved : resolved.withAlpha(1)
+                    case nil: ()
+                    }
                 })
             ColorPicker(selection: nativeColor, supportsOpacity: supportsOpacity) { Text(title) }.labelsHidden()
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: metrics.headerTitleSpacing) {
                 Text(title).font(theme.typography.headline).foregroundStyle(theme.colors.primary)
                 Text(verbatim: formattedOKLCH).font(theme.typography.caption2).monospacedDigit().foregroundStyle(theme.colors.secondary).planarValueScrubbing(
                     x: planeBinding(\.x), y: planeBinding(\.y), xScale: chromaScale, yScale: Self.unitScale
@@ -128,13 +218,14 @@ public struct ColorEditor: View {
             contrastBackdrop.flatMap { color.contrast(against: $0) }.map { ratio in
                 Text("\(ratio, format: .number.precision(.fractionLength(2))):1", bundle: .module).font(theme.typography.caption).monospacedDigit().foregroundStyle(
                     ContrastRequirement.text.wcag21.map { ratio >= $0 } == true ? theme.colors.success : theme.colors.warning
-                ).padding(.horizontal, theme.spacing.xs).padding(.vertical, 2).surface(.selection(strength: .hover), in: theme.surfaceShape(.pill))
+                ).padding(.horizontal, theme.spacing.xs).padding(.vertical, metrics.contrastBadgeVerticalPadding ?? theme.spacing.xxs).surface(
+                    .selection(strength: .hover), in: theme.surfaceShape(.pill))
             }
 
             Button {
                 sampling = (UUID(), color)
             } label: {
-                Image(systemName: "eyedropper").font(theme.typography.callout).frame(width: 26, height: 26)
+                Image(systemName: "eyedropper").font(theme.typography.callout).frame(width: metrics.eyedropperButtonSize, height: metrics.eyedropperButtonSize)
             }.buttonStyle(.plain).surface(.control(), in: theme.surfaceShape(.control)).disabled(!isEnabled || sampling != nil).accessibilityLabel(Text("Sample Screen Color", bundle: .module))
         }
     }
@@ -189,8 +280,8 @@ public struct ColorEditor: View {
         let shape = theme.surfaceShape(.control)
         let hue = effectiveHue
         let gamut = selectedGamut
-        let columns = 28
-        let rows = 20
+        let columns = metrics.planeGridColumns
+        let rows = metrics.planeGridRows
         let points = product(0..<rows, 0..<columns).map { row, column in SIMD2(Float(column) / Float(columns - 1), Float(row) / Float(rows - 1)) }
         let colors = points.map { point in
             let fraction = layoutDirection == .rightToLeft ? Double(1 - point.x) : Double(point.x)
@@ -203,42 +294,47 @@ public struct ColorEditor: View {
             ZStack {
                 shape.fill(MeshGradient(width: columns, height: rows, points: points, colors: colors)).hairlineBorder(theme.colors.border, in: shape)
 
-                Circle().fill(color.withAlpha(1).swiftUIColor).frame(width: 14, height: 14).hairlineBorder(
-                    theme.colors.foreground(theme.colors.primary, on: AdaptiveColor(uniform: color.withAlpha(1))), in: Circle(), widthMultiplier: 2
-                ).shadow(radius: 2).position(x: geometry.position(at: chromaScale.fraction(oklch.chroma) ?? 0), y: CGFloat(1 - oklch.lightness) * size.height).allowsHitTesting(false)
+                Circle().fill(color.withAlpha(1).swiftUIColor).frame(width: metrics.planeThumbDiameter, height: metrics.planeThumbDiameter).hairlineBorder(
+                    theme.colors.foreground(theme.colors.primary, on: AdaptiveColor(uniform: color.withAlpha(1))), in: Circle(), widthMultiplier: metrics.planeThumbBorderMultiplier
+                ).shadow(radius: metrics.planeThumbShadowRadius).position(x: geometry.position(at: chromaScale.fraction(oklch.chroma) ?? 0), y: CGFloat(1 - oklch.lightness) * size.height)
+                    .allowsHitTesting(false)
             }.contentShape(.rect).pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: isEnabled) { transition in
                 switch (transition.phase, transition.sample) {
-                case (.active, let sample?), (.ended, let sample?):
-                    (size.width > 0 && size.height > 0 ? sample : nil).map { sample in
-                        switch planeOrigin {
-                        case nil:
-                            planeOrigin = color
-                            planeFocused = true
-                        case .some: break
-                        }
-                        updatePlane(lightness: Self.unitScale.clamp(1 - Double(sample.location.y / size.height)), chroma: geometry.fraction(at: sample.location.x) * gamut.oogChroma)
+                case (.active, let sample?) where size.width > 0 && size.height > 0, (.ended, let sample?) where size.width > 0 && size.height > 0:
+                    switch planeOrigin {
+                    case nil:
+                        planeOrigin = color
+                        planeFocused = true
+                    case .some: ()
                     }
+                    updatePlane(lightness: Self.unitScale.clamp(1 - Double(sample.location.y / size.height)), chroma: geometry.fraction(at: sample.location.x) * gamut.oogChroma)
                     planeOrigin = transition.phase == .ended ? nil : planeOrigin
-                case (.cancelled, _): planeOrigin.take().map { color = $0 }
-                case (.ended, nil): planeOrigin = nil
-                case (.idle, _), (.pending, _), (.active, nil): break
+                case (.cancelled, _):
+                    switch planeOrigin.take() {
+                    case let origin?: color = origin
+                    case nil: ()
+                    }
+                case (.ended, _): planeOrigin = nil
+                case (.idle, _), (.pending, _), (.active, _): ()
                 }
-            }.cursorStyle(.rectSelection).focusVisibleRing(isFocused: planeFocused, in: shape).focusable(isEnabled).focused($planeFocused).focusEffectDisabled().onKeyPress(
+            }.pointerStyle(isEnabled ? .rectSelection : nil).focusVisibleRing(isFocused: planeFocused, in: shape).focusable(isEnabled).focused($planeFocused).focusEffectDisabled().onKeyPress(
                 keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]
             ) { press in
                 let move = isEnabled ? ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
-                return move.map { delta in
+                switch move {
+                case let delta?:
                     updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: delta.y), chroma: chromaScale.advance(oklch.chroma, steps: delta.x))
                     return .handled
-                } ?? .ignored
+                case nil: return .ignored
+                }
             }.accessibilityLabel(Text("Lightness and chroma", bundle: .module)).accessibilityValue(Text(verbatim: formattedOKLCH)).accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment where isEnabled: updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: 1), chroma: oklch.chroma)
                 case .decrement where isEnabled: updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: -1), chroma: oklch.chroma)
-                default: break
+                default: ()
                 }
             }.environment(\.layoutDirection, .leftToRight)
-        }.frame(height: 136)
+        }.frame(height: metrics.planeHeight)
     }
 
     private var hueSlider: some View {
@@ -257,9 +353,11 @@ public struct ColorEditor: View {
             let sample = PerceptualColor(oklchLightness: 0.72, chroma: 0.22, hue: Double(step) * 30).gamutMapped(to: selectedGamut)
             return SwiftUI.Gradient.Stop(color: sample.swiftUIColor, location: CGFloat(step) / 12)
         }
-        return channelSlider(Text("Hue", bundle: .module), value: hueBinding, scale: Self.hueScale, onEditingChanged: { editing in hueSession = editing ? (color, effectiveHue) : nil }) {
-            Capsule().fill(LinearGradient(stops: hueStops, startPoint: layoutDirection == .rightToLeft ? .trailing : .leading, endPoint: layoutDirection == .rightToLeft ? .leading : .trailing))
-        }
+        return channelSlider(
+            Text("Hue", bundle: .module), value: hueBinding, scale: Self.hueScale, onEditingChanged: { editing in hueSession = editing ? (color, effectiveHue) : nil },
+            track: {
+                Capsule().fill(LinearGradient(stops: hueStops, startPoint: layoutDirection == .rightToLeft ? .trailing : .leading, endPoint: layoutDirection == .rightToLeft ? .leading : .trailing))
+            })
     }
 
     private var opacitySlider: some View {
@@ -276,7 +374,7 @@ public struct ColorEditor: View {
         _ label: Text, value: Binding<Double>, scale: NumericScale, onEditingChanged: (@MainActor (Bool) -> Void)? = nil, @ContentBuilder track: () -> Track
     ) -> some View {
         HStack(spacing: theme.spacing.xs) {
-            label.font(theme.typography.caption).foregroundStyle(theme.colors.secondary).frame(width: 52, alignment: .leading)
+            label.font(theme.typography.caption).foregroundStyle(theme.colors.secondary).frame(width: metrics.channelLabelWidth, alignment: .leading)
             TrackSlider(mode: .single(value), scale: scale, track: track(), title: label, onEditingChanged: onEditingChanged)
         }
     }
@@ -309,7 +407,9 @@ public struct ColorEditor: View {
         }
     }
 
-    private var swatchStrip: some View { ColorSwatchBar(colors: supportsOpacity ? swatches : swatches.map { swatch in swatch.withAlpha(1) }, selectedColor: color, swatchSize: 20) { color = $0 } }
+    private var swatchStrip: some View {
+        ColorSwatchBar(colors: supportsOpacity ? swatches : swatches.map { swatch in swatch.withAlpha(1) }, selectedColor: color, swatchSize: metrics.editorSwatchSize) { color = $0 }
+    }
 
     // --- [ACTIONS]
 
@@ -330,64 +430,35 @@ public struct ColorEditor: View {
                 hexValidation = .valid
             case nil: hexValidation = .invalid(Text("Enter a hexadecimal color.", bundle: .module))
             }
-        default: break
+        case (false, _), (true, nil): ()
         }
     }
 }
 
 struct ColorCheckerboard: View {
-    let tileSize: CGFloat
+    let requestedTileSize: CGFloat?
     @Environment(\.theme) private var theme
+    @Environment(\.colorEditorMetrics) private var metrics
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
-    init(tileSize: CGFloat = 5) { self.tileSize = tileSize.isFinite ? max(2, tileSize) : 5 }
+    init(tileSize: CGFloat? = nil) { requestedTileSize = tileSize.flatMap { value in value.isFinite ? max(2, value) : nil } }
+
+    private var tileSize: CGFloat { requestedTileSize ?? metrics.checkerboardTileSize }
 
     var body: some View {
         let palette = theme.colors.resolved(for: colorScheme, contrast: contrast)
+        let tile = tileSize
         Canvas { context, size in
-            let cols = Int(ceil(max(0, size.width) / tileSize))
-            let rows = Int(ceil(max(0, size.height) / tileSize))
+            let cols = Int(ceil(max(0, size.width) / tile))
+            let rows = Int(ceil(max(0, size.height) / tile))
             let light = palette[.canvas].swiftUIColor
             let dark = palette[.border].swiftUIColor
             product(0..<rows, 0..<cols).forEach { row, col in
-                let rect = CGRect(x: CGFloat(col) * tileSize, y: CGFloat(row) * tileSize, width: tileSize, height: tileSize)
+                let rect = CGRect(x: CGFloat(col) * tile, y: CGFloat(row) * tile, width: tile, height: tile)
                 context.fill(Path(rect), with: .color((row + col).isMultiple(of: 2) ? light : dark))
             }
         }.accessibilityHidden(true)
-    }
-}
-
-public struct ColorSwatch: Equatable, Hashable, Sendable {
-    public let color: PerceptualColor
-    public let weight: Double?
-    public let label: LocalizedStringResource?
-
-    public init(color: PerceptualColor, weight: Double? = nil, label: LocalizedStringResource? = nil) {
-        self.color = color
-        self.weight = weight.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
-        self.label = label
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(color)
-        hasher.combine(weight)
-        hasher.combine(label?.key)
-    }
-
-    var encodedSRGBBytes: (red: Int, green: Int, blue: Int) {
-        let encoded = ColorGamut.sRGB.encodeTransfer(color.linear(.sRGB))
-        let red = Self.quantizedByte(encoded.x)
-        let green = Self.quantizedByte(encoded.y)
-        let blue = Self.quantizedByte(encoded.z)
-        return (red: red, green: green, blue: blue)
-    }
-
-    var prefersLightForeground: Bool { PerceptualColor.prefersLightForeground(linearSRGB: color.linear(.sRGB)) }
-
-    private static func quantizedByte(_ channel: Double) -> Int {
-        let clamped = min(max(channel, 0), 1)
-        return Int((clamped * 255).rounded())
     }
 }
 
@@ -396,22 +467,23 @@ public struct ColorSwatchBar: View {
 
     private let swatches: [ColorSwatch]
     private let selectedSwatch: ColorSwatch?
-    private let swatchSize: CGFloat
+    private let requestedSwatchSize: CGFloat?
     private let showsWeights: Bool
     private let onSelect: (@MainActor (ColorSwatch) -> Void)?
 
     @Environment(\.theme) private var theme
+    @Environment(\.colorEditorMetrics) private var metrics
     @FocusState private var focusedSwatch: Int?
 
-    public init(swatches: [ColorSwatch], selectedSwatch: ColorSwatch? = nil, swatchSize: CGFloat = 24, showsWeights: Bool = false, onSelect: (@MainActor (ColorSwatch) -> Void)? = nil) {
+    public init(swatches: [ColorSwatch], selectedSwatch: ColorSwatch? = nil, swatchSize: CGFloat? = nil, showsWeights: Bool = false, onSelect: (@MainActor (ColorSwatch) -> Void)? = nil) {
         self.swatches = swatches
         self.selectedSwatch = selectedSwatch
-        self.swatchSize = max(12, swatchSize.isFinite ? swatchSize : 24)
+        requestedSwatchSize = swatchSize.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.showsWeights = showsWeights
         self.onSelect = onSelect
     }
 
-    public init(colors: [PerceptualColor], selectedColor: PerceptualColor? = nil, swatchSize: CGFloat = 24, onSelect: (@MainActor (PerceptualColor) -> Void)? = nil) {
+    public init(colors: [PerceptualColor], selectedColor: PerceptualColor? = nil, swatchSize: CGFloat? = nil, onSelect: (@MainActor (PerceptualColor) -> Void)? = nil) {
         self.init(
             swatches: colors.map { color in ColorSwatch(color: color) }, selectedSwatch: selectedColor.map { color in ColorSwatch(color: color) }, swatchSize: swatchSize, showsWeights: false,
             onSelect: onSelect.map { select in { @MainActor swatch in select(swatch.color) } })
@@ -424,14 +496,15 @@ public struct ColorSwatchBar: View {
         let shape = theme.surfaceShape(.control)
         let fillColor = swatch.color.swiftUIColor
         let glyphColor = swatch.prefersLightForeground ? PerceptualColor.white.swiftUIColor : PerceptualColor.black.swiftUIColor
+        let size = max(metrics.swatchMinSize, requestedSwatchSize ?? metrics.swatchBarSize)
 
         let tile = VStack(spacing: theme.spacing.xs) {
             ZStack {
-                ColorCheckerboard().overlay(fillColor).clipShape(shape).frame(width: swatchSize, height: swatchSize).hairlineBorder(
-                    isSelected ? theme.colors.accent : theme.colors.borderSubtle, in: shape, widthMultiplier: isSelected ? 2 : 1)
-                (isSelected ? "checkmark" : nil).map { Image(systemName: $0).font(.caption2.weight(.bold)).foregroundStyle(glyphColor).accessibilityHidden(true) }
+                ColorCheckerboard().overlay(fillColor).clipShape(shape).frame(width: size, height: size).hairlineBorder(
+                    isSelected ? theme.colors.accent : theme.colors.borderSubtle, in: shape, widthMultiplier: isSelected ? metrics.selectedSwatchBorderMultiplier : metrics.swatchBorderMultiplier)
+                (isSelected ? "checkmark" : nil).map { Image(systemName: $0).font(theme.typography.caption2.weight(.bold)).foregroundStyle(glyphColor).accessibilityHidden(true) }
             }
-            (showsWeights ? swatch.weight : nil).map { Text($0, format: Self.weightFormat).font(.caption2.monospacedDigit()).foregroundStyle(theme.colors.secondary) }
+            (showsWeights ? swatch.weight : nil).map { Text($0, format: Self.weightFormat).font(theme.typography.caption2.monospacedDigit()).foregroundStyle(theme.colors.secondary) }
         }.accessibilityElement(children: .ignore).accessibilityLabel(swatchLabel(swatch)).accessibilityAddTraits(isSelected ? .isSelected : [])
 
         return Group {
@@ -448,15 +521,13 @@ public struct ColorSwatchBar: View {
     }
 
     private func swatchLabel(_ swatch: ColorSwatch) -> Text {
-        let base: Text =
-            switch swatch.label {
-            case let label?: Text(label)
-            case nil:
-                {
-                    let bytes = swatch.encodedSRGBBytes
-                    return Text("RGB(\(bytes.red), \(bytes.green), \(bytes.blue))", bundle: .module)
-                }()
-            }
+        let base: Text
+        switch swatch.label {
+        case let label?: base = Text(label)
+        case nil:
+            let bytes = swatch.encodedSRGBBytes
+            base = Text("RGB(\(bytes.red), \(bytes.green), \(bytes.blue))", bundle: .module)
+        }
         return swatch.weight.map { Text("\(base) \($0, format: Self.weightFormat)", bundle: .module) } ?? base
     }
 }

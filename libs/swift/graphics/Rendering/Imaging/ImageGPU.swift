@@ -1,9 +1,13 @@
 internal import Algorithms
 internal import ImagingLayout
+@unsafe @preconcurrency public import Metal
 internal import ShadingLayout
-@unsafe @preconcurrency internal import Metal
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLDevice {
+    public var maximumTexture2DExtent: Int { pixelTransferMaximumRowBlocks(self, type: .type2D, block: PixelBlock(bytes: 1, width: 1, height: 1)) }
+}
 
 enum ImageGPU {
     static let origin = Pass.Argument.value(GridOrigin())
@@ -55,8 +59,9 @@ enum ImageGPU {
     }
 
     static func texture(on device: any MTLDevice, width: Int, height: Int, format: MTLPixelFormat, storage: MTLStorageMode, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
+        let limit = device.maximumTexture2DExtent
         try RenderingError.require(width > 0 && height > 0, .parameters)
-        try RenderingError.require(max(width, height) <= 16_384, .capacity(max(width, height), limit: 16_384))
+        try RenderingError.require(max(width, height) <= limit, .capacity(max(width, height), limit: limit))
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         descriptor.storageMode = storage
         descriptor.usage = usage

@@ -428,6 +428,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Stream } from 'effect'; const options = { once: false }; start(options); Stream.fromEventListener(target, 'change', options).pipe(Stream.runCollect);`,
             `import { Effect, Stream } from 'effect'; Stream.tick(0).pipe(Stream.runCollect, Effect.timeout(10));`,
             `import { Effect, Stream } from 'effect'; Effect.timeout(10)(Stream.runCollect(Stream.tick(0)));`,
+            `import { Effect, Stream } from 'effect'; const short = Effect.timeout(10); short(Stream.runCollect(Stream.tick(0)));`,
         ],
         invalid: [
             {
@@ -456,8 +457,8 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             {
-                code: `import { Duration, Effect, Schedule, Stream } from 'effect';\nconst continuous = Schedule.forever;\nconst schedule = continuous;\nStream.runCollect(Stream.fromSchedule(schedule));\nStream.succeed(1).pipe(Stream.map(read), Stream.forever, Stream.runCollect);\nEffect.timeout(Duration.infinity)(Stream.runCollect(Stream.tick(0)));`,
-                errors: [['unbounded', 4], ['unbounded', 5], ['unbounded', 6]],
+                code: `import { Duration, Effect, Schedule, Stream } from 'effect';\nconst continuous = Schedule.forever;\nconst schedule = continuous;\nStream.runCollect(Stream.fromSchedule(schedule));\nStream.succeed(1).pipe(Stream.map(read), Stream.forever, Stream.runCollect);\nEffect.timeout(Duration.infinity)(Stream.runCollect(Stream.tick(0)));\nEffect.race(Stream.runCollect(Stream.tick(0)), Effect.never);`,
+                errors: [['unbounded', 4], ['unbounded', 5], ['unbounded', 6], ['unbounded', 7]],
             },
         ],
     },
@@ -595,6 +596,8 @@ const CASES: Record.ReadonlyRecord<
         invalid: [
             { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const start = () => NodeRuntime.runMain(program);`, errors: [['outside', 2]] },
             { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const a = 1;\nNodeRuntime.runMain(a);`, errors: [['outside', 3]] },
+            { code: `import { NodeRuntime } from '@effect/platform-node';\nNodeRuntime.runMain(program);\nstart();`, errors: [['outside', 2]] },
+            { code: `import { NodeRuntime } from '@effect/platform-node';\nqueueMicrotask(() => NodeRuntime.runMain(program));`, errors: [['outside', 2]] },
         ],
     },
     'no-single-read-cache': {
@@ -618,7 +621,12 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-untraced-trailing-step': {
-        valid: [`import { Effect } from 'effect'; Effect.fn('a')(function* () {}, Effect.scoped);`],
+        valid: [
+            `import { Effect } from 'effect'; Effect.fn('a')(function* () {}, Effect.scoped);`,
+            `import { Effect, Stream } from 'effect'; Effect.fn('drain')(function* () { return stream; }, Stream.unwrap, Stream.runDrain);`,
+            `import { Effect, Layer } from 'effect'; Effect.fn('launch')(function* () { return layer; }, Layer.unwrap, Layer.launch);`,
+            `import { Effect, Stream } from 'effect'; Effect.fn(function* () { return stream; }, Stream.unwrap);`,
+        ],
         invalid: [{ code: `import { Effect, Stream } from 'effect';\nEffect.fn('a')(function* () {}, Stream.unwrap);`, errors: [['untraced', 2]] }],
     },
     'require-abort-signal': {
@@ -660,8 +668,8 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             {
-                code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: null }));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: AbortSignal.timeout(5_000) }); }).pipe(Effect.timeout(100));\nEffect.promise((signal = fallback) => { const current = signal; const owner = current; return fetch('https://example.test', { signal: owner }); });`,
-                errors: [['dropped', 2], ['timeout', 3], ['defaulted', 4]],
+                code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: null }));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: AbortSignal.timeout(5_000) }); }).pipe(Effect.timeout(100));\nEffect.promise((signal = fallback) => { const current = signal; const owner = current; return fetch('https://example.test', { signal: owner }); });\nconst short = Effect.timeout(10);\nshort(Effect.promise(() => fetch('https://example.test')));`,
+                errors: [['dropped', 2], ['timeout', 3], ['defaulted', 4], ['timeout', 6]],
             },
         ],
     },
@@ -785,6 +793,14 @@ const CASES: Record.ReadonlyRecord<
                 code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: () => {\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nreturn [0, 1].map((n) => format(n));\n} });`,
                 errors: [['allocated', 3]],
             },
+            {
+                code: `import { Html } from 'effect/ui/html';\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nHtml.component('a').make({ view: () => format(1) });`,
+                errors: [['allocated', 2]],
+            },
+            {
+                code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nconst format = Function.memoize((options) => new Intl.NumberFormat('en', options));\nHtml.component('a').make({ view: () => format({ style: 'percent' }) });`,
+                errors: [['allocated', 2]],
+            },
         ],
     },
     'no-undetached-listener': {
@@ -851,7 +867,7 @@ const CASES: Record.ReadonlyRecord<
                 errors: [['attached', 2]],
             },
             {
-                code: `const listen = () => {\nconst controller = new AbortController();\nvoid controller.constructor;\nwindow.addEventListener('focus', handle, { signal: controller.signal });\n};`,
+                code: `const listen = () => {\nconst controller = new AbortController();\nvoid controller.abort;\nwindow.addEventListener('focus', handle, { signal: controller.signal });\n};`,
                 errors: [['attached', 4]],
             },
         ],

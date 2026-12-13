@@ -219,7 +219,7 @@ private nonisolated struct StatusLineSettings {
         try replacement.writeAtomically(to: temporary, permissions: mode)
 
         do throws(Errno) { try staged.rename(to: target, options: expected == nil ? .exclusive : .swap) } catch {
-            try? temporary.remove()
+            _ = Result(catching: { try temporary.remove() })
             let failure =
                 switch error {
                 case .fileExists, .noSuchFileOrDirectory: AccountError(.antigravitySettingsChanged(nil))
@@ -237,7 +237,7 @@ private nonisolated struct StatusLineSettings {
                 }
             }
             switch displaced {
-            case let .success(displacedMode?) where displacedMode == mode: try? temporary.remove()
+            case .success(let displacedMode?) where displacedMode == mode: _ = Result(catching: { try temporary.remove() })
             default: try restoreDisplacedSettings(at: temporary, replacing: replacement)
             }
         }
@@ -247,22 +247,22 @@ private nonisolated struct StatusLineSettings {
         let restored = Result { () throws(AccountError) -> Bool in
             switch try file.contents() {
             case let current? where current == installed:
-                try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: backup.filePath))) }) { () throws(Errno) in
+                try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: backup.filePath))) }, { () throws(Errno) in
                     try backup.filePath.rename(to: file.filePath, options: .swap)
-                }
+                })
                 return try backup.contents() == installed
             default: return false
             }
         }
         switch restored {
-        case .success(true): try? backup.remove()
+        case .success(true): _ = Result(catching: { try backup.remove() })
         case .success(false), .failure: break
         }
         throw AccountError(.antigravitySettingsChanged(backup))
     }
 
     private func permissions(of path: FilePath) throws(AccountError) -> FilePermissions {
-        try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: path))) }) { () throws(Errno) in try path.stat().permissions }
+        try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: path))) }, { () throws(Errno) in try path.stat().permissions })
     }
 
     // --- [SETTINGS_FIELDS]

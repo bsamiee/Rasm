@@ -19,13 +19,12 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
         mutating func joinSource(_ id: UInt64) -> Source {
             let previous = source
-            switch previous {
-            case .idle: source = .starting([id])
-            case .starting(var participants):
-                participants.insert(id)
-                source = .starting(participants)
-            case .running: break
-            }
+            source =
+                switch previous {
+                case .idle: .starting([id])
+                case .starting(let participants): .starting(participants.union([id]))
+                case .running: previous
+                }
             return previous
         }
 
@@ -37,11 +36,11 @@ public final class Broadcast<Element: Sendable>: Sendable {
         }
 
         mutating func stopWhenIdle() -> (@Sendable () -> Void)? {
-            switch (continuations.isEmpty, source) {
-            case (true, .running(let stop)):
+            switch source {
+            case .running(let stop) where continuations.isEmpty:
                 source = .idle
                 return stop
-            case (_, .idle), (_, .starting), (false, .running): return nil
+            case .idle, .starting, .running: return nil
             }
         }
     }
@@ -116,10 +115,8 @@ public final class Broadcast<Element: Sendable>: Sendable {
             case nil: return nil
             }
         }
-        switch previousSource {
-        case .some: break
-        case nil: continuation.finish()
-        }
+        let dropped: AsyncStream<Element>.Continuation? = previousSource == nil ? continuation : nil
+        dropped?.finish()
         return (stream, previousSource)
     }
 
@@ -152,9 +149,11 @@ public final class Broadcast<Element: Sendable>: Sendable {
             continuation.onTermination = nil
             continuation.finish()
         }
-        switch active?.source {
-        case .running(stop: let stop?): stop()
-        case .idle, .starting, .running(stop: nil), nil: break
-        }
+        let stop: (@Sendable () -> Void)? =
+            switch active?.source {
+            case .running(stop: let stop?): stop
+            case .idle, .starting, .running(stop: nil), nil: nil
+            }
+        stop?()
     }
 }

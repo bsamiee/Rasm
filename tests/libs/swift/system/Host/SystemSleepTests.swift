@@ -1,6 +1,6 @@
+import CDarwin.IOMessage
 import CustomDump
 import Darwin
-import DarwinC.IOMessage
 import Foundation
 import IOKit
 import IOKit.pwr_mgt

@@ -121,9 +121,14 @@ file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option
 
     public override bool Write(GrasshopperIO.IWriter writer, GrasshopperIO.Name location, TValue instance) => key.Write(writer, location, instance.ToValue());
 
-    public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, out TValue? instance)
-        => (key.Read(reader, location, out TKey stored) && TValue.Validate(stored, CultureInfo.InvariantCulture, out instance) is null && instance is not null)
-            || base.Read(reader, location, out instance);
+    public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, out TValue instance) {
+        (bool read, TValue result) = key.Read(reader, location, out TKey stored)
+            && TValue.Validate(stored, CultureInfo.InvariantCulture, out TValue? value) is null && value is not null
+            ? (true, value)
+            : (base.Read(reader, location, out TValue fallback), fallback);
+        instance = result;
+        return read;
+    }
 
     // --- [CONTROLS]
 
@@ -337,10 +342,10 @@ public static class DataTypes {
 
     private static IO<Unit> Keyed<TValue, TKey>(Func<ITypeAssistant<TKey>, TypeAssistant<TValue>> assistant, IO<Unit> conversions)
         => from key in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<TKey>(), subject: typeof(TKey).ToString()))
-        from registered in IO.lift(Fault.Unless(TypeAssistantServer.Register(assistant(key)), RhinoReason.Declined, typeof(TValue)))
-        from converted in conversions
-        from restorable in Assistant<TValue>()
-        select unit;
+           from registered in IO.lift(Fault.Unless(TypeAssistantServer.Register(assistant(key)), RhinoReason.Declined, typeof(TValue)))
+           from converted in conversions
+           from restorable in Assistant<TValue>()
+           select unit;
 
     // --- [IDENTITY]
 

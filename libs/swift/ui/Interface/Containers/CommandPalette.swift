@@ -14,8 +14,9 @@ public struct CommandPaletteConfiguration: Sendable {
     fileprivate private(set) var failureRevision: UUID?
 
     public init(
-        shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil, maxWidth: CGFloat = 560, maxHeight: CGFloat = 360,
-        recentLimit: Int = 12, recentStorageKey: String? = nil, onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
+        shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil,
+        maxWidth: CGFloat = PanelMetrics.standard.commandPaletteMaxWidth, maxHeight: CGFloat = PanelMetrics.standard.commandPaletteMaxHeight, recentLimit: Int = 12, recentStorageKey: String? = nil,
+        onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
     ) {
         self.shortcut = shortcut
         self.placeholder = placeholder
@@ -54,22 +55,24 @@ private struct WindowCommandPalette: ViewModifier {
     let overlays: OverlayController?
     let center: CommandCenter
 
+    @Environment(\.theme) private var theme
     @Environment(\.commandPaletteConfiguration) private var configuration
     @State private var dispatch = CommandDispatch()
 
     func body(content: Content) -> some View {
         let mount = overlays?.mountID
         let installation = Installation(mount: mount, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, failureRevision: configuration.failureRevision)
+        let fallbackWidth = theme.panels.commandPaletteMaxWidth
+        let scaleFadeFactor = theme.motion.scaleFadeFactor
 
         return content.commands(LocalizedStringResource("Commands", bundle: .module)) {
             Command(.palette, LocalizedStringResource("Command Palette", bundle: .module), systemImage: "command", shortcut: configuration.shortcut, isEnabled: mount != nil, recordsRecent: false) {
-                [weak center, weak overlays, configuration] in
+                [weak center, weak overlays, configuration, fallbackWidth, scaleFadeFactor] in
                 switch (center, overlays, mount) {
                 case (let center?, let overlays?, let mount?) where overlays.mountID == mount:
-                    let width = configuration.maxWidth
+                    let width = configuration.maxWidth.isFinite && configuration.maxWidth > 0 ? configuration.maxWidth : fallbackWidth
                     let descriptor = OverlayDescriptor<Void>(
-                        lane: .commandPalette, layout: OverlayLayout(placement: .top, maxWidth: width.isFinite && width > 0 ? width : nil), interaction: .modal(),
-                        transition: .scaleFade(scale: 0.96, anchor: .top))
+                        lane: .commandPalette, layout: OverlayLayout(placement: .top, maxWidth: width), interaction: .modal(), transition: .scaleFade(scale: scaleFadeFactor, anchor: .top))
                     _ = try await overlays.presentValue(descriptor) { handle in
                         CommandPaletteView(
                             center: center, configuration: configuration,
@@ -121,7 +124,7 @@ struct CommandPaletteView: View {
         let matches = center.inventory.results(query: query, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { command in command.id != .palette }
         let eligibleIDs = matches.map(\.id).filter(center.canSubmit)
         let height = configuration.maxHeight
-        let fittedHeight = height.isFinite && height > 0 ? height : CommandPaletteConfiguration().maxHeight
+        let fittedHeight = height.isFinite && height > 0 ? height : theme.panels.commandPaletteMaxHeight
 
         PanelSections(showsResults: true) {
             searchField(eligibleIDs: eligibleIDs)
@@ -166,16 +169,20 @@ struct CommandPaletteView: View {
                     case (.downArrow, true): .down
                     default: nil
                     }
-                return delta.flatMap { $0.listTarget(in: eligibleIDs, current: highlightedID) }.map { id in
+                switch delta.flatMap({ $0.listTarget(in: eligibleIDs, current: highlightedID) }) {
+                case let id?:
                     highlightedID = id
                     return .handled
-                } ?? .ignored
+                case nil: return .ignored
+                }
             }.onKeyPress(.escape) {
                 dismissOrClear()
                 return .handled
             }.onSubmit {
-                let active = highlightedID.flatMap { eligibleIDs.contains($0) ? $0 : nil } ?? eligibleIDs.first
-                active.map(onSelect)
+                switch highlightedID.flatMap({ eligibleIDs.contains($0) ? $0 : nil }) ?? eligibleIDs.first {
+                case let active?: onSelect(active)
+                case nil: break
+                }
             }
 
             query.isEmpty ? nil : FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) { query = "" }

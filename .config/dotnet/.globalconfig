@@ -52,6 +52,7 @@ dotnet_diagnostic.IDE0002.severity = error
 dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` checks whitespace per file
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
 dotnet_diagnostic.IDE0072.severity = none # `TRZ3002` rejects discard arms when every enum member has an arm
+dotnet_diagnostic.IDE2001.severity = none # Opening braces stay on the same line as their control statements
 
 # --- [ERRORPRONE_ANALYZERS] -------------------------------------------------------------
 

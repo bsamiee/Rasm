@@ -103,7 +103,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         readFile: (path) => Effect.flatMap(stat(path), ({ kind }) => (kind === 'file' ? readFileBytes(path) : readChunk(path, {}))),
         realPath: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ realPath }) => UndefinedOr.match(realPath, { onUndefined: () => notFound('realPath', path), onDefined: Effect.succeed })),
         remove: (path, options) => {
-            const target = path.replace(/(?<=.)\/+$/su, '');
+            const target = path.replace(/(?<!\/)\/+$/u, '') || path.slice(0, 1);
             const force = options?.force === true;
             return options?.recursive === true ? tolerate(stat(target).pipe(Effect.flatMap((info) => removeTree(target, info, force))), force) : removeOne(target, force);
         },

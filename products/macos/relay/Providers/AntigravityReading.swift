@@ -18,9 +18,19 @@ nonisolated struct AntigravityReading: Sendable {
             init(from decoder: any Decoder) throws(DecodingError) {
                 (remainingFraction, disabled, resetTime, resetInSeconds) = try DecodingError.converting(at: decoder.codingPath) {
                     let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    let resetTime: Date? =
+                        switch Result(catching: { try fields.decodeIfPresent(Date.self, forKey: .resetTime) }) {
+                        case .success(let value): value
+                        case .failure: nil
+                        }
+                    let resetInSeconds: TimeInterval? =
+                        switch Result(catching: { try fields.decodeIfPresent(TimeInterval.self, forKey: .resetInSeconds) }) {
+                        case .success(let value): value
+                        case .failure: nil
+                        }
                     return try (
-                        fields.decodeIfPresent(Double.self, forKey: .remainingFraction).flatMap { (0...1).contains($0) ? $0 : nil }, fields.decodeIfPresent(Bool.self, forKey: .disabled),
-                        try? fields.decodeIfPresent(Date.self, forKey: .resetTime), try? fields.decodeIfPresent(TimeInterval.self, forKey: .resetInSeconds)
+                        fields.decodeIfPresent(Double.self, forKey: .remainingFraction).flatMap { (0...1).contains($0) ? $0 : nil }, fields.decodeIfPresent(Bool.self, forKey: .disabled), resetTime,
+                        resetInSeconds
                     )
                 }
             }
@@ -74,7 +84,12 @@ nonisolated struct AntigravityReading: Sendable {
                     switch (bucket.disabled, bucket.remainingFraction) {
                     case (true?, _), (_, nil): nil
                     case (_, let fraction?):
-                        try? RateLimitWindow(kind: .model(KnownBucket(rawValue: id)?.label ?? id), percent: 100 - fraction * 100, resetsAt: bucket.resetsAt(observedAt: observedAt))
+                        switch Result(catching: { () throws(AccountError) in
+                            try RateLimitWindow(kind: .model(KnownBucket(rawValue: id)?.label ?? id), percent: 100 - fraction * 100, resetsAt: bucket.resetsAt(observedAt: observedAt))
+                        }) {
+                        case .success(let window): window
+                        case .failure: nil
+                        }
                     }
                 }
             }

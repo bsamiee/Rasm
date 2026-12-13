@@ -84,7 +84,7 @@ class Column extends Data.Class<{
             Option.filterMap(Filter.tagged<SchemaRepresentation.Representation>()('Declaration')),
             Option.filter(({ representation }) => nullable && representation?.id === SchemaRepresentation.OptionReviver.id),
             Option.flatMap(({ typeParameters }) => single(typeParameters)),
-            Option.match({ onNone: () => typed.filter((node) => !(nullable && node._tag === 'Null')), onSome: flatten }),
+            Option.match({ onNone: () => (nullable ? typed.filter((node) => node._tag !== 'Null') : typed), onSome: flatten }),
         );
         const value = single(values);
         const decodedValue = single(decoded);
@@ -126,7 +126,7 @@ class Column extends Data.Class<{
         const flags = {
             mixed: primitives.size > 1,
             unbounded: !numbers.every((node) => kinds.integer(node) || checks(node).some(({ id }) => id === SchemaRepresentation.isFiniteReviver.id)) || !memberNumbers.every(Number.isFinite),
-            invalid: options.default !== undefined && !(options.default === null && nullable) && Option.isNone(defaultValue),
+            invalid: options.default !== undefined && (options.default !== null || !nullable) && Option.isNone(defaultValue),
         };
         return new Column({
             name,

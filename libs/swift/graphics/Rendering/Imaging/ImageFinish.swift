@@ -1,6 +1,6 @@
 public import ImagingLayout
-internal import ShadingLayout
 @unsafe @preconcurrency public import Metal
+internal import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,9 +21,10 @@ public enum ImageFinish: Sendable {
             try RenderingError.require(settings.block.x > 0 && settings.block.y > 0, .parameters)
             return ImageGPU.kernel("glitch_corruption", into: target, reading: [image], buffers: [.value(settings)])
         case .jpeg(let quality, let color, let generations, let codedSize):
+            let limit = UInt32(target.device.maximumTexture2DExtent)
             let colorCodes = JPEGColorSpace.luminance.rawValue...JPEGColorSpace.ycck.rawValue
             try RenderingError.require((1...100).contains(quality) && colorCodes.contains(color.rawValue) && generations >= 0
-                    && (codedSize.map { size in (1...16_384).contains(size.x) && (1...16_384).contains(size.y) } ?? true), .parameters)
+                    && (codedSize.map { size in (1...limit).contains(size.x) && (1...limit).contains(size.y) } ?? true), .parameters)
             let record = JPEGParameters(quality: quality, color: color, generations: generations, hasCodedSize: codedSize == nil ? 0 : 1, width: codedSize?.x ?? 0, height: codedSize?.y ?? 0)
             return ImageGPU.kernel("jpeg", into: target, reading: [image], buffers: [.value(record), ImageGPU.origin])
         }

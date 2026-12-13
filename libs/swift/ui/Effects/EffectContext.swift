@@ -1,7 +1,7 @@
-public import Interface
 public import CoreGraphics
+internal import EffectsLayout
+public import Interface
 public import Rendering
-internal import ShaderLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

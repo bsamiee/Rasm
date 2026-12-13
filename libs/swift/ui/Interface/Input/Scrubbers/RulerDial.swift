@@ -1,6 +1,43 @@
 public import Foundation
 public import SwiftUI
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct RulerDialMetrics: Codable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var defaultTickSpacing: CGFloat?
+    public var breadth: CGFloat?
+    public var tickPadding: CGFloat?
+    public var majorTickDepthRatio: CGFloat
+    public var minorTickDepthRatio: CGFloat
+    public var tickWidthMultiplier: CGFloat
+    public var detentWidthMultiplier: CGFloat
+    public var needleWidthMultiplier: CGFloat
+    public var needleInsetRatio: CGFloat
+
+    public init(
+        defaultTickSpacing: CGFloat? = nil, breadth: CGFloat? = nil, tickPadding: CGFloat? = nil, majorTickDepthRatio: CGFloat = 0.5, minorTickDepthRatio: CGFloat = 0.25,
+        tickWidthMultiplier: CGFloat = 1, detentWidthMultiplier: CGFloat = 2, needleWidthMultiplier: CGFloat = 2, needleInsetRatio: CGFloat = 0.5
+    ) {
+        self.defaultTickSpacing = defaultTickSpacing.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        self.breadth = breadth.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        self.tickPadding = tickPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.majorTickDepthRatio = majorTickDepthRatio.isFinite ? min(max(majorTickDepthRatio, 0), 1) : 0.5
+        self.minorTickDepthRatio = minorTickDepthRatio.isFinite ? min(max(minorTickDepthRatio, 0), 1) : 0.25
+        self.tickWidthMultiplier = tickWidthMultiplier.isFinite && tickWidthMultiplier > 0 ? tickWidthMultiplier : 1
+        self.detentWidthMultiplier = detentWidthMultiplier.isFinite && detentWidthMultiplier > 0 ? detentWidthMultiplier : 2
+        self.needleWidthMultiplier = needleWidthMultiplier.isFinite && needleWidthMultiplier > 0 ? needleWidthMultiplier : 2
+        self.needleInsetRatio = needleInsetRatio.isFinite ? min(max(needleInsetRatio, 0), 1) : 0.5
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var rulerDialMetrics = RulerDialMetrics.standard }
+
+extension View { public func rulerDialMetrics(_ metrics: RulerDialMetrics) -> some View { environment(\.rulerDialMetrics, metrics) } }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct RulerDial: View {
@@ -16,6 +53,7 @@ public struct RulerDial: View {
     private let onEditingChanged: (@MainActor (Bool) -> Void)?
 
     @Environment(\.theme) private var theme
+    @Environment(\.rulerDialMetrics) private var metrics
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.pixelLength) private var pixelLength
@@ -39,7 +77,7 @@ public struct RulerDial: View {
         self.onEditingChanged = onEditingChanged
     }
 
-    private var tickSpacing: CGFloat { max(pixelLength, requestedSpacing ?? theme.spacing.sm + theme.spacing.xxs) }
+    private var tickSpacing: CGFloat { max(pixelLength, requestedSpacing ?? metrics.defaultTickSpacing ?? (theme.spacing.sm + theme.spacing.xxs)) }
 
     // --- [BODY]
 
@@ -49,7 +87,7 @@ public struct RulerDial: View {
         let clamped = scale.clamp(value)
         let readout = Text(verbatim: scale.formatted(clamped, as: format))
         let horizontal = axis == .horizontal
-        let breadth = theme.spacing.xl + 2 * theme.spacing.sm
+        let breadth = metrics.breadth ?? (theme.spacing.xl + 2 * theme.spacing.sm)
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
@@ -73,7 +111,7 @@ public struct RulerDial: View {
                             case let previous? where previous != mark:
                                 lastHapticMark = mark
                                 _ = HapticGate.shared.trigger(.alignment, policy: motionPolicy)
-                            default: break
+                            case .some, nil: ()
                             }
                         }), scale: scale, axis: axis, pointsPerStep: tickSpacing,
                     onEditingChanged: { editing in
@@ -101,7 +139,7 @@ public struct RulerDial: View {
         let centerIndex = (currentValue - origin) / increment
         let baseTick = centerIndex.rounded()
         let sign = axis == .horizontal ? ValueScrubbingMath.directionalSign(axis: axis, layoutDirection: layoutDirection) : -1
-        let padding = theme.spacing.xs
+        let padding = metrics.tickPadding ?? theme.spacing.xs
         let end = breadth - padding
 
         func snapToPixel(_ value: CGFloat) -> CGFloat { pixelLength > 0 ? (value / pixelLength).rounded() * pixelLength : value }
@@ -119,30 +157,38 @@ public struct RulerDial: View {
             return path
         }
 
-        func drawMark(at value: Double, depth: CGFloat, role: Palette.Role, width: CGFloat = 1) {
+        func drawMark(at value: Double, depth: CGFloat, role: Palette.Role, width: CGFloat) {
             let along = snapToPixel(centerCoord + CGFloat((value - currentValue) / increment * sign) * tickSpacing)
             switch along {
             case 0...length:
                 let tickPath = segment(along: along, from: max(padding, end - depth), to: end)
                 context.stroke(tickPath, with: .color(palette[isEnabled ? role : .disabled].swiftUIColor), lineWidth: width * pixelLength)
-            default: break
+            default: ()
             }
         }
 
         let offsets = length > 0 && breadth > 0 && baseTick.isFinite ? -halfVisibleSteps...halfVisibleSteps : nil
-        offsets.map { offsets in
-            offsets.forEach { offset in
+        switch offsets {
+        case let range?:
+            range.forEach { offset in
                 let index = baseTick + Double(offset)
                 let candidate = scale.step == nil ? origin.addingProduct(index, increment) : scale.tick(at: index)
                 let major = index.truncatingRemainder(dividingBy: Double(majorTickStride)) == 0
-                candidate.flatMap { tick in tick != scale.neutralDetent?.value && (scale.boundedRange?.contains(tick) ?? tick.isFinite) ? tick : nil }.map { tick in
-                    drawMark(at: tick, depth: breadth / (major ? 2 : 4), role: major ? .secondary : .muted)
+                switch candidate {
+                case let tick? where tick != scale.neutralDetent?.value && (scale.boundedRange?.contains(tick) ?? tick.isFinite):
+                    drawMark(at: tick, depth: breadth * (major ? metrics.majorTickDepthRatio : metrics.minorTickDepthRatio), role: major ? .secondary : .muted, width: metrics.tickWidthMultiplier)
+                case .some, nil: ()
                 }
             }
+        case nil: ()
         }
-        scale.neutralDetent.map { drawMark(at: $0.value, depth: breadth, role: .accent, width: 2) }
+        switch scale.neutralDetent {
+        case let detent?: drawMark(at: detent.value, depth: breadth, role: .accent, width: metrics.detentWidthMultiplier)
+        case nil: ()
+        }
         let needlePos = snapToPixel(centerCoord)
-        let needle = segment(along: needlePos, from: padding / 2, to: breadth - padding / 2)
-        context.stroke(needle, with: .color(palette[isEnabled ? .accent : .disabled].swiftUIColor), lineWidth: 2 * pixelLength)
+        let needleInset = padding * metrics.needleInsetRatio
+        let needle = segment(along: needlePos, from: needleInset, to: breadth - needleInset)
+        context.stroke(needle, with: .color(palette[isEnabled ? .accent : .disabled].swiftUIColor), lineWidth: metrics.needleWidthMultiplier * pixelLength)
     }
 }

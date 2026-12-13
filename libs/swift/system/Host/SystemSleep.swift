@@ -1,5 +1,5 @@
+internal import CDarwin.IOMessage
 public import Darwin
-public import DarwinC.IOMessage
 internal import Dispatch
 internal import Encoding
 public import Foundation
@@ -12,7 +12,10 @@ internal import System
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct SystemSleep: Equatable, Sendable {
-    public enum Acknowledgment: Equatable, Sendable { case automatic, manual }
+    public enum Acknowledgment: Equatable, Sendable {
+        case automatic
+        case manual
+    }
 
     public struct Assertion: ~Copyable, Sendable {
         public enum Kind: Sendable {
@@ -53,6 +56,25 @@ public struct SystemSleep: Equatable, Sendable {
     }
 
     public final class PowerChange: Sendable {
+        public enum Message: Equatable, Hashable, Sendable {
+            case canSleep
+            case willNotSleep
+            case willSleep
+            case willPowerOn
+            case hasPoweredOn
+
+            fileprivate init(_ native: IOSystemPowerMessage) {
+                self =
+                    switch native {
+                    case .canSleep: .canSleep
+                    case .willNotSleep: .willNotSleep
+                    case .willSleep: .willSleep
+                    case .willPowerOn: .willPowerOn
+                    case .hasPoweredOn: .hasPoweredOn
+                    }
+            }
+        }
+
         private enum Response {
             case allow
             case veto
@@ -71,10 +93,10 @@ public struct SystemSleep: Equatable, Sendable {
             case answered(Response)
         }
 
-        public let message: IOSystemPowerMessage
+        public let message: Message
         private let acknowledgment: Mutex<State>
 
-        init(message: IOSystemPowerMessage, vetoAction: (@Sendable () -> IOReturn)? = nil, allowAction: (@Sendable () -> IOReturn)?) {
+        init(message: Message, vetoAction: (@Sendable () -> IOReturn)? = nil, allowAction: (@Sendable () -> IOReturn)?) {
             self.message = message
             acknowledgment = Mutex(allowAction.map { action in .pending(allow: action, veto: vetoAction) } ?? .informational)
         }
@@ -82,7 +104,7 @@ public struct SystemSleep: Equatable, Sendable {
         deinit {
             let allow: (@Sendable () -> IOReturn)? = acknowledgment.withLock { state in
                 switch state {
-                case let .pending(allow, _): allow
+                case .pending(let allow, _): allow
                 case .informational, .answered: nil
                 }
             }
@@ -96,9 +118,9 @@ public struct SystemSleep: Equatable, Sendable {
         private func respond(_ response: Response) throws(HostError) {
             try acknowledgment.withLock { state throws(HostError) in
                 switch (state, response) {
-                case (.informational, .allow): break
-                case let (.answered(previous), _) where previous == response: break
-                case let (.pending(allow, veto), _):
+                case (.informational, .allow): ()
+                case (.answered(let previous), _) where previous == response: ()
+                case (.pending(let allow, let veto), _):
                     let action = response == .allow ? allow : veto
                     switch action?() {
                     case kIOReturnSuccess: state = .answered(response)
@@ -151,7 +173,7 @@ private final class RootDomain: Sendable {
         case nil:
             changes.yield(.failure(HostError(.absent(.systemPowerRegistration))))
             changes.finish()
-        case .some: break
+        case .some: ()
         }
     }
 
@@ -175,13 +197,19 @@ private final class RootDomain: Sendable {
             switch (connection, unsafe port) {
             case (IO_OBJECT_NULL, _), (_, nil):
                 switch notifier {
-                case IO_OBJECT_NULL: break
+                case IO_OBJECT_NULL: ()
                 default: _ = unsafe IODeregisterForSystemPower(&notifier)
                 }
-                _ = (connection == IO_OBJECT_NULL ? nil : connection).map(IOServiceClose)
-                _ = unsafe port.map { port in unsafe IONotificationPortDestroy(port) }
+                switch connection {
+                case IO_OBJECT_NULL: ()
+                default: _ = IOServiceClose(connection)
+                }
+                switch unsafe port {
+                case let allocated?: unsafe IONotificationPortDestroy(allocated)
+                case nil: ()
+                }
                 return nil
-            case let (connection, port?):
+            case (let connection, let port?):
                 unsafe IONotificationPortSetDispatchQueue(port, receiver.queue)
                 rootDomain = RootDomain(connection: connection)
                 changes = receiver.changes
@@ -197,7 +225,9 @@ private final class RootDomain: Sendable {
         }
 
         func receive(_ rawMessage: IOMessage, _ notification: Int, acknowledgment: SystemSleep.Acknowledgment) {
-            _ = IOSystemPowerMessage(rawValue: rawMessage).map { message in
+            switch IOSystemPowerMessage(rawValue: rawMessage).map(SystemSleep.PowerChange.Message.init) {
+            case nil: ()
+            case let message?:
                 let domain = rootDomain
                 let allowAction: (@Sendable () -> IOReturn)? =
                     switch message {
@@ -211,7 +241,7 @@ private final class RootDomain: Sendable {
                     }
                 let change = SystemSleep.PowerChange(message: message, vetoAction: vetoAction, allowAction: allowAction)
                 switch acknowledgment {
-                case .manual: break
+                case .manual: ()
                 case .automatic: do throws(HostError) { try change.allow() } catch { changes.yield(.failure(error)) }
                 }
                 changes.yield(.success(change))
@@ -250,10 +280,9 @@ extension SystemSleep {
         case IO_OBJECT_NULL: throw HostError(.absent(.powerManagement))
         case let connection:
             defer { _ = IOServiceClose(connection) }
-            switch IOPMSleepSystem(connection) {
-            case kIOReturnSuccess: break
-            case let status: throw HostError(.mach(.sleepSystem, MachStatus(status)))
-            }
+            let status = IOPMSleepSystem(connection)
+            let outcome: Result<Void, HostError> = status == kIOReturnSuccess ? .success(()) : .failure(HostError(.mach(.sleepSystem, MachStatus(status))))
+            try outcome.get()
         }
     }
 

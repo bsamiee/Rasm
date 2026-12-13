@@ -1,28 +1,32 @@
 internal import AppKit
-internal import Concurrency
 internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import Foundation
+internal import Hosting
+internal import Interface
 internal import Logging
 internal import Observation
 internal import Processes
 internal import ServiceLifecycle
 internal import Subprocess
 internal import SwiftUI
-internal import Hosting
-internal import Interface
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public enum RelayApp {
-    public static func main() -> Never { AppLifecycle.main(scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400))) { [MenuBar()] } }
+    public static func main() -> Never {
+        AppLifecycle.main(
+            scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400)), services: { [MenuBar()] })
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor @Observable private final class MenuBar: Service {
     private var store: Result<AccountStore, ProcessError>?
+    private var isPresented = false
     private var signInObservedAt = Date.now
 
     private var requiresAttention: Bool {
@@ -39,14 +43,14 @@ public enum RelayApp {
     }
 
     func run() async {
-        let content = MenuBarExtraContent(store: { [self] in store }, signInObservedAt: { [self] in signInObservedAt })
         let session = StatusItemSession(
-            autosaveName: AppIdentity.current.identifier, togglesOnClick: true,
+            autosaveName: AppIdentity.current.identifier,
             presentation: { [self] in
                 let attention = requiresAttention
                 return StatusItemPresentation(artwork: .glyph(.init(resource: .mark, hasStatusDot: attention)), accessibilityValue: attention ? "Attention required" : nil)
-            }, menu: { RelayMenuItems(store: { [self] in store?[case: \.success] }) }
-        ) { content }
+            },
+            menu: { RelayMenuItems(store: { [self] in store?[case: \.success] }) },
+            content: { MenuBarExtraContent(store: { [self] in store }, isPresented: { [self] in isPresented }, signInObservedAt: { [self] in signInObservedAt }) })
         NSApplication.shared.unhideWithoutActivation()
         session.install(accessibilityLabel: "Relay")
         defer { session.tearDownSession() }
@@ -57,10 +61,13 @@ public enum RelayApp {
         case .success(let accounts): accounts.start()
         }
         await withDiscardingTaskGroup { group in
-            result[case: \.success].map { accounts in group.addTask(name: "Relay sign-in expiry") { await self.observeSignInExpiry(in: accounts) } }
+            switch result {
+            case .success(let accounts): group.addTask(name: "Relay sign-in expiry") { await self.observeSignInExpiry(in: accounts) }
+            case .failure: break
+            }
             await Observations { session.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { visible in
+                isPresented = visible
                 result[case: \.success]?.setMenuBarExtraVisible(visible)
-                content.scroll.scrollTo(.top)
             }
         }
         await withTaskCancellationShield { await result[case: \.success]?.stop() }

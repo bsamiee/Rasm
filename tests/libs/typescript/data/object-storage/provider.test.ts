@@ -119,16 +119,18 @@ it.effect.prop(
         prefixIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
     },
     Effect.fnUntraced(function* ({ paths, prefixIndex }) {
-        const keys = Array.dedupe(paths.map((segments) => segments.join('/')));
-        const prefix = Option.match(Array.get(keys, prefixIndex), {
-            onNone: () => '',
-            onSome: (key) => `${key.split('/')[0] ?? ''}/`,
-        });
-        const storageLayer = Memory.layer(Record.fromEntries(keys.map((key) => [key, key] as const))).pipe(Layer.provide(Digest.layerWebCrypto));
+        const keys = new Map(paths.map((segments) => [segments.join('/'), Array.headNonEmpty(segments)]));
+        const prefix =
+            keys
+                .values()
+                .drop(prefixIndex)
+                .map((segment) => `${segment}/`)
+                .next().value ?? '';
+        const storageLayer = Memory.layer(Record.fromIterableWith(keys.keys(), (key) => [key, key])).pipe(Layer.provide(Digest.layerWebCrypto));
         const listed = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.list({ prefix, delimiter: '/' }))).pipe(Effect.provide(storageLayer));
 
         const expected = Array.dedupe(
-            keys.flatMap((key) => {
+            keys.keys().flatMap((key) => {
                 const remainder = key.slice(prefix.length).split('/');
                 return key.startsWith(prefix) ? [remainder.length > 1 ? `${prefix}${remainder[0]}/` : key] : [];
             }),

@@ -34,8 +34,7 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
         => from plugin in IO.lift(static () => Session.PlugIn.Id)
            from bytes in IO.lift(() => JsonSerializer.SerializeToUtf8Bytes(value, Format))
            from written in Native.Call<Unit>(Key, (_, _) => {
-               fixed (byte* text = bytes)
-               {
+               fixed (byte* text = bytes) {
                    rasm_rhino_status status = NativeMethods.rasm_rhino_content_data_write((void*)content.CppPointer, plugin, Key, text, (nuint)bytes.Length);
                    GC.KeepAlive(content);
                    return status;

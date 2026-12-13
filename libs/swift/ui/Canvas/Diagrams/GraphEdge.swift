@@ -24,9 +24,7 @@ struct GraphEdgeGeometry: Equatable, Sendable {
     let clearance: CGFloat?
     let edgeStyle: GraphStyle.Edge
 
-    init(
-        start: CGPoint, end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, edgeStyle: GraphStyle.Edge = .standard
-    ) {
+    init(start: CGPoint, end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, edgeStyle: GraphStyle.Edge = .standard) {
         self.start = start
         self.end = end
         self.startEdge = startEdge

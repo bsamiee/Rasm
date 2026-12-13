@@ -30,9 +30,8 @@ cmake_path(RELATIVE_PATH oidn_libdir BASE_DIRECTORY "${CMAKE_INSTALL_LIBDIR}" OU
 add_library(rasm-denoising SHARED denoiser.mm metalfx.mm)
 target_sources(
     rasm-denoising
-    PUBLIC
-        FILE_SET HEADERS BASE_DIRS ../.. FILES denoiser.h
-        FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap Denoising.apinotes
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES denoiser.h
+    INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap Denoising.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES errors.hpp
 )
 target_link_libraries(rasm-denoising PRIVATE OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${metalfx_framework}")

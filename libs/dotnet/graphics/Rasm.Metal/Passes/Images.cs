@@ -28,24 +28,26 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
         }
     }
 
-    internal Unit Encode(MPSUnaryImageKernel kernel, MPSCommandBuffer buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps, Action<long> spend) {
+    internal Unit Encode(MPSUnaryImageKernel kernel, CommandStream buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) {
         lock (_gate) {
-            MTLRegion priorClip = kernel.ClipRect;
-            MPSOffset priorOffset = kernel.Offset;
+            bool tiled = regions.Count > 1;
+            (MTLRegion clip, MPSOffset offset) = (kernel.ClipRect, kernel.Offset);
             try {
-                foreach (MTLRegion region in regions) {
-                    spend(region.Size.Width * region.Size.Height * taps);
-                    if (regions.Count > 1)
-                        (kernel.ClipRect, kernel.Offset) = (region, new MPSOffset { X = priorOffset.X + region.Origin.X, Y = priorOffset.Y + region.Origin.Y, Z = priorOffset.Z });
+                return regions.Iter(region => {
+                    ignore(buffer.Spent(region.Size.Width * region.Size.Height * taps));
+                    if (tiled) {
+                        kernel.ClipRect = region;
+                        kernel.Offset = new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z };
+                    }
                     kernel.EncodeToCommandBuffer(buffer, source, destination);
-                }
+                });
             } finally {
-                if (regions.Count > 1)
-                    (kernel.ClipRect, kernel.Offset) = (priorClip, priorOffset);
+                if (tiled) {
+                    kernel.ClipRect = clip;
+                    kernel.Offset = offset;
+                }
             }
         }
-
-        return unit;
     }
 
     public void Dispose() {
@@ -107,9 +109,9 @@ internal static class Images {
 
         internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step)
             => from next in scope.Scratch(extent)
-            from encoded in step(prior, next)
-            from freed in IO.lift(prior.Free)
-            select next;
+               from encoded in step(prior, next)
+               from freed in IO.lift(prior.Free)
+               select next;
 
         // --- [ENCODING]
 
@@ -117,12 +119,11 @@ internal static class Images {
             => scope.Dispatch(ShaderCalls.Kernel(new PixelKernel<T>(values) { Taps = workUnits }), destination, inputs);
 
         internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L)
-            => scope.Dispatch(new KernelDispatch(typeof(Images).Assembly, entry, Parameters.Empty) { WorkUnits = workUnits }, destination, inputs);
+            => scope.Dispatch(new KernelDispatch(typeof(Images).Assembly, entry, Parameters.NoArguments) { WorkUnits = workUnits }, destination, inputs);
 
         internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long workUnits = 1L)
-            => from regions in IO.lift(CommandStream.Regions(destination.Width, destination.Height, workUnits, new MTLSize(1, 1, 1)))
-            from encoded in IO.lift(() => scope.Encoder.MpsKernels.Encode(kernel, scope.Buffer, source, destination, regions, workUnits, spent => ignore(scope.Buffer.Spent(spent))))
-            select encoded;
+            => IO.lift(CommandStream.Regions(destination.Width, destination.Height, workUnits, new MTLSize(1, 1, 1)))
+                .Map(regions => scope.Encoder.MpsKernels.Encode(kernel, scope.Buffer, source, destination, regions, workUnits));
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) => scope.Copy(source, destination, region, place, 0);
 

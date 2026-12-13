@@ -11,7 +11,7 @@ public import SwiftUI
     case warning(Text?)
     case invalid(Text?)
 
-    public var traits: (status: ValidationStatus, caption: Text?, role: Palette.Role?) {
+    var traits: (status: ValidationStatus, caption: Text?, role: Palette.Role?) {
         switch self {
         case .valid: (.valid, nil, nil)
         case .warning(let caption): (.warning, caption, .warning)
@@ -183,17 +183,23 @@ public struct FormFieldState: Equatable, Sendable {
                 return self?.state(for: id).validation.isInvalid != true
             },
             validateDraft: { [weak self] token, validation in
-                (self?.focusTargets[id]?[token] == nil ? nil : self).map { owner in
+                switch self?.focusTargets[id]?[token] == nil ? nil : self {
+                case let owner?:
                     owner.draftValidations[id, default: [:]][token] = validation == .valid ? nil : validation
                     owner.refresh([id])
+                case nil: ()
                 }
             }, attachFocus: { [weak self] token, action in self?.focusTargets[id, default: [:]][token] = action },
             detachFocus: { [weak self] token in
-                self?.focusTargets[id]?[token] = nil
-                (self?.focusTargets[id]?.isEmpty == true ? id : nil).map { self?.focusTargets[$0] = nil }
-                self?.draftValidations[id]?[token] = nil
-                (self?.draftValidations[id]?.isEmpty == true ? id : nil).map { self?.draftValidations[$0] = nil }
-                (self?.fields[id] == nil ? nil : self)?.refresh([id])
+                switch self {
+                case let owner?:
+                    owner.focusTargets[id]?[token] = nil
+                    owner.focusTargets[id] = owner.focusTargets[id]?.isEmpty == true ? nil : owner.focusTargets[id]
+                    owner.draftValidations[id]?[token] = nil
+                    owner.draftValidations[id] = owner.draftValidations[id]?.isEmpty == true ? nil : owner.draftValidations[id]
+                    (owner.fields[id] == nil ? nil : owner)?.refresh([id])
+                case nil: ()
+                }
             })
     }
 
@@ -281,9 +287,7 @@ extension View {
     public func fieldValidation<FieldID>(for id: FieldID, in form: FormController<FieldID>) -> some View {
         fieldValidation(form.visibleValidation(for: id)).environment(\.formFieldEvents, form.fieldEvents(for: id))
     }
-}
 
-extension View {
     public func fieldValidation<FieldID, Value>(for id: FieldID, in form: FormController<FieldID>, validating value: Binding<Value>, rule: FieldRule<Value>) -> some View {
         modifier(FormFieldValidationModifier(id: id, form: form, value: value, rule: rule))
     }

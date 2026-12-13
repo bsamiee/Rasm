@@ -22,7 +22,7 @@ extension PlatformOptions {
             unsafe options.preSpawnProcessConfigurator = { attributes, actions in
                 try unsafe configured?(&attributes, &actions)
                 switch flags {
-                case 0: break
+                case 0: ()
                 default: try unsafe Self.addSpawnFlags(flags, to: &attributes)
                 }
                 try descriptors.forEach { descriptor in try Self.checkSpawn(unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor.rawValue)) }
@@ -38,9 +38,7 @@ extension PlatformOptions {
     }
 
     private static func checkSpawn(_ status: Int32) throws(Errno) {
-        switch status {
-        case 0: break
-        default: throw Errno(rawValue: status)
-        }
+        let outcome: Result<Void, Errno> = status == 0 ? .success(()) : .failure(Errno(rawValue: status))
+        try outcome.get()
     }
 }

@@ -4,7 +4,7 @@
 
 #include <metal_stdlib>
 
-#include "effects/coverage_field.h"
+#include "blur/coverage_field.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"

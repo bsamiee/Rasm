@@ -121,9 +121,9 @@ public final class ScrollToken: Sendable {
             pending.request = Request(target: target, motion: motion)
         }
         let activeObservers = observers.withLock { entries in Array(entries.values) }
-        switch activeObservers.isEmpty {
-        case false: _ = Task { @MainActor in activeObservers.forEach { $0() } }
-        case true: break
+        switch activeObservers {
+        case []: break
+        case let handlers: _ = Task { @MainActor in handlers.forEach { $0() } }
         }
     }
 
@@ -235,9 +235,10 @@ private struct ScrollPrefetchModifier<Generation: Equatable & Sendable, Cursor: 
 
         let latest = next()
         let current = state.currentRequest(generation: latest.generation, cursor: latest.cursor)
-        switch !Task.isCancelled && state.canBegin(request, current: current, isLoading: isLoading()) {
-        case false: break
-        case true:
+        let admitted = !Task.isCancelled && state.canBegin(request, current: current, isLoading: isLoading()) ? request : nil
+        switch admitted {
+        case nil: break
+        case let request?:
             flight = .loading(waiting: nil)
             defer {
                 state.cancel(request)
@@ -251,9 +252,10 @@ private struct ScrollPrefetchModifier<Generation: Equatable & Sendable, Cursor: 
                 case .success: true
                 case .failure: false
                 }
-            switch !Task.isCancelled && state.complete(request, current: latest, succeeded: succeeded) {
-            case true: apply(request.cursor, result)
-            case false: break
+            let delivery = !Task.isCancelled && state.complete(request, current: latest, succeeded: succeeded) ? result : nil
+            switch delivery {
+            case let outcome?: apply(request.cursor, outcome)
+            case nil: break
             }
         }
     }

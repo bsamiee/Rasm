@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import DequeModule
 internal import Encoding
 public import Foundation
@@ -5,7 +6,6 @@ public import Foundation
 public import QuartzCore
 internal import Synchronization
 public import Tagged
-internal import Concurrency
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -64,21 +64,23 @@ struct FrameSlot: ~Copyable, Sendable {
     var argumentTables: ArgumentTablePool
     var fences: FencePool
 
-    fileprivate init(index: Int, queue: any MTL4CommandQueue, label: String) throws(RenderingError) {
+    fileprivate init(index: Int, queue: any MTL4CommandQueue, label: String, scratch: ScratchArena.Configuration) throws(RenderingError) {
         let device = queue.device
         let allocator =
             switch device.makeCommandAllocator() {
             case let allocator?: allocator
             case nil: throw .init(.unavailable(.commandAllocator(index)))
             }
+        allocator.label = "\(label).Allocator.\(index)"
         let commandBuffer =
             switch device.makeCommandBuffer() {
             case let buffer?: buffer
             case nil: throw .init(.unavailable(.commandBuffer(index)))
             }
+        commandBuffer.label = "\(label).CommandBuffer.\(index)"
         self.init(
-            index: index, owner: ObjectIdentifier(queue), allocator: allocator, commandBuffer: commandBuffer, scratch: ScratchArena(device: device), argumentTables: ArgumentTablePool(device: device),
-            fences: FencePool(device: device))
+            index: index, owner: ObjectIdentifier(queue), allocator: allocator, commandBuffer: commandBuffer, scratch: ScratchArena(device: device, configuration: scratch),
+            argumentTables: ArgumentTablePool(device: device), fences: FencePool(device: device))
     }
 
     fileprivate init(
@@ -105,6 +107,27 @@ struct FrameSlot: ~Copyable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class FrameRing: Sendable {
+    // --- [CONSTANTS]
+
+    public struct Configuration: Equatable, Sendable {
+        public var depth: RingDepth
+        public var label: String
+        public var scratch: ScratchArena.Configuration
+        public var residency: ResidencyLedger.Configuration
+
+        public static let standard = Self()
+
+        public init(
+            depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing", scratch: ScratchArena.Configuration = .standard,
+            residency: ResidencyLedger.Configuration = .standard
+        ) {
+            self.depth = depth
+            self.label = label
+            self.scratch = scratch
+            self.residency = residency
+        }
+    }
+
     // --- [STATE]
 
     private struct Feedback {
@@ -120,8 +143,10 @@ public final class FrameRing: Sendable {
     }
 
     private enum SubmissionProgress {
-        case committed, signaled
-        case awaitingSignal(Feedback), complete(Feedback)
+        case committed
+        case signaled
+        case awaitingSignal(Feedback)
+        case complete(Feedback)
 
         var isComplete: Bool {
             switch self {
@@ -143,8 +168,12 @@ public final class FrameRing: Sendable {
 
         mutating func receive(_ event: SubmissionEvent) -> NSError? {
             switch (progress, event) {
-            case (.committed, .signaled): progress = .signaled
-            case (.awaitingSignal(let feedback), .signaled): progress = .complete(feedback)
+            case (.committed, .signaled):
+                progress = .signaled
+                return nil
+            case (.awaitingSignal(let feedback), .signaled):
+                progress = .complete(feedback)
+                return nil
             case (.committed, .metalFeedback(let feedback)):
                 progress = feedback.error == nil ? .awaitingSignal(feedback) : .complete(feedback)
                 return feedback.error
@@ -156,11 +185,10 @@ public final class FrameRing: Sendable {
                 case nil:
                     reportedFeedback = feedback
                     return feedback.error
-                case .some: break
+                case .some: return nil
                 }
-            case (.signaled, .signaled), (.awaitingSignal, .metalFeedback), (.awaitingSignal, .reportedFeedback), (.complete, _): break
+            case (.signaled, .signaled), (.awaitingSignal, .metalFeedback), (.awaitingSignal, .reportedFeedback), (.complete, _): return nil
             }
-            return nil
         }
 
         func completion(faultedAt fault: GPUCommitMetrics.ID?) -> Result<Feedback, RenderingError> {
@@ -183,17 +211,21 @@ public final class FrameRing: Sendable {
     }
 
     private enum SlotOffer {
-        case available, assigned(Int, to: CapacityWaiter)
+        case available
+        case assigned(Int, to: CapacityWaiter)
 
         func resumeWaiter() {
             switch self {
             case .assigned(let index, let waiter): waiter.continuation.resume(returning: .success(index))
-            case .available: break
+            case .available: ()
             }
         }
     }
 
-    private enum SlotClaim: ~Copyable { case acquired(FrameSlot), rejected(RenderingError, returning: SlotOffer) }
+    private enum SlotClaim: ~Copyable {
+        case acquired(FrameSlot)
+        case rejected(RenderingError, returning: SlotOffer)
+    }
 
     private struct RingFault {
         var firstSubmission: GPUCommitMetrics.ID
@@ -270,15 +302,20 @@ public final class FrameRing: Sendable {
     private let completionEvent: any MTLSharedEvent
     public let residency: ResidencyLedger
     public let depth: RingDepth
+    private let trimIdleFrames: Int
     let history = FrameHistory()
     private let listener = MTLSharedEventListener()
     private let nextWaiterID = Atomic<UInt64>(0)
     private let submissions = Mutex(BarrierTracker())
     private let state: Mutex<RingState>
 
-    public init(device: any MTLDevice, depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing") throws(RenderingError) {
+    public convenience init(device: any MTLDevice, depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing") throws(RenderingError) {
+        try self.init(device: device, configuration: Configuration(depth: depth, label: label))
+    }
+
+    public init(device: any MTLDevice, configuration: Configuration) throws(RenderingError) {
         let queueDescriptor = MTL4CommandQueueDescriptor()
-        queueDescriptor.label = label
+        queueDescriptor.label = configuration.label
         let commandQueue: any MTL4CommandQueue =
             switch device {
             case let device where device.supportsFamily(.metal4):
@@ -292,10 +329,10 @@ public final class FrameRing: Sendable {
             case let event?: event
             case nil: throw .init(.unavailable(.sharedEvent))
             }
-        let residency = try ResidencyLedger(device: device, queue: commandQueue)
+        let residency = try ResidencyLedger(device: device, queue: commandQueue, configuration: configuration.residency)
         let initialSlots = try InlineArray<3, FrameSlot?> { index throws(RenderingError) in
             switch index {
-            case ..<depth.rawValue: try FrameSlot(index: index, queue: commandQueue, label: label)
+            case ..<configuration.depth.rawValue: try FrameSlot(index: index, queue: commandQueue, label: configuration.label, scratch: configuration.scratch)
             default: nil
             }
         }
@@ -303,9 +340,10 @@ public final class FrameRing: Sendable {
         self.commandQueue = commandQueue
         self.completionEvent = completionEvent
         self.residency = residency
-        self.depth = depth
-        var ringState = RingState(slots: initialSlots, availableIndices: Deque(0..<depth.rawValue))
-        ringState.inFlight.reserveCapacity(depth.rawValue)
+        self.depth = configuration.depth
+        self.trimIdleFrames = configuration.scratch.idleFrameRetention
+        var ringState = RingState(slots: initialSlots, availableIndices: Deque(0..<configuration.depth.rawValue))
+        ringState.inFlight.reserveCapacity(configuration.depth.rawValue)
         self.state = Mutex(ringState)
     }
 
@@ -345,7 +383,7 @@ public final class FrameRing: Sendable {
                 let registration = state.withLock { held in held.register(CapacityWaiter(id: waiterID, continuation: continuation), cancelled: Task.isCancelled) }
                 switch registration {
                 case let immediate?: continuation.resume(returning: immediate)
-                case nil: break
+                case nil: ()
                 }
             }
         } onCancel: {
@@ -397,7 +435,7 @@ public final class FrameRing: Sendable {
                     }
                 }
             }
-        case nil: break
+        case nil: ()
         }
     }
 
@@ -429,19 +467,19 @@ public final class FrameRing: Sendable {
     func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
         let pending = waits.filter { !$0.isSatisfied }
         switch pending.count {
-        case 0: return
-        default: break
-        }
-        let start = ContinuousClock.now
-        _ = try await pending.concurrentMap(maxConcurrent: pending.count) { [listener] wait throws(RenderingError) in
-            let expired = RenderingError(.dependencyTimedOut(wait.value))
-            switch start.advanced(by: wait.timeout) - ContinuousClock.now {
-            case _ where wait.isSatisfied: ()
-            case ...Duration.zero: throw expired
-            case let remaining:
-                let _: Void = try await Task.withTimeout(remaining, expired: expired, cancelled: .init(.cancelled), clock: ContinuousClock()) { finish in
-                    wait.event.notify(listener, atValue: wait.value) { _, _ in finish(.success(())) }
-                    return nil
+        case 0: ()
+        default:
+            let start = ContinuousClock.now
+            _ = try await pending.concurrentMap(maxConcurrent: pending.count) { [listener] wait throws(RenderingError) in
+                let expired = RenderingError(.dependencyTimedOut(wait.value))
+                switch start.advanced(by: wait.timeout) - ContinuousClock.now {
+                case _ where wait.isSatisfied: ()
+                case ...Duration.zero: throw expired
+                case let remaining:
+                    let _: Void = try await Task.withTimeout(remaining, expired: expired, cancelled: .init(.cancelled), clock: ContinuousClock()) { finish in
+                        wait.event.notify(listener, atValue: wait.value) { _, _ in finish(.success(())) }
+                        return nil
+                    }
                 }
             }
         }
@@ -512,11 +550,11 @@ public final class FrameRing: Sendable {
         defer {
             switch slotToStore.take() {
             case let rejected?: releaseUnusedSlot(rejected)
-            case nil: break
+            case nil: ()
             }
         }
         try recording.get()
-        try retentions.validateDevice(device, label: label ?? "FrameRing")
+        try retentions.validateDevice(device)
         try validate()
         let result = Deferred<Result<GPUCommitMetrics, RenderingError>>()
         let ticket: GPUCommitMetrics.ID = try state.withLock { held throws(RenderingError) in
@@ -525,7 +563,7 @@ public final class FrameRing: Sendable {
             case nil:
                 switch slotToStore.take() {
                 case .some(var slot):
-                    residency.removePersistent(slot.scratch.trimUnusedSlabs(afterIdleFrames: 60))
+                    residency.removePersistent(slot.scratch.trimUnusedSlabs(afterIdleFrames: trimIdleFrames))
                     residency.registerPersistent(slot.scratch.consumeUnregisteredBuffers())
                     residency.acquireTransient(retentions.allocations)
                     held.nextSubmissionID += 1
@@ -542,7 +580,7 @@ public final class FrameRing: Sendable {
         options.addFeedbackHandler { [self] feedback in record(.metalFeedback(Feedback(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?)), for: ticket) }
         switch drawable {
         case let drawable?: commandQueue.waitForDrawable(drawable)
-        case nil: break
+        case nil: ()
         }
         commandQueue.commit([commandBuffer], options: options)
         finished.submittedHistory.values.forEach { $0() }
@@ -553,9 +591,9 @@ public final class FrameRing: Sendable {
             switch presentation {
             case .immediate: drawable.present()
             case .afterMinimumDuration(let duration): drawable.present(afterMinimumDuration: duration)
-            case .manual: break
+            case .manual: ()
             }
-        case nil: break
+        case nil: ()
         }
         completionEvent.notify(listener, atValue: ticket.rawValue) { [weak self] _, _ in self?.record(.signaled, for: ticket) }
         return GPUSubmission(id: ticket, owner: self, result: result)
@@ -611,8 +649,8 @@ public final class FrameRing: Sendable {
             }
         }
         switch batch.rejected {
-        case let (waiters, failure)?: waiters.forEach { $0.continuation.resume(returning: .failure(failure)) }
-        case nil: break
+        case (let waiters, let failure)?: waiters.forEach { $0.continuation.resume(returning: .failure(failure)) }
+        case nil: ()
         }
         batch.completed.forEach { completion in
             let submission = completion.submission

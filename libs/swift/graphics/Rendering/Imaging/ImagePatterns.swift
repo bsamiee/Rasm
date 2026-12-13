@@ -1,7 +1,8 @@
+internal import Color
 internal import Darwin
 public import ImagingLayout
-public import ShadingLayout
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -107,7 +108,10 @@ public struct ImageHalftone: Sendable {
     public let luminance: SIMD3<Float>
     public let inks: ImageColorTable
 
-    public init(separation: Separation, pitch: Float, inks: ImageColorTable, shape: HalftoneSpot = .round, crossOnset: Float = 1, luminance: SIMD3<Float> = SIMD3(0.2126, 0.7152, 0.0722)) {
+    public init(
+        separation: Separation, pitch: Float, inks: ImageColorTable, shape: HalftoneSpot = .round, crossOnset: Float = 1,
+        luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat
+    ) {
         self.separation = separation
         self.pitch = pitch
         self.shape = shape

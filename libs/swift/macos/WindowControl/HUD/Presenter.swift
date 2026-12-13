@@ -1,16 +1,16 @@
 internal import Algorithms
-internal import Concurrency
 internal import AppKit
 internal import CasePathsCore
-internal import Interface
 internal import Color
+internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
-internal import os
+internal import Interface
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer
+internal import os
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -27,17 +27,19 @@ class GlassVariantPanel: SurfacePanelWindow {
 
     func refreshGlass() {
         contentView?.needsDisplay = true
-        _ = contentView.flatMap(Self.glass(in:)).map { glass in
+        switch contentView.flatMap(Self.glass(in:)) {
+        case let glass?:
             switch (glassVariant(), originalVariants.object(forKey: glass), glass.overlayVariant) {
-            case let (variant?, stored, original?):
+            case (let variant?, let stored, let original?):
                 originalVariants.setObject(stored ?? NSNumber(value: original), forKey: glass)
                 _ = glass.applyVariant(variant)
             case (nil, let original?, _):
                 _ = glass.applyVariant(original.intValue)
                 originalVariants.removeObject(forKey: glass)
-            default: break
+            default: ()
             }
             glass.needsDisplay = true
+        case nil: ()
         }
     }
 
@@ -103,7 +105,12 @@ final class ActiveGlassPanel: GlassVariantPanel {
     }
 
     private var bindSpace: @MainActor @Sendable (NSWindow) -> Void {
-        { [weak self] window in _ = self?.bindingFailure(for: window).map { error in self?.logger.error("\(String(describing: error), privacy: .public)") } }
+        { [weak self] window in
+            switch self?.bindingFailure(for: window) {
+            case let error?: self?.logger.error("\(String(describing: error), privacy: .public)")
+            case nil: ()
+            }
+        }
     }
 
     nonisolated init(clock: any Clock<Duration>, settings: WindowSettings.Overlays, send: @escaping @Sendable (DesktopEvent) -> Void) {
@@ -127,7 +134,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             }
         let items = captures.isEmpty ? items : proxyPaintOrder(items, on: connection)
         let canvas = items.reduce(CGRect.null) { bounds, item in bounds.union(item.proxy.bounds).union(item.proxy.targetBounds) }
-        let animation = ProxyAnimatorController(strategy: strategy, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
+        let animation = ProxyAnimatorController(strategy: strategy, style: WindowProxyPassInput(style: settings.proxy), captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
         let animationResult = await Result { () async throws(WindowServerError) in
             try await WindowServerError.catching {
                 try await policy.timings(clock: self.clock).prefix(while: { !items.isEmpty && !$0.isFinal }).forEach { timing in
@@ -155,24 +162,33 @@ final class ActiveGlassPanel: GlassVariantPanel {
             let windows = managedPanels.allObjects.filter(\.isVisible)
             let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }.filter { $0 != kCGNullWindowID }
             let rejected: WindowServerError? = ids.isEmpty || replacement.bind(ids) ? nil : .init(.refused)
-            _ = try rejected.map { error throws(WindowServerError) in
+            switch rejected {
+            case let error?:
                 let rollback: WindowServerError? = lockScreen?.bind(ids) == false ? .init(.refused) : nil
-                throw rollback.map { failure in .init(.attempts([error, failure])) } ?? error
+                throw rollback.map { failure in WindowServerError(.attempts([error, failure])) } ?? error
+            case nil: ()
             }
             lockScreen = consume replacement
-        case _?: break
+        case _?: ()
         case nil: lockScreen = nil
         }
         let previous = exchange(&settings, with: next)
         switch (previous.glassVariant != next.glassVariant, previous.forcesActiveAppearance != next.forcesActiveAppearance) {
-        case (false, false): break
+        case (false, false): ()
         default: managedPanels.allObjects.forEach { $0.refreshGlass() }
         }
-        _ = (previous.radial == next.radial ? nil : next.radial).map(radial.configure)
-        _ = (previous.zones == next.zones ? nil : next.zones).map { configuration in zonePreview.configuration = configuration }
-        switch Result(catching: { () throws(WindowServerError) in _ = try (previous.focusBorder == next.focusBorder ? nil : next.focusBorder).map(focusBorder.configure) }) {
-        case .success: break
-        case .failure(let error): logger.error("\(String(describing: error), privacy: .public)")
+        switch previous.radial == next.radial {
+        case true: ()
+        case false: radial.configure(next.radial)
+        }
+        switch previous.zones == next.zones {
+        case true: ()
+        case false: zonePreview.configuration = next.zones
+        }
+        switch previous.focusBorder == next.focusBorder {
+        case true: ()
+        case false:
+            do throws(WindowServerError) { try focusBorder.configure(next.focusBorder) } catch { logger.error("\(String(describing: error), privacy: .public)") }
         }
     }
 
@@ -185,7 +201,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     private func bindingFailure(for window: NSWindow) -> WindowServerError? {
         switch (lockScreen?.spaceID, window.windowNumber) {
-        case (let space?, 1...) where lockScreen?.bind(window) == false: .init(.refused)
+        case (.some, 1...) where lockScreen?.bind(window) == false: .init(.refused)
         default: nil
         }
     }
@@ -206,7 +222,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         lockScreen = nil
     }
 
-    func presentSwitcherActivationFailure(_ failure: ControlError, session: UInt64, on displayID: DisplayFrame.ID?, for duration: Duration, clearance: MenuBarClearance?) {
+    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: DisplayFrame.ID?, for duration: Duration, clearance: MenuBarClearance?) {
         let detail: String? =
             switch (failure.reason, failure.reason[case: \.windowServer]?.reason) {
             case _ where latestSwitcherSession != session: nil
@@ -214,7 +230,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
             case (.windowNotFound, _), (_, .absent), (_, .noSuchProcess): String(localized: "The selected target is no longer available.")
             default: failure.localizedDescription
             }
-        _ = detail.map { subtitle in flash(FlashToast(title: String(localized: "Couldn’t switch"), subtitle: subtitle), on: displayID, for: duration, clearance: clearance, switcherSession: session) }
+        switch detail {
+        case let subtitle?: flash(FlashToast(title: String(localized: "Couldn’t switch"), subtitle: subtitle), on: displayID, for: duration, clearance: clearance, switcherSession: session)
+        case nil: ()
+        }
     }
 
     func perform(_ effect: DesktopEffect, policy: DesktopPolicy, connection: ServerConnection, accent: PerceptualColor? = nil, clearance: MenuBarClearance? = nil) throws(WindowServerError) {
@@ -231,17 +250,17 @@ final class ActiveGlassPanel: GlassVariantPanel {
             latestSwitcherSession = state.id
             switch toastSwitcherSession {
             case let session? where session != state.id: dismissToast()
-            default: break
+            default: ()
             }
-            let view = SwitcherPanelView(state: state, policy: policy, capture: CaptureService(connection: connection), send: send)
+            let view = SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, capture: CaptureService(connection: connection), send: send)
             switcher.updateContent(view)
             switch switcherPresentation {
-            case let current? where current == (state.id, policy.switcherColumns, state.displayID): break
+            case let current? where current == (state.id, policy.switcherColumns, state.displayID): ()
             default:
                 switcherPresentation = (state.id, policy.switcherColumns, state.displayID)
                 switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
                 let screen = NSScreen.screens.first { $0.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
-                let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns)
+                let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
                 switcher.show(at: .center(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
             }
         case .hideSwitcher:

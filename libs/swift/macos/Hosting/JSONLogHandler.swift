@@ -13,7 +13,11 @@ package import os
 
 private struct LogRecord: Encodable {
     private enum CodingKeys: String, CodingKey {
-        case timestamp, body, scope, attributes, resource
+        case timestamp
+        case body
+        case scope
+        case attributes
+        case resource
         case severityText = "severity_text"
         case severityNumber = "severity_number"
         case traceID = "trace_id"
@@ -72,6 +76,29 @@ package struct UnifiedLogSink: Sendable {
 }
 
 package struct JSONLogHandler: LogHandler {
+    // --- [CONFIGURATION]
+
+    package struct Configuration: Equatable, Sendable {
+        package static let defaultRedactionMarker = "<private>"
+
+        package var redactionMarker: String
+        package var sourceLocationMinimumLevel: Logging.Logger.Level
+        package var backtraceMinimumLevel: Logging.Logger.Level
+        package var errorMaximumCauseDepth: Int
+
+        package init(
+            redactionMarker: String = Self.defaultRedactionMarker,
+            sourceLocationMinimumLevel: Logging.Logger.Level = .warning,
+            backtraceMinimumLevel: Logging.Logger.Level = .error,
+            errorMaximumCauseDepth: Int = 2
+        ) {
+            self.redactionMarker = redactionMarker
+            self.sourceLocationMinimumLevel = sourceLocationMinimumLevel
+            self.backtraceMinimumLevel = backtraceMinimumLevel
+            self.errorMaximumCauseDepth = max(0, errorMaximumCauseDepth)
+        }
+    }
+
     // --- [STATE]
 
     package var metadata: Logging.Logger.Metadata = [:] { didSet { terminal?.metadata = metadata } }
@@ -85,14 +112,15 @@ package struct JSONLogHandler: LogHandler {
     private let filter: LogFilter
     private let resource: [String: LogRecord.Attribute]
     private let trace: OTel.Configuration.LoggingMetadataProviderConfiguration
+    private let configuration: Configuration
     private let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
 
     package init(
         label: String, to sinks: (file: RotatingFile?, export: any LogHandler?, terminal: any LogHandler?), filter: LogFilter, resource: Logging.Logger.Metadata,
-        trace: OTel.Configuration.LoggingMetadataProviderConfiguration, metadataProvider: Logging.Logger.MetadataProvider? = nil,
+        trace: OTel.Configuration.LoggingMetadataProviderConfiguration, metadataProvider: Logging.Logger.MetadataProvider? = nil, configuration: Configuration = .init(),
         unifiedLog: @Sendable (_ subsystem: String?, _ category: String) -> UnifiedLogSink = UnifiedLogSink.system
     ) {
-        (scope, (file, export, terminal), self.filter, self.trace, self.metadataProvider) = (label, sinks, filter, trace, metadataProvider)
+        (scope, (file, export, terminal), self.filter, self.trace, self.metadataProvider, self.configuration) = (label, sinks, filter, trace, metadataProvider, configuration)
         self.resource = resource.mapValues(LogRecord.Attribute.init)
         unified = unifiedLog(resource[OTelAttribute.service.name]?.description, label)
     }
@@ -115,20 +143,32 @@ package struct JSONLogHandler: LogHandler {
     package func log(event: LogEvent) {
         let system = unified.isEnabled(event.level.logType) ? unified : nil
         let stored = (level ?? filter.level(for: scope)) <= event.level ? event : nil
-        _ = (system == nil && stored == nil ? nil : event).map { event in
-            let attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes].reduce(into: metadata) { merged, next in merged.merge(next) { _, last in last } }
-            _ = system.map { unified in
-                let fields = attributes.sorted { first, second in first.key < second.key }.reduce(into: (visible: "", masked: "")) { fields, field in
-                    let text = " \(field.key)=\(field.value)"
-                    switch LogPrivacy.of(field.value) {
-                    case .public: fields.visible += text
-                    case .private: fields.masked += text
+        let emit: (() -> Void)? =
+            switch (system, stored) {
+            case (nil, nil): nil
+            case (let system, let stored):
+                {
+                    let attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes(configuration: configuration)].reduce(into: metadata) { merged, next in
+                        merged.merge(next) { _, last in last }
                     }
+                    let writeUnified: (() -> Void)? = system.map { unified in
+                        {
+                            let fields = attributes.sorted { first, second in first.key < second.key }.reduce(into: (visible: "", masked: "")) { fields, field in
+                                let text = " \(field.key)=\(field.value)"
+                                switch LogPrivacy.of(field.value) {
+                                case .public: fields.visible += text
+                                case .private: fields.masked += text
+                                }
+                            }
+                            unified.write(event.level.logType, event.message.description, fields.visible, fields.masked)
+                        }
+                    }
+                    let writeStored: (() -> Void)? = stored.map { event in { record(event, attributes: attributes, at: .now) } }
+                    writeUnified?()
+                    writeStored?()
                 }
-                unified.write(event.level.logType, event.message.description, fields.visible, fields.masked)
             }
-            _ = stored.map { event in record(event, attributes: attributes, at: .now) }
-        }
+        emit?()
     }
 
     private func record(_ event: LogEvent, attributes: consuming Logging.Logger.Metadata, at now: Date) {
@@ -137,13 +177,16 @@ package struct JSONLogHandler: LogHandler {
             traceID: attributes.removeValue(forKey: trace.traceIDKey).map(LogRecord.Attribute.init), spanID: attributes.removeValue(forKey: trace.spanIDKey).map(LogRecord.Attribute.init),
             traceFlags: attributes.removeValue(forKey: trace.traceFlagsKey).map(LogRecord.Attribute.init), attributes: attributes.isEmpty ? nil : attributes.mapValues(LogRecord.Attribute.init),
             resource: resource)
-        _ = terminal.flatMap { sink in sink.logLevel <= event.level ? sink : nil }.map { sink in sink.log(event: event) }
-        _ = export.flatMap { sink in sink.logLevel <= event.level ? sink : nil }.map { sink in
-            var exported = event
-            exported.error = nil
-            exported.metadata = attributes.mapValues { value in LogPrivacy.of(value) == .public ? value : "<private>" }
-            sink.log(event: exported)
+        terminal.flatMap { sink in sink.logLevel <= event.level ? sink : nil }?.log(event: event)
+        let exportAction: (() -> Void)? = export.flatMap { sink in sink.logLevel <= event.level ? sink : nil }.map { sink in
+            {
+                var exported = event
+                exported.error = nil
+                exported.metadata = attributes.mapValues { value in LogPrivacy.of(value) == .public ? value : .string(configuration.redactionMarker) }
+                sink.log(event: exported)
+            }
         }
+        exportAction?()
         let reported = file?.failure != nil
         do {
             let line = try JSONLines.encode(FiniteFloatEncoder(record), using: encoder)
@@ -152,12 +195,8 @@ package struct JSONLogHandler: LogHandler {
             case nil: try FileDescriptor.standardError.writeAll(line)
             }
         } catch {
-            let fallback = reported ? nil : StreamLogHandler.standardError(label: scope)
-            _ = fallback.map { sink in
-                sink.log(
-                    event: LogEvent(level: .error, message: "Log record append failed", error: error, metadata: nil, source: event.source, file: event.file, function: event.function, line: event.line)
-                )
-            }
+            (reported ? nil : StreamLogHandler.standardError(label: scope))?.log(
+                event: LogEvent(level: .error, message: "Log record append failed", error: error, metadata: nil, source: event.source, file: event.file, function: event.function, line: event.line))
         }
     }
 }
@@ -209,17 +248,17 @@ extension LogEvent {
         } catch { return ["Backtrace capture failed: \(error)"] }
     }
 
-    var attributes: Logging.Logger.Metadata {
+    func attributes(configuration: JSONLogHandler.Configuration = .init()) -> Logging.Logger.Metadata {
         let location: Logging.Logger.Metadata =
-            level >= .warning
+            level >= configuration.sourceLocationMinimumLevel
             ? [
                 OTelAttribute.code.file.path: .attributed(file, attributes: [LogPrivacy.public]), OTelAttribute.code.function.name: .attributed(function, attributes: [LogPrivacy.public]),
                 OTelAttribute.code.line.number: .stringConvertible(line)
             ] : [:]
         return error.map { error in
-            let nodes = EncodedError(error: error).diagnosticCauses
+            let nodes = EncodedError(error: error, maximumDepth: configuration.errorMaximumCauseDepth).diagnosticCauses
             let causes = nodes.dropFirst().map { node in "Caused by \(node.bridged.domain) \(node.bridged.code): \(node.bridged.localizedDescription)" }
-            let stack = causes + (level >= .error ? backtraceDescriptions() : [])
+            let stack = causes + (level >= configuration.backtraceMinimumLevel ? backtraceDescriptions() : [])
             let exception: [String: Logging.Logger.MetadataValue?] = [
                 OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
                 OTelAttribute.exception.message: .attributed(

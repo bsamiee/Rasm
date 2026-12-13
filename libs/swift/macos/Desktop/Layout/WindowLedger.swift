@@ -50,7 +50,7 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     public consuming func recording(_ frame: CGRect, previousFrame: CGRect?, for windowID: WindowID, in display: DisplayFrame) -> Self {
         switch previousFrame {
-        case let previous? where previous == frame: break
+        case let previous? where previous == frame: ()
         case .some, nil:
             entries[windowID, default: LedgerEntry(initialFrame: previousFrame ?? frame, initialDisplayBounds: display.usableBounds, lastAppliedFrame: frame)].record(
                 frame, after: previousFrame, keeping: undoDepth)
@@ -75,7 +75,7 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         switch (pending != previous && pending?.lastAppliedFrame == requested, applied) {
         case (true, let actual?) where actual != previousFrame: entries[windowID]?.lastAppliedFrame = actual
         case (true, _): entries[windowID] = previous
-        case (false, _): break
+        case (false, _): ()
         }
     }
 
@@ -95,8 +95,15 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
 }
 
 extension WindowLedger: Codable where WindowID: Codable {
-    private enum CodingKeys: String, CodingKey { case entries, undoDepth, policy }
-    private enum PolicyKey: String, CodingKey { case maxUndoDepth }
+    private enum CodingKeys: String, CodingKey {
+        case entries
+        case undoDepth
+        case policy
+    }
+
+    private enum PolicyKey: String, CodingKey {
+        case maxUndoDepth
+    }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }

@@ -68,8 +68,7 @@ public sealed partial class OutputDepth {
 
     private static void Packed(ReadOnlySpan<float> codes, Span<byte> destination, int bits) {
         (ulong held, int filled, int at) = (0UL, 0, 0);
-        foreach (float code in codes)
-        {
+        foreach (float code in codes) {
             (ulong word, int pending) = ((held << bits) | ulong.CreateSaturating(code), filled + bits);
             BinaryPrimitives.WriteUInt16BigEndian(destination[at..], (ushort)(((word << 16) >> pending) & ushort.MaxValue));
             (held, filled, at) = (word, pending & 7, at + (pending >> 3));

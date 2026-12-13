@@ -152,7 +152,7 @@ package struct ProcessSerial: Hashable, Sendable {
 
     package static func fromLaunchNotification(_ userInfo: [AnyHashable: Any]?) -> Self? {
         switch (userInfo?["NSApplicationProcessSerialNumberHigh"] as? UInt32, userInfo?["NSApplicationProcessSerialNumberLow"] as? UInt32) {
-        case let (high?, low?): Self(ProcessSerialNumber(highLongOfPSN: high, lowLongOfPSN: low))
+        case (let high?, let low?): Self(ProcessSerialNumber(highLongOfPSN: high, lowLongOfPSN: low))
         case (nil, _), (_, nil): nil
         }
     }
@@ -177,7 +177,7 @@ package struct ProcessSerial: Hashable, Sendable {
             switch unsafe read(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
             case nil: throw WindowServerError(.unanswered)
             case let listed as [AnyObject]: listed.count
-            case let other?: throw WindowServerError(.refused)
+            case _?: throw WindowServerError(.refused)
             }
         }
     }
@@ -226,7 +226,7 @@ package struct ProcessSerial: Hashable, Sendable {
     package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) {
         let record =
             switch (CGEventField.windowNumber, CGEventField.compoundSubtype, active ? CGEventType.appKitDefined : CGEventType.dockControl, CGEvent(source: nil)) {
-            case let (window?, subtype?, type?, event?): (window: window, subtype: subtype, type: type, event: event)
+            case (let window?, let subtype?, let type?, let event?): (window: window, subtype: subtype, type: type, event: event)
             case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw WindowServerError(.absent)
             }
         let values: [(field: CGEventField, value: Int64)] = [(record.subtype, active ? 1 : 0), (.eventSourceUnixProcessID, Int64(receiver)), (record.window, Int64(windowID))]
@@ -361,8 +361,8 @@ enum SkyLightRegistry {
     private static let notify: @Sendable @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, Int32) -> Void = { raw, data, length, context, _ in
         let delivery: (@Sendable () -> Void)? =
             switch (unsafe handlers[context], notificationKinds[raw]) {
-            case let (handler?, .missionControlStateChanged?): handler.missionControl
-            case let (handler?, notification?):
+            case (let handler?, .missionControlStateChanged?): handler.missionControl
+            case (let handler?, let notification?):
                 unsafe WindowServerEvent.decoded(notification, RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)))).map {
                     (event: WindowServerEvent) -> @Sendable () -> Void in { handler.event(event) }
                 }
@@ -376,7 +376,7 @@ enum SkyLightRegistry {
     ) throws(WindowServerError) -> @Sendable () -> Void {
         let operations: (register: SLSConnectionNotifyProcRegistration, remove: SLSConnectionNotifyProcRegistration) =
             switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
-            case let (register?, remove?): unsafe (register, remove)
+            case (let register?, let remove?): unsafe (register, remove)
             case (nil, _), (_, nil): throw .init(.absent)
             }
         let registration = handlers.register(handler)
@@ -389,7 +389,7 @@ enum SkyLightRegistry {
             registration.cancel()
             installed.forEach { kind in _ = unsafe operations.remove(connection, notify, kind.nativeCode, registration.context) }
         }
-        return try refusal.map { _, kind, status throws(WindowServerError) -> @Sendable () -> Void in
+        return try refusal.map { _, _, status throws(WindowServerError) -> @Sendable () -> Void in
             stop()
             throw .init(status)
         } ?? stop
@@ -400,7 +400,11 @@ enum SkyLightRegistry {
     static func exposeShieldVisible(on connection: Int32) -> Bool {
         let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
         let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
-        let displays = (try? Display.ids(.online).map(CGDisplayBounds)) ?? []
+        let displays: [CGRect] =
+            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(CGDisplayBounds) }) {
+            case .success(let bounds): bounds
+            case .failure: []
+            }
         return !(dock.isEmpty && windowManager.isEmpty)
             && windows([], reading: [.title], on: connection)?.contains { record in
                 (windowManager.contains(record.ownerPID) && record.level == CGWindowLevelForKey(.utilityWindow) && !record.tags.contains(.hidden)
@@ -451,20 +455,32 @@ private struct OwnedConnection: ~Copyable {
     deinit { release(id) }
 }
 
-private final class ServerTransaction {
-    var operations: [WindowTransactionOperation] = []
-    var synchronous: Bool
+private final class ServerTransaction: Sendable {
+    private struct State: Sendable {
+        var operations: [WindowTransactionOperation] = []
+        var synchronous: Bool
+    }
 
-    init(synchronous: Bool) { self.synchronous = synchronous }
+    private let state: Mutex<State>
+
+    init(synchronous: Bool) { state = Mutex(State(synchronous: synchronous)) }
 
     func stage(_ operations: [WindowTransactionOperation], synchronous: Bool) {
-        self.operations.append(contentsOf: operations)
-        self.synchronous = self.synchronous || synchronous
+        state.withLock { held in
+            held.operations.append(contentsOf: operations)
+            held.synchronous = held.synchronous || synchronous
+        }
+    }
+
+    func snapshot() -> (operations: [WindowTransactionOperation], synchronous: Bool) {
+        state.withLock { held in (held.operations, held.synchronous) }
     }
 }
 
 public final class ServerConnection: Sendable {
     // --- [STATE]
+
+    @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
 
     private struct State {
         var observed: Set<CGWindowID> = []
@@ -476,8 +492,7 @@ public final class ServerConnection: Sendable {
     let transport: ServerTransport
     let windowAccess: AXWindowAccess
     let frameWriter: FrameWriter
-    private let transactionKey = UUID()
-    private let eventThread = DedicatedRunLoopThread(name: "WindowServer.notifications")
+    private let eventThread: DedicatedRunLoopThread
     private let state = Mutex(State())
     private let queryConnection: Mutex<OwnedConnection>
     private let eventConnection: OwnedConnection
@@ -492,8 +507,9 @@ public final class ServerConnection: Sendable {
 
     public convenience init() throws(WindowServerError) { try self.init(transport: .live) }
 
-    package init(transport: ServerTransport) throws(WindowServerError) {
+    package init(transport: ServerTransport, eventThread: DedicatedRunLoopThread = RunLoopPool.notifications) throws(WindowServerError) {
         self.transport = transport
+        self.eventThread = eventThread
         let mainConnection = try transport.mainConnectionID()
         let access = AXWindowAccess.live(in: ProcessAXWorkerPool(connectionID: mainConnection))
         sharedConnectionID = mainConnection
@@ -501,7 +517,9 @@ public final class ServerConnection: Sendable {
         frameWriter = FrameWriter(accessor: access, policy: FrameWritePolicy(verifyReadBack: true))
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
         eventConnection = OwnedConnection(
-            id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })
+            id: try eventThread.runLoop.run(transport.openConnection),
+            release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } }
+        )
     }
 
     deinit {
@@ -527,24 +545,23 @@ public final class ServerConnection: Sendable {
     // --- [TRANSACTIONS]
 
     package func withTransaction<Value>(synchronous: Bool = false, _ body: () throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
-        let thread = Thread.current.threadDictionary
-        let parent = thread[transactionKey] as? ServerTransaction
+        let key = ObjectIdentifier(self)
+        let parent = Self.activeTransactions[key]
         let scope = ServerTransaction(synchronous: synchronous)
-        let result = try { () throws(WindowServerError) in
-            thread[transactionKey] = scope
-            defer { thread[transactionKey] = parent }
-            return try body()
-        }()
-        switch (parent, scope.operations.isEmpty) {
-        case let (parent?, _): parent.stage(scope.operations, synchronous: scope.synchronous)
-        case (nil, false): try transport.applyTransaction(scope.operations, sharedConnectionID, scope.synchronous)
+        var scoped = Self.activeTransactions
+        scoped[key] = scope
+        let result = try Self.$activeTransactions.withValue(scoped, operation: body)
+        let staged = scope.snapshot()
+        switch (parent, staged.operations.isEmpty) {
+        case (let parent?, _): parent.stage(staged.operations, synchronous: staged.synchronous)
+        case (nil, false): try transport.applyTransaction(staged.operations, sharedConnectionID, staged.synchronous)
         case (nil, true): ()
         }
         return result
     }
 
     package func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
-        switch (operations.isEmpty, Thread.current.threadDictionary[transactionKey] as? ServerTransaction) {
+        switch (operations.isEmpty, Self.activeTransactions[ObjectIdentifier(self)]) {
         case (true, _): ()
         case (false, let scope?): scope.stage(operations, synchronous: synchronous)
         case (false, nil): try transport.applyTransaction(operations, sharedConnectionID, synchronous)
@@ -611,10 +628,12 @@ public final class ServerConnection: Sendable {
 
     private func deliver(to continuation: AsyncThrowingStream<WindowServerEvent, any Error>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
         eventThread.runLoop.perform { [weak owner = self] in
-            _ = owner.map { server in
+            switch owner {
+            case let server?:
                 let decoded = event(server)
                 server.recordNotificationState(decoded)
-                return continuation.yield(decoded)
+                _ = continuation.yield(decoded)
+            case nil: ()
             }
         }
     }

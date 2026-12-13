@@ -18,7 +18,11 @@ private struct MarkdownNode: Identifiable, Sendable {
     let children: [Self]
 
     @concurrent static func parse(_ source: String) async -> [Self] {
-        let text = (try? AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(source)
+        let text: AttributedString =
+            switch Result(catching: { try AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible)) }) {
+            case .success(let parsed): parsed
+            case .failure: AttributedString(source)
+            }
         return nodes(text.runs[\.presentationIntent].map { intent, range in (path: (intent?.components ?? [])[...], text: text[range]) })
     }
 
@@ -52,6 +56,7 @@ public struct MarkdownView: View {
     private let highlight: (String?, String) -> CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
+    @Environment(\.editorMetrics) private var metrics
     @Environment(\.syntaxTheme) private var syntaxTheme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -67,8 +72,10 @@ public struct MarkdownView: View {
             theme.typography.body
         ).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: EditorDocument.Content.source(source)) {
             let parsed = await MarkdownNode.parse(source)
-            let current = Task.isCancelled ? nil : parsed
-            current.map { nodes = $0 }
+            switch Task.isCancelled ? nil : parsed {
+            case let current?: nodes = current
+            case nil: break
+            }
         }
     }
 }
@@ -80,6 +87,7 @@ private struct MarkdownNodesView: View {
     let highlight: (String?, String) -> CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
+    @Environment(\.editorMetrics) private var metrics
 
     var body: some View { LazyVStack(alignment: .leading, spacing: spacing) { ForEach(nodes) { node in content(node) } } }
 
@@ -94,7 +102,7 @@ private struct MarkdownNodesView: View {
 
         case .blockQuote:
             HStack(alignment: .top, spacing: theme.spacing.sm) {
-                Capsule().fill(theme.colors.accent).frame(width: 3)
+                Capsule().fill(theme.colors.accent).frame(width: metrics.blockquoteBarWidth)
                 Self(nodes: node.children, spacing: theme.spacing.xs, syntax: syntax, highlight: highlight).foregroundStyle(theme.colors.secondary)
             }.padding(.vertical, theme.spacing.xxs)
 
@@ -141,11 +149,17 @@ private struct MarkdownCodeBlockView: View {
     let snapshot: CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
+    @Environment(\.editorMetrics) private var metrics
 
     var body: some View {
         let shape = theme.surfaceShape(.control)
         let spans = snapshot.flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil } ?? []
-        let text = spans.reduce(into: AttributedString(code)) { text, span in Range(span.range, in: text).map { range in text[range].foregroundColor = syntax[span.role].swiftUIColor } }
+        let text = spans.reduce(into: AttributedString(code)) { text, span in
+            switch Range(span.range, in: text) {
+            case let range?: text[range].foregroundColor = syntax[span.role].swiftUIColor
+            case nil: break
+            }
+        }
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {

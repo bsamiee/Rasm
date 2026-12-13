@@ -61,7 +61,7 @@ it('percent-encodes the HTTP spec Unicode vector and decodes quoted headers case
     const { headers } = Result.getOrThrow(ProtocolBinding.http.encode(enriched));
     assert.strictEqual(headers['ce-subject'], 'Euro%20%E2%82%AC%20%F0%9F%98%80');
     assert.strictEqual(headers['ce-note'], '50%25%20%22off%22');
-    const decoded = Result.getOrThrow(ProtocolBinding.http.decode({ ...binaryHeaders, 'CE-SUBJECT': '"Euro%20%e2%82%ac%20%f0%9f%98%80"', 'ce-note': String.raw`"50%25 \"off\""` }));
+    const decoded = Result.getOrThrow(ProtocolBinding.http.decode({ ...binaryHeaders, 'CE-SUBJECT': '\t "Euro%20%e2%82%ac%20%f0%9f%98%80" \t', 'ce-note': String.raw`"50%25 \"off\""` }));
     assert.strictEqual(decoded.subject, 'Euro € 😀');
     assert.deepStrictEqual(decoded.extensions, { note: '50% "off"' });
 });
@@ -69,6 +69,7 @@ it('percent-encodes the HTTP spec Unicode vector and decodes quoted headers case
 it.each([
     { header: 'ce-subject', value: '%ZZ', subject: 'subject' },
     { header: 'ce-subject', value: '"unclosed', subject: 'subject' },
+    { header: 'ce-subject', value: ' \t"unclosed', subject: 'subject' },
     { header: 'ce-datacontenttype', value: 'application/json', subject: 'ce-datacontenttype' },
 ])('rejects malformed HTTP attribute $header $value with its field name', ({ header, value, subject }) => {
     const error = ProtocolBinding.http.decode({ ...binaryHeaders, [header]: value }).pipe(Result.getFailure, Option.getOrThrow);

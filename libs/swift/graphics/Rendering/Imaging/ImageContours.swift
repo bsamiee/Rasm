@@ -5,7 +5,10 @@ public import ImagingLayout
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum ImageEdges: Sendable {
-    public enum Magnitude: Sendable { case maximum, rootSumOfSquares }
+    public enum Magnitude: Sendable {
+        case maximum
+        case rootSumOfSquares
+    }
 
     public static func response(of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source], target)
@@ -17,19 +20,19 @@ public enum ImageEdges: Sendable {
             }
         let resolved = EdgeResponseParameters(strongest: strongest, gain: gain)
         switch (operators.first, UInt32(exactly: operators.count)) {
-        case let (first?, count?) where first.fitsTile && operators.dropFirst().allSatisfy(first.sharesWindow):
+        case (let first?, let count?) where first.fitsTile && operators.dropFirst().allSatisfy(first.sharesWindow):
             let record = ConvolutionEdgeParameters(window: first.window, response: resolved, count: count)
             return [try ImageConvolution.sweep("convolution_edges_tiled", record, weights: operators.flatMap(\.weights), tiled: true, from: source, into: target)]
-        default: break
+        default:
+            let response = try ImageGPU.surface(target)
+            let totals = try [ImageGPU.surface(target), ImageGPU.surface(target)]
+            let stages = try operators.enumerated().map { index, operation throws(RenderingError) in
+                let record = EdgeFoldParameters(strongest: strongest, first: index == 0 ? 1 : 0)
+                let prior = index == 0 ? response : totals[(index - 1) % 2]
+                return [try operation.pass(from: source, into: response), ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
+            }
+            return stages.flatMap(\.self) + [ImageGPU.kernel("edge_response", into: target, reading: [totals[(stages.count - 1) % 2]], buffers: [.value(resolved)])]
         }
-        let response = try ImageGPU.surface(target)
-        let totals = try [ImageGPU.surface(target), ImageGPU.surface(target)]
-        let stages = try operators.enumerated().map { index, operation throws(RenderingError) in
-            let record = EdgeFoldParameters(strongest: strongest, first: index == 0 ? 1 : 0)
-            let prior = index == 0 ? response : totals[(index - 1) % 2]
-            return [try operation.pass(from: source, into: response), ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
-        }
-        return stages.flatMap(\.self) + [ImageGPU.kernel("edge_response", into: target, reading: [totals[(stages.count - 1) % 2]], buffers: [.value(resolved)])]
     }
 
     public static func lines(

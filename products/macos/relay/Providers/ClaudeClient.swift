@@ -156,7 +156,7 @@ actor ClaudeClient {
             case .signedOut, .unidentified: try active.identity()
             }
         switch (account, lastCredential) {
-        case let (account?, saved?) where saved.identity.isSameAccount(as: account.identity) && identity.map(saved.identity.isSameAccount(as:)) != true:
+        case (let account?, let saved?) where saved.identity.isSameAccount(as: account.identity) && identity.map(saved.identity.isSameAccount(as:)) != true:
             let store = privateStore(account.id)
             let written = try await ClaudeCredentialStore.withLock(directories: [store.directory]) { () async throws(AccountError) -> Bool in
                 let item = try await store.readItem()

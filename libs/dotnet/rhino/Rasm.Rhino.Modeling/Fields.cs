@@ -12,10 +12,10 @@ public static class ScalarFields {
 
     public static Fin<ScalarField.Moved> Solid(Box box)
         => from valid in Fault.Unless(box.IsValid, RhinoReason.Invalid, box)
-        from extent in Bounds.Validated(new(box.X.Min, box.Y.Min, box.Z.Min), new(box.X.Max, box.Y.Max, box.Z.Max))
-        from map in Transform.PlaneToPlane(Plane.WorldXY, box.Plane).ToAffine()
-        from moved in ScalarField.Moved.Of(new ScalarField.Box(extent), map, RhinoMath.ZeroTolerance)
-        select moved;
+           from extent in Bounds.Validated(new(box.X.Min, box.Y.Min, box.Z.Min), new(box.X.Max, box.Y.Max, box.Z.Max))
+           from map in Transform.PlaneToPlane(Plane.WorldXY, box.Plane).ToAffine()
+           from moved in ScalarField.Moved.Of(new ScalarField.Box(extent), map, RhinoMath.ZeroTolerance)
+           select moved;
 
     public static Fin<ScalarField> Distance(GeometryBase source)
         => source.GetBoundingBox(accurate: true).ToBounds().Map(ScalarField (bounds) => new ScalarField.Measured(point => Unsigned(source, point.ToPoint3d()), bounds));
@@ -45,19 +45,19 @@ public static class ScalarFields {
 
     public static IO<Mesh> Isosurface(ScalarField field, int resolution, int rootFindingSteps, Option<BoundingBox> box = default)
         => from grid in IO.lift(() =>
+            from sized in Fault.Unless(resolution > 0 && resolution < int.MaxValue - 2 && rootFindingSteps > 0, RhinoReason.OutOfRange, (resolution, rootFindingSteps))
             from found in Conversions.Required(box.Map(given => (Box: given, Resolution: resolution))
                 | field.Bounds.Bind(bounds => bounds.Inflated(bounds.ToBoundingBox().Diagonal.MinimumCoordinate / resolution).ToOption()).Map(inflated => (Box: inflated.ToBoundingBox(), Resolution: resolution + 2)))
             from valid in Fault.Unless(found.Box.IsValid && found.Box.IsDegenerate(0d) is 0, RhinoReason.Invalid, found.Box)
             select found)
-        from failed in IO.lift(static () => Atom(value: false))
-        from meshed in IO.lift(() => Mesh.CreateFromIsosurface(point => {
-            double distance = field.Distance(point.ToVector3D());
-            if (!double.IsFinite(distance))
-                _ = failed.Swap(static _ => true);
-            return distance;
-        }, grid.Box, grid.Resolution, rootFindingSteps))
-        from mesh in failed.Value
-            ? IO.lift(() => meshed?.Dispose()) >> IO.fail<Mesh>(Fault.Of(RhinoReason.Invalid, failed.Value))
-            : Products.Of(() => meshed)
-        select mesh;
+           from rejected in IO.lift(static () => Atom(0d))
+           from meshed in IO.lift(() => Mesh.CreateFromIsosurface(point => {
+               double distance = field.Distance(point.ToVector3D());
+               return double.IsFinite(distance) ? distance : rejected.Swap(_ => distance);
+           }, grid.Box, grid.Resolution, rootFindingSteps))
+           let sample = rejected.Value
+           from mesh in double.IsFinite(sample)
+               ? Products.Of(() => meshed)
+               : IO.lift(() => meshed?.Dispose()) >> IO.fail<Mesh>(Fault.Of(RhinoReason.Invalid, sample))
+           select mesh;
 }

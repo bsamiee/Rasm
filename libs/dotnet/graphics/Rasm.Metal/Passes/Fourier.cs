@@ -52,9 +52,9 @@ internal sealed record SpectralNoise(PixelExtent Extent, PixelExtent Grid) : Gra
         MPSGraphTensor coverage = graph.Shape(graph.Cut(graph.Cut(graph.Cut(feeds[1], 1, 0, 1), 2, 0, 1), 3, 1, 1), [1]);
         MPSGraphTensor place = graph.Mul(graph.Max(graph.Min(graph.Sub(graph.Scalar(1d), coverage), graph.Scalar(1d)), graph.Scalar(0d)), graph.Scalar(count - 1));
         MPSGraphTensor below = graph.Floor(place, name: null);
-        MPSGraphTensor lower = graph.Pick(sorted, graph.As(below, MPSDataType.Int32));
+        MPSGraphTensor lowSample = graph.Pick(sorted, graph.As(below, MPSDataType.Int32));
         MPSGraphTensor upper = graph.Pick(sorted, graph.As(graph.Min(graph.Add(below, graph.Scalar(1d)), graph.Scalar(count - 1)), MPSDataType.Int32));
-        MPSGraphTensor floor = graph.Add(lower, graph.Mul(graph.Sub(upper, lower), graph.Sub(place, below)));
+        MPSGraphTensor floor = graph.Add(lowSample, graph.Mul(graph.Sub(upper, lowSample), graph.Sub(place, below)));
         MPSGraphTensor span = graph.Sub(graph.Cut(sorted, 0, count - 1, 1), floor);
         MPSGraphTensor lifted = graph.Max(graph.Sub(level, floor), graph.Scalar(0d));
         return [graph.Expand(graph.DivNoNaN(lifted, span), Targets[0].Shape)];
@@ -93,10 +93,9 @@ internal static class Fourier {
          from layers in spread.FeatureChannels is 4
              ? IO.pure(Seq(spread))
              : toSeq(Range(0, (int)spread.FeatureChannels / 4)).TraverseM(slice =>
-                 from view in use(IO.lift(() => Optional(spread.Texture.CreateTextureView(spread.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
+                 use(IO.lift(() => Optional(spread.Texture.CreateTextureView(spread.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
                      .ToFin(Fault.Of(MetalReason.Refused, (spread.FeatureChannels, slice)))))
-                 from layer in view.Wrap()
-                 select layer).As()
+                    .Bind(static view => view.Wrap())).As()
          from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
          select convolved).Bracket();
 
@@ -152,8 +151,7 @@ internal static class Fourier {
          from half in IO.lift(PixelExtent.Validated((grid.Width / 2) + 1, grid.Height))
          from draws in scope.Scratch(grid)
          from gains in scope.Scratch(half)
-         from normals in IO.lift(ShaderCalls.Generated(new PixelPass.Generated(grid, new ProceduralField.Normals(spectral.Seed, None))).ToFin(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(spectral))))
-         from drawn in scope.Dispatch(normals.Dispatch, draws, [])
+         from drawn in scope.Dispatch(ShaderCalls.NormalDispatch(new ProceduralField.Normals(spectral.Seed, None)), draws, [])
          from shaped in scope.Dispatch(
              new Spectral_gain { width = grid.Width, exponent = (float)spectral.Exponent, knee = 1f / (float)spectral.Scale, coverage = (float)spectral.Density }, gains, [])
          from speckled in scope.Execute(new SpectralNoise(extent, grid), [draws, gains], [destination])
