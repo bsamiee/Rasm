@@ -52,10 +52,11 @@ describe('docker upgrade', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), { regctl: regctl(`printf '%s\\n' ${listed.join(' ')}`, { recorded }) });
 
         await upgraded({ graph, project: 'stack', target: 'upgrade' });
+        const steps: unknown = graph.nodes['stack']?.data.targets?.['upgrade']?.options;
 
         expect({
             target: graph.nodes['stack']?.data.targets?.['upgrade']?.executor,
-            steps: graph.nodes['stack']?.data.targets?.['upgrade']?.options,
+            steps,
             text: readFileSync(file, 'utf-8'),
             asked: readFileSync(recorded, 'utf-8').split('\n').slice(0, -1),
         }).toStrictEqual({
