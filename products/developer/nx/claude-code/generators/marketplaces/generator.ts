@@ -3,7 +3,7 @@ import { escapeGlob, formatFiles, globAsync, normalizePath, type Tree, writeJson
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Equal, Order, Predicate, Record, Schema, Struct } from 'effect';
 import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
 
@@ -34,10 +34,6 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
             const marketplace = NxWorkspace.normalizeRoot(decoded.marketplace);
             const pluginsDir = NxWorkspace.normalizeRoot(decoded.pluginsDir);
             const held = yield* readSchema(tree, marketplace, Marketplace.Json);
-            const released = Record.fromIterableBy(
-                held.plugins.filter(({ source }) => !Predicate.isString(source)),
-                Struct.get('name'),
-            );
             const manifests = yield* Effect.tryPromise({
                 try: () => globAsync(tree, [posix.join(escapeGlob(pluginsDir), '**', '{.claude-plugin,.codex-plugin}', 'plugin.json')]),
                 catch: (cause) => new Cause.UnknownError(cause, `Failed to locate plugin manifests under ${pluginsDir}`),
@@ -47,7 +43,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                 Effect.fnUntraced(function* (file: string) {
                     const folder = posix.dirname(posix.dirname(file));
                     const { name } = yield* readSchema(tree, file, Manifest.Named);
-                    return { folder, row: Option.getOrElse(Record.get(released, name), (): Marketplace['plugins'][number] => ({ name, source: Marketplace.relative(folder) })) };
+                    return { folder, row: held.plugins.find((plugin) => plugin.name === name && !Predicate.isString(plugin.source)) ?? { name, source: Marketplace.relative(folder) } };
                 }),
             );
             const duplicated = Record.filter(
