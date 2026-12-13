@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using BitMiracle.LibTiff.Classic;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -32,15 +33,15 @@ public sealed record FileMetadata(string Software, DateTimeOffset Created, doubl
 
 [SmartEnum<string>]
 public sealed partial class JpegColor {
-    public static readonly JpegColor Luminance = new("luminance", JpegColorType.Luminance, profiled: false);
+    public static readonly JpegColor Luminance = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luminance)), JpegColorType.Luminance, profiled: false);
     public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444, profiled: true);
     public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422, profiled: true);
     public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420, profiled: true);
     public static readonly JpegColor Ratio411 = new("ycbcr-411", JpegColorType.YCbCrRatio411, profiled: true);
     public static readonly JpegColor Ratio410 = new("ycbcr-410", JpegColorType.YCbCrRatio410, profiled: true);
-    public static readonly JpegColor Rgb = new("rgb", JpegColorType.Rgb, profiled: true);
-    public static readonly JpegColor Cmyk = new("cmyk", JpegColorType.Cmyk, profiled: false);
-    public static readonly JpegColor Ycck = new("ycck", JpegColorType.Ycck, profiled: false);
+    public static readonly JpegColor Rgb = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rgb)), JpegColorType.Rgb, profiled: true);
+    public static readonly JpegColor Cmyk = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cmyk)), JpegColorType.Cmyk, profiled: false);
+    public static readonly JpegColor Ycck = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ycck)), JpegColorType.Ycck, profiled: false);
 
     internal JpegColorType Type { get; }
     internal bool Profiled { get; }
@@ -112,10 +113,10 @@ public abstract partial record ImageFile {
         ];
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
-            from accepted in IO.lift(Fault.Unless(
+            IO.lift(Fault.Unless(
                 Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue) && FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue) && Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
                 ImagingReason.Range, (Exposure, FocalLength, Aperture)))
-            from written in Scanlines(stream, Frame, OutputDepth.Float32, alpha: false, metadata, [
+            .Bind(_ => Scanlines(stream, Frame, OutputDepth.Float32, alpha: false, metadata, [
                 (TiffTag.SUBFILETYPE, [0]),
                 (TiffTag.PHOTOMETRIC, [(Photometric)TiffPhotometricInterpretation.LinearRaw]),
                 (TiffTag.COMPRESSION, [Compression.NONE]),
@@ -127,8 +128,7 @@ public abstract partial record ImageFile {
                 .. Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
                 .. FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
                 .. Aperture.Map(static stop => (TiffTag.EXIF_FNUMBER, new object[] { stop })).ToSeq(),
-            ], s_optics)
-            select written;
+            ], s_optics));
     }
 
     // --- [READING]
@@ -136,9 +136,8 @@ public abstract partial record ImageFile {
     public static ColorEncoding ReadEncoding { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default) =>
-        (from stream in use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
-         from read in iff(IO.lift(() => Claimed(stream)), Loaded(stream, layer), Decoded(stream, path)).As()
-         select read)
+        use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
+            .Bind(stream => iff(IO.lift(() => Claimed(stream)), Loaded(stream, layer), Decoded(stream, path)).As())
             .Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
@@ -164,14 +163,13 @@ public abstract partial record ImageFile {
                 error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
 
     private static IO<SixLabors.ImageSharp.Image<RgbaVector>> Tagged(Stream stream, string path) =>
-        from tiff in use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(path, "r", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, path))))
-        from image in tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt() switch {
-            16 => Floated<Half>(tiff, path),
-            32 => Floated<float>(tiff, path),
-            64 => Floated<double>(tiff, path),
-            var bits => IO.fail<SixLabors.ImageSharp.Image<RgbaVector>>(Fault.Of(ImagingReason.Unsupported, (path, bits))),
-        }
-        select image;
+        use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(path, "r", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, path))))
+            .Bind(tiff => tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt() switch {
+                16 => Floated<Half>(tiff, path),
+                32 => Floated<float>(tiff, path),
+                64 => Floated<double>(tiff, path),
+                var bits => IO.fail<SixLabors.ImageSharp.Image<RgbaVector>>(Fault.Of(ImagingReason.Unsupported, (path, bits))),
+            });
 
     private static IO<SixLabors.ImageSharp.Image<RgbaVector>> Floated<T>(BitMiracle.LibTiff.Classic.Tiff tiff, string path) where T : unmanaged, INumberBase<T> {
         Func<TiffTag, int> field = tag => tiff.GetFieldDefaulted(tag)[0].ToInt();
@@ -199,7 +197,8 @@ public abstract partial record ImageFile {
                        from plane in Enumerable.Range(0, samples / interleaved)
                        select (Top: top, Left: left, Plane: plane, Index: block.At(left, top, (short)plane), Rows: int.Min(block.Down, height - top), Count: int.Min(block.Across, width - left)))
                    .TraverseM(at =>
-                       from filled in token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(block.Read(at.Index, bytes) >= 0, ImagingReason.Refused, path, at.Index)
+                       from live in guard(!token.IsCancellationRequested, Errors.Cancelled).ToFin()
+                       from filled in Fault.Unless(block.Read(at.Index, bytes) >= 0, ImagingReason.Refused, path, at.Index)
                        select lanes.Filter(lane => lane.Sample / interleaved == at.Plane).Iter(lane => Range(0, at.Rows).Iter(row => Tensor.ConvertTruncating<T, float>(
                            new ReadOnlyTensorSpan<T>(MemoryMarshal.Cast<byte, T>(bytes.AsSpan()), [block.Down, block.Across, interleaved])
                                .Slice(row..(row + 1), ..at.Count, (lane.Sample % interleaved)..((lane.Sample % interleaved) + 1)),
@@ -245,14 +244,9 @@ public abstract partial record ImageFile {
         select canvas;
 
     private static void CopyRow(PixelFrame frame, bool alpha, int y, Span<Vector4> line) {
+        Rectangle visible = Rectangle.Intersect(frame.Window, new Rectangle(0, y, frame.Extent.Width, 1));
         line.Clear();
-        if (Rectangle.Intersect(frame.Window, new Rectangle(0, y, frame.Extent.Width, 1)) is not { Height: > 0 } visible)
-            return;
-        ReadOnlySpan<Vector4> source = frame.View.Span.GetRowSpan(y - frame.Origin.Y).Slice(visible.Left - frame.Origin.X, visible.Width);
-        if (alpha)
-            source.CopyTo(line[visible.Left..visible.Right]);
-        else
-            Associated(source, line[visible.Left..visible.Right]);
+        (alpha ? s_kept : Associated)(visible.Height > 0 ? frame.View.Span.GetRowSpan(y - frame.Origin.Y).Slice(visible.Left - frame.Origin.X, visible.Width) : [], line[visible.Left..visible.Right]);
     }
 
     private static Seq<(TiffTag Tag, object[] Values)> RgbFields(OutputDepth depth, Option<ColorEncoding> encoding, FileMetadata metadata) => [
@@ -293,13 +287,15 @@ public abstract partial record ImageFile {
                     CopyRow(frame, alpha, y, pixels.Span);
                     MemoryMarshal.Cast<Vector4, float>(pixels.Span).AsSpan2D(frame.Extent.Width, 4)[.., ..channels].CopyTo(samples.Span.AsSpan2D(frame.Extent.Width, channels));
                     depth.Encode(samples.Span, line.Span);
-                    return environment.Token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(tiff.WriteScanline(segment.Array, segment.Offset, y, 0), ImagingReason.Refused, frame.Extent, y);
+                    return guard(!environment.Token.IsCancellationRequested, Errors.Cancelled).ToFin().Bind(_ => Fault.Unless(tiff.WriteScanline(segment.Array, segment.Offset, y, 0), ImagingReason.Refused, frame.Extent, y));
                 }).As())
                 from flushed in IO.lift(Fault.Unless(tiff.Flush(), ImagingReason.Refused, frame.Extent))
                 select flushed).Bracket();
     }
 
     // --- [ALPHA]
+
+    private static readonly Action<ReadOnlySpan<Vector4>, Span<Vector4>> s_kept = static (straight, kept) => straight.CopyTo(kept);
 
     public static void Unassociated(Span<Vector4> pixels) {
         foreach (ref Vector4 pixel in pixels)
