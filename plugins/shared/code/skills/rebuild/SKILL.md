@@ -10,7 +10,7 @@ Rebuilds replace a file's approach, never its spelling: a job the goal does not 
 [REFERENCES]:
 - [01]-[OWNERS](references/owners.md): Read order and commands listing each language's owners and ranking them by a job's words
 
-Agents loading the skill are the adversary of every line they read, earlier turns and passes included, and run every step themselves from base to commit. A pass behind another takes the work it left (structure, then depth, then capability) in place of repeating it. Modes decide the base a pass reads against:
+Agents loading the skill are the adversary of every line they read, earlier turns and passes included, and run every step themselves from base to closing. A pass behind another takes the work it left (structure, then depth, then capability) in place of repeating it. Modes decide the base a pass reads against:
 
 | [INDEX] | [MODE]          | [BASE]                                                   | [EDITS]                                              |
 | :-----: | :-------------- | :------------------------------------------------------- | :--------------------------------------------------- |
@@ -308,7 +308,7 @@ Members get faster through fewer passes, allocations, and parses over one input,
 
 Passes close in order:
 1. Format: the repository's formatter and autofixes over `<paths>`
-2. Commit: `git commit -- <paths>` naming each path, as a commit with no paths takes every staged path in the tree
+2. Commit: a brief leaving edits uncommitted ends the pass at format, and a commit names each path (`git commit -- <paths>`), as a commit with no paths takes every staged path in the tree
 
 Rows no edit table holds:
 

@@ -51,7 +51,7 @@ Sessions run one loop of small passes, notes kept in one session scratch folder:
 3. Pick: earliest category in list order holding a finding (or `$concern`), then its easiest form, every target file holding that form in one pass
 4. Map: declarations of picked form alone, with readers, like work, and sources, as whole-target maps go stale at their first commit
 5. Rebuild: each declaration with every reader, like-work site, and upstream cause in one change, no adapter, alias, old path, or mention left
-6. Commit: pass paths alone staged, subject `refactor(<project>): <form and category>`
+6. Commit: pass paths alone staged, subject `refactor(<project>): <form and category>`, and a brief leaving edits uncommitted ends the pass at its last edit
 7. Re-rank: finished findings struck, exposed findings added, then step 3 from the first category
 8. Stop: no finding of `$concern` left in `$target` or in the manifests, entries, and readers its causes reach, or next decision belongs to user
 

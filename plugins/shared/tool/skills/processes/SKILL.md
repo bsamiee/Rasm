@@ -37,13 +37,11 @@ ps -U "$(id -u)" -o pid= | wc -l
 3. Tabulate: each stuck, hot, or orphaned row gets its class, cost, and producer before any signal
 4. Reap: mode `reap` alone, each row by [03], stuck agent work and agent litter without asking
 5. Fix: each producer at its config, flags, or code, a rerun of the same work leaving no new row
-6. Confirm: load-time reads run again once stopped processes exit, each number beside its first read
-7. Report: the form below alone, each row one item
+6. Report: the form below alone, each row one item
 
 ```text
 processes <mode> <targets>
-  before: load=<1m>/<cores> idle=<cpu%> pressure=<level> swap=<bytes> compressor=<bytes> heat=<level> procs=<n>/<limit>
-  after: load=<1m>/<cores> idle=<cpu%> pressure=<level> swap=<bytes> compressor=<bytes> heat=<level> procs=<n>/<limit>
+  load=<1m>/<cores> idle=<cpu%> pressure=<level> swap=<bytes> compressor=<bytes> heat=<level> procs=<n>/<limit>
 reaped:
   <pid> <program> class=<class> producer=<command or program> by=<tool stop | quit | TERM | KILL>
 deleted:
