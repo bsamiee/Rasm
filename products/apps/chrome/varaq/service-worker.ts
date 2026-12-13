@@ -159,7 +159,7 @@ const main = Effect.gen(function* () {
         yield* capture.schedule(tab);
         const hostTabId = tab.id ?? browser.tabs.TAB_ID_NONE;
         const materialCss = yield* readMaterial;
-        const mounted = yield* SynchronizedRef.modifyEffect(
+        const { key, previous } = yield* SynchronizedRef.modifyEffect(
             active,
             Effect.fnUntraced(function* (current) {
                 const now = yield* Clock.currentTimeMillis;
@@ -174,42 +174,41 @@ const main = Effect.gen(function* () {
                             return [Option.none<{ readonly key: string; readonly previous: Option.Option<Session> }>(), Option.some(s.with({ by: nextBy, lastTapAt: now, phase: nextPhase }))] as const;
                         }),
                         onNone: Effect.fnUntraced(function* () {
-                            const key = SecureRandom.uuidV7Unsafe();
+                            const minted = SecureRandom.uuidV7Unsafe();
                             const reveal = modifySession(
-                                (i) => i.key === key && Phase.$is('Arming')(i.phase),
-                                (i) => [Effect.all([sendChannel(i.host, Message.HostIn.cases.Reveal.make({ key })), sendChannel(i.view, Message.ViewIn.cases.Reveal.make({}))], UNBOUNDED), Option.some(i.with({ phase: Phase.Holding() }))],
+                                (i) => i.key === minted && Phase.$is('Arming')(i.phase),
+                                (i) => [Effect.all([sendChannel(i.host, Message.HostIn.cases.Reveal.make({ key: minted })), sendChannel(i.view, Message.ViewIn.cases.Reveal.make({}))], UNBOUNDED), Option.some(i.with({ phase: Phase.Holding() }))],
                             );
                             const phase = held ? Phase.Arming({ armFiber: yield* Duration.millis(Defaults.armDelayMs).pipe(Effect.sleep, Effect.andThen(reveal), Effect.forkDetach) }) : Phase.Latched();
-                            return [Option.some({ key, previous: current }), Option.some(new Session({ key, hostTabId, hostWindowId: tab.windowId, by, lastTapAt: now, phase, host: Option.none(), view: Option.none(), thumbFiber: Option.none() }))] as const;
+                            return [Option.some({ key: minted, previous: current }), Option.some(new Session({ key: minted, hostTabId, hostWindowId: tab.windowId, by, lastTapAt: now, phase, host: Option.none(), view: Option.none(), thumbFiber: Option.none() }))] as const;
                         }),
                     }),
                 );
             }),
-        );
-        if (Option.isNone(mounted)) {
-            return;
-        }
-        const { key, previous } = mounted.value;
+        ).pipe(Effect.flatMap(Effect.fromOption));
         yield* Option.match(previous, { onNone: () => Effect.void, onSome: closeSession });
-        const injected = yield* Scripting.inject({ tabId: hostTabId, frameIds: [0] }, { kind: 'script', file: path }).pipe(Effect.result);
-        if (Result.isFailure(injected)) {
-            yield* Effect.all([Effect.ignoreCause(ExtensionError.call('restore popup fallback', () => browser.action.setPopup({ tabId: hostTabId, popup: POPUP_PATH }))), dropSession((s) => s.key === key), stepDirect(hostTabId, by)], UNBOUNDED);
-            return;
-        }
+        const { zoom } = yield* Scripting.inject({ tabId: hostTabId, frameIds: [0] }, { kind: 'script', file: path }).pipe(
+            Effect.tapError(() => Effect.all([Effect.ignoreCause(ExtensionError.call('restore popup fallback', () => browser.action.setPopup({ tabId: hostTabId, popup: POPUP_PATH }))), dropSession((s) => s.key === key), stepDirect(hostTabId, by)], UNBOUNDED)),
+            Effect.option,
+            Effect.flatMap(Effect.fromOption),
+        );
         yield* held ? injectRelease(hostTabId, key) : Effect.void;
         yield* Effect.gen(function* () {
             const rawPort = yield* Effect.try({ try: () => browser.tabs.connect(hostTabId, { name: Defaults.ports.host, frameId: 0 }), catch: ExtensionError.from({ _tag: 'Unavailable' }, Defaults.ports.host) });
             const host = yield* Scripting.port(rawPort, Message.HostOut, { outgoing: Message.HostIn });
             const channel = { send: (p: typeof Message.HostIn.Type) => Effect.ignoreCause(host.send(p)), close: Effect.sync(() => rawPort.disconnect()).pipe(Effect.ignoreCause) };
-            const style = `--page-zoom:${injected.success.zoom};--panel-block:${Defaults.panelBlock}px`;
-            const attached = yield* attachToKey(key, (i) =>
-                channel.send(Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`switcher/page.html#${key}`), title: browser.i18n.getMessage('switcher'), style, css: `${surfaceCss}\n${materialCss}`, reveal: !Phase.$is('Arming')(i.phase) })).pipe(Effect.as(i.with({ host: Option.some(channel) }))),
+            const style = `--page-zoom:${zoom};--panel-block:${Defaults.panelBlock}px`;
+            yield* host.messages.pipe(
+                Stream.runForEach(Message.HostOut.match({ Mounted: () => Effect.void, Blurred: (m) => modifySession((i) => i.key === m.key, stepAndClose), Released: (m) => handleRelease(m.key), Dismissed: (m) => dropSession((s) => s.key === m.key) })),
+                Effect.ignoreCause,
+                Effect.when(
+                    attachToKey(key, (i) =>
+                        channel.send(Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`switcher/page.html#${key}`), title: browser.i18n.getMessage('switcher'), style, css: `${surfaceCss}\n${materialCss}`, reveal: !Phase.$is('Arming')(i.phase) })).pipe(Effect.as(i.with({ host: Option.some(channel) }))),
+                    ),
+                ),
             );
-            if (attached) {
-                yield* host.messages.pipe(Stream.runForEach(Message.HostOut.match({ Mounted: () => Effect.void, Blurred: (m) => modifySession((i) => i.key === m.key, stepAndClose), Released: (m) => handleRelease(m.key), Dismissed: (m) => dropSession((s) => s.key === m.key) })), Effect.ignoreCause);
-            }
         }).pipe(Effect.scoped, Effect.ensuring(dropSession((s) => s.key === key)), Effect.forkDetach);
-    });
+    }, Effect.catchNoSuchElement);
 
     yield* Storage.changes('sync', SyncChanges).pipe(
         Stream.runForEach(() => syncMaterial),
@@ -217,17 +216,18 @@ const main = Effect.gen(function* () {
         Effect.forkDetach,
     );
     yield* ExtensionEvents.handle(browser.tabs.onZoomChange, ({ tabId, newZoomFactor }) => sendVar('--page-zoom', `${newZoomFactor}`, tabId));
-    yield* ExtensionEvents.listen(browser.commands.onCommand, (command, tab) => {
-        const direction = Record.get<string, number>(DIRECTIONS, command);
-        if (Option.isNone(direction)) {
-            return;
-        }
-        if (tab?.id !== undefined && Tabs.isInjectableUrl(tab.url, MutableRef.get(fileAllowedRef))) {
-            run(invokeOverlay(tab, direction.value, true));
-            return;
-        }
-        run(Effect.tryPromise({ try: () => browser.action.openPopup(tab === undefined ? undefined : { windowId: tab.windowId }), catch: Function.constVoid }).pipe(Effect.catch(() => stepDirect(tab?.id ?? browser.tabs.TAB_ID_NONE, direction.value))));
-    });
+    yield* ExtensionEvents.listen(browser.commands.onCommand, (command, tab) =>
+        run(
+            Record.get<string, number>(DIRECTIONS, command).pipe(
+                Option.map((direction) =>
+                    tab?.id !== undefined && Tabs.isInjectableUrl(tab.url, MutableRef.get(fileAllowedRef))
+                        ? invokeOverlay(tab, direction, true)
+                        : Effect.tryPromise({ try: () => browser.action.openPopup(tab === undefined ? undefined : { windowId: tab.windowId }), catch: Function.constVoid }).pipe(Effect.catch(() => stepDirect(tab?.id ?? browser.tabs.TAB_ID_NONE, direction))),
+                ),
+                Effect.transposeOption,
+            ),
+        ),
+    );
     yield* ExtensionEvents.handle(browser.action.onClicked, (tab) => invokeOverlay(tab, DIRECTIONS['cycle-forward'], false));
     yield* ExtensionEvents.handle(browser.runtime.onConnect, (rawPort) =>
         Option.match(Record.get(PORT_MODES, rawPort.name), {
@@ -238,35 +238,33 @@ const main = Effect.gen(function* () {
                 const send = (p: typeof Message.ViewIn.Type): Effect.Effect<void> => Effect.ignoreCause(view.send(p));
                 const closePort = Effect.sync(() => rawPort.disconnect()).pipe(Effect.ignoreCause);
                 const closePopup = FiberHandle.clear(popupThumbs);
+                const streamThumbs = (urls: readonly string[]) => capture.stream(urls, (url, blob) => send(Message.ViewIn.cases.Thumb.make({ url, blob }))).pipe(Effect.ignoreCause);
                 const closeActive = mode === 'popup' ? closePopup.pipe(Effect.andThen(closePort)) : dropSession(Function.constTrue);
                 const onView = Message.ViewOut.match({
-                    Ready: Effect.fnUntraced(function* ({ key }) {
-                        const [activeTab, current, materialCss] = yield* Effect.all([Tabs.current, SynchronizedRef.get(active), readMaterial], { concurrency: 'unbounded' });
-                        const session = mode === 'overlay' ? Option.filter(current, (s) => s.key === key) : Option.none();
-                        if (mode === 'overlay' && Option.isNone(session)) {
-                            yield* send(Message.ViewIn.cases.Close.make({})).pipe(Effect.andThen(closePort));
-                            return;
-                        }
-                        const hostTabId = Option.match(session, { onSome: ({ hostTabId: id }) => id, onNone: () => tabIdOrNone(activeTab) });
-                        const hostWindowId = Option.match(session, { onSome: ({ hostWindowId: id }) => id, onNone: () => Option.match(activeTab, { onNone: () => browser.windows.WINDOW_ID_NONE, onSome: ({ windowId }) => windowId }) });
-                        const { tabs, closed } = yield* Tabs.snapshot(hostTabId);
-                        const urls = tabs.map(({ url }) => url);
-                        const streamThumbs = capture.stream(urls, (url, blob) => send(Message.ViewIn.cases.Thumb.make({ url, blob }))).pipe(Effect.ignoreCause);
-                        if (mode === 'popup') {
-                            yield* FiberHandle.run(popupThumbs, streamThumbs);
-                            yield* send(Message.ViewIn.cases.Init.make({ hostTabId, hostWindowId, by: 0, phase: 'Latched', css: materialCss, tabs, closed }));
-                            return;
-                        }
-                        const attached = yield* attachToKey(key, (i) =>
-                            send(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, phase: i.phase._tag, css: materialCss, tabs, closed })).pipe(
-                                Effect.andThen(Effect.forkDetach(streamThumbs)),
-                                Effect.map((thumbFiber) => i.with({ view: Option.some({ send, close: closePort, port: rawPort }), thumbFiber: Option.some(thumbFiber) })),
-                            ),
-                        );
-                        if (!attached) {
-                            yield* closePort;
-                        }
-                    }),
+                    Ready:
+                        mode === 'popup'
+                            ? Effect.fnUntraced(function* () {
+                                  const [css, activeTab] = yield* Effect.all([readMaterial, Tabs.current], { concurrency: 'unbounded' });
+                                  const hostTabId = tabIdOrNone(activeTab);
+                                  const { tabs, closed } = yield* Tabs.snapshot(hostTabId);
+                                  yield* FiberHandle.run(popupThumbs, streamThumbs(tabs.map(({ url }) => url)));
+                                  yield* send(Message.ViewIn.cases.Init.make({ hostTabId, hostWindowId: Option.match(activeTab, { onNone: () => browser.windows.WINDOW_ID_NONE, onSome: ({ windowId }) => windowId }), by: 0, phase: 'Latched', css, tabs, closed }));
+                              })
+                            : Effect.fnUntraced(function* ({ key }) {
+                                  const [css, current] = yield* Effect.all([readMaterial, SynchronizedRef.get(active)], { concurrency: 'unbounded' });
+                                  const { hostTabId } = yield* current.pipe(
+                                      Option.filter((s) => s.key === key),
+                                      Effect.fromOption,
+                                      Effect.tapError(() => send(Message.ViewIn.cases.Close.make({})).pipe(Effect.andThen(closePort))),
+                                  );
+                                  const { tabs, closed } = yield* Tabs.snapshot(hostTabId);
+                                  yield* attachToKey(key, (i) =>
+                                      send(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, phase: i.phase._tag, css, tabs, closed })).pipe(
+                                          Effect.andThen(Effect.forkDetach(streamThumbs(tabs.map(({ url }) => url)))),
+                                          Effect.map((thumbFiber) => i.with({ view: Option.some({ send, close: closePort, port: rawPort }), thumbFiber: Option.some(thumbFiber) })),
+                                      ),
+                                  ).pipe(Effect.filterOrElse(Function.identity, () => closePort));
+                              }, Effect.catchNoSuchElement),
                     Resize: ({ panelBlock }) => sendVar('--panel-block', `${panelBlock}px`),
                     Latched: () => modifySession(Function.constTrue, (s) => [interruptArm(s.phase).pipe(Effect.andThen(Phase.$is('Arming')(s.phase) ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void)), Option.some(s.with({ phase: Phase.Latched() }))]),
                     Unlatched: () =>
@@ -287,7 +285,7 @@ const main = Effect.gen(function* () {
             }, Effect.scoped),
         }),
     );
-    yield* ExtensionEvents.handle(browser.runtime.onMessage, (m: unknown) => Option.match(decodeSubframeRelease(m), { onNone: () => Effect.void, onSome: ({ key }) => handleRelease(key) }));
+    yield* ExtensionEvents.handle(browser.runtime.onMessage, (m: unknown, { frameId }) => Option.match(decodeSubframeRelease(m).pipe(Option.filter(() => frameId !== 0)), { onNone: () => Effect.void, onSome: ({ key }) => handleRelease(key) }));
     yield* ExtensionEvents.handle(browser.tabs.onActivated, ({ windowId }) => arrive(windowId));
     yield* ExtensionEvents.handle(browser.windows.onFocusChanged, (id) => (id === browser.windows.WINDOW_ID_NONE ? Effect.void : arrive(id)), { windowTypes: ['normal'] });
     yield* ExtensionEvents.handle(browser.tabs.onUpdated, (id, info, tab) => Effect.all([info.url === undefined ? Effect.void : updatePopup(id, info.url), tab.active && (info.status ?? info.url) !== undefined ? capture.schedule(tab) : Effect.void], UNBOUNDED));

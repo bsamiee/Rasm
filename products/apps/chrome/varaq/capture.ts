@@ -14,10 +14,7 @@ const storeThumb = Effect.fnUntraced(function* (url: string, copy: Blob, tabs: r
     yield* ExtensionError.call('thumbnail cache write', () => set(url, blob));
     const stored = yield* read('thumbnail cache keys', () => keys<string>());
     const live = new Set(Array.filterMap(tabs, ({ url: tabUrl }) => (Predicate.isString(tabUrl) ? Result.succeed(tabUrl) : Result.failVoid)));
-    const stale = [...new Set(stored).difference(live)];
-    if (Array.isReadonlyArrayNonEmpty(stale)) {
-        yield* ExtensionError.call('thumbnail cache prune', () => delMany(stale));
-    }
+    yield* ExtensionError.call('thumbnail cache prune', () => delMany([...new Set(stored).difference(live)]));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -40,10 +37,11 @@ const Capture = {
                                   .then((r) => r.blob());
                               return Promise.all([shot, browser.windows.get(windowId), browser.tabs.query({}), browser.runtime.getContexts({ contextTypes: [browser.runtime.ContextType.TAB], windowIds: [windowId] })]);
                           });
-                          const matched = Array.findFirst(tabs, (tab) => tab.active && tab.windowId === windowId && tab.status === 'complete' && win.state !== 'minimized' && !pages.some((p) => p.tabId === tab.id)).pipe(Option.flatMapNullishOr(({ url }) => url));
-                          if (Option.isSome(matched)) {
-                              yield* storeThumb(matched.value, copy, tabs);
-                          }
+                          yield* Array.findFirst(tabs, (tab) => tab.active && tab.windowId === windowId && tab.status === 'complete' && win.state !== 'minimized' && !pages.some((p) => p.tabId === tab.id)).pipe(
+                              Option.flatMapNullishOr(({ url }) => url),
+                              Option.map((url) => storeThumb(url, copy, tabs)),
+                              Effect.transposeOption,
+                          );
                       }).pipe(Effect.ignoreCause({ log: 'Warn' })),
                   ).pipe(Effect.asVoid);
         return {

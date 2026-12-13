@@ -93,9 +93,8 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
         },
         inOpts,
     );
-    if (open.reveal) {
-        show();
-    }
+    surface.togglePopover(open.reveal);
+    frame.focus();
     emit('Mounted');
     return {
         Close: () => {
@@ -106,21 +105,9 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
             }
             finish();
         },
-        Reveal: (next: typeof Message.HostIn.Type) => {
-            if ('key' in next && next.key === open.key) {
-                show();
-            }
-        },
-        Theme: (next: typeof Message.HostIn.Type) => {
-            if ('css' in next) {
-                applyCss(next.css);
-            }
-        },
-        Var: (next: typeof Message.HostIn.Type) => {
-            if ('name' in next) {
-                surface.style.setProperty(next.name, next.value);
-            }
-        },
+        Reveal: show,
+        Theme: ({ css }: typeof Message.HostIn.cases.Theme.Type) => applyCss(css),
+        Var: ({ name, value }: typeof Message.HostIn.cases.Var.Type) => surface.style.setProperty(name, value),
     } as const;
 };
 
@@ -132,14 +119,17 @@ if (!(GUARD in globalThis)) {
     browser.runtime.onConnect.addListener((port) => {
         if (port.name === 'varaq-host') {
             const close = () => mounts.get(port)?.Close();
-            port.onMessage.addListener((message: typeof Message.HostIn.Type) => {
-                if (message._tag === 'Open') {
+            const route: { readonly [K in (typeof Message.HostIn.Type)['_tag']]: (message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => void } = {
+                Open: (open) => {
                     close();
-                    mounts.set(port, mountHost(port, message));
-                    return;
-                }
-                mounts.get(port)?.[message._tag](message);
-            });
+                    mounts.set(port, mountHost(port, open));
+                },
+                Close: close,
+                Reveal: () => mounts.get(port)?.Reveal(),
+                Theme: (message) => mounts.get(port)?.Theme(message),
+                Var: (message) => mounts.get(port)?.Var(message),
+            };
+            port.onMessage.addListener(<K extends (typeof Message.HostIn.Type)['_tag']>(message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => route[message._tag](message));
             port.onDisconnect.addListener(close);
         }
     });

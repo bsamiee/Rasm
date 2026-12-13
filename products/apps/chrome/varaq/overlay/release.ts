@@ -1,16 +1,15 @@
+// --- [TYPES] ---------------------------------------------------------------------------
+
+declare global {
+    var varaqRelease: AbortController | undefined;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const release = (key: string): void => {
-    if (globalThis.top === globalThis.self) {
-        return;
-    }
-    const guard = Symbol.for('@rasm/varaq/release');
-    const previous: unknown = Reflect.get(globalThis, guard);
-    if (previous instanceof AbortController) {
-        previous.abort();
-    }
+    globalThis.varaqRelease?.abort();
     const controller = new AbortController();
-    Reflect.set(globalThis, guard, controller);
+    globalThis.varaqRelease = controller;
     const onMessage = (msg: unknown): void => {
         if (typeof msg === 'object' && msg !== null && '_tag' in msg && msg._tag === 'Close' && 'key' in msg && msg.key === key) {
             controller.abort();

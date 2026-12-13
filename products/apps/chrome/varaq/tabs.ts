@@ -59,14 +59,14 @@ const ACTION_HANDLERS = {
         readTab(tabId).pipe(
             Effect.flatMap((tab) => (tab.active || tab.discarded || tab.frozen ? Effect.void : ExtensionError.call('discard tab', () => browser.tabs.discard(tabId)).pipe(Effect.flatMap((discarded) => (discarded?.id !== undefined && discarded.id !== tabId ? replaceVisit(discarded.id, tabId) : Effect.void))))),
         ),
-    split: Effect.fn('Tabs.splitWith')(function* (targetTabId: number, hostTabId: number) {
-        const [hostTab, targetTab] = yield* read('split view tabs', () => Promise.all([browser.tabs.get(hostTabId), browser.tabs.get(targetTabId)]));
-        const none = browser.tabs.SPLIT_VIEW_ID_NONE;
-        if (hostTab.id !== targetTab.id && hostTab.windowId === targetTab.windowId && hostTab.pinned === targetTab.pinned && hostTab.groupId === targetTab.groupId && hostTab.splitViewId === none && targetTab.splitViewId === none) {
-            yield* ExtensionError.call('split view arrange', () => browser.tabs.move(targetTabId, { index: targetTab.index < hostTab.index ? hostTab.index : hostTab.index + 1 }));
-            yield* ExtensionError.call('create split view', () => browser.tabs.createSplit([hostTabId, targetTabId]));
-        }
-    }),
+    split: Effect.fn('Tabs.splitWith')((targetTabId: number, hostTabId: number) =>
+        read('split view tabs', () => Promise.all([browser.tabs.get(hostTabId), browser.tabs.get(targetTabId)])).pipe(
+            Effect.map(Option.liftPredicate(([host, target]) => host.id !== target.id && (['windowId', 'pinned', 'groupId'] as const).every((key) => host[key] === target[key]) && [host, target].every(({ splitViewId }) => splitViewId === browser.tabs.SPLIT_VIEW_ID_NONE))),
+            Effect.map(Option.map(([host, target]) => ExtensionError.call('split view arrange', () => browser.tabs.move(targetTabId, { index: host.index + Number(target.index > host.index) })).pipe(Effect.andThen(ExtensionError.call('create split view', () => browser.tabs.createSplit([hostTabId, targetTabId])))))),
+            Effect.flatMap(Effect.transposeOption),
+            Effect.asVoid,
+        ),
+    ),
     unsplit: (tabId: number) => readTab(tabId).pipe(Effect.flatMap(({ splitViewId }) => (splitViewId === undefined || splitViewId === browser.tabs.SPLIT_VIEW_ID_NONE ? Effect.void : ExtensionError.call('unsplit view', () => browser.tabs.unsplit(splitViewId))))),
 } as const satisfies Record<typeof Message.ActionKind.Type, (tabId: number, hostTabId: number) => Effect.Effect<void, ExtensionError>>;
 

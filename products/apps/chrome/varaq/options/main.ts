@@ -1,23 +1,17 @@
+import { ContentUi } from '@rasm/web-extension/content-ui';
 import { Storage } from '@rasm/web-extension/storage';
-import { Effect, Stream } from 'effect';
+import { Effect, Stream, Struct } from 'effect';
 import { Defaults } from '#/defaults';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
-    document.documentElement.lang = browser.i18n.getUILanguage();
-    document.documentElement.dir = browser.i18n.getMessage('@@bidi_dir');
+    ContentUi.localize(document.documentElement);
     document.documentElement.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
-    document.querySelectorAll<HTMLElement>('[data-message]').forEach((node) => {
-        node.textContent = browser.i18n.getMessage(node.dataset['message'] ?? '');
-    });
     const stored = yield* Storage.getMany('sync', Defaults.colors, Defaults.Colors).pipe(Effect.orElseSucceed(() => Defaults.colors));
-    (['seed', 'accent'] as const).forEach((name) => {
-        document.getElementsByName(name).forEach((node) => {
-            if (node instanceof HTMLInputElement) {
-                node.defaultValue = Defaults.colors[name];
-                node.value = stored[name];
-            }
+    Struct.keys(Defaults.colors).forEach((name) => {
+        document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`).forEach((node) => {
+            Object.assign(node, { defaultValue: Defaults.colors[name], value: stored[name] } satisfies Partial<HTMLInputElement>);
         });
     });
     const onChange = Stream.fromEventListener<Event>(document, 'change').pipe(Stream.runForEach(({ target }) => (target instanceof HTMLInputElement ? Storage.set('sync', { [target.name]: target.value }).pipe(Effect.ignoreCause({ log: 'Warn' })) : Effect.void)));
