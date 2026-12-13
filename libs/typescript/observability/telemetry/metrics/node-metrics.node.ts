@@ -76,8 +76,7 @@ const collector = <K extends string, Sample>({
         const counters = yield* Option.match(existing, {
             onSome: Effect.succeedSome,
             onNone: () =>
-                files.pipe(
-                    Option.filter(() => process.platform === 'linux'),
+                (process.platform === 'linux' ? files : Option.none()).pipe(
                     Option.map((fs) => linuxCountersLayer.pipe(Layer.build, Effect.provideService(FileSystem.FileSystem, fs), Effect.map(Context.get(OsCounters)))),
                     Effect.transposeOption,
                 ),

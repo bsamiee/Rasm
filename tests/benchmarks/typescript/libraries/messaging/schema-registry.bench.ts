@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { create, createFileRegistry } from '@bufbuild/protobuf';
 import { FieldDescriptorProto_Label, FieldDescriptorProto_Type, FileDescriptorProtoSchema } from '@bufbuild/protobuf/wkt';
 import { PROTOBUF_TYPE, SchemaId, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
-import { SchemaRegistry } from '@rasm/schema-registry/client';
+import { layerMockSchemaRegistry } from '@rasm/schema-registry/client';
 import { AvroFormat } from '@rasm/schema-registry/formats/avro';
 import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
 import { Framing } from '@rasm/schema-registry/framing';
@@ -75,7 +75,7 @@ describe('@rasm/schema-registry', () => {
     it('registry-bound Avro and Protobuf record codecs', ({ bench, random }) =>
         Effect.gen(function* () {
             const context = yield* Layer.build(
-                SchemaRegistry.layerMock.pipe(
+                layerMockSchemaRegistry.pipe(
                     Layer.provide(
                         Layer.succeed(
                             HttpClient.HttpClient,

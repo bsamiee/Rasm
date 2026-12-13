@@ -37,11 +37,6 @@ const RFC_ED25519_JWK = {
     x: 'JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs',
 } as const;
 
-const RFC_SHARED_SECRET_JWK = {
-    kty: 'oct',
-    k: 'uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBtbmHhIDi6pcl8jsasjlTMtDQ',
-} as const;
-
 const RFC_REQUEST_VECTORS = [
     {
         name: 'B.2.1',
@@ -95,7 +90,7 @@ const RFC_REQUEST_VECTORS = [
             components: ['date', '@authority', 'content-type'],
             contentDigest: false,
         }),
-        key: { keyid: 'test-shared-secret', key: RFC_SHARED_SECRET_JWK },
+        key: { keyid: 'test-shared-secret', key: { kty: 'oct', k: 'uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBtbmHhIDi6pcl8jsasjlTMtDQ' } as const },
         headers: {
             'signature-input': 'sig-b25=("date" "@authority" "content-type");created=1618884473;keyid="test-shared-secret"',
             signature: 'sig-b25=:pxcQw6G3AjtMBQjwo8XzkZf/bws5LelbaMk5rGIGtE8=:',

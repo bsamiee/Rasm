@@ -28,6 +28,8 @@ type Input<D extends Definition, Id = { readonly id: string }> = Omit<Parameters
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const decodeExtensions = Schema.decodeUnknownResult(CloudEvent.fields.extensions);
+
 class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Definition>> extends Data.Class<{ readonly definitions: Definitions }> {
     // --- [LOOKUP]
 
@@ -45,7 +47,7 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
                 source,
                 data: Option.fromUndefinedOr(yield* Result.mapError(Schema.decodeUnknownResult(Schema.toType(data))(input.data), CloudEventError.from({ _tag: 'Malformed' }, 'data'))),
                 extensions: yield* Option.match(extensions, {
-                    onNone: () => Result.mapError(Schema.decodeUnknownResult(CloudEvent.fields.extensions)(input.extensions ?? {}), CloudEventError.from({ _tag: 'Malformed' }, 'extensions')),
+                    onNone: () => Result.mapError(decodeExtensions(input.extensions ?? {}), CloudEventError.from({ _tag: 'Malformed' }, 'extensions')),
                     onSome: (extension) => extension.encode(input.extensions ?? {}),
                 }),
             };

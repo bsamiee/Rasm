@@ -48,8 +48,7 @@ class Started extends Schema.Class<Started, { readonly brand: unique symbol }>('
     pid: Schema.Int,
     command: Command,
     start: Schema.DateTimeUtcFromMillis,
-}) {
-}
+}) {}
 
 const StartedJson = Schema.fromJsonString(Started);
 const decodeStarted = Schema.decodeEffect(StartedJson);
@@ -69,7 +68,7 @@ class Runner extends Context.Service<
         readonly agent: string;
         readonly runner: (agent: Option.Option<string>) => Effect.Effect<Option.Option<string>>;
     }
->()('@rasm/delegate/hooks/register/Runner') }
+>()('@rasm/delegate/hooks/register/Runner') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

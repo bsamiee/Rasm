@@ -24,53 +24,62 @@ interface Row {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const units = [
-    'a',
-    '-',
-    '/',
-    ':',
-    "'a b'",
-    "'*'",
-    "''",
-    '"a b"',
-    '""',
-    String.raw`"\$"`,
-    `"\${x}"`,
-    `"\${1}"`,
-    `"\${@}"`,
-    `"\${*}"`,
-    `"a\${x}b"`,
-    `\${x}`,
-    `\${y}`,
-    `\${u}`,
-    `\${1}`,
-    `\${@}`,
-    `\${*}`,
-    `\${#}`,
-    `\${#x}`,
-    `\${x:-d e}`,
-    `\${u-d}`,
-    `\${x:+p}`,
-    `\${x#a}`,
-    `\${y##*/}`,
-    `\${x/a/b}`,
-    `\${u:?}`,
-    '{a,b}',
-    '{1..3}',
-    '{,c}',
-    '*',
-    '?',
-    '[ab]',
-    '$((1+2))',
-    '$((1/0))',
-    `$((\${#x}*2))`,
-    String.raw`$'\x41b'`,
-    '=rec',
-    '=nosuch',
-] as const;
-const leading = ['', '~/', '~+/', '~-/', '~root/', '~nosuch/'] as const;
 const values = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals(['a', 'b c', ' ', '*', ':', '/', '.txt', '', '\n', '-'])), { maxLength: 3 }), (parts) => parts.join(''));
-const words = Arbitrary.map(Arbitrary.all([Arbitrary.schema(Schema.Literals(leading)), Arbitrary.array(Arbitrary.schema(Schema.Literals(units)), { minLength: 1, maxLength: 4 })]), ([head, rest]) => `${head}${rest.join('')}`);
+const words = Arbitrary.map(
+    Arbitrary.all([
+        Arbitrary.schema(Schema.Literals(['', '~/', '~+/', '~-/', '~root/', '~nosuch/'])),
+        Arbitrary.array(
+            Arbitrary.schema(
+                Schema.Literals([
+                    'a',
+                    '-',
+                    '/',
+                    ':',
+                    "'a b'",
+                    "'*'",
+                    "''",
+                    '"a b"',
+                    '""',
+                    String.raw`"\$"`,
+                    `"\${x}"`,
+                    `"\${1}"`,
+                    `"\${@}"`,
+                    `"\${*}"`,
+                    `"a\${x}b"`,
+                    `\${x}`,
+                    `\${y}`,
+                    `\${u}`,
+                    `\${1}`,
+                    `\${@}`,
+                    `\${*}`,
+                    `\${#}`,
+                    `\${#x}`,
+                    `\${x:-d e}`,
+                    `\${u-d}`,
+                    `\${x:+p}`,
+                    `\${x#a}`,
+                    `\${y##*/}`,
+                    `\${x/a/b}`,
+                    `\${u:?}`,
+                    '{a,b}',
+                    '{1..3}',
+                    '{,c}',
+                    '*',
+                    '?',
+                    '[ab]',
+                    '$((1+2))',
+                    '$((1/0))',
+                    `$((\${#x}*2))`,
+                    String.raw`$'\x41b'`,
+                    '=rec',
+                    '=nosuch',
+                ]),
+            ),
+            { minLength: 1, maxLength: 4 },
+        ),
+    ]),
+    ([head, rest]) => `${head}${rest.join('')}`,
+);
 const roles = {
     Assignment: { at: () => ['x=', '; rec "$x"'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ args }) => args[0] ?? '') },
     Heredoc: { at: () => ['rec <<EOF\n', '\nEOF\n'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ input }) => input) },
@@ -114,7 +123,7 @@ const observed = Effect.fnUntraced(function* ({ shell, word, ...at }: Omit<Row, 
     return { expansion: located(script, 4), dialect: script.dialect, records };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 it.layer(dialectsLayer, { excludeTestServices: true })('expansion', (suite) => {
     suite.effect.each<Row>([

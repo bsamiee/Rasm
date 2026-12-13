@@ -24,9 +24,11 @@ class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templat
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const layer = Layer.effect(Runs, Runs.make);
+
 function register(on: On) {
     mount(on, {
-        layer: Layer.effect(Runs, Runs.make),
+        layer,
         hooks: {
             'tool.check': (e, next) =>
                 Engine.use(({ plugin: { tools, agents } }) =>

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { layer } from '@effect/platform-node/NodeWorker';
 import { assert, describe, it } from '@effect/vitest';
 import createQpdf from '@neslinesli93/qpdf-wasm';
 import { Assembly } from '@rasm/pdf/assembly';
@@ -11,6 +12,8 @@ import { DocumentFile } from '@rasm/pdf/document-file.node';
 import { PdfError } from '@rasm/pdf/errors';
 import { Navigation } from '@rasm/pdf/interactive/navigation';
 import { Encryption } from '@rasm/pdf/protection/encryption';
+import { DocumentWorker } from '@rasm/pdf/worker/document-worker';
+import { Runner } from '@rasm/pdf/worker/runner.node';
 import { Box } from '@rasm/vector/primitives/box';
 import { Cause, Chunk, Effect, MutableRef, Option, Record, Schema } from 'effect';
 import { Fixtures } from '#/fixtures';
@@ -50,6 +53,25 @@ const runQpdf = (bytes: Uint8Array, args: readonly string[]) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Document, DocumentFile, and PdfError contracts', () => {
+    it.live(
+        'releases a failed open before reusing a single worker for a readable document',
+        Effect.fnUntraced(
+            function* () {
+                const worker = yield* DocumentWorker.make({ size: 1 }, DocumentWorker.Settings.make({ recognizer: Option.none() }));
+                const failure = yield* Effect.flip(worker.open(CORRUPT));
+                assert.instanceOf(failure, PdfError);
+                assert.strictEqual(failure.reason._tag, 'Malformed');
+                const bytes = yield* Fixtures.singlePage('After rejection');
+                const handle = yield* worker.open(bytes);
+                assert.strictEqual(handle.pages, 1);
+                assert.strictEqual((yield* handle.extract(0)).text().trim(), 'After rejection');
+                assert.deepStrictEqual(yield* extractAllText(yield* handle.save()), ['After rejection']);
+            },
+            Effect.scoped,
+            Effect.provide(layer(Runner.spawn)),
+        ),
+    );
+
     it.prop(
         'round-trips arbitrary finite boxes through Document.box Iso',
         { x: BOX_COORD, y: BOX_COORD, width: BOX_SPAN, height: BOX_SPAN },

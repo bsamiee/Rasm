@@ -49,17 +49,24 @@ const ProtoEvent = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isProtoAny = Schema.is(ProtoAny);
+const encodeJson = Schema.encodeUnknownResult(CloudEvent.JsonText);
+const decodeString = Schema.decodeUnknownResult(Schema.String);
+const encodeEvent = Schema.encodeResult(ProtoEvent);
+const decodeEvent = Schema.decodeUnknownResult(ProtoEvent);
+const decodeJson = Schema.decodeResult(CloudEvent.JsonText);
+
 const toProtoEvent = (event: CloudEvent): Result.Result<object, Schema.SchemaError> =>
     Result.transposeMapOption(event.data, (value) =>
         Match.value({ data: value, mediaType: event.mediaType }).pipe(
             Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed(ProtoData.cases.binary_data.make({ value: data }))),
-            Match.when({ data: Schema.is(ProtoAny), mediaType: Match.is('Protobuf', 'Unspecified') }, ({ data }) => Result.succeed(ProtoData.cases.proto_data.make({ value: data }))),
-            Match.when({ mediaType: Match.is('Json', 'Unspecified') }, ({ data }) => Result.map(Schema.encodeUnknownResult(CloudEvent.JsonText)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
-            Match.orElse(({ data }) => Result.map(Schema.decodeUnknownResult(Schema.String)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
+            Match.when({ data: isProtoAny, mediaType: Match.is('Protobuf', 'Unspecified') }, ({ data }) => Result.succeed(ProtoData.cases.proto_data.make({ value: data }))),
+            Match.when({ mediaType: Match.is('Json', 'Unspecified') }, ({ data }) => Result.map(encodeJson(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
+            Match.orElse(({ data }) => Result.map(decodeString(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
         ),
     ).pipe(
         Result.flatMap((data) =>
-            Schema.encodeResult(ProtoEvent)({
+            encodeEvent({
                 id: event.id,
                 source: event.source,
                 spec_version: event.specversion,
@@ -83,7 +90,7 @@ const toProtoEvent = (event: CloudEvent): Result.Result<object, Schema.SchemaErr
 
 const fromProtoEvent = (message: unknown): Result.Result<CloudEvent, unknown> =>
     Result.gen(function* () {
-        const { attributes, data, spec_version, ...context } = yield* Schema.decodeUnknownResult(ProtoEvent)(message);
+        const { attributes, data, spec_version, ...context } = yield* decodeEvent(message);
         const values = Record.map(attributes, ({ attr }) => attr.value);
         const mediaType = CloudEvent.MediaType.of(Record.get(values, 'datacontenttype').pipe(Option.filter(Predicate.isString), Option.getOrUndefined));
         const json = mediaType === 'Json' || mediaType === 'Unspecified';
@@ -91,7 +98,7 @@ const fromProtoEvent = (message: unknown): Result.Result<CloudEvent, unknown> =>
             Option.fromUndefinedOr(data),
             ProtoData.match({
                 binary_data: ({ value }) => Result.succeed<unknown>(value),
-                text_data: ({ value }) => (json ? Schema.decodeResult(CloudEvent.JsonText)(value) : Result.succeed<unknown>(value)),
+                text_data: ({ value }) => (json ? decodeJson(value) : Result.succeed<unknown>(value)),
                 proto_data: ({ value }) => Result.succeed<unknown>(value),
             }),
         );

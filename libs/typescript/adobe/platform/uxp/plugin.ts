@@ -40,7 +40,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             }).pipe(Stream.map(Array.headNonEmpty));
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
-    ).pipe(Stream.mapEffect(decodeTheme));
+    ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));
     static readonly serve = <R = never, E = never, F = never>(
         options:
             | {

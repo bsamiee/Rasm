@@ -178,21 +178,21 @@ const metricBatch = Array.make(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/clickhouse.test/Server') {
-    static readonly layer = Effect.gen(function* () {
-        const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containers.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
-        const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
-        return { container, admin, created: yield* Ref.make(0) };
-    }).pipe(Layer.effect(Server));
-    static readonly database = Layer.unwrap(
-        Effect.gen(function* () {
-            const { container, admin, created } = yield* Server;
-            const name = `test_${yield* Ref.updateAndGet(created, Number.increment)}`;
-            yield* Effect.acquireRelease(store.command(admin`CREATE DATABASE ${admin(name)}`), () => Effect.orDie(store.command(admin`DROP DATABASE ${admin(name)} SYNC`)));
-            return Clickhouse.layer({ ...container.getClientOptions(), database: name });
-        }),
-    );
-}
+class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/clickhouse.test/Server') {}
+
+const layer = Effect.gen(function* () {
+    const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containers.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
+    const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
+    return { container, admin, created: yield* Ref.make(0) };
+}).pipe(Layer.effect(Server));
+const database = Layer.unwrap(
+    Effect.gen(function* () {
+        const { container, admin, created } = yield* Server;
+        const name = `test_${yield* Ref.updateAndGet(created, Number.increment)}`;
+        yield* Effect.acquireRelease(store.command(admin`CREATE DATABASE ${admin(name)}`), () => Effect.orDie(store.command(admin`DROP DATABASE ${admin(name)} SYNC`)));
+        return Clickhouse.layer({ ...container.getClientOptions(), database: name });
+    }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -214,7 +214,7 @@ const surviving = Effect.fnUntraced(function* (ages: readonly number[]) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-Store.layer(Server.layer, Server.database)('clickhouse', (it) => {
+Store.layer(layer, database)('clickhouse', (it) => {
     Store.reconciling(it, store);
 
     it.effect(

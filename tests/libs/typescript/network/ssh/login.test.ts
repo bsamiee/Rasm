@@ -5,7 +5,7 @@ import { SshKey } from '@rasm/ssh/key';
 import { Array, DateTime, Duration, Effect, Exit, FileSystem, Path, Redacted, Schema, Scope, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { Sshd } from '#/sshd';
+import { layerSshd, Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const forkScope = Effect.flatMap(Effect.scope, Scope.fork);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (methods) => {
+it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('login', (methods) => {
     methods.effect.each([
         { preferred: ['answering'], env: {}, taken: 'preferred' },
         { preferred: ['refusing'], env: { SENT: 'sent' }, taken: 'stated' },

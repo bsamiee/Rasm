@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
-import { Cause, Effect, Exit, Option, Result, Schema } from 'effect';
+import { Array, Cause, Effect, Exit, MutableRef, Option, Result, Schema } from 'effect';
 import { vi } from 'vitest';
 import { Host } from '#/host';
 
@@ -194,19 +194,12 @@ it.effect('refuses an unresolved range instead of resolving its parent or siblin
 });
 
 it.effect('closes only documents opened by a failed undo step without saving', () => {
-    const existing = [4, 11];
+    const existing = MutableRef.make<readonly number[]>([4, 11]);
     const close = vi.fn<(id: number, mode: unknown) => void>();
-    const documents = { everyItem: () => ({ id: [...existing] }), itemByID: (id: number) => ({ close: (mode: unknown) => close(id, mode) }) };
+    const documents = { everyItem: () => ({ id: MutableRef.get(existing) }), itemByID: (id: number) => ({ close: (mode: unknown) => close(id, mode) }) };
     return hosted(
         Effect.gen(function* () {
-            const failure = yield* Effect.flip(
-                InDesign.commit(
-                    'Change layout',
-                    Effect.sync(() => {
-                        existing.push(16, 23);
-                    }).pipe(Effect.andThen(Effect.fail('refused'))),
-                ),
-            );
+            const failure = yield* Effect.flip(InDesign.commit('Change layout', Effect.sync(() => MutableRef.update(existing, Array.appendAll([16, 23]))).pipe(Effect.andThen(Effect.fail('refused')))));
             assert.strictEqual(failure, 'refused');
             const { SaveOptions } = yield* InDesign;
             assert.deepStrictEqual(close.mock.calls, [

@@ -5,7 +5,7 @@ import { Forward } from '@rasm/ssh/forward';
 import { Cause, Effect, Exit, FileSystem, Option, Path, Schema, Scope } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { PeerRequest } from '#/peer';
-import { Sshd } from '#/sshd';
+import { layerSshd, Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const readBanner = Option.map((text: string) => text.slice(0, banner.length));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('forwarding', (methods) => {
+it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('forwarding', (methods) => {
     methods.effect(
         'forwards a local port to an address the server dials, and stops listening on it with its scope',
         Effect.fnUntraced(function* () {

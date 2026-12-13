@@ -1,7 +1,7 @@
 import { EncryptionExecutor, FieldEncryptionExecutor, getKmsDriver, JsonataExecutor, LocalKmsDriver, NoneAction, RestError } from '@confluentinc/schemaregistry';
 import { assert, expect, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { SchemaRegistry } from '@rasm/schema-registry/client';
+import { layerMockSchemaRegistry, layerSchemaRegistry, SchemaRegistry } from '@rasm/schema-registry/client';
 import { SchemaRegistryError } from '@rasm/schema-registry/errors';
 import { Rules } from '@rasm/schema-registry/rules';
 import { Cause, Duration, Effect, ErrorReporter, Layer, Redacted } from 'effect';
@@ -49,7 +49,7 @@ it.effect(
             assert.instanceOf(failure.cause, RestError);
         },
         Effect.provide(
-            SchemaRegistry.layerMock.pipe(
+            layerMockSchemaRegistry.pipe(
                 Layer.provide(
                     Layer.succeed(
                         HttpClient.HttpClient,
@@ -74,7 +74,7 @@ it.live(
             return Response.json({ id: 431 });
         });
         const http = FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetcher)));
-        const registry = SchemaRegistry.layer({
+        const registry = layerSchemaRegistry({
             baseURLs: ['https://registry.invalid'],
             basicAuthCredentials: { credentialsSource: 'USER_INFO', userInfo: Redacted.make('reader:pass') },
             cacheLatestTtl: Duration.seconds(13),

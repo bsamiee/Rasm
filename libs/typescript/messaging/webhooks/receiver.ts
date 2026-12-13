@@ -55,12 +55,6 @@ const problemStatus = {
     DisallowedMethod: 'Forbidden',
 } as const satisfies Record<WebhookError['reason']['_tag'], HttpStatus.Literal>;
 
-const respondProblems = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-        Problem.respond<E, Exclude<E, WebhookError>>((error) => Filter.instanceOf(WebhookError)(error).pipe(Result.map((webhook) => Problem.blank(problemStatus[webhook.reason._tag], { detail: webhook.message })))),
-        Problem.respond<Exclude<E, WebhookError>, Exclude<Exclude<E, WebhookError>, HttpSecurityError>>((error) => Filter.instanceOf(HttpSecurityError)(error).pipe(Result.map(Problem.fromHttpSecurityError))),
-    );
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const AbuseProtection = Schema.Struct({
@@ -69,6 +63,10 @@ const AbuseProtection = Schema.Struct({
     requireOriginHeader: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
     callbacks: Egress.pipe(Schema.toType, Schema.optional),
 });
+const decodeAbuseProtection = Schema.decodeEffect(AbuseProtection);
+const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
+const encodeValidationResponse = Schema.encodeEffect(HttpBinding.ValidationResponse);
+const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -98,7 +96,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     ): Effect.Effect<Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>, ESec | ELoad | Schema.SchemaError, RSec | RLoad | Digest.Digest>;
     static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec, RSec>({ endpoint, abuseProtection, requireContentType = true, ...options }: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload> } & Secrets<KeyInput, ESec, RSec>) {
         return Effect.gen(function* () {
-            const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(Option.map(Schema.decodeEffect(AbuseProtection)), Effect.transposeOption);
+            const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(Option.map(decodeAbuseProtection), Effect.transposeOption);
             const { protocol } = endpoint;
             const load = (secret: KeyInput) => protocol.loadKey(secret);
             const resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, ESec | ELoad, RSec | RLoad> =
@@ -183,7 +181,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
             const preflight = abuseProtection !== undefined && incoming.method === 'OPTIONS';
             const methodResponse = incoming.method !== 'POST' && !preflight ? Option.some(HttpServerResponse.empty({ status: 405, headers: { allow: abuseProtection === undefined ? 'POST' : 'POST, OPTIONS' } })) : Option.none<HttpServerResponse.HttpServerResponse>();
             const origin = Option.fromUndefinedOr(validation['webhook-request-origin']);
-            const allowedOrigin = Option.flatMap(origin, Schema.decodeOption(HttpBinding.Origin)).pipe(
+            const allowedOrigin = Option.flatMap(origin, decodeOrigin).pipe(
                 Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.includes(domain) === true),
                 Option.map((domain) => (abuseProtection?.allowedOrigins === '*' ? '*' : domain)),
             );
@@ -198,13 +196,13 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
             ]).pipe(Effect.transposeOption);
             const preflightResponse = Option.isSome(methodResponse)
                 ? methodResponse
-                : yield* Option.filter(allowedOrigin, () => preflight).pipe(
+                : yield* (preflight ? allowedOrigin : Option.none()).pipe(
                       Option.map((allowed) =>
-                          Schema.encodeEffect(HttpBinding.ValidationResponse)({
+                          encodeValidationResponse({
                               allow: ['POST', 'OPTIONS'],
                               'webhook-allowed-origin': allowed,
                               'webhook-allowed-rate': Function.pipe(
-                                  Array.getSomes([Option.fromUndefinedOr(validation['webhook-request-rate']).pipe(Option.filter(() => abuseProtection?.allowedRate !== '*')), Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber)]),
+                                  Array.getSomes([Option.fromUndefinedOr(abuseProtection?.allowedRate === '*' ? undefined : validation['webhook-request-rate']), Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber)]),
                                   Array.match({ onEmpty: () => '*' as const, onNonEmpty: Array.min(Order.Number) }),
                               ),
                           }).pipe(
@@ -227,7 +225,14 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 onSome: Effect.succeed,
                 onNone: () => this.#deliver(incoming, accept),
             });
-        }).pipe(respondProblems);
+        }).pipe(
+            Problem.respond<EAccept | E | WebhookError | HttpSecurityError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, Exclude<Exclude<EAccept | E, WebhookError>, HttpSecurityError> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError>((error) =>
+                Filter.instanceOf(WebhookError)(error).pipe(
+                    Result.map((webhook) => Problem.blank(problemStatus[webhook.reason._tag], { detail: webhook.message })),
+                    Result.orElse((remaining) => Filter.instanceOf(HttpSecurityError)(remaining).pipe(Result.map(Problem.fromHttpSecurityError))),
+                ),
+            ),
+        );
     }
 
     route<A, EAccept, RAccept>(path: HttpRouter.PathInput, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>, options?: Parameters<typeof HttpRouter.route>[3]) {
@@ -253,7 +258,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 onSome: Effect.succeed,
                 onNone: () => Effect.map(accept({ id: delivery.id, event: delivery.event }), (accepted) => (HttpServerResponse.isHttpServerResponse(accepted) ? accepted : HttpServerResponse.empty())),
             });
-            return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', yield* Schema.encodeEffect(CacheControl)({ private: true }).pipe(Effect.orDie)) : response;
+            return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', privateCacheControl) : response;
         });
     }
 }

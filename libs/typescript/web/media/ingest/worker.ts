@@ -26,28 +26,31 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
     }),
 }) {
     static readonly Rpcs = Rpcs;
-    static readonly layer = Layer.effect(IngestWorker, IngestWorker.make).pipe(
-        Layer.provide(RpcClient.layerProtocolWorker({ size: 1 })),
-        Layer.provide(
-            Layer.unwrap(
-                Effect.acquireRelease(
-                    Effect.sync(() => new Set<Worker>()),
-                    (spawned) => Effect.sync(() => spawned.forEach((worker) => worker.terminate())),
-                ).pipe(
-                    Effect.map((spawned) =>
-                        layer(() => {
-                            const worker = new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
-                            spawned.add(worker);
-                            return worker;
-                        }),
-                    ),
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const ingestWorkerLayer = Layer.effect(IngestWorker, IngestWorker.make).pipe(
+    Layer.provide(RpcClient.layerProtocolWorker({ size: 1 })),
+    Layer.provide(
+        Layer.unwrap(
+            Effect.acquireRelease(
+                Effect.sync(() => new Set<Worker>()),
+                (spawned) => Effect.sync(() => spawned.forEach((worker) => worker.terminate())),
+            ).pipe(
+                Effect.map((spawned) =>
+                    layer(() => {
+                        const worker = new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
+                        spawned.add(worker);
+                        return worker;
+                    }),
                 ),
             ),
         ),
-        Layer.orDie,
-    );
-}
+    ),
+    Layer.orDie,
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { IngestWorker };
+export { IngestWorker, ingestWorkerLayer };

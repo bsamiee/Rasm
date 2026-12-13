@@ -152,25 +152,23 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
                 Match.orElse(({ text }) => Piece.Text({ text })),
             ),
         );
-        const pattern = pipe(
-            pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })),
-            Option.all,
-            Option.map(Array.join('')),
-            Option.filter(() => !(options.nocaseglob || (zsh && (options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active)))),
-        );
+        const unsupported = options.nocaseglob || (zsh && (options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active));
+        const pattern = unsupported
+            ? Option.none()
+            : pipe(pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })), Option.all, Option.map(Array.join('')));
         const policies = [[options.nomatch, 'Refused'] as const, [options.nullglob, 'Dropped'] as const];
         const unmatched = Option.match(
             Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
             { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
         );
         const stars = zsh ? /\\[\s\S]|\*{2,}(?!\/)/gu : /\\[\s\S]|\*{2,}/gu;
-        const matching = Option.filter(glob, () => globbed).pipe(
-            Option.map(() =>
-                paths
-                    ? Matching.Paths({ glob: Option.map(pattern, (text) => Glob.make(zsh || !options.globstar ? text.replaceAll(stars, (found) => (found.startsWith('\\') ? found : '*')) : text, { dot: options.dotglob })), unmatched })
-                    : Matching.Strings({ glob: Option.map(pattern, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) }),
-            ),
-        );
+        const matching = globbed
+            ? Option.some(
+                  paths
+                      ? Matching.Paths({ glob: Option.map(pattern, (text) => Glob.make(zsh || !options.globstar ? text.replaceAll(stars, (found) => (found.startsWith('\\') ? found : '*')) : text, { dot: options.dotglob })), unmatched })
+                      : Matching.Strings({ glob: Option.map(pattern, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) }),
+              )
+            : Option.none();
         return new Field({ pieces, matching });
     }
 }

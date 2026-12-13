@@ -18,21 +18,6 @@ const { Controls } = await import('@rasm/indesign/workspace/controls');
 const { InDesign } = await import('@rasm/indesign/scripting/application');
 
 const profile = dom('PreflightProfile', '/preflightProfile[0]', { name: 'Press' });
-const preflightHost = (rows: unknown) => {
-    const target = dom('Document', '/document[@id=7]', {
-        createTOC: () => undefined,
-        preflightOptions: { preflightOff: false, preflightWorkingProfile: profile },
-        preflightProfiles: collection([]),
-    });
-    const remove = vi.fn<() => void>();
-    const add = vi.fn<(...args: readonly unknown[]) => unknown>(() => ({
-        aggregatedResults: rows,
-        waitForProcess: () => undefined,
-        remove,
-    }));
-    const app = { documents: collection([target]), preflightProfiles: collection([profile]), preflightProcesses: { add } };
-    return { target, app, remove, add };
-};
 
 const withReadFile =
     (readFileSync: (file: string) => Uint8Array) =>
@@ -42,18 +27,28 @@ const withReadFile =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect('nests preflight errors by sibling boundaries and always removes the temporary process', () => {
-    const { app, remove, add, target } = preflightHost([
-        'Draft',
-        'Press',
-        [
-            [0, 'Text', '', '', []],
-            [1, 'Overset', '4', 'Story', [['Characters', '12']]],
-            [2, 'Frame', '4', '', [['Name', 'Lead']]],
-            [1, 'Missing font', '9', '', []],
-            [0, 'Images', '', '', []],
-            [3, 'Low resolution', '11', 'Image', [['DPI', '72']]],
+    const target = dom('Document', '/document[@id=7]', {
+        createTOC: () => undefined,
+        preflightOptions: { preflightOff: false, preflightWorkingProfile: profile },
+        preflightProfiles: collection([]),
+    });
+    const remove = vi.fn<() => void>();
+    const add = vi.fn<(...args: readonly unknown[]) => unknown>(() => ({
+        aggregatedResults: [
+            'Draft',
+            'Press',
+            [
+                [0, 'Text', '', '', []],
+                [1, 'Overset', '4', 'Story', [['Characters', '12']]],
+                [2, 'Frame', '4', '', [['Name', 'Lead']]],
+                [1, 'Missing font', '9', '', []],
+                [0, 'Images', '', '', []],
+                [3, 'Low resolution', '11', 'Image', [['DPI', '72']]],
+            ],
         ],
-    ]);
+        waitForProcess: () => undefined,
+        remove,
+    }));
     return hosted(
         Effect.gen(function* () {
             const result = yield* preflight({ document: Option.none(), profile: Option.some('Press') });
@@ -77,7 +72,7 @@ it.effect('nests preflight errors by sibling boundaries and always removes the t
             assert.deepStrictEqual(add.mock.calls, [[target, profile]]);
             assert.strictEqual(remove.mock.calls.length, 1);
         }),
-        app,
+        { documents: collection([target]), preflightProfiles: collection([profile]), preflightProcesses: { add } },
     );
 });
 
@@ -94,27 +89,27 @@ it.effect.each([
     const find = dom('FindTextPreference', '/findTextPreferences', { findWhat: 'old query' });
     const change = dom('ChangeTextPreference', '/changeTextPreferences', { changeTo: 'old replacement' });
     const options = dom('FindChangeTextOption', '/findChangeTextOptions', { caseSensitive: false });
-    const resets: string[] = [];
+    const reset = vi.fn<(member: string) => void>();
     const app = {
         get findTextPreferences() {
             return find;
         },
         set findTextPreferences(_: unknown) {
-            resets.push('find');
+            reset('find');
             find.findWhat = '';
         },
         get changeTextPreferences() {
             return change;
         },
         set changeTextPreferences(_: unknown) {
-            resets.push('change');
+            reset('change');
             change.changeTo = '';
         },
         get findChangeTextOptions() {
             return options;
         },
         set findChangeTextOptions(_: unknown) {
-            resets.push('options');
+            reset('options');
             options.caseSensitive = false;
         },
     };
@@ -138,7 +133,7 @@ it.effect.each([
             );
             assert.strictEqual(findText.mock.calls.length, 1);
             assert.deepStrictEqual([find.findWhat, change.changeTo, options.caseSensitive], ['old query', 'old replacement', false]);
-            assert.deepStrictEqual(resets, ['find', 'options', 'change', 'change', 'options', 'find']);
+            assert.deepStrictEqual(reset.mock.calls.flat(), ['find', 'options', 'change', 'change', 'options', 'find']);
         }),
         Object.defineProperty(app, 'doScript', { value: () => scope }),
     );

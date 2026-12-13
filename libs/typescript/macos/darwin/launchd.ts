@@ -144,20 +144,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
             descriptors: yield* agent.sockets.pipe(
                 Option.map(Record.keys),
                 Option.filter(Array.isReadonlyArrayNonEmpty<string>),
-                Option.map(
-                    Effect.forEach((name) =>
-                        Effect.acquireRelease(activateSocket(name), (fds, exit) =>
-                            Effect.forEach(
-                                fds.pipe(
-                                    Option.filter(() => Exit.isFailure(exit)),
-                                    Option.getOrElse(Array.empty<number>),
-                                ),
-                                flow(Option.liftThrowable(closeSync), Effect.succeed),
-                                { discard: true },
-                            ),
-                        ),
-                    ),
-                ),
+                Option.map(Effect.forEach((name) => Effect.acquireRelease(activateSocket(name), (fds, exit) => Effect.forEach(Exit.isFailure(exit) ? Option.getOrElse(fds, Array.empty<number>) : [], flow(Option.liftThrowable(closeSync), Effect.succeed), { discard: true })))),
                 Option.map(Effect.flatMap((groups) => Effect.fromOption(Option.all(groups).pipe(Option.map(Array.flatten), Option.filter(Array.isReadonlyArrayNonEmpty<number>))))),
                 Option.map(flow(Effect.scoped, Effect.catchNoSuchElement)),
                 Effect.transposeOption,

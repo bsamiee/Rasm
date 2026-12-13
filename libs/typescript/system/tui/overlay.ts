@@ -272,12 +272,7 @@ class Overlay extends Context.Service<
                                         top: 0,
                                         left: 0,
                                         ...bounds,
-                                        ...(paint
-                                            ? theme.scrim().pipe(
-                                                  Option.filter(() => Option.contains(first, index)),
-                                                  Option.match({ onNone: () => ({}), onSome: (backgroundColor) => ({ backgroundColor }) }),
-                                              )
-                                            : {}),
+                                        ...(paint ? (Option.contains(first, index) ? theme.scrim() : Option.none()).pipe(Option.match({ onNone: () => ({}), onSome: (backgroundColor) => ({ backgroundColor }) })) : {}),
                                     })
                                     .on('mousedown', () => Message.Dismissed({ id: entry.id }), { preventDefault: true });
                             return Kind.match(entry.kind, {
@@ -385,8 +380,7 @@ const overlayLayer = ({ size, focused }: { readonly size: (typeof Size)['Type'];
                                     Option.toArray(opener).forEach((held) => host.blur(held));
                                     restack((stack) =>
                                         pipe(
-                                            Array.findFirstIndex(stack, (held) => Kind.guards.Notification(held.kind)),
-                                            Option.filter(() => !Kind.guards.Notification(kind)),
+                                            Kind.guards.Notification(kind) ? Option.none() : Array.findFirstIndex(stack, (held) => Kind.guards.Notification(held.kind)),
                                             Option.flatMap((band) => Array.insertAt(stack, band, entry)),
                                             Option.getOrElse(() => Array.append(stack, entry)),
                                         ),

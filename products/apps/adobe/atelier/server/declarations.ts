@@ -17,7 +17,7 @@ import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declaratio
 import { PhotoshopDeclarations } from '@rasm/photoshop/scripting/declarations.node';
 import { PremiereDeclarations } from '@rasm/premierepro/scripting/declarations';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, Function, Layer, Option, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -67,7 +67,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                     onNone: () => Effect.void,
                     onSome: Effect.fnUntraced(function* (host) {
                         const [diagnostics, { index }, { add }] = yield* Effect.all([Effect.flatMap(compiled[host], (loaded) => loaded.check(program)), resolved[host], ToolCall]);
-                        const named = Array.intersection(Array.dedupe(Array.filterMap(diagnostics, ({ declared }) => Result.fromOption(declared, () => undefined))), [...index.classes, ...index.enumerations]);
+                        const named = Array.intersection(Array.dedupe(Array.filterMap(diagnostics, ({ declared }) => Result.fromOption(declared, Function.constVoid))), [...index.classes, ...index.enumerations]);
                         const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
                         const refusal = new Cause.IllegalArgumentError(
                             [`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => `${diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${diagnostic.text}`)].join('\n'),
@@ -78,7 +78,6 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         } as const;
     }),
 }) {
-    static readonly layer = Layer.effect(Declarations, Declarations.make);
     static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}.`;
     static readonly checked = Record.keys(CHECKED);
     static readonly resources = Effect.gen(function* () {
@@ -109,6 +108,10 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
 
 const cacheSuccess = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.context<R>(), (services) => Effect.cachedWithTTL(Effect.provideContext(effect, services), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)));
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const declarationsLayer = Layer.effect(Declarations, Declarations.make);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Declarations };
+export { Declarations, declarationsLayer };

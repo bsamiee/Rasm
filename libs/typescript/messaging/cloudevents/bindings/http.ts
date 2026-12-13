@@ -33,7 +33,7 @@ const problemStatus = {
     UnknownEventType: 'BadRequest',
     PayloadTooLarge: 'PayloadTooLarge',
 } as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
-const respondProblems = <A, E, R>(effect: Effect.Effect<A, E, R>) => Problem.respond<E, Exclude<E, CloudEventError>>((error) => Filter.instanceOf(CloudEventError)(error).pipe(Result.map((held) => Problem.blank(problemStatus[held.reason._tag], { detail: held.message }))))(effect);
+const streamCacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -122,7 +122,13 @@ const HttpBinding = {
         HttpRouter.route(
             'POST',
             path,
-            (request: HttpServerRequest.HttpServerRequest) => HttpBinding.decodeAny(request, options).pipe(Effect.flatMap(Effect.forEach(handle)), Effect.map(Array.findFirst(Option.liftPredicate(HttpServerResponse.isHttpServerResponse))), Effect.map(Option.getOrElse(() => HttpServerResponse.empty())), respondProblems),
+            (request: HttpServerRequest.HttpServerRequest) =>
+                HttpBinding.decodeAny(request, options).pipe(
+                    Effect.flatMap(Effect.forEach(handle)),
+                    Effect.map(Array.findFirst(Option.liftPredicate(HttpServerResponse.isHttpServerResponse))),
+                    Effect.map(Option.getOrElse(() => HttpServerResponse.empty())),
+                    Problem.respond<E | CloudEventError | HttpServerError.HttpServerError, Exclude<E | HttpServerError.HttpServerError, CloudEventError>>((error) => Filter.instanceOf(CloudEventError)(error).pipe(Result.map((held) => Problem.blank(problemStatus[held.reason._tag], { detail: held.message })))),
+                ),
             options,
         ),
 
@@ -142,8 +148,7 @@ const HttpBinding = {
                 Stream.filterMap(Filter.tagged('Event')),
                 Stream.mapEffect((event) => Effect.fromResult(JsonFormat.event.decode(event.data))),
             ),
-        response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse =>
-            HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true }) } }),
+        response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse => HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': streamCacheControl } }),
         client: (request: HttpClientRequest.HttpClientRequest, schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError>, options?: Sse.DecodeOptions) => EventSource.stream(request, schedule, options).pipe(Stream.mapEffect((event) => Effect.fromResult(JsonFormat.event.decode(event.data)))),
     },
 } as const;

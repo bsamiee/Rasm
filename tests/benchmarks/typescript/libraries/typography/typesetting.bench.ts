@@ -227,7 +227,12 @@ describe('@rasm/typography', () => {
                         fingerprint: (opened) => opened.map(({ glyphCount, unitsPerEm, axes }) => [glyphCount, unitsPerEm, axes.length]),
                         options: {
                             beforeEach: () =>
-                                run(freshFaces.pipe(Effect.map((next) => MutableRef.set(faces, next)), Effect.asVoid)),
+                                run(
+                                    freshFaces.pipe(
+                                        Effect.map((next) => MutableRef.set(faces, next)),
+                                        Effect.asVoid,
+                                    ),
+                                ),
                         },
                     }),
                     BenchmarkCase.sync(bench, `subset.file pinned woff2 ${count} faces`, {

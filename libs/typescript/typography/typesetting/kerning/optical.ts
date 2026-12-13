@@ -154,15 +154,17 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
             Option.flatMap((gap) => Option.all([Array.findLast(this.#extents, ({ low }) => low <= gap), Array.findFirst(this.#extents, ({ high }) => high > gap)])),
             Option.flatMap(([left, right]) => {
                 const [preceding, following] = Direction.toVisual(direction, left.unit, right.unit);
-                return (preceding.span.start < point.start && following.span.start >= point.start ? choose(
-                    preceding,
-                    following,
-                    Array.sort(this.#order.slice(left.high + 1, right.low), Order.Number)
-                        .map((logical) => this.bidi.text.charAt(logical))
-                        .join(''),
-                ) : Option.none()).pipe(
-                    Option.map((chosen) => ({ preceding, following, point, direction, chosen })),
-                );
+                return (
+                    preceding.span.start < point.start && following.span.start >= point.start
+                        ? choose(
+                              preceding,
+                              following,
+                              Array.sort(this.#order.slice(left.high + 1, right.low), Order.Number)
+                                  .map((logical) => this.bidi.text.charAt(logical))
+                                  .join(''),
+                          )
+                        : Option.none()
+                ).pipe(Option.map((chosen) => ({ preceding, following, point, direction, chosen })));
             }),
         );
     }

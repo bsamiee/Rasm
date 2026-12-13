@@ -132,10 +132,7 @@ class Column extends Data.Class<{
             name,
             schema,
             kind,
-            collection: (json ? decodedValue : Option.none()).pipe(
-                Option.flatMap(collection),
-                Option.filter(Predicate.not(Column.Collection.$is('Scalar'))),
-            ),
+            collection: (json ? decodedValue : Option.none()).pipe(Option.flatMap(collection), Option.filter(Predicate.not(Column.Collection.$is('Scalar')))),
             stringEncoded,
             ascii,
             refusals: Record.keys(flags).filter((refusal) => flags[refusal]),

@@ -4,19 +4,21 @@ import { Url } from 'effect/http';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeToolCatalog = Schema.decodeEffect(Schema.fromJsonString(
-    Schema.Struct({
-        meta: Schema.Struct({ host: Schema.String }),
-        items: Schema.Array(
-            Schema.Struct({
-                name: Schema.String,
-                itemId: Schema.String,
-                context: Schema.optionalKey(Schema.Struct({ trigger: Schema.optionalKey(Schema.String) })),
-                cmHelpXDetail: Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
-            }),
-        ),
-    }),
-));
+const decodeToolCatalog = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            meta: Schema.Struct({ host: Schema.String }),
+            items: Schema.Array(
+                Schema.Struct({
+                    name: Schema.String,
+                    itemId: Schema.String,
+                    context: Schema.optionalKey(Schema.Struct({ trigger: Schema.optionalKey(Schema.String) })),
+                    cmHelpXDetail: Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+                }),
+            ),
+        }),
+    ),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

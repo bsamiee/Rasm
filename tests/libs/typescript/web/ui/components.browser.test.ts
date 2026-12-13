@@ -6,12 +6,12 @@ import { assertValidHtml } from '@rasm/testing/web/html';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Choice } from '@rasm/web-ui/form/choice';
 import { Field } from '@rasm/web-ui/form/field';
-import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
+import { browserKeyboardLayout, KeyboardLayout } from '@rasm/web-ui/interaction/keyboard-layout';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
-import { Overlay } from '@rasm/web-ui/overlay/host';
+import { Overlay, overlayLayer } from '@rasm/web-ui/overlay/host';
 import { Chunk, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Schema, Stream } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
@@ -422,14 +422,14 @@ describe('keyboard session', () => {
     it.live(
         'resolves live navigator.keyboard entries',
         Effect.fnUntraced(function* () {
-            const resolved = yield* KeyboardSession.Layout.use((layout) =>
+            const resolved = yield* KeyboardLayout.use((layout) =>
                 Effect.all({
                     map: layout.map,
                     keyA: layout.character('KeyA'),
                     digit1: layout.character('Digit1'),
                     unknown: layout.character('NotAKey'),
                 }),
-            ).pipe(Effect.provide(KeyboardSession.Layout.browser));
+            ).pipe(Effect.provide(browserKeyboardLayout));
 
             assert.isAbove(resolved.map.size, 0);
             assert.isTrue(Option.exists(resolved.keyA, (ch) => ch.length > 0));
@@ -649,7 +649,7 @@ describe('overlays and forms', () => {
                 yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, rendered));
             },
             Effect.scoped,
-            Effect.provide(Overlay.layer.pipe(Layer.provideMerge(AtomRegistry.layer))),
+            Effect.provide(overlayLayer.pipe(Layer.provideMerge(AtomRegistry.layer))),
         ),
     );
 
@@ -667,7 +667,7 @@ describe('overlays and forms', () => {
                 assert.include(overlaySsr.adopted, '/OverlaySurface');
             },
             Effect.scoped,
-            Effect.provide(Overlay.layer.pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()))),
+            Effect.provide(overlayLayer.pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()))),
         ),
     );
 });

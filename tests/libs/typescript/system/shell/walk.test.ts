@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import type { Invocation } from '@rasm/shell/analysis/invocation';
 import { Shell } from '@rasm/shell/shell';
-import { Array, Effect, FileSystem, Layer, Match, Option, Path, Struct } from 'effect';
+import { Array, Effect, FileSystem, Layer, Match, Option, Path, Result, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { Dialects, dialectsLayer } from '#/dialects';
 import { Oracle } from '#/oracle';
@@ -14,7 +14,7 @@ const printers = (origin: Extract<Invocation['words'][number]['field']['pieces']
         Match.tag('Variable', ({ origins }) => [...origins].flatMap(printers)),
         Match.orElse(() => []),
     );
-const known = (fields: Invocation['reads']) => Array.getSomes(fields.map(Struct.get('text'))).filter((text) => !text.endsWith('/**'));
+const known = (fields: Invocation['reads']) => Array.filterMap(fields, ({ text }) => (Option.isSome(text) && !text.value.endsWith('/**') ? Result.succeed(text.value) : Result.failVoid));
 const sourced = 'v=sourced\nrec file "$1" "$0"\n';
 const rec = Layer.effect(
     Shell,
@@ -129,7 +129,10 @@ it.layer(dialectsLayer, { excludeTestServices: true })('walk', (suite) => {
             );
             assert.deepStrictEqual(oracle.unmatched(records, { candidates: leaves, leaves, files: new Map() }), []);
             assert.deepStrictEqual(
-                Array.getSomes(leaves.filter((invocation) => invocation.runs('rec')).map((invocation) => invocation.operand())).filter((word) => forbidden.some((operand) => operand === word)),
+                Array.filterMap(leaves, (invocation) => {
+                    const word = invocation.runs('rec') ? invocation.operand() : Option.none();
+                    return Option.isSome(word) && forbidden.some((operand) => operand === word.value) ? Result.succeed(word.value) : Result.failVoid;
+                }),
                 [],
             );
         }),
@@ -228,7 +231,7 @@ it.layer(dialectsLayer, { excludeTestServices: true })('walk', (suite) => {
                     [args],
                 );
                 assert.deepStrictEqual(oracle.unmatched(records, { candidates: [found], leaves, files: new Map() }), []);
-                assert.deepStrictEqual<unknown>({ deletes: known(found.deletes), writes: known(found.writes), reads: known(found.reads), bound: found.has('-r'), opaque: found.opaque }, { deletes: resolved(deletes), writes: resolved(writes), reads: resolved(reads), bound: true, opaque });
+                assert.deepStrictEqual<unknown>({ deletes: known(found.arguments.effects.deletes), writes: known(found.writes), reads: known(found.reads), bound: found.has('-r'), opaque: found.opaque }, { deletes: resolved(deletes), writes: resolved(writes), reads: resolved(reads), bound: true, opaque });
             }),
         );
     });

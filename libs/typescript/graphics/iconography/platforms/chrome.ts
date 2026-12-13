@@ -14,8 +14,6 @@ const CHROME = { store: { size: 128, artwork: 96 }, unsized: 512 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Entries = Schema.Array(Schema.Tuple([Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)), Schema.NonEmptyString]));
-
 class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique symbol }>('ChromeIcons')({
     files: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array),
 }) {
@@ -44,7 +42,7 @@ class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique sym
 
 const decode = (sizes: Sizes) => decodeEntries(Record.toEntries(sizes));
 
-const decodeEntries = Schema.decodeEffect(Entries);
+const decodeEntries = Schema.decodeEffect(Schema.Array(Schema.Tuple([Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)), Schema.NonEmptyString])));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

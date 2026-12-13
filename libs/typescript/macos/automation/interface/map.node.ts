@@ -240,7 +240,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                 );
                 const held = Record.get(this.containers, container);
                 const { controls: stored, container: last } = Option.getOrElse(held, (): Pick<Entry, 'controls'> & { readonly container: Pick<Entry['container'], 'openers' | 'scopes'> } => ({ controls: {}, container: { openers: [], scopes: [] } }));
-                const cause = Option.filter(read.opener, () => !Option.exists(held, (prior) => DateTime.isLessThanOrEqualTo(opened, prior.container.stats.revision)));
+                const cause = Option.exists(held, (prior) => DateTime.isLessThanOrEqualTo(opened, prior.container.stats.revision)) ? Option.none() : read.opener;
                 const record = Option.match({
                     onNone: (): Stats => ({ seen: 1, missed: 0, first: read.at, last: read.at, revision: opened, since: build, verified: build, persistent: false, unexplained: [] }),
                     onSome: (prior: Stats): Stats => ({ ...prior, seen: prior.seen + (DateTime.isGreaterThan(opened, prior.revision) ? 1 : 0), last: read.at, revision: DateTime.max(prior.revision, opened), verified: build }),
@@ -248,14 +248,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                 const carried = Array.match(Record.toEntries(Record.filter(read.controls, ({ positional }, locator) => positional && !Record.has(stored, locator))), {
                     onEmpty: () => stored,
                     onNonEmpty: (arrivals) => {
-                        const left = Array.getSomes(
-                            Record.collect(stored, (from, control) =>
-                                control.frame.pipe(
-                                    Option.filter(() => control.positional && Option.isNone(control.retired) && !Record.has(read.controls, from) && !Equal.equals(control.stats.verified, build)),
-                                    Option.map((frame) => ({ from, control, frame })),
-                                ),
-                            ),
-                        );
+                        const left = Array.getSomes(Record.collect(stored, (from, control) => (control.positional && Option.isNone(control.retired) && !Record.has(read.controls, from) && !Equal.equals(control.stats.verified, build) ? Option.map(control.frame, (frame) => ({ from, control, frame })) : Option.none())));
                         const renamed = arrivals.reduce(
                             (taken, [locator, shape]) =>
                                 Option.match(Record.get(read.layout, locator), {
@@ -377,8 +370,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         const learned = HashMap.setMany(held, seen);
         return [
             InterfaceDescription.make(describedOptions.modifyAll(Array.map(Array.map((option) => ({ ...option, ...learned.pipe(HashMap.get(option.locator), Option.getOrUndefined) }))))(described)),
-            build.pipe(
-                Option.filter(() => seen.some(([locator, stated]) => !held.pipe(HashMap.get(locator), Option.contains(stated)))),
+            (seen.some(([locator, stated]) => !held.pipe(HashMap.get(locator), Option.contains(stated))) ? build : Option.none()).pipe(
                 Option.match({
                     onNone: () => this,
                     onSome: (at) => new InterfaceMap({ containers: this.containers, application: { ...this.application, options: { ...Record.filter(this.application.options, (_, under) => builds.includes(under)), [at]: Array.fromIterable(learned) } } }),

@@ -271,7 +271,7 @@ it.effect(
             Effect.gen(function* () {
                 const given = commandLine(command);
                 yield* Ref.update(requested, Array.append(given));
-                yield* Option.filter(Array.get(given, 5), () => given[2] === 'attach' && given[4] === '--mountPoint').pipe(
+                yield* (given[2] === 'attach' && given[4] === '--mountPoint' ? Array.get(given, 5) : Option.none<string>()).pipe(
                     Option.map(
                         Effect.fnUntraced(function* (at) {
                             const target = path.join(at, PAYLOAD);

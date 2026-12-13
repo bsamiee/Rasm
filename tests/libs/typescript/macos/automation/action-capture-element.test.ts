@@ -10,14 +10,16 @@ import { Duration, Result, Schema, Struct } from 'effect';
 
 const KEY = { _tag: 'key', key: 'tab' } as const;
 const POINTER = { _tag: 'pointer', pointer: [13, -29] } as const;
-const REGION = {
-    _tag: 'region',
-    frame: [
-        [-3, 5],
-        [80, 40],
-    ],
+const RECORDING = {
+    source: {
+        _tag: 'region',
+        frame: [
+            [-3, 5],
+            [80, 40],
+        ],
+    },
+    mode: { _tag: 'recording', keyFrameLimit: 3, duration: 60_000 },
 } as const;
-const RECORDING = { source: REGION, mode: { _tag: 'recording', keyFrameLimit: 3, duration: 60_000 } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

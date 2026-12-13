@@ -61,10 +61,7 @@ const clipsOf = (clip: usvg.ClipPath, owner: usvg.Group, scope: Scope): Result.R
     Result.gen(function* () {
         const drawn = yield* groupLayers(clip.root(), { ...scope, chain: [transformOf(clip.transform()), transformOf(owner.absTransform()), ...scope.chain], opacity: 1, clips: [], surface: 'Fill' });
         const nested = yield* Option.match(Option.fromNullOr(clip.clipPath()), { onNone: () => Result.succeed([]), onSome: (inner) => clipsOf(inner, owner, scope) });
-        return [
-            Region.unionAll(drawn.map((layer) => Ink.Layer.matchOrElse(layer, { Stroke: ({ path, stroke }) => stroke.outline(path) }, Struct.get('region')))),
-            ...nested,
-        ];
+        return [Region.unionAll(drawn.map((layer) => Ink.Layer.matchOrElse(layer, { Stroke: ({ path, stroke }) => stroke.outline(path) }, ({ region }) => region))), ...nested];
     });
 
 const groupLayers = (group: usvg.Group, scope: Scope): Result.Result<readonly (typeof Ink.Layer.Type)[], IconographyError> =>

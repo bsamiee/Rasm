@@ -126,7 +126,7 @@ class Editor {
                 ),
                 (code) => ({
                     order,
-                    quoting: Option.filter(quotingAt({ tree, dialect: at.dialect }, leaf, { shape: (word) => shapeOf(word).replace(found, hole), preceding: strings[order] ?? '' }), () => !code),
+                    quoting: code ? Option.none() : quotingAt({ tree, dialect: at.dialect }, leaf, { shape: (word) => shapeOf(word).replace(found, hole), preceding: strings[order] ?? '' }),
                     words: tree.path(leaf).flatMap(({ node }) => (node.type === 'Word' ? [{ order, word: node }] : [])),
                 }),
             ),
@@ -227,7 +227,7 @@ class Editor {
                 },
                 target,
             ),
-            (code) => Option.filter(quoting, () => !code),
+            (code) => (code ? Option.none() : quoting),
         );
     }
 
@@ -317,7 +317,7 @@ class Editor {
                 const remaining = args.filter((word) => !removed.includes(word));
                 const run = !isSpan(target) || removed.every((node) => node.type === 'Word' && args.includes(node));
                 yield* Result.liftPredicate(removed, (nodes) => Number.between(from, { minimum: 0, maximum: to }) && run && elements.length > nodes.length && (args.length === 0 || remaining.length > 0), positionError);
-                const head = Option.filter(Array.head(remaining), () => Option.exists(Array.head(args), (program) => removed.includes(program)));
+                const head = Option.exists(Array.head(args), (program) => removed.includes(program)) ? Array.head(remaining) : Option.none();
                 const leading = Option.some(Quoting.Unquoted({ whole: true, command: true }));
                 const respelled: readonly Change[] = yield* Option.match(head, {
                     onNone: () => Result.succeed<readonly Change[]>([]),
@@ -645,11 +645,12 @@ const evaluated = Effect.fnUntraced(function* (at: { readonly tree: Tree; readon
                       Match.orElse(() => []),
                   )
                 : [];
-        return target.pipe(
-            Option.filter(() => Array.isReadonlyArrayNonEmpty(words)),
-            Option.map((word) => ({ words, target: word })),
-            Option.toArray,
-        );
+        return Array.isReadonlyArrayNonEmpty(words)
+            ? target.pipe(
+                  Option.map((word) => ({ words, target: word })),
+                  Option.toArray,
+              )
+            : [];
     });
     return Option.isSome(yield* Effect.findFirst(calls, ({ words, target }) => evaluates(at.programs, words, target)));
 });

@@ -12,30 +12,53 @@ internal readonly record struct Completion(double GpuSeconds, double ScheduleSec
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class MetalGpuDiagnoser : CaseDiagnoser {
-    private MetalGpuDiagnoser() : base(nameof(MetalGpuDiagnoser)) => _ = CommandBuffers.Shared;
+public sealed class MetalGpuDiagnoser : CaseDiagnoser, IDisposable {
+    private static readonly Atom<Option<MetalGpuDiagnoser>> s_active = Atom(Option<MetalGpuDiagnoser>.None);
+    private readonly Lazy<CommandBuffers> _buffers;
 
-    public static MetalGpuDiagnoser Default { get; } = new();
+    public MetalGpuDiagnoser(TimeProvider clock) : base(nameof(MetalGpuDiagnoser)) {
+        _buffers = new Lazy<CommandBuffers>(() => new CommandBuffers(clock));
+        _ = s_active.Swap(held => held.IsNone ? Some(this) : throw new InvalidOperationException("A Metal benchmark session is already collecting GPU measurements."));
+        try {
+            _ = Buffers;
+        } catch {
+            Dispose();
+            throw;
+        }
+    }
 
-    public static void ExpectCommandBuffers(int count = 1) => CommandBuffers.Shared.Expect(count);
+    internal static MetalGpuDiagnoser Active => s_active.Value.IfNone(static () => throw new InvalidOperationException("No Metal benchmark session is collecting GPU measurements."));
+
+    internal CommandBuffers Buffers => _buffers.Value;
+
+    public static void ExpectCommandBuffers(int count = 1) => Active.Buffers.Expect(count);
 
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(MetalGpuHandler), serializedConfig: null);
+
+    public void Dispose() {
+        try {
+            _ = (_buffers.IsValueCreated ? Some(Buffers) : None).Iter(static buffers => buffers.Dispose());
+        } finally {
+            _ = s_active.Swap(held => held.Filter(active => !ReferenceEquals(active, this)));
+        }
+    }
 }
 
 public sealed class MetalGpuHandler : IterationHandler<long> {
+    private readonly CommandBuffers _buffers = MetalGpuDiagnoser.Active.Buffers;
     private (long Expected, long Failures) _base;
 
-    protected override Fin<long> Mark(EventOpcode edge) => CommandBuffers.Shared.Expected;
+    protected override Fin<long> Mark(EventOpcode edge) => _buffers.Expected;
 
     private protected override async ValueTask OpenedAsync(CancellationToken cancellationToken) {
-        await CommandBuffers.Shared.DrainedAsync(exact: false, cancellationToken).ConfigureAwait(false);
-        _base = CommandBuffers.Shared.Rebased();
+        await _buffers.DrainedAsync(exact: false, cancellationToken).ConfigureAwait(false);
+        _base = _buffers.Rebased();
     }
 
     private protected override async ValueTask<CaseReading> ClosedAsync(Seq<(long Start, long Stop, long Operations)> windows, CancellationToken cancellationToken) {
-        await CommandBuffers.Shared.DrainedAsync(exact: true, cancellationToken).ConfigureAwait(false);
-        Seq<Completion> completions = CommandBuffers.Shared.Taken();
-        return (CommandBuffers.Shared.Failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
+        await _buffers.DrainedAsync(exact: true, cancellationToken).ConfigureAwait(false);
+        Seq<Completion> completions = _buffers.Taken();
+        return (_buffers.Failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
             ( > 0L and var failures, _) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failures} Metal command buffers failed during the actual stage.")),
             (_, var idle) when idle == windows.Count => new CaseReading(),
             (_, > 0) => throw new InvalidDataException("An actual iteration committed no command buffer it reported through ExpectCommandBuffers, while others did."),
@@ -60,6 +83,7 @@ internal sealed class CommandBuffers : IDisposable {
 
     private static readonly TimeSpan s_drainTimeout = TimeSpan.FromSeconds(30);
     private readonly Lock _gate = new();
+    private readonly TimeProvider _clock;
     private readonly MeterListener _listener;
     private readonly ThreadLocal<double> _gpuSeconds = new();
 
@@ -68,8 +92,6 @@ internal sealed class CommandBuffers : IDisposable {
     private long _failures;
     private Seq<Completion> _completions = [];
     private (long Target, TaskCompletionSource Reached)? _waiter;
-
-    internal static CommandBuffers Shared { get; } = new();
 
     // --- [LEDGER]
 
@@ -90,7 +112,7 @@ internal sealed class CommandBuffers : IDisposable {
             _ = _waiter is null && reached.TrySetResult();
         }
         try {
-            await reached.Task.WaitAsync(s_drainTimeout, cancellationToken).ConfigureAwait(false);
+            await reached.Task.WaitAsync(s_drainTimeout, _clock, cancellationToken).ConfigureAwait(false);
         } catch (TimeoutException error) {
             throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Metal completions stopped at {Completed} of {target} expected command buffers."), error);
         } finally {
@@ -127,7 +149,8 @@ internal sealed class CommandBuffers : IDisposable {
 
     // --- [MEASUREMENTS]
 
-    private CommandBuffers() {
+    internal CommandBuffers(TimeProvider clock) {
+        _clock = clock;
         _listener = new MeterListener {
             InstrumentPublished = static (instrument, listener) => _ = instrument.Meter.Name is MeterName ? Enabled(listener, instrument) : unit,
         };

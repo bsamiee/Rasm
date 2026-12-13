@@ -82,7 +82,8 @@ public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.Sentinel, Desc
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         ControlFlow flow = ControlFlow.For(compilation);
         ConcurrentDictionary<INamedTypeSymbol, bool> data = new(SymbolEqualityComparer.Default);
-        INamedTypeSymbol? option = LanguageExtTypes.For(compilation).Option;
+        LanguageExtTypes package = LanguageExtTypes.For(compilation);
+        INamedTypeSymbol? option = package.Option;
         Generated generated = Generated.For(compilation);
         ImmutableArray<ISymbol> missingTypes = Declared(compilation, "T:System.Guid", "T:System.DateTime", "T:System.DateTimeOffset");
         ImmutableArray<ISymbol> missingValues = Declared(compilation,
@@ -91,6 +92,8 @@ public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.Sentinel, Desc
         ISymbol? empty = Declared(compilation, "F:System.String.Empty").FirstOrDefault();
         ISymbol? length = Declared(compilation, "P:System.String.Length").FirstOrDefault();
         ImmutableArray<IMethodSymbol> emptyTests = Members(text, nameof(string.IsNullOrEmpty), nameof(string.IsNullOrWhiteSpace));
+        ImmutableArray<ISymbol> noneValues = Declared(compilation, "F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
+        ImmutableArray<IMethodSymbol> some = Members(package.Prelude, "Some");
         ImmutableArray<ISymbol> callers = Declared(compilation,
             "T:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute", "T:System.Runtime.CompilerServices.CallerMemberNameAttribute", "T:System.Runtime.CompilerServices.CallerFilePathAttribute");
         ImmutableArray<IParameterSymbol> fallbacks = [
@@ -130,6 +133,46 @@ public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.Sentinel, Desc
         static bool Converted(IOperation value, IOperation? receiver) =>
             value.Parent is IReturnOperation { Parent: IBlockOperation { Operations.Length: 1, Parent: IMethodBodyOperation } }
             && receiver is not null && Stripped(receiver) is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { Parameters.Length: 1 } };
+        bool DecodedDefault(IParameterInitializerOperation initializer, ImmutableArray<IOperation> blocks) {
+            IParameterSymbol parameter = initializer.Parameter;
+            IOperation defaultValue = initializer.Value;
+            bool Reads(IOperation value) => Same(Variable(Stripped(value)), parameter);
+            bool Defaulted(IOperation compared) => SymbolEqualityComparer.Default.Equals(compared.Type, defaultValue.Type)
+                && (compared.ConstantValue is { HasValue: true, Value: var actual } && defaultValue.ConstantValue is { HasValue: true, Value: var expected }
+                    ? Equals(actual, expected)
+                    : (Stripped(compared), Stripped(defaultValue)) is (IDefaultValueOperation, IDefaultValueOperation));
+            bool? AbsentWhen(IOperation condition) => Stripped(condition) switch {
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } test
+                    when (test.OperatorMethod is null || Among(test.OperatorMethod.ContainingType, missingTypes))
+                    && defaultValue.ConstantValue is not { HasValue: true, Value: double.NaN or float.NaN }
+                    && ((Reads(test.LeftOperand) && Defaulted(test.RightOperand)) || (Reads(test.RightOperand) && Defaulted(test.LeftOperand))) =>
+                    test.OperatorKind is BinaryOperatorKind.Equals,
+                IIsPatternOperation { Value: var value, Pattern: IConstantPatternOperation constant } when Reads(value) && Defaulted(constant.Value) => true,
+                IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, emptyTests) && Reads(argument.Value) && Empty(defaultValue) => true,
+                _ => null,
+            };
+            bool Missing(IOperation value) => value.ConstantValue is { HasValue: true, Value: null }
+                || (Same(value.Type, option) && Stripped(value) switch {
+                    IDefaultValueOperation => true,
+                    IConversionOperation { Operand: IMemberReferenceOperation reference } => Among(reference.Member, noneValues),
+                    IMemberReferenceOperation reference => Among(reference.Member, noneValues),
+                    _ => false,
+                });
+            bool Held(IOperation value) => Reads(value) || (Same(value.Type, option) && Stripped(value) switch {
+                IConversionOperation { Operand: var source, OperatorMethod.ContainingType: var owner } when Same(owner, option) => Reads(source),
+                IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, some) => Reads(argument.Value),
+                _ => false,
+            });
+            IEnumerable<IOperation> body = blocks.Where(static root => root is not (IAttributeOperation or IParameterInitializerOperation)).SelectMany(static root => root.DescendantsAndSelf());
+            return body.OfType<IConditionalOperation>().Any(conditional =>
+                Extent(conditional) == Root(conditional)
+                && conditional.WhenFalse is { } alternative
+                && AbsentWhen(conditional.Condition) is { } absent
+                && Missing(absent ? conditional.WhenTrue : alternative)
+                && Held(absent ? alternative : conditional.WhenTrue))
+                && !body.OfType<IParameterReferenceOperation>().Any(reference => Same(reference.Parameter, parameter)
+                    && (Written(reference) || reference.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } }));
+        }
         ConcurrentDictionary<IParameterSymbol, ImmutableArray<ISymbol>> members = new(SymbolEqualityComparer.Default);
         ImmutableArray<ISymbol> MembersOf(IParameterSymbol parameter, Func<ISymbol, ImmutableArray<IOperation>> bodies) =>
             members.GetOrAdd(parameter.OriginalDefinition, held => [
@@ -167,18 +210,15 @@ public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.Sentinel, Desc
                     [Diagnostic.Create(Descriptors.Sentinel, call.Syntax.GetLocation(), call.Syntax, absent.Value.Syntax)],
                 _ => [],
             }),
-            new Rule.Operations<IParameterInitializerOperation>([OperationKind.ParameterInitializer], (initializer, _) =>
-                initializer.Parameter is { ContainingSymbol: IMethodSymbol { IsOverride: false, ExplicitInterfaceImplementations.IsEmpty: true } method } parameter
-                && !parameter.GetAttributes().Any(attribute => Among(attribute.AttributeClass, callers))
-                && Stripped(initializer.Value) switch {
-                    { ConstantValue: { HasValue: true, Value: "" } } => parameter.Type.SpecialType is SpecialType.System_String,
-                    IFieldReferenceOperation { Field: { IsConst: true } field } => SymbolEqualityComparer.Default.Equals(field.Type, parameter.Type)
-                        && (Same(field.ContainingType, method.ContainingType) || Same(field.ContainingType, parameter.Type)),
-                    IDefaultValueOperation => option is not null && (parameter.Type is ITypeParameterSymbol || Among(parameter.Type, missingTypes)),
-                    _ => false,
-                }
-                    ? [Diagnostic.Create(Descriptors.Sentinel, parameter.Locations.FirstOrDefault(), method.Name, initializer.Value.Syntax)]
-                    : []),
+            new Rule.Blocks(block =>
+                from initializer in block.OperationBlocks.OfType<IParameterInitializerOperation>()
+                let parameter = initializer.Parameter
+                where parameter.ContainingSymbol is IMethodSymbol { IsOverride: false, ExplicitInterfaceImplementations.IsEmpty: true }
+                    && initializer.Value.ConstantValue is not { HasValue: true, Value: null }
+                    && !Same(parameter.Type, option)
+                    && !parameter.GetAttributes().Any(attribute => Among(attribute.AttributeClass, callers))
+                    && DecodedDefault(initializer, block.OperationBlocks)
+                select Diagnostic.Create(Descriptors.Sentinel, parameter.Locations.FirstOrDefault(), parameter.ContainingSymbol.Name, initializer.Value.Syntax)),
             new Rule.Census<IOperation>(
                 [OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.PropertySubpattern, OperationKind.ObjectCreation, OperationKind.With],
                 (operation, _) => operation switch {

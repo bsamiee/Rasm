@@ -124,17 +124,19 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
                           ),
                           ([key, value]) => Option.match(decodePattern(key), { onNone: () => Result.fail({ key, value }), onSome: ([head, , tail]) => Result.succeed({ head, tail, value }) }),
                       );
-                      const patterns = wildcards.flatMap(({ head, tail, value }) => Array.filterMap(leaves(value), Filter.fromPredicateOption((leaf) => Option.map(decodePattern(leaf), ([from, , to]) => ({ head, tail, from: from.replace(/^\.\//u, ''), to })))));
+                      const patterns = wildcards.flatMap(({ head, tail, value }) =>
+                          Array.filterMap(
+                              leaves(value),
+                              Filter.fromPredicateOption((leaf) => Option.map(decodePattern(leaf), ([from, , to]) => ({ head, tail, from: from.replace(/^\.\//u, ''), to }))),
+                          ),
+                      );
                       const globbed = yield* Effect.forEach(patterns, ({ head, tail, from, to }) =>
                           Effect.map(fs.glob(posix.join(posix.dirname(`${from}*`), '**', `*${to}`), { root: dirname(manifest) }), (matches) => matches.filter((match) => match.startsWith(from) && match.endsWith(to)).map((match) => `${head}${match.slice(from.length, match.length - to.length)}${tail}`)),
                       );
                       return [...literals.filter(({ value }) => value !== null).map(Struct.get('key')), ...globbed.flat()].map((subpath) => posix.join(name, subpath));
                   })
                 : Effect.succeed(Array.empty<string>());
-            const located = Array.filterMap(
-                Array.dedupe(specifiers),
-                (entry) => entry === specifier ? Result.failVoid : Result.fromNullishOr(locate(entry), Function.constVoid).pipe(Result.map(({ resolvedFileName }) => ({ entry, resolvedFileName }))),
-            );
+            const located = Array.filterMap(Array.dedupe(specifiers), (entry) => (entry === specifier ? Result.failVoid : Result.fromNullishOr(locate(entry), Function.constVoid).pipe(Result.map(({ resolvedFileName }) => ({ entry, resolvedFileName })))));
             const entries = Array.dedupeWith([{ entry: specifier, resolvedFileName: root.resolvedFileName }, ...located], (left, right) => left.resolvedFileName === right.resolvedFileName);
             const files = entries.map(Struct.get('resolvedFileName'));
             const { checker } = api.createProgram(files, options).getProject();

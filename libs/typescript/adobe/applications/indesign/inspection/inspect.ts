@@ -3,7 +3,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
 import type { Application, CellStyle, CharacterStyle, Document, FindChangeTextOption, FindTextPreference, Font, InDesignDOMObject, MasterSpread, ObjectStyle, Page, PageItem, ParagraphStyle, Spread, TableStyle, Text, TextFrame, TextPath, TextStyleRange } from 'adobe:indesign';
-import { Array, Effect, Equal, Function, Match, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, Function, Match, Number, Option, Predicate, Record, Result, type Schema, Struct } from 'effect';
 import { Extent, Items, ObjectView } from '#/inspection/views';
 import { preflight } from '#/preflight';
 import type { RequestPayloads } from '#/requests/payloads';

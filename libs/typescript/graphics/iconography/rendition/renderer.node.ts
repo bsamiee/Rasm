@@ -241,13 +241,7 @@ const solids = (group: usvg.Group): readonly number[] =>
             Match.discriminatorsExhaustive('kind')({
                 group: ({ value }) => solids(value),
                 image: () => [],
-                path: ({ value }) =>
-                    Array.filterMap([value.fill(), value.stroke()], (style) =>
-                        Result.fromOption(
-                            Option.fromNullOr(style).pipe(Option.flatMap(({ paint }) => paint.type === 'color' ? Option.some(keyOf(paint.value)) : Option.none())),
-                            Function.constVoid,
-                        ),
-                    ),
+                path: ({ value }) => Array.filterMap([value.fill(), value.stroke()], (style) => Result.fromOption(Option.fromNullOr(style).pipe(Option.flatMap(({ paint }) => (paint.type === 'color' ? Option.some(keyOf(paint.value)) : Option.none()))), Function.constVoid)),
                 text: ({ value }) => solids(value.flattened()),
             }),
         ),

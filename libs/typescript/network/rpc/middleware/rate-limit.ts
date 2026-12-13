@@ -9,11 +9,12 @@ class RateLimit extends RpcMiddleware.Service<RateLimit>()('@rasm/rpc/middleware
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layerRateLimit = (
-    { key, ...limiterOptions }: Omit<Parameters<RateLimiter.RateLimiter['consume']>[0], 'key'> & {
-        readonly key?: ((context: Parameters<RpcMiddleware.RpcMiddleware<never, RpcError, never>>[1]) => string) | undefined;
-    },
-) =>
+const layerRateLimit = ({
+    key,
+    ...limiterOptions
+}: Omit<Parameters<RateLimiter.RateLimiter['consume']>[0], 'key'> & {
+    readonly key?: ((context: Parameters<RpcMiddleware.RpcMiddleware<never, RpcError, never>>[1]) => string) | undefined;
+}) =>
     Layer.effect(
         RateLimit,
         RateLimiter.RateLimiter.useSync((limiter) =>

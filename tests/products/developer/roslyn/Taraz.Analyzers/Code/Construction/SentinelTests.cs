@@ -119,7 +119,7 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
             internal static int Defaulted(Option<string> text) => {|#1:text.IfNone("")|}.Length;
             internal static int Matched(Option<string> text) => {|#2:text.Match(None: () => "", Some: value => value.Trim())|}.Length;
             internal static string Read(string key) => Lookup(key, defaultValue: "");
-            internal static void Log(string {|#4:label|} = "") { }
+            internal static void Log(string label = "") { }
             internal static string Spliced(string? text) => $"[{text ?? ""}]";
             internal static string Host(Option<string> text) => text.IfNone("");
             internal static int Named(string? text) => (text ?? "none").Length;
@@ -129,6 +129,34 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
         """,
         s_reported.WithLocation(0).WithArguments("text ?? \"\"", "\"\""),
         s_reported.WithLocation(1).WithArguments("""text.IfNone("")""", "\"\""),
-        s_reported.WithLocation(2).WithArguments("""text.Match(None: () => "", Some: value => value.Trim())""", "() => \"\""),
-        s_reported.WithLocation(4).WithArguments("Log", "\"\""));
+        s_reported.WithLocation(2).WithArguments("""text.Match(None: () => "", Some: value => value.Trim())""", "() => \"\""));
+
+    [Fact]
+    public Task ReportsDefaultsDecodedAsAbsenceAndKeepsActualDefaultValues() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using LanguageExt;
+        using static LanguageExt.Prelude;
+
+        internal static class Defaults {
+            private const int Missing = -1;
+            private const uint Seed = 42;
+
+            internal static int? Count(int {|#0:count|} = Missing) => count != Missing ? count : null;
+            internal static Option<string> Name(string {|#1:label|} = "") => string.IsNullOrEmpty(label) ? Option<string>.None : Some(label);
+            internal static Guid? Key(Guid {|#2:key|} = default) => key == default ? null : key;
+            internal static uint InitialSeed(uint seed = Seed) => seed;
+            internal static DayOfWeek Day(DayOfWeek day = DayOfWeek.Monday) => day;
+            internal static string Prefix(string prefix = "") => $"{prefix}name";
+            internal static bool Empty(string label = "") => string.IsNullOrEmpty(label);
+            internal static int? Reassigned(int count = Missing) {
+                count = Environment.ProcessorCount;
+                return count != Missing ? count : null;
+            }
+            internal static int? Different(int count = 0) => count != Missing ? count : null;
+        }
+        """,
+        s_reported.WithLocation(0).WithArguments("Count", "Missing"),
+        s_reported.WithLocation(1).WithArguments("Name", "\"\""),
+        s_reported.WithLocation(2).WithArguments("Key", "default"));
 }

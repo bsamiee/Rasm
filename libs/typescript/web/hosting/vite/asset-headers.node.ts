@@ -13,7 +13,7 @@ const assetHeaders = (app: App): Plugin => ({
     applyToEnvironment: (environment) => environment.name === 'client',
     generateBundle() {
         const { base, build } = this.environment.config;
-        const { publicAsset, hashedAsset } = Record.map(app.cache, encodePolicy);
+        const { publicAsset, hashedAsset } = Record.map(app.cache, (policy) => encodePolicy(policy));
         this.emitFile({
             type: 'asset',
             fileName: App.workerAssets.headers,

@@ -21,6 +21,7 @@ const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^/])$/u;
 const decodeImageSize = Schema.decodeEffect(Schema.Struct({ width: Schema.Int, height: Schema.Int }));
 const decodeGlobalRequire = Schema.decodeUnknownEffect(Schema.Struct({ require: HostObject.Callable }));
 const decodeHostApplication = Schema.decodeUnknownEffect(Schema.Struct({ applicationPath: Schema.NonEmptyString }));
+const isCallable = Schema.is(HostObject.Callable);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -70,7 +71,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
             Effect.sync(() =>
                 Reflect.set(Error, 'prepareStackTrace', (error: Error, frames: readonly (NodeJS.CallSite & { readonly toString: () => string })[]) => {
                     lines.set(error, frames.find((frame) => frame.getScriptNameOrSourceURL() === url)?.getLineNumber() ?? undefined);
-                    return Predicate.isFunction(previous) ? previous(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
+                    return isCallable(previous) ? previous(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
                 }),
             ),
             Function.constant(Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', previous))),

@@ -761,7 +761,7 @@ internal static class Descriptors {
 
     private const string SentinelMessage = "`{1}` stands for absence in `{0}`, state absence through `Option`, a nullable, or a case holding only the facts its path supplies";
 
-    private const string SentinelDescription = "Absence is `Option`, a nullable, or a case holding only the facts its path supplies. Record members receive no sentinel (`Guid.Empty`, `DateTime.MinValue`, `NaN`, an empty string a reader compares), no optional parameter defaults to a constant of its own type or owner or to `default` of a value `Option` holds, and no coalesce, `IfNone`, or `None` arm yields an empty string for absence, outside a method whose whole body converts its one `Option` parameter for a host.";
+    private const string SentinelDescription = "Absence is `Option`, a nullable, or a case holding only the facts its path supplies. A sentinel replaces absence when a coalesce or Option fallback yields empty text, an optional parameter's default is decoded as null or None, or a record receives a known missing value.";
 
     // --- [LINKS]
 

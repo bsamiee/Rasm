@@ -164,7 +164,10 @@ const add = (set: SubsetSet, values: Iterable<number | string>, change: 'add' | 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const subsetLayer = Layer.effect(Subset, Effect.promise(() => Subsetter.instantiate(subsetModule)));
+const subsetLayer = Layer.effect(
+    Subset,
+    Effect.promise(() => Subsetter.instantiate(subsetModule)),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

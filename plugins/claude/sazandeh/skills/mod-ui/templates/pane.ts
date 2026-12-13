@@ -40,9 +40,11 @@ const summary = (held: Held) => held.counts.map(([status, calls]) => `${calls.le
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const layer = Layer.effect(Calls, Calls.make);
+
 function register(on: On) {
     mount(on, {
-        layer: Layer.effect(Calls, Calls.make),
+        layer,
         hooks: {
             'tool.call': (e, next) => {
                 const call = new Call({ key: e.tool_use_id, tool: e.tool, agent: Option.fromUndefinedOr(e.agentId), status: 'running', took: Option.none() });

@@ -1,5 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Effect, Option } from 'effect';
+import { vi } from 'vitest';
 import { Host } from '#/host';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -148,20 +149,21 @@ it.effect('carries non-manual nonzero kerning backward until a manual gap', () =
         ],
     );
     const writes = insertions.map((point) => {
-        const written: number[] = [];
+        const written = vi.fn<(value: number) => void>();
         const original = point.kerningValue;
         Object.defineProperty(point, 'kerningValue', {
-            get: () => written.at(-1) ?? original,
-            set: (value: number) => {
-                written.push(value);
-            },
+            get: () => written.mock.lastCall?.[0] ?? original,
+            set: written,
         });
         return written;
     });
     return hosted(
         Effect.gen(function* () {
             yield* adjust(target, { kerning: -0.05 });
-            assert.deepStrictEqual(writes, [[], [], [], [-17], [-20]]);
+            assert.deepStrictEqual(
+                writes.map(({ mock }) => mock.calls.flat()),
+                [[], [], [], [-17], [-20]],
+            );
         }),
         { translateKeyString: () => 'Manual' },
     );

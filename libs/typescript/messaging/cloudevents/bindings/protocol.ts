@@ -45,14 +45,10 @@ class ProtocolBinding extends Data.Class<{
 
     #attributes(headers: Record.ReadonlyRecord<string, unknown>): Record.ReadonlyRecord<string, unknown> {
         return Record.fromEntries(
-            Record.toEntries(headers).flatMap(([key, raw]) =>
-                Option.toArray(
-                    Array.findFirst(this.prefixes, (prefix) => this.normalize(key).startsWith(this.normalize(prefix))).pipe(
-                        Option.filter(() => raw !== undefined && this.normalize(key) !== 'content-type'),
-                        Option.map((prefix) => [this.normalize(key).slice(prefix.length), raw] as const),
-                    ),
-                ),
-            ),
+            Record.toEntries(headers).flatMap(([key, raw]) => {
+                const name = this.normalize(key);
+                return raw === undefined || name === 'content-type' ? [] : Option.toArray(Array.findFirst(this.prefixes, (prefix) => name.startsWith(this.normalize(prefix))).pipe(Option.map((prefix) => [name.slice(prefix.length), raw] as const)));
+            }),
         );
     }
 
@@ -129,9 +125,9 @@ class ProtocolBinding extends Data.Class<{
                 Option.flatMapNullishOr(Struct.get('contentType')),
                 Option.orElse(() => Option.fromUndefinedOr(event.datacontenttype)),
             );
-            const values = encodeValues({ ...Struct.omit(event.attributes, ['datacontenttype']), ...Record.getSomes({ datacontenttype: Option.filter(contentType, () => this.prefixedContentType) }) });
+            const values = encodeValues({ ...Struct.omit(event.attributes, ['datacontenttype']), ...Record.getSomes({ datacontenttype: this.prefixedContentType ? contentType : Option.none() }) });
             return Result.map(values, (encoded) => ({
-                headers: { ...Record.mapKeys(encoded, (name) => `${Array.headNonEmpty(this.prefixes)}${name}`), ...Record.getSomes({ 'content-type': Option.filter(contentType, () => !this.prefixedContentType) }) },
+                headers: { ...Record.mapKeys(encoded, (name) => `${Array.headNonEmpty(this.prefixes)}${name}`), ...Record.getSomes({ 'content-type': this.prefixedContentType ? Option.none() : contentType }) },
                 body: Option.map(body, Struct.get('bytes')),
             }));
         });

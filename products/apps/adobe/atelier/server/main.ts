@@ -23,8 +23,8 @@ import { Array, Duration, Effect, Function, Layer, Option, Predicate, Schema } f
 import { Digest, SecureRandom } from 'effect/crypto';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { AppServers } from '#/app-servers';
-import { Applications } from '#/applications';
-import { Declarations } from '#/declarations';
+import { Applications, applicationsLayer } from '#/applications';
+import { Declarations, declarationsLayer } from '#/declarations';
 import manifest from '#/package.json' with { type: 'json' };
 import { makeScriptRunner } from '#/script-runner';
 
@@ -91,7 +91,7 @@ Effect.gen(function* () {
                         ),
                 });
             }),
-        ).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
+        ).pipe(Layer.provide(Layer.provideMerge(declarationsLayer, applicationsLayer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
         ending: ended,
     });
 }).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(launchdLayer, hostLayer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics, Digest.layerWebCrypto), layer)), runMain({ teardown: NodeTelemetry.teardown }));

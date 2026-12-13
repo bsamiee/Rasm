@@ -137,10 +137,9 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
     #queries: ReturnType<typeof compileQueries<Shape>> | undefined;
     readonly #renames = new WeakMap<(name: string) => string, Table<Shape, Capabilities>>([[Function.identity, this]]);
     declare readonly '~capabilities': Capabilities;
-    constructor(schema: Schema.Struct<Shape>, spec: { readonly name: string; readonly options: TableOptions<Shape>; readonly rename: (name: string) => string }) {
-        const { name, options, rename } = spec;
+    constructor(schema: Schema.Struct<Shape>, definition: { readonly name: string; readonly options: TableOptions<Shape>; readonly rename: (name: string) => string }) {
+        const { name, options, rename } = definition;
         const tableName = rename(name);
-        const fields = schema.fields;
         const key = Array.map(options.key ?? Array.make('id'), rename);
         const retired = (options.retired ?? []).map(rename);
         const retypes = new Set(options.retype);
@@ -156,15 +155,15 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         const implicit = foreignKeys
             .filter(({ columns }) => !orders.some((order) => Equal.equals(Array.take(order, columns.length), columns)))
             .map(({ columns }): Table['indexes'][number] => ({ keys: Array.map(columns, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree', parts: columns }));
-        const columns = Record.map<keyof Shape & string, Shape[keyof Shape & string], Column>(fields, (schema, field) => {
-            const name = rename(field);
-            return Column.make(name, schema, {
+        const columns = Record.map<keyof Shape & string, Shape[keyof Shape & string], Column>(schema.fields, (fieldSchema, field) => {
+            const identifier = rename(field);
+            return Column.make(identifier, fieldSchema, {
                 default: options.defaults?.[field],
                 generated: UndefinedOr.map(options.generated?.[field], (spec: { readonly from: keyof Shape & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<Shape> }) =>
                     'where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((segment) => Formatter.formatJson(segment))].join('.') }),
                 ),
                 renamedFrom: UndefinedOr.map(options.renamed?.[field], rename),
-                generation: Array.countBy(retired, Equal.equals(name)),
+                generation: Array.countBy(retired, Equal.equals(identifier)),
                 retype: retypes.has(field),
             });
         });
@@ -182,11 +181,11 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
             mergeTree: {
                 expires: Option.map(Option.fromUndefinedOr(options.mergeTree?.expires), ({ column, after }) => ({ column: rename(column), after: Duration.fromInputUnsafe(after) })),
                 version: Option.map(Option.fromUndefinedOr(options.mergeTree?.version), rename),
-                codecs: Record.getSomes(Record.mapEntries(columns, ({ name }, field) => [name, Option.fromUndefinedOr(options.mergeTree?.codecs?.[field])])),
+                codecs: Record.getSomes(Record.mapEntries(columns, (column, field) => [column.name, Option.fromUndefinedOr(options.mergeTree?.codecs?.[field])])),
             },
             retired: { columns: retired, indexes: (options.retiredIndexes ?? []).map((parts) => parts.map(rename)) },
         });
-        this.#spec = spec;
+        this.#spec = definition;
     }
     get #compiled() {
         return (this.#queries ??= compileQueries(this, this.#spec.options.documents ?? {}));

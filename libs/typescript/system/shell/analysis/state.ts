@@ -127,7 +127,7 @@ class State extends Data.Class<{
         return new State({
             variables: this.variables.join(that.variables, (held, other) => held.join(other)),
             functions: this.functions.join(that.functions, HashSet.union),
-            positional: Option.filter(this.positional, () => Equal.equals(this.positional, that.positional)),
+            positional: Equal.equals(this.positional, that.positional) ? this.positional : Option.none(),
             name: this.name,
         });
     }
@@ -163,7 +163,7 @@ class State extends Data.Class<{
                 }),
             }),
             functions,
-            positional: Option.filter(next.positional, () => Equal.equals(next.positional, this.positional)),
+            positional: Equal.equals(next.positional, this.positional) ? next.positional : Option.none(),
         });
     }
 }

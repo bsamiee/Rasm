@@ -38,9 +38,7 @@ const main = Effect.gen(function* () {
         const next = ByteSize.isGreaterThan(sum, limit) ? { chunk: held.chunk + 1, bytes } : { chunk: held.chunk, bytes: sum };
         return [next, { file: `chunk${next.chunk}`, name, usage }];
     });
-    const chunks = yield* Effect.forEach(Record.toEntries(Array.groupBy(placed, Struct.get('file'))), ([file, held]) =>
-        Effect.orDie(encodePrograms(Record.fromIterableWith(held, ({ name, usage }) => [name, usage]))).pipe(Effect.map((text) => ({ file, text }))),
-    );
+    const chunks = yield* Effect.forEach(Record.toEntries(Array.groupBy(placed, Struct.get('file'))), ([file, held]) => Effect.orDie(encodePrograms(Record.fromIterableWith(held, ({ name, usage }) => [name, usage]))).pipe(Effect.map((text) => ({ file, text }))));
     const manifest = [
         ...chunks.map(({ file }) => `import ${file} from ${Codegen.literal(`#/programs/catalog/${file}.json`)} with { type: 'json' };`),
         '',

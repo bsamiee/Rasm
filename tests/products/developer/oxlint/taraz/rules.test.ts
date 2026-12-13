@@ -265,6 +265,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {} export class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`,
             `import { Context, Effect, Layer } from 'effect'; class Cache extends Context.Service<Cache>()('Cache') {} const local = (input: Value) => Layer.effect(Cache)(allocate(input)).pipe(Layer.provide(dependency)); const shared = local(defaults); export { local, Cache, shared };`,
             `import { Service } from 'effect/Context'; import { succeed } from 'effect/Layer'; const Cache = Service('Cache'); export { Cache }; export const offline = succeed(Cache, storage);`,
+            `import { Context, Layer } from 'effect'; import { scopedCache } from './host'; export class Cache extends Context.Service<Cache>()('Cache') {} export const cached = (): Layer.Layer<Cache> => scopedCache(Cache);`,
             `import { Context, Effect, Layer } from 'effect'; const Cache = Context.Service('Cache'); const shared = Effect.fnUntraced(function* () { const store = yield* allocate; return Context.make(Other, other).pipe(Context.add(Cache, store)); }, Layer.effectContext); export { Cache, shared };`,
             `import { Context, Effect, Layer } from 'effect'; const Cache = Context.Service('Cache'); const setup = Cache.pipe(Effect.andThen(open), Layer.effectDiscard, Layer.provide(dependency)); export { Cache, setup };`,
             `import { Context, Effect, Layer } from 'effect'; export const Host = Context.Service('Host'); const report = Effect.tapCauseIf(canReport, Effect.logError); export const connection = Effect.gen(function* () { const host = yield* Host; yield* open(host); }).pipe(report, Effect.forkScoped, Layer.effectDiscard);`,
@@ -276,9 +277,13 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache'); const Other = Context.Service('Other');\nexport const other = Layer.succeed(Other, {} as typeof Cache.Service);`, errors: [['second', 2]] },
             { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const other = (Cache: Key) => Layer.succeed(Cache, store);`, errors: [['second', 2]] },
             { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const other = (Layer: Api) => Layer.succeed(Cache, store);`, errors: [['second', 2]] },
+            { code: `import { Context } from 'effect'; import { Layer } from 'another-kit'; export class Cache extends Context.Service<Cache>()('Cache') {}\nexport const other = (): Layer.Layer<Cache> => differentApi();`, errors: [['second', 2]] },
             { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const other = Layer.provide(Layer.effect(Other, impl), Layer.succeed(Cache, store));`, errors: [['second', 2]] },
             { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport function scoped(fork: boolean) { if (fork) return Layer.succeed(Cache, cache); return Layer.succeed(Other, other); }`, errors: [['second', 2]] },
-            { code: `import { Context, Effect, Layer } from 'effect'; import { McpServer } from 'effect/ai'; export const Server = Context.Service('Server'); const prepare = Effect.fnUntraced(function* () { const unbuilt = Layer.succeed(Server, handlers); return metadata; });\nexport const stdio = prepare().pipe(Effect.map(McpServer.layerStdio), Layer.unwrap);`, errors: [['second', 2]] },
+            {
+                code: `import { Context, Effect, Layer } from 'effect'; import { McpServer } from 'effect/ai'; export const Server = Context.Service('Server'); const prepare = Effect.fnUntraced(function* () { const unbuilt = Layer.succeed(Server, handlers); return metadata; });\nexport const stdio = prepare().pipe(Effect.map(McpServer.layerStdio), Layer.unwrap);`,
+                errors: [['second', 2]],
+            },
         ],
     },
     'no-reexport': {

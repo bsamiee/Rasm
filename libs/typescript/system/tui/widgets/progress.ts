@@ -104,15 +104,13 @@ const component = OpenTui.component({
         Subscription.make(
             '@rasm/tui/Progress',
             props.samples.pipe(
-                Stream.mapEffect(decodeSample),
+                Stream.mapEffect((sample) => decodeSample(sample)),
                 Stream.map((sample) => Message.Sampled({ sample })),
                 Stream.concat(Stream.succeed(Message.Ended({ exit: Exit.void }))),
                 Stream.catchCause((cause) => Stream.succeed(Message.Ended({ exit: Exit.failCause(cause) }))),
             ),
         ),
-        ...model.metrics.pipe(
-            Option.flatMap(({ frame }) => frame),
-            Option.filter(() => Option.isNone(phase(model).fraction)),
+        ...(Option.isNone(phase(model).fraction) ? Option.flatMap(model.metrics, ({ frame }) => frame) : Option.none()).pipe(
             Option.map((frame) => Subscription.make('@rasm/tui/Progress/Pulse', Duration.toMillis(frame), (millis) => Stream.tick(Duration.millis(millis)).pipe(Stream.as(Message.Ticked())))),
             Option.toArray,
         ),

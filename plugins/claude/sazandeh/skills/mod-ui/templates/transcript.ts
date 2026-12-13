@@ -19,9 +19,11 @@ const change = (update: (seen: Seen) => Seen) => Calls.use(SubscriptionRef.updat
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const layer = Layer.effect(Calls, Calls.make);
+
 function register(on: On) {
     mount(on, {
-        layer: Layer.effect(Calls, Calls.make),
+        layer,
         hooks: {
             'turn.start': (e, next) =>
                 e.agentId === undefined

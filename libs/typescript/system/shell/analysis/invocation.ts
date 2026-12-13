@@ -113,10 +113,6 @@ class Invocation extends Data.Class<{
         return [...this.arguments.effects.writes, ...this.redirections.flatMap((redirection) => (redirection.modes.includes('write') ? Option.toArray(redirection.target) : []))];
     }
 
-    get deletes(): readonly Field[] {
-        return this.arguments.effects.deletes;
-    }
-
     // --- [PIPELINE]
 
     feeds(that: Invocation): boolean {

@@ -11,11 +11,13 @@ const BooleanText = Schema.Literals(['true', 'false']).transform([true, false]);
 const Kind = Schema.Literals(['class', 'instance']).transform([true, false]);
 const Callable = Schema.Struct({ name: Schema.String, dataType: Declaration.TrimmedText, propKind: Kind, async: BooleanText, params: Schema.Array(Schema.Struct({ name: Schema.optionalKey(Schema.String), dataType: Declaration.TrimmedText, optional: BooleanText })) });
 const Constructor = Schema.Struct({ propKind: Schema.Literal('constructor') });
-const decodeManifest = Schema.decodeEffect(Schema.Struct({
-    name: Schema.String,
-    properties: Schema.Struct({ name: Schema.String, dataType: Declaration.TrimmedText, propKind: Kind, propType: Schema.Literals(['readOnly', 'readWrite']).transform([true, false]), async: BooleanText }).pipe(Schema.Array, Schema.NullOr),
-    methods: Schema.Union([Callable, Constructor]).pipe(Schema.Array, Schema.NullOr),
-}).pipe(Schema.Array, Schema.fromJsonString));
+const decodeManifest = Schema.decodeEffect(
+    Schema.Struct({
+        name: Schema.String,
+        properties: Schema.Struct({ name: Schema.String, dataType: Declaration.TrimmedText, propKind: Kind, propType: Schema.Literals(['readOnly', 'readWrite']).transform([true, false]), async: BooleanText }).pipe(Schema.Array, Schema.NullOr),
+        methods: Schema.Union([Callable, Constructor]).pipe(Schema.Array, Schema.NullOr),
+    }).pipe(Schema.Array, Schema.fromJsonString),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ import { field, FieldRulesSchema, file_buf_validate_validate } from '@bufbuild/p
 import { AVRO_TYPE, JSON_TYPE, PROTOBUF_TYPE, JsonDeserializer, ProtobufDeserializer, SchemaId, SerdeType, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
 import { assert, expect, it, layer } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { SchemaRegistry } from '@rasm/schema-registry/client';
+import { layerMockSchemaRegistry, SchemaRegistry } from '@rasm/schema-registry/client';
 import { AvroFormat } from '@rasm/schema-registry/formats/avro';
 import { JsonFormat } from '@rasm/schema-registry/formats/json';
 import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
@@ -220,7 +220,7 @@ it('protobuf schema info contains a base64 FileDescriptorProto, not a FileDescri
 });
 
 layer(
-    SchemaRegistry.layerMock.pipe(
+    layerMockSchemaRegistry.pipe(
         Layer.provide(
             Layer.succeed(
                 HttpClient.HttpClient,

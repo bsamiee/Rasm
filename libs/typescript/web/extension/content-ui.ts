@@ -73,67 +73,6 @@ const deepActive = (root: DocumentOrShadowRoot): Option.Option<Element> =>
 
 const focused = () => ({ frame: document.activeElement instanceof HTMLIFrameElement, inner: deepActive(document) });
 
-const connectSurface = <K extends keyof HTMLElementTagNameMap>(element: HTMLElementTagNameMap[K], { container, host, root, signal }: { readonly container: HTMLElement; readonly host: HTMLElement; readonly root: ShadowRoot; readonly signal: AbortSignal }): HTMLElementTagNameMap[K] => {
-    focusState.set(host, focused());
-    const refresh = (): void => {
-        if (document.activeElement !== host) {
-            focusState.set(host, focused());
-        }
-    };
-    const zoomed = (message: unknown): void => {
-        if (isZoomMessage(message)) {
-            element.style.setProperty('--page-zoom', `${message.pageZoom}`);
-        }
-    };
-    host.style.setProperty('all', 'initial', 'important');
-    Object.assign(element, { popover: 'manual' } satisfies Partial<HTMLElement>);
-    element.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
-    localize(element);
-    browser.runtime.onMessage.addListener(zoomed);
-    signal.addEventListener('abort', () => browser.runtime.onMessage.removeListener(zoomed), { once: true });
-    document.addEventListener('focusin', refresh, { capture: true, signal });
-    globalThis.addEventListener('blur', refresh, { signal });
-    host.addEventListener(
-        'focus',
-        ({ relatedTarget }) => {
-            const prior = focusState.get(host);
-            if (prior !== undefined && relatedTarget === null && !prior.frame) {
-                focusState.set(host, { frame: prior.frame, inner: Option.none() });
-            }
-        },
-        { signal },
-    );
-    element.addEventListener(
-        'beforetoggle',
-        (event) => {
-            if (event instanceof ToggleEvent && event.newState === 'closed' && document.activeElement === host) {
-                const target = Option.fromUndefinedOr(focusState.get(host)).pipe(
-                    Option.flatMap(({ inner }) => inner),
-                    Option.filter((node): node is HTMLElement | SVGElement | MathMLElement => node instanceof HTMLElement || node instanceof SVGElement || node instanceof MathMLElement),
-                );
-                if (Option.isSome(target)) {
-                    target.value.focus({ preventScroll: true });
-                }
-            }
-        },
-        { signal },
-    );
-    TEARDOWN_EVENTS.forEach((name) =>
-        element.addEventListener(
-            name,
-            () => {
-                if (!element.matches(':popover-open') && (document.hidden || element.getAnimations().length === 0)) {
-                    host.remove();
-                }
-            },
-            { signal },
-        ),
-    );
-    root.append(element);
-    container.append(host);
-    return element;
-};
-
 const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Option.Option<ContentUiHandle<K>> =>
     Option.gen(function* () {
         const container = yield* Option.fromNullishOr(document instanceof HTMLDocument ? document.documentElement : null);
@@ -162,7 +101,70 @@ const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Optio
                 return controller.signal;
             }),
         );
-        const surface = yield* Option.fromNullishOr(root.querySelector(options.surface)).pipe(Option.orElse(() => Option.liftPredicate(document.createElement(options.surface), (node) => 'popover' in node).pipe(Option.map((node) => connectSurface(node, { container, host, root, signal })))));
+        const surface =
+            root.querySelector(options.surface) ??
+            (yield* Option.liftPredicate(document.createElement(options.surface), (node) => 'popover' in node).pipe(
+                Option.map((element) => {
+                    focusState.set(host, focused());
+                    const refresh = (): void => {
+                        if (document.activeElement !== host) {
+                            focusState.set(host, focused());
+                        }
+                    };
+                    const zoomed = (message: unknown): void => {
+                        if (isZoomMessage(message)) {
+                            element.style.setProperty('--page-zoom', `${message.pageZoom}`);
+                        }
+                    };
+                    host.style.setProperty('all', 'initial', 'important');
+                    Object.assign(element, { popover: 'manual' } satisfies Partial<HTMLElement>);
+                    element.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
+                    localize(element);
+                    browser.runtime.onMessage.addListener(zoomed);
+                    signal.addEventListener('abort', () => browser.runtime.onMessage.removeListener(zoomed), { once: true });
+                    document.addEventListener('focusin', refresh, { capture: true, signal });
+                    globalThis.addEventListener('blur', refresh, { signal });
+                    host.addEventListener(
+                        'focus',
+                        ({ relatedTarget }) => {
+                            const prior = focusState.get(host);
+                            if (prior !== undefined && relatedTarget === null && !prior.frame) {
+                                focusState.set(host, { frame: prior.frame, inner: Option.none() });
+                            }
+                        },
+                        { signal },
+                    );
+                    element.addEventListener(
+                        'beforetoggle',
+                        (event) => {
+                            if (event instanceof ToggleEvent && event.newState === 'closed' && document.activeElement === host) {
+                                const target = Option.fromUndefinedOr(focusState.get(host)).pipe(
+                                    Option.flatMap(({ inner }) => inner),
+                                    Option.filter((node): node is HTMLElement | SVGElement | MathMLElement => node instanceof HTMLElement || node instanceof SVGElement || node instanceof MathMLElement),
+                                );
+                                if (Option.isSome(target)) {
+                                    target.value.focus({ preventScroll: true });
+                                }
+                            }
+                        },
+                        { signal },
+                    );
+                    TEARDOWN_EVENTS.forEach((name) =>
+                        element.addEventListener(
+                            name,
+                            () => {
+                                if (!element.matches(':popover-open') && (document.hidden || element.getAnimations().length === 0)) {
+                                    host.remove();
+                                }
+                            },
+                            { signal },
+                        ),
+                    );
+                    root.append(element);
+                    container.append(host);
+                    return element;
+                }),
+            ));
         applySheets(root, options.css);
         surface.style.setProperty('--page-zoom', `${options.zoom}`);
         Object.assign(surface, { inert: options.deferred === true && (surface.inert || !surface.matches(':popover-open')) } satisfies Partial<HTMLElement>).togglePopover(options.deferred !== true || surface.matches(':popover-open'));

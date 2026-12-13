@@ -65,7 +65,7 @@ const LogRecord = {
             const span = Context.getOption(fiber.context, Tracer.ParentSpan);
             const errors = Cause.prettyErrors(cause, { includeCauseInStack: true });
             const text = Array.map(Array.ensure(message), formatValue);
-            const frame = Option.fromUndefinedOr(fiber.getRef(References.CurrentStackFrame)).pipe(Option.filter(() => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn')));
+            const frame = LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn') ? Option.fromUndefinedOr(fiber.getRef(References.CurrentStackFrame)) : Option.none();
             const eventMillis = date.getTime();
             return {
                 timestamp: date.toISOString().replace('Z', '000Z'),
@@ -150,12 +150,9 @@ const LogRecord = {
                                 Option.flatMap((key) => Record.get(filter, key)),
                                 Option.getOrElse(() => floor),
                             );
-                            loggers
-                                .values()
-                                .filter(() => LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold))
-                                .forEach((logger) => {
-                                    logger.log(entry);
-                                });
+                            (LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold) ? loggers.values() : Iterator.from([])).forEach((logger) => {
+                                logger.log(entry);
+                            });
                         }),
                     ]),
                 ),

@@ -30,8 +30,7 @@ const BOUNDS = [
     [2, 3],
     [13, 4],
 ];
-const TAIL_QUAD = { upperLeft: [16, 3], upperRight: [19, 3], lowerLeft: [16, 7], lowerRight: [19, 7] };
-const MIXED = { transcript: 'Cell Tail', lines: [{ ...LINE, text: 'Cell Tail', words: [...LINE.words, { text: 'Tail', quad: TAIL_QUAD }] }] };
+const MIXED = { transcript: 'Cell Tail', lines: [{ ...LINE, text: 'Cell Tail', words: [...LINE.words, { text: 'Tail', quad: { upperLeft: [16, 3], upperRight: [19, 3], lowerLeft: [16, 7], lowerRight: [19, 7] } }] }] };
 const TEXT_REGION = { transcript: 'Cell', bounds: BOUNDS, lines: [LINE] };
 const CONTAINER = { text: TEXT_REGION, bounds: BOUNDS, paragraphs: [], tables: [], lists: [], barcodes: [] };
 

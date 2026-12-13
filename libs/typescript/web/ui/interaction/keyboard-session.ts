@@ -1,12 +1,4 @@
-import { Array, Clock, Context, Duration, Effect, Layer, Option, Record, Ref, Schema, Stream } from 'effect';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
-    ...Array.makeBy(26, (offset) => [`Key${String.fromCharCode(65 + offset)}`, String.fromCharCode(97 + offset)] as const),
-    ...Array.makeBy(10, (digit) => [`Digit${digit}`, `${digit}`] as const),
-    ...Record.toEntries({ Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`', Comma: ',', Period: '.', Slash: '/', Space: ' ' }),
-]);
+import { Clock, Duration, Effect, Option, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,37 +29,6 @@ const Event = Schema.TaggedUnion({
 
 const isActive = State.isAnyOf(['Arming', 'Holding', 'Latched']);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const readKeyboardMap = (keyboard: Keyboard): Effect.Effect<ReadonlyMap<string, string>> => Effect.tryPromise({ try: () => keyboard.getLayoutMap().then((resolved): ReadonlyMap<string, string> => resolved), catch: () => 'unavailable' as const }).pipe(Effect.orElseSucceed(() => ASCII_LAYOUT));
-
-class Layout extends Context.Service<Layout, { readonly map: Effect.Effect<ReadonlyMap<string, string>>; readonly character: (code: string) => Effect.Effect<Option.Option<string>> }>()('@rasm/web-ui/interaction/keyboard-session/Layout') {
-    static readonly ascii: ReadonlyMap<string, string> = ASCII_LAYOUT;
-
-    static readonly fromMap = (entries: ReadonlyMap<string, string>): Layer.Layer<Layout> => Layer.succeed(Layout, { map: Effect.succeed(entries), character: (code) => Effect.succeed(Option.fromUndefinedOr(entries.get(code) ?? ASCII_LAYOUT.get(code))) });
-
-    static readonly browser: Layer.Layer<Layout> = Layer.effect(
-        Layout,
-        Effect.gen(function* () {
-            const cached = yield* Ref.make<ReadonlyMap<string, string>>(ASCII_LAYOUT);
-            const keyboard = Option.fromNullishOr(typeof navigator === 'undefined' ? undefined : navigator.keyboard);
-            yield* Option.match(keyboard, {
-                onNone: () => Effect.void,
-                onSome: Effect.fnUntraced(function* (host) {
-                    yield* Ref.set(cached, yield* readKeyboardMap(host));
-                    yield* Stream.fromEventListener(host, 'layoutchange').pipe(
-                        Stream.runForEach(() => Effect.flatMap(readKeyboardMap(host), (next) => Ref.set(cached, next))),
-                        Effect.forkScoped,
-                    );
-                    yield* Effect.yieldNow;
-                }),
-            });
-            const map = Ref.get(cached);
-            return { map, character: (code) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) };
-        }),
-    );
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stay = (state: typeof State.Type, flags: { readonly reveal?: boolean | undefined; readonly step?: boolean | undefined; readonly arm?: Option.Option<Duration.Duration> | undefined } = {}) => ({ state, reveal: flags.reveal ?? false, step: flags.step ?? false, arm: flags.arm ?? Option.none<Duration.Duration>() });
@@ -78,7 +39,6 @@ const KeyboardSession = {
     Options,
     State,
     Event,
-    Layout,
     initial: State.cases.Idle.make({}),
     transition: (state: typeof State.Type, event: typeof Event.Type, options: Options) => {
         const delayMs = Duration.toMillis(options.armDelay);

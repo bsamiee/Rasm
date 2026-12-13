@@ -232,11 +232,13 @@ const optionsOf = (shell: ShellName, enabled: Iterable<string>): Dialect['option
 
 // --- [EXPOSURE]
 
-const quoted = (value: unknown): value is DblQuoted => Predicate.hasProperty(value, 'type') && value.type === 'DblQuoted';
 const quotes: (value: unknown) => readonly DblQuoted[] = Match.type<unknown>().pipe(
     Match.withReturnType<readonly DblQuoted[]>(),
-    Match.when(quoted, (held) => [held]),
-    Match.when(Predicate.isObjectOrArray, (held) => Object.values(held).flatMap(quotes)),
+    Match.when(
+        (value: unknown): value is DblQuoted => Predicate.hasProperty(value, 'type') && value.type === 'DblQuoted',
+        (held) => [held],
+    ),
+    Match.when(Predicate.isObjectOrArray, (held) => (Array.isArray(held) ? held : Record.values(held)).flatMap(quotes)),
     Match.orElse(() => []),
 );
 const expose: (part: WordPart, dialect: Dialect) => ReturnType<Dialect['exposed']> = Match.fn((...[part]: Parameters<typeof expose>) => part).pipe(

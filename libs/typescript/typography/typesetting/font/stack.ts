@@ -136,10 +136,7 @@ const dimension =
 const slanted =
     (key: 'italic' | 'oblique', sign: number, side: Option.Option<number> = Option.none()) =>
     (search: Search, sloped = true): Stage => ({
-        read: (descriptor) =>
-            (!Option.exists(side, (direction) => descriptor.lean * direction < 0) ? descriptor[key] : Option.none()).pipe(
-                Option.map(({ min, max }) => (sign > 0 ? { min, max } : { min: -max, max: -min })),
-            ),
+        read: (descriptor) => (Option.exists(side, (direction) => descriptor.lean * direction < 0) ? Option.none() : descriptor[key]).pipe(Option.map(({ min, max }) => (sign > 0 ? { min, max } : { min: -max, max: -min }))),
         search,
         sloped,
     });
@@ -175,8 +172,9 @@ const resolve = ({ matched, text, emoji, within }: { readonly matched: Array.Non
     const covering = (unit: string) => {
         const points = Iterator.from(unit).toArray();
         const point = unit.codePointAt(0) ?? 0;
+        const { presented, pictographic } = PRESENTATIONS[emoji];
         const tiers: readonly ((face: Face) => boolean)[] = [
-            ...(CodePointSetData.emojiPresentationForChar(point) ? Option.some(PRESENTATIONS[emoji].presented) : (CodePointSetData.extendedPictographicForChar(point) ? PRESENTATIONS[emoji].pictographic : Option.none())).pipe(
+            ...(CodePointSetData.emojiPresentationForChar(point) ? Option.some(presented) : Option.flatMap(pictographic, (value) => (CodePointSetData.extendedPictographicForChar(point) ? Option.some(value) : Option.none()))).pipe(
                 Option.map((presentation) => (face: Face) => face.covers(unit, presentation)),
                 Option.toArray,
             ),

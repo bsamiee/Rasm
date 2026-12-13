@@ -351,9 +351,9 @@ const CONTEXTS = {
                 { spaces: FRENCH.before.get(after.codePoint), beside: before },
                 { spaces: FRENCH.after.get(before.codePoint), beside: after },
             ],
-            ({ spaces, beside }) => SEPARATORS.contains(GeneralCategory.forChar(beside.codePoint)) ? Option.none() : Option.fromUndefinedOr(spaces),
+            ({ spaces, beside }) => (spaces === undefined || SEPARATORS.contains(GeneralCategory.forChar(beside.codePoint)) ? Option.none() : Option.some(spaces)),
         ).pipe(
-            Option.flatMap((spaces) => Option.exists(style.language, (tag) => new Intl.Locale(tag).language === 'fr') ? Array.findFirst(spaces, (codePoint) => face.glyph(codePoint)) : Option.none()),
+            Option.flatMap((spaces) => (Option.exists(style.language, (tag) => new Intl.Locale(tag).language === 'fr') ? Array.findFirst(spaces, (codePoint) => face.glyph(codePoint)) : Option.none())),
             Option.map((glyph) => font.em(font.font.glyphHAdvance(glyph))),
         ),
 } as const satisfies Record<Spaced['contexts'][number], (item: Item, before: Unit, after: Unit) => Option.Option<number>>;
@@ -401,7 +401,7 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
         );
         const codePoint = text.codePointAt(cluster.start) ?? 0;
         const ink = (own === item ? Option.fromUndefinedOr(glyphs.get(cluster.start)) : Option.none()).pipe(
-            Option.orElse(() => halving ? own.face.glyph(codePoint) : Option.none()),
+            Option.orElse(() => (halving ? own.face.glyph(codePoint) : Option.none())),
             Option.flatMap((glyph) => Option.map(Option.fromUndefinedOr(own.font.font.glyphExtents(glyph)), ({ xBearing, width }) => ({ advance: own.font.font.glyphHAdvance(glyph), left: xBearing, right: xBearing + width }))),
         );
         return { span: cluster, codePoint, kind: CharacterClass.of(cluster.slice(text), { language: own.style.language, ink }), size: own.style.size, level: Option.match(own.run.direction, { onNone: () => 0, onSome: Direction.level }) };
@@ -427,12 +427,7 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
         ...Array.window(units, 3).flatMap(([left, middle, right]) =>
             Array.contains(replaced, middle.codePoint)
                 ? Option.toArray(gap(left, right)).flatMap((width) =>
-                      Array.getSomes([
-                          span.contains(left.span.start) ? Option.some(row(middle.span.start, width)) : Option.none(),
-                          (span.contains(middle.span.start) ? face.advance(middle.codePoint) : Option.none()).pipe(
-                              Option.map((advance) => row(middle.span.end, -advance)),
-                          ),
-                      ]),
+                      Array.getSomes([span.contains(left.span.start) ? Option.some(row(middle.span.start, width)) : Option.none(), (span.contains(middle.span.start) ? face.advance(middle.codePoint) : Option.none()).pipe(Option.map((advance) => row(middle.span.end, -advance)))]),
                   )
                 : [],
         ),

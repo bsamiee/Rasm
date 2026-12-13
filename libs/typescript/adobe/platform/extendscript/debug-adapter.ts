@@ -484,9 +484,12 @@ const buildLineMap = (code: string, origin: (line: number) => Option.Option<numb
 
 class ExtendScriptDebugSession extends DebugSession {
     static readonly start = () => DebugSession.run(ExtendScriptDebugSession);
-    readonly #runtime = Layer.effect(Engine, Engine.make((event) => {
-        this.sendEvent(event);
-    })).pipe(Layer.provideMerge([layer, Layer.succeed(Logger.LogToStderr, true)]), ManagedRuntime.make);
+    readonly #runtime = Layer.effect(
+        Engine,
+        Engine.make((event) => {
+            this.sendEvent(event);
+        }),
+    ).pipe(Layer.provideMerge([layer, Layer.succeed(Logger.LogToStderr, true)]), ManagedRuntime.make);
     protected override dispatchRequest(request: DebugProtocol.Request): void {
         this.#runtime.runCallback(
             Engine.use((engine) => engine.dispatch(request)),

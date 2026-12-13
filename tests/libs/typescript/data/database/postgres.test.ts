@@ -28,28 +28,28 @@ const books = Table.make('books', ledgers.schema.fields, { renamedFrom: 'ledgers
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Database extends Context.Service<Database, { readonly connected: (username: string, password: string) => PgClient.PgClientConfig; readonly name: string }>()('@rasm/test-database/postgres.test/Database') {}
-class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/postgres.test/Postgres') {
-    static readonly layer = Effect.gen(function* () {
-        const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
-        const admin = Context.get(yield* Layer.build(PgClient.layer({ url: Redacted.make(container.getConnectionUri()) })), SqlClient.SqlClient);
-        return { container, admin, created: yield* Ref.make(0) };
-    }).pipe(Layer.effect(Postgres));
-    static readonly database = Layer.unwrap(
-        Effect.gen(function* () {
-            const { container, admin, created } = yield* Postgres;
-            const name = `test_${yield* Ref.updateAndGet(created, Number.increment)}`;
-            const connected = (username: string, password: string) => ({ host: container.getHost(), port: container.getPort(), database: name, username, password: Redacted.make(password) });
-            yield* Effect.acquireRelease(admin`CREATE DATABASE ${admin(name)}`, () => Effect.orDie(admin`DROP DATABASE ${admin(name)} WITH (FORCE)`));
-            return Layer.merge(Pg.layer(connected(container.getUsername(), container.getPassword())), Layer.succeed(Database, { name, connected }));
-        }),
-    );
-    static readonly role = Effect.fnUntraced(function* (label: string) {
-        const [sql, { name, connected }] = yield* Effect.all([SqlClient.SqlClient, Database]);
-        const role = `${name}_${label}`;
-        yield* Effect.acquireRelease(sql`CREATE ROLE ${sql(role)} LOGIN PASSWORD ${sql.literal(`'${role}'`)}`, () => sql`DROP OWNED BY ${sql(role)}`.pipe(Effect.andThen(sql`DROP ROLE ${sql(role)}`), Effect.orDie));
-        return { role, client: Pg.layer(connected(role, role)) };
-    });
-}
+class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/postgres.test/Postgres') {}
+
+const layer = Effect.gen(function* () {
+    const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
+    const admin = Context.get(yield* Layer.build(PgClient.layer({ url: Redacted.make(container.getConnectionUri()) })), SqlClient.SqlClient);
+    return { container, admin, created: yield* Ref.make(0) };
+}).pipe(Layer.effect(Postgres));
+const database = Layer.unwrap(
+    Effect.gen(function* () {
+        const { container, admin, created } = yield* Postgres;
+        const name = `test_${yield* Ref.updateAndGet(created, Number.increment)}`;
+        const connected = (username: string, password: string) => ({ host: container.getHost(), port: container.getPort(), database: name, username, password: Redacted.make(password) });
+        yield* Effect.acquireRelease(admin`CREATE DATABASE ${admin(name)}`, () => Effect.orDie(admin`DROP DATABASE ${admin(name)} WITH (FORCE)`));
+        return Layer.merge(Pg.layer(connected(container.getUsername(), container.getPassword())), Layer.succeed(Database, { name, connected }));
+    }),
+);
+const createRole = Effect.fnUntraced(function* (label: string) {
+    const [sql, { name, connected }] = yield* Effect.all([SqlClient.SqlClient, Database]);
+    const role = `${name}_${label}`;
+    yield* Effect.acquireRelease(sql`CREATE ROLE ${sql(role)} LOGIN PASSWORD ${sql.literal(`'${role}'`)}`, () => sql`DROP OWNED BY ${sql(role)}`.pipe(Effect.andThen(sql`DROP ROLE ${sql(role)}`), Effect.orDie));
+    return { role, client: Pg.layer(connected(role, role)) };
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ const builds: readonly { readonly label: string; readonly labels: Array.NonEmpty
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
+Store.layer(layer, database)('postgres', (it) => {
     it.effect.each(builds)(
         '$label once across concurrent reconciles, outside the transaction and with no deadlock',
         Effect.fnUntraced(function* ({ labels, arranged, before, planned }) {
@@ -112,7 +112,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
         'enforces row-level tenant isolation across roles and renames tenant policies when the table is renamed',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const runtime = yield* Postgres.role('runtime');
+            const runtime = yield* createRole('runtime');
             const north = { id: 'a', tenant: 'north', amount: 1 };
             const south = { id: 'b', tenant: 'south', amount: 2 };
             yield* Catalog.reconcile(Store.declared([ledgers]), Option.some(runtime.role));
@@ -137,7 +137,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
         'grants the runtime role row reads and writes and the reader role reads when a migrator reconciles',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const [runtime, reader] = yield* Effect.all([Postgres.role('runtime'), Postgres.role('reader')]);
+            const [runtime, reader] = yield* Effect.all([createRole('runtime'), createRole('reader')]);
             const held = (role: string) => Effect.forEach(privileges, (privilege) => sql`SELECT has_table_privilege(${role}, 'lookups', ${privilege})::text AS held`).pipe(Effect.map((found) => found.flat().map(Struct.get('held'))));
             yield* Layer.build(Catalog.layer(Catalog.make({ tables: [lookups], reader: reader.role }), runtime.client, Layer.succeed(SqlClient.SqlClient, sql)));
             assert.deepStrictEqual(yield* Effect.all({ runtime: held(runtime.role), reader: held(reader.role) }), { runtime: ['true', 'true', 'true', 'true', 'false'], reader: ['true', 'false', 'false', 'false', 'false'] });

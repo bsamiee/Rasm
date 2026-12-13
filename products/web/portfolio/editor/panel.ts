@@ -2,7 +2,7 @@ import '#/editor/panel.css';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Field } from '@rasm/web-ui/form/field';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
-import { Overlay } from '@rasm/web-ui/overlay/host';
+import { Overlay, overlayLayer } from '@rasm/web-ui/overlay/host';
 import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, Mount, type Renderer, UiSchema } from 'effect/ui';
@@ -698,7 +698,7 @@ const Panel = Html.component({
     },
 });
 
-const EditorPanel = Component.provide(Panel, [Overlay.layer]);
+const EditorPanel = Component.provide(Panel, [overlayLayer]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

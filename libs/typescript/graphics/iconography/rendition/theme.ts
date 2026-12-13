@@ -73,7 +73,10 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                     {
                         type: 'Atrule',
                         name: 'media',
-                        prelude: { type: 'AtrulePrelude', children: [{ type: 'MediaQueryList', children: [{ type: 'MediaQuery', modifier: null, mediaType: null, condition: { type: 'Condition', kind: 'media', children: [{ type: 'Feature', kind: 'media', name: 'color-gamut', value: { type: 'Identifier', name: 'p3' } }] } }] }] },
+                        prelude: {
+                            type: 'AtrulePrelude',
+                            children: [{ type: 'MediaQueryList', children: [{ type: 'MediaQuery', modifier: null, mediaType: null, condition: { type: 'Condition', kind: 'media', children: [{ type: 'Feature', kind: 'media', name: 'color-gamut', value: { type: 'Identifier', name: 'p3' } }] } }] }],
+                        },
                         block: { type: 'Block', children: [...children] },
                     },
                 ],
@@ -138,21 +141,22 @@ const rule = (selector: readonly CssNodePlain[], declarations: readonly { readon
     });
 
 const paints = (light: Part, dark: Part, serialize: Serialize) =>
-    [...Struct.keys(PAINTS).map((key) => {
-        const day = light[key];
-        const night = dark[key];
-        const left = Option.flatMap(Option.fromUndefinedOr(day), serialize);
-        const value = Option.match(night === undefined || day?.equals(night) === true ? Option.none() : Option.some(night), {
-            onNone: () => left,
-            onSome: (color) => {
-                const right = serialize(color);
-                return Option.map(Option.firstSomeOf([left, right]), () => `light-dark(${day === undefined ? 'currentColor' : Option.getOrElse(left, () => Theme.paint(day))}, ${Option.getOrElse(right, () => Theme.paint(color))})`);
-            },
-        });
-        return [key, value] as const;
-    }), ...OPACITIES.map((key) => [key, Option.flatMap(Option.fromUndefinedOr(light[key] ?? dark[key]), serialize)] as const)].flatMap(([key, value]) =>
-        Option.toArray(Option.all({ property: Option.flatMap(PROPERTIES, Record.get(key)), value })),
-    );
+    [
+        ...Struct.keys(PAINTS).map((key) => {
+            const day = light[key];
+            const night = dark[key];
+            const left = Option.flatMap(Option.fromUndefinedOr(day), serialize);
+            const value = Option.match(night === undefined || day?.equals(night) === true ? Option.none() : Option.some(night), {
+                onNone: () => left,
+                onSome: (color) => {
+                    const right = serialize(color);
+                    return Option.map(Option.firstSomeOf([left, right]), () => `light-dark(${day === undefined ? 'currentColor' : Option.getOrElse(left, () => Theme.paint(day))}, ${Option.getOrElse(right, () => Theme.paint(color))})`);
+                },
+            });
+            return [key, value] as const;
+        }),
+        ...OPACITIES.map((key) => [key, Option.flatMap(Option.fromUndefinedOr(light[key] ?? dark[key]), serialize)] as const),
+    ].flatMap(([key, value]) => Option.toArray(Option.all({ property: Option.flatMap(PROPERTIES, Record.get(key)), value })));
 
 const rules = ({ light, dark }: Schemes, serialize: Serialize): readonly CssNodePlain[] => [
     ...rule([{ type: 'TypeSelector', name: 'svg' }], paints({ color: light.color }, { color: dark.color }, serialize)),

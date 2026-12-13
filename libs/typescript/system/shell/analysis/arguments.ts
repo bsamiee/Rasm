@@ -30,7 +30,7 @@ class CommandWord extends Data.Class<WordInput> {
     }
 
     get text(): Option.Option<string> {
-        return Option.filter(this.field.text, () => this.exact);
+        return this.exact ? this.field.text : Option.none();
     }
 
     get binding(): Binding {
@@ -222,7 +222,7 @@ class Arguments extends Data.Class<{
         return this.collect('script', 'shell').map(({ slot, words }) => {
             const shell = slot.roles.includes('shell');
             const after = this.follow(slot);
-            return { text: Option.map(Option.all(words.map(({ text }) => text)), Array.join(' ')), shell, zero: Option.filter(Array.head(after), () => shell), operands: shell ? after.slice(1) : [] };
+            return { text: Option.map(Option.all(words.map(({ text }) => text)), Array.join(' ')), shell, zero: shell ? Array.head(after) : Option.none(), operands: shell ? after.slice(1) : [] };
         });
     }
 

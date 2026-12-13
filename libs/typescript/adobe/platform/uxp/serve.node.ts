@@ -25,13 +25,15 @@ const Frame = Schema.fromJsonString(
         Reply,
     ]).pipe(Schema.toTaggedUnion('command')),
 );
-const decodePreferences = Schema.decodeEffect(Schema.fromJsonString(
-    Schema.Struct({
-        port: Schema.Union([Schema.Int, Schema.FiniteFromString])
-            .check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 65_535 }))
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed(SERVICE.port))),
-    }),
-));
+const decodePreferences = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            port: Schema.Union([Schema.Int, Schema.FiniteFromString])
+                .check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 65_535 }))
+                .pipe(Schema.withDecodingDefaultKey(Effect.succeed(SERVICE.port))),
+        }),
+    ),
+);
 const decodeLoadReply = Schema.decodeUnknownEffect(Schema.Struct({ pluginSessionId: Schema.NonEmptyString }));
 const decodeDebugReply = Schema.decodeUnknownEffect(Schema.Struct({ wsdebugUrl: Schema.TemplateLiteralParser(['ws=', Schema.String]) }));
 

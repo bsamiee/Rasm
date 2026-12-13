@@ -57,19 +57,12 @@ const pending = new Map();
 const rootWatchers = new Map();
 const guards = new Map();
 
-const serialize = (path, operation) => {
-    const next = Promise.resolve(pending.get(path))
-        .catch(() => undefined)
-        .then(operation)
-        .finally(() => {
-            pending.set(path, pending.get(path) === next ? undefined : pending.get(path));
-        });
-    pending.set(path, next);
-    return next;
-};
-
-const inspectBoard = (boardPath, initial = false) =>
-    serialize(boardPath, async () => {
+const inspectBoard = async (boardPath, initial = false) => {
+    const previous = pending.get(boardPath);
+    const done = Promise.withResolvers();
+    pending.set(boardPath, done.promise);
+    try {
+        await previous;
         const info = statSync(boardPath, { throwIfNoEntry: false });
         const size = info?.isFile() ? info.size : 0;
         const prior = offsets.get(boardPath);
@@ -122,28 +115,19 @@ const inspectBoard = (boardPath, initial = false) =>
                     error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR' ? report(`osascript failed${typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : ''}`)(error) : undefined,
                 );
             });
-    }).catch(report(`failed inspecting ${boardPath}`));
+    } catch (error) {
+        report(`failed inspecting ${boardPath}`)(error);
+    } finally {
+        done.resolve();
+        if (pending.get(boardPath) === done.promise) {
+            pending.delete(boardPath);
+        }
+    }
+};
 
 const scanRoot = async (root, initial, patterns = boardPatterns) => {
     const files = await Array.fromAsync(glob(patterns, { cwd: root }));
     await Promise.all(files.map((rel) => inspectBoard(join(root, rel), initial)));
-};
-
-const scanEvent = async (root, watcher, filename) => {
-    await rootWatchers.get(root)?.opened;
-    const depth = filename ? filename.split(sep).length : 0;
-    const path = join(root, filename ?? '');
-    return rootWatchers.get(root)?.watcher === watcher
-        ? Promise.all(
-              boardLayouts
-                  .values()
-                  .filter((layout) => !filename || (depth <= layout.length && matchesGlob(filename, join(...layout.slice(0, depth)))))
-                  .map((layout) => {
-                      const remaining = layout.slice(depth);
-                      return remaining.length > boardTail.length ? scanRoot(path, false, join(...remaining)) : inspectBoard(join(path, ...remaining));
-                  }),
-          )
-        : undefined;
 };
 
 const nearest = (path) => (statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : nearest(dirname(path)));
@@ -162,8 +146,8 @@ const hold = (held, root, identity, start) => {
     return held.get(root)?.opened;
 };
 
-const refreshRoot = (root, initial) =>
-    Promise.try(() => {
+const refreshRoot = async (root, initial) => {
+    try {
         const info = statSync(root, { bigint: true, throwIfNoEntry: false });
         const anchor = nearest(dirname(root));
         hold(guards, root, signal.aborted ? null : anchor, () => ({
@@ -171,13 +155,31 @@ const refreshRoot = (root, initial) =>
                 refreshRoot(root, false);
             }),
         }));
-        return hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
-            const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
-                scanEvent(root, watcher, filename).catch(report(`failed scanning ${root}`));
+        return await hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
+            const watcher = watch(root, { recursive: true, signal }, async (_event, filename) => {
+                try {
+                    await rootWatchers.get(root)?.opened;
+                    const depth = filename ? filename.split(sep).length : 0;
+                    const path = join(root, filename ?? '');
+                    await Promise.all(
+                        (rootWatchers.get(root)?.watcher === watcher ? boardLayouts : [])
+                            .values()
+                            .filter((layout) => !filename || (depth <= layout.length && matchesGlob(filename, join(...layout.slice(0, depth)))))
+                            .map((layout) => {
+                                const remaining = layout.slice(depth);
+                                return remaining.length > boardTail.length ? scanRoot(path, false, join(...remaining)) : inspectBoard(join(path, ...remaining));
+                            }),
+                    );
+                } catch (error) {
+                    report(`failed scanning ${root}`)(error);
+                }
             });
             return { watcher, opened: scanRoot(root, initial) };
         });
-    }).catch(report(`failed watching ${root}`));
+    } catch (error) {
+        report(`failed watching ${root}`)(error);
+    }
+};
 
 process.once('SIGTERM', () => controller.abort());
 process.once('SIGINT', () => controller.abort());

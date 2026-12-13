@@ -7,11 +7,13 @@ import type { Photoshop } from '#/scripting/application';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeDocumentEvent = Schema.decodeUnknownOption(Schema.Struct({ documentID: Schema.Int }));
-const decodeModalState = Schema.decodeUnknownOption(Schema.Struct({
-    level: Schema.Int,
-    kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, _value: Schema.String })),
-    title: Schema.optionalKey(Schema.String),
-}));
+const decodeModalState = Schema.decodeUnknownOption(
+    Schema.Struct({
+        level: Schema.Int,
+        kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, _value: Schema.String })),
+        title: Schema.optionalKey(Schema.String),
+    }),
+);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

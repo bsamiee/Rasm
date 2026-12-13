@@ -35,7 +35,7 @@ const HYPHENATOR = Function.memoize(createHyphenator);
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Break = Data.taggedEnum<Break>();
-const Hyphenated = Schema.Literals(Struct.keys(languages));
+const isHyphenated = Schema.is(Schema.Literals(Struct.keys(languages)));
 
 class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readonly Break[] }> {
     static readonly Break = Break;
@@ -123,10 +123,6 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         return this.breaks.filter(({ offset }) => span.start < offset && offset <= span.end);
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isHyphenated = Schema.is(Hyphenated);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

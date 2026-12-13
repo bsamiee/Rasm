@@ -59,20 +59,23 @@ const visit = (place: Place, mode: NavigationHistoryBehavior): void => {
 const land = (root: HTMLElement, from: Option.Option<Place>): void => {
     const destination = read(location.hash);
     const arrived = project(destination);
-    Option.match(Option.flatMap(arrived, (id) => chapterOf(root, id)), {
-        onNone: () => {
-            if (!Option.exists(destination, Place.$is('Anchor'))) {
-                visit(work, 'replace');
-                root.querySelector<HTMLElement>(`#${work.id}`)?.scrollIntoView(instant);
-            }
-        },
-        onSome: (chapter) => {
-            history.scrollRestoration = 'manual';
-            if (!Equal.equals(arrived, project(from))) {
-                chapter.scrollIntoView(instant);
-            }
-        },
-    });
+    arrived.pipe(
+        Option.flatMap((id) => chapterOf(root, id)),
+        Option.match({
+            onNone: (): void => {
+                if (!Option.exists(destination, Place.$is('Anchor'))) {
+                    visit(work, 'replace');
+                    root.querySelector<HTMLElement>(`#${work.id}`)?.scrollIntoView(instant);
+                }
+            },
+            onSome: (chapter): void => {
+                history.scrollRestoration = 'manual';
+                if (!Equal.equals(arrived, project(from))) {
+                    chapter.scrollIntoView(instant);
+                }
+            },
+        }),
+    );
 };
 
 const Mounted = Mount.makeStream('SiteNavigation', { args: { entryIds: Schema.Array(Portfolio.Entry.fields.id) } }, (root: HTMLDivElement, initial, changes) =>

@@ -56,18 +56,6 @@ const injectRelease = (tabId: number, key: string) => Scripting.inject({ tabId, 
 const tabIdOrNone = (tab: Option.Option<chrome.tabs.Tab>): number => Option.match(tab, { onNone: () => browser.tabs.TAB_ID_NONE, onSome: ({ id }) => id ?? browser.tabs.TAB_ID_NONE });
 const pair = (light: Color, dark: Color): string => `light-dark(${light.toCss()}, ${dark.toCss()})`;
 
-const buildMaterialCss = ({ seed, accent }: typeof Defaults.Colors.Type): string => {
-    const scheme = ColorScheme.derive({ seeds: { accent: seed }, variant: { _tag: 'Tonal', accent } }).pipe(
-        Result.orElse(() => ColorScheme.derive({ seeds: { accent: Defaults.colors.seed }, variant: { _tag: 'Tonal', accent: Defaults.colors.accent } })),
-        Result.getOrElse(() => ColorScheme.default),
-    );
-    return Result.match(Result.all({ glass: Material.glass({ scheme, backdrops: BACKDROPS }), scrim: Material.scrim({ scheme, backdrops: BACKDROPS, mode: 'dark' }) }), {
-        onFailure: () => `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; } }`,
-        onSuccess: ({ glass: { light, dark }, scrim }) =>
-            `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; --glass-start: ${pair(light.start, dark.start)}; --glass-end: ${pair(light.end, dark.end)}; --glass-opaque: ${pair(light.opaque, dark.opaque)}; --hairline: ${pair(light.hairline, dark.hairline)}; --specular-top: ${pair(light.specular, dark.specular)}; --ink: ${pair(light.ink, dark.ink)}; --ink-muted: ${pair(light.inkMuted, dark.inkMuted)}; --ring: ${pair(light.ring, dark.ring)}; --accent-soft: ${pair(scheme.light.selected, scheme.dark.selected)}; --card-fill: ${pair(scheme.light.surface, scheme.dark.surface)}; --tint: ${pair(scheme.light.hover, scheme.dark.hover)}; --scrim-bg: ${scrim.fill.toCss()}; --scrim-opaque: ${scrim.opaque.toCss()}; --scrim-ink: ${scrim.ink.toCss()}; --scrim-ink-muted: ${scrim.inkMuted.toCss()}; --shadow-key: ${pair(scheme.light.shadowKey, scheme.dark.shadowKey)}; --shadow-ambient: ${pair(scheme.light.shadowAmbient, scheme.dark.shadowAmbient)}; } }`,
-    });
-};
-
 const closeSession = (s: Session): Effect.Effect<void> =>
     Effect.all(
         [
@@ -93,9 +81,6 @@ const main = Effect.gen(function* () {
     const materialRef = yield* SynchronizedRef.make(Option.none<string>());
     const fileAllowedRef = MutableRef.make(false);
 
-    const run = <A, E>(effect: Effect.Effect<A, E, RateLimiter.RateLimiter>): void => {
-        fork(Effect.ignoreCause(effect, { log: 'Warn' }));
-    };
     const modifySession = <E = never>(pred: (s: Session) => boolean, upd: (s: Session) => readonly [Effect.Effect<void, E>, Option.Option<Session>]): Effect.Effect<void, E> =>
         active.pipe(
             SynchronizedRef.modify((cur) => cur.pipe(Option.filter(pred), Option.match({ onNone: (): readonly [Effect.Effect<void, E>, Option.Option<Session>] => [Effect.void, cur], onSome: upd }))),
@@ -120,7 +105,17 @@ const main = Effect.gen(function* () {
 
     const computeMaterial = Storage.getMany('sync', Defaults.colors, Defaults.Colors).pipe(
         Effect.orElseSucceed(() => Defaults.colors),
-        Effect.map(buildMaterialCss),
+        Effect.map(({ seed, accent }) => {
+            const scheme = ColorScheme.derive({ seeds: { accent: seed }, variant: { _tag: 'Tonal', accent } }).pipe(
+                Result.orElse(() => ColorScheme.derive({ seeds: { accent: Defaults.colors.seed }, variant: { _tag: 'Tonal', accent: Defaults.colors.accent } })),
+                Result.getOrElse(() => ColorScheme.default),
+            );
+            return Result.match(Result.all({ glass: Material.glass({ scheme, backdrops: BACKDROPS }), scrim: Material.scrim({ scheme, backdrops: BACKDROPS, mode: 'dark' }) }), {
+                onFailure: () => `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; } }`,
+                onSuccess: ({ glass: { light, dark }, scrim }) =>
+                    `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; --glass-start: ${pair(light.start, dark.start)}; --glass-end: ${pair(light.end, dark.end)}; --glass-opaque: ${pair(light.opaque, dark.opaque)}; --hairline: ${pair(light.hairline, dark.hairline)}; --specular-top: ${pair(light.specular, dark.specular)}; --ink: ${pair(light.ink, dark.ink)}; --ink-muted: ${pair(light.inkMuted, dark.inkMuted)}; --ring: ${pair(light.ring, dark.ring)}; --accent-soft: ${pair(scheme.light.selected, scheme.dark.selected)}; --card-fill: ${pair(scheme.light.surface, scheme.dark.surface)}; --tint: ${pair(scheme.light.hover, scheme.dark.hover)}; --scrim-bg: ${scrim.fill.toCss()}; --scrim-opaque: ${scrim.opaque.toCss()}; --scrim-ink: ${scrim.ink.toCss()}; --scrim-ink-muted: ${scrim.inkMuted.toCss()}; --shadow-key: ${pair(scheme.light.shadowKey, scheme.dark.shadowKey)}; --shadow-ambient: ${pair(scheme.light.shadowAmbient, scheme.dark.shadowAmbient)}; } }`,
+            });
+        }),
         Effect.tap((css) => Effect.ignoreCause(Storage.set('session', { [Defaults.storage.material]: css }))),
     );
     const readMaterial: Effect.Effect<string> = SynchronizedRef.modifyEffect(
@@ -216,8 +211,8 @@ const main = Effect.gen(function* () {
         Effect.forkDetach,
     );
     yield* ExtensionEvents.handle(browser.tabs.onZoomChange, ({ tabId, newZoomFactor }) => sendVar('--page-zoom', `${newZoomFactor}`, tabId));
-    yield* ExtensionEvents.listen(browser.commands.onCommand, (command, tab) =>
-        run(
+    yield* ExtensionEvents.listen(browser.commands.onCommand, (command, tab) => {
+        fork(
             Record.get<string, number>(DIRECTIONS, command).pipe(
                 Option.map((direction) =>
                     tab?.id !== undefined && Tabs.isInjectableUrl(tab.url, MutableRef.get(fileAllowedRef))
@@ -225,9 +220,10 @@ const main = Effect.gen(function* () {
                         : Effect.tryPromise({ try: () => browser.action.openPopup(tab === undefined ? undefined : { windowId: tab.windowId }), catch: Function.constVoid }).pipe(Effect.catch(() => stepDirect(tab?.id ?? browser.tabs.TAB_ID_NONE, direction))),
                 ),
                 Effect.transposeOption,
+                Effect.ignoreCause({ log: 'Warn' }),
             ),
-        ),
-    );
+        );
+    });
     yield* ExtensionEvents.handle(browser.action.onClicked, (tab) => invokeOverlay(tab, DIRECTIONS['cycle-forward'], false));
     yield* ExtensionEvents.handle(browser.runtime.onConnect, (rawPort) =>
         Option.match(Record.get(PORT_MODES, rawPort.name), {
@@ -285,7 +281,7 @@ const main = Effect.gen(function* () {
             }, Effect.scoped),
         }),
     );
-    yield* ExtensionEvents.handle(browser.runtime.onMessage, (m: unknown, { frameId }) => Option.match(decodeSubframeRelease(m).pipe(Option.filter(() => frameId !== 0)), { onNone: () => Effect.void, onSome: ({ key }) => handleRelease(key) }));
+    yield* ExtensionEvents.handle(browser.runtime.onMessage, (m: unknown, { frameId }) => Option.match(frameId === 0 ? Option.none() : decodeSubframeRelease(m), { onNone: () => Effect.void, onSome: ({ key }) => handleRelease(key) }));
     yield* ExtensionEvents.handle(browser.tabs.onActivated, ({ windowId }) => arrive(windowId));
     yield* ExtensionEvents.handle(browser.windows.onFocusChanged, (id) => (id === browser.windows.WINDOW_ID_NONE ? Effect.void : arrive(id)), { windowTypes: ['normal'] });
     yield* ExtensionEvents.handle(browser.tabs.onUpdated, (id, info, tab) => Effect.all([info.url === undefined ? Effect.void : updatePopup(id, info.url), tab.active && (info.status ?? info.url) !== undefined ? capture.schedule(tab) : Effect.void], UNBOUNDED));

@@ -42,12 +42,13 @@ const Settings = Schema.Struct({
     tolerance: Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero)),
     contentType: Schema.String.check(Schema.makeFilter((value) => MIMEType.parse(value) !== null, { expected: 'RFC 9110 media type' })),
 });
+const decodeSettings = Schema.decodeResult(Settings);
 
 class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
     // --- [CONSTRUCTORS]
 
     static readonly make = <Proto extends Protocol, Payload extends Schema.Top>({ tolerance = Duration.minutes(5), maxBodySize = ByteSize.mebibytes(1), contentType = 'application/json', idPrefix = 'msg_', ...fields }: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) =>
-        Schema.decodeResult(Settings)({ tolerance, contentType }).pipe(
+        decodeSettings({ tolerance, contentType }).pipe(
             Result.map(
                 (checked) =>
                     new Endpoint<Proto, Payload>({

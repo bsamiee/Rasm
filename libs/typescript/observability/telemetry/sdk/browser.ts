@@ -153,7 +153,7 @@ const browserTelemetryLayer = (
         const flushTimeout = options.flushTimeout ?? Duration.seconds(2);
         const shutdownTimeout = options.shutdownTimeout ?? Duration.seconds(3);
         const exportUrls = Array.dedupe(Array.getSomes(Record.values(endpoints)));
-        const sessionConfig = Option.liftPredicate(options.session, (value) => value !== false).pipe(Option.filter(() => signals.logs || signals.traces || options.session !== undefined));
+        const sessionConfig = signals.logs || signals.traces || options.session !== undefined ? Option.liftPredicate(options.session, (value) => value !== false) : Option.none();
         const [detector, sessionMod, documents, instrumentations] = yield* Effect.all(
             [
                 loadOptional(() => import('@opentelemetry/browser-sdk/browser-detector'), '@opentelemetry/browser-sdk/browser-detector'),
@@ -162,8 +162,7 @@ const browserTelemetryLayer = (
                     Effect.transposeOption,
                     Effect.map(Option.flatten),
                 ),
-                Option.liftPredicate(options.document, (config) => config !== false).pipe(
-                    Option.filter(() => signals.logs || signals.traces),
+                (signals.logs || signals.traces ? Option.liftPredicate(options.document, (config) => config !== false) : Option.none()).pipe(
                     Option.map((config) =>
                         loadOptional(() => import('@opentelemetry/browser-sdk/document'), '@opentelemetry/browser-sdk/document').pipe(
                             Effect.map(
@@ -207,12 +206,7 @@ const browserTelemetryLayer = (
                 ...Record.map(Record.getSomes({ maxDuration: durationIn(config?.maxDuration), inactivityTimeout: durationIn(config?.inactivityTimeout) }), Duration.toSeconds),
             });
             const provider = {
-                getSessionId: () =>
-                    Option.some(manager).pipe(
-                        Option.filter(() => state.pipe(MutableRef.get, Lifecycle.$is('Enabled'))),
-                        Option.flatMapNullishOr((active) => active.getSessionId()),
-                        Option.getOrNull,
-                    ),
+                getSessionId: () => (state.pipe(MutableRef.get, Lifecycle.$is('Enabled')) ? (manager.getSessionId() ?? null) : null),
             };
             const pending = MutableRef.make(Option.none<Promise<void>>());
             return {
@@ -223,9 +217,14 @@ const browserTelemetryLayer = (
                             Option.getOrElse(() => {
                                 const run = manager.start().finally(() => {
                                     MutableRef.set(pending, Option.none());
-                                    Array.of(manager)
-                                        .filter(() => state.pipe(MutableRef.get, Predicate.not(Predicate.or(Lifecycle.$is('Starting'), Lifecycle.$is('Enabled')))))
-                                        .forEach((stopped) => stopped.shutdown());
+                                    state.pipe(
+                                        MutableRef.get,
+                                        Match.value,
+                                        Match.tag('Disabled', 'Closed', () => {
+                                            manager.shutdown();
+                                        }),
+                                        Match.orElse(Function.constVoid),
+                                    );
                                 });
                                 MutableRef.set(pending, Option.some(run));
                                 return run;
@@ -325,7 +324,7 @@ const browserTelemetryLayer = (
             Effect.map(Option.flatten),
         );
         const started = { logs: Option.isSome(loggerProvider), traces: Option.isSome(tracing) };
-        const enabled = [...instrumentations.filter(({ signal }) => started[signal]).map(Struct.get('instance')), ...(options.extraInstrumentations ?? []).filter(() => started.logs || started.traces)];
+        const enabled = [...instrumentations.filter(({ signal }) => started[signal]).map(Struct.get('instance')), ...(started.logs || started.traces ? (options.extraInstrumentations ?? []) : [])];
         const deps: InstrumentationDeps = { ...Option.getOrUndefined(tracing), ...loggerProvider.pipe(Option.bindTo('loggerProvider'), Option.getOrUndefined) };
         const flushTargets = [...Option.toArray(loggerProvider), ...tracing.pipe(Option.map(Struct.get('tracerProvider')), Option.toArray), ...reader.pipe(Option.map(Struct.get('reader')), Option.toArray)];
         const gate = yield* Semaphore.make(1);

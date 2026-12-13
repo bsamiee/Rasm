@@ -317,12 +317,12 @@ const memoriesLayer = Layer.effect(
             reindex,
             reindexChanged: Effect.fnUntraced(function* (folder: string) {
                 const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none))], { concurrency: 'unbounded' });
-                return yield* Option.match(
-                    Option.filter(stamp, (held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
-                    {
+                return yield* stamp.pipe(
+                    Option.filter((held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
+                    Option.match({
                         onSome: ({ head }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: false, rows: [] })),
                         onNone: () => reindex(folder, { source: 'manual' }),
-                    },
+                    }),
                 );
             }),
             head: (folder) =>
@@ -444,9 +444,7 @@ const memoriesLayer = Layer.effect(
             }),
             withSingleFlight: <A, E, R>(role: AgentRole, effect: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E, R> =>
                 Effect.uninterruptibleMask((restore) =>
-                    Ref.modify(inFlight, (held) => (HashSet.has(held, role) ? ([false, held] as const) : ([true, HashSet.add(held, role)] as const))).pipe(
-                        Effect.flatMap((acquired) => (acquired ? restore(effect).pipe(Effect.asSome, Effect.ensuring(Ref.update(inFlight, HashSet.remove(role)))) : Effect.succeedNone)),
-                    ),
+                    Ref.modify(inFlight, (held) => (HashSet.has(held, role) ? ([false, held] as const) : ([true, HashSet.add(held, role)] as const))).pipe(Effect.flatMap((acquired) => (acquired ? restore(effect).pipe(Effect.asSome, Effect.ensuring(Ref.update(inFlight, HashSet.remove(role)))) : Effect.succeedNone))),
                 ),
             isInFlight: (role) => inFlight.pipe(Ref.get, Effect.map(HashSet.has(role))),
             markTouched: Ref.set(touchedRef, true),

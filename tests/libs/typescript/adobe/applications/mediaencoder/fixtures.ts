@@ -53,9 +53,10 @@ const Fixture = {
         const queue: ObservedEmitter = UxpHostFixture.makeEmitter({
             accepts,
             onAdd: () => {
-                if (Option.isSome(Option.liftPredicate(queue.listenerCount(), (count) => count === 4))) {
-                    Deferred.doneUnsafe(queueReady, Effect.void);
-                }
+                Option.map(
+                    Option.liftPredicate(queue.listenerCount(), (count) => count === 4),
+                    () => Deferred.doneUnsafe(queueReady, Effect.void),
+                );
             },
         });
         const folder: ObservedEmitter = UxpHostFixture.makeEmitter({

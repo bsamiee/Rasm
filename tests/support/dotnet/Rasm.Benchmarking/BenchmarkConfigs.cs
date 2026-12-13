@@ -107,7 +107,7 @@ public static class BenchmarkConfigs {
             .AddDiagnoser(
                 MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default, NativeMemoryDiagnoser.Default,
                 host is BenchHost.Rhino ? CpuCounterDiagnoser.Dispatched : CpuCounterDiagnoser.Default)
-            .AddDiagnoser(host is BenchHost.Metal ? [MetalGpuDiagnoser.Default] : []);
+            .AddDiagnoser(host is BenchHost.Metal ? [MetalGpuDiagnoser.Active] : []);
 
     private static ManualConfig Base(bool inProcess, string artifactsPath) =>
         ManualConfig.Create(DefaultConfig.Instance)

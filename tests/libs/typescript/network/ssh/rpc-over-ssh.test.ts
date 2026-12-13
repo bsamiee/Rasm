@@ -11,7 +11,7 @@ import { Host, NetAddress } from 'effect/net';
 import { ChildProcess } from 'effect/process';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
-import { Sshd } from '#/sshd';
+import { layerSshd, Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ const clientHandlers = ClientRpcs.toLayer({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('RPC over SSH', (methods) => {
+it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('RPC over SSH', (methods) => {
     methods.effect(
         'runs end-to-end @rasm/rpc over @rasm/ssh via ssh.dial (TCP & Unix), ssh.spawner (Subprocess), and ssh.tunnel',
         Effect.fnUntraced(function* () {

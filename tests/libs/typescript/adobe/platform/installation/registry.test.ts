@@ -29,17 +29,6 @@ const REGISTRY = [
     ['ACR', '19.0', 'BuildVersion', '19.0.0.544'],
 ] as const;
 
-const OFFERED = [
-    ['/Applications/Adobe Illustrator 2027/Adobe Illustrator.app', 'Adobe Illustrator', 'Adobe Illustrator 2027', 'com.adobe.illustrator', '31.0.0', '31.0.fallback', undefined],
-    ['/Applications/Adobe Photoshop (Beta Old)/Adobe Photoshop (Beta).app', 'Adobe Photoshop 2027', 'Adobe Photoshop (Beta)', 'com.adobe.Photoshop', '28.2.0', undefined, ['adbps']],
-    ['/Applications/Adobe Photoshop (Beta)/Adobe Photoshop (Beta).app', 'Adobe Photoshop 2027', 'Adobe Photoshop (Beta)', 'com.adobe.Photoshop', '28.2.0', undefined, ['adbps', 'adobe+phxs', 'adbps+beta']],
-    ['/Applications/Adobe Illustrator (Beta)/Adobe Illustrator.app', 'Adobe Illustrator', 'Adobe Illustrator 2027 (Beta)', 'com.adobe.illustratorBeta', '30.0.0', undefined, ['adbai', 'adobe+ilst']],
-    ['/Applications/Adobe Beta Tool/Adobe Beta Tool.app', 'BetaTool', 'Adobe Beta Tool', 'com.adobe.BetaTool', '1.0.0', undefined, undefined],
-    ['/Applications/Adobe Acrobat DC/Adobe Acrobat.app', 'AdobeAcrobat', 'Adobe Acrobat', 'com.adobe.Acrobat.Pro', '26.3.0', undefined, undefined],
-    ['/Volumes/Archive/Adobe Acrobat.app', 'AdobeAcrobat', 'Adobe Acrobat', 'com.adobe.Acrobat.Pro', '26.10.0', undefined, undefined],
-    ['/Applications/Adobe Acrobat DC/Acrobat Uninstaller.app', 'Acrobat Uninstaller', 'Acrobat Uninstaller', 'com.adobe.Acrobat.Uninstaller', undefined, undefined, undefined],
-] as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
@@ -48,7 +37,18 @@ const Version = Schema.NonEmptyArray(VersionSegment).check(Schema.isMaxLength(4)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const offered = OFFERED.map(([bundle, executable, name, identifier, version, build, schemes]) =>
+const offered = (
+    [
+        ['/Applications/Adobe Illustrator 2027/Adobe Illustrator.app', 'Adobe Illustrator', 'Adobe Illustrator 2027', 'com.adobe.illustrator', '31.0.0', '31.0.fallback', undefined],
+        ['/Applications/Adobe Photoshop (Beta Old)/Adobe Photoshop (Beta).app', 'Adobe Photoshop 2027', 'Adobe Photoshop (Beta)', 'com.adobe.Photoshop', '28.2.0', undefined, ['adbps']],
+        ['/Applications/Adobe Photoshop (Beta)/Adobe Photoshop (Beta).app', 'Adobe Photoshop 2027', 'Adobe Photoshop (Beta)', 'com.adobe.Photoshop', '28.2.0', undefined, ['adbps', 'adobe+phxs', 'adbps+beta']],
+        ['/Applications/Adobe Illustrator (Beta)/Adobe Illustrator.app', 'Adobe Illustrator', 'Adobe Illustrator 2027 (Beta)', 'com.adobe.illustratorBeta', '30.0.0', undefined, ['adbai', 'adobe+ilst']],
+        ['/Applications/Adobe Beta Tool/Adobe Beta Tool.app', 'BetaTool', 'Adobe Beta Tool', 'com.adobe.BetaTool', '1.0.0', undefined, undefined],
+        ['/Applications/Adobe Acrobat DC/Adobe Acrobat.app', 'AdobeAcrobat', 'Adobe Acrobat', 'com.adobe.Acrobat.Pro', '26.3.0', undefined, undefined],
+        ['/Volumes/Archive/Adobe Acrobat.app', 'AdobeAcrobat', 'Adobe Acrobat', 'com.adobe.Acrobat.Pro', '26.10.0', undefined, undefined],
+        ['/Applications/Adobe Acrobat DC/Acrobat Uninstaller.app', 'Acrobat Uninstaller', 'Acrobat Uninstaller', 'com.adobe.Acrobat.Uninstaller', undefined, undefined, undefined],
+    ] as const
+).map(([bundle, executable, name, identifier, version, build, schemes]) =>
     Installation.make({
         url: pathToFileURL(`${bundle}/`),
         executable: Option.some(pathToFileURL(`${bundle}/Contents/MacOS/${executable}`)),

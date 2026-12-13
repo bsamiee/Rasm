@@ -92,12 +92,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 Option.map((value) => decode(value).pipe(Effect.fromResult, Effect.mapError(IconographyError.from({ _tag: 'Attribute', name, value }, subject)))),
                 Effect.transposeOption,
             );
-        const [viewBox, width, height, preserveAspectRatio] = yield* Effect.all([
-            decodeAttribute('viewBox', decodeViewBox),
-            decodeAttribute('width', decodeDimension),
-            decodeAttribute('height', decodeDimension),
-            decodeAttribute('preserveAspectRatio', decodeAspectRatio),
-        ]);
+        const [viewBox, width, height, preserveAspectRatio] = yield* Effect.all([decodeAttribute('viewBox', decodeViewBox), decodeAttribute('width', decodeDimension), decodeAttribute('height', decodeDimension), decodeAttribute('preserveAspectRatio', decodeAspectRatio)]);
         const size = yield* Effect.fromOption(Length.natural({ width, height, viewBox }), IconographyError.from({ _tag: 'Attribute', name: 'viewBox' }, subject));
         const elements = Master.descendants(root);
         const painted = elements.map((element) => ({
@@ -271,9 +266,7 @@ const REPAINT: Record.ReadonlyRecord<string, (raw: string) => string> = {
     ...Record.fromIterableWith(PaintAttribute.literals, (property) => [property, (raw: string) => Option.match(valueOf(raw), { onNone: () => raw, onSome: (value) => generate(repaint(declaration(property, value))) })] as const),
     style: (raw) =>
         Match.value(parse(raw, { context: 'declarationList' })).pipe(
-            Match.when({ type: 'DeclarationList' }, (list) =>
-                generate({ ...list, children: list.children.map((node) => (node.type === 'Declaration' && node.value.type === 'Value' && isPaintAttribute(String.toLowerCase(node.property)) ? { ...node, value: repaint(declaration(node.property, node.value)) } : node)) }),
-            ),
+            Match.when({ type: 'DeclarationList' }, (list) => generate({ ...list, children: list.children.map((node) => (node.type === 'Declaration' && node.value.type === 'Value' && isPaintAttribute(String.toLowerCase(node.property)) ? { ...node, value: repaint(declaration(node.property, node.value)) } : node)) })),
             Match.orElse(() => raw),
         ),
 };

@@ -23,6 +23,7 @@ const SECOND_FAILURE = { _tag: 'AutomationError', subject: 'palette', reason: 'n
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Request extends Schema.Opaque<Request>()(Schema.TaggedStruct('Request', { id: Schema.Union([Schema.String, Schema.Finite]), tag: Schema.String, payload: Schema.Unknown })) {}
+const decodeRequest = Schema.decodeUnknownResult(Request);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +45,12 @@ const makePeer = Effect.gen(function* () {
             Effect.map((done) => !done),
         ),
         kill: () => close,
-        stdin: Sink.forEach((bytes: Uint8Array) => Queue.offerAll(requests, Array.getSomes(Array.map(parser.decode(bytes), (value) => Schema.decodeUnknownOption(Request)(value))))),
+        stdin: Sink.forEach((bytes: Uint8Array) =>
+            Queue.offerAll(
+                requests,
+                Array.filterMap(parser.decode(bytes), (value) => decodeRequest(value)),
+            ),
+        ),
         stdout,
         stderr: Stream.empty,
         all: stdout,

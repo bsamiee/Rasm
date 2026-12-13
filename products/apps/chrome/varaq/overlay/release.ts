@@ -15,16 +15,19 @@ const release = (key: string): void => {
             controller.abort();
         }
     };
-    const onKeyUp = (e: KeyboardEvent): void => {
-        if (e.key === 'Alt') {
-            e.preventDefault();
-        }
-        if (!e.altKey && !e.ctrlKey && !e.metaKey) {
-            controller.abort();
-            browser.runtime.sendMessage({ _tag: 'SubframeRelease', key }).catch(() => undefined);
-        }
-    };
-    globalThis.addEventListener('keyup', onKeyUp, { capture: true, signal: controller.signal });
+    globalThis.addEventListener(
+        'keyup',
+        (e) => {
+            if (e.key === 'Alt') {
+                e.preventDefault();
+            }
+            if (!e.altKey && !e.ctrlKey && !e.metaKey) {
+                controller.abort();
+                browser.runtime.sendMessage({ _tag: 'SubframeRelease', key }).catch(() => undefined);
+            }
+        },
+        { capture: true, signal: controller.signal },
+    );
     browser.runtime.onMessage.addListener(onMessage);
     controller.signal.addEventListener('abort', () => browser.runtime.onMessage.removeListener(onMessage), { once: true });
 };

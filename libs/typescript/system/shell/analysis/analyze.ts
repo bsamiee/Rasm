@@ -248,7 +248,7 @@ const descend = (nodes: readonly Node[]): readonly Visit[] => {
         MutableRef.update(visits, Chunk.append({ node, parent, prop }));
         return node.type !== 'CmdSubst' && node.type !== 'ProcSubst';
     });
-    return Chunk.toReadonlyArray(MutableRef.get(visits));
+    return visits.pipe(MutableRef.get, Chunk.toReadonlyArray);
 };
 const lex = ({ node, parent, prop }: Visit): readonly string[] =>
     node.type === 'Word' && (arithmetic.has(parent?.type) || subscripts.has(prop)) ? node.parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts : [part])).flatMap((part) => (part.type === 'Lit' || part.type === 'SglQuoted' ? (part.value.match(identifier) ?? []) : [])) : [];
@@ -300,9 +300,9 @@ const supply = (redirections: readonly Redirection[], inherited: Invocation['std
 const record = (invocation: Invocation, context: Context, printed: Option.Option<string>): Effect.Effect<void> => {
     const { redirections, stdin } = invocation;
     const copies = invocation.arguments.flags.length === 0 && Option.exists(invocation.arguments.input, ({ roles }) => roles.includes('copy'));
-    const copied = Option.filter(stdin._tag === 'Text' ? stdin.text : Option.none<string>(), () => copies);
+    const copied = copies && stdin._tag === 'Text' ? stdin.text : Option.none<string>();
     const output = Option.orElse(printed, () => copied);
-    const redirected = redirections.flatMap((redirection) => (redirection.modes.includes('write') ? [{ target: redirection.target, written: Option.filter(output, () => opens(redirection, '1', 'print')), append: redirection.modes.includes('append') }] : []));
+    const redirected = redirections.flatMap((redirection) => (redirection.modes.includes('write') ? [{ target: redirection.target, written: opens(redirection, '1', 'print') ? output : Option.none(), append: redirection.modes.includes('append') }] : []));
     const targets = [...invocation.arguments.effects.writes.map((field) => ({ target: Option.some(field), written: copied, append: false })), ...redirected];
     const files = targets.flatMap(({ target, written, append }) => target.pipe(Option.flatMap(Struct.get('text')), Option.toArray).map((file) => ({ file, written, append })));
     return (Option.isNone(context.remote) ? Effect.forEach(files, ({ file, written, append }) => context.store(file, written, append), { discard: true }) : Effect.void).pipe(Effect.asVoid);
@@ -584,14 +584,14 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
                 }),
             );
             const words = Array.zipWith(expr.args, argExpansions, (word, expansion) => {
-                const node = Option.filter(Option.some(word), () => expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.hosts.origin);
+                const node = expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.hosts.origin ? Option.some(word) : Option.none();
                 return expansion._tag === 'Expanded' ? expansion.fields.map((field) => Arguments.word({ field, exact: expansion.exact, node })) : [];
             }).flat();
             const assigns = Array.zipWith(expr.assigns, assignExpansions, ({ name, value }, held) =>
                 Option.match(held, {
                     onNone: () => [{ name: name?.value ?? '', value: Arguments.word('') }],
                     onSome: (expansion) => {
-                        const node = Option.filter(Option.fromNullOr(value), () => expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.hosts.origin);
+                        const node = expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.hosts.origin ? Option.fromNullOr(value) : Option.none();
                         return expansion._tag === 'Expanded' ? Array.take(expansion.fields, 1).map((field) => ({ name: name?.value ?? '', value: Arguments.word({ field, exact: expansion.exact, node }) })) : [];
                     },
                 }),
@@ -615,10 +615,7 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
                         const own = simple.context.script.dialect.builtins.has(name);
                         const short = name.slice(name.lastIndexOf('/') + 1);
                         const usage = yield* simple.context.hosts.programs(own ? name : short);
-                        const transfer = Record.get(transfers, name).pipe(
-                            Option.filter(() => own),
-                            Option.getOrElse(() => spawn(Option.none)),
-                        );
+                        const transfer = Option.getOrElse(own ? Record.get(transfers, name) : Option.none(), () => spawn(Option.none));
                         const program = own ? Invocation.Program.Builtin({ name }) : Invocation.Program.External({ name: short });
                         const flows = yield* Effect.forEach(
                             simple.state.functions.get(name),
@@ -757,11 +754,11 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
             return Effect.map(
                 Effect.reduce(
                     arms,
-                    () => ({ unmatched: Option.some(state), falling: Option.none<State>(), collected: Array.empty<Flow>() }),
+                    () => ({ unmatched: Option.some(state), falling: Option.none<State>(), collected: Chunk.empty<Flow>() }),
                     ({ unmatched, falling, collected }, { item, verdicts }) => {
-                        const matched = Option.filter(unmatched, () => !verdicts.every(Option.contains(false)));
+                        const matched = verdicts.every(Option.contains(false)) ? Option.none() : unmatched;
                         const reaching = reached.combine(matched, falling);
-                        const remaining = Option.filter(unmatched, () => !verdicts.some(Option.contains(true)));
+                        const remaining = verdicts.some(Option.contains(true)) ? Option.none() : unmatched;
                         const resumes = item.op === CaseOperator.Resume || item.op === CaseOperator.ResumeKorn;
                         const falls = item.op === CaseOperator.Fallthrough;
                         return Option.match(reaching, {
@@ -772,12 +769,12 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
                                     const nextUnmatched = resumes ? reached.combine(remaining, exited) : remaining;
                                     const nextFalling = falls ? exited : Option.none<State>();
                                     const kept = falls || resumes ? flow.route({ zero: [], nonzero: [] }) : flow;
-                                    return { unmatched: nextUnmatched, falling: nextFalling, collected: [...collected, kept] };
+                                    return { unmatched: nextUnmatched, falling: nextFalling, collected: Chunk.append(collected, kept) };
                                 }),
                         });
                     },
                 ),
-                ({ unmatched, falling, collected }) => Flow.join([...collected, Flow.status(reached.combine(unmatched, falling), Option.none())]),
+                ({ unmatched, falling, collected }) => collected.pipe(Chunk.append(Flow.status(reached.combine(unmatched, falling), Option.none())), Chunk.toReadonlyArray, Flow.join),
             );
         }),
     FuncDecl: (declared) => (stmt, state, context) => {

@@ -1,5 +1,5 @@
 import { type AwsKmsDriver, clearKmsClients, type EncryptionExecutor, type FieldEncryptionExecutor, getKmsDriver, type RuleAction, type RuleExecutor, type RuleOverride, RuleRegistry } from '@confluentinc/schemaregistry';
-import { Array, Clock, Context, Effect, flow, Layer, Option, Schema } from 'effect';
+import { Array, Clock, Context, Effect, Layer, Option, Schema } from 'effect';
 import { SchemaRegistryError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -47,10 +47,12 @@ class Rules extends Context.Service<Rules>()('@rasm/schema-registry/rules', {
         );
         return { registry, ruleConfig: yield* Effect.orDie(encodeRuleConfig(ruleConfig)) };
     }),
-}) {
-    static readonly layer = flow(Rules.make, Layer.effect(Rules));
-}
+}) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const layerRegistryRules = (options?: Parameters<typeof Rules.make>[0]) => Layer.effect(Rules, Rules.make(options));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Rules };
+export { layerRegistryRules, Rules };

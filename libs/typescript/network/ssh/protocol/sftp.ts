@@ -503,7 +503,7 @@ class Sftp {
                     const readRange = (size: number, position: bigint | undefined, method: 'read' | 'readAlloc'): Effect.Effect<Option.Option<Uint8Array>, PlatformError.PlatformError> =>
                         Match.value({ position, size }).pipe(
                             Match.when(
-                                { position: (at): at is bigint => at !== undefined && at < 0n },
+                                ({ position: at }) => at !== undefined && at < 0n,
                                 ({ position: at }) => PlatformError.badArgument({ module: 'FileSystem', method, description: `negative position: ${at}` }),
                             ),
                             Match.when({ size: 0 }, () => Effect.succeedNone),

@@ -61,7 +61,7 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                                   ),
                                                   changes: invocations.flatMap((invocation) => [
                                                       ...Array.filterMap(invocation.writes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((written) => ({ path: written, removed: false })),
-                                                      ...Array.filterMap(invocation.deletes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((deleted) => ({ path: deleted, removed: true })),
+                                                      ...Array.filterMap(invocation.arguments.effects.deletes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((deleted) => ({ path: deleted, removed: true })),
                                                   ]),
                                               };
                                           },

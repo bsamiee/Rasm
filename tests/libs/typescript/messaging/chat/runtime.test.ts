@@ -3,7 +3,7 @@ import { ChatDispatchError } from '@rasm/chat/errors';
 import { FollowUp } from '@rasm/chat/follow-up';
 import { Ingress } from '@rasm/chat/ingress';
 import { TenantRouter } from '@rasm/chat/tenant-router';
-import { ThreadRunner } from '@rasm/chat/thread-runner';
+import { layerThreadRunner, ThreadRunner } from '@rasm/chat/thread-runner';
 import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Metric, Option, Ref, Schema } from 'effect';
 import { Chat, ChatError, ChatInteraction, ChatTest, ChatThread } from 'effect/chat';
 import { TestClock } from 'effect/testing';
@@ -170,7 +170,7 @@ it.effect(
         yield* Fiber.join(second);
         assert.deepStrictEqual(yield* Ref.get(trace), ['first', 'other', 'first finished', 'second']);
         assert.isFalse(yield* runner.isRunning(thread));
-    }, Effect.provide(ThreadRunner.layer)),
+    }, Effect.provide(layerThreadRunner)),
 );
 
 it.effect(
@@ -195,7 +195,7 @@ it.effect(
         yield* Fiber.join(previous);
         assert.deepStrictEqual(yield* Ref.get(signals), [false, true, false]);
         assert.isFalse(yield* runner.stop(thread));
-    }, Effect.provide(ThreadRunner.layer)),
+    }, Effect.provide(layerThreadRunner)),
 );
 
 it.effect(
@@ -206,5 +206,5 @@ it.effect(
         assert.strictEqual(yield* Effect.flip(runner.run(thread, () => Effect.fail('refused'))), 'refused');
         assert.isFalse(yield* runner.isRunning(thread));
         assert.strictEqual(yield* runner.run(thread, () => Effect.succeed('next')), 'next');
-    }, Effect.provide(ThreadRunner.layer)),
+    }, Effect.provide(layerThreadRunner)),
 );

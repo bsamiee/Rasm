@@ -84,7 +84,7 @@ it.layer(dialectsLayer, { excludeTestServices: true })('programs', (suite) => {
             Effect.fnUntraced(function* ({ source, reads, writes, deletes }) {
                 const [shell, { named }] = yield* Effect.all([Shell, Dialects]);
                 const [first] = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), (script) => script.invocations);
-                assert.deepStrictEqual<unknown>({ reads: shown(first?.reads ?? []), writes: shown(first?.writes ?? []), deletes: shown(first?.deletes ?? []) }, { reads, writes, deletes });
+                assert.deepStrictEqual<unknown>({ reads: shown(first?.reads ?? []), writes: shown(first?.writes ?? []), deletes: shown(first?.arguments.effects.deletes ?? []) }, { reads, writes, deletes });
             }),
         );
     });

@@ -20,9 +20,11 @@ const held = (url: Option.Option<string>) => Asking.use(SubscriptionRef.set(url)
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const layer = Layer.effect(Asking, Asking.make);
+
 function register(on: On) {
     mount(on, {
-        layer: Layer.effect(Asking, Asking.make),
+        layer,
         hooks: {
             'tool.call': (e, next) =>
                 e.tool === 'WebFetch'

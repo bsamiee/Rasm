@@ -101,7 +101,7 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                             onFailure: (message) => [{ sourceProject: name, file, message }],
                             onSuccess: (parsed) =>
                                 Record.collect(
-                                    Record.filterMap(parsed[field] ?? {}, decodeCollectionEntry),
+                                    Record.filterMap(parsed[field] ?? {}, (entry) => decodeCollectionEntry(entry)),
                                     (entry, { schema }) => ({ entry, schema: joinPathFragments(posix.dirname(file), schema) }),
                                 )
                                     .filter(({ schema }) => !tree.exists(schema))

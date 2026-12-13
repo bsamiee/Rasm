@@ -15,7 +15,9 @@ Sentinel stands for absence, state absence in the type.
 
 ## [02]-[REFUSES]
 
-Absence is `Option`, a nullable, or a case holding only the facts its path supplies. Record members receive no sentinel (`Guid.Empty`, `DateTime.MinValue`, `NaN`, an empty string a reader compares), no optional parameter defaults to a constant of its own type or owner or to `default` of a value `Option` holds, and no coalesce, `IfNone`, or `None` arm yields an empty string for absence, outside a method whose whole body converts its one `Option` parameter for a host.
+An optional parameter encodes absence when a conditional compares its value with the declared default, returns `null` or `None` for that match, and preserves the parameter on the other arm. Declare a nullable or `Option` parameter to carry that distinction directly. A seed, enum member, or empty prefix can be an ordinary default.
+
+A coalesce, `IfNone`, or `None` arm yielding empty text encodes absence. Text interpolation and a method dedicated to converting an optional value for a host can render the empty string at that boundary.
 
 ## [03]-[MESSAGE]
 

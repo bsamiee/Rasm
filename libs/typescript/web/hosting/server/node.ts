@@ -10,7 +10,7 @@ import { NetAddress } from 'effect/net';
 import { RateLimiter } from 'effect/persistence';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
-import { Renderer } from '#/html/renderer';
+import { fileSystemRendererLayer } from '#/html/renderer';
 import { Mount } from '#/mount';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -20,7 +20,7 @@ const encodePolicy = Schema.encodeEffect(CacheControl);
 const serve = Function.flow(
     Mount.make(({ app, options }) =>
         Effect.gen(function* () {
-            const [fs, path, cacheControl] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.all(Record.map(app.cache, encodePolicy)).pipe(Effect.orDie)]);
+            const [fs, path, cacheControl] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.all(Record.map(app.cache, (policy) => encodePolicy(policy))).pipe(Effect.orDie)]);
             const root = path.resolve(options.assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), App.bundle.assets));
             return {
                 runtime: {
@@ -37,7 +37,7 @@ const serve = Function.flow(
                             Effect.map((limiter) => (key: string) => limiter.consume({ key, limit, window: Duration.seconds(period), onExceeded: 'fail' }).pipe(Effect.mapError(HostingError.from({ _tag: 'Limited' }, variable)), Effect.asVoid)),
                         ),
                 },
-                services: Layer.merge(Renderer.fromFileSystem(root, options.renderer), layerNodeHttpOptions({ keepAlive: true })),
+                services: Layer.merge(fileSystemRendererLayer(root, options.renderer), layerNodeHttpOptions({ keepAlive: true })),
                 router: Layer.mergeAll(
                     HttpRouter.middleware<{ provides: Mount }>()(Mount.pipe(Effect.map((tasks) => (effect) => Effect.provideService(effect, Mount, tasks))), { global: true }),
                     HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),

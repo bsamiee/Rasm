@@ -80,9 +80,10 @@ const Fixture = {
         const ready = Deferred.makeUnsafe<void>();
         const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = UxpHostFixture.makeEmitter({
             onAdd: () => {
-                if (Option.isSome(Option.liftPredicate(emitter.listenerCount(), (count) => count === 5))) {
-                    Deferred.doneUnsafe(ready, Effect.void);
-                }
+                Option.map(
+                    Option.liftPredicate(emitter.listenerCount(), (count) => count === 5),
+                    () => Deferred.doneUnsafe(ready, Effect.void),
+                );
             },
         });
         const EventManager = {

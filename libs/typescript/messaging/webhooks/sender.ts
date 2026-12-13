@@ -76,6 +76,14 @@ const Overrides = Schema.Struct({ timeout: Schema.optional(Timeout) });
 const Verification = Schema.Struct({ ...Overrides.fields, challenge: Schema.optional(Schema.NonEmptyString) });
 const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(HttpBinding.Origin), rate: HttpBinding.RequestRate.pipe(Schema.toType, Schema.optional), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
 const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefault(Effect.succeed(8))) });
+const decodeSettings = Schema.decodeEffect(Settings);
+const decodeOverrides = Schema.decodeEffect(Overrides);
+const decodePreflight = Schema.decodeEffect(Preflight);
+const decodeVerification = Schema.decodeEffect(Verification);
+const decodeBroadcast = Schema.decodeEffect(Broadcast);
+const encodeValidationRequest = Schema.encodeEffect(HttpBinding.ValidationRequest);
+const decodeValidationResponse = Schema.decodeUnknownEffect(HttpBinding.ValidationResponse);
+const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -103,7 +111,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         ...options
     }: SenderOptions<KeyInput, Key, ELoad, RLoad, ESign, Payload, B, ERetry, RRetry>): Effect.Effect<Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, CircuitBreaker.CircuitBreakerError>, ELoad | Cause.IllegalArgumentError | Schema.SchemaError, RLoad> {
         return Effect.gen(function* () {
-            const { timeout, origin } = yield* Schema.decodeEffect(Settings)(options);
+            const { timeout, origin } = yield* decodeSettings(options);
             const { protocol } = endpoint;
             const loadKeys = (input: Array.NonEmptyReadonlyArray<KeyInput>) =>
                 Effect.forEach(input, (secret) => protocol.loadKey(secret)).pipe(
@@ -174,7 +182,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                 Schedule.fromStep,
             ),
         );
-        return Effect.flatMap(Schema.decodeEffect(Overrides)(overrides ?? {}), ({ timeout = this.#config.timeout }) =>
+        return Effect.flatMap(decodeOverrides(overrides ?? {}), ({ timeout = this.#config.timeout }) =>
             Sender.metrics
                 .measure(
                     Effect.gen({ self: this }, function* () {
@@ -202,12 +210,12 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         options?: (typeof Preflight)['Encoded'] & { readonly egress?: Egress | undefined },
     ): Effect.Effect<{ readonly allowedOrigin: string; readonly allowedRate: Option.Option<number>; readonly allow: Option.Option<readonly HttpMethod.HttpMethod[]> }, Cause.IllegalArgumentError | Schema.SchemaError | HttpClientError.HttpClientError | WebhookError, HttpClient.HttpClient> {
         return Effect.gen({ self: this }, function* () {
-            const { origin = this.#config.origin, rate, callback, timeout = this.#config.timeout } = yield* Schema.decodeEffect(Preflight)(options ?? {});
+            const { origin = this.#config.origin, rate, callback, timeout = this.#config.timeout } = yield* decodePreflight(options ?? {});
             const requestOrigin = yield* Effect.fromOption(Option.fromUndefinedOr(origin), () => new Cause.IllegalArgumentError('origin: abuse protection preflight requires an origin'));
-            const validation = yield* Schema.encodeEffect(HttpBinding.ValidationRequest)({ 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate, 'webhook-request-callback': callback?.href }).pipe(Effect.orDie);
+            const validation = yield* encodeValidationRequest({ 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate, 'webhook-request-callback': callback?.href }).pipe(Effect.orDie);
             const response = yield* (yield* this.#client(options?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(url, { headers: validation }));
             const disallowedRate = WebhookError.from({ _tag: 'DisallowedRate' }, 'webhook-allowed-rate');
-            const allowance = yield* Schema.decodeUnknownEffect(HttpBinding.ValidationResponse)(response.headers).pipe(
+            const allowance = yield* decodeValidationResponse(response.headers).pipe(
                 Effect.mapError(disallowedRate),
                 Effect.filterOrFail((held) => rate === undefined || held['webhook-allowed-rate'] !== undefined, disallowedRate),
             );
@@ -220,7 +228,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                 Effect.transposeOption,
             );
             const allowedOrigin = yield* answeredOrigin.pipe(
-                Option.filter((allowed) => allowed === '*' || Option.contains(Schema.decodeOption(HttpBinding.Origin)(allowed), requestOrigin)),
+                Option.filter((allowed) => allowed === '*' || Option.contains(decodeOrigin(allowed), requestOrigin)),
                 Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
                 Effect.fromOption(WebhookError.from({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
             );
@@ -231,7 +239,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     verifyEndpoint(url: string | URL, overrides?: (typeof Verification)['Encoded'] & { readonly egress?: Egress | undefined }) {
         return Effect.gen({ self: this }, function* () {
             const verifyChallenge = yield* Effect.fromOption(this.#config.verifyChallenge, () => new Cause.IllegalArgumentError('webhook-challenge: protocol defines no endpoint verification challenge'));
-            const { timeout = this.#config.timeout, challenge = Base64.encode(yield* SecureRandom.SecureRandom.pipe(Effect.flatMap((random) => random.randomBytes(32)))) } = yield* Schema.decodeEffect(Verification)(overrides ?? {});
+            const { timeout = this.#config.timeout, challenge = Base64.encode(yield* SecureRandom.SecureRandom.pipe(Effect.flatMap((random) => random.randomBytes(32)))) } = yield* decodeVerification(overrides ?? {});
             const check = yield* verifyChallenge(challenge);
             const signed = yield* this.sign(this.#post(url, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }), yield* this.endpoint.generateId());
             const response = yield* (yield* this.#client(overrides?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
@@ -258,7 +266,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         HttpClient.HttpClient | SecureRandom.SecureRandom | S['EncodingServices'] | RRetry | RLoad
     > {
         return Effect.gen({ self: this }, function* () {
-            const { concurrency } = yield* Schema.decodeEffect(Broadcast)(options ?? {});
+            const { concurrency } = yield* decodeBroadcast(options ?? {});
             const eventType = this.endpoint.eventTypeOf(event);
             return yield* Effect.forEach(
                 subscribers.filter(({ eventTypes }) => eventTypes === undefined || Option.exists(eventType, (type) => eventTypes.includes(type))),

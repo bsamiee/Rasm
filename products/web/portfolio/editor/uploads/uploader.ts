@@ -1,6 +1,6 @@
 import { PdfError } from '@rasm/pdf/errors';
 import { MediaError } from '@rasm/web-media/errors';
-import { MetadataEngine } from '@rasm/web-media/ingest/file-metadata';
+import { metadataEngineLayer } from '@rasm/web-media/ingest/file-metadata';
 import { Array, ByteSize, Effect, Layer, Match, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient } from 'effect/http';
@@ -70,7 +70,7 @@ const UploadFile: Command.Factory<Pick<typeof EditorState.UploadItem.Type, 'file
                 }),
             ),
         ),
-        Stream.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, AtomRegistry.layer, MetadataEngine.layer(new URL(import.meta.env.BASE_URL, location.href)).pipe(Layer.provideMerge(FetchHttpClient.layer)))),
+        Stream.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, AtomRegistry.layer, metadataEngineLayer(new URL(import.meta.env.BASE_URL, location.href)).pipe(Layer.provideMerge(FetchHttpClient.layer)))),
     ),
 );
 

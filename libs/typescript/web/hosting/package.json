@@ -17,6 +17,7 @@
         "./auth/current-user": "./auth/current-user.ts",
         "./auth/identity": "./auth/identity.ts",
         "./auth/session": "./auth/session.ts",
+        "./cloudflare/telemetry": "./cloudflare/telemetry.ts",
         "./cloudflare/worker": "./cloudflare/worker.ts",
         "./cloudflare/worker-config.node": "./cloudflare/worker-config.node.ts",
         "./cloudflare/workers-kv": "./cloudflare/workers-kv.ts",

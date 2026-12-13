@@ -4,11 +4,11 @@ import { argv, stdout } from 'node:process';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const reached: string[] = [];
+const reached = new Set<string>();
 const hooks = registerHooks({
     resolve: (specifier, context, nextResolve) => {
         const resolved = nextResolve(specifier, { ...context, conditions: ['browser', ...context.conditions] });
-        reached.push(resolved.url);
+        reached.add(resolved.url);
         return resolved;
     },
 });
@@ -23,4 +23,4 @@ globals.forEach((name) => {
     Reflect.deleteProperty(globalThis, name);
 });
 const script = Effect.runSync(shell.read(source, { dialect }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({}))));
-stdout.write(Formatter.formatJson({ reached, left: globals.filter((name) => name in globalThis), syntax: script.tree.syntax }));
+stdout.write(Formatter.formatJson({ reached: [...reached], left: globals.filter((name) => name in globalThis), syntax: script.tree.syntax }));

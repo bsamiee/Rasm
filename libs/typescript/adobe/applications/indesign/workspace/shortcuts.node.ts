@@ -9,17 +9,19 @@ const SETS = { folder: ['Presets', 'InDesign Shortcut Sets'], set: 'Default.indk
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeShortcuts = Schema.decodeUnknownEffect(Schema.Array(
-    Schema.Struct({
-        'action-id': Schema.Struct({
-            attributes: Schema.Struct({
-                value: Schema.TemplateLiteralParser([Schema.FiniteFromString, ' + ', Schema.FiniteFromString]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(([area, , offset]: readonly [number, ' + ', number]) => `${area + offset}`), encode: SchemaGetter.forbiddenEncoding })),
+const decodeShortcuts = Schema.decodeUnknownEffect(
+    Schema.Array(
+        Schema.Struct({
+            'action-id': Schema.Struct({
+                attributes: Schema.Struct({
+                    value: Schema.TemplateLiteralParser([Schema.FiniteFromString, ' + ', Schema.FiniteFromString]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(([area, , offset]: readonly [number, ' + ', number]) => `${area + offset}`), encode: SchemaGetter.forbiddenEncoding })),
+                }),
             }),
+            context: Schema.Struct({ children: Schema.Tuple([Schema.String]) }),
+            string: Schema.Struct({ children: Schema.Tuple([ShortcutNotation]) }),
         }),
-        context: Schema.Struct({ children: Schema.Tuple([Schema.String]) }),
-        string: Schema.Struct({ children: Schema.Tuple([ShortcutNotation]) }),
-    }),
-));
+    ),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

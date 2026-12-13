@@ -39,7 +39,7 @@ const meter = (selected: NonNullable<Parameters<typeof NodeTelemetry.layer>[0]['
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('linuxCountersLayer', () => {
+describe('Linux procfs counters', () => {
     it.effect('reads RX and TX columns independently and discards malformed interface rows', () =>
         Effect.gen(function* () {
             const counters = yield* OsCounters;

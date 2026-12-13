@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { App } from '@rasm/web-hosting/app';
 import { HostingError } from '@rasm/web-hosting/errors';
-import { Renderer } from '@rasm/web-hosting/html/renderer';
+import { rendererLayer } from '@rasm/web-hosting/html/renderer';
 import { Mount } from '@rasm/web-hosting/mount';
 import { ConfigProvider, Duration, Effect, Layer, Ref, Result } from 'effect';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
@@ -12,7 +12,7 @@ import { FetchHttpClient, HttpRouter, HttpServer, HttpServerResponse } from 'eff
 const makeMount = Mount.make(() =>
     Effect.succeed({
         runtime: { sqlite: () => Effect.die('Unexpected SQLite binding'), bucket: () => Effect.die('Unexpected bucket binding'), postgres: () => Effect.die('Unexpected Postgres binding') },
-        services: Layer.merge(Renderer.layer({ readTemplate: () => Effect.die('Unexpected template request') }), FetchHttpClient.layer),
+        services: Layer.merge(rendererLayer({ readTemplate: () => Effect.die('Unexpected template request') }), FetchHttpClient.layer),
         router: HttpRouter.middleware<{ provides: Mount }>()((effect) => Effect.provideService(effect, Mount, { waitUntil: () => Effect.void }), { global: true }),
     }),
 );

@@ -19,51 +19,17 @@ interface RendererConfig {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+const encodePolicy = Schema.encodeEffect(CacheControl);
+
 class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/renderer', {
     make: Effect.fnUntraced(function* ({ readTemplate, cache = true, budget = Duration.millis(500), noncePlaceholder, responses = ResponsePolicy.make({}), cacheControl }: RendererConfig) {
         return {
             shell: cache ? yield* Cache.makeWith(readTemplate, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }).pipe(Effect.map((cached) => (path: string) => Cache.get(cached, path))) : readTemplate,
             defaults: { budget, noncePlaceholder, responses },
-            cacheControl: yield* Option.fromUndefinedOr(cacheControl).pipe(
-                Option.map((policy) => Schema.encodeEffect(CacheControl)(policy)),
-                Effect.transposeOption,
-                Effect.orDie,
-            ),
+            cacheControl: yield* Option.fromUndefinedOr(cacheControl).pipe(Option.map(encodePolicy), Effect.transposeOption, Effect.orDie),
         };
     }),
 }) {
-    // --- [LAYERS]
-
-    static readonly layer = (config: RendererConfig) => Layer.effect(Renderer, Renderer.make(config));
-    static readonly fromFileSystem = (root: string, options?: Omit<RendererConfig, 'readTemplate'>) =>
-        Layer.effect(
-            Renderer,
-            Effect.gen(function* () {
-                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-                const resolvedRoot = path.resolve(root);
-                return yield* Renderer.make({
-                    ...options,
-                    readTemplate: (templatePath) => {
-                        const stripped = String.replace(/^\/+/u, '')(templatePath);
-                        const normalized = stripped === '' || stripped.endsWith('/') ? `${stripped}index.html` : stripped;
-                        return Effect.fromOption(path.resolveWithin(resolvedRoot, normalized), HostingError.from({ _tag: 'Unavailable' }, templatePath)).pipe(Effect.flatMap(fs.readFileString), Effect.catchTag('PlatformError', HostingError.from({ _tag: 'Unavailable' }, templatePath)));
-                    },
-                });
-            }),
-        );
-    static readonly fromFetcher = (assets: { readonly fetch: (request: Request) => Promise<Response> }, options?: Omit<RendererConfig, 'readTemplate'>) =>
-        Renderer.layer({
-            ...options,
-            readTemplate: (path) =>
-                Effect.tryPromise({ try: (signal: AbortSignal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })), catch: HostingError.from({ _tag: 'Unavailable' }, path) }).pipe(
-                    Effect.filterOrElse(
-                        ({ ok }) => ok,
-                        (response) => Effect.promise(() => response.body?.cancel().catch(Function.constVoid) ?? Promise.resolve()).pipe(Effect.andThen(HostingError.of({ _tag: 'Unavailable', status: response.status }, path))),
-                    ),
-                    Effect.flatMap((response) => Effect.tryPromise({ try: () => response.text(), catch: HostingError.from({ _tag: 'Unavailable' }, path) })),
-                ),
-        });
-
     // --- [RENDERING]
 
     static readonly render = Effect.fn('Renderer.render', { captureStackTrace: false })(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L = unknown, RP = never>(
@@ -100,6 +66,38 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
     });
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const rendererLayer = (config: RendererConfig) => Layer.effect(Renderer, Renderer.make(config));
+const fileSystemRendererLayer = (root: string, options?: Omit<RendererConfig, 'readTemplate'>) =>
+    Layer.effect(
+        Renderer,
+        Effect.gen(function* () {
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const resolvedRoot = path.resolve(root);
+            return yield* Renderer.make({
+                ...options,
+                readTemplate: (templatePath) => {
+                    const stripped = String.replace(/^\/+/u, '')(templatePath);
+                    const normalized = stripped === '' || stripped.endsWith('/') ? `${stripped}index.html` : stripped;
+                    return Effect.fromOption(path.resolveWithin(resolvedRoot, normalized), HostingError.from({ _tag: 'Unavailable' }, templatePath)).pipe(Effect.flatMap(fs.readFileString), Effect.catchTag('PlatformError', HostingError.from({ _tag: 'Unavailable' }, templatePath)));
+                },
+            });
+        }),
+    );
+const fetcherRendererLayer = (assets: { readonly fetch: (request: Request) => Promise<Response> }, options?: Omit<RendererConfig, 'readTemplate'>) =>
+    rendererLayer({
+        ...options,
+        readTemplate: (path) =>
+            Effect.tryPromise({ try: (signal: AbortSignal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })), catch: HostingError.from({ _tag: 'Unavailable' }, path) }).pipe(
+                Effect.filterOrElse(
+                    ({ ok }) => ok,
+                    (response) => Effect.promise(() => response.body?.cancel().catch(Function.constVoid) ?? Promise.resolve()).pipe(Effect.andThen(HostingError.of({ _tag: 'Unavailable', status: response.status }, path))),
+                ),
+                Effect.flatMap((response) => Effect.tryPromise({ try: () => response.text(), catch: HostingError.from({ _tag: 'Unavailable' }, path) })),
+            ),
+    });
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Renderer };
+export { fetcherRendererLayer, fileSystemRendererLayer, Renderer, rendererLayer };

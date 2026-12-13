@@ -74,21 +74,21 @@ const longPrefixed = Table.make('café_long_table_name_for_utf8_identifier_trunc
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class PgliteServer extends Context.Service<PgliteServer, { readonly services: Context.Context<Layer.Success<ReturnType<typeof Pglite.layer>>> }>()('@rasm/test-database/pglite.test/PgliteServer') {
-    static readonly layer = Pglite.layer({}).pipe(
-        Layer.build,
-        Effect.map((services) => ({ services })),
-        Layer.effect(PgliteServer),
-    );
-    static readonly schema = Layer.unwrap(
-        Effect.gen(function* () {
-            const { services } = yield* PgliteServer;
-            const sql = Context.get(services, SqlClient.SqlClient);
-            yield* Effect.acquireRelease(sql`DROP SCHEMA IF EXISTS public CASCADE`.pipe(Effect.andThen(sql`CREATE SCHEMA public`)), () => sql`DROP SCHEMA IF EXISTS public CASCADE`.pipe(Effect.andThen(sql`CREATE SCHEMA public`), Effect.orDie));
-            return Layer.succeedContext(services);
-        }),
-    );
-}
+class PgliteServer extends Context.Service<PgliteServer, { readonly services: Context.Context<Layer.Success<ReturnType<typeof Pglite.layer>>> }>()('@rasm/test-database/pglite.test/PgliteServer') {}
+
+const layer = Pglite.layer({}).pipe(
+    Layer.build,
+    Effect.map((services) => ({ services })),
+    Layer.effect(PgliteServer),
+);
+const schema = Layer.unwrap(
+    Effect.gen(function* () {
+        const { services } = yield* PgliteServer;
+        const sql = Context.get(services, SqlClient.SqlClient);
+        yield* Effect.acquireRelease(sql`DROP SCHEMA IF EXISTS public CASCADE`.pipe(Effect.andThen(sql`CREATE SCHEMA public`)), () => sql`DROP SCHEMA IF EXISTS public CASCADE`.pipe(Effect.andThen(sql`CREATE SCHEMA public`), Effect.orDie));
+        return Layer.succeedContext(services);
+    }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -112,8 +112,8 @@ const mapped = SqlSchema.findAll({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 Store.layer(
-    PgliteServer.layer,
-    PgliteServer.schema,
+    layer,
+    schema,
     false,
 )('pglite', (it) => {
     Store.reconciling(it, store);

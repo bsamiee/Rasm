@@ -1,10 +1,8 @@
 import { setInitializer } from '@effect/platform-cloudflare/CloudflareDurableObjects';
-import { layer } from '@effect/platform-cloudflare/CloudflareTracer';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
-import type { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { env } from 'cloudflare:workers';
 import { ConfigProvider, Context, DateTime, Deferred, Duration, Effect, Exit, Function, Layer, Option, Predicate, Record, References, Scheduler, Schema, Scope } from 'effect';
-import { FetchHttpClient, HttpEffect, HttpMiddleware, HttpRouter, HttpServer, type HttpServerRequest, type HttpServerResponse } from 'effect/http';
+import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer, type HttpServerRequest, type HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -187,11 +185,6 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
         Context.getOrUndefined(services, Pending)?.add(task);
         Context.get(services, Worker).waitUntil(task);
     });
-
-    // --- [TELEMETRY]
-
-    static readonly telemetry = (options?: Omit<Parameters<typeof OtlpTelemetry.layerFromConfig>[0], 'runtimeMetrics'>) =>
-        Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/otlp')).pipe(Effect.map((otlp) => otlp.OtlpTelemetry.layerFromConfig({ ...options, runtimeMetrics: false })))).pipe(Layer.provideMerge(Layer.merge(layer, FetchHttpClient.layer)));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

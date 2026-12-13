@@ -25,11 +25,12 @@ const CANVAS = Array.append(TOOLBAR, ['region' satisfies Control['kind'], 'canva
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const encodePath = Schema.encodeSync(Schema.Struct({ key: Schema.Struct({ identifier: Schema.Struct({ value: Schema.String }) }), role: Schema.String }).pipe(
+const LocatorPath = Schema.Struct({ key: Schema.Struct({ identifier: Schema.Struct({ value: Schema.String }) }), role: Schema.String }).pipe(
     Schema.decodeTo(Schema.Tuple([Schema.String, Schema.String]), SchemaTransformation.transform({ decode: ({ role, key }) => [role, key.identifier.value] as const, encode: ([role, value]) => ({ key: { identifier: { value } }, role }) })),
     Schema.NonEmptyArray,
     Schema.fromJsonString,
-));
+);
+const encodePath = Schema.encodeSync(LocatorPath);
 class Control extends Schema.Opaque<Control>()(
     Element.cases.control.mapFields((fields) => ({
         ...Struct.omit(fields, ['_tag', 'ref', 'positional', 'alternate', 'disclosedBy', 'children']),
@@ -129,10 +130,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             describe: ({ within }: { readonly within?: typeof LocatorPath.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : Effect.fail(SearchError.of({ subject: 'toolbar container', query: Option.some(Formatter.format(within)), candidates: [Formatter.format(TOOLBAR)] }))),
             operate: Operation.match({
                 pointer: Effect.fnUntraced(function* ({ locator, input }: typeof Operation.cases.pointer.Type): Effect.fn.Return<typeof Action.Route.cases.source.Type, E | SearchError | Cause.NoSuchElementError, R> {
-                    const active = yield* Effect.fromOption(
-                        Option.filter(Option.fromUndefinedOr(canvas), () => Equal.equals(locator, CANVAS)),
-                        () => SearchError.of({ subject: 'canvas', query: Option.some(Formatter.format(locator)), candidates: canvas === undefined ? [] : [Formatter.format(CANVAS)] }),
-                    );
+                    const active = yield* Effect.fromOption(Equal.equals(locator, CANVAS) ? Option.fromUndefinedOr(canvas) : Option.none(), () => SearchError.of({ subject: 'canvas', query: Option.some(Formatter.format(locator)), candidates: canvas === undefined ? [] : [Formatter.format(CANVAS)] }));
                     const {
                         frame: [[left, top]],
                         transform: [a, b, c, d, tx, ty],
@@ -142,10 +140,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 }),
                 press: Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type): Effect.fn.Return<void, E | SearchError | Cause.IllegalArgumentError, R> {
                     const [root, control, ...below] = locator;
-                    const [role, key] = yield* Effect.fromOption(
-                        Option.filter(Option.fromUndefinedOr(control), () => Equal.equals([root], TOOLBAR)),
-                        () => SearchError.of({ subject: 'toolbar control', query: Option.some(Formatter.format(locator)) }),
-                    );
+                    const [role, key] = yield* Effect.fromOption(Equal.equals([root], TOOLBAR) ? Option.fromUndefinedOr(control) : Option.none(), () => SearchError.of({ subject: 'toolbar control', query: Option.some(Formatter.format(locator)) }));
                     yield* Match.value({ role, path: Array.map(below, Tuple.get(1)), to }).pipe(
                         Match.withReturnType<Effect.Effect<unknown, E | SearchError | Cause.IllegalArgumentError, R>>(),
                         Match.when(
@@ -247,7 +242,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         });
     static readonly compose = Effect.fnUntraced(function* <E, R>(tree: typeof Element.InterfaceTree.Type, { containers, pointer }: InterfaceDescription, intern: (locators: readonly (typeof Element.Locator.Type)[]) => Effect.Effect<readonly (typeof Element.Ref.Type)[], E, R>) {
         const paths = Array.dedupe([...locators(containers), ...Array.flatMapNullishOr(containers, Struct.get('parent')), ...Array.flatMapNullishOr(Array.flatMap(containers, Struct.get('controls')), Struct.get('opens'))]);
-        const texts = Array.map(paths, encodePath);
+        const texts = paths.map((path) => encodePath(path));
         const refs = yield* intern(texts).pipe(
             Effect.filterOrFail(
                 (held) => held.length >= paths.length,

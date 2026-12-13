@@ -6,7 +6,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Option, type Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
+import { Array, Effect, Function, Option, type Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { type RpcGroup, RpcSerialization } from 'effect/rpc';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -153,12 +153,15 @@ describe('automation protocol', () => {
 
                 const events = pushed.map(Struct.get('decoded'));
                 assert.deepStrictEqual(new Set(events.map(Struct.get('_tag'))), new Set(PUSHED_TAGS));
-                assert.deepStrictEqual(Array.getSomes(events.filter(Event.guards.session).map(({ read }) => Result.getSuccess(read))), [{ onConsole: true, locked: false, asleep: false, secureInput: true }]);
+                assert.deepStrictEqual(
+                    Array.filterMap(events, (event) => (Event.guards.session(event) ? Result.mapError(event.read, Function.constVoid) : Result.failVoid)),
+                    [{ onConsole: true, locked: false, asleep: false, secureInput: true }],
+                );
                 assert.deepStrictEqual(
                     events.filter(Event.guards.observed).map(({ observation }) => ({ modal: observation.modal, truncated: observation.truncated })),
                     [{ modal: false, truncated: false }],
                 );
-                const changedEvents = Array.getSomes(events.filter(Event.guards.changed).map(({ read }) => Result.getSuccess(read)));
+                const changedEvents = Array.filterMap(events, (event) => (Event.guards.changed(event) ? Result.mapError(event.read, Function.constVoid) : Result.failVoid));
                 assert.deepStrictEqual(new Set(changedEvents.map((event) => event.change._tag)), new Set(PUSHED_CHANGE_TAGS));
 
                 const announced = yield* Effect.fromOption(Array.findFirst(changedEvents, (event) => event.change._tag === 'announced'));

@@ -14,13 +14,8 @@ const deepActive = (root: DocumentOrShadowRoot): Element | null => {
     return shadow === null ? el : (deepActive(shadow) ?? el);
 };
 
-const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.Open.Type, doc: Document = document) => {
+const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.Open.Type, doc: HTMLDocument) => {
     const emit = (_tag: (typeof Message.HostOut.Type)['_tag']): void => port.postMessage({ _tag, key: open.key });
-    if (!doc.hasFocus() || !(doc instanceof HTMLDocument)) {
-        emit('Blurred');
-        port.disconnect();
-        return;
-    }
     const mk = <K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K] => doc.createElement(tag);
     const ac = () => new AbortController();
     doc.querySelector(TAG)?.remove();
@@ -35,11 +30,6 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
     const inOpts = { capture: true, signal: input.signal };
     const prior = deepActive(doc);
     const isOpen = () => surface.matches(':popover-open');
-    const show = (): void => {
-        surface.inert = false;
-        surface.togglePopover(true);
-        frame.focus();
-    };
     const finish = (): void => {
         host.remove();
         end.abort();
@@ -58,11 +48,6 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
     shadow.adoptedStyleSheets = [sheet];
     shadow.append(surface);
     doc.documentElement.append(host);
-    const onEnd = (): void => {
-        if (!isOpen() && (doc.hidden || surface.getAnimations().length < 1)) {
-            finish();
-        }
-    };
     on('beforetoggle', (e) => {
         if (e.newState === 'closed' && doc.activeElement === host) {
             focus();
@@ -71,7 +56,13 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
             }
         }
     });
-    END_EVENTS.forEach((type) => on(type, onEnd));
+    END_EVENTS.forEach((type) =>
+        on(type, () => {
+            if (!isOpen() && (doc.hidden || surface.getAnimations().length < 1)) {
+                finish();
+            }
+        }),
+    );
     on(
         'pointerdown',
         (e) => {
@@ -97,15 +88,21 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
     frame.focus();
     emit('Mounted');
     return {
-        Close: () => {
+        Close: (): void => {
             input.abort();
-            if (isOpen()) {
+            const visible = isOpen();
+            if (visible) {
                 surface.hidePopover();
-                return;
             }
-            finish();
+            if (!visible) {
+                finish();
+            }
         },
-        Reveal: show,
+        Reveal: () => {
+            surface.inert = false;
+            surface.togglePopover(true);
+            frame.focus();
+        },
         Theme: ({ css }: typeof Message.HostIn.cases.Theme.Type) => applyCss(css),
         Var: ({ name, value }: typeof Message.HostIn.cases.Var.Type) => surface.style.setProperty(name, value),
     } as const;
@@ -115,14 +112,19 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
 
 if (!(GUARD in globalThis)) {
     Reflect.set(globalThis, GUARD, true);
-    const mounts = new WeakMap<chrome.runtime.Port, ReturnType<typeof mountHost>>();
+    const mounts = new WeakMap<chrome.runtime.Port, ReturnType<typeof mountHost> | undefined>();
     browser.runtime.onConnect.addListener((port) => {
         if (port.name === 'varaq-host') {
             const close = () => mounts.get(port)?.Close();
             const route: { readonly [K in (typeof Message.HostIn.Type)['_tag']]: (message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => void } = {
-                Open: (open) => {
+                Open: (open): void => {
                     close();
-                    mounts.set(port, mountHost(port, open));
+                    const hosted = document.hasFocus() && document instanceof HTMLDocument ? mountHost(port, open, document) : undefined;
+                    if (hosted === undefined) {
+                        port.postMessage({ _tag: 'Blurred', key: open.key });
+                        port.disconnect();
+                    }
+                    mounts.set(port, hosted);
                 },
                 Close: close,
                 Reveal: () => mounts.get(port)?.Reveal(),

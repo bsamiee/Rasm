@@ -3,6 +3,7 @@ import { Scripting } from '@rasm/web-extension/scripting';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
+import { browserKeyboardLayout, KeyboardLayout } from '@rasm/web-ui/interaction/keyboard-layout';
 import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { Resize } from '@rasm/web-ui/interaction/resize';
 import { Array, Context, Deferred, Duration, Effect, Function, Layer, Match, Number, Option, Predicate, Record, Result, Schema, Stream } from 'effect';
@@ -139,28 +140,6 @@ const BASE_KEYS = HtmlKeyboard.shortcuts([
 ]);
 
 const isTabAction = Schema.is(Message.ActionKind);
-
-const buildActionItems = (model: (typeof Model)['Type'], entry: typeof Rank.Entry.Type) => {
-    const act = (value: typeof ActionId.Type, labelKey: keyof typeof messages) => ({ value, label: msg(labelKey) });
-    return Rank.Entry.match(entry, {
-        Closed: () => [act('restore', 'action_restore'), act('copy', 'action_copy_url')],
-        Open: ({ tab }) => {
-            const split = tab.splitViewId !== Rank.SPLIT_VIEW_ID_NONE;
-            const splittable = !split && Array.findFirst(model.pool.open, ({ id }) => id === model.hostTabId).pipe(Option.exists((h) => h.id !== tab.id && h.windowId === tab.windowId && h.pinned === tab.pinned && h.groupId === tab.groupId && h.splitViewId === Rank.SPLIT_VIEW_ID_NONE));
-            return [
-                act('switch', 'action_switch'),
-                ...(split ? [act('unsplit', 'action_unsplit')] : []),
-                ...(splittable ? [act('split', 'action_split')] : []),
-                act('mute', tab.muted ? 'action_unmute' : 'action_mute'),
-                act('pin', tab.pinned ? 'action_unpin' : 'action_pin'),
-                act('duplicate', 'action_duplicate'),
-                ...(tab.active || tab.asleep ? [] : [act('freeze', 'action_sleep')]),
-                act('copy', 'action_copy_url'),
-                act('close', 'action_close'),
-            ];
-        },
-    });
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -380,7 +359,38 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             onSome: (inputValue) =>
                 ActionCombobox(h, {
                     key: 'actions-combobox',
-                    props: { inline: true, open: true, autoHighlight: true, inputValue, value: null, items: Option.match(activeResult, { onNone: Array.empty, onSome: ({ entry }) => buildActionItems(model, entry) }) },
+                    props: {
+                        inline: true,
+                        open: true,
+                        autoHighlight: true,
+                        inputValue,
+                        value: null,
+                        items: Option.match(activeResult, {
+                            onNone: Array.empty,
+                            onSome: ({ entry }) => {
+                                const act = (value: typeof ActionId.Type, labelKey: keyof typeof messages) => ({ value, label: msg(labelKey) });
+                                return Rank.Entry.match(entry, {
+                                    Closed: () => [act('restore', 'action_restore'), act('copy', 'action_copy_url')],
+                                    Open: ({ tab }) => {
+                                        const split = tab.splitViewId !== Rank.SPLIT_VIEW_ID_NONE;
+                                        const splittable =
+                                            !split && Array.findFirst(model.pool.open, ({ id }) => id === model.hostTabId).pipe(Option.exists((host) => host.id !== tab.id && host.windowId === tab.windowId && host.pinned === tab.pinned && host.groupId === tab.groupId && host.splitViewId === Rank.SPLIT_VIEW_ID_NONE));
+                                        return [
+                                            act('switch', 'action_switch'),
+                                            ...(split ? [act('unsplit', 'action_unsplit')] : []),
+                                            ...(splittable ? [act('split', 'action_split')] : []),
+                                            act('mute', tab.muted ? 'action_unmute' : 'action_mute'),
+                                            act('pin', tab.pinned ? 'action_unpin' : 'action_pin'),
+                                            act('duplicate', 'action_duplicate'),
+                                            ...(tab.active || tab.asleep ? [] : [act('freeze', 'action_sleep')]),
+                                            act('copy', 'action_copy_url'),
+                                            act('close', 'action_close'),
+                                        ];
+                                    },
+                                });
+                            },
+                        }),
+                    },
                     onEmit: {
                         RequestedOpen: Function.constUndefined,
                         RequestedClose: () => Msg.ActionsChanged({ query: Option.none() }),
@@ -436,10 +446,7 @@ const Switcher = {
                 };
             }),
         );
-        const layers = Layer.mergeAll(
-            SendOut.toLayer(VaraqPort.use(({ send }) => Effect.succeed(({ payload }) => send(payload)))).pipe(Layer.provideMerge(portLayer)),
-            ResolveKey.toLayer(KeyboardSession.Layout.use(({ character }) => Effect.succeed(({ code }) => character(code)))).pipe(Layer.provide(KeyboardSession.Layout.browser)),
-        );
+        const layers = Layer.mergeAll(SendOut.toLayer(VaraqPort.use(({ send }) => Effect.succeed(({ payload }) => send(payload)))).pipe(Layer.provideMerge(portLayer)), ResolveKey.toLayer(KeyboardLayout.use(({ character }) => Effect.succeed(({ code }) => character(code)))).pipe(Layer.provide(browserKeyboardLayout)));
         Effect.runFork(BrowserHost.mount(VaraqSwitcher, { mode, rtl: document.documentElement.matches(':dir(rtl)') }, document.getElementById('root') ?? document.body, { head: false }).pipe(Layer.provide(layers), Layer.launch, Effect.ignoreCause({ log: 'Warn' })));
     },
 } as const;

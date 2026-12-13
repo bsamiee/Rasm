@@ -2,7 +2,7 @@ import { PgliteClient } from '@effect/sql-pglite';
 import { type QueryOptions, types } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
-import { DateTime, Number, Option, Predicate, Record, Schema } from 'effect';
+import { DateTime, Function, Match, Number, Option, Predicate, Record, Schema } from 'effect';
 import { postgresDialect } from '#/dialects/postgres/dialect';
 import { Engine } from '#/engine';
 
@@ -58,9 +58,11 @@ const Pglite = Engine.driver(
                       get: (target, property): unknown => {
                           const value: unknown = Reflect.get(target, property, target);
                           return property === 'query'
-                              ? <T>(sql: string, params?: unknown[], options?: QueryOptions) =>
-                                    target.query<T>(sql, params, { ...options, parsers: { ...options?.parsers, ...parsers } })
-                              : Predicate.isFunction(value) ? value.bind(target) : value;
+                              ? <T>(sql: string, params?: unknown[], options?: QueryOptions) => target.query<T>(sql, params, { ...options, parsers: { ...options?.parsers, ...parsers } })
+                              : Match.value(value).pipe(
+                                    Match.when(Predicate.isFunction, (method): unknown => method.bind(target)),
+                                    Match.orElse(Function.identity),
+                                );
                       },
                   }),
               })

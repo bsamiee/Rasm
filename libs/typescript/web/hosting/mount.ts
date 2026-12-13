@@ -11,7 +11,7 @@ import type { SqlClient, SqlError } from 'effect/sql';
 import type { WorkflowEngine } from 'effect/workflow';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
-import type { Renderer } from '#/html/renderer';
+import type { fetcherRendererLayer, Renderer } from '#/html/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ interface Typed<TImages extends { readonly input: (...args: never[]) => unknown 
 type Shared = Renderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto>;
 type Options<ReadinessErr = never> = {
     readonly readiness?: Effect.Effect<void, ReadinessErr>;
-    readonly renderer?: Parameters<typeof Renderer.fromFetcher>[1];
+    readonly renderer?: Parameters<typeof fetcherRendererLayer>[1];
     readonly assetsRoot?: string;
     readonly trustedProxies?: Parameters<typeof HttpMiddleware.xForwardedHeaders>[0]['trustedProxies'];
     readonly gracefulShutdownTimeout?: Duration.Input;

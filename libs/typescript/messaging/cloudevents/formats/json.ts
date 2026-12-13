@@ -6,13 +6,17 @@ import { EventFormat } from '#/format';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const decodeJson = Schema.decodeResult(CloudEvent.JsonText);
+const decodeString = Schema.decodeUnknownResult(Schema.String);
+const decodeBase64 = Schema.decodeUnknownResult(Schema.Uint8ArrayFromBase64);
+
 const Event = Schema.Record(Schema.String, Schema.Unknown).pipe(
     Schema.check(Schema.makeFilter((record) => !(Record.has(record, 'data') && Record.has(record, 'data_base64')), { expected: 'object holding data or data_base64, not both' })),
     Schema.decodeTo(
         Schema.toType(CloudEvent),
         SchemaTransformation.transformEffect({
             decode: (record) =>
-                Result.transposeMapOption(Option.fromNullishOr(record['data_base64']), Schema.decodeUnknownResult(Schema.Uint8ArrayFromBase64)).pipe(
+                Result.transposeMapOption(Option.fromNullishOr(record['data_base64']), decodeBase64).pipe(
                     Result.flatMap((bytes) =>
                         CloudEvent.fromAttributes(
                             Struct.omit(record, ['data', 'data_base64']),
@@ -29,7 +33,7 @@ const Event = Schema.Record(Schema.String, Schema.Unknown).pipe(
                         Match.value({ data: value, mediaType: event.mediaType }).pipe(
                             Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed({ data_base64: Base64.encode(data) })),
                             Match.when({ mediaType: Match.is('Json', 'Unspecified') }, ({ data }) => Result.succeed({ data })),
-                            Match.orElse(({ data }) => Result.map(Schema.decodeUnknownResult(Schema.String)(data), (text) => ({ data: text }))),
+                            Match.orElse(({ data }) => Result.map(decodeString(data), (text) => ({ data: text }))),
                         ),
                     ),
                 ]).pipe(
@@ -46,7 +50,7 @@ const Batch = Schema.Array(Event);
 
 const parseJson = (input: string | Uint8Array): Result.Result<unknown, unknown> =>
     Match.value(input).pipe(
-        Match.when(Predicate.isString, Schema.decodeResult(CloudEvent.JsonText)),
+        Match.when(Predicate.isString, decodeJson),
         Match.orElse((bytes) => CloudEvent.decodeData(bytes, 'Json')),
     );
 

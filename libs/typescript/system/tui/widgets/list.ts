@@ -81,10 +81,7 @@ const resolveRowStyle = Match.type<{ readonly disabled: boolean; readonly marked
 const moveCursor = <R>($: { readonly model: State; readonly props: { readonly items: AsyncResult.AsyncResult<readonly Item[], string> }; readonly evolve: (patch: Partial<State>) => R & { readonly emit: (event: typeof Event.Type) => R } }, target: (items: readonly Item[]) => number): R => {
     const items = visibleItems($.props.items, $.model.query);
     const next = State.place($.model, { length: items.length, cursor: target(items) });
-    return Array.get(items, next.cursor).pipe(
-        Option.filter(() => next.cursor !== $.model.cursor),
-        Option.match({ onNone: () => $.evolve(next), onSome: (item) => $.evolve(next).emit(Event.Highlighted({ item, index: next.cursor })) }),
-    );
+    return (next.cursor === $.model.cursor ? Option.none() : Array.get(items, next.cursor)).pipe(Option.match({ onNone: () => $.evolve(next), onSome: (item) => $.evolve(next).emit(Event.Highlighted({ item, index: next.cursor })) }));
 };
 
 const component = OpenTui.component({

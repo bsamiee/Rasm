@@ -44,8 +44,7 @@ const siteAssets = ({
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
     const state: { config?: ResolvedConfig; watched: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watched: new Set() };
     const named = parseIconName(iconFile.base);
-    const isMaster = (root: string, file: string) =>
-        posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && Option.exists(Option.flatMap(named, (source) => Option.map(parseIconName(posix.basename(file)), (changed) => source.stem === changed.stem)), Boolean);
+    const isMaster = (root: string, file: string) => posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && Option.exists(Option.all([named, parseIconName(posix.basename(file))]), ([source, changed]) => source.stem === changed.stem);
     const [built, invalidate] = Effect.runSync(
         Effect.gen(function* () {
             const config = yield* Effect.fromNullishOr(state.config);

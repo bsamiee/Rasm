@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { render } from '@rasm/photoshop/render';
-import { Photoshop, photoshopLayer } from '@rasm/photoshop/scripting/application';
+import { photoshopLayer } from '@rasm/photoshop/scripting/application';
 import { toolbar } from '@rasm/photoshop/workspace/toolbar';
 import { SearchError } from '@rasm/search/errors';
 import { Duration, Effect, Option } from 'effect';

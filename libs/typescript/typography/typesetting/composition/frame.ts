@@ -90,7 +90,7 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                 const { box, gap, grid, exclusions } = setting;
                 const width = columnOf(setting);
                 const end = start + Array.takeWhile(slots.slice(start), (slot, at) => at === 0 || slot.index > 0 || !STARTS[styleOf(slot).keep.start].frame).length;
-                const aligned = (slot: Slot) => GRID[styleOf(slot).grid](slot.index) ? grid : Option.none();
+                const aligned = (slot: Slot) => (Option.isSome(grid) && GRID[styleOf(slot).grid](slot.index) ? grid : Option.none());
                 const obstacles = exclusions.flatMap((exclusion) =>
                     exclusion.bounds().pipe(
                         Option.map((bounds) => ({ exclusion, bounds })),
@@ -280,12 +280,15 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
 const writing = (face: Face): keyof typeof WRITING => (Option.isSome(face.glyph(0x6c_34)) ? 'ideographic' : 'roman');
 const penalty = (paragraphs: Array.NonEmptyReadonlyArray<Paragraph>, { paragraph, index, lines }: Slot) => {
     const kept = Option.match(Array.get(paragraphs, paragraph - 1), { onNone: () => 0, onSome: ({ style }) => style.keep.next });
-    const within = Match.valueTags(Array.getUnsafe(paragraphs, paragraph).style.keep.lines, {
-        Free: () => Option.none<typeof Reason.Type>(),
-        Together: () => Option.some(Reason.cases.Kept.make({})),
-        Ends: ({ start, end }) => Option.firstSomeOf([index < start ? Option.some(Reason.cases.Orphan.make({})) : Option.none(), lines - index < end ? Option.some(Reason.cases.Widow.make({})) : Option.none()]),
-    });
-    return index < kept ? Option.some(Reason.cases.Kept.make({})) : (index > 0 ? within : Option.none());
+    const within =
+        index > 0
+            ? Match.valueTags(Array.getUnsafe(paragraphs, paragraph).style.keep.lines, {
+                  Free: () => Option.none<typeof Reason.Type>(),
+                  Together: () => Option.some(Reason.cases.Kept.make({})),
+                  Ends: ({ start, end }) => Option.firstSomeOf([index < start ? Option.some(Reason.cases.Orphan.make({})) : Option.none(), lines - index < end ? Option.some(Reason.cases.Widow.make({})) : Option.none()]),
+              })
+            : Option.none();
+    return index < kept ? Option.some(Reason.cases.Kept.make({})) : within;
 };
 const columnOf = ({ box, columns, gap }: Setting) => Math.max(0, (box.width + gap) / columns - gap);
 const quantum = (total: number, increment: number) => Math.floor(total / increment + ROUNDING) * increment;

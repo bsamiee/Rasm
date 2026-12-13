@@ -44,7 +44,7 @@ import { pureUiCallback } from '#/rules/web/pure-ui-callback';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = {
-    meta: { name: manifest.name.replace(/^oxlint-plugin-/u, '') }, // Namespace oxlint derives from the package name, so `plugin.config` keys match registered rules
+    meta: { name: manifest.name.replace(/^oxlint-plugin-/u, '') },
     rules: {
         ...noAliasedBinding,
         ...noFunctionScopedConstant,

@@ -16,11 +16,15 @@ const type = avsc.Type.forSchema(
 
 const isPrimitive = Schema.is(Schema.Union([Schema.Null, Schema.Boolean, Schema.Finite, Schema.String]));
 const Wire = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Union([Schema.Null, Schema.Boolean, CloudEvent.Integer, CloudEvent.String, Schema.Uint8Array, Schema.DateTimeUtcFromString])), data: Schema.Unknown });
+const isJsonObject = Schema.is(Schema.JsonObject);
+const encodeWire = Schema.encodeResult(Wire);
+const decodeWire = Schema.decodeUnknownResult(Wire);
+const decodeBytes = Schema.decodeUnknownResult(Schema.Uint8Array);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toRecord = (value: unknown): Option.Option<{ readonly value: Record.ReadonlyRecord<string, unknown> }> =>
-    Option.liftPredicate(value, Schema.is(Schema.JsonObject)).pipe(
+    Option.liftPredicate(value, isJsonObject).pipe(
         Option.flatMap((object) =>
             Option.all(
                 Record.map(object, (entry: unknown) =>
@@ -48,6 +52,14 @@ const fromEntry = (value: unknown): unknown =>
         Match.orElse(Function.identity),
     );
 
+const toNative = Match.type<unknown>().pipe(
+    Match.when(Predicate.isUint8Array, Option.some<unknown>),
+    Match.when(isPrimitive, Option.some),
+    Match.when(Array.isArray, (items) => Option.all(items.map(toRecord))),
+    Match.when(isJsonObject, (object) => Option.all(Record.map(object, (entry) => Option.orElse(Option.liftPredicate(entry, isPrimitive), () => toRecord(entry))))),
+    Match.orElse(Option.none),
+);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const AvroFormat = Object.assign(
@@ -56,18 +68,9 @@ const AvroFormat = Object.assign(
         {
             encode: (event: CloudEvent) =>
                 Result.gen(function* () {
-                    const native = Option.flatMap(
-                        event.data,
-                        Match.type<unknown>().pipe(
-                            Match.when(Predicate.isUint8Array, Option.some<unknown>),
-                            Match.when(isPrimitive, Option.some),
-                            Match.when(Array.isArray, (items) => Option.all(items.map(toRecord))),
-                            Match.when(Schema.is(Schema.JsonObject), (object) => Option.all(Record.map(object, (entry) => Option.firstSomeOf([Option.liftPredicate(entry, isPrimitive), toRecord(entry)])))),
-                            Match.orElse(Option.none),
-                        ),
-                    );
+                    const native = Option.flatMap(event.data, toNative);
                     const body = yield* Option.match(native, { onSome: () => Result.succeedNone, onNone: () => event.body });
-                    const wire = yield* Schema.encodeResult(Wire)({
+                    const wire = yield* encodeWire({
                         attribute: { ...event.attributes, ...Record.getSomes({ datacontenttype: Option.flatMapNullishOr(body, Struct.get('contentType')) }) },
                         data: native.pipe(
                             Option.orElse(() => Option.map(body, Struct.get('bytes'))),
@@ -78,9 +81,9 @@ const AvroFormat = Object.assign(
                 }),
             decode: (input: string | Uint8Array) =>
                 Result.gen(function* () {
-                    const { attribute, data } = yield* Schema.decodeUnknownResult(Schema.Uint8Array)(input).pipe(
+                    const { attribute, data } = yield* decodeBytes(input).pipe(
                         Result.flatMap((bytes) => Result.try((): unknown => type.fromBuffer(bytes))),
-                        Result.flatMap(Schema.decodeUnknownResult(Wire)),
+                        Result.flatMap(decodeWire),
                     );
                     const payload = yield* Match.value(data).pipe(
                         Match.when(Predicate.isNull, () => Result.succeed(Option.none<unknown>())),

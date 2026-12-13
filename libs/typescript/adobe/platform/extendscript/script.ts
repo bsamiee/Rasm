@@ -13,14 +13,16 @@ const HEADER = ['(function (self) {'] as const;
 
 const Line = Schema.String.check(Schema.isPattern(/^[^\n]+$/u));
 const decodeDiagnostic = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['  x ', Line, '\n', Schema.String.check(Schema.isPattern(/^ +$/u)), ',-[', Line, ':', Schema.Int, ':', Schema.Int, ']', Schema.String]));
-const decodeMapping = Schema.decodeEffect(Schema.fromJsonString(
-    Schema.Struct({
-        version: Schema.Int,
-        mappings: Schema.String,
-        ...Struct.Record(['sources', 'sourcesContent', 'names'], Schema.String.pipe(Schema.Array, Schema.mutable, Schema.withDecodingDefaultKey(Effect.sync(() => [])))),
-        ...Struct.Record(['file', 'sourceRoot'], Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('')))),
-    }),
-));
+const decodeMapping = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            version: Schema.Int,
+            mappings: Schema.String,
+            ...Struct.Record(['sources', 'sourcesContent', 'names'], Schema.String.pipe(Schema.Array, Schema.mutable, Schema.withDecodingDefaultKey(Effect.sync(() => [])))),
+            ...Struct.Record(['file', 'sourceRoot'], Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('')))),
+        }),
+    ),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

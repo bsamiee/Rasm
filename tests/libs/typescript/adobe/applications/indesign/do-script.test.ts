@@ -4,6 +4,7 @@ import { bundleScript } from '@rasm/extendscript/vite';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
 import { Cause, Context, Effect, Formatter, Function, Layer, Option, Record, Result, Schema } from 'effect';
+import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,14 +20,14 @@ class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-ind
 
 const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => void) => void, denied: boolean = false) {
     const host = yield* HostLibrary;
-    const steps: { readonly options: readonly unknown[]; readonly level: unknown }[] = [];
-    const replies: string[] = [];
+    const undo = vi.fn<(step: { readonly options: readonly unknown[]; readonly level: unknown }) => void>();
+    const setResult = vi.fn<(reply: string) => void>();
     const scriptPreferences = { userInteractionLevel: 'INTERACT_WITH_ALL' };
     const indesign = {
         app: {
             scriptPreferences,
             doScript: (step: () => void, ...options: readonly unknown[]): void => {
-                steps.push({ options, level: scriptPreferences.userInteractionLevel });
+                undo({ options, level: scriptPreferences.userInteractionLevel });
                 ran(step);
             },
             page: PAGE,
@@ -36,20 +37,21 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
         UndoModes: { ENTIRE_SCRIPT: 'ENTIRE_SCRIPT' },
         UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' },
     };
-    const uxp = { script: { setResult: (reply: string) => replies.push(reply) } };
+    const uxp = { script: { setResult } };
     const { result } = yield* UxpHostFixture.runVm(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL)}\nError.prepareStackTrace === original;`, {
         sandbox: { require: (id: string) => Record.get<string, unknown>(denied ? { uxp } : { uxp, indesign }, id).pipe(Option.getOrThrowWith(() => new Error(`Cannot find module '${id}'`))) },
     });
-    const answers = yield* Effect.forEach(replies, (reply) => Schema.decodeEffect(Completion.UriComponent)(reply));
-    return { steps, answers, level: scriptPreferences.userInteractionLevel, restored: result };
+    const answers = yield* Effect.forEach(setResult.mock.calls, ([reply]) => decodeReply(reply));
+    return { steps: undo.mock.calls.flat(), answers, level: scriptPreferences.userInteractionLevel, restored: result };
 });
+const decodeReply = Schema.decodeEffect(Completion.UriComponent);
 const rolledBack =
-    (seen: unknown[]) =>
+    (observe: (error: unknown) => void = Function.constVoid) =>
     (step: () => void): void =>
         Result.match(Result.try(step), {
             onSuccess: Function.constVoid,
             onFailure: (error) => {
-                seen.push(error);
+                observe(error);
                 throw new Error('Uncaught JavaScript exception', { cause: error });
             },
         });
@@ -81,9 +83,9 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
     methods.effect(
         'answers what body threw at its body line in place of host rollback error, and restores interaction level',
         Effect.fnUntraced(function* () {
-            const seen: unknown[] = [];
+            const seen = vi.fn<(error: unknown) => void>();
             const { answers, level, restored } = yield* scripted("const first = 1;\nthrow new Error('boom ' + first);", rolledBack(seen));
-            assert.deepStrictEqual([answers, level, seen.length, restored], [[{ _tag: 'Thrown', message: 'boom 1', line: 5 }], 'INTERACT_WITH_ALL', 1, true]);
+            assert.deepStrictEqual([answers, level, seen.mock.calls.length, restored], [[{ _tag: 'Thrown', message: 'boom 1', line: 5 }], 'INTERACT_WITH_ALL', 1, true]);
             const failure = yield* Schema.decodeUnknownEffect(Completion.cases.Thrown)(answers[0]);
             assert.strictEqual((failure.line ?? 0) - DoScriptEnvelope.offset, 3);
         }),
@@ -92,7 +94,7 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
     methods.effect(
         'answers error number host error carries beside its message and body line',
         Effect.fnUntraced(function* () {
-            const { answers } = yield* scripted("const number = 30_477;\nthrow Object.assign(new Error('Invalid value for set property'), { number });", rolledBack([]));
+            const { answers } = yield* scripted("const number = 30_477;\nthrow Object.assign(new Error('Invalid value for set property'), { number });", rolledBack());
             assert.deepStrictEqual(answers, [{ _tag: 'Thrown', message: 'Invalid value for set property', number: 30_477, line: 5 }]);
         }),
     );

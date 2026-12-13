@@ -5,7 +5,6 @@ import { Effect, Option, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HOSTILE = ['Plan "B"', 'C:\\Proofs\\', String.raw`\u0041 stays text`, 'Plan to print', 'cut]here', '(open', '日本語'] as const;
 const INK = { kind: 'layer', name: 'Ink', layers: { length: 0 } };
 const ART = { kind: 'layer', name: 'Art', layers: { length: 1, 0: INK } };
 const PAGES = [{ kind: 'page', name: 'i' }, { kind: 'page', name: 'ii' }, { kind: 'page' }] as const;
@@ -41,11 +40,15 @@ const HELD = new Containment(ROOT, {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Kind = Schema.Literals(['document', 'page_2', 'text-frame', '@activeDocument']);
 const Step = Schema.Struct({
     separator: Schema.Literals(['/', '//']),
-    kind: Kind,
-    selector: Schema.optionalKey(Schema.Union([Schema.TaggedStruct('Index', { index: Schema.Int }), Schema.TaggedStruct('Key', { key: Schema.Literals(['name', 'id', 'offset', 'space key', 'parent/path']), value: Schema.Union([Schema.Int, Schema.String, Schema.Literals(HOSTILE)]) })])),
+    kind: Schema.Literals(['document', 'page_2', 'text-frame', '@activeDocument']),
+    selector: Schema.optionalKey(
+        Schema.Union([
+            Schema.TaggedStruct('Index', { index: Schema.Int }),
+            Schema.TaggedStruct('Key', { key: Schema.Literals(['name', 'id', 'offset', 'space key', 'parent/path']), value: Schema.Union([Schema.Int, Schema.String, Schema.Literals(['Plan "B"', 'C:\\Proofs\\', String.raw`\u0041 stays text`, 'Plan to print', 'cut]here', '(open', '日本語'])]) }),
+        ]),
+    ),
 });
 const Path = Schema.Union([Schema.Struct({ steps: Schema.Array(Step) }), Schema.Struct({ steps: Schema.NonEmptyArray(Step), end: Schema.NonEmptyArray(Step) })]);
 

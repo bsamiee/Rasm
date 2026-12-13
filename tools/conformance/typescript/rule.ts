@@ -142,9 +142,13 @@ const isValidSourceExport = Match.type<{ readonly key: string; readonly target: 
     Match.when({ key: './generators/*/generator' }, ({ target, manifest }) => manifest.generators !== undefined && target === './generators/*/generator.ts'),
     Match.orElse(({ key, target }) => {
         const prefix = `${key}/`;
-        return SUBPATH_EXPORT.test(key) && (Predicate.isString(target)
-            ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2)
-            : isPlainRecord(target) && (Record.keys(target).length === 1 && target['types'] === `${key}.d.ts` || Record.values(target).length > 0 && Record.values(target).every((entry) => Predicate.isString(entry) && entry.startsWith(prefix) && SOURCE_EXPORT.test(entry) && !entry.slice(prefix.length).includes('/'))));
+        return (
+            SUBPATH_EXPORT.test(key) &&
+            (Predicate.isString(target)
+                ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2)
+                : isPlainRecord(target) &&
+                  ((Record.keys(target).length === 1 && target['types'] === `${key}.d.ts`) || (Record.values(target).length > 0 && Record.values(target).every((entry) => Predicate.isString(entry) && entry.startsWith(prefix) && SOURCE_EXPORT.test(entry) && !entry.slice(prefix.length).includes('/')))))
+        );
     }),
 );
 

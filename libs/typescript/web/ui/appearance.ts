@@ -23,54 +23,51 @@ const decodeStored = Schema.decodeUnknownOption(Preference.pipe(Schema.toCodecJs
 
 const failed = (fields: { readonly method: string; readonly key?: string }) => (cause: unknown) => new KeyValueStore.KeyValueStoreError({ ...fields, message: `cookie ${fields.method}`, cause });
 
-const fromCookieStore = (store: CookieStore) => {
-    const keys = Effect.tryPromise({ try: () => store.getAll(), catch: failed({ method: 'keys' }) }).pipe(Effect.map((entries) => Array.filterMap(entries, ({ name }) => Result.fromNullishOr(name, Function.constVoid))));
-    const remove = (key: string) => Effect.tryPromise({ try: () => store.delete({ name: key, path: '/' }), catch: failed({ method: 'remove', key }) });
-    return KeyValueStore.makeStringOnly({
-        get: (key) =>
-            Effect.tryPromise({ try: () => store.get(key), catch: failed({ method: 'get', key }) }).pipe(
-                Effect.flatMap((entry) => (entry?.value === undefined ? Effect.undefined : Effect.try({ try: () => Option.getOrUndefined(Record.get(Cookies.parseHeader(`${key}=${entry.value}`), key)), catch: failed({ method: 'get', key }) }))),
-            ),
-        set: (key, value) =>
-            Effect.all([Cookies.makeCookie(key, value, { path: '/', maxAge: MAX_AGE, sameSite: 'lax' }).pipe(Effect.fromResult, Effect.mapError(failed({ method: 'set', key }))), Clock.currentTimeMillis]).pipe(
-                Effect.flatMap(([cookie, now]) =>
-                    Effect.tryPromise({
-                        try: () => store.set({ name: cookie.name, value: cookie.valueEncoded, path: '/', expires: now + Duration.toMillis(MAX_AGE), sameSite: 'lax' }),
-                        catch: failed({ method: 'set', key }),
-                    }),
-                ),
-            ),
-        remove,
-        clear: Effect.flatMap(keys, (names) => Effect.forEach(names, remove, { discard: true })),
-        size: Effect.map(keys, (names) => names.length),
-        keys,
-    });
-};
-
-const fromDocumentCookie = (document: Document) => {
-    const jar = (method: string) => Effect.try({ try: () => Cookies.parseHeader(document.cookie), catch: failed({ method }) });
-    const keys = Effect.map(jar('keys'), Record.keys);
-    const unavailable = (method: string, key?: string) => Effect.fail(failed({ method, ...(key === undefined ? {} : { key }) })('CookieStore unavailable in this context'));
-    return KeyValueStore.makeStringOnly({
-        get: (key) => Effect.map(jar('get'), (held) => Option.getOrUndefined(Record.get(held, key))),
-        set: (key) => unavailable('set', key),
-        remove: (key) => unavailable('remove', key),
-        clear: unavailable('clear'),
-        size: Effect.map(keys, (names) => names.length),
-        keys,
-    });
-};
-
 const cookies = Layer.effect(
     KeyValueStore.KeyValueStore,
-    Effect.suspend(() =>
-        pipe(
-            Option.fromNullishOr('cookieStore' in globalThis ? globalThis.cookieStore : undefined),
-            Option.map(fromCookieStore),
-            Option.orElse(() => Option.map(Option.fromNullishOr(globalThis.document), fromDocumentCookie)),
+    Effect.suspend(() => {
+        const available = 'cookieStore' in globalThis ? globalThis.cookieStore : undefined;
+        const make = (operations: Omit<KeyValueStore.MakeStringOptions, 'size'>) => KeyValueStore.makeStringOnly({ ...operations, size: Effect.map(operations.keys, (names) => names.length) });
+        return Option.fromNullishOr(available).pipe(
+            Option.map((store) => {
+                const keys = Effect.tryPromise({ try: () => store.getAll(), catch: failed({ method: 'keys' }) }).pipe(Effect.map((entries) => Array.filterMap(entries, ({ name }) => Result.fromNullishOr(name, Function.constVoid))));
+                const remove = (key: string) => Effect.tryPromise({ try: () => store.delete({ name: key, path: '/' }), catch: failed({ method: 'remove', key }) });
+                return make({
+                    get: (key) =>
+                        Effect.tryPromise({ try: () => store.get(key), catch: failed({ method: 'get', key }) }).pipe(
+                            Effect.flatMap((entry) => (entry?.value === undefined ? Effect.undefined : Effect.try({ try: () => Option.getOrUndefined(Record.get(Cookies.parseHeader(`${key}=${entry.value}`), key)), catch: failed({ method: 'get', key }) }))),
+                        ),
+                    set: (key, value) =>
+                        Effect.all([Cookies.makeCookie(key, value, { path: '/', maxAge: MAX_AGE, sameSite: 'lax' }).pipe(Effect.fromResult, Effect.mapError(failed({ method: 'set', key }))), Clock.currentTimeMillis]).pipe(
+                            Effect.flatMap(([cookie, now]) =>
+                                Effect.tryPromise({
+                                    try: () => store.set({ name: cookie.name, value: cookie.valueEncoded, path: '/', expires: now + Duration.toMillis(MAX_AGE), sameSite: 'lax' }),
+                                    catch: failed({ method: 'set', key }),
+                                }),
+                            ),
+                        ),
+                    remove,
+                    clear: Effect.flatMap(keys, (names) => Effect.forEach(names, remove, { discard: true })),
+                    keys,
+                });
+            }),
+            Option.orElse(() =>
+                Option.map(Option.fromNullishOr(globalThis.document), (document) => {
+                    const jar = (method: string) => Effect.try({ try: () => Cookies.parseHeader(document.cookie), catch: failed({ method }) });
+                    const keys = Effect.map(jar('keys'), Record.keys);
+                    const unavailable = (method: string, key?: string) => Effect.fail(failed({ method, ...(key === undefined ? {} : { key }) })('CookieStore unavailable in this context'));
+                    return make({
+                        get: (key) => Effect.map(jar('get'), (held) => Option.getOrUndefined(Record.get(held, key))),
+                        set: (key) => unavailable('set', key),
+                        remove: (key) => unavailable('remove', key),
+                        clear: unavailable('clear'),
+                        keys,
+                    });
+                }),
+            ),
             Effect.fromOption,
-        ),
-    ),
+        );
+    }),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

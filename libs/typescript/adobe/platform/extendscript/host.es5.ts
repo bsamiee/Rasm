@@ -13,25 +13,37 @@ interface Write {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const safe = <A>(run: () => A, fallback: A): A => {
+const recover = <A, B>(run: () => A, onError: (error: unknown) => B): A | B => {
     try {
         return run();
-    } catch {
-        return fallback;
+    } catch (error) {
+        return onError(error);
     }
 };
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => (typeof value === 'object' || typeof value === 'function') && value !== null;
-const isArray = (value: unknown): value is readonly unknown[] => safe(() => Array.isArray(value), false);
+const isArray = (value: unknown): value is readonly unknown[] =>
+    recover(
+        () => Array.isArray(value),
+        () => false,
+    );
 const isSafeInt = (value: unknown): value is number => typeof value === 'number' && isFinite(value) && Math.floor(value) === value && Math.abs(value) <= 9_007_199_254_740_991;
-const tagOf = (value: unknown): string => safe(() => Object.prototype.toString.call(value), '[object]');
-const textOf = (value: unknown): string => {
-    try {
-        return String(value);
-    } catch {
-        return tagOf(value);
-    }
-};
-const read = (value: unknown, key: string): unknown => (isObject(value) ? safe(() => value[key], undefined) : undefined);
+const tagOf = (value: unknown): string =>
+    recover(
+        () => Object.prototype.toString.call(value),
+        () => '[object]',
+    );
+const textOf = (value: unknown): string =>
+    recover(
+        () => String(value),
+        () => tagOf(value),
+    );
+const read = (value: unknown, key: string): unknown =>
+    isObject(value)
+        ? recover(
+              () => value[key],
+              () => undefined,
+          )
+        : undefined;
 const quote = (text: string) => `"${text.replace(/[^ !#-[\]-~]/g, (character) => `\\u${(character.charCodeAt(0) + 0x1_00_00).toString(16).slice(1)}`)}"`;
 const stringify = (value: Schema.Json | undefined): string =>
     isArray(value)
@@ -56,7 +68,12 @@ const writable = (owner: unknown, key: string): boolean => {
     return descriptor === undefined ? next === owner || writable(next, key) : descriptor.set !== undefined || descriptor.writable === true;
 };
 const store = ({ target, key, value, path }: Pick<Write, 'target' | 'key' | 'value' | 'path'>): readonly string[] => {
-    const settable = key !== '__proto__' && safe(() => writable(target, key), true);
+    const settable =
+        key !== '__proto__' &&
+        recover(
+            () => writable(target, key),
+            () => true,
+        );
     try {
         (settable ? [value] : []).forEach((written) => {
             (target as Record<string, unknown>)[key] = written;
@@ -72,13 +89,19 @@ const collect = (target: object, values: Readonly<Record<string, unknown>>, pref
         .reduce<readonly Write[]>((all, key) => {
             const value = values[key];
             const path = `${prefix}${key}`;
-            const prior = safe<Write['prior']>(() => ({ readable: true, value: (target as Readonly<Record<string, unknown>>)[key] }), { readable: false });
+            const prior: Write['prior'] = recover(
+                () => ({ readable: true, value: (target as Readonly<Record<string, unknown>>)[key] }) as const,
+                () => ({ readable: false }) as const,
+            );
             const plain =
                 isObject(value) &&
-                safe(() => {
-                    const prototype: unknown = Object.prototype.toString.call(value) === '[object Object]' ? Object.getPrototypeOf(value) : false;
-                    return (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null);
-                }, false);
+                recover(
+                    () => {
+                        const prototype: unknown = Object.prototype.toString.call(value) === '[object Object]' ? Object.getPrototypeOf(value) : false;
+                        return (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null);
+                    },
+                    () => false,
+                );
             return key !== '__proto__' && key !== 'constructor' && key !== 'prototype' && prior.readable && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && plain ? all.concat(collect(prior.value, value, `${path}.`)) : all.concat([{ target, key, value, path, prior }]);
         }, []);
 const ExtendScriptHost = {
@@ -115,13 +138,10 @@ const ExtendScriptHost = {
         if (refused.length > 0) {
             throw { _tag: 'IllegalArgument', message: `${tagOf(target)} refused ${refused.concat(restore()).join(', ')}` };
         }
-        let result: A;
-        try {
-            result = body();
-        } catch (error) {
+        const result = recover(body, (error) => {
             restore();
             throw error;
-        }
+        });
         const failed = restore();
         if (failed.length > 0) {
             throw new Error(`${tagOf(target)} refused ${failed.join(', ')}`);

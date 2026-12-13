@@ -27,27 +27,29 @@ const BEARER_PATTERN = /^[ \t]*Bearer[ \t]+(?<token>[\u0021-\u007E]+)[ \t]*$/iu;
 const Auth = <I, S, const Name extends string>(
     tag: Context.Key<I, S>,
     id: Name,
-): RpcMiddleware.ServiceClass<AuthId<I, Name>, Name, I, typeof RpcError, never, never, false> & {
+): {
+    readonly middleware: RpcMiddleware.ServiceClass<AuthId<I, Name>, Name, I, typeof RpcError, never, never, false>;
     readonly server: <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<AuthId<I, Name>, never, R>;
     readonly bearer: <R = never>(verify: (token: string, context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<AuthId<I, Name>, never, R>;
     readonly client: <R = never>(token: string | Effect.Effect<string, RpcError, R>, options?: AuthClientOptions) => Layer.Layer<RpcMiddleware.ForClient<AuthId<I, Name>>, never, R>;
 } => {
     class AuthMiddleware extends RpcMiddleware.Service<AuthId<I, Name>, { readonly provides: I }>()(id, { error: RpcError }) {}
     const server = <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
-            Layer.effect(
-                AuthMiddleware,
-                Effect.gen(function* () {
-                    const captured = Context.makeUnsafe<R>((yield* Effect.context<R>()).pipe(Context.omit(Scope.Scope)).mapUnsafe);
-                    return (effect, context) =>
-                        Effect.provideServiceEffect(
-                            effect,
-                            tag,
-                            Effect.updateContext(verify(context), (requestContext: Context.Context<Scope.Scope>) => Context.merge(captured, requestContext)),
-                        );
-                }),
-            );
+        Layer.effect(
+            AuthMiddleware,
+            Effect.gen(function* () {
+                const captured = Context.makeUnsafe<R>((yield* Effect.context<R>()).pipe(Context.omit(Scope.Scope)).mapUnsafe);
+                return (effect, context) =>
+                    Effect.provideServiceEffect(
+                        effect,
+                        tag,
+                        Effect.updateContext(verify(context), (requestContext: Context.Context<Scope.Scope>) => Context.merge(captured, requestContext)),
+                    );
+            }),
+        );
 
-    return Object.assign(AuthMiddleware, {
+    return {
+        middleware: AuthMiddleware,
         server,
         bearer: <R = never>(verify: (token: string, context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
             server(
@@ -63,7 +65,7 @@ const Auth = <I, S, const Name extends string>(
             const resolveToken = Predicate.isString(token) ? Effect.succeed(format(token)) : Effect.map(token, format);
             return RpcMiddleware.layerClient(AuthMiddleware, ({ next, request }) => Effect.flatMap(resolveToken, (value) => next({ ...request, headers: Headers.set(request.headers, header, value) })));
         },
-    });
+    };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -10,11 +10,11 @@ import type { ConfigurationModel, MetricProducerConfigModel } from '@opentelemet
 import type { IMetricReader, PushMetricExporter } from '@opentelemetry/sdk-metrics';
 import type { StartSdkFromConfigOptions, StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Iterable, Layer, Logger, LogLevel, MutableHashMap, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { UserDirectories } from 'effect/persistence';
 import { LogRecord } from '#/logs/record';
-import { RotatingFile } from '#/logs/rotating-file';
+import { RotatingFile } from '#/logs/rotating-file.node';
 import { SystemLog } from '#/logs/system';
 import { NodeMetrics } from '#/metrics/node-metrics.node';
 import { OtelRuntime } from '#/sdk/otel-runtime';
@@ -63,14 +63,17 @@ const startSdk = (launch: { readonly start: () => { readonly shutdown: () => Pro
     Effect.acquireRelease(
         Effect.gen(function* () {
             const run = Effect.runSyncWith(Context.add(yield* Effect.context<never>(), References.MinimumLogLevel, 'Trace'));
-            const seen = new Set<string>();
+            const seen = MutableHashMap.empty<readonly [LogLevel.Severity, string], true>();
             const diagnostics: DiagLogger = Record.map(DIAG_LEVELS, (severity) => (message: string, ...args: unknown[]) => {
-                const fresh = seen.size < seen.add(`${severity}:${Formatter.format(message)}`).size;
-                seen.values()
-                    .take(Math.max(0, seen.size - 256))
-                    .forEach((oldest) => {
-                        seen.delete(oldest);
-                    });
+                const key = [severity, Formatter.format(message)] as const;
+                const size = MutableHashMap.size(seen);
+                const fresh = seen.pipe(MutableHashMap.set(key, true), MutableHashMap.size) > size;
+                seen.pipe(
+                    Iterable.take(Math.max(0, MutableHashMap.size(seen) - 256)),
+                    Iterable.forEach(([oldest]) => {
+                        MutableHashMap.remove(seen, oldest);
+                    }),
+                );
                 run(fresh ? Effect.logWithLevel(severity)(message, ...args) : Effect.void);
             });
             const priorDiag = OtelRuntime.readGlobal('diag');
@@ -321,9 +324,7 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
                                             });
                                             const existing = new Set((mergeResourceAttributesConfig(model.resource?.attributes ?? undefined, model.resource?.attributes_list) ?? []).filter(({ value }) => value !== null).map(Struct.get('name')));
                                             const additions = Record.collect(
-                                                Record.filterMap(Resource.configToAttributes(options.resource), (raw, name) =>
-                                                    existing.has(name) ? Result.failVoid : Result.mapError(decodeAttribute(globalThis.Array.isArray(raw) ? raw.filter(Predicate.isNotNullish) : raw), Function.constVoid),
-                                                ),
+                                                Record.filterMap(Resource.configToAttributes(options.resource), (raw, name) => (existing.has(name) ? Result.failVoid : Result.mapError(decodeAttribute(globalThis.Array.isArray(raw) ? raw.filter(Predicate.isNotNullish) : raw), Function.constVoid))),
                                                 (name, value) => ({ name, value }),
                                             );
                                             Object.assign(model, { resource: { ...model.resource, attributes: [...(model.resource?.attributes ?? []), ...additions] } });

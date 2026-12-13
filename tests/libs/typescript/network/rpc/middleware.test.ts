@@ -2,9 +2,9 @@ import { assert, describe, it } from '@effect/vitest';
 import { withCircuitBreaker } from '@rasm/rpc/circuit-breaker';
 import { RpcError } from '@rasm/rpc/errors';
 import { Auth } from '@rasm/rpc/middleware/auth';
-import { Deadline } from '@rasm/rpc/middleware/deadline';
-import { RateLimit } from '@rasm/rpc/middleware/rate-limit';
-import { Telemetry } from '@rasm/rpc/middleware/telemetry';
+import { Deadline, layerDeadline, layerDeadlineClient } from '@rasm/rpc/middleware/deadline';
+import { layerRateLimit, RateLimit } from '@rasm/rpc/middleware/rate-limit';
+import { layerTelemetry, layerTelemetryClient, Telemetry } from '@rasm/rpc/middleware/telemetry';
 import { Context, Duration, Effect, Fiber, Layer, Metric, Number, Option, Ref, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
 import { CircuitBreaker, RateLimiter } from 'effect/persistence';
@@ -27,7 +27,7 @@ const SlowRpcs = RpcGroup.make(
     Rpc.make('failUnavailable', { success: Schema.String, error: RpcError }),
 );
 
-const AuthRpcs = RpcGroup.make(Rpc.make('whoami', { success: Schema.String }).middleware(UserAuth));
+const AuthRpcs = RpcGroup.make(Rpc.make('whoami', { success: Schema.String }).middleware(UserAuth.middleware));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ describe('Middleware', () => {
                 ticks: ({ intervalMs }) => Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.as(1), Stream.fromEffectRepeat),
                 failUnavailable: () => RpcError.of({ _tag: 'Unavailable', detail: 'down' }, 'failUnavailable'),
             });
-            const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Deadline.server({ max: server }), Deadline.client(timeout)]));
+            const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, layerDeadline({ max: server }), layerDeadlineClient(timeout)]));
 
             const echoed = yield* RpcClient.withHeaders(client.echo({ value: 'ok' }), { 'x-trace': 'keep-me' });
             assert.strictEqual(echoed, 'ok');
@@ -69,7 +69,7 @@ describe('Middleware', () => {
         Effect.fnUntraced(function* () {
             const Group = RpcGroup.make(Rpc.make('ping', { success: Schema.String })).middleware(RateLimit);
             const handlers = Group.toLayer({ ping: () => Effect.succeed('pong') });
-            const rateLimit = RateLimit.server({ limit: 1, window: Duration.seconds(10), onExceeded: 'fail' }).pipe(Layer.provide(RateLimiter.layer), Layer.provide(RateLimiter.layerStoreMemory));
+            const rateLimit = layerRateLimit({ limit: 1, window: Duration.seconds(10), onExceeded: 'fail' }).pipe(Layer.provide(RateLimiter.layer), Layer.provide(RateLimiter.layerStoreMemory));
             const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, rateLimit]));
             assert.strictEqual(yield* client.ping(), 'pong');
             const second = yield* Effect.flip(client.ping());
@@ -176,7 +176,7 @@ describe('Middleware', () => {
             function* () {
                 const Group = RpcGroup.make(Rpc.make('hello', { success: Schema.String }), Rpc.make('missing', { error: RpcError })).middleware(Telemetry);
                 const handlers = Group.toLayer({ hello: () => Effect.succeed('world'), missing: () => RpcError.of({ _tag: 'NotFound', resource: 'doc/1' }, 'missing') });
-                const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Telemetry.server, Telemetry.client]));
+                const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, layerTelemetry, layerTelemetryClient]));
                 assert.strictEqual(yield* client.hello(), 'world');
                 yield* Effect.flip(client.missing());
                 const snapshot = yield* Metric.snapshot;

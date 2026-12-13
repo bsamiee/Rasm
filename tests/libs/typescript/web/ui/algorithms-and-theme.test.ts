@@ -8,6 +8,7 @@ import { TypeScale } from '@rasm/typography/scale';
 import { Appearance } from '@rasm/web-ui/appearance';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
+import { browserKeyboardLayout, KeyboardLayout, keyboardLayoutFromMap } from '@rasm/web-ui/interaction/keyboard-layout';
 import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Messages } from '@rasm/web-ui/messages';
@@ -492,16 +493,16 @@ describe('keyboard session fsm and layout service', () => {
             const elapsed = yield* Fiber.join(fiber);
             assert.strictEqual(elapsed._tag, 'ArmElapsed');
 
-            const azerty = yield* KeyboardSession.Layout.use((layout) => Effect.all([layout.character('KeyQ'), layout.character('KeyZ'), layout.character('Digit1')])).pipe(Effect.provide(KeyboardSession.Layout.fromMap(new Map([['KeyQ', 'a']]))));
+            const azerty = yield* KeyboardLayout.use((layout) => Effect.all([layout.character('KeyQ'), layout.character('KeyZ'), layout.character('Digit1')])).pipe(Effect.provide(keyboardLayoutFromMap(new Map([['KeyQ', 'a']]))));
             assert.deepStrictEqual(azerty, [Option.some('a'), Option.some('z'), Option.some('1')]);
 
-            const fallback = yield* KeyboardSession.Layout.use((layout) => Effect.all([layout.character('KeyA'), layout.character('Digit9'), layout.character('UnknownKey')])).pipe(Effect.provide(KeyboardSession.Layout.browser));
+            const fallback = yield* KeyboardLayout.use((layout) => Effect.all([layout.character('KeyA'), layout.character('Digit9'), layout.character('UnknownKey')])).pipe(Effect.provide(browserKeyboardLayout));
             assert.deepStrictEqual(fallback, [Option.some('a'), Option.some('9'), Option.none()]);
         }),
     );
 
     it.effect(
-        'caches navigator.keyboard.getLayoutMap inside Layout.browser and refreshes on layoutchange',
+        'caches navigator.keyboard.getLayoutMap inside the browser keyboard layer and refreshes on layoutchange',
         Effect.fnUntraced(function* () {
             const target = new EventTarget();
             const refreshed = yield* Deferred.make<void>();
@@ -524,7 +525,7 @@ describe('keyboard session fsm and layout service', () => {
                 Effect.sync(() => vi.stubGlobal('navigator', { keyboard: fakeKeyboard })),
                 () => Effect.sync(() => vi.unstubAllGlobals()),
             );
-            const result = yield* KeyboardSession.Layout.use((layout) =>
+            const result = yield* KeyboardLayout.use((layout) =>
                 Effect.gen(function* () {
                     const first = yield* layout.character('KeyQ');
                     const second = yield* layout.character('KeyQ');
@@ -535,7 +536,7 @@ describe('keyboard session fsm and layout service', () => {
                     const after = yield* layout.character('KeyQ');
                     return { first, second, countBeforeChange, after };
                 }),
-            ).pipe(Effect.provide(KeyboardSession.Layout.browser));
+            ).pipe(Effect.provide(browserKeyboardLayout));
             assert.deepStrictEqual(result, { first: Option.some('a'), second: Option.some('a'), countBeforeChange: 1, after: Option.some('q') });
             assert.strictEqual(calls.size, 2);
         }, Effect.scoped),

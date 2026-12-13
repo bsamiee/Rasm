@@ -2,10 +2,11 @@ import { env, exports } from 'cloudflare:workers';
 import { type Array, Config, Effect, Function, Layer, Match, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { App } from '#/app';
+import { cloudflareTelemetry } from '#/cloudflare/telemetry';
 import { Worker } from '#/cloudflare/worker';
 import { WorkersKv } from '#/cloudflare/workers-kv';
 import { HostingError } from '#/errors';
-import { Renderer } from '#/html/renderer';
+import { fetcherRendererLayer, rendererLayer } from '#/html/renderer';
 import { Mount } from '#/mount';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -78,7 +79,7 @@ const serve = Function.flow(
                                 ),
                         ),
                 },
-                services: Layer.merge(assets === undefined ? Renderer.layer({ ...options.renderer, readTemplate: (path) => Effect.fail(HostingError.of({ _tag: 'Unavailable' }, path)) }) : Renderer.fromFetcher(assets, options.renderer), FetchHttpClient.layer),
+                services: Layer.merge(assets === undefined ? rendererLayer({ ...options.renderer, readTemplate: (path) => Effect.fail(HostingError.of({ _tag: 'Unavailable' }, path)) }) : fetcherRendererLayer(assets, options.renderer), FetchHttpClient.layer),
                 router: HttpRouter.middleware<{ provides: Mount }>()(
                     (effect) =>
                         Effect.provideServiceEffect(
@@ -102,7 +103,7 @@ const serve = Function.flow(
             };
         }),
     ),
-    ({ app, options, served }) => Worker.make(Worker.telemetry({ resource: { serviceName: app.name } }), { ...options.worker, fetchMiddleware: HttpMiddleware.decompression(), fetch: served }),
+    ({ app, options, served }) => Worker.make(cloudflareTelemetry({ resource: { serviceName: app.name } }), { ...options.worker, fetchMiddleware: HttpMiddleware.decompression(), fetch: served }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

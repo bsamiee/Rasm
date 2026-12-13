@@ -24,11 +24,14 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
     make: Effect.fnUntraced(function* (facts: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[] }) {
         const [fs, spawner] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
         const named = pipe(
-            (yield* Effect.forEach([...signatures, ...(facts.programs ?? [])], decodeUsage)).flatMap((row) => Array.cartesian([row.name, ...row.aliases], [row])),
+            (yield* Effect.forEach([...signatures, ...(facts.programs ?? [])], (row) => decodeUsage(row))).flatMap((row) => Array.cartesian([row.name, ...row.aliases], [row])),
             Array.groupBy(Tuple.get(0)),
             Record.map(flow(Array.map(Tuple.get(1)), (group) => group.reduce(merging.combine))),
         );
-        const live = yield* Carapace.release.pipe(Effect.map((release) => Option.filter(release, (installed) => installed.version !== manifest.version || !Equal.equals(installed.groups, manifest.groups))), Effect.cachedWithTTL(cacheOnSuccess));
+        const live = yield* Carapace.release.pipe(
+            Effect.map((release) => Option.filter(release, (installed) => installed.version !== manifest.version || !Equal.equals(installed.groups, manifest.groups))),
+            Effect.cachedWithTTL(cacheOnSuccess),
+        );
         const usages = yield* Cache.makeWith(
             Effect.fnUntraced(
                 function* (program: string) {
@@ -120,10 +123,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                             ],
                             { concurrency: 'unbounded' },
                         );
-                        return logical.pipe(
-                            Option.filter(() => Option.isSome(physical) && Equal.equals(physical, resolved)),
-                            Option.orElse(() => physical),
-                        );
+                        return Option.isSome(physical) && Equal.equals(physical, resolved) && Option.isSome(logical) ? logical : physical;
                     }),
                 });
                 return yield* assemble({ source, redacted: [] }, at.dialect, Scope.start({ dialect: at.dialect, operands: at.operands ?? [], pwd }));

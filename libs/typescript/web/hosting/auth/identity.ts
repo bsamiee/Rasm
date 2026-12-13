@@ -57,7 +57,8 @@ const Provider = Schema.TaggedUnion({
         expected: 'distinct ForwardAuth header names',
     }),
 );
-const encodeProvider = Schema.encodeEffect(Schema.fromJsonString(Provider));
+const ProviderJson = Schema.fromJsonString(Provider);
+const encodeProvider = Schema.encodeEffect(ProviderJson);
 const decodeProvider = Schema.decodeEffect(Provider);
 const encodeUser = Schema.encodeEffect(UserJson);
 const decodeEgress = Schema.decodeEffect(Egress);

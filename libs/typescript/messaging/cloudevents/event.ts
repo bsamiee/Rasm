@@ -59,6 +59,16 @@ const attributes = {
     time: Schema.optionalKey(Timestamp),
 };
 const AttributeName = Schema.String.check(Schema.isPattern(/^[a-z\d]+$/u), Schema.makeFilter(Schema.Literals(['data', ...Struct.keys(attributes)]).pipe(Schema.is, Predicate.not), { expected: 'extension attribute name' }));
+const decodeJson = Schema.decodeResult(JsonText);
+const encodeJson = Schema.encodeUnknownResult(JsonText);
+const decodeString = Schema.decodeUnknownResult(Schema.String);
+const isNonEmptyString = Schema.is(NonEmptyString);
+const wireSize = Match.type<unknown>().pipe(
+    Match.when(Predicate.isUint8Array, (bytes) => bytes.byteLength),
+    Match.when(Predicate.isString, (text) => encoder.encode(text).byteLength),
+    Match.when(DateTime.isDateTime, (instant) => DateTime.formatIso(instant).length),
+    Match.orElse((value) => Result.match(encodeJson(value), { onFailure: () => 0, onSuccess: (json) => encoder.encode(json).byteLength })),
+);
 
 class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand: unique symbol }>('CloudEvent')({
     ...attributes,
@@ -99,7 +109,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
 
     static readonly decodeData = (bytes: Uint8Array, mediaType: typeof MediaType.Type): Result.Result<unknown, CloudEventError> => {
         const text = () => Result.try({ try: () => decoder.decode(bytes), catch: CloudEventError.from({ _tag: 'Malformed' }, 'data') });
-        const json = () => Result.flatMap(text(), (value) => Result.mapError(Schema.decodeResult(JsonText)(value), CloudEventError.from({ _tag: 'Malformed' }, 'data')));
+        const json = () => Result.flatMap(text(), (value) => Result.mapError(decodeJson(value), CloudEventError.from({ _tag: 'Malformed' }, 'data')));
         return Match.value(mediaType).pipe(
             Match.when('Unspecified', () => Result.orElse(json(), () => Result.succeed(bytes))),
             Match.when('Json', json),
@@ -134,28 +144,19 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     }
 
     get body(): Result.Result<Option.Option<{ readonly bytes: Uint8Array; readonly contentType: string | undefined }>, CloudEventError> {
-        const declared = this.datacontenttype;
-        return Result.transposeMapOption(this.data, (data) =>
-            Match.value<unknown>(data).pipe(
-                Match.when(Predicate.isUint8Array, (bytes) => Result.succeed({ bytes, contentType: declared ?? 'application/octet-stream' })),
-                Match.when(
-                    () => this.mediaType === 'Json' || this.mediaType === 'Unspecified',
-                    (value) => Result.map(Schema.encodeUnknownResult(JsonText)(value), (json) => ({ bytes: encoder.encode(json), contentType: declared ?? 'application/json' })),
-                ),
-                Match.orElse((value) => Result.map(Schema.decodeUnknownResult(Schema.String)(value), (text) => ({ bytes: encoder.encode(text), contentType: declared }))),
+        const { datacontenttype, mediaType } = this;
+        return Result.transposeMapOption(this.data, (value: unknown) =>
+            Match.value({ data: value, mediaType }).pipe(
+                Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed({ bytes: data, contentType: datacontenttype ?? 'application/octet-stream' })),
+                Match.when({ mediaType: Match.is('Json', 'Unspecified') }, ({ data }) => Result.map(encodeJson(data), (json) => ({ bytes: encoder.encode(json), contentType: datacontenttype ?? 'application/json' }))),
+                Match.orElse(({ data }) => Result.map(decodeString(data), (text) => ({ bytes: encoder.encode(text), contentType: datacontenttype }))),
                 Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, 'data')),
             ),
         );
     }
 
     get estimatedWireSize(): ByteSize.ByteSize {
-        const size = Match.type<unknown>().pipe(
-            Match.when(Predicate.isUint8Array, (bytes) => bytes.byteLength),
-            Match.when(Predicate.isString, (text) => encoder.encode(text).byteLength),
-            Match.when(DateTime.isDateTime, (instant) => DateTime.formatIso(instant).length),
-            Match.orElse((value) => Result.match(Schema.encodeUnknownResult(JsonText)(value), { onFailure: () => 0, onSuccess: (json) => encoder.encode(json).byteLength })),
-        );
-        return ByteSize.bytes(Number.sumAll([...Record.collect(this.attributes, (name, value) => name.length + size(value)), ...Option.toArray(this.data).map(size)]));
+        return ByteSize.bytes(Number.sumAll([...Record.collect(this.attributes, (name, value) => name.length + wireSize(value)), ...Option.toArray(this.data).map(wireSize)]));
     }
 
     get withinRecommendedWireSize(): boolean {
@@ -212,7 +213,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
                 tracestate: Option.flatMap(traceparent, () =>
                     traceState.pipe(
                         Option.map((text) => text.trim()),
-                        Option.filter(Schema.is(NonEmptyString)),
+                        Option.filter(isNonEmptyString),
                     ),
                 ),
                 baggage: Option.filter(Option.some(HttpTraceContext.baggageToHeader(baggage)), (header) => !disabled && header.length > 0),
@@ -233,7 +234,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
             Effect.withSpan(name, {
                 ...options,
                 attributes: { ...this.spanAttributes, ...options?.attributes },
-                ...Record.getSomes({ parent: Option.filter(parent, () => !explicit) }),
+                ...Record.getSomes({ parent: explicit ? Option.none() : parent }),
                 links: [
                     ...links,
                     ...linked.pipe(

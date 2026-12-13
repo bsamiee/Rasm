@@ -16,8 +16,6 @@ export const meta = {
 const { guidance, files, focus, base } = args;
 
 const REVIEWERS = ['claude', 'codex', 'antigravity'];
-const KINDS = ['site-left', 'surface-added', 'fake-reduction', 'statement-form', 'deciding-string', 'hardcoded-value', 'extra-pass', 'missed-member', 'consumer-break', 'capability-lost'];
-const VERDICTS = ['improved', 'reshuffled', 'regressed'];
 const OUT = `.artifacts/delegate/refine-round/${Array.from(focus.toLowerCase().matchAll(/[a-z0-9]+/gu), ([word]) => word)
     .join('-')
     .slice(0, 40)}-${[...files.join('\n')].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}`;
@@ -58,10 +56,12 @@ const AT = { file: choice(files), line };
 const WRITTEN = strict({ before: COUNT, after: COUNT, loaded: list(text) });
 const LANE = strict({
     after: COUNT,
-    misses: list(strict({ line, kind: choice(KINDS), left: text, cause: strict({ path: text, line: { anyOf: [line, { type: 'null' }] }, quote: text }) })),
+    misses: list(
+        strict({ line, kind: choice(['site-left', 'surface-added', 'fake-reduction', 'statement-form', 'deciding-string', 'hardcoded-value', 'extra-pass', 'missed-member', 'consumer-break', 'capability-lost']), left: text, cause: strict({ path: text, line: { anyOf: [line, { type: 'null' }] }, quote: text }) }),
+    ),
 });
 const REPORT = strict({
-    files: list(strict({ file: AT.file, verdict: choice(VERDICTS), statements: count })),
+    files: list(strict({ file: AT.file, verdict: choice(['improved', 'reshuffled', 'regressed']), statements: count })),
     edits: list(strict({ path: text, old: text, new: text, evidence: list(strict(AT)) })),
     code: list(strict({ ...AT, defect: text, fix: text })),
 });
@@ -70,20 +70,6 @@ const HOSTED = strict({ report: { anyOf: [REPORT, { type: 'null' }] } });
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/\/+$/u, '')}/`));
-
-const HOSTS = [
-    {
-        name: 'codex',
-        command: (prompt) => `mkdir -p ${OUT} && echo $$ >${OUT}/codex.pid && exec codex exec --ephemeral -s read-only -m gpt-6.2-sol --output-schema /dev/fd/3 -o ${OUT}/codex.json - >/dev/null 2>${OUT}/codex.log <<'BRIEF' 3<<'SCHEMA'\n${prompt}\nBRIEF\n${JSON.stringify(REPORT)}\nSCHEMA`,
-        answer: `the JSON in ${OUT}/codex.json`,
-    },
-    {
-        name: 'antigravity',
-        command: (prompt) =>
-            `mkdir -p ${OUT} && cat >${OUT}/antigravity.md <<'BRIEF' && echo $$ >${OUT}/antigravity.pid && exec agy -p "$(cat ${OUT}/antigravity.md)" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema '${JSON.stringify(REPORT)}' --settings '{"permissions":{"deny":["write_file(*)"]}}' >${OUT}/antigravity.json 2>${OUT}/antigravity.log\n${prompt}\nBRIEF`,
-        answer: `\`.structured_output\` of ${OUT}/antigravity.json when its \`.status\` is \`SUCCESS\``,
-    },
-];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -146,7 +132,19 @@ ${JSON.stringify(
 const reports = Object.fromEntries(
     await parallel([
         () => agent(brief, { label: 'review:claude', phase: 'Review', model: 'fable', effort: 'high', schema: REPORT }),
-        ...HOSTS.map(
+        ...[
+            {
+                name: 'codex',
+                command: (prompt) => `mkdir -p ${OUT} && echo $$ >${OUT}/codex.pid && exec codex exec --ephemeral -s read-only -m gpt-6.2-sol --output-schema /dev/fd/3 -o ${OUT}/codex.json - >/dev/null 2>${OUT}/codex.log <<'BRIEF' 3<<'SCHEMA'\n${prompt}\nBRIEF\n${JSON.stringify(REPORT)}\nSCHEMA`,
+                answer: `the JSON in ${OUT}/codex.json`,
+            },
+            {
+                name: 'antigravity',
+                command: (prompt) =>
+                    `mkdir -p ${OUT} && cat >${OUT}/antigravity.md <<'BRIEF' && echo $$ >${OUT}/antigravity.pid && exec agy -p "$(cat ${OUT}/antigravity.md)" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema '${JSON.stringify(REPORT)}' --settings '{"permissions":{"deny":["write_file(*)"]}}' >${OUT}/antigravity.json 2>${OUT}/antigravity.log\n${prompt}\nBRIEF`,
+                answer: `\`.structured_output\` of ${OUT}/antigravity.json when its \`.status\` is \`SUCCESS\``,
+            },
+        ].map(
             ({ name, command, answer }) =>
                 () =>
                     agent(
