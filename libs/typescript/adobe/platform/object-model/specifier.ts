@@ -67,6 +67,12 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
     get name(): Option.Option<string> {
         return Option.flatMap(this.selector, Selector.match({ Index: () => Option.none(), Key: ({ key, value }) => (key === 'name' ? Option.some(`${value}`) : Option.none()) }));
     }
+    get idKind(): Option.Option<string> {
+        return Array.last(this.steps).pipe(
+            Option.filter(({ selector }) => this.end === undefined && Selector.guards.Key(selector) && selector.key === 'id'),
+            Option.map(Struct.get('kind')),
+        );
+    }
     get leaf(): string {
         return Array.map([this.steps, ...Array.fromNullishOr(this.end)], (steps) => Option.match(Array.last(steps), { onNone: () => '/', onSome: formatStep })).join(RANGE);
     }

@@ -88,23 +88,21 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
             subscribe: PubSub.subscribe(hub),
             listen: (target: EventTargetDOMObject<unknown>, type: keyof InDesignEventMap, plugin: string) => {
                 const key = { specifier: target.toSpecifier(), type };
-                if (!MutableHashSet.has(attached, key)) {
-                    const name = `${plugin}:${type}`;
-                    const stale = target.eventListeners.itemByName(name);
-                    if (stale.isValid) {
-                        stale.remove();
-                    }
+                const name = `${plugin}:${type}`;
+                const attach = (fresh: Listened) => {
+                    Option.map(Option.liftPredicate(target.eventListeners.itemByName(name), Struct.get('isValid')), (stale) => stale.remove());
                     target.eventListeners.add(
                         type,
                         (event: Event) => {
-                            PubSub.publishUnsafe(hub, [key, event]);
+                            PubSub.publishUnsafe(hub, [fresh, event]);
                         },
                         false,
                         { name },
                     );
-                    MutableHashSet.add(attached, key);
-                }
-                return key;
+                    MutableHashSet.add(attached, fresh);
+                    return fresh;
+                };
+                return MutableHashSet.has(attached, key) ? key : attach(key);
             },
             declared,
             declaration: (kind: string) => Option.getOrElse(Record.get(declared.classes, kind), () => Declaration.Model.fields.classes.value.make({ fields: {}, methods: {} })),
@@ -157,15 +155,16 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
 
     static readonly ancestors = (object: unknown, link: keyof Pick<Owned['basedOn'], 'parent' | 'basedOn'> = 'parent'): readonly InDesignDOMObject<unknown>[] =>
         Array.unfold(object, (above: unknown) =>
-            Option.liftPredicate(above, InDesign.domObject).pipe(
-                Option.filter(Predicate.not(InDesign.application)),
-                Option.map((at) => [at, Reflect.get(at, link)] as const),
+            Option.map(
+                Option.liftPredicate(above, (value): value is Owned['toSpecifier'] => InDesign.domObject(value) && !InDesign.application(value)),
+                (at) => [at, Reflect.get(at, link)] as const,
             ),
         );
     static readonly owner = (object: unknown): Option.Option<Document> => Array.findFirst(InDesign.ancestors(object), InDesign.document);
     static readonly current = InDesign.use(({ app }) => {
         const open = app.documents.everyItem().getElements();
-        return Option.filter(Array.head(open), () => open.length === 1).pipe(
+        return Option.liftPredicate(open, Predicate.isTupleOf(1)).pipe(
+            Option.map(([only]) => only),
             Option.orElse(() => Option.flatMap(Option.liftThrowable((): unknown => app.activeWindow.parent)(), Option.liftPredicate(InDesign.document))),
             Effect.fromOption(() => SearchError.of({ subject: 'document', candidates: Array.map(open, (each) => each.toSpecifier()) })),
         );
@@ -182,7 +181,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
             Option.filter(Option.liftThrowable((): unknown => host.app.doScript('resolve(arguments[0])', host.ScriptLanguage.JAVASCRIPT, [path]))(), (resolved): resolved is InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] =>
                 Array.ensure(resolved).every((each) => InDesign.domObject(each) && each.isValid && (Option.isNone(requested) || Equal.equals(readIdKind(each.toSpecifier()), requested))),
             );
-        const resolved = resolvePath(specifier.path, idKind(specifier));
+        const resolved = resolvePath(specifier.path, specifier.idKind);
         if (Option.isSome(resolved)) {
             return specifier.root || Option.isSome(specifier.selector) || specifier.isProperty ? resolved.value : Array.ensure(resolved.value);
         }
@@ -240,8 +239,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const idKind = ({ steps, end, selector }: Specifier) => Option.filter(Array.last(steps), () => end === undefined && Option.exists(selector, (step) => Specifier.Selector.guards.Key(step) && step.key === 'id')).pipe(Option.map(Struct.get('kind')));
-const readIdKind = flow(Schema.decodeOption(Specifier.FromString), Option.flatMap(idKind));
+const readIdKind = flow(Schema.decodeOption(Specifier.FromString), Option.flatMap(Struct.get('idKind')));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
