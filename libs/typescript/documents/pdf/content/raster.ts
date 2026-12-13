@@ -1,5 +1,5 @@
 import { Length } from '@rasm/vector/primitives/length';
-import { Effect, Number, Option, Schema, Struct } from 'effect';
+import { Effect, Schema, Struct } from 'effect';
 import { Transferable } from 'effect/workers';
 import type { ColorSpace, ColorSpaceType, DisplayList, PageBox, PDFDocument, Pixmap } from 'mupdf';
 import { Document } from '#/document';
@@ -20,6 +20,7 @@ const SPACES = {
 } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const RGBA = ['red', 'green', 'blue', 'alpha'] as const;
 const OPAQUE = 2 ** (8 * Uint8ClampedArray.BYTES_PER_ELEMENT) - 1;
+const STRAIGHT_ALPHA = Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => (opacity === 0 ? 0 : OPAQUE / opacity));
 const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -68,16 +69,14 @@ const Raster = {
         const components = rgb.getNumberOfComponents();
         const alpha = rgb.getAlpha() !== 0;
         const samples = rgb.getPixels();
-        const scales = alpha ? Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => Number.divide(OPAQUE, opacity).pipe(Option.getOrElse(() => 0))) : undefined;
         return Bitmap.make({
             data: Uint8ClampedArray.from({ length: width * height * RGBA.length }, (_, index) => {
                 const channel = index % RGBA.length;
                 const pixel = (index - channel) / RGBA.length;
                 const at = Math.floor(pixel / width) * stride + (pixel % width) * components;
-                const opacity = scales === undefined ? OPAQUE : (samples[at + components - 1] ?? 0);
+                const opacity = alpha ? (samples[at + components - 1] ?? 0) : OPAQUE;
                 const sample = samples[at + channel] ?? 0;
-                const factor = scales === undefined ? 1 : (scales[opacity] ?? 0);
-                return channel === RGBA.length - 1 ? opacity : sample * factor;
+                return channel === RGBA.length - 1 ? opacity : sample * (STRAIGHT_ALPHA[opacity] ?? 0);
             }),
             width,
             height,

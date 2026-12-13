@@ -44,20 +44,20 @@ public static class Commits {
             (from begun in IO.lift(() =>
                 Fault.Unless(doc.UndoRecordingEnabled && (!Command.InCommand() || doc.UndoRecordingIsActive), RhinoReason.Unavailable, (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive))
                     .Map(_ => Conversions.Present(doc.BeginUndoRecord(name))))
-            from value in body.Scoped(environment).Catch(error =>
-                Ended(doc, begun).Bind(kept => kept.Traverse(serial =>
-                        Step(doc, () => doc.GetUndoRecords() is [{ SerialNumber: var latest }, ..] && latest == serial && doc.Undo())
-                        >> IO.lift(doc.ClearRedoRecords)).As().Map(unit))
-                .MapFail(failed => Error.Many(Seq(error, failed)))
-                >> IO.fail<T>(error))
-            from record in Ended(doc, begun)
-            select new Committed<T>(value, record)).Uninterruptible()));
+             from value in body.Scoped(environment).Catch(error =>
+                 Ended(doc, begun).Bind(kept => kept.Traverse(serial =>
+                         Step(doc, () => doc.GetUndoRecords() is [{ SerialNumber: var latest }, ..] && latest == serial && doc.Undo())
+                         >> IO.lift(doc.ClearRedoRecords)).As().Map(unit))
+                 .MapFail(failed => Error.Many(Seq(error, failed)))
+                 >> IO.fail<T>(error))
+             from record in Ended(doc, begun)
+             select new Committed<T>(value, record)).Uninterruptible()));
 
     public static IO<Unit> Step(RhinoDoc doc, Func<bool> step, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => (from stepped in Products.Accepted(step, member, line)
-           from open in IO.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber))
-           from closed in open.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
-           select unit).Uninterruptible();
+            from open in IO.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber))
+            from closed in open.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
+            select unit).Uninterruptible();
 
     private static IO<Option<uint>> Ended(RhinoDoc doc, Option<uint> begun)
         => begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial)).Map(_ => serial)).As()

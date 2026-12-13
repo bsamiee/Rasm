@@ -76,7 +76,10 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
             );
             const ratios = Array.map(measured.resample(on).values, ratio);
             const mixed = (concentrations: readonly number[]) => Pigment.Mixture.makeOption(Array.map(palette, (pigment, index) => [pigment, Array.getUnsafe(concentrations, index)] as const));
-            const shares = (concentrations: readonly number[]) => Array.map(palette, (_pigment, index) => Array.getUnsafe(concentrations, index) / Number.sumAll(concentrations));
+            const shares = (concentrations: readonly number[]) => {
+                const total = Number.sumAll(concentrations);
+                return Array.map(palette, (_pigment, index) => Array.getUnsafe(concentrations, index) / total);
+            };
             const seed = fcnnlsVector([...Array.map(ratios, (quotient, band) => bands.map(({ absorption, scattering }) => Array.getUnsafe(absorption, band) - quotient * Array.getUnsafe(scattering, band))), palette.map(Function.constant(1))], [...ratios.map(Function.constant(0)), 1]).K.to1DArray();
             const goal = oklab(objective);
             const { parameterValues } = levenbergMarquardt(

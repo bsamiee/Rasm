@@ -655,7 +655,7 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
         return Array.match(found, {
             onEmpty: () => direct,
             onNonEmpty: (items) => {
-                const [rest, pieces] = Array.mapAccum(items, Math.min(tree.located(expr.start), ...stmt.redirs.map((redir) => tree.located(redir.start))), (from, item) => [item.end, `${source.slice(from, item.start)}${item.written}`]);
+                const [rest, pieces] = Array.mapAccum(items, stmt.redirs.reduce((start, redirection) => Math.min(start, tree.start(redirection)), tree.start(expr)), (from, item) => [item.end, `${source.slice(from, item.start)}${item.written}`]);
                 return context.hosts.parse(`${pieces.join('')}${source.slice(rest, tree.body(stmt))}`, dialect).pipe(
                     Effect.matchEffect({
                         onFailure: () => direct,

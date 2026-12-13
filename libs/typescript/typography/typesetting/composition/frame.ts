@@ -170,7 +170,7 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                             return [from + lines.length, { left, from, lines, verdicts }] as const;
                         },
                     );
-                    return { next, columns, bottom: Math.max(0, ...columns.flatMap(({ lines }) => Array.last(lines).pipe(Option.map(Struct.get('baseline')), Option.toArray))) };
+                    return { next, columns, bottom: columns.reduce((bottom, { lines }) => Math.max(bottom, lines.at(-1)?.baseline ?? 0), 0) };
                 };
                 const holds = (target: number) => (height: number) => {
                     const filled = fill(height);

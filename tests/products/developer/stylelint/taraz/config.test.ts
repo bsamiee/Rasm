@@ -12,7 +12,11 @@ const WORKSPACE_CONFIG = fileURLToPath(new URL('../../../../../.config/stylelint
 
 describe('stylelint-taraz config', () => {
     it('enables each registered Taraz rule exactly once', () => {
-        expect(Object.keys(taraz.rules).filter((name) => name.startsWith('taraz/')).toSorted()).toStrictEqual(taraz.plugins.map(({ ruleName }) => ruleName).toSorted());
+        expect(
+            Object.keys(taraz.rules)
+                .filter((name) => name.startsWith('taraz/'))
+                .toSorted(),
+        ).toStrictEqual(taraz.plugins.map(({ ruleName }) => ruleName).toSorted());
         expect(taraz.plugins.every(({ ruleName }) => taraz.rules[ruleName] === true)).toBe(true);
     });
 
@@ -110,21 +114,29 @@ describe('stylelint-taraz config', () => {
 
 describe('workspace Stylelint configuration', () => {
     it.each([
-        ['a shared container name', `@layer components {
+        [
+            'a shared container name',
+            `@layer components {
             .card { container: card / inline-size; }
             .panel { container: card / inline-size; }
 
             @container card (inline-size > 20rem) {
                 .title { display: block; }
             }
-        }`],
-        ['a name scoped to each anchor owner', `@layer components {
+        }`,
+        ],
+        [
+            'a name scoped to each anchor owner',
+            `@layer components {
             .card { anchor-scope: --marker; }
             .first { anchor-name: --marker; }
             .second { anchor-name: --marker; }
             .tip { position: absolute; inset-block-start: anchor(end); position-anchor: --marker; }
-        }`],
-        ['conditional keyframes with a shared animation name', `@layer motion {
+        }`,
+        ],
+        [
+            'conditional keyframes with a shared animation name',
+            `@layer motion {
             @keyframes reveal {
                 0% { opacity: 0; }
                 100% { opacity: 1; }
@@ -138,34 +150,50 @@ describe('workspace Stylelint configuration', () => {
             }
 
             .panel { animation: reveal 300ms; }
-        }`],
-        ['a typed registration with optional descriptors', `@property --progress {
+        }`,
+        ],
+        [
+            'a typed registration with optional descriptors',
+            `@property --progress {
             initial-value: 0;
             syntax: '<number>';
         }
 
         @layer components {
             .progress { opacity: var(--progress); }
-        }`],
-        ['a shorthand registration', `@property --progress <number>: 0;
+        }`,
+        ],
+        [
+            'a shorthand registration',
+            `@property --progress <number>: 0;
 
         @layer components {
             .progress { opacity: var(--progress); }
-        }`],
-        ['a vendor-like substring in ordinary content', `@layer components {
+        }`,
+        ],
+        [
+            'a vendor-like substring in ordinary content',
+            `@layer components {
             .warning::before { content: 'Build -release-candidate-4'; }
-        }`],
-        ['selectors of different specificity that set independent properties', `@layer components {
+        }`,
+        ],
+        [
+            'selectors of different specificity that set independent properties',
+            `@layer components {
             .theme .title { display: block; }
             .title { opacity: 1; }
-        }`],
-        ['a dotted layer declared with nested blocks', `@layer widgets.parts;
+        }`,
+        ],
+        [
+            'a dotted layer declared with nested blocks',
+            `@layer widgets.parts;
 
         @layer widgets {
             @layer parts {
                 .panel { display: block; }
             }
-        }`],
+        }`,
+        ],
     ])('accepts %s', async (_, code) => {
         const result = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG });
 
@@ -195,9 +223,7 @@ describe('workspace Stylelint configuration', () => {
             configFile: WORKSPACE_CONFIG,
         });
 
-        expect(result.results[0]?.warnings.map(({ rule, severity }) => ({ rule, severity }))).toStrictEqual([
-            { rule: 'defensive-css/require-dynamic-viewport-height', severity: 'error' },
-        ]);
+        expect(result.results[0]?.warnings.map(({ rule, severity }) => ({ rule, severity }))).toStrictEqual([{ rule: 'defensive-css/require-dynamic-viewport-height', severity: 'error' }]);
     });
 
     it('sorts each declaration run without moving the conditional rule across declarations', async () => {
@@ -233,9 +259,7 @@ describe('workspace Stylelint configuration', () => {
             configFile: WORKSPACE_CONFIG,
         });
 
-        expect(result.results[0]?.warnings.map(({ rule, text }) => ({ rule, text }))).toStrictEqual([
-            { rule: 'projectwallace/no-unused-custom-properties', text: 'Unexpected unused custom property "--unused" (projectwallace/no-unused-custom-properties)' },
-        ]);
+        expect(result.results[0]?.warnings.map(({ rule, text }) => ({ rule, text }))).toStrictEqual([{ rule: 'projectwallace/no-unused-custom-properties', text: 'Unexpected unused custom property "--unused" (projectwallace/no-unused-custom-properties)' }]);
     });
 
     it('reads the generated theme through the owning package reference files', async () => {
@@ -253,9 +277,7 @@ describe('workspace Stylelint configuration', () => {
             configFile: WORKSPACE_CONFIG,
         });
 
-        expect(result.results[0]?.warnings.map(({ rule, line }) => ({ rule, line }))).toStrictEqual([
-            { rule: 'taraz/no-unknown-references', line: 6 },
-        ]);
+        expect(result.results[0]?.warnings.map(({ rule, line }) => ({ rule, line }))).toStrictEqual([{ rule: 'taraz/no-unknown-references', line: 6 }]);
     });
 
     it.each(['constructor', 'toString'])('reports the unknown option %s even when the key exists on Object.prototype', async (key) => {

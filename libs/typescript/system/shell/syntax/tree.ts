@@ -90,7 +90,7 @@ class Tree extends Data.Class<{
     }
 
     body(stmt: Stmt): number {
-        return this.located(Math.max(stmt.start, ...[...Array.fromNullishOr(stmt.cmd), ...stmt.redirs].map(this.#ends)));
+        return this.located(stmt.redirs.reduce((end, redirection) => Math.max(end, this.#ends(redirection)), stmt.cmd === null ? stmt.start : Math.max(stmt.start, this.#ends(stmt.cmd))));
     }
 
     // --- [CONSTRUCTION]

@@ -176,7 +176,7 @@ Host prerequisites:
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
 - Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `nx upgrade` moves
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
-- .NET Metal projects build as `net10.0-macos` apps after `dev-setup workloads` installs the pinned macOS workload
+- .NET Metal projects build as `net11.0-macos` apps after `dev-setup workloads` installs the pinned macOS workload
 - C++ Metal CTest suites enter the graph after `nx run-many -t configure -c xcode` configures the Xcode presets
 - Swift Metal test targets and `swift-metal-benchmarks` split from their headless packages into separate host projects
 - Set `CYCLES_METAL_PROFILING=1` on `rasm-darkroom-tests:test-host` to assert Metal path-tracing dispatches, never in timing runs

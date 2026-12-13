@@ -274,8 +274,8 @@ class Paragraph extends Data.Class<{
             width: widest(lines, this.style),
             height: Math.sumPrecise(
                 lines.map(({ start, at }) => {
-                    const held = this.#list.atoms.slice(start, at + 1);
-                    return Math.max(0, ...held.map(Struct.get('ascent'))) + Math.max(0, ...held.map(Struct.get('descent')));
+                    const { ascent, descent } = this.#list.atoms.slice(start, at + 1).reduce((held, atom) => ({ ascent: Math.max(held.ascent, atom.ascent), descent: Math.max(held.descent, atom.descent) }), { ascent: 0, descent: 0 });
+                    return ascent + descent;
                 }),
             ),
         };

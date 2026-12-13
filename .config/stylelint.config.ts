@@ -75,23 +75,26 @@ const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '-
     .map((file) => join(TOP, file))
     .filter((file) => !IGNORE_FILES.some((glob) => matchesGlob(file, glob)) && existsSync(file));
 
-const overrides = Record.collect(Array.groupBy(sheets, (file) => Option.getOrElse(manifestOf(file), () => file)), (owner, files) => {
-    const themes = Option.liftPredicate(owner, (path) => path !== files[0]).pipe(
-        Option.flatMap((path) =>
-            Option.liftPredicate(join(dirname(path), THEME_CONFIG), existsSync).pipe(
-                Option.map((config) => themeAt(config, (module: { readonly default: Theme }) => module.default)),
-                Option.orElse(() =>
-                    readManifest(path).pipe(
-                        Option.filter((parsed) => Option.exists(uiPackage, (ui) => parsed.name === ui || [parsed.dependencies, parsed.devDependencies, parsed.peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, ui)))),
-                        Option.map(() => defaultTheme),
+const overrides = Record.collect(
+    Array.groupBy(sheets, (file) => Option.getOrElse(manifestOf(file), () => file)),
+    (owner, files) => {
+        const themes = Option.liftPredicate(owner, (path) => path !== files[0]).pipe(
+            Option.flatMap((path) =>
+                Option.liftPredicate(join(dirname(path), THEME_CONFIG), existsSync).pipe(
+                    Option.map((config) => themeAt(config, (module: { readonly default: Theme }) => module.default)),
+                    Option.orElse(() =>
+                        readManifest(path).pipe(
+                            Option.filter((parsed) => Option.exists(uiPackage, (ui) => parsed.name === ui || [parsed.dependencies, parsed.devDependencies, parsed.peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, ui)))),
+                            Option.map(() => defaultTheme),
+                        ),
                     ),
                 ),
             ),
-        ),
-        Option.toArray,
-    );
-    return { files, referenceFiles: [{ files }, ...themes] };
-});
+            Option.toArray,
+        );
+        return { files, referenceFiles: [{ files }, ...themes] };
+    },
+);
 
 // --- [STYLELINT] -----------------------------------------------------------------------
 

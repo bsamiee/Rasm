@@ -146,14 +146,17 @@ impl Fmu {
     pub(crate) fn initialize(&mut self, grid: &Grid) -> Result<(), DynamicsError> {
         let variable = versioned!(&self.instance, import => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size));
         let (start, stop) = (grid.first().get::<second>(), grid.last().get::<second>());
-        let resolution = Time::new::<second>(2.0 * (stop.abs().next_up() - stop.abs()));
-        grid.as_ref()
-            .array_windows()
-            .map(|&[time, next]| next - time)
-            .minmax()
-            .into_option()
-            .filter(|&(shortest, longest)| !variable.unwrap_or_default() && longest - shortest > resolution)
-            .map_or(Ok(()), |(shortest, longest)| Err(DynamicsError::StepSizes { shortest, longest }))?;
+        match variable {
+            Some(true) => Ok(()),
+            Some(false) | None => grid
+                .as_ref()
+                .array_windows()
+                .map(|&[time, next]| next - time)
+                .minmax()
+                .into_option()
+                .filter(|&(shortest, longest)| longest - shortest > Time::new::<second>(2.0 * (stop.abs().next_up() - stop.abs())))
+                .map_or(Ok(()), |(shortest, longest)| Err(DynamicsError::StepSizes { shortest, longest })),
+        }?;
         let (stop, tolerance) = (Some(stop), self.tolerance.or_else(|| self.default_experiment().tolerance()));
         versioned!(&mut self.instance, instance => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)))
     }
@@ -216,7 +219,7 @@ pub fn fmu(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Fmu, Dynami
     let base_unit = |exponents: [Option<i32>; 8], factor: Option<f64>, offset: Option<f64>, relative_quantity: Option<bool>| BaseUnit {
         exponents: exponents.map(Option::unwrap_or_default),
         factor: factor.unwrap_or(1.0),
-        offset: offset.filter(|_| !relative_quantity.unwrap_or_default()).unwrap_or_default(),
+        offset: offset.filter(|_| relative_quantity != Some(true)).unwrap_or_default(),
     };
     match peek_descr_path(path).and_then(|description| description.version().map_err(fmi::Error::from)).map_err(failed(Operation::Import))?.major {
         2 => {
@@ -229,9 +232,9 @@ pub fn fmu(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Fmu, Dynami
                 .iter()
                 .flat_map(|definitions| &definitions.types)
                 .filter_map(|definition| match &definition.elem {
-                    SimpleTypeElement::Real(attributes) => bases
-                        .get(attributes.unit.as_deref()?)
-                        .map(|base| (definition.name.as_str(), base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, attributes.relative_quantity))),
+                    SimpleTypeElement::Real(attributes) => bases.get(attributes.unit.as_deref()?).map(|base| {
+                        (definition.name.as_str(), base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, attributes.relative_quantity))
+                    }),
                     _ => None,
                 })
                 .collect::<HashMap<_, _>>();
@@ -305,8 +308,16 @@ where T: Copy + Into<f64> {
     start?.first().copied().map(Into::into)
 }
 
-fn stored<I, T, R, E>(instance: &mut I, value_references: &[u32], written: Vec<f64>, narrow: impl Fn(f64) -> Option<T>, setter: impl FnOnce(&mut I, &[u32], &[T]) -> Result<R, E>) -> Result<(), DynamicsError>
-where E: Into<fmi::Error> {
+fn stored<I, T, R, E>(
+    instance: &mut I,
+    value_references: &[u32],
+    written: Vec<f64>,
+    narrow: impl Fn(f64) -> Option<T>,
+    setter: impl FnOnce(&mut I, &[u32], &[T]) -> Result<R, E>,
+) -> Result<(), DynamicsError>
+where
+    E: Into<fmi::Error>,
+{
     let (narrowed, refused): (Vec<T>, Vec<(u32, f64)>) = iter::zip(value_references, written).map(|(&reference, value)| narrow(value).ok_or((reference, value))).partition_result();
     NEVec::try_from_vec(refused).map_or_else(|| setter(instance, value_references, &narrowed).map(drop).map_err(failure(Operation::Set)), |values| Err(DynamicsError::Narrowed { values }))
 }

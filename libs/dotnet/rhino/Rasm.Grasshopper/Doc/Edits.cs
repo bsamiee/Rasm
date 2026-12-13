@@ -31,33 +31,33 @@ public static class DocumentEdits {
 
     public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body)
         => IO.env.Bind(environment => (from actions in IO.lift(static () => ActionList.Empty)
-           let closed = fun((Action<Record> close) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
-               close(record);
-               document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | action switch {
-                   CreateObjectAction => AutoSaveReason.ObjectAdded,
-                   DeleteObjectAction => AutoSaveReason.ObjectRemoved,
-                   ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
-                   ConnectAction => AutoSaveReason.WireAdded,
-                   DisconnectAction => AutoSaveReason.WireRemoved,
-                   PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
-                   ObjectActivityAction => AutoSaveReason.ObjectEnabled,
-                   ParameterModifierAction => AutoSaveReason.ModifiersChanged,
-                   ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
-                   _ => AutoSaveReason.ObjectChanged,
-               }));
-               AutoResponse(document.Undo, record.Response);
-           })))
-           from value in IO.lift(() => body(actions)).Flatten().Scoped(environment).Catch(error =>
-               closed(record => record.Undo(document)).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
-           from committed in closed(record => {
-               document.Undo.Do(record);
-               toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
-                   .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
-                       s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
-                       Modified(target, entry.Value);
-                   }));
-           })
-           select value).Uninterruptible());
+                                       let closed = fun((Action<Record> close) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
+                                           close(record);
+                                           document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | action switch {
+                                               CreateObjectAction => AutoSaveReason.ObjectAdded,
+                                               DeleteObjectAction => AutoSaveReason.ObjectRemoved,
+                                               ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
+                                               ConnectAction => AutoSaveReason.WireAdded,
+                                               DisconnectAction => AutoSaveReason.WireRemoved,
+                                               PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
+                                               ObjectActivityAction => AutoSaveReason.ObjectEnabled,
+                                               ParameterModifierAction => AutoSaveReason.ModifiersChanged,
+                                               ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
+                                               _ => AutoSaveReason.ObjectChanged,
+                                           }));
+                                           AutoResponse(document.Undo, record.Response);
+                                       })))
+                                       from value in IO.lift(() => body(actions)).Flatten().Scoped(environment).Catch(error =>
+                                           closed(record => record.Undo(document)).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
+                                       from committed in closed(record => {
+                                           document.Undo.Do(record);
+                                           toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
+                                               .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
+                                                   s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
+                                                   Modified(target, entry.Value);
+                                               }));
+                                       })
+                                       select value).Uninterruptible());
 
     public static IO<Unit> Assign<T>(Parameter<T> parameter, Tree<T> data, VerbNoun name)
         => Located(parameter).Bind(document => Commit(document, name, actions => IO.lift(() => {

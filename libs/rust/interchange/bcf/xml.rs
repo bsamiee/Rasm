@@ -407,16 +407,17 @@ pub(super) fn document<T>(
                 Ok(())
             }
             Some(REFERENCED) => {
-                if xot.parent(node).and_then(|holder| xot.get_attribute(holder, external)).map(bool::decode).transpose()?.unwrap_or_default() {
-                    rename(xot, node, "Url");
-                } else {
-                    let location = resolve(entry, xot.string_value(node).trim())?;
-                    let content = open(&location).map_err(archive_error(&location))?;
-                    let filename = Text::try_new(Utf8UnixPath::new(&location).file_name().unwrap_or(&location))?;
-                    let identity = DocumentUuid::from_untyped_uuid(derived(&[filename.as_bytes(), &content]));
-                    rename(xot, node, "DocumentGuid");
-                    xot.text_content_mut(node).ok_or_else(|| BcfError::Element { entry: entry.into(), element: REFERENCED.into(), text: None })?.set(identity.to_string());
-                    held.borrow_mut().insert(identity, Document { filename, description: None, content });
+                match xot.parent(node).and_then(|holder| xot.get_attribute(holder, external)).map(bool::decode).transpose()? {
+                    Some(true) => rename(xot, node, "Url"),
+                    Some(false) | None => {
+                        let location = resolve(entry, xot.string_value(node).trim())?;
+                        let content = open(&location).map_err(archive_error(&location))?;
+                        let filename = Text::try_new(Utf8UnixPath::new(&location).file_name().unwrap_or(&location))?;
+                        let identity = DocumentUuid::from_untyped_uuid(derived(&[filename.as_bytes(), &content]));
+                        rename(xot, node, "DocumentGuid");
+                        xot.text_content_mut(node).ok_or_else(|| BcfError::Element { entry: entry.into(), element: REFERENCED.into(), text: None })?.set(identity.to_string());
+                        _ = held.borrow_mut().insert(identity, Document { filename, description: None, content });
+                    }
                 }
                 Ok(())
             }
@@ -485,12 +486,18 @@ pub(super) fn document<T>(
                     .map(|()| document)
             });
             let reader = Reader { xot: &xot, entry, open, upgrade };
-            parsed.map_or_else(Validated::fail, |document| named(reader.xot, document, root).next().map_or_else(|| Validated::fail(reader.refused(root, None)), |element| read(&reader, element).map(Some)))
+            parsed.map_or_else(Validated::fail, |document| {
+                named(reader.xot, document, root).next().map_or_else(|| Validated::fail(reader.refused(root, None)), |element| read(&reader, element).map(Some))
+            })
         }
     }
 }
 
-pub(super) fn stored(store: &(dyn Fn(&str, &[u8], Output<Sha256>, CompressionMethod) -> Result<(), BcfError> + '_), (entry, root): (&str, &'static str), write: impl FnOnce(&mut Writer<'_>, Node) -> Result<(), BcfError>) -> Result<(), BcfError> {
+pub(super) fn stored(
+    store: &(dyn Fn(&str, &[u8], Output<Sha256>, CompressionMethod) -> Result<(), BcfError> + '_),
+    (entry, root): (&str, &'static str),
+    write: impl FnOnce(&mut Writer<'_>, Node) -> Result<(), BcfError>,
+) -> Result<(), BcfError> {
     let mut xot = Xot::new();
     let name = xot.add_name(root);
     let element = xot.new_element(name);
