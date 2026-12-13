@@ -20,9 +20,7 @@ class ReporterOptions extends Schema.Opaque<ReporterOptions>()(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly entry: string; readonly pluginName: string }) {
-    Reflect.set(env, 'NODE_ENV', env['NODE_ENV'] ?? 'test');
-    Reflect.set(env, 'TEST', 'true');
-    Reflect.set(env, 'VITEST', 'true');
+    Object.assign(env, { NODE_ENV: env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' });
     const folder = dirname(entry);
     const require: {
         (specifier: 'vite'): typeof Vite;
