@@ -138,15 +138,14 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
     Document::new(canvas.finish()?, None)
 }
 
-const fn family(name: &[u8]) -> Option<Mixing> {
-    match name {
-        DEVICE_GRAY | DEVICE_RGB | G | RGB | CALGRAY | CALRGB => Some(Mixing::Additive),
-        DEVICE_CMYK | CMYK | SEPARATION | DEVICE_N => Some(Mixing::Subtractive),
-        _ => None,
-    }
-}
-
 fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Painted, resources: &[&Dictionary], operations: Vec<Operation>) -> Result<(Painted, Vec<u8>), lopdf::Error> {
+    const fn family(name: &[u8]) -> Option<Mixing> {
+        match name {
+            DEVICE_GRAY | DEVICE_RGB | G | RGB | CALGRAY | CALRGB => Some(Mixing::Additive),
+            DEVICE_CMYK | CMYK | SEPARATION | DEVICE_N => Some(Mixing::Subtractive),
+            _ => None,
+        }
+    }
     let painted = |painting: Painting, paint: OpaqueColor<Srgb>| {
         Operation::new(
             match painting {
@@ -207,7 +206,7 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
                     && operation.operands.iter().all(|operand| match (mixing, operand.as_float_f64()) {
                         (Some(Mixing::Additive), Ok(tint)) => tint >= 1.0,
                         (Some(Mixing::Subtractive), Ok(tint)) => tint <= 0.0,
-                        (None, _) | (Some(_), Err(_)) => false,
+                        (None, _) | (Some(Mixing::Additive | Mixing::Subtractive), Err(_)) => false,
                     });
                 painted(painting, if paper { OpaqueColor::WHITE } else { color })
             }
