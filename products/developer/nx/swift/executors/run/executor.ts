@@ -75,10 +75,9 @@ const xcodeTestSteps = (args: readonly string[], archive: string) => {
                 const name = inline ?? word;
                 const option = testOptions.get(name);
                 const takesValue = option?.takesValue === true && inline === undefined;
-                const value = takesValue ? args[at + 1] : undefined;
-                const width = value === undefined ? 1 : 2;
-                const phase = takesValue && (value === undefined || value.startsWith('-')) ? 'native' : (option?.phase ?? (buildSetting.test(word) ? 'build' : 'native'));
-                return [{ name, phase, args: args.slice(at, at + width) }, at + width] as const;
+                const taken = args.slice(at, at + (takesValue ? 2 : 1));
+                const phase = takesValue && (taken[1] === undefined || taken[1].startsWith('-')) ? 'native' : (option?.phase ?? (buildSetting.test(word) ? 'build' : 'native'));
+                return [{ name, phase, args: taken }, at + taken.length] as const;
             }),
         ),
     );
