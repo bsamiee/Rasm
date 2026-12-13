@@ -19,16 +19,19 @@ bench   = false
 
 [dependencies]
 futures              = { workspace = true, public = true }
+futures-core         = { workspace = true, public = true }
 nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
 itertools            = { workspace = true }
 serde                = { workspace = true, public = true }
+serde_core           = { workspace = true, public = true }
 serde_with           = { workspace = true, public = true }
 jiff                 = { workspace = true, public = true }
 newtype-uuid         = { workspace = true, public = true }
 uuid                 = { workspace = true, public = true }
 arrow                = { workspace = true, public = true }
+arrow-array          = { workspace = true, public = true }
 arrow-schema         = { workspace = true, public = true }
 parquet              = { workspace = true, public = true }
 serde_arrow          = { workspace = true, public = true }

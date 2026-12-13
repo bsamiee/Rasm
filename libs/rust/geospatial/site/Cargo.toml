@@ -24,12 +24,14 @@ validated            = { workspace = true }
 derive_more          = { workspace = true }
 itertools            = { workspace = true }
 serde                = { workspace = true, public = true }
+serde_core           = { workspace = true, public = true }
 serde_json           = { workspace = true, public = true }
 serde_path_to_error  = { workspace = true, public = true }
 nutype               = { workspace = true }
 jiff                 = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
 uom                  = { workspace = true, public = true }
+typenum              = { workspace = true, public = true }
 geo                  = { workspace = true, public = true }
 geo-types            = { workspace = true, public = true }
 geographiclib-rs     = { workspace = true }

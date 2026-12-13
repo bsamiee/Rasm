@@ -31,6 +31,8 @@ spade                = { workspace = true, public = true }
 geo-types            = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
+either      = { workspace = true, public = true }
+num-complex = { workspace = true, public = true }
 
 [lints]
 workspace = true

@@ -21,7 +21,7 @@ bench   = false
 logs    = ["dep:nutype", "dep:serde", "dep:serde_json", "dep:serde_with", "dep:jiff", "dep:camino", "dep:fs-err", "dep:tracing-log", "dep:tracing-subscriber"]
 export  = ["dep:nonempty-collections", "dep:sysexits", "dep:thiserror", "dep:validated", "dep:derive_more", "dep:enum-map", "dep:opentelemetry-appender-tracing", "dep:opentelemetry-otlp", "dep:opentelemetry-resource-detectors", "dep:opentelemetry_sdk", "dep:tracing-subscriber"]
 metrics = ["dep:libproc", "dep:nix", "dep:sysinfo"]
-process = ["logs", "export", "metrics", "dep:futures", "dep:itertools", "dep:bytesize", "dep:log", "dep:opentelemetry-instrumentation-tokio", "dep:tracing-appender", "dep:anstream", "dep:clap", "tokio/rt"]
+process = ["logs", "export", "metrics", "dep:futures", "dep:itertools", "dep:bytesize", "dep:log", "dep:opentelemetry-instrumentation-tokio", "dep:tracing-appender", "dep:anstream", "dep:clap", "dep:clap_builder", "dep:either", "tokio/rt"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -35,6 +35,7 @@ validated                           = { workspace = true, optional = true }
 derive_more                         = { workspace = true, optional = true }
 enum-map                            = { workspace = true, public = true, optional = true }
 itertools                           = { workspace = true, public = true, optional = true }
+either                              = { workspace = true, public = true, optional = true }
 nutype                              = { workspace = true, optional = true }
 bytesize                            = { workspace = true, optional = true }
 serde                               = { workspace = true, optional = true }
@@ -53,12 +54,14 @@ opentelemetry-semantic-conventions  = { workspace = true }
 opentelemetry_sdk                   = { workspace = true, public = true, optional = true }
 sysinfo                             = { workspace = true, public = true, optional = true }
 tracing                             = { workspace = true, public = true }
+tracing-core                        = { workspace = true, public = true }
 tracing-appender                    = { workspace = true, optional = true }
 tracing-log                         = { workspace = true, optional = true }
 tracing-opentelemetry               = { workspace = true }
 tracing-subscriber                  = { workspace = true, public = true, optional = true }
 anstream                            = { workspace = true, optional = true }
 clap                                = { workspace = true, public = true, optional = true }
+clap_builder                        = { workspace = true, public = true, optional = true }
 
 [target."cfg(unix)".dependencies]
 nix = { workspace = true, optional = true }

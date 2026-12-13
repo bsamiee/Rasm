@@ -41,15 +41,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "415ed64958754dbe991900f3940677e6a7eefb4d7367afd70d642677b0c7d19d"
 
 [[package]]
-name = "addr2line"
-version = "0.27.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
-dependencies = [
- "gimli",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -976,21 +967,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "backtrace"
-version = "0.3.77"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42f4220217f3288537b83684130f42fad43320b1c3b805f1910d683d52ded24f"
-dependencies = [
- "addr2line",
- "cfg-if",
- "libc",
- "miniz_oxide 0.9.1",
- "object 0.40.0",
- "rustc-demangle",
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1074,6 +1050,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bincode-next"
+version = "3.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e289ae0e3dfb546a0670c572b5001be7a8691044731d666f9187e98124285565"
+dependencies = [
+ "pastey 0.2.3",
+ "rapidhash",
+ "serde",
+ "unty-next",
+]
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1088,7 +1076,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "shlex 1.3.0",
  "syn 2.0.119",
 ]
@@ -1107,7 +1095,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "shlex 2.0.1",
  "syn 3.0.10",
 ]
@@ -2046,7 +2034,7 @@ checksum = "3c963350b2b08aa4b725d7802593245380ab53dacfedcaa971385fc33306c0d4"
 dependencies = [
  "comemo-macros",
  "parking_lot",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "siphasher",
  "slab",
 ]
@@ -3016,22 +3004,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dhat"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98cd11d84628e233de0ce467de10b8633f4ddaecafadefc86e13b84b8739b827"
-dependencies = [
- "backtrace",
- "lazy_static",
- "mintex",
- "parking_lot",
- "rustc-hash 1.1.0",
- "serde",
- "serde_json",
- "thousands",
-]
-
-[[package]]
 name = "diffsol"
 version = "0.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3179,7 +3151,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af018caed1ed3858bcec1adb9e3d8cc6e66bf831c9a6942182908bb808136f65"
 dependencies = [
  "dugong-graphlib",
- "rustc-hash 2.1.4",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3189,7 +3161,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac6de19e4aca27015c0d833d22f052b0f9d49ab5a90f6fbe46fd1304604c8e23"
 dependencies = [
  "hashbrown 0.17.2",
- "rustc-hash 2.1.4",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3341,6 +3313,16 @@ name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+
+[[package]]
+name = "either-or-both"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6717164c227120ba9ddf3e2b32305fc0122741d3ee41a54968eae7573ee01933"
+dependencies = [
+ "indexmap 2.14.2",
+ "serde",
+]
 
 [[package]]
 name = "elliptic-curve"
@@ -4659,12 +4641,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gimli"
-version = "0.34.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
-
-[[package]]
 name = "git2"
 version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4896,6 +4872,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "gungraun"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "567eb0538f181f11abc51c5f57ade9e14cfbb1177443da39ac8eafb4e66e4cab"
+dependencies = [
+ "bincode-next",
+ "derive_more",
+ "gungraun-common",
+ "gungraun-macros",
+ "gungraun-runner",
+ "nix 0.32.0",
+]
+
+[[package]]
+name = "gungraun-common"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc270ba55639babb5806b62d4bfbc35e15ca15791e3ec00c7b92b39c62a9d8eb"
+
+[[package]]
+name = "gungraun-macros"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92fff1f80eb96bbc641fcc020ebb2dcd8b646ea1583e5356535ca8779621d854"
+dependencies = [
+ "derive_more",
+ "proc-macro-error3",
+ "proc-macro2",
+ "quote",
+ "rustc_version",
+ "serde",
+ "serde_json",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "gungraun-runner"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddce5549f1001ba4682a8cb0ae27e49d61327c746db6934f3386a03154cd125f"
+dependencies = [
+ "either-or-both",
+ "serde",
+]
+
+[[package]]
 name = "h2"
 version = "0.4.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5102,7 +5124,7 @@ dependencies = [
  "image",
  "kurbo",
  "pic-scale",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "vello_cpu 0.3.0",
 ]
 
@@ -5145,7 +5167,7 @@ dependencies = [
  "hayro-syntax 0.9.0",
  "kurbo",
  "phf 0.13.1",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "siphasher",
  "skrifa 0.49.0",
 ]
@@ -5162,7 +5184,7 @@ dependencies = [
  "kurbo",
  "moxcms 0.8.1",
  "phf 0.13.1",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "siphasher",
  "skrifa 0.42.1",
  "smallvec 1.16.6",
@@ -5181,7 +5203,7 @@ dependencies = [
  "hayro-syntax 0.9.0",
  "kurbo",
  "moxcms 0.8.1",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "siphasher",
  "smallvec 1.16.6",
 ]
@@ -5260,7 +5282,7 @@ dependencies = [
  "hayro-interpret 0.9.0",
  "image",
  "kurbo",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "siphasher",
  "xmlwriter",
 ]
@@ -5276,7 +5298,7 @@ dependencies = [
  "hayro-jbig2 0.3.1",
  "hayro-jpeg2000 0.3.5",
  "memchr",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "smallvec 1.16.6",
  "zune-jpeg",
 ]
@@ -5292,7 +5314,7 @@ dependencies = [
  "hayro-jbig2 0.4.0",
  "hayro-jpeg2000 0.5.0",
  "memchr",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "smallvec 1.16.6",
  "zune-jpeg",
 ]
@@ -6641,7 +6663,7 @@ dependencies = [
  "pdf-writer",
  "png",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "rustybuzz",
  "siphasher",
  "skrifa 0.42.1",
@@ -6742,7 +6764,7 @@ checksum = "c7bbf4703fdbd25078c1842083c8f4e5551ed118a9d00342e309fee0bea46d42"
 dependencies = [
  "rand 0.9.5",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "thiserror 2.0.21",
 ]
 
@@ -6958,7 +6980,7 @@ dependencies = [
  "arrayvec",
  "kurbo",
  "polycool",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "smallvec 1.16.6",
 ]
 
@@ -7170,7 +7192,7 @@ checksum = "78e384603d95744af4649014f0a9d65c363fd556dbc3190a6c81a5199d0e2710"
 dependencies = [
  "indexmap 2.14.2",
  "libm",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "thiserror 2.0.21",
 ]
 
@@ -7185,7 +7207,7 @@ dependencies = [
  "dashu-ratio 0.5.1",
  "num-traits",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -7464,7 +7486,7 @@ dependencies = [
  "merman-ascii-core",
  "merman-model",
  "pulldown-cmark",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "ryu-js",
  "serde_json",
 ]
@@ -7520,7 +7542,7 @@ dependencies = [
  "merman-core-preprocess",
  "merman-markup",
  "merman-model",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -7563,7 +7585,7 @@ dependencies = [
  "merman-core-preprocess",
  "merman-markup",
  "merman-model",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "serde",
  "serde_json",
  "unicode-general-category",
@@ -7634,7 +7656,7 @@ checksum = "9beae91e20ea1f3fba5853e2f66e310c5ecab9fbac2aeddde2b948bf6a24765f"
 dependencies = [
  "htmlize",
  "indexmap 2.14.2",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -7659,7 +7681,7 @@ dependencies = [
  "merman-render-structured",
  "merman-theme-contract",
  "roughr-merman",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -7680,7 +7702,7 @@ dependencies = [
  "merman-render-core",
  "merman-theme-contract",
  "roughr-merman",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "ryu-js",
  "serde",
  "serde_json",
@@ -7736,7 +7758,7 @@ dependencies = [
  "merman-theme-contract",
  "quick-xml 0.42.0",
  "roughr-merman",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "ryu-js",
  "serde",
  "serde_json",
@@ -7762,7 +7784,7 @@ dependencies = [
  "merman-theme-contract",
  "pulldown-cmark",
  "roughr-merman",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "ryu-js",
  "serde",
  "serde_json",
@@ -7782,7 +7804,7 @@ dependencies = [
  "merman-render-core",
  "merman-theme-contract",
  "pulldown-cmark",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "ryu-js",
  "serde",
  "serde_json",
@@ -7902,12 +7924,6 @@ dependencies = [
  "adler2",
  "simd-adler32",
 ]
-
-[[package]]
-name = "mintex"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c505b3e17ed6b70a7ed2e67fbb2c560ee327353556120d6e72f5232b6880d536"
 
 [[package]]
 name = "minus"
@@ -8789,15 +8805,6 @@ name = "object"
 version = "0.39.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
-dependencies = [
- "memchr",
-]
-
-[[package]]
-name = "object"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
  "memchr",
 ]
@@ -10383,7 +10390,7 @@ dependencies = [
  "pin-project-lite",
  "quinn-proto",
  "quinn-udp",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "rustls",
  "socket2",
  "thiserror 2.0.21",
@@ -10405,7 +10412,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_pcg",
  "ring",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "rustls",
  "rustls-pki-types",
  "slab",
@@ -10598,12 +10605,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
 
 [[package]]
+name = "rapidhash"
+version = "4.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5da7e78a036ce858e8d55b7e7dc8ba3a88b78350fd2155d3591bbd966b58589e"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "rasm-arrow"
 version = "0.1.0"
 dependencies = [
  "arrow",
+ "arrow-array",
  "arrow-schema",
  "futures",
+ "futures-core",
  "itertools 0.15.0",
  "jiff 1.1.0",
  "newtype-uuid",
@@ -10611,6 +10629,7 @@ dependencies = [
  "parquet",
  "serde",
  "serde_arrow",
+ "serde_core",
  "serde_with",
  "thiserror 2.0.21",
  "uom",
@@ -10721,12 +10740,13 @@ name = "rasm-bench-ai"
 version = "0.0.0"
 dependencies = [
  "axum",
- "clap",
- "criterion",
+ "bytes",
  "derang",
  "futures",
+ "gungraun",
+ "itertools 0.15.0",
  "mcp-muxer",
- "nix 0.32.0",
+ "rand 0.10.4",
  "rasm-bench",
  "rasm-mcp",
  "reqwest",
@@ -10734,13 +10754,14 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "serde_path_to_error",
+ "strum 0.28.0",
+ "tango-bench",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "url",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -10749,19 +10770,18 @@ version = "0.0.0"
 dependencies = [
  "arrow",
  "bytes",
- "clap",
- "criterion",
- "dhat",
  "futures",
+ "gungraun",
+ "itertools 0.15.0",
  "newtype-uuid",
  "parquet",
+ "rand 0.10.4",
  "rasm-arrow",
  "rasm-bench",
  "serde",
  "serde_with",
+ "strum 0.28.0",
  "tango-bench",
- "thiserror 2.0.21",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -10769,19 +10789,21 @@ name = "rasm-bench-documents"
 version = "0.0.0"
 dependencies = [
  "calamine",
- "clap",
  "color",
  "comemo",
- "criterion",
- "dhat",
  "fontdb 0.23.0",
+ "gungraun",
+ "image",
+ "image-compare",
  "indexmap 2.14.2",
  "itertools 0.15.0",
  "jiff 1.1.0",
  "krilla",
  "kurbo",
+ "linebender_resource_handle",
  "linesweeper",
  "lopdf",
+ "merman",
  "nonempty-collections",
  "pdf_oxide",
  "rand 0.10.4",
@@ -10792,7 +10814,10 @@ dependencies = [
  "rasm-workbooks",
  "rayon",
  "rust_xlsxwriter",
- "thiserror 2.0.21",
+ "serde",
+ "skrifa 0.50.0",
+ "strum 0.28.0",
+ "tango-bench",
  "typed_floats",
  "typst",
  "typst-bundle",
@@ -10800,16 +10825,15 @@ dependencies = [
  "typst-layout",
  "umya-spreadsheet",
  "uom",
- "xxhash-rust",
 ]
 
 [[package]]
 name = "rasm-bench-drawing"
 version = "0.0.0"
 dependencies = [
- "clap",
- "criterion",
  "enum-map",
+ "gungraun",
+ "indexmap 2.14.2",
  "itertools 0.15.0",
  "kurbo",
  "linebender_resource_handle",
@@ -10818,11 +10842,14 @@ dependencies = [
  "nonempty-collections",
  "parlance",
  "parry3d-f64",
+ "rand 0.10.4",
  "rasm-bench",
  "rasm-drafting",
  "rasm-drawing",
  "rasm-drawing-views",
+ "rasm-mesh",
  "rust_decimal",
+ "strum 0.28.0",
  "tango-bench",
  "typed_floats",
  "typst-assets",
@@ -10835,24 +10862,28 @@ version = "0.0.0"
 dependencies = [
  "bounded-integer",
  "cavalier_contours",
- "clap",
- "criterion",
- "dhat",
  "fidget",
+ "gungraun",
  "itertools 0.15.0",
+ "kiddo",
  "manifold-rust",
  "meshopt",
  "nalgebra",
+ "nlopt",
  "nonempty-collections",
  "parry3d-f64",
+ "rand 0.10.4",
  "rasm-bench",
  "rasm-form-finding",
  "rasm-implicit-modeling",
  "rasm-mesh",
+ "rasm-optimization",
  "rasm-planar-geometry",
  "rasm-proximity",
  "rasm-stats",
  "rayon",
+ "spade",
+ "strum 0.28.0",
  "tango-bench",
  "typed_floats",
 ]
@@ -10861,47 +10892,52 @@ dependencies = [
 name = "rasm-bench-geospatial"
 version = "0.0.0"
 dependencies = [
- "clap",
- "criterion",
+ "bounded-integer",
+ "gauss-quad",
  "geo-types",
+ "geographiclib-rs",
+ "gungraun",
  "itertools 0.15.0",
  "jiff 1.1.0",
  "nalgebra",
  "ndarray 0.17.2",
- "nonempty-collections",
  "parry3d-f64",
+ "rand 0.10.4",
  "rasm-bench",
  "rasm-proximity",
  "rasm-site",
  "rasm-solar-geometry",
  "rasm-weather",
+ "solar-positioning",
+ "strict-num 0.2.0",
+ "strum 0.28.0",
  "tango-bench",
- "thermalcomfort",
- "thiserror 2.0.21",
  "typed_floats",
  "uom",
- "xxhash-rust",
 ]
 
 [[package]]
 name = "rasm-bench-graphs"
 version = "0.0.0"
 dependencies = [
- "clap",
- "criterion",
  "dugong",
- "indexmap 2.14.2",
+ "enum-map",
+ "gungraun",
+ "itertools 0.15.0",
  "kurbo",
  "leiden-rs",
  "manatee",
- "nonempty-collections",
  "petgraph",
+ "quick-xml 0.42.0",
+ "rand 0.10.4",
  "rasm-bench",
  "rasm-dependency-graph",
  "rasm-graph-layout",
  "rasm-network-analysis",
+ "strum 0.28.0",
  "tango-bench",
  "typed_floats",
+ "uom",
 ]
 
 [[package]]
@@ -10909,12 +10945,13 @@ name = "rasm-bench-interchange"
 version = "0.0.0"
 dependencies = [
  "acadrust",
- "clap",
- "criterion",
- "indexmap 2.14.2",
+ "gungraun",
+ "itertools 0.15.0",
  "kurbo",
  "nalgebra",
  "nonempty-collections",
+ "parry3d-f64",
+ "rand 0.10.4",
  "rasm-bcf",
  "rasm-bench",
  "rasm-drawing",
@@ -10922,12 +10959,10 @@ dependencies = [
  "rasm-ifc",
  "serde",
  "serde_json",
- "serde_path_to_error",
+ "strum 0.28.0",
  "tango-bench",
- "thiserror 2.0.21",
  "typed_floats",
  "uom",
- "xxhash-rust",
  "zip",
 ]
 
@@ -10937,43 +10972,41 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bytes",
- "clap",
- "criterion",
  "futures",
- "http",
+ "gungraun",
  "http-body-util",
  "hyper",
  "hyper-util",
- "nonempty-collections",
+ "itertools 0.15.0",
+ "rand 0.10.4",
  "rasm-bench",
  "rasm-http",
- "thiserror 2.0.21",
+ "strum 0.28.0",
+ "tango-bench",
  "tokio",
- "tokio-util",
- "validated",
- "xxhash-rust",
 ]
 
 [[package]]
 name = "rasm-bench-numerics"
 version = "0.0.0"
 dependencies = [
- "approx 0.7.0",
  "average",
- "clap",
+ "bounded-integer",
  "clarabel",
- "criterion",
  "datasketches",
  "diffsol",
  "good_lp",
+ "gungraun",
+ "itertools 0.15.0",
  "nalgebra",
  "ndarray 0.17.2",
- "ndarray-conv",
  "nlopt",
  "nonempty-collections",
  "num-complex 0.4.6",
  "num-dual",
+ "nuts-rs",
  "petgraph",
+ "rand 0.10.4",
  "rasm-bench",
  "rasm-dynamic-simulation",
  "rasm-numerical-analysis",
@@ -10982,8 +11015,9 @@ dependencies = [
  "rasm-signal-processing",
  "rasm-stats",
  "rayon",
+ "strict-num 0.2.0",
+ "strum 0.28.0",
  "tango-bench",
- "thiserror 2.0.21",
  "typed_floats",
  "uom",
 ]
@@ -10992,31 +11026,26 @@ dependencies = [
 name = "rasm-bench-runtime"
 version = "0.0.0"
 dependencies = [
- "camino",
- "clap",
- "criterion",
- "fs-err",
  "futures",
- "nonempty-collections",
+ "gungraun",
+ "itertools 0.15.0",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-proto",
+ "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
  "prost 0.14.6",
+ "rand 0.10.4",
  "rasm-bench",
- "rasm-cli",
  "rasm-process",
  "rasm-telemetry",
  "serde",
  "serde_json",
- "serde_path_to_error",
- "tempfile",
- "thiserror 2.0.21",
+ "strum 0.28.0",
+ "tango-bench",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "validated",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -11024,18 +11053,23 @@ name = "rasm-bench-terminal"
 version = "0.0.0"
 dependencies = [
  "clap",
- "criterion",
  "crossterm",
+ "csv",
  "futures",
+ "gungraun",
+ "itertools 0.15.0",
  "nix 0.32.0",
+ "rand 0.10.4",
  "rasm-bench",
  "rasm-console",
  "rasm-telemetry",
  "rasm-tui",
  "ratatui",
  "serde",
+ "serde_json",
+ "strum 0.28.0",
  "sysexits",
- "tempfile",
+ "tango-bench",
  "thiserror 2.0.21",
  "tokio",
  "tracing-subscriber",
@@ -11158,6 +11192,7 @@ version = "0.1.0"
 dependencies = [
  "derive-where",
  "derive_more",
+ "either",
  "enum-map",
  "itertools 0.15.0",
  "nonempty-collections",
@@ -11262,10 +11297,12 @@ dependencies = [
  "nutype",
  "parlance",
  "rayon",
+ "smallvec 1.16.6",
  "stacksafe",
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
+ "typenum",
  "uom",
  "validated",
 ]
@@ -11506,6 +11543,7 @@ dependencies = [
  "axum",
  "derive_more",
  "futures",
+ "futures-core",
  "http",
  "jiff 1.1.0",
  "nonempty-collections",
@@ -11616,6 +11654,8 @@ version = "0.1.0"
 dependencies = [
  "derive-where",
  "fidget",
+ "fidget-core",
+ "fidget-jit",
  "itertools 0.15.0",
  "nalgebra",
  "parry3d-f64",
@@ -11776,6 +11816,7 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
+ "typenum",
  "uom",
 ]
 
@@ -12016,12 +12057,14 @@ name = "rasm-planar-geometry"
 version = "0.1.0"
 dependencies = [
  "cavalier_contours",
+ "either",
  "fixedbitset",
  "geo-types",
  "imbl",
  "itertools 0.15.0",
  "nalgebra",
  "nonempty-collections",
+ "num-complex 0.4.6",
  "spade",
  "thiserror 2.0.21",
  "typed_floats",
@@ -12212,9 +12255,11 @@ dependencies = [
  "proj-sys",
  "projjson",
  "serde",
+ "serde_core",
  "serde_json",
  "serde_path_to_error",
  "thiserror 2.0.21",
+ "typenum",
  "uom",
  "validated",
 ]
@@ -12337,7 +12382,9 @@ dependencies = [
  "bytesize",
  "camino",
  "clap",
+ "clap_builder",
  "derive_more",
+ "either",
  "enum-map",
  "fs-err",
  "futures",
@@ -12364,6 +12411,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-appender",
+ "tracing-core",
  "tracing-log",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -13423,21 +13471,8 @@ version = "0.105.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2eedbb371a442ed16337a70bcbe143a1a4a2ecea6b0339dd0a62aa763a10604a"
 dependencies = [
- "tempfile",
  "zip",
 ]
-
-[[package]]
-name = "rustc-demangle"
-version = "0.1.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
-
-[[package]]
-name = "rustc-hash"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustc-hash"
@@ -14689,7 +14724,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38803281d1c23166c5ebcb455439a5d2afe711cc909cf88af72448c297756ad6"
 dependencies = [
  "kurbo",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "skrifa 0.42.1",
  "write-fonts",
 ]
@@ -15835,7 +15870,7 @@ dependencies = [
  "arrayvec",
  "comemo",
  "ecow",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "typst-eval",
  "typst-html",
  "typst-layout",
@@ -15867,7 +15902,7 @@ dependencies = [
  "either",
  "indexmap 2.14.2",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "typst-html",
  "typst-layout",
  "typst-library",
@@ -15889,7 +15924,7 @@ dependencies = [
  "comemo",
  "ecow",
  "indexmap 2.14.2",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "stacker",
  "toml 0.8.23",
  "typst-library",
@@ -15911,7 +15946,7 @@ dependencies = [
  "comemo",
  "ecow",
  "palette",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "time",
  "typst-assets",
  "typst-library",
@@ -15936,7 +15971,7 @@ dependencies = [
  "flate2",
  "once_cell",
  "parking_lot",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "serde",
  "serde_json",
  "tar",
@@ -15968,7 +16003,7 @@ dependencies = [
  "kurbo",
  "libm",
  "memchr",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "rustybuzz",
  "smallvec 1.16.6",
  "ttf-parser",
@@ -16023,7 +16058,7 @@ dependencies = [
  "regex-syntax",
  "roxmltree",
  "rust_decimal",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "rustybuzz",
  "serde",
  "serde_json",
@@ -16080,7 +16115,7 @@ dependencies = [
  "infer",
  "krilla",
  "krilla-svg",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "serde",
  "smallvec 1.16.6",
  "typst-assets",
@@ -16149,7 +16184,7 @@ dependencies = [
  "image",
  "indexmap 2.14.2",
  "itoa",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "ryu",
  "ttf-parser",
  "typst-assets",
@@ -16168,7 +16203,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92a20d79df5d10c7fb0b4f7c18e4b2671edfc21e5ed9ad9894e18cccefd1c70f"
 dependencies = [
  "ecow",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "serde",
  "toml 0.8.23",
  "typst-timing",
@@ -16201,7 +16236,7 @@ dependencies = [
  "once_cell",
  "portable-atomic",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash",
  "semver",
  "siphasher",
  "smallvec 1.16.6",
@@ -16448,7 +16483,7 @@ checksum = "501a7adf1a4bd9951501e5c66621e972ef8874d787628b7f90e64f936ef7ec0a"
 dependencies = [
  "mutants",
  "proc-macro2",
- "rustc-hash 2.1.4",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -16462,6 +16497,12 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
+name = "unty-next"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16062d030850f35054e37746427b9febb74a2f24c9c6dd6fa2d0c13c5f53221e"
 
 [[package]]
 name = "uom"

@@ -35,7 +35,9 @@ color                      = { workspace = true, public = true }
 linebender_resource_handle = { workspace = true, public = true }
 parlance                   = { workspace = true, public = true }
 uom                        = { workspace = true, public = true }
+typenum                    = { workspace = true, public = true }
 kurbo                      = { workspace = true, public = true }
+smallvec                   = { workspace = true, public = true }
 linesweeper                = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
