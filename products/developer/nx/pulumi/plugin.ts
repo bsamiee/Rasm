@@ -47,7 +47,7 @@ const plugin = Plugin({
     technology: 'pulumi',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, configFiles, isProject, input, targetName, targetGlob, readJson, readProjectName, readDeclaredTargets, glob } = context;
+        const { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, readDeclaredTargets, glob } = context;
         const manifests = yield* Effect.forEach(
             configFiles
                 .toSorted(Order.String)
@@ -95,18 +95,7 @@ const plugin = Plugin({
         const hostedCandidates = manifests
             .filter(({ file }) => requested.has(file) && !programFiles.has(file))
             .flatMap(({ file, root }) =>
-                Array.fromNullishOr(hosting.find(({ hosts }) => matched.has(posix.join(root, hosts)))).map(({ program, hosts }) => {
-                    const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, jsonCache);
-                    return {
-                        file,
-                        root,
-                        hosts,
-                        configFile: posix.join(root, hosts),
-                        program,
-                        buildName: tsEmit.emitting && NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite') ? targetName('build', 'vite') : targetName('build'),
-                        tsEmit,
-                    };
-                }),
+                Array.fromNullishOr(hosting.find(({ hosts }) => matched.has(posix.join(root, hosts)))).map(({ program, hosts }) => ({ file, root, hosts, configFile: posix.join(root, hosts), program })),
             );
         const neededFiles = new Set([...missed, ...hostedCandidates.map(({ program }) => program.file)]);
         const programs = new Map(
@@ -190,7 +179,7 @@ const plugin = Plugin({
                 [...programs.values()].filter(({ file }) => requested.has(file)),
                 (program) => {
                     const build = targetName('build');
-                    const builds = [...(program.closure.needsSelfBuild ? [build] : []), ...(program.closure.needsDepBuild ? [`^${targetGlob('build')}`] : [])];
+                    const builds = [...(program.closure.needsSelfBuild ? [build] : []), ...(program.closure.needsDepBuild ? [`^${targetName('build')}`] : [])];
                     return [
                         program.file,
                         {
@@ -222,22 +211,16 @@ const plugin = Plugin({
                                         ...(Record.isEmptyRecord(program.packages) && Record.isEmptyRecord(program.assets)
                                             ? []
                                             : [
-                                                  {
-                                                      verb: 'upgrade',
-                                                      tool: 'pulumi',
-                                                      target: {
-                                                          executor: context.executor('upgrade'),
-                                                          parallelism: false,
-                                                          inputs: [
-                                                              { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] },
-                                                              { json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.assets'] },
-                                                          ],
-                                                          metadata: {
-                                                              description: `Upgrades Pulumi package and Terraform provider versions in ${PulumiProject.file}, and GitHub release asset digests in package.json`,
-                                                              help: { command: `${context.exec()} nx run --help`, example: { options: { dryRun: true } } },
-                                                          },
-                                                      } satisfies TargetConfiguration,
-                                                  },
+                                                  context.upgrade({
+                                                      options: { commands: [{ executor: context.executor('upgrade'), options: {} }] },
+                                                      parallelism: false,
+                                                      inputs: [
+                                                          { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] },
+                                                          { json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.assets'] },
+                                                      ],
+                                                      description: `Upgrades Pulumi package and Terraform provider versions in ${PulumiProject.file}, and GitHub release asset digests in package.json`,
+                                                      help: `${context.exec()} nx run --help`,
+                                                  }),
                                               ]),
                                         ...runs(program, {
                                             root: program.root,
@@ -258,7 +241,7 @@ const plugin = Plugin({
                     ];
                 },
             ),
-            ...Record.fromIterableWith(hosted, ({ file, root, hosts, configFile, program, buildName, tsEmit, closure, config, installed }) => {
+            ...Record.fromIterableWith(hosted, ({ file, root, hosts, configFile, program, closure, config, installed }) => {
                 const projects = [program.projectName];
                 const programInput = input(program.root);
                 return [
@@ -273,16 +256,16 @@ const plugin = Plugin({
                                     inputs: NxWorkspace.joinInputs([input(root), ...config.inputs, { input: programInput, projects }, { input: programInput, projects, dependencies: true }, ...program.config.inputs.filter((item) => item !== `^${programInput}`)]),
                                     codegen: { projects, target: targetName('codegen') },
                                     before: [],
-                                    after: (verb) => [buildName, `^${targetName(verb)}`, ...(verb === 'install' ? [{ projects, target: targetName(verb) }] : [])],
+                                    after: (verb) => [targetName('build'), `^${targetName(verb)}`, ...(verb === 'install' ? [{ projects, target: targetName(verb) }] : [])],
                                     ordered: [{ dependentTasksOutputFiles: '**/*' }],
                                 }),
                             },
                         },
                         sources: [
-                            ...Array.dedupe([file, configFile, ...closure.loaded, ...config.tsconfigs, ...tsEmit.sources, program.file, program.project, posix.join(program.root, 'project.json'), program.entry, ...program.closure.loaded, ...program.config.tsconfigs]).map(escapeGlob),
+                            ...Array.dedupe([file, configFile, ...closure.loaded, ...config.tsconfigs, program.file, program.project, posix.join(program.root, 'project.json'), program.entry, ...program.closure.loaded, ...program.config.tsconfigs]).map(escapeGlob),
                             posix.join(escapeGlob(root), 'vite.config.{js,mjs,ts,cjs,mts,cts}'),
                         ],
-                        installed: Array.dedupe([...installed, ...tsEmit.installed, ...program.installed]),
+                        installed: Array.dedupe([...installed, ...program.installed]),
                     },
                 ];
             }),

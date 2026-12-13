@@ -153,14 +153,15 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/node_modules/@typescript/native/package.json': '{"name":"typescript","version":"7.0.0","exports":"./index.js","bin":{"tsc":"./bin/tsc"}}',
                 'packages/infra/node_modules/@typescript/native/index.js': 'export {};',
             })
-            .graph(pulumi, { codegenTargetName: 'gen-sdks', deployTargetName: 'ship', dryRunTargetName: 'plan', upgradePulumiTargetName: 'upgrade--sdks', upgradeTargetName: 'bump' });
+            .graph(pulumi, { codegenTargetName: 'gen-sdks', deployTargetName: 'ship', dryRunTargetName: 'plan', upgradeTargetName: 'bump' });
 
         const infra = graph.nodes['infra']?.data;
 
         expect(infra?.metadata).toMatchObject({ technologies: ['pulumi'] });
         expect(infra?.tags?.filter((tag) => !tag.startsWith('npm:')) ?? []).toStrictEqual([]);
         expect(infra?.targets?.['gen-sdks']?.inputs).toContainEqual({ externalDependencies: ['@pulumi/pulumi', '@types/node', '@typescript/native'] });
-        expect(['ship', 'plan', 'upgrade--sdks', 'bump', 'clean'].every((target) => target in (infra?.targets ?? {}))).toBe(true);
+        expect(['ship', 'plan', 'bump', 'clean'].every((target) => target in (infra?.targets ?? {}))).toBe(true);
+        expect([infra?.targets?.['bump']?.executor, infra?.targets?.['bump']?.options, 'upgrade' in (infra?.targets ?? {})]).toStrictEqual(['@rasm/nx:upgrade', { commands: [{ executor: '@rasm/nx-pulumi:upgrade', options: {} }] }, false]);
     });
 
     it('resolves sibling project.json program names and invalidates cached hosts when a hosting program is added later', async ({ workspace }) => {
@@ -185,7 +186,7 @@ describe('Pulumi programs and the packages running them', () => {
         expect(dependencies['site:install']?.map(({ id }) => id).toSorted()).toStrictEqual(['cloud-infra:install', 'site:build']);
     });
 
-    it('wires a hybrid hosted project with both emitting tsconfig.json and vite.config.* to build--vite', async ({ workspace }) => {
+    it('wires a hybrid hosted project with both emitting tsconfig.json and vite.config.* to its one build', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
@@ -194,7 +195,7 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/Pulumi.json': PROJECT,
                 'packages/site/package.json': Formatter.formatJson({
                     name: 'site',
-                    nx: { targets: { 'build--typescript': { command: 'true' }, 'build--vite': { command: 'true' } } },
+                    nx: { targets: { build: { command: 'true' } } },
                 }),
                 'packages/site/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}',
                 'packages/site/vite.config.ts': 'export default {};\n',
@@ -202,11 +203,11 @@ describe('Pulumi programs and the packages running them', () => {
             })
             .graph(pulumi);
 
-        expect(graph.nodes['site']?.data.targets?.['deploy']?.dependsOn).toContain('build--vite');
+        expect(graph.nodes['site']?.data.targets?.['deploy']?.dependsOn).toContain('build');
         expect(
             Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] })
                 .dependencies['site:deploy']?.map(({ id }) => id)
                 .toSorted(),
-        ).toStrictEqual(['site:build--vite']);
+        ).toStrictEqual(['site:build']);
     });
 });
