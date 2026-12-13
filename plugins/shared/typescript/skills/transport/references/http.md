@@ -43,9 +43,9 @@ class Rates extends Context.Service<Rates>()('@app/Rates', {
             ),
         };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make);
-}
+}) {}
+
+const layer = Layer.effect(Rates, Rates.make);
 ```
 
 - `timeout` inside `retryTransient` bounds one attempt, outside it the whole loop, and body reads need a deadline of their own

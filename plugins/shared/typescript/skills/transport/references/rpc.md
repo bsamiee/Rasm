@@ -28,10 +28,10 @@ const ItemRoutes = RpcServer.layerHttp({ group: ItemRpcs, path: '/rpc', protocol
     Layer.provide([ItemsLive, RpcSerialization.layerNdjson]),
 );
 
-class Items extends Context.Service<Items>()('@app/Items', { make: RpcClient.make(ItemRpcs) }) {
-    static readonly layer = (url: string) =>
-        Layer.effect(this, this.make).pipe(Layer.provide(RpcClient.layerProtocolHttp({ url })), Layer.provide(RpcSerialization.layerNdjson));
-}
+class Items extends Context.Service<Items>()('@app/Items', { make: RpcClient.make(ItemRpcs) }) {}
+
+const ItemsClient = (url: string) =>
+    Layer.effect(Items, Items.make).pipe(Layer.provide(RpcClient.layerProtocolHttp({ url })), Layer.provide(RpcSerialization.layerNdjson));
 ```
 
 - `layerHttp` serves a WebSocket for `RpcClient.layerProtocolSocket` unless `protocol` is `http`
@@ -57,20 +57,20 @@ class TenantMissing extends Schema.TaggedError<TenantMissing>()('TenantMissing',
 class Tenancy extends RpcMiddleware.Service<Tenancy, { provides: Tenant }>()('@app/Tenancy', {
     error: TenantMissing,
     requiredForClient: true,
-}) {
-    static readonly layer = Layer.succeed(this, (handled, { headers }) =>
-        Effect.provideServiceEffect(
-            handled,
-            Tenant,
-            Effect.mapBoth(Effect.fromOption(Headers.get(headers, 'x-tenant')), {
-                onFailure: () => new TenantMissing(),
-                onSuccess: (id) => ({ id }),
-            }),
-        ),
-    );
-    static readonly client = (id: string) =>
-        RpcMiddleware.layerClient(this, ({ next, request }) => next({ ...request, headers: Headers.set(request.headers, 'x-tenant', id) }));
-}
+}) {}
+
+const layer = Layer.succeed(Tenancy, (handled, { headers }) =>
+    Effect.provideServiceEffect(
+        handled,
+        Tenant,
+        Effect.mapBoth(Effect.fromOption(Headers.get(headers, 'x-tenant')), {
+            onFailure: () => new TenantMissing(),
+            onSuccess: (id) => ({ id }),
+        }),
+    ),
+);
+const layerClient = (id: string) =>
+    RpcMiddleware.layerClient(Tenancy, ({ next, request }) => next({ ...request, headers: Headers.set(request.headers, 'x-tenant', id) }));
 ```
 
 - `group.middleware(Tenancy)` covers the procedures above it

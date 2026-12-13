@@ -1,6 +1,6 @@
 # [COMPILER]
 
-Native Go `tsc` and `tsgo` toolchain, `tsconfig` layout, `@effect/tsgo` coupling, language features, type consolidation, and decorators ban.
+Native Go `tsc` and `tsgo` toolchain, `tsconfig` layout, `@effect/tsgo` coupling, language features, checker cost, and decorators ban.
 
 ## [01]-[COMPILER_AND_COUPLING]
 
@@ -17,7 +17,8 @@ Classic-API loaders are `@nx/eslint-plugin` through `@nx/oxlint` (peer `^5.8.0 |
 
 Coupling and configuration constraints:
 - Every importer declaring `@typescript/native` also declares `typescript`, so the optional `nx` peer binds 6.0 there and not the alias
-- `@effect/tsgo`, `@typescript/native`, `oxlint`, and `tsrs` move together to releases `@effect/tsgo` supports: `@rasm/nx-typescript` `supported` reads `components` of `lib/upstream.json` in the installed `@effect/tsgo-<platform>` package, keyed by registry name
+- `@effect/tsgo`, `@typescript/native`, `oxlint`, and `tsrs` move together to releases `@effect/tsgo` supports
+- `@rasm/nx-typescript` `supported` reads those releases from `components` of `lib/upstream.json` in `@effect/tsgo-<platform>`, keyed by registry name
 - Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs`
 - `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
 - Programs opt into ambient types through `types`, as the compiler loads none by default
@@ -28,7 +29,8 @@ Coupling and configuration constraints:
 - Private leaves and test suites outside `tests/support/**` set `noEmit: true`
 - Programs extend root `tsconfig.base.json`, and runtime layers join by specifier (`@rasm/uxp`, `@rasm/claude-harness` `tsconfig.base.json`)
 - `@rasm/uxp/tsconfig.base.json` is published and self-contained, extending nothing outside its tarball
-- Package solution configs (`"files": []` and `references`) extend nothing and set `composite` alone, which TS6306 requires of a referenced project, and root `tsconfig.json` extends the base for `@nx/js` solution detection
+- Package solution configs (`"files": []` and `references`) extend nothing and set `composite` alone, which TS6306 requires of a referenced project
+- Root `tsconfig.json` extends the base for `@nx/js` solution detection
 
 ## [02]-[PARALLEL_FLAGS]
 
@@ -82,27 +84,12 @@ Language features and library partitions in workspace builds:
 - `verbatimModuleSyntax: true` enforces explicit `import type` and implies `isolatedModules`
 - `lib: ["esnext"]` declares stage-3 globals target engines can lack (`Iterator.prototype.chunks`, `Promise.allKeyed`)
 
-## [05]-[TYPE_CONSOLIDATION]
+## [05]-[CHECKER_COST]
 
-Derive types from existing declarations and select runtime codecs and constructors for caller behavior:
-
-| [INDEX] | [CONSTRUCT]             | [USE]                                                                             |
-| :-----: | :---------------------- | :-------------------------------------------------------------------------------- |
-|  [01]   | `Schema.Opaque<Self>()` | Named type for an existing schema, without changing its decoded values            |
-|  [02]   | `Schema.Class<Self>`    | Domain records holding getters, methods, or `Equal`/`Hash` value semantics        |
-|  [03]   | `VariantSchema`         | Multi-variant shapes (`select`, `insert`, `update`, `json`) from one table        |
-|  [04]   | `Model.Class<Self>`     | SQL and JSON variant models built on `VariantSchema` (`effect/schema`)            |
-|  [05]   | `Newtype.Newtype<K, A>` | Zero-overhead nominal scalar types with `makeIso`, `makeOrder`, `makeEquivalence` |
-|  [06]   | `Data.TaggedEnum.Value` | Extracts one case of a `Data.TaggedEnum` without repeating field types            |
-
-Type-checker performance and variance mechanics in native Go checking (`relater.go`):
-- `interface` declarations cache member tables by symbol identity, avoiding structural re-expansion on wide intersections
-- `type` aliases inline local shapes; Oxlint sets `consistent-type-definitions: "off"` and bans `Readonly<{ ... }>` wrappers
-- Explicit variance annotations (`in`, `out`, `in out`) on generic types skip structural probing during assignability checks
-- `<const T>` type parameters infer readonly tuples and literal fields at call sites without caller `as const` assertions
-- `NoInfer<T>` blocks an inference site from widening a type parameter constrained by a primary argument (`defaultValue: NoInfer<T>`)
-- `as const satisfies Record<Union, Row>` proves exhaustiveness over a union while keeping literal keys and row types
-- Method syntax inside lookup tables (`run(input: Case): Output`) enables bivariant per-case narrowing; `method-signature-style` stays `"off"`
+Native Go checking (`relater.go`) compares types at a cost each declaration form sets:
+- `interface` declarations cache member tables by symbol identity, where intersections expand structurally at each comparison
+- Variance annotations (`in`, `out`, `in out`) on generic types skip structural probing during assignability checks
+- Method syntax inside lookup tables (`run(input: Case): Output`) compares parameters bivariantly, so `method-signature-style` stays `"off"`
 
 ## [06]-[DECORATORS_VERDICT]
 

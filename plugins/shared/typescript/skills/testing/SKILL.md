@@ -82,11 +82,9 @@ class Ledger extends Context.Service<Ledger>()('test/Ledger', {
                 ),
         };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make);
-}
+}) {}
 
-layer(Ledger.layer, { buildPerTest: true })('Ledger', (it) => {
+layer(Layer.effect(Ledger, Ledger.make), { buildPerTest: true })('Ledger', (it) => {
     it.effect.each([{ total: 0 }, { total: 7 }])(
         'opens at $total and refuses the same key',
         Effect.fnUntraced(function* ({ total }) {

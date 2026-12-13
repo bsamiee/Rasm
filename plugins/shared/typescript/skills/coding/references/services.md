@@ -15,11 +15,13 @@ class Documents extends Context.Service<Documents>()('@app/Documents', {
         const timeout = yield* ReadTimeout;
         return { read: Effect.fn('Documents.read')((id: string) => Effect.timeout(fs.readFileString(`${root}/${id}`), timeout)) };
     }),
-}) {
-    static readonly layer = (root: string) => Layer.effect(this, this.make(root));
-}
+}) {}
+
+const layer = (root: string) => Layer.effect(Documents, Documents.make(root));
 ```
 
+- Layers sit at module level, where bundlers drop them from importers reading the key alone
+- Entries import service modules as namespaces (`documents.layer`)
 - `Context.Service<Self, Shape>()('@pkg/Name')` states the shape where hosts implement it without a shared `make`
 - Callers reach one operation through `Documents.use(({ read }) => read(id))`, `useSync` for a synchronous member
 - `Context.Reference` holds a setting with a default, set for a scope by `Layer.succeed` and for one effect by `Effect.provideService`
@@ -40,7 +42,7 @@ const Settings = Config.all({
     token: Config.Redacted('token'),
     mirror: Config.option(Config.URL('mirror')),
 }).pipe(Config.nested('storage'));
-const DocumentsLive = Layer.unwrap(Effect.map(Settings, ({ root }) => Documents.layer(root)));
+const DocumentsLive = Layer.unwrap(Effect.map(Settings, ({ root }) => layer(root)));
 
 const Environment = ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested('app'), ConfigProvider.constantCase));
 ```
@@ -84,10 +86,10 @@ Requests that pick a graph at runtime share built layers by key:
 ```ts
 import { Effect, LayerMap, LayerRef } from 'effect';
 
-class Tenants extends LayerMap.Service<Tenants>()('@app/Tenants', { lookup: Documents.layer, idleTimeToLive: '5 minutes' }) {}
+class Tenants extends LayerMap.Service<Tenants>()('@app/Tenants', { lookup: layer, idleTimeToLive: '5 minutes' }) {}
 const readFor = (tenant: string, id: string) => Documents.use(({ read }) => read(id)).pipe(Effect.provide(Tenants.get(tenant)));
 
-class Primary extends LayerRef.Service<Primary>()('@app/Primary', { layer: Documents.layer('primary'), idleTimeToLive: '10 minutes' }) {}
+class Primary extends LayerRef.Service<Primary>()('@app/Primary', { layer: layer('primary'), idleTimeToLive: '10 minutes' }) {}
 ```
 
 - `provide` and `provideMerge` take an array too, building its layers concurrently

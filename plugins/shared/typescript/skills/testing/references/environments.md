@@ -33,22 +33,19 @@ class Postgres extends Context.Service<Postgres>()('test/Postgres', {
         const url = Redacted.make(container.getConnectionUri());
         return { url, admin: Context.get(yield* Layer.build(PgClient.layer({ url })), SqlClient.SqlClient) };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make);
-    static readonly database = Layer.unwrap(
-        Effect.gen(function* () {
-            const { url, admin } = yield* Postgres;
-            const database = yield* Effect.sync(() => randomUUID());
-            yield* Effect.acquireRelease(admin`CREATE DATABASE ${admin(database)}`, () =>
-                Effect.orDie(admin`DROP DATABASE ${admin(database)} WITH (FORCE)`),
-            );
-            return PgClient.layer({ url, database });
-        }),
-    );
-}
+}) {}
 
-layer(Postgres.layer, { excludeTestServices: true, concurrent: true })('postgres', (outer) =>
-    outer.layer(Postgres.database, { buildPerTest: true })((it) => {
+const database = Layer.unwrap(
+    Effect.gen(function* () {
+        const { url, admin } = yield* Postgres;
+        const name = yield* Effect.sync(() => randomUUID());
+        yield* Effect.acquireRelease(admin`CREATE DATABASE ${admin(name)}`, () => Effect.orDie(admin`DROP DATABASE ${admin(name)} WITH (FORCE)`));
+        return PgClient.layer({ url, database: name });
+    }),
+);
+
+layer(Layer.effect(Postgres, Postgres.make), { excludeTestServices: true, concurrent: true })('postgres', (outer) =>
+    outer.layer(database, { buildPerTest: true })((it) => {
         it.effect(
             'starts empty',
             Effect.fnUntraced(function* () {

@@ -25,11 +25,9 @@ Atoms hold derived values that components of separate trees read.
 import { Context, Effect, Layer } from 'effect';
 import { Atom } from 'effect/reactivity';
 
-class Rates extends Context.Service<Rates, { readonly find: (currency: string) => Effect.Effect<number> }>()('@app/Rates') {
-    static readonly layer = Layer.succeed(this, { find: () => Effect.succeed(1) });
-}
+class Rates extends Context.Service<Rates, { readonly find: (currency: string) => Effect.Effect<number> }>()('@app/Rates') {}
 
-const Live = Atom.runtime(Rates.layer);
+const Live = Atom.runtime(Layer.succeed(Rates, { find: () => Effect.succeed(1) }));
 
 const rateOf = Atom.family((currency: string) => Live.atom(Rates.use((rates) => rates.find(currency))).pipe(Atom.setIdleTTL('5 minutes')));
 

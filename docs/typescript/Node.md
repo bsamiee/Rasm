@@ -73,22 +73,17 @@ Built-in usage rules:
 
 ## [05]-[FLAGS_AND_DIAGNOSTICS]
 
-Process timeout, configuration, inspector probe mode, and Vitest worker execution:
+Inspector probe mode, source maps, and Vitest worker execution:
 
 | [INDEX] | [FLAG_OR_COMMAND]                                       | [BEHAVIOR]                                                               |
 | :-----: | :------------------------------------------------------ | :----------------------------------------------------------------------- |
-|  [01]   | `--process-timeout=<duration>`                          | Prints active handles after duration (`30s`, `60000ms`), exits `124`     |
-|  [02]   | `--process-timeout-worker-stacks`                       | Includes Worker thread JS stacks when `--process-timeout` triggers       |
-|  [03]   | `--report-on-process-timeout`                           | Writes diagnostic report when `--process-timeout` expires                |
-|  [04]   | `--config-file[=<path>]`                                | Loads flags from JSON, `node.config.json` of the cwd without a path      |
-|  [05]   | `node inspect --probe <file>:<line>[:<col>] --expr <e>` | Non-interactive probe (`--cond`, `--max-hit`, `--json`, `--preview`)     |
-|  [06]   | `--enable-source-maps` / `SourceMap`                    | Lazily decodes ECMA-426 `scopes` and `ranges` for stack-frame resolution |
+|  [01]   | `node inspect --probe <file>:<line>[:<col>] --expr <e>` | Non-interactive probe (`--cond`, `--max-hit`, `--json`, `--preview`)     |
+|  [02]   | `--enable-source-maps` / `SourceMap`                    | Lazily decodes ECMA-426 `scopes` and `ranges` for stack-frame resolution |
 
 Diagnostics rules in workspace runs:
 - Vitest runs `forks` with `isolate: true` by default, and each `vitest.config.ts` is one preset call over `vitestConfig.base` (`mergeConfig`)
 - Root inline projects run `threads` with `isolate: false` unless an `nx`/`@nx/devkit` dependency, `global-setup.ts`, or `vitestIsolate` applies
 - `@rasm/testing/vitest` adds `--process-timeout*` flags to `forks` projects outside benchmarks while inspector mode is off
-- `--config-file` is stable since v26.12 and takes `nodeVersion`, a `configs` array, and the `test`, `watch`, and `permission` namespaces
 - Passing `--config-file` inside `NODE_OPTIONS` fails (`--config-file= is not allowed in NODE_OPTIONS`); pass it as a direct CLI flag
 - `node inspect --probe` attaches to a launched script, `--pid <pid>`, or `--host`/`--port` inspector without pausing in a REPL
 - `module.findSourceMap` (`@rasm/telemetry/logs/record`) maps only modules loaded after `--enable-source-maps` or `module.setSourceMapsSupport(true)`
@@ -100,4 +95,4 @@ Diagnostics rules in workspace runs:
 - `node:ffi`: widens `ArgumentTypeMap['bigint']` to `number | bigint`
 - `node:net`: adds `ListenOptions.fd?: number | undefined` for socket activation
 - `node:zlib`: adds `[Symbol.dispose]()` and `[Symbol.asyncDispose]()` on `ZipFile` for `using` and `Effect.acquireDisposable`
-- Delete the `@types/node` patch once upstream `@types/node` declares all three
+- Delete the `@types/node` patch once upstream `@types/node` declares each bridged member

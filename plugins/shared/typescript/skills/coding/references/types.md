@@ -15,7 +15,6 @@ type Order = Data.TaggedEnum<{
 const Order = Data.taggedEnum<Order>();
 ```
 
-- Types are declared for an invariant, matched cases, or owned operations, and a shape read once stays inline or inferred
 - `Data.TaggedEnum` marks variant fields `readonly`, and collections inside them state it themselves (`ReadonlyArray`, `ReadonlyMap`)
 
 ## [02]-[NOMINAL_TYPES]
@@ -62,9 +61,55 @@ const cursor = <A>(page: Page<A>) => Page.$match(page, { Empty: () => Option.non
 
 - `Data.taggedEnum<Data.TaggedEnum<{ … }>>()` holds the case map inline when no signature names the union
 - `Data.taggedEnum` returns a proxy without enumerable own keys, so spreads and `Object.assign` copy nothing from it
-- `Data.Class` and `Data.TaggedClass` serve in-memory values with methods, as `Equal.equals` compares plain records and tagged cases by content too
 
-## [04]-[DERIVATION]
+## [04]-[CONCEPT_CLASSES]
+
+Concepts with operations are one `Data.Class` built once from its source, holding parsed state and position, so members read what they need from the instance:
+
+```ts
+import { Data, String, pipe } from 'effect';
+
+interface Node {
+    readonly value: string;
+    readonly offset: number;
+    assign(fields: { readonly value: string }): void;
+}
+
+class Parsed extends Data.Class<{ readonly node: Node; readonly source: string; readonly parts: ReadonlyArray<string> }> {
+    static readonly #held = new WeakMap<Node, Map<string, Parsed>>();
+
+    static of(node: Node) {
+        return Parsed.#held
+            .getOrInsertComputed(node, () => new Map())
+            .getOrInsertComputed(node.value, (source) => new Parsed({ node, source, parts: source.split(' ') }));
+    }
+
+    get words() {
+        return this.parts.filter(String.isNonEmpty);
+    }
+
+    at(start: number, end: number) {
+        return { start: this.node.offset + start, end: this.node.offset + end };
+    }
+
+    fix(start: number, end: number, text: string) {
+        return () =>
+            pipe(this.node.value, (current) =>
+                pipe(current.length - this.source.length, (shift) =>
+                    this.node.assign({ value: `${current.slice(0, start + shift)}${text}${current.slice(end + shift)}` }),
+                ),
+            );
+    }
+}
+```
+
+- Constructors own the cache of what they build, keyed by the source object, then by its text, so one entry serves every view and an edit parses again
+- Getters read derived views comparable by content, and members returning a function, effect, or layer are methods, as `Equal` reads every getter
+- `at` and `fix` add the offset the instance holds, so callers pass a local span alone
+- Fix closures take their span at report time and shift it by the length change of earlier fixes to the node, so those fixes compose
+- `Data.Class` and `Data.TaggedClass` compare by content under `Equal.equals`, as plain records and tagged cases do
+
+## [05]-[DERIVATION]
 
 Types derive from the declaration owning them:
 
@@ -81,7 +126,7 @@ Types derive from the declaration owning them:
 - Typed host values take the host's own type, indexed where it nests (`NonNullable<RegExpExecArray['groups']>`)
 - Untyped host objects take an interface of the members called, refined once at the boundary
 
-## [05]-[VARIANCE_AND_GENERICS]
+## [06]-[VARIANCE_AND_GENERICS]
 
 Type parameters state how a container uses its type, which argument fixes inference, and how each key's type maps:
 

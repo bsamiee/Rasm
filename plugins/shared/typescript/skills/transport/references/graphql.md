@@ -56,9 +56,9 @@ class Orders extends Context.Service<Orders>()('@app/Orders', {
             }),
         ),
     ),
-}) {
-    static readonly layer = Layer.effect(this, this.make);
-}
+}) {}
+
+const layer = Layer.effect(Orders, Orders.make);
 ```
 
 - `findById` batches concurrent reads into one request and matches answers by key, `ordered` by position, and `aliased` by one alias per call

@@ -74,17 +74,17 @@ const fee = Payment.match({
 
 Conditionals fitting a row take its member, `Match` joins arms of different types, and every other choice is one ternary returning each value its test decides, a guard around its whole `??` chain:
 
-| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                               |
-| :-----: | :----------------------------------------- | :----------------------------------------------------------------------------------------- |
-|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`                     |
-|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                            |
-|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `owner.f?.(x) ?? z`, or `Option.fromNullishOr` once a filter follows  |
-|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | Spread `Array.fromNullishOr(x)`, `Struct.pick(owner, ['x'])`, or `Record.getSomes({ x })`  |
-|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate(x, test)`, a ternary where the test takes no `x`                     |
-|  [06]   | `x === y ? Option.none() : Option.some(x)` | `Option.liftPredicate(x, (v) => v !== y)`                                                  |
-|  [07]   | `switch` on a literal, flag naming a mode  | Module-level table keyed by the case, `keyof typeof Table` its union, nested for key pairs |
-|  [08]   | Literal or flag tested at a second site    | One row per case holding what each site reads (`const { a, b } = Table[key]`)              |
-|  [09]   | Effect run or refused on a test            | `test ? run : Effect.void`, `Effect.when` for an effect test, `Effect.filterOrFail`        |
+| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                              |
+| :-----: | :----------------------------------------- | :---------------------------------------------------------------------------------------- |
+|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`                    |
+|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                           |
+|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `owner.f?.(x) ?? z`, or `Option.fromNullishOr` once a filter follows |
+|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | Spread `Array.fromNullishOr(x)`, `Struct.pick(owner, ['x'])`, or `Record.getSomes({ x })` |
+|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate(x, test)`, a ternary where the test takes no `x`                    |
+|  [06]   | `x === y ? Option.none() : Option.some(x)` | `Option.liftPredicate(x, (v) => v !== y)`                                                 |
+|  [07]   | `switch` on a literal, flag naming a mode  | Table keyed by the case for values, one tagged case per arm differing in work             |
+|  [08]   | Literal or flag tested at a second site    | One row per case holding what each site reads (`const { a, b } = Table[key]`)             |
+|  [09]   | Effect run or refused on a test            | `test ? run : Effect.void`, `Effect.when` for an effect test, `Effect.filterOrFail`       |
 
 ## [04]-[ITERATION]
 
@@ -102,8 +102,9 @@ Each loop shape has one member that threads its state or ends it:
 |  [08]   | Rule returning `Result`       | `Array.filterMap` over a `Filter` or `Result` step (`fromPredicateOption`, `Result.liftPredicate`)    |
 |  [09]   | One append per event          | `Chunk.append`, read once by `Chunk.toReadonlyArray`, as an array append copies the list              |
 |  [10]   | Tokens of delimited text      | `text.replaceAll(Item, rewrite)` or `matchAll`, one pattern matching an item with its escapes         |
-|  [11]   | Effect per element            | `Effect.forEach`, `Stream.mapEffect`, each with `concurrency`                                         |
-|  [12]   | Effect until a condition      | `Effect.repeat` with `until` or a `Schedule`                                                          |
+|  [11]   | Groups between delimiters     | Delimiter indices zipped into bounds (`Array.zip([-1, ...cuts], [...cuts, n])`), each `slice`d        |
+|  [12]   | Effect per element            | `Effect.forEach`, `Stream.mapEffect`, each with `concurrency`                                         |
+|  [13]   | Effect until a condition      | `Effect.repeat` with `until` or a `Schedule`                                                          |
 
 ```ts
 const extent = UndefinedOr.makeReducer(Struct.makeCombiner({ low: Number.ReducerMin, high: Number.ReducerMax, total: Number.ReducerSum }));
@@ -115,6 +116,7 @@ const fold = <A, B>(algebra: { readonly Leaf: (value: A) => B; readonly Node: (k
 - `extent.combineAll` over one `{ low, high, total }` per entry folds once, and empty input yields `undefined` in place of `Infinity`
 - `fold` holds the recursion once, so each tree operation is an algebra of `Leaf` and `Node` arms (`fold({ Leaf: identity, Node: Number.sumAll })`)
 - Trees deeper than the call stack fold with the algebra lifted into `Effect` and children through `Effect.forEach`, as the fiber holds each level
+- Raw text splits through its package's list parser, and items the package already parsed (function arguments) split at their delimiter indices
 
 ## [05]-[FAILURE]
 
@@ -196,19 +198,10 @@ const parse = <K extends keyof typeof Formats>(raw: string, format: K) => Schema
 
 Each smell beside its rebuild:
 
-| [INDEX] | [SMELL]                                                        | [REBUILD]                                                               |
-| :-----: | :------------------------------------------------------------- | :---------------------------------------------------------------------- |
-|  [01]   | `readonly key?: T \| undefined` on a data record               | `Schema.optionalKey`, while option records accept forwarded `undefined` |
-|  [02]   | Flag or discriminant beside fields it restates or governs      | One `TaggedUnion` case per state, or a test on the value it restates    |
-|  [03]   | Alias of a named type, class beside a schema or around a field | Named type at its use, one `Schema.Opaque`, or a `Newtype` for an id    |
-|  [04]   | `Raw` or `Patch` copy of an owner, fields copied one by one    | `mapFields` on schemas, `Struct.pick`, rest, or `{ ...owner, key }`     |
-|  [05]   | String compared, split, or reparsed to choose behavior         | Owner's union, `Schema.TemplateLiteralParser`, `exec` named groups      |
-|  [06]   | Getter returning a fresh value on a data class                 | Method, or `Schema.extendTo` field, as `Equal` and `Hash` read getters  |
-|  [07]   | `Option.isSome(o) ? f(o.value) : b`, nested `Option.match`     | One `Option.match` over `Option.all({ a, b })`, or `Option.gen`         |
-|  [08]   | Readiness flag or `Deferred` tested in every handler           | Opening step run to its result before the loop starts                   |
-|  [09]   | `find`, `indexOf`, `includes` per item, `Schema.Literals` test | `ReadonlyMap` or `ReadonlySet`, `Array.difference`, `Function.memoize`  |
-|  [10]   | Matcher, `Schema.is`, `decode*`, `RegExp`, or set per call     | Bind at module or init scope, per-call values as `Match.fn` arguments   |
-|  [11]   | `Option` match with `Function.constVoid` in `void` callbacks   | Pure fold reported once at boundary, or predicate on shared adapter     |
-|  [12]   | `Option.filter(o, () => flag)`, predicate ignoring its input   | Ternary on the flag (`flag ? o : Option.none()`)                        |
-|  [13]   | Case without fields or constant built again per arm or call    | One module value read by every arm                                      |
-|  [14]   | Field computed for every caller and dropped by one             | Operation without the field, callers needing it composing its step      |
+| [INDEX] | [SMELL]                                                        | [REBUILD]                                                              |
+| :-----: | :------------------------------------------------------------- | :--------------------------------------------------------------------- |
+|  [01]   | Readiness flag or `Deferred` tested in every handler           | Opening step run to its result before the loop starts                  |
+|  [02]   | `find`, `indexOf`, `includes` per item, `Schema.Literals` test | `ReadonlyMap` or `ReadonlySet`, `Array.difference`, `Function.memoize` |
+|  [03]   | `Option.filter(o, () => flag)`, predicate ignoring its input   | Ternary on the flag (`flag ? o : Option.none()`)                       |
+|  [04]   | Case without fields or constant built again per arm or call    | One module value read by every arm                                     |
+|  [05]   | Field computed for every caller and dropped by one             | Operation without the field, callers needing it composing its step     |

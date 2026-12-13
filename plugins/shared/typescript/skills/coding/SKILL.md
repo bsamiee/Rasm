@@ -25,30 +25,31 @@ Modules are designed and rebuilt in dependency order:
 3. Write branches and transforms as total expressions (`flow`, `Match`, `Filter`, `Option`, `Result`)
 4. Return expected failures as `Schema.TaggedError` reason unions, and keep defects for violated invariants
 5. Hold resources and external dependencies behind `Context.Service`, `Scope`, and `Layer`, run once at the entry point
-6. Export one class, service, schema, or record per module
+6. Export one concept per module, its operations members of its type
 
 ## [02]-[BASELINE]
 
 Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, and `noUncheckedIndexedAccess`, and each pattern below has one rebuild:
 
-| [INDEX] | [ANTI_PATTERN]                                             | [REBUILD]                                                             |
-| :-----: | :--------------------------------------------------------- | :-------------------------------------------------------------------- |
-|  [01]   | Alias of a named, generic, function, or record schema type | Type at its use, a record named by `Schema.Opaque` or `Schema.Class`  |
-|  [02]   | DTO, `Input`, or `Patch` copy of an owner                  | `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map`        |
-|  [03]   | Paired booleans, or a tag beside optional fields           | One `Schema.TaggedUnion` case per state with its own fields           |
-|  [04]   | `key?: T \| undefined`                                     | `Schema.optionalKey`, or a case where absence names a state           |
-|  [05]   | `as unknown as T`, `any`, `!`                              | Decoder, refinement, or signature that proves the type                |
-|  [06]   | String compared, split, or reparsed to choose behavior     | Owner's union or `Schema.TemplateLiteralParser`, decoded once         |
-|  [07]   | `switch`, `if` chain, or a literal tested at a second site | One table row per case read at each site, or `Match.tagsExhaustive`   |
-|  [08]   | Flag parameter                                             | Case of the input union, or the differing step passed as a function   |
-|  [09]   | `Option.isSome(x) ? f(x.value) : z`                        | `Option.match`, `Option.map`, or `Option.all` of both                 |
-|  [10]   | `Option` match with `Function.constVoid` callback          | Pure fold reported once at boundary, or predicate on shared adapter   |
-|  [11]   | Matcher, `Schema.is`, `decode*`, `RegExp`, or set per call | Bind at module or init scope, per-call values as `Match.fn` arguments |
-|  [12]   | `for` and `while` loops, `.push`                           | Member naming the loop shape                                          |
-|  [13]   | `Readonly<{ … }>`                                          | `readonly` on each property                                           |
-|  [14]   | `Effect.acquireUseRelease` around known steps              | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`  |
-|  [15]   | `Effect.runSync` inside a library                          | Returned `Effect`, run at the entry point                             |
-|  [16]   | Utility module with many exports, `X as Y` rename          | One export per concept with its operations as members, imported as is |
+| [INDEX] | [ANTI_PATTERN]                                               | [REBUILD]                                                                |
+| :-----: | :----------------------------------------------------------- | :----------------------------------------------------------------------- |
+|  [01]   | `type` for a record or function, class around a field        | Type inferred or stated at its use, class owning its operations          |
+|  [02]   | DTO, `Input`, or `Patch` copy of an owner                    | `mapFields` with `Struct.pick`, `omit`, or `map`, rest, or spread        |
+|  [03]   | String `kind`, paired or restating flags, placeholder rows   | One tagged case per variant with the options it reads, or a test on data |
+|  [04]   | `key?: T \| undefined` on a data record                      | `Schema.optionalKey`, or a case where absence names a state              |
+|  [05]   | `as unknown as T`, `any`, `!`                                | Decoder, refinement, or signature that proves the type                   |
+|  [06]   | String compared, split, or reparsed to choose behavior       | Owner's union, `Schema.TemplateLiteralParser`, `exec` named groups       |
+|  [07]   | `switch`, `if` chain, or a literal tested at a second site   | One table row per case read at each site, or `Match.tagsExhaustive`      |
+|  [08]   | Flag parameter                                               | Case of the input union, or the differing step passed as a function      |
+|  [09]   | Dispatcher over optional `on*` callbacks or guard ternaries  | `Match.type<U>()`, `Match.when(guard, f)` per case, `Match.orElse`       |
+|  [10]   | `Option.isSome(x) ? f(x.value) : z`, nested `Option.match`   | `Option.match`, `Option.map`, `Option.all` of both, or `Option.gen`      |
+|  [11]   | `Option` match with `Function.constVoid` callback            | Pure fold reported once at boundary, or predicate on shared adapter      |
+|  [12]   | Matcher, `Schema.is`, `decode*`, `RegExp`, or set per call   | Bind at module or init scope, per-call values as `Match.fn` arguments    |
+|  [13]   | Fold threading a buffer, `for`, `while`, `.push`             | Member naming the loop shape                                             |
+|  [14]   | `Effect.acquireUseRelease` around known steps                | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`     |
+|  [15]   | `Effect.runSync` inside a library                            | Returned `Effect`, run at the entry point                                |
+|  [16]   | Object of unrelated functions as one export, `X as Y` rename | Module per concept exporting its type with operations as members         |
+|  [17]   | Module-level cache, `WeakMap`, or hand-built memo helper     | Cache held by the constructor or service `make` building the values      |
 
 ## [03]-[CONTROL_FLOW]
 
@@ -81,11 +82,13 @@ Absence, failure, and termination each have a type in the signature:
 ## [05]-[MODULES]
 
 Module boundaries stay flat, erasable, and free of side effects:
+- Modules hold one concept and export it by its declared name: a type with its operations as members, a service beside its `layer`, or a schema
+- Members serve views more than one caller reads, and a step read by one caller stays inside it
 - Imports name members of `effect` and platform package roots (`import { Effect } from 'effect'`)
 - Workspace packages expose no `.` entry or barrel, so importers name a module subpath (`@scope/vite/checks`)
 - Files of one package import each other through `#/<path>` subpath imports
 - Node-only members of a package other hosts load sit in `<concept>.node.ts`, exported as `./<concept>.node`
-- Evaluation declares values alone, and IO, caches, and host listener sets start inside a service's `make`
+- Evaluation declares values alone, and IO and host listener sets start inside a service's `make`
 - Erasable declarations: unions and `const` records for enums, modules for namespaces, class fields for parameter properties
 - Shared modules take product facts, schemas, and paths as arguments
 

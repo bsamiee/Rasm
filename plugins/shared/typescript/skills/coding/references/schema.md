@@ -20,8 +20,7 @@ class Invoice extends Schema.Opaque<Invoice, { readonly Invoice: unique symbol }
 ```
 
 - `Schema.Opaque` stays structural until its brand argument holds a `unique symbol` key, then only `make` and decoders produce the type
-- `Schema.Class` and `Schema.TaggedClass` construct instances for values read by method or `instanceof`
-- Derived values on a class are methods, as `Equal.equals` and `Hash.hash` evaluate every getter of its prototype
+- `Schema.Class` and `Schema.TaggedClass` construct instances for values read by member or `instanceof`
 - `Base.extend<Self>('Sub')({ … })` gives a subclass its own `Type`, `{}` adding methods alone, while plain `extends Base` decodes to `Base`
 
 ## [02]-[MODELS_AND_VARIANTS]

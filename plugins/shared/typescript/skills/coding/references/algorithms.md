@@ -111,7 +111,6 @@ Foreign trees that hold no parent get their links from one lazy walk, and a `Map
 import { Array, Option } from 'effect';
 
 interface Node {
-    readonly kind: string;
     readonly children: ReadonlyArray<Node>;
 }
 const links = (node: Node): IteratorObject<readonly [child: Node, parent: Node]> =>
@@ -122,6 +121,8 @@ const ancestors = (parents: ReadonlyMap<Node, Node>) => (node: Node) =>
 ```
 
 - `new Map(links(root))` indexes a tree, and `Array.reduceRight` over the same links derives facts from the leaves up
+- Collections over a foreign tree take a visit returning `{ emit, recurse }` per node, joined by `flatMap` over children while `recurse` holds
+- Package walkers stopping on a `false` return serve walks that collect nothing
 - Trees deeper than the call stack fold into `Effect` with children through `Effect.forEach`, as the fiber holds each level
 - `Array.mapAccum` threads an environment through child lists as `(state, node) => [next, value]`
 - `HashSet` of visited names stops recursive name resolution at a cycle, which becomes a refusal
@@ -142,12 +143,7 @@ const converge = <S>(initial: S, step: (state: S) => S) =>
         Iterable.reduce(initial, Function.SK),
     );
 
-interface Edit {
-    readonly start: number;
-    readonly end: number;
-    readonly text: string;
-}
-const splice = (source: string, edits: ReadonlyArray<Edit>) =>
+const splice = (source: string, edits: ReadonlyArray<{ readonly start: number; readonly end: number; readonly text: string }>) =>
     pipe(Array.sort(edits, Order.Struct({ start: Number.Order, end: Number.Order })), (sorted) =>
         Option.match(
             Array.findFirst(Array.window(sorted, 2), ([left, right]) => right.start < left.end),

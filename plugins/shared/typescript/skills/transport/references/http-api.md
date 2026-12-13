@@ -64,13 +64,13 @@ class Authorization extends HttpApiMiddleware.Service<Authorization, { provides:
     error: Unauthorized.pipe(HttpApiSchema.status('Unauthorized')),
     requiredForClient: true,
     security: { bearer: HttpApiSecurity.bearer },
-}) {
-    static readonly layer = (verify: (token: Redacted.Redacted) => Effect.Effect<Caller['Service'], Unauthorized>) =>
-        Layer.succeed(this, {
-            bearer: (handled, { credential }) => Effect.provideServiceEffect(handled, Caller, verify(credential)),
-        });
-    static readonly client = (token: Effect.Effect<Redacted.Redacted>) => HttpApiMiddleware.layerClientSecurity(this, 'bearer', token);
-}
+}) {}
+
+const layer = (verify: (token: Redacted.Redacted) => Effect.Effect<Caller['Service'], Unauthorized>) =>
+    Layer.succeed(Authorization, {
+        bearer: (handled, { credential }) => Effect.provideServiceEffect(handled, Caller, verify(credential)),
+    });
+const layerClient = (token: Effect.Effect<Redacted.Redacted>) => HttpApiMiddleware.layerClientSecurity(Authorization, 'bearer', token);
 ```
 
 `verify` checks a token and returns its subject:
@@ -102,9 +102,9 @@ const CatalogRoutes = Layer.mergeAll(Layer.provide(HttpApiBuilder.layer(CatalogA
 
 class Catalog extends Context.Service<Catalog>()('@app/Catalog', {
     make: HttpApiClient.make(CatalogApi, { baseUrl: 'https://catalog.example' }),
-}) {
-    static readonly layer = Layer.effect(this, this.make);
-}
+}) {}
+
+const CatalogClient = Layer.effect(Catalog, Catalog.make);
 ```
 
 - `HttpRouter.serve(CatalogRoutes)` hosts the routes
