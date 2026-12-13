@@ -261,8 +261,8 @@ internal static partial class Layouts {
 
     private static LayoutNode Flexed(AvailableSpace available, View.Flex flex) {
         Seq<(LayoutNode Child, int Line)> placed = ((flex.Wraps, available.Along == flex.Axis, flex.Axis == PhysicalAxis.Vertical) switch {
-            (false, true, _) => Seq<Seq<LayoutNode>>(Along(available, available.Layout.Members)),
-            (false, false, _) or (true, false, true) => Seq<Seq<LayoutNode>>(Across(available, available.Layout.Members, flex.Baseline)),
+            (false, true, _) => Seq(Along(available, available.Layout.Members)),
+            (false, false, _) or (true, false, true) => Seq(Across(available, available.Layout.Members, flex.Baseline)),
             (true, true, var upright) => Stacked(available.Layout, flex).Map(line => Along(available, upright
                 ? line.Members.Map(child => Aligned(available with { Along = flex.Axis.Cross }, child, line.Start, line.Extent, child.View.Align.Of(flex.Axis.Cross)))
                 : line.Members)),
