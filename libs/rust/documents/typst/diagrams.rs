@@ -7,7 +7,7 @@ use itertools::Itertools as _;
 use merman::svg::export::{NativeFontContext, NativeFontLimits};
 use merman::{OperationControl, RenderError, RenderEvidence, RenderOutput, RenderRequest, Renderer, SvgOutput, SvgRequest};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rayon::iter::{Either, IntoParallelIterator, IntoParallelRefIterator as _, ParallelIterator, walk_tree_prefix};
+use rayon::iter::{Either, IntoParallelIterator, ParallelIterator, walk_tree_prefix};
 use typst::diag::Warned;
 use typst::foundations::{Bytes, Output, Repr as _};
 use typst::syntax::ast::{Raw, Text};
@@ -107,7 +107,7 @@ where
         F: DerefMut<Target = FileStore<Files>> + Send + Sync,
     {
         let settled = |files: &Files, refused: &HashMap<FileId, RenderError>, id: FileId| files.diagrams.contains_key(&id) || refused.contains_key(&id);
-        let pending = current.par_iter().filter(|&(&id, _)| !settled(project.files.loader(), &failures, id)).map(|(&id, text)| (id, text.as_str()));
+        let pending = current.iter().filter(|&(&id, _)| !settled(project.files.loader(), &failures, id)).map(|(&id, text)| (id, text.as_str())).collect::<Vec<_>>();
         let ((images, reports), refused): ((Vec<_>, Vec<_>), Vec<_>) = svg(renderer, request, control, pending).partition_map(|(id, result)| match result.map(SvgOutput::into_parts) {
             Ok((svg, report)) => Either::Left(((id, Bytes::from_string(svg)), (id, report))),
             Err(source) => Either::Right((id, source)),

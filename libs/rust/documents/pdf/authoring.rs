@@ -169,7 +169,11 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
     measurement::write(&mut structure, sheets.clone())?;
     navigation::write(&mut structure, &options.navigation)?;
     let identifiers = structure.page_iter().collect::<Vec<_>>();
-    iter::zip(identifiers, sheets).try_for_each(|(identifier, sheet)| crate::write_fields(&mut structure, &options.application, identifier, &sheet.fields, options.created.timestamp()))?;
+    iter::zip(identifiers, sheets).try_for_each(|(identifier, sheet)| {
+        crate::edited_fields(&structure, structure.get_dictionary(identifier)?, &options.application, &sheet.fields, options.created.timestamp())?
+            .map(|edited| structure.get_dictionary_mut(identifier).map(|dictionary| *dictionary = edited))
+            .transpose().map(|_| ())
+    })?;
     let document = crate::saved(structure)?;
     match &options.standards.press {
         None => Ok(document),

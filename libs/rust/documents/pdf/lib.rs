@@ -18,7 +18,6 @@ use core::num::NonZero;
 use core::str::Utf8Error;
 use core::{fmt, iter};
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 use std::error::Report;
 use std::sync::Arc;
 
@@ -320,37 +319,35 @@ where
         .collect::<Validated<Vec<_>, _>>()
         .ok()
         .map_err(PdfError::Refused)?;
-    let application = application.as_bytes();
-    let stamp = LazyCell::new(|| Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string()));
     let changed = placed.into_iter().try_fold(BTreeMap::<ObjectId, Dictionary>::new(), |mut changed, (page, fields)| {
         let reference = Object::Reference(page);
         let (resolved, original) = prior.dereference(&reference)?;
         let id = resolved.unwrap_or(page);
-        let sheet = match changed.entry(id) {
-            Entry::Occupied(held) => held.into_mut(),
-            Entry::Vacant(vacant) => vacant.insert(original.as_dict()?.clone()),
-        };
-        let mut pieces = nested(&prior, sheet, &[PIECE_INFO])?.cloned().unwrap_or_default();
-        let fields = fields.borrow();
-        let written =
-            (!fields.is_empty()).then(|| dictionary! { LAST_MODIFIED => stamp.clone(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() });
-        match (pieces.has(application), written) {
-            (false, None) => (),
-            (_, written) => {
-                match written {
-                    Some(written) => pieces.set(application, written),
-                    None => _ = pieces.remove(application),
-                }
-                match pieces.is_empty() {
-                    true => _ = sheet.remove(PIECE_INFO),
-                    false => sheet.set(PIECE_INFO, pieces),
-                }
-                sheet.set(LAST_MODIFIED, stamp.clone());
-            }
-        }
+        let sheet = changed.get(&id).map_or_else(|| original.as_dict(), Ok)?;
+        changed.extend(edited_fields(&prior, sheet, application, fields.borrow(), modified)?.map(|sheet| (id, sheet)));
         Ok::<_, lopdf::Error>(changed)
     })?;
     revised(document, prior, changed.into_iter().map(|(id, sheet)| (id, Object::Dictionary(sheet))))
+}
+
+fn edited_fields(structure: &lopdf::Document, sheet: &Dictionary, application: &str, fields: &BTreeMap<Arc<str>, Arc<str>>, modified: Timestamp) -> Result<Option<Dictionary>, lopdf::Error> {
+    let application = application.as_bytes();
+    let pieces = nested(structure, sheet, &[PIECE_INFO])?;
+    Ok((!fields.is_empty() || pieces.is_some_and(|pieces| pieces.has(application))).then(|| {
+        let mut pieces = pieces.cloned().unwrap_or_default();
+        let stamp = Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
+        match fields.is_empty() {
+            true => _ = pieces.remove(application),
+            false => pieces.set(application, dictionary! { LAST_MODIFIED => stamp.clone(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() }),
+        }
+        let mut updated = sheet.clone();
+        match pieces.is_empty() {
+            true => _ = updated.remove(PIECE_INFO),
+            false => updated.set(PIECE_INFO, pieces),
+        }
+        updated.set(LAST_MODIFIED, stamp);
+        updated
+    }))
 }
 
 fn structure(document: &Document) -> Result<lopdf::Document, PdfError> {

@@ -173,7 +173,7 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
             Option.flatMap(({ nodes }) =>
                 Option.all(
                     nodes.map((selector) =>
-                        Option.fromNullishOr(selector.last).pipe(Option.flatMap((last) => Array.findFirst(Selector.compound(last), (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none())))),
+                        Option.fromNullishOr(selector.last).pipe(Option.flatMap((last) => Array.findFirst(Selector.compound(last), (node) => (selectorParser.isPseudo(node) && Selector.pseudoName(node) === ':dir' ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none())))),
                     ),
                 ),
             ),
