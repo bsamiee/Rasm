@@ -223,7 +223,7 @@ describe('@rasm/nx-blender project inference', () => {
             dependsOn: [{ projects: ['directory:products/apps/blender/darkroom'], target: 'pack' }],
         });
         expect(mirrored?.targets?.['test-host']?.options).toMatchObject({ mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' });
-        expect({ mirrored: mirrored?.targets?.['test-host']?.configurations?.['ui'], extension: graph.nodes['rasm-blender-bench']?.data.targets?.['bench']?.configurations?.['viewport'] }).toStrictEqual({ mirrored: undefined, extension: undefined });
+        expect([mirrored?.targets?.['test-host']?.configurations?.['ui'], graph.nodes['rasm-blender-bench']?.data.targets?.['bench']?.configurations?.['viewport']]).toStrictEqual([undefined, undefined]);
         expect(explicit?.targets?.['test-host']).toMatchObject({
             options: { mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' },
             configurations: { ui: { mode: 'ui' } },

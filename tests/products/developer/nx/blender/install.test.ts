@@ -4,7 +4,7 @@ import { arch, platform } from 'node:process';
 import blender from '@rasm/nx-blender';
 import { install } from '@rasm/nx-blender/executors/install/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Record, Schema, Stream } from 'effect';
+import { Effect, type Record, Schema, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 import { describe, expect, vi } from 'vitest';
 
