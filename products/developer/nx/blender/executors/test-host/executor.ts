@@ -20,6 +20,7 @@ const MODES = {
     viewport: { glob: 'bench_*.py', group: 'bench', benchmark: true },
 } as const;
 const GPU_AUTO: Record.ReadonlyRecord<string, 'metal' | 'vulkan'> = { darwin: 'metal', linux: 'vulkan' };
+const TIMED = ['-m', 'not (limit_memory or limit_leaks or limit_leaked_objects)', '--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -77,7 +78,7 @@ const testHost = executor(
         const report = path.join(artifacts, 'pytest.xml');
         const verdict = path.join(artifacts, 'session-exit.json');
         const benchmarkJson = path.join(artifacts, 'benchmark.json');
-        const benchmarkArgs = spec.benchmark ? ['-o', 'python_files=bench_*.py', '--benchmark-save-data', '--benchmark-json', benchmarkJson, ...(smoke === true ? ['--benchmark-disable'] : [])] : [];
+        const benchmarkArgs = spec.benchmark ? ['-o', 'python_files=bench_*.py', '--benchmark-json', benchmarkJson, ...(timed ? TIMED : ['--benchmark-disable'])] : [];
         yield* run(
             [
                 'uv',

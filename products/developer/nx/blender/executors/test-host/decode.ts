@@ -27,7 +27,14 @@ const CYCLES_METRICS = {
 
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Counter = Schema.NullOr(NonNegative).pipe(Schema.optionalKey);
-const SessionVerdictJson = Schema.fromJsonString(Schema.Struct({ ...Record.map(SESSION_METRICS, () => Counter), pcore_ratio: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })).pipe(Schema.NullOr, Schema.optionalKey) }));
+const SessionVerdictJson = Schema.fromJsonString(
+    Schema.Struct({
+        ...Record.map(SESSION_METRICS, () => Counter),
+        pcore_ratio: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })).pipe(Schema.NullOr, Schema.optionalKey),
+        blender_version: Schema.NonEmptyString,
+        blender_build_hash: Schema.NonEmptyString,
+    }),
+);
 const MetricsJson = Schema.fromJsonString(Schema.Struct({ cycles_log: Schema.Array(Schema.Struct(Record.map(CYCLES_METRICS, () => Counter))) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -54,7 +61,13 @@ const decodeBlenderBenchmark = Effect.fnUntraced(function* ({ benchmarkText, ver
     return yield* Schema.decodeEffect(Suite)({
         ecosystem: 'blender',
         suite: suiteName,
-        host: { platform, arch, ...(gpu !== undefined && { gpu }), ...(Predicate.isNotNullish(verdict.pcore_ratio) && { pCoreRatio: verdict.pcore_ratio }) },
+        host: {
+            platform,
+            arch,
+            ...(gpu !== undefined && { gpu }),
+            ...(Predicate.isNotNullish(verdict.pcore_ratio) && { pCoreRatio: verdict.pcore_ratio }),
+            runtimeFlags: [`blender_version=${verdict.blender_version}`, `blender_build_hash=${verdict.blender_build_hash}`],
+        },
         benchmarks: [...entries, ...(Record.isEmptyRecord(sessionMetrics) ? [] : [{ name: '__session__', metrics: sessionMetrics }])],
     }).pipe(Effect.mapError(undecodable));
 });
