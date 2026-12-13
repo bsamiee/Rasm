@@ -58,17 +58,16 @@ impl Pty {
                 let wait = deadline.saturating_duration_since(Instant::now());
                 (!wait.is_zero()).ok_or_else(|| stalled(io::ErrorKind::TimedOut, self.screen()))?;
                 let mut descriptors = [PollFd::new(self.master.as_fd(), PollFlags::POLLIN)];
-                match poll(&mut descriptors, PollTimeout::try_from(wait).map_err(io::Error::other)?)? {
-                    0 => Ok(()),
-                    _ => {
-                        let mut bytes = [0; 4096];
-                        match self.master.read(&mut bytes)? {
-                            0 => Err(stalled(io::ErrorKind::UnexpectedEof, self.screen())),
-                            size => {
-                                self.transcript.extend_from_slice(&bytes[..size]);
-                                self.parser.process(&bytes[..size]);
-                                Ok(())
-                            }
+                if poll(&mut descriptors, PollTimeout::try_from(wait).map_err(io::Error::other)?)? == 0 {
+                    Ok(())
+                } else {
+                    let mut bytes = [0; 4096];
+                    match self.master.read(&mut bytes)? {
+                        0 => Err(stalled(io::ErrorKind::UnexpectedEof, self.screen())),
+                        size => {
+                            self.transcript.extend_from_slice(&bytes[..size]);
+                            self.parser.process(&bytes[..size]);
+                            Ok(())
                         }
                     }
                 }
@@ -276,7 +275,7 @@ async fn history_retains_the_most_recent_records_in_order() -> io::Result<()> {
     pty.send(b"q")?;
     let output = pty.finished().await?;
     assert_eq!(output.status.code(), Some(0));
-    let expected = (45..300).map(|index| format!("history-{index:03}")).chain(core::iter::once("held-session-record".to_owned())).collect::<Vec<_>>();
+    let expected = (45..300).map(|index| format!("history-{index:03}")).chain(iter::once("held-session-record".to_owned())).collect::<Vec<_>>();
     assert_eq!(bodies(&output)?, expected);
     Ok(())
 }
