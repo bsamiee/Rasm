@@ -166,7 +166,7 @@ describe('typescript', () => {
                 plugin: { projectFiles: [] },
             },
             files: {
-                'tsconfig.base.json': { compilerOptions: { types: [] } },
+                'tsconfig.base.json': {},
                 'package.json': { name: 'rasm', description: 'Workspace root', type: 'module', scripts: { prepare: 'true' } },
                 'libs/typescript/web/routing/project.json': {},
                 'libs/typescript/web/routing/package.json': {
