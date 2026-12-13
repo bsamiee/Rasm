@@ -31,7 +31,7 @@ const plugin = Plugin({
             const root = posix.dirname(file);
             const name = context.readProjectName(root, id);
             const outputPath = context.resolveOutput(context.options.outputPath, root, name);
-            const build = context.targetGlob('build');
+            const build = context.targetName('build');
             const built = [build, `^${build}`];
             return {
                 projects: {
