@@ -96,7 +96,8 @@ Checker ownership and marker rules:
 mypy and refurb configuration:
 - `disable_error_code` names `import-not-found` rather than parent `import`, leaving `import-untyped` active
 - `@rasm/nx-python` checks a physical package from its parent so mypy and refurb resolve its package root
-- `refurb` passes `--explicit-package-bases --namespace-packages` and runs mypy in fine-grained mode, keeping its build cache in `.cache/refurb` apart from mypy's `.cache/mypy`
+- `refurb` passes `--explicit-package-bases --namespace-packages` and runs mypy in fine-grained mode
+- `@rasm/nx-python` sets refurb's `MYPY_CACHE_DIR` to `.cache/refurb`, apart from mypy's `.cache/mypy`, as refurb replaces `[tool.refurb] mypy_args` with any arguments after `--`
 - `[tool.mypy] num_workers = "auto"` runs mypy in parallel, and `[tool.refurb] mypy_args = ["-n0"]` keeps refurb's build serial, as refurb reads module trees parallel workers leave empty
 - `@rasm/nx-python` passes mypy and refurb the lowest minor of the member's own `requires-python`, else its uv root's
 
@@ -145,6 +146,7 @@ Targets of Python and Blender suites:
 
 Python benchmark suites sit under `tests/benchmarks/python/{libraries,blender/{darkroom,extension,imaging}}/` without `fixtures/` adapters:
 - `rasm_testing` loads `rasm_bench` where the `bench` extra is installed, and `@rasm/nx-python` loads pytest-benchmark, `memray` off Windows, and pins `PYTHONHASHSEED=0` and single-thread native libraries
+- `@rasm/nx-python` sets pytest-timeout's deadline to zero where the pytest config declares `timeout`, and blocks the plugin elsewhere
 - `bench` runs `bench_*.py` cases, inside Blender for suites that depend on a distribution holding a `blender_manifest.toml`
 - `-c memory` checks `limit_memory` and `limit_leaks` marks through `pytest-memray`, without timing or a baseline
 
