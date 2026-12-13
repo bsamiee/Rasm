@@ -33,10 +33,7 @@ const bundleScript: (entry: string, name?: string) => Promise<string> = function
                             resolveId: {
                                 filter: { id: [VIRTUAL_ENTRY_PATTERN, new RegExp(`^${RegExp.escape(entry)}$`, 'u')] },
                                 handler(source, from) {
-                                    if (from === VIRTUAL_ENTRY) {
-                                        return this.resolve(source, importer, { skipSelf: true }).then((resolved) => (resolved === null ? null : { ...resolved, moduleSideEffects: true }));
-                                    }
-                                    return source === VIRTUAL_ENTRY ? VIRTUAL_ENTRY : undefined;
+                                    return source === VIRTUAL_ENTRY ? VIRTUAL_ENTRY : this.resolve(source, from === VIRTUAL_ENTRY ? importer : from, { skipSelf: true }).then((resolved) => (resolved === null ? null : { ...resolved, moduleSideEffects: true }));
                                 },
                             },
                             load: { filter: { id: VIRTUAL_ENTRY_PATTERN }, handler: () => ({ code: `import ${specifier};`, moduleType: 'js', description: `Side-effect-preserving ExtendScript entry wrapper for ${entry}` }) },

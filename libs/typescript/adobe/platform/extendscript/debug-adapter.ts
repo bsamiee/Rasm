@@ -157,9 +157,10 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         };
         const handler: Handler = {
             handleDebugProtocolMessage: (_, message) => {
-                if (isDirectMessage(message) && Option.exists(Ref.getUnsafe(state).host, ({ specifier }) => message.sender.split('#')[0] === specifier)) {
-                    protocol.DeliverDirectMessage(listener, message.body);
-                }
+                [message]
+                    .filter(isDirectMessage)
+                    .filter(({ sender }) => Option.exists(Ref.getUnsafe(state).host, ({ specifier }) => sender.split('#')[0] === specifier))
+                    .forEach(({ body }) => protocol.DeliverDirectMessage(listener, body));
                 return true;
             },
         };
@@ -209,28 +210,27 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         const relay = HostMessage.$match({
             Break: Effect.fnUntraced(function* ({ body }) {
                 const [decoded, { engine }] = yield* Effect.all([Schema.decodeUnknownEffect(Stopped)(body), requireHost]);
-                if (Option.exists(decoded['@engine'], (named) => named !== engine)) {
-                    return;
-                }
-                const session = yield* patch({ frames: decoded.stack.length, error: decoded.error });
-                const reason = Option.isSome(decoded.error) ? 'exception' : session.stop;
-                const hits = yield* (reason === 'breakpoint' && session.frames > 0 && !Record.isEmptyReadonlyRecord(session.breakpoints) ? Effect.asSome(selectFrame(0).pipe(Effect.tapError(Effect.logWarning), Effect.option)) : Effect.succeedNone).pipe(
-                    Effect.map((top) =>
-                        top.pipe(
-                            Option.flatten,
-                            Option.map(({ '@file': file, '@line': at }) => Array.filter(Record.get(session.breakpoints, file).pipe(Option.getOrElse(Array.empty)), ({ line }) => Option.contains(hostLine(session, file, line), at))),
-                            Option.filter((found) => found.length > 0),
-                        ),
-                    ),
-                );
-                const event: DebugProtocol.StoppedEvent = new StoppedEvent(reason, THREAD, decoded.error.pipe(Option.map(Struct.get('#value')), Option.getOrUndefined));
-                yield* Effect.sync(() => emit(Option.match(hits, { onNone: () => event, onSome: (held) => Object.assign(event, { body: { ...event.body, hitBreakpointIds: Array.map(held, Struct.get('id')) } }) })));
+                yield* Option.exists(decoded['@engine'], (named) => named !== engine)
+                    ? Effect.void
+                    : Effect.gen(function* () {
+                          const session = yield* patch({ frames: decoded.stack.length, error: decoded.error });
+                          const reason = Option.isSome(decoded.error) ? 'exception' : session.stop;
+                          const hits = yield* (reason === 'breakpoint' && session.frames > 0 && !Record.isEmptyReadonlyRecord(session.breakpoints) ? Effect.asSome(selectFrame(0).pipe(Effect.tapError(Effect.logWarning), Effect.option)) : Effect.succeedNone).pipe(
+                              Effect.map((top) =>
+                                  top.pipe(
+                                      Option.flatten,
+                                      Option.map(({ '@file': file, '@line': at }) => Array.filter(Record.get(session.breakpoints, file).pipe(Option.getOrElse(Array.empty)), ({ line }) => Option.contains(hostLine(session, file, line), at))),
+                                      Option.filter((found) => found.length > 0),
+                                  ),
+                              ),
+                          );
+                          const event: DebugProtocol.StoppedEvent = new StoppedEvent(reason, THREAD, decoded.error.pipe(Option.map(Struct.get('#value')), Option.getOrUndefined));
+                          yield* Effect.sync(() => emit(Option.match(hits, { onNone: () => event, onSome: (held) => Object.assign(event, { body: { ...event.body, hitBreakpointIds: Array.map(held, Struct.get('id')) } }) })));
+                      });
             }, withFrameLock),
             Print: Effect.fnUntraced(function* ({ body }) {
                 const [decoded, { engine }] = yield* Effect.all([Schema.decodeUnknownEffect(Printed)(body), requireHost]);
-                if (!Option.exists(decoded['@engine'], (named) => named !== engine)) {
-                    yield* Effect.sync(() => emit(new OutputEvent(decoded['#value'], 'console')));
-                }
+                yield* Option.exists(decoded['@engine'], (named) => named !== engine) ? Effect.void : Effect.sync(() => emit(new OutputEvent(decoded['#value'], 'console')));
             }),
             Renamed: Effect.fnUntraced(function* ({ body }) {
                 const [decoded, { host }] = yield* Effect.all([Schema.decodeUnknownEffect(Renamed)(body), Ref.get(state)]);
@@ -254,13 +254,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                         Error: ({ error }) => [`${[program, ...Option.match(error['@line'], { onNone: Array.empty, onSome: (at) => [String(clientLine(session, program, at))] }), error['#value']].join(':')}\n`, true] as const,
                     }),
                 });
-                yield* Effect.sync(() => {
-                    if (output.length > 0) {
-                        emit(new OutputEvent(output, isError ? 'stderr' : 'stdout'));
-                    }
-                    emit(new ExitedEvent(isError ? 1 : 0));
-                    emit(new TerminatedEvent());
-                });
+                yield* Effect.sync(() => [...(output.length > 0 ? [new OutputEvent(output, isError ? 'stderr' : 'stdout')] : []), new ExitedEvent(isError ? 1 : 0), new TerminatedEvent()].forEach((event) => emit(event)));
             }),
         });
         yield* Stream.fromQueue(messages).pipe(
@@ -332,11 +326,9 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                             const frame = yield* query(`frame ${index} of ${specifier}`, () => protocol.GetOrSetFrame(specifier, engine, true, index), HostFrame);
                             const file = frame['@file'];
                             const name = Option.getOrElse(frame['@name'], () => '[anonymous]');
-                            if (frame['@type'] !== 'script') {
-                                return new StackFrame(index, name);
-                            }
-                            const onDisk = path.isAbsolute(file) && (yield* fs.exists(file));
-                            return new StackFrame(index, name, onDisk ? new Source(path.basename(file), file) : new Source(file || `frame-${index}.jsx`, undefined, sources.create(frame.source)), clientLine(session, file, frame['@line']));
+                            const script = frame['@type'] === 'script';
+                            const onDisk = script && path.isAbsolute(file) && (yield* fs.exists(file));
+                            return script ? new StackFrame(index, name, onDisk ? new Source(path.basename(file), file) : new Source(file || `frame-${index}.jsx`, undefined, sources.create(frame.source)), clientLine(session, file, frame['@line'])) : new StackFrame(index, name);
                         }),
                     ),
                     totalFrames: session.frames,

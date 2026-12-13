@@ -51,49 +51,36 @@ const stringify = (value: Schema.Json | undefined): string =>
                 ? 'null'
                 : String(value);
 const writable = (owner: unknown, key: string): boolean => {
-    if (!isObject(owner)) {
-        return true;
-    }
-    const descriptor = Object.getOwnPropertyDescriptor(owner, key);
-    if (descriptor !== undefined) {
-        return descriptor.set !== undefined || descriptor.writable === true;
-    }
-    const next: unknown = Object.getPrototypeOf(owner);
-    return next === owner || writable(next, key);
+    const descriptor = isObject(owner) ? Object.getOwnPropertyDescriptor(owner, key) : undefined;
+    const next: unknown = isObject(owner) && descriptor === undefined ? Object.getPrototypeOf(owner) : owner;
+    return descriptor === undefined ? next === owner || writable(next, key) : descriptor.set !== undefined || descriptor.writable === true;
 };
 const store = ({ target, key, value, path }: Pick<Write, 'target' | 'key' | 'value' | 'path'>): readonly string[] => {
-    if (key === '__proto__') {
-        return [`${path}: forbidden property`];
-    }
-    if (!safe(() => writable(target, key), true)) {
-        return [`${path}: property is read-only`];
-    }
+    const settable = key !== '__proto__' && safe(() => writable(target, key), true);
     try {
-        (target as Record<string, unknown>)[key] = value;
-        return [];
+        (settable ? [value] : []).forEach((written) => {
+            (target as Record<string, unknown>)[key] = written;
+        });
+        return settable ? [] : [`${path}: ${key === '__proto__' ? 'forbidden property' : 'property is read-only'}`];
     } catch (error) {
         return [`${path}: ${textOf(read(error, 'message') ?? error)}`];
     }
 };
 const collect = (target: object, values: Readonly<Record<string, unknown>>, prefix: string): readonly Write[] =>
-    Object.keys(values).reduce<readonly Write[]>((all, key) => {
-        const value = values[key];
-        if (value === undefined) {
-            return all;
-        }
-        const path = `${prefix}${key}`;
-        if (key === '__proto__') {
-            return all.concat([{ target, key, value, path, prior: { readable: false } }]);
-        }
-        const prior = safe<Write['prior']>(() => ({ readable: true, value: (target as Readonly<Record<string, unknown>>)[key] }), { readable: false });
-        const plain =
-            isObject(value) &&
-            safe(() => {
-                const prototype: unknown = Object.prototype.toString.call(value) === '[object Object]' ? Object.getPrototypeOf(value) : false;
-                return (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null);
-            }, false);
-        return key !== 'constructor' && key !== 'prototype' && prior.readable && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && plain ? all.concat(collect(prior.value, value, `${path}.`)) : all.concat([{ target, key, value, path, prior }]);
-    }, []);
+    Object.keys(values)
+        .filter((key) => values[key] !== undefined)
+        .reduce<readonly Write[]>((all, key) => {
+            const value = values[key];
+            const path = `${prefix}${key}`;
+            const prior = safe<Write['prior']>(() => ({ readable: true, value: (target as Readonly<Record<string, unknown>>)[key] }), { readable: false });
+            const plain =
+                isObject(value) &&
+                safe(() => {
+                    const prototype: unknown = Object.prototype.toString.call(value) === '[object Object]' ? Object.getPrototypeOf(value) : false;
+                    return (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null);
+                }, false);
+            return key !== '__proto__' && key !== 'constructor' && key !== 'prototype' && prior.readable && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && plain ? all.concat(collect(prior.value, value, `${path}.`)) : all.concat([{ target, key, value, path, prior }]);
+        }, []);
 const ExtendScriptHost = {
     reply: (answer: () => unknown, encoder: Parameters<typeof encode>[1] = {}): string => {
         try {
@@ -102,24 +89,23 @@ const ExtendScriptHost = {
         } catch (error) {
             const tag = read(error, '_tag');
             const message = read(error, 'message');
-            if (tag === 'IllegalArgument' && typeof message === 'string') {
-                return stringify({ _tag: 'IllegalArgument', message });
-            }
-            if (tag === 'SearchError') {
-                const reason = read(error, 'reason');
-                const kind = read(reason, '_tag');
-                const subject = read(error, 'subject');
-                const listed = read(error, 'candidates');
-                const query = read(error, 'query');
-                const candidates = isArray(listed) ? listed.filter((candidate): candidate is string => typeof candidate === 'string') : [];
-                if ((reason === undefined || kind === 'Missing' || kind === 'Ambiguous') && typeof subject === 'string' && isArray(listed) && candidates.length === listed.length && (query === undefined || typeof query === 'string')) {
-                    return stringify(encode({ _tag: 'SearchError', reason: { _tag: kind === 'Ambiguous' ? 'Ambiguous' : 'Missing' }, subject, query, candidates }));
-                }
-            }
+            const reason = read(error, 'reason');
+            const kind = read(reason, '_tag');
+            const subject = read(error, 'subject');
+            const listed = read(error, 'candidates');
+            const query = read(error, 'query');
+            const candidates = isArray(listed) ? listed.filter((candidate): candidate is string => typeof candidate === 'string') : [];
+            const searched = tag === 'SearchError' && (reason === undefined || kind === 'Missing' || kind === 'Ambiguous') && typeof subject === 'string' && isArray(listed) && candidates.length === listed.length && (query === undefined || typeof query === 'string');
             const number = read(error, 'number');
             const line = read(error, 'line');
             const at = isSafeInt(line) ? line : read(error, 'lineNumber');
-            return stringify(encode({ _tag: 'Thrown', message: textOf(message ?? error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(at) ? at : undefined }));
+            return stringify(
+                tag === 'IllegalArgument' && typeof message === 'string'
+                    ? { _tag: 'IllegalArgument', message }
+                    : searched
+                      ? encode({ _tag: 'SearchError', reason: { _tag: kind === 'Ambiguous' ? 'Ambiguous' : 'Missing' }, subject, query, candidates })
+                      : encode({ _tag: 'Thrown', message: textOf(message ?? error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(at) ? at : undefined }),
+            );
         }
     },
     preserve: <A>(target: object, values: Readonly<Record<string, unknown>>, body: () => A): A => {
