@@ -177,7 +177,7 @@
                 "rule": "./tools/conformance/tests-layout/rule.ts",
                 "options": {
                     "support": { "folder": "tests/support", "roots": ["cpp", "dotnet", "python", "rust", "swift", "typescript"] },
-                    "benchmarks": { "folder": "tests/benchmarks", "roots": ["baselines", "cpp", "dotnet", "ledger", "python", "rust", "swift", "typescript"] },
+                    "benchmarks": { "folder": "tests/benchmarks", "roots": ["baselines", "cpp", "dotnet", "ledger", "python", "rust", "shell", "swift", "typescript"] },
                     "suites": ["tests/libs", "tests/products", "tests/tools"],
                     "python": { "folder": "tests/support/python", "namespace": "rasm" }
                 }

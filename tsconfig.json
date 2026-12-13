@@ -438,6 +438,9 @@
             "path": "./tests/benchmarks/typescript/libraries"
         },
         {
+            "path": "./tests/benchmarks/shell/commands"
+        },
+        {
             "path": "./tests/benchmarks/typescript/adobe"
         },
         {

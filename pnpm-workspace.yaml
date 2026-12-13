@@ -5,6 +5,8 @@ packages:
     - 'libs/typescript/*/*/*'
     - 'products/**'
     - 'tests/benchmarks/typescript/*'
+    - 'tests/benchmarks/shell/*'
+    - 'tests/benchmarks/typescript/libraries/*'
     - 'tests/e2e/*'
     - 'tests/libs/**'
     - 'tests/products/**'
@@ -299,7 +301,6 @@ catalog:
 
     # --- [COLUMNAR]
 
-    '@apache-arrow/adbc-driver-manager': 0.25.0 # ADBC drivers loaded from shared libraries, results read as Arrow tables
     '@duckdb/duckdb-wasm': 1.33.1-dev128.0 # DuckDB compiled to WebAssembly for browsers
     '@qualithm/arrow-flight-client': 0.3.1
     parquet-wasm: 0.9.0

@@ -28,7 +28,7 @@ _COMPACT = frozendict(separators=(",", ":"), ensure_ascii=False)
 
 def _object(raw: str | bytes, /) -> Mapping[str, object]:
     try:
-        value = json.loads(raw)  # noqa: TID251
+        value = json.loads(raw)
     except ValueError:
         return frozendict()
     return value if isinstance(value, dict) else frozendict()
@@ -67,7 +67,7 @@ def _read(paths: tuple[Path, ...], /) -> Mapping[str, object]:
 def _written(path: Path, payload: Mapping[str, object], /) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, **_COMPACT), encoding="utf-8")  # noqa: TID251
+        path.write_text(json.dumps(payload, **_COMPACT), encoding="utf-8")
     except OSError:
         return
 
@@ -125,7 +125,7 @@ def _main(argv: Sequence[str], /) -> int:
     reply, writes = _decided(next(iter(argv[1:]), ""), _object(sys.stdin.buffer.read()))
     for path, payload in writes.items():
         _written(path, payload)
-    sys.stdout.write(json.dumps(reply, **_COMPACT))  # noqa: TID251
+    sys.stdout.write(json.dumps(reply, **_COMPACT))
     return 0
 
 

@@ -642,6 +642,7 @@ pylint                    = { allow-dunder-method-names = ["__name__", "__versio
 task-tags                 = ["---", "TODO", "FIXME", "XXX"]                                                                                                                                      # `# --- [<LABEL>]` dividers open with `---`, commented-out-code skips comments opening with a task tag
 
 [tool.ruff.lint.per-file-ignores]
+"plugins/antigravity/orchestrate/hooks/orchestrate_guard.py" = ["TID251"]
 # --- [TESTS]
 
 "**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
