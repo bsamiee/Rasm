@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -38,8 +37,12 @@ internal sealed class FrameRing : IDisposable {
 
     // --- [SUBMISSION]
 
-    internal MTLCommandBufferStatus Submit()
-        => _lookahead ? Rotated(next: Encoded(), retired: Retired()) : Rotated(retired: Retired(), next: Encoded());
+    internal MTLCommandBufferStatus Submit() {
+        MPSCommandBuffer? ahead = _lookahead ? Encoded() : null;
+        MTLCommandBufferStatus retired = Retired();
+        (_pending, _next) = (Some((Committed(ahead ?? Encoded()), _next)), (_next + 1) % _frames.Count);
+        return retired;
+    }
 
     internal Unit Verify() {
         _ = Retired();
@@ -47,11 +50,6 @@ internal sealed class FrameRing : IDisposable {
     }
 
     private MPSCommandBuffer Encoded() => _encoder.Encode(_pass, _frames[_next].Frame).Run();
-
-    private MTLCommandBufferStatus Rotated(MPSCommandBuffer next, MTLCommandBufferStatus retired) {
-        (_pending, _next) = (Some((Committed(next), _next)), (_next + 1) % _frames.Count);
-        return retired;
-    }
 
     private bool Warmed(FrameTextures frame) {
         using MPSCommandBuffer command = _encoder.Encode(_pass, frame).Run();
@@ -137,7 +135,7 @@ public abstract class FramePassBenchmarks : IDisposable {
 }
 
 public abstract class CacheBenchmarks : IDisposable {
-    private static readonly long s_run = Stopwatch.GetTimestamp();
+    private static readonly long s_run = TimeProvider.System.GetTimestamp();
 
     private Option<(IDisposable Cache, Func<long, long> Probe)> _opened;
     private long _compiled;

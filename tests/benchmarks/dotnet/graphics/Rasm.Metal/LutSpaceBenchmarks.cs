@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
@@ -51,6 +52,6 @@ public class LutSpaceBenchmarks {
     private ulong Lattice(ColorTransform transform)
         => transform.Steps.OfType<ColorTransform.Cube>().Single().Lattice.Data switch {
             var samples when samples.Length == 3 * Edge * Edge * Edge && samples.ContainsAnyExcept(samples[0]) => DigestValidator.HashSpan(samples),
-            _ => throw new InvalidDataException($"Baked lattice holds no varying {Edge}^3 cube."),
+            _ => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Baked lattice holds no varying {Edge}^3 cube.")),
         };
 }

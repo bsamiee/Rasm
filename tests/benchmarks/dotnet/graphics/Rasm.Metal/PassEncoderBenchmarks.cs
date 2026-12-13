@@ -23,7 +23,7 @@ public sealed record DispatchCase(string Name, Func<PixelPass, PixelPass> Pass, 
 public class PassEncoderBenchmarks : IDisposable {
     private static readonly Measurement s_histogram = new Measurement.Scope(Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail());
 
-    private Option<FrameRing> _ring;
+    private FrameRing? _ring;
     private (PixelPass Pass, ulong Digest, ulong Allocated)? _rendered;
 
     [ParamsAllValues]
@@ -49,7 +49,7 @@ public class PassEncoderBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public MTLCommandBufferStatus Dispatch() => _ring.Map(static ring => ring.Submit()).IfNone(static () => throw new InvalidOperationException("Dispatch ring has not been prepared."));
+    public MTLCommandBufferStatus Dispatch() => ProceduralFixtures.Required(_ring).Submit();
 
     [Benchmark]
     public PixelFrame Rendered() {
@@ -61,7 +61,7 @@ public class PassEncoderBenchmarks : IDisposable {
     [GlobalCleanup(Target = nameof(Dispatch))]
     public void Verify() {
         try {
-            _ = _ring.Iter(static ring => ring.Verify());
+            _ = ProceduralFixtures.Required(_ring).Verify();
         } finally {
             Dispose();
         }
@@ -75,8 +75,8 @@ public class PassEncoderBenchmarks : IDisposable {
 
     private (PixelPass Pass, ulong Digest, ulong Allocated) Rendering => _rendered ?? throw new InvalidOperationException("Rendered readback has not been prepared.");
 
-    private static PixelPass Convolved(PixelPass input, int side)
-        => new PixelPass.Filtered(input, new ImageFilter.Convolution(side, side, [.. Enumerable.Repeat(1f / (side * side), side * side)], WrapMode.Clamp));
+    private static PixelPass.Filtered Convolved(PixelPass input, int side)
+        => new(input, new ImageFilter.Convolution(side, side, [.. Enumerable.Repeat(1f / (side * side), side * side)], WrapMode.Clamp));
 
     private static ulong Digest(PixelFrame frame) => MetalFixtures.Digest(MemoryMarshal.Cast<float, Vector4>(frame.Block));
 
@@ -88,7 +88,7 @@ public class PassEncoderBenchmarks : IDisposable {
     protected virtual void Dispose(bool disposing) {
         if (!disposing)
             return;
-        _ = _ring.Iter(static ring => ring.Dispose());
-        _ring = None;
+        _ring?.Dispose();
+        _ring = null;
     }
 }
