@@ -51,6 +51,15 @@ type Selection<F extends Fields> = {
 };
 type SelectParams<F extends Fields> = { readonly order?: readonly ((keyof F & string) | { readonly descending: keyof F & string })[] } & ({ readonly limit?: number; readonly offset?: number; readonly per?: never } | { readonly limit: number; readonly offset?: number; readonly per: keyof F & string });
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const Methods = {
+    btree: { suffix: [], orders: true },
+    gin: { suffix: ['gin'], orders: false },
+    gist: { suffix: ['gist'], orders: false },
+    brin: { suffix: ['brin'], orders: false },
+} as const;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const ReferentialAction = Schema.Literals(['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT']);
@@ -69,7 +78,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         readonly unique: boolean;
         readonly include: readonly string[];
         readonly where: ReturnType<typeof Column.Generated.Where>['where'];
-        readonly method: 'btree' | 'gin' | 'gist' | 'brin';
+        readonly method: keyof typeof Methods;
         readonly parts: readonly string[];
     }[];
     readonly references: readonly { readonly columns: Array.NonEmptyReadonlyArray<string>; readonly target: string; readonly key: Array.NonEmptyReadonlyArray<string>; readonly onDelete: typeof ReferentialAction.Type }[];
@@ -142,7 +151,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         );
     }
     rename(transform: (name: string) => string): Table<Shape, Capabilities> {
-        return this.#renames.getOrInsertComputed(transform, (next) => new Table<Shape, Capabilities>(this.schema, { ...this.#spec, rename: this.#spec.rename === Function.identity ? next : Function.flow(this.#spec.rename, next) }));
+        return this.#renames.getOrInsertComputed(transform, (next) => new Table<Shape, Capabilities>(this.schema, { ...this.#spec, rename: Function.flow(this.#spec.rename, next) }));
     }
 }
 
@@ -162,9 +171,9 @@ const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (
     });
     const explicit = (options.indexes ?? []).map(({ columns, unique = false, include = [], where = {}, method = 'btree' }): Table['indexes'][number] => {
         const keys = Array.map(columns, (entry) => (Predicate.isString(entry) ? { column: rename(entry), casefold: false } : { column: rename(entry.casefold), casefold: true }));
-        return { keys, unique, include: include.map(rename), where: parseConditions(where, rename), method, parts: [...keys.map(Struct.get('column')), ...(method === 'btree' ? [] : [method])] };
+        return { keys, unique, include: include.map(rename), where: parseConditions(where, rename), method, parts: [...keys.map(Struct.get('column')), ...Methods[method].suffix] };
     });
-    const orders = [key, ...explicit.filter(({ method }) => method === 'btree').map(({ keys }) => Array.takeWhile(keys, ({ casefold }) => !casefold).map(Struct.get('column')))];
+    const orders = [key, ...explicit.filter(({ method }) => Methods[method].orders).map(({ keys }) => Array.takeWhile(keys, ({ casefold }) => !casefold).map(Struct.get('column')))];
     const implicit = foreignKeys
         .filter(({ columns }) => !orders.some((order) => Equal.equals(Array.take(order, columns.length), columns)))
         .map(({ columns }): Table['indexes'][number] => ({ keys: Array.map(columns, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree', parts: columns }));
@@ -200,13 +209,7 @@ const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (
 
 // --- [QUERIES]
 
-const invalidate = (name: string) =>
-    Effect.fnUntraced(function* (rows: readonly unknown[]) {
-        const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity);
-        if (Option.isSome(reactivity) && Array.isReadonlyArrayNonEmpty(rows)) {
-            yield* reactivity.value.invalidate([name]);
-        }
-    });
+const invalidate = (name: string) => (rows: readonly unknown[]) => (Array.isReadonlyArrayNonEmpty(rows) ? Effect.serviceOption(Reactivity.Reactivity).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (reactivity) => reactivity.invalidate([name]) }))) : Effect.void);
 const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, declaredDocuments: Record.ReadonlyRecord<string, readonly Schema.Decoder<unknown>[] | undefined>) => {
     const fragments = Engine.fragments(table);
     const { columns } = table;
@@ -275,44 +278,54 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
             kept: Schema.Array(Schema.String),
         }),
         Result: Schema.Struct({ key: Key, inserted: Schema.BooleanFromBit }),
-        execute: ({ rows, kept }) =>
-            Effect.flatMap(fragments, (parts) =>
+        execute: ({ rows, kept }) => {
+            const held = new Set(kept);
+            return Effect.flatMap(fragments, (parts) =>
                 parts.upsert(
                     rows,
-                    Array.filterMap(writableEntries, ({ field, entry }) => (keyNames.has(entry.name) || kept.includes(field) ? Result.failVoid : Result.succeed(entry))),
+                    writableEntries
+                        .values()
+                        .filter(({ field, entry }) => !keyNames.has(entry.name) && !held.has(field))
+                        .map(Struct.get('entry'))
+                        .toArray(),
                 ),
+            );
+        },
+    });
+    const persist = (loaded: readonly Effect.Success<ReturnType<typeof upgrade>>[]) =>
+        Effect.serviceOption(Engine.Writes).pipe(
+            Effect.flatMap(
+                Option.match({
+                    onNone: () => Effect.void,
+                    onSome: (writes) =>
+                        Effect.all(
+                            [
+                                Array.match(Array.getSuccesses(loaded).values().filter(Struct.get('upgraded')).map(Struct.get('row')).toArray(), { onEmpty: () => Effect.void, onNonEmpty: (rows) => upsert({ rows, kept: [] }) }),
+                                Effect.forEach(
+                                    Array.getFailures(loaded),
+                                    Function.flow(
+                                        pickKey,
+                                        Schema.decodeUnknownEffect(Key),
+                                        Effect.map(Record.map(Array.of)),
+                                        Effect.flatMap(Schema.encodeEffect(SelectionCodec)),
+                                        Effect.flatMap((where) => Effect.flatMap(fragments, (parts) => parts.remove(where))),
+                                    ),
+                                    { discard: true },
+                                ),
+                            ],
+                            { discard: true },
+                        ).pipe(Effect.provideService(Engine.Writes, writes)),
+                }),
             ),
-    });
-    const persist = Effect.fnUntraced(function* (loaded: readonly Effect.Success<ReturnType<typeof upgrade>>[]) {
-        const writes = yield* Effect.serviceOption(Engine.Writes);
-        if (Option.isSome(writes)) {
-            yield* Effect.all([
-                Array.match(
-                    Array.filterMap(loaded, (entry) => Result.filterOrFail(entry, Struct.get('upgraded'), Function.constVoid).pipe(Result.map(Struct.get('row')))),
-                    { onEmpty: () => Effect.void, onNonEmpty: (rows) => upsert({ rows, kept: [] }) },
-                ),
-                Effect.forEach(
-                    Array.getFailures(loaded),
-                    Function.flow(
-                        pickKey,
-                        Schema.decodeUnknownEffect(Key),
-                        Effect.map(Record.map(Array.of)),
-                        Effect.flatMap(Schema.encodeEffect(SelectionCodec)),
-                        Effect.flatMap((where) => Effect.flatMap(fragments, (parts) => parts.remove(where))),
-                    ),
-                    { discard: true },
-                ),
-            ]).pipe(Effect.provideService(Engine.Writes, writes.value));
-        }
-    });
-    const load = <Req extends Schema.Constraint, E, R, E2 = never, R2 = never>(Request: Req, execute: (request: Req['Encoded']) => Effect.Effect<readonly SqlConnection.Row[], E, R>, repair: (loaded: readonly Effect.Success<ReturnType<typeof upgrade>>[]) => Effect.Effect<void, E2, R2> = () => Effect.void) =>
-        Function.flow(
-            Schema.encodeEffect(Request),
-            Effect.flatMap(execute),
+        );
+    const decodeRows = <E, R, E2, R2>(rows: Effect.Effect<readonly SqlConnection.Row[], E, R>, repair: (loaded: Parameters<typeof persist>[0]) => Effect.Effect<void, E2, R2>) =>
+        rows.pipe(
             Effect.flatMap(Effect.forEach(upgrade)),
             Effect.tap(repair),
             Effect.map((loaded) => Array.filterMap(loaded, Result.map(Struct.get('row')))),
         );
+    const load = <Req extends Schema.Constraint, E, R, E2 = never, R2 = never>(Request: Req, execute: (request: Req['Encoded']) => Effect.Effect<readonly SqlConnection.Row[], E, R>, repair: (loaded: Parameters<typeof persist>[0]) => Effect.Effect<void, E2, R2> = () => Effect.void) =>
+        Function.flow(Schema.encodeEffect(Request), Effect.flatMap(execute), (rows) => decodeRows(rows, repair));
     return {
         pickKey,
         insert: Function.flow(SqlSchema.findNonEmpty({ Request: Batch, Result: table.schema, execute: (encoded) => Effect.flatMap(fragments, (parts) => parts.insert(encoded)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
@@ -345,10 +358,9 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
             Result: Schema.toType(table.schema),
             ResultId: pickKey,
             execute: (requests) =>
-                Effect.flatMap(fragments, (parts) => buildSelect(parts, { where: Record.fromIterableWith(table.key, (column) => [column, Formatter.formatJson(Array.dedupe(requests.map(Struct.get(column))))]) })).pipe(
-                    Effect.flatMap(Effect.forEach(upgrade)),
-                    Effect.tap(persist),
-                    Effect.map((loaded) => Array.filterMap(loaded, Result.map(Struct.get('row')))),
+                decodeRows(
+                    Effect.flatMap(fragments, (parts) => buildSelect(parts, { where: Record.fromIterableWith(table.key, (column) => [column, Formatter.formatJson(Array.dedupe(requests.map(Struct.get(column))))]) })),
+                    persist,
                 ),
         }).pipe((byId) => RequestResolver.grouped(byId, (entry) => [Context.get(entry.context, SqlClient.SqlClient), byId.batchKey(entry)])),
         search: Option.map(table.search, (searchable) =>
