@@ -1,4 +1,4 @@
-"""Installed Darkroom catalog and vendored compositor sampler."""
+"""Installed Darkroom catalog with its placed look, and the catalog's own preview scene as the compositor sampler."""
 
 from collections.abc import Iterator, Mapping
 from functools import partial
@@ -10,7 +10,7 @@ import pytest
 
 from rasm.blender.data import Identity, Key, Value
 from rasm.blender.render import CompositorEffect
-from rasm.blender_host.plugin import preview_sampler, PreviewSampler
+from rasm.blender_host.plugin import PreviewSampler
 from rasm.testing import settled
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -29,6 +29,9 @@ def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
             settled(render.entered(identity, entry, values))
         return entry
 
+    def graded(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
+        return (place(scene, catalog.exposure, values={catalog.STOPS.key: 0.5}), place(scene, catalog.glare), place(scene, catalog.primary))
+
     return SimpleNamespace(
         identity=identity,
         render=render,
@@ -38,11 +41,15 @@ def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
         renders=load(".render.renders"),
         temporal=load(".render.temporal"),
         place=place,
+        graded=graded,
     )
 
 
 @pytest.fixture
 def sampler(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> Iterator[PreviewSampler]:
-    """Runs the extension's actual vendored preview service."""
-    with preview_sampler(darkroom.identity, camera_scene, render_module=darkroom.render) as active:
-        yield active
+    """Samples through the preview scene the catalog's tiles render in, whose renders stage every entry, its runtime scenes released after the case."""
+    preview = darkroom.catalog.tiles.preview
+    try:
+        yield PreviewSampler(identity=darkroom.identity, scene=camera_scene, preview=preview, render_module=darkroom.render)
+    finally:
+        bpy.data.batch_remove(ids=tuple(block for block, _ in preview.scene.held(darkroom.identity)))
