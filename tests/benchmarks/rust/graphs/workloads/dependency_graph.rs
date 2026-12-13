@@ -1,15 +1,17 @@
-use core::{iter, mem};
-use std::collections::BTreeSet;
+use core::cmp::Reverse;
+use core::iter;
+use std::collections::{BTreeSet, HashMap};
 
 use enum_map::EnumMap;
 use itertools::{Itertools as _, iproduct};
+use petgraph::Direction;
 use petgraph::acyclic::Acyclic;
 use petgraph::algo::is_cyclic_directed;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
-use petgraph::visit::{Dfs, Visitable as _, Walker as _};
+use petgraph::visit::{Dfs, EdgeRef as _, IntoEdgeReferences as _, Visitable as _, Walker as _};
 use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
 use rasm_dependency_graph::cycles::{self, Torn};
-use rasm_dependency_graph::{Connected, Event, Float, Inputs, Outcome, Precedence, Schedule, connect, evaluation, propagate, redundant, schedule};
+use rasm_dependency_graph::{Connected, Event, Float, Inputs, Outcome, Precedence, Schedule, connect, evaluation, propagate, redundant, schedule, topological};
 use strum::{IntoStaticStr, VariantArray};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,6 +69,22 @@ impl Spread {
     }
 }
 
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Component {
+    Rings,
+    Whole,
+}
+
+impl Component {
+    const fn members(self, count: usize) -> usize {
+        match self {
+            Self::Rings => RING,
+            Self::Whole => count,
+        }
+    }
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WIDTH: usize = 10;
@@ -99,7 +117,7 @@ impl Wiring {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [2_000, 100_000];
+        const SIZES: [usize; 2] = [1_000, 100_000];
         iproduct!(Rewiring::VARIANTS, SIZES).map(|(&rewiring, count)| {
             Case::mutating(
                 Id::new("connect", rewiring.into(), Size::new(count.strict_cast::<u64>(), "edges")),
@@ -120,9 +138,9 @@ impl Wiring {
 }
 
 struct Invalidation {
+    reachable: Vec<NodeIndex>,
     evaluation: Acyclic<StableDiGraph<(), ()>>,
     seeds: Vec<NodeIndex>,
-    reachable: Vec<NodeIndex>,
 }
 
 impl Invalidation {
@@ -133,7 +151,7 @@ impl Invalidation {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [2_000, 100_000];
+        const SIZES: [usize; 2] = [1_000, 100_000];
         iproduct!(Spread::VARIANTS, SIZES).map(|(&spread, count)| {
             Case::new(
                 Id::new("invalidation", spread.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -159,6 +177,36 @@ impl Invalidation {
                 },
             )
             .allocating(Allocation::Bounded { blocks: 32 + 8 * count, bytes: 2048 + 384 * count })
+            .concurrent()
+        })
+    }
+}
+
+struct Ordering {
+    evaluation: Acyclic<StableDiGraph<(), ()>>,
+    nodes: usize,
+}
+
+impl Ordering {
+    fn cases() -> impl Iterator<Item = Case> {
+        const SIZES: [usize; 2] = [1_000, 100_000];
+        iproduct!(Spread::VARIANTS, SIZES).map(|(&spread, count)| {
+            Case::new(
+                Id::new("topological-order", spread.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+                Throughput::Elements(count.strict_cast::<u64>()),
+                move || Self { evaluation: must(evaluation(spread.graph(count))), nodes: count },
+                |ordering| topological(&ordering.evaluation, Reverse, Direction::Outgoing),
+                |ordering, sorted| {
+                    let order = sorted.as_ref().or_refuse("topological refused the graph")?;
+                    let graph = ordering.evaluation.inner();
+                    let ranks = order.iter().enumerate().map(|(rank, &node)| (node, rank)).collect::<HashMap<_, _>>();
+                    Refused::unless(order.len() == ordering.nodes && ranks.len() == ordering.nodes, "the order holds each node once")?;
+                    Refused::unless(graph.edge_references().all(|edge| ranks[&edge.source()] < ranks[&edge.target()]), "every edge points forward")?;
+                    Refused::unless(order.array_windows().all(|&[earlier, later]| earlier > later || graph.contains_edge(earlier, later)), "ready nodes leave by key")?;
+                    Ok(digest(order.iter().map(|node| node.index().to_le_bytes())))
+                },
+            )
+            .concurrent()
         })
     }
 }
@@ -187,7 +235,7 @@ impl Reduction {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [500, 10_000];
+        const SIZES: [usize; 2] = [100, 10_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("transitive-reduction", "layered", Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -199,6 +247,7 @@ impl Reduction {
                     Ok(digest(reduction.shortcuts.iter().map(|edge| edge.index().to_le_bytes())))
                 },
             )
+            .concurrent()
         })
     }
 }
@@ -230,7 +279,7 @@ impl Critical {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [2_000, 100_000];
+        const SIZES: [usize; 2] = [1_000, 100_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("critical-path", "layered", Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -245,11 +294,11 @@ impl Critical {
                     Ok(digest([makespan.to_le_bytes(), zero.len().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
 
-#[derive(Clone)]
 struct Tearing {
     graph: StableDiGraph<(), u8>,
     nodes: usize,
@@ -269,13 +318,14 @@ impl Tearing {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [200, 10_000];
+        const SIZES: [usize; 2] = [100, 10_000];
         SIZES.into_iter().map(|count| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("tear", "cyclic", Size::new(count.strict_cast::<u64>(), "nodes")),
                 Throughput::Elements(count.strict_cast::<u64>()),
                 move || Self::rings(count),
-                |tearing| cycles::tear(mem::take(&mut tearing.graph), |&cost| cost),
+                |tearing| tearing.graph.clone(),
+                |_, graph| cycles::tear(graph, |&cost| cost),
                 |tearing, torn| {
                     let Torn { evaluation, blocks } = torn;
                     let cut = blocks.iter().flat_map(|block| &block.torn).collect::<Vec<_>>();
@@ -286,6 +336,53 @@ impl Tearing {
                     Ok(digest([cut.len(), evaluation.edge_count()].map(usize::to_le_bytes)))
                 },
             )
+        })
+    }
+}
+
+struct Condensing {
+    graph: StableDiGraph<(), ()>,
+    members: usize,
+    components: usize,
+}
+
+impl Condensing {
+    fn new(component: Component, count: usize) -> Self {
+        let members = component.members(count);
+        let cyclic = (0..count).flat_map(|node| {
+            let (base, offset) = (node - node % members, node % members);
+            [1, 3].map(|step| (node, base + (offset + step) % members))
+        });
+        let links = (members..count).step_by(members).map(|base| (base - 1, base));
+        Self { graph: StableDiGraph::from_edges(cyclic.chain(links).map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target)))), members, components: count / members }
+    }
+
+    fn cases() -> impl Iterator<Item = Case> {
+        const SIZES: [usize; 2] = [1_000, 100_000];
+        iproduct!(Component::VARIANTS, SIZES).map(|(&component, count)| {
+            Case::new(
+                Id::new("condensation", component.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+                Throughput::Elements(count.strict_cast::<u64>()),
+                move || Self::new(component, count),
+                |condensing| cycles::condensed(&condensing.graph),
+                |condensing, condensed| {
+                    let planted = |node: NodeIndex| node.index() / condensing.members;
+                    let held = condensed.node_weights().map(|members| members.iter().map(|node| node.index()).sorted_unstable().collect::<Vec<_>>()).sorted_unstable().collect::<Vec<_>>();
+                    Refused::equal(held.len(), condensing.components, "one node per planted component")?;
+                    Refused::unless(held.iter().flatten().copied().eq(0..condensing.graph.node_count()), "components partition the nodes in planted runs")?;
+                    Refused::unless(held.iter().all(|members| members.len() == condensing.members), "each component holds one planted run")?;
+                    Refused::equal(condensed.edge_count(), condensing.components - 1, "one edge per link between components")?;
+                    Refused::unless(
+                        condensed.inner().edge_references().all(|edge| {
+                            let [source, target] = [edge.source(), edge.target()].map(|node| condensed.node_weight(node).map(|members| planted(*members.first())));
+                            condensing.graph.edge_endpoints(*edge.weight()).is_some_and(|(from, to)| source == Some(planted(from)) && target == Some(planted(to)) && planted(from) < planted(to))
+                        }),
+                        "each kept edge is the link from one component to the next",
+                    )?;
+                    Ok(digest([condensed.node_count(), condensed.edge_count()].map(usize::to_le_bytes)))
+                },
+            )
+            .concurrent()
         })
     }
 }
@@ -306,7 +403,7 @@ impl Planted {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [50, 2_000];
+        const SIZES: [usize; 2] = [20, 2_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("simple-cycles", "planted", Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -315,13 +412,11 @@ impl Planted {
                 |planted| cycles::simple(&planted.graph).collect::<Vec<_>>(),
                 |planted, found| {
                     Refused::equal(found.len(), planted.cycles, "planted cycle count")?;
-                    Refused::unless(
-                        found.iter().all(|cycle| cycle.iter().circular_tuple_windows().all(|(&from, &to)| planted.graph.contains_edge(from, to))),
-                        "each cycle follows graph edges",
-                    )?;
+                    Refused::unless(found.iter().all(|cycle| cycle.iter().circular_tuple_windows().all(|(&from, &to)| planted.graph.contains_edge(from, to))), "each cycle follows graph edges")?;
                     Ok(digest(found.iter().map(Vec::len).sorted_unstable().map(usize::to_le_bytes)))
                 },
             )
+            .concurrent()
         })
     }
 }
@@ -329,5 +424,5 @@ impl Planted {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    Wiring::cases().chain(Invalidation::cases()).chain(Reduction::cases()).chain(Critical::cases()).chain(Tearing::cases()).chain(Planted::cases())
+    Wiring::cases().chain(Invalidation::cases()).chain(Ordering::cases()).chain(Reduction::cases()).chain(Critical::cases()).chain(Condensing::cases()).chain(Tearing::cases()).chain(Planted::cases())
 }

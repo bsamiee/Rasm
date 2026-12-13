@@ -49,10 +49,10 @@ impl Distribution {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SUBDIVISIONS: [NonZero<u8>; 2] = [NonZero::<u8>::MIN, NonZero::new(4).unwrap()];
-const SENSORS: [u32; 2] = [1_000, 50_000];
-const RECORDED_YEARS: [u32; 2] = [1, 10];
-const ARCHIVED_YEARS: [u8; 2] = [5, 30];
+const SUBDIVISIONS: [NonZero<u8>; 2] = [NonZero::<u8>::MIN, NonZero::new(11).unwrap()];
+const SENSORS: [u32; 2] = [500, 50_000];
+const RECORDS: [u32; 2] = [744, 87_600];
+const ARCHIVED_YEARS: [u8; 2] = [1, 100];
 const SITES: [u32; 2] = [100, 10_000];
 const HOURS_PER_YEAR: u32 = 8_760;
 const COMMON_YEAR: usize = 8_760;
@@ -65,6 +65,7 @@ const FIRST_RECORDED: u32 = 2001;
 const FIRST_ARCHIVED: i16 = 1991;
 const TYPICAL_YEAR: i16 = 2023;
 const WIND: f64 = 20.0;
+const WIND_STEP: f64 = 0.125;
 const LEADS: u16 = 24;
 const LATTICE: u8 = 64;
 const HEADER: &str = concat!(
@@ -89,7 +90,7 @@ struct Dome {
 impl Dome {
     fn new(distribution: Distribution, subdivision: NonZero<u8>) -> Self {
         Self {
-            hours: climate(365),
+            hours: climate(EXPOSED_DAYS),
             sky: Sky { model: distribution.model(), subdivision, .. },
             weights: patches(subdivision, UnitQuaternion::identity()).skip(1).map(|patch| patch.direction.z * patch.solid_angle.get::<steradian>()).collect(),
         }
@@ -111,9 +112,9 @@ impl Dome {
 }
 
 struct Exposed {
-    matrix: Matrix,
-    block: Block,
     global: f64,
+    block: Block,
+    matrix: Matrix,
 }
 
 impl Exposed {
@@ -152,7 +153,7 @@ struct Recorded {
 }
 
 impl Recorded {
-    fn new(years: u32) -> Self { Self { text: weather_file(years), records: must(usize::try_from(years * HOURS_PER_YEAR)) } }
+    fn new(records: u32) -> Self { Self { text: weather_file(records), records: must(usize::try_from(records)) } }
 
     fn read(&self) -> Result<Epw, WeatherError> { epw::read(self.text.as_bytes()) }
 
@@ -174,8 +175,16 @@ struct Archive {
 
 impl Archive {
     fn new(years: u8) -> Self {
-        let others = (1..years).map(|index| match index % 2 { 0 => -f64::from(index / 2), _ => f64::from(index / 2 + 1) }).collect_vec();
-        let planted = WIND + others.iter().sum::<f64>() / f64::from(years - 1);
+        let others = (1..years)
+            .map(|index| {
+                WIND_STEP
+                    * match index % 2 {
+                        0 => -f64::from(index / 2),
+                        _ => f64::from(index / 2 + 1),
+                    }
+            })
+            .collect_vec();
+        let planted = WIND + others.iter().sum::<f64>() / f64::from((years - 1).max(1));
         let records = iter::once(planted)
             .chain(others.iter().map(|offset| WIND + offset))
             .zip(0_u8..)
@@ -198,9 +207,7 @@ impl Archive {
         records.iter().try_for_each(|record| {
             Refused::unless(record.wind_speed.or_refuse("wind speed of every hour")?.get::<meter_per_second>().total_cmp(&self.planted).is_eq(), "every month from the planted year")
         })?;
-        Ok(digest(records.iter().flat_map(|record| {
-            [record.interval.start.as_second().to_le_bytes(), (record.dry_bulb.map_or(f64::NAN, |air| air.get::<kelvin>()) * 1.0e6).round().to_le_bytes()]
-        })))
+        Ok(digest(records.iter().flat_map(|record| [record.interval.start.as_second().to_le_bytes(), (record.dry_bulb.map_or(f64::NAN, |air| air.get::<kelvin>()) * 1.0e6).round().to_le_bytes()])))
     }
 }
 
@@ -248,7 +255,11 @@ impl Gridded {
                 let payload = [
                     section(1, [vec![0, 7, 0, 0, 35, 0, 1], 2024_u16.to_be_bytes().to_vec(), vec![1, 1, 0, 0, 0], vec![0, 1]].concat()),
                     section(3, grid.clone()),
-                    section(4, [vec![0, 0], 0_u16.to_be_bytes().to_vec(), vec![0, 0, 2, 0, 1, 0, 0, 0, 1], u32::from(lead).to_be_bytes().to_vec(), vec![103, 0], 2_u32.to_be_bytes().to_vec(), vec![255; 6]].concat()),
+                    section(
+                        4,
+                        [vec![0, 0], 0_u16.to_be_bytes().to_vec(), vec![0, 0, 2, 0, 1, 0, 0, 0, 1], u32::from(lead).to_be_bytes().to_vec(), vec![103, 0], 2_u32.to_be_bytes().to_vec(), vec![255; 6]]
+                            .concat(),
+                    ),
                     section(5, [side.pow(2).to_be_bytes().to_vec(), vec![0, 0], (270.0_f32 + f32::from(lead) / 8.0).to_be_bytes().to_vec(), vec![0x80, 3, 0, 0, 8, 0]].concat()),
                     section(6, vec![255]),
                     section(7, increments.clone()),
@@ -279,9 +290,9 @@ impl Gridded {
                         Refused::unless(hour.interval.end == end && hour.interval.start == end - SignedDuration::from_hours(1), "forecast valid times")?;
                         Refused::near(temperature, expected, 1.0e-8, "affine field reproduced").map(|()| temperature)
                     })
-                    .collect::<Result<Vec<_>, _>>()
+                    .process_results(|temperatures| temperatures.collect_vec())
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .process_results(|sites| sites.collect_vec())?;
         Ok(digest(temperatures.into_iter().flatten().map(|temperature| (temperature * 1.0e6).round().to_le_bytes())))
     }
 }
@@ -293,7 +304,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         let patches = 144 * u64::from(subdivision.get()).pow(2) + 1;
         Case::new(
             Id::new("sky-matrix", distribution.into(), Size::new(patches, "patches")),
-            Throughput::Elements(patches * u64::from(HOURS_PER_YEAR)),
+            Throughput::Elements(patches * u64::from(EXPOSED_DAYS * 24)),
             move || Dome::new(distribution, subdivision),
             Dome::matrix,
             Dome::check,
@@ -310,16 +321,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         )
         .pooled()
     });
-    let reads = RECORDED_YEARS.into_iter().map(|years| {
-        let records = u64::from(years * HOURS_PER_YEAR);
-        Case::new(Id::new("epw-read", "annual", Size::new(records, "records")), Throughput::Elements(records), move || Recorded::new(years), Recorded::read, Recorded::check)
+    let reads = RECORDS.into_iter().map(|records| {
+        Case::new(Id::new("epw-read", "hourly", Size::new(u64::from(records), "records")), Throughput::Elements(u64::from(records)), move || Recorded::new(records), Recorded::read, Recorded::check)
     });
-    let writes = RECORDED_YEARS.into_iter().map(|years| {
-        let records = u64::from(years * HOURS_PER_YEAR);
+    let writes = RECORDS.into_iter().map(|records| {
         Case::new(
-            Id::new("epw-write", "annual", Size::new(records, "records")),
-            Throughput::Elements(records),
-            move || must(epw::read(weather_file(years).as_bytes())),
+            Id::new("epw-write", "hourly", Size::new(u64::from(records), "records")),
+            Throughput::Elements(u64::from(records)),
+            move || must(epw::read(weather_file(records).as_bytes())),
             |read| {
                 let mut sink = Vec::new();
                 epw::write(read, &mut sink).map(|()| sink)
@@ -344,6 +353,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Gridded::read,
             Gridded::check,
         )
+        .concurrent()
     });
     matrices.chain(exposures).chain(reads).chain(writes).chain(typical).chain(grids)
 }
@@ -380,9 +390,9 @@ fn climate(days: u32) -> Hours<Sun> {
     must(must(Hours::try_new(site, records)).lit(Some(Refraction::Standard), Some(DELTA_T)))
 }
 
-fn weather_file(years: u32) -> String {
+fn weather_file(records: u32) -> String {
     let latitude = place().position.latitude();
-    let rows = (FIRST_RECORDED..FIRST_RECORDED + years).flat_map(|year| {
+    let rows = (FIRST_RECORDED..).flat_map(|year| {
         iter::zip(MONTH_DAYS, 1_u8..)
             .flat_map(|(days, month)| (1..=days).flat_map(move |day| (1..=24_u8).map(move |hour| (month, day, hour))))
             .zip(0_u32..)
@@ -394,11 +404,11 @@ fn weather_file(years: u32) -> String {
                 )
             })
     });
-    iter::once(HEADER.to_owned()).chain(rows).join("\n")
+    iter::once(HEADER.to_owned()).chain(rows.take(must(usize::try_from(records)))).join("\n")
 }
 
 fn archived(date: Date, hour: i8, index: u8, wind: f64) -> Hour {
-    let base = (i16::from(date.day()) - 1 + i16::from(index)) % i16::from(date.days_in_month());
+    let base = (i16::from(date.day()) - 1 + i16::from(index)) % i16::from(MONTH_DAYS[usize::from(date.month().unsigned_abs()) - 1]);
     let start = must(TimeZone::UTC.to_timestamp(date.at(hour, 0, 0, 0)));
     let (month, hour) = (f64::from(date.month()), f64::from(hour));
     Hour {
@@ -415,9 +425,7 @@ fn archived(date: Date, hour: i8, index: u8, wind: f64) -> Hour {
 
 fn summary(read: &Epw) -> u64 {
     let hours: &[Hour] = read.hours.as_ref();
-    digest(hours.iter().flat_map(|hour| {
-        [hour.interval.start.as_second().to_le_bytes(), (hour.dry_bulb.map_or(f64::NAN, |air| air.get::<kelvin>()) * 1.0e6).round().to_le_bytes()]
-    }))
+    digest(hours.iter().flat_map(|hour| [hour.interval.start.as_second().to_le_bytes(), (hour.dry_bulb.map_or(f64::NAN, |air| air.get::<kelvin>()) * 1.0e6).round().to_le_bytes()]))
 }
 
 fn written(source: &Epw, found: &Result<Vec<u8>, WeatherError>) -> Result<u64, Refused> {

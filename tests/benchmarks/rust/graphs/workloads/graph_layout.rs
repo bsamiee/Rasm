@@ -1,4 +1,4 @@
-use core::{iter, mem};
+use core::iter;
 use std::collections::BTreeSet;
 
 use itertools::{Either, Itertools as _, iproduct};
@@ -69,35 +69,25 @@ const FRAME: kurbo::Size = kurbo::Size::new(24.0, 16.0);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Clone)]
 struct Ranked {
     graph: StableDiGraph<(), ()>,
     extent: Extent,
-    nodes: usize,
-    edges: Vec<(NodeIndex, NodeIndex)>,
 }
 
 impl Ranked {
-    fn new(ranking: Ranking, count: usize) -> Self {
-        let graph = ranking.graph(count);
-        Self { nodes: graph.node_count(), edges: graph.edge_references().map(|edge| (edge.source(), edge.target())).collect(), extent: must(Extent::try_new(FRAME)), graph }
-    }
-
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [500, 5_000];
+        const SIZES: [usize; 2] = [50, 5_000];
         iproduct!(Ranking::VARIANTS, SIZES).map(|(&ranking, count)| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("layered-layout", ranking.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
                 Throughput::Elements(count.strict_cast::<u64>()),
-                move || Self::new(ranking, count),
-                |ranked| {
-                    let extent = ranked.extent;
-                    layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, mem::take(&mut ranked.graph))
-                },
+                move || Self { graph: ranking.graph(count), extent: must(Extent::try_new(FRAME)) },
+                |ranked| ranked.graph.clone(),
+                |&Ranked { extent, .. }, graph| layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, graph),
                 |ranked, drawn| {
                     let drawing = drawn.as_ref().or_refuse("layered layout refused the graph")?;
-                    Refused::equal(drawing.graph.node_count(), ranked.nodes, "layout keeps every node")?;
-                    Refused::unless(ranked.edges.iter().all(|&(source, target)| drawing.graph[source].frame.y1 < drawing.graph[target].frame.y0), "every edge points down")?;
+                    Refused::equal(drawing.graph.node_count(), ranked.graph.node_count(), "layout keeps every node")?;
+                    Refused::unless(ranked.graph.edge_references().all(|edge| drawing.graph[edge.source()].frame.y1 < drawing.graph[edge.target()].frame.y0), "every edge points down")?;
                     Refused::unless(disjoint(drawing), "node frames do not overlap")?;
                     Ok(geometry(drawing))
                 },
@@ -106,11 +96,9 @@ impl Ranked {
     }
 }
 
-#[derive(Clone)]
 struct Clustered {
     graph: StableDiGraph<(), ()>,
     extent: Extent,
-    nodes: usize,
 }
 
 impl Clustered {
@@ -126,23 +114,21 @@ impl Clustered {
                 })
                 .map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target))),
         );
-        Self { nodes: graph.node_count(), extent: must(Extent::try_new(FRAME)), graph }
+        Self { graph, extent: must(Extent::try_new(FRAME)) }
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [500, 5_000];
+        const SIZES: [usize; 2] = [50, 5_000];
         SIZES.into_iter().map(|count| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("force-layout", "clustered", Size::new(count.strict_cast::<u64>(), "nodes")),
                 Throughput::Elements(count.strict_cast::<u64>()),
                 move || Self::new(count),
-                |clustered| {
-                    let extent = clustered.extent;
-                    force::layout(&force::Options { .. }, &mut manatee::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| force::Edge { .. }, mem::take(&mut clustered.graph))
-                },
+                |clustered| clustered.graph.clone(),
+                |&Clustered { extent, .. }, graph| force::layout(&force::Options { .. }, &mut manatee::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| force::Edge { .. }, graph),
                 |clustered, drawn| {
                     let drawing = drawn.as_ref().or_refuse("force layout refused the graph")?;
-                    Refused::equal(drawing.graph.node_count(), clustered.nodes, "layout keeps every node")?;
+                    Refused::equal(drawing.graph.node_count(), clustered.graph.node_count(), "layout keeps every node")?;
                     Refused::unless(disjoint(drawing), "node frames do not overlap")?;
                     Ok(geometry(drawing))
                 },
@@ -152,10 +138,10 @@ impl Clustered {
 }
 
 struct Exported {
-    drawing: Drawing<(), ()>,
-    syntax: Syntax,
     nodes: BTreeSet<usize>,
     edges: Vec<(usize, usize)>,
+    drawing: Drawing<(), ()>,
+    syntax: Syntax,
 }
 
 impl Exported {
@@ -171,7 +157,7 @@ impl Exported {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [500, 5_000];
+        const SIZES: [usize; 2] = [50, 5_000];
         iproduct!(Syntax::VARIANTS, SIZES).map(|(&syntax, count)| {
             Case::new(
                 Id::new("layout-export", syntax.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -188,6 +174,7 @@ impl Exported {
                     Ok(digest([bytes]))
                 },
             )
+            .concurrent()
         })
     }
 }
@@ -196,9 +183,10 @@ impl Exported {
 
 fn disjoint(drawing: &Drawing<(), ()>) -> bool {
     let frames = drawing.graph.node_weights().map(|placed| placed.frame).sorted_unstable_by(|left, right| left.x0.total_cmp(&right.x0)).collect::<Vec<_>>();
-    frames.iter().enumerate().all(|(index, frame)| {
-        frames.iter().skip(index + 1).take_while(|other| other.x0 < frame.x1 - EPSILON).all(|other| other.y0 >= frame.y1 - EPSILON || other.y1 <= frame.y0 + EPSILON)
-    })
+    frames
+        .iter()
+        .enumerate()
+        .all(|(index, frame)| frames.iter().skip(index + 1).take_while(|other| other.x0 < frame.x1 - EPSILON).all(|other| other.y0 >= frame.y1 - EPSILON || other.y1 <= frame.y0 + EPSILON))
 }
 
 fn geometry(drawing: &Drawing<(), ()>) -> u64 {
@@ -214,24 +202,21 @@ fn graphml(bytes: &[u8]) -> Option<(BTreeSet<usize>, Vec<(usize, usize)>)> {
     })
     .flatten()
     .collect::<Vec<_>>();
-    let index = |tag: &BytesStart<'_>, key: &str| tag.try_get_attribute(key).ok().flatten().and_then(|attribute| core::str::from_utf8(&attribute.value).ok()?.strip_prefix('n')?.parse::<usize>().ok());
-    let named = |name: &'static [u8]| tags.iter().filter(move |tag| tag.name().as_ref() == name);
+    let index = |tag: &BytesStart<'_>, key: &str| tag.try_get_attribute(key).ok().flatten().and_then(|attribute| attribute.value.strip_prefix('n')?.parse::<usize>().ok());
+    let named = |name: &'static str| tags.iter().filter(move |tag| tag.name().as_ref() == name);
     Some((
-        named(b"node").map(|tag| index(tag, "id")).collect::<Option<BTreeSet<_>>>()?,
-        named(b"edge").map(|tag| index(tag, "source").zip(index(tag, "target"))).collect::<Option<Vec<_>>>()?.into_iter().sorted_unstable().collect(),
+        named("node").map(|tag| index(tag, "id")).collect::<Option<BTreeSet<_>>>()?,
+        named("edge").map(|tag| index(tag, "source").zip(index(tag, "target"))).collect::<Option<Vec<_>>>()?.into_iter().sorted_unstable().collect(),
     ))
 }
 
 fn dot(bytes: &[u8]) -> Option<(BTreeSet<usize>, Vec<(usize, usize)>)> {
-    let (edges, nodes): (Vec<_>, Vec<_>) = core::str::from_utf8(bytes)
-        .ok()?
-        .lines()
-        .filter_map(|line| line.trim().split_once(" ["))
-        .map(|(head, _)| head)
-        .filter(|&head| head != "graph")
-        .partition_map(|head| match head.split_once(" -> ") {
-            Some(ends) => Either::Left(ends),
-            None => Either::Right(head),
+    let (edges, nodes): (Vec<_>, Vec<_>) =
+        core::str::from_utf8(bytes).ok()?.lines().filter_map(|line| line.trim().split_once(" [")).map(|(head, _)| head).filter(|&head| head != "graph").partition_map(|head| {
+            match head.split_once(" -> ") {
+                Some(ends) => Either::Left(ends),
+                None => Either::Right(head),
+            }
         });
     Some((
         nodes.into_iter().map(|head| head.parse::<usize>().ok()).collect::<Option<BTreeSet<_>>>()?,

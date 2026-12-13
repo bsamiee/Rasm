@@ -17,7 +17,7 @@ use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
 use rasm_proximity::Assembly;
 use rasm_site::{Elevation, Place, Position};
-use rasm_solar_geometry::{Envelope, Occlusion, Refraction, Sensor, SkyMeasure, SolarError, Sun, envelope, sampled, windows};
+use rasm_solar_geometry::{Envelope, Occlusion, Refraction, Sensor, SkyMeasure, SolarError, Sun, envelope, position, sampled, windows};
 use solar_positioning::{PreparedPositions, SolarPosition};
 use strict_num::NormalizedF64;
 use strum::VariantArray as _;
@@ -27,8 +27,6 @@ use uom::si::f64::{Angle, Length, Ratio, Time};
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 use uom::si::time::{hour, second};
-
-use super::joined;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,6 +42,7 @@ pub(super) enum Exposure {
 const SENSORS: [u32; 2] = [100, 10_000];
 const CELLS: [u16; 2] = [64, 512];
 const INTERVALS: [u32; 2] = [100, 10_000];
+const INSTANTS: [u32; 2] = [1_000, 100_000];
 const DIRECTIONS: u64 = 64;
 const SUNS: u64 = 16;
 const SPACING: f64 = 0.5;
@@ -56,6 +55,9 @@ const LATITUDE: f64 = 40.0;
 const LONGITUDE: f64 = 3.0;
 const YEAR: Timestamp = Timestamp::constant(1_735_689_600, 0);
 const YEAR_SECONDS: i64 = 365 * 86_400;
+const DECADE_SECONDS: i64 = 10 * YEAR_SECONDS;
+const DELTA_T: SignedDuration = SignedDuration::from_secs(69);
+const EPHEMERIS_DEGREES: f64 = 0.02;
 const NODES: NonZero<usize> = NonZero::new(2).unwrap();
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -77,14 +79,23 @@ impl Block {
         };
         let sensors = (0..count)
             .map(|index| Sensor {
-                point: Point3::new(f64::from(index % side) * SPACING, f64::from(index / side) * SPACING, match (exposure, index % 2) {
-                    (Exposure::UrbanBlock, 0) => 0.0,
-                    (Exposure::Open | Exposure::UrbanBlock, _) => ROOF,
-                }),
+                point: Point3::new(
+                    f64::from(index % side) * SPACING,
+                    f64::from(index / side) * SPACING,
+                    match (exposure, index % 2) {
+                        (Exposure::UrbanBlock, 0) => 0.0,
+                        (Exposure::Open | Exposure::UrbanBlock, _) => ROOF,
+                    },
+                ),
                 normal: Vector3::z_axis(),
             })
             .collect();
-        Self { assembly: must(Assembly::new(BvhBuildStrategy::default(), slab).map_err(joined)), translucent: HashMap::new(), offset: must(PositiveFinite::new(1.0e-6)), sensors }
+        Self {
+            assembly: must(Assembly::new(BvhBuildStrategy::default(), slab).map_err(|errors| Refused::joined("block assembly", errors))),
+            translucent: HashMap::new(),
+            offset: must(PositiveFinite::new(1.0e-6)),
+            sensors,
+        }
     }
 
     pub(super) fn occlusion(&self) -> Occlusion<'_> { Occlusion { assembly: &self.assembly, translucent: &self.translucent, offset: self.offset } }
@@ -109,7 +120,8 @@ impl Lit {
         let found = found.as_ref().or_refuse("incidence")?;
         Refused::unless(found.dim() == (self.block.sensors.len(), self.directions.len()), "one row per sensor and one column per direction")?;
         iter::zip(found.rows(), &self.block.sensors).try_for_each(|(row, sensor)| {
-            iter::zip(row, &self.directions).try_for_each(|(&value, direction)| Refused::near(value, if Block::shaded(sensor) { 0.0 } else { direction.z }, 1.0e-12, "cosine in the open, zero under the slab"))
+            iter::zip(row, &self.directions)
+                .try_for_each(|(&value, direction)| Refused::near(value, if Block::shaded(sensor) { 0.0 } else { direction.z }, 1.0e-12, "cosine in the open, zero under the slab"))
         })?;
         Ok(digest(found.iter().map(|value| (value * 1.0e12).round().to_le_bytes())))
     }
@@ -117,8 +129,8 @@ impl Lit {
 
 struct Sunlit {
     block: Block,
-    suns: Vec<(UnitVector3<f64>, Time)>,
     total: Time,
+    suns: Vec<(UnitVector3<f64>, Time)>,
 }
 
 impl Sunlit {
@@ -192,15 +204,15 @@ impl Lot {
 }
 
 struct Annual {
-    sun: Sun,
     cells: Vec<Range<Timestamp>>,
-    rule: GaussLegendre,
     lit: Vec<Range<Timestamp>>,
+    rule: GaussLegendre,
+    sun: Sun,
 }
 
 impl Annual {
     fn new(intervals: u32) -> Self {
-        let sun = must(Sun::new(place(), Some(Refraction::Standard), Some(SignedDuration::from_secs(69))));
+        let sun = must(Sun::new(place(), Some(Refraction::Standard), Some(DELTA_T)));
         let bound = |index: u32| YEAR + SignedDuration::from_secs(YEAR_SECONDS * i64::from(index) / i64::from(intervals));
         Self {
             cells: (0..intervals).map(|index| Range { start: bound(index), end: bound(index + 1) }).collect(),
@@ -219,7 +231,9 @@ impl Annual {
             .cells
             .iter()
             .enumerate()
-            .flat_map(|(index, cell)| self.lit.iter().filter(move |window| window.start < cell.end && cell.start < window.end).map(move |window| (index, window.start.max(cell.start), window.end.min(cell.end))))
+            .flat_map(|(index, cell)| {
+                self.lit.iter().filter(move |window| window.start < cell.end && cell.start < window.end).map(move |window| (index, window.start.max(cell.start), window.end.min(cell.end)))
+            })
             .collect_vec();
         Refused::equal(found.len(), parts.len() * pairs.len(), "one sample per Gauss node of every lit part")?;
         iter::zip(found.chunks(pairs.len()), &parts).try_for_each(|(samples, &(index, start, end))| {
@@ -233,9 +247,32 @@ impl Annual {
             Refused::near(constant, 1.0, 1.0e-12, "weights sum to the lit length")?;
             Refused::near(cubic, 0.25, 1.0e-12, "Gauss-Legendre exact on cubics")
         })?;
-        Ok(digest(
-            found.iter().flat_map(|(_, _, position, duration)| [position.azimuth(), position.elevation_angle(), duration.get::<second>()]).map(|value| (value * 1.0e9).round().to_le_bytes()),
-        ))
+        Ok(digest(found.iter().flat_map(|(_, _, position, duration)| [position.azimuth(), position.elevation_angle(), duration.get::<second>()]).map(|value| (value * 1.0e9).round().to_le_bytes())))
+    }
+}
+
+struct Ephemeris {
+    sun: Sun,
+    instants: Vec<Timestamp>,
+}
+
+impl Ephemeris {
+    fn new(count: u32) -> Self {
+        let mut rng = ChaCha8Rng::seed_from_u64(u64::from(count));
+        Self { sun: must(Sun::new(place(), None, Some(DELTA_T))), instants: (0..count).map(|_| YEAR + SignedDuration::from_secs(rng.random_range(-DECADE_SECONDS..DECADE_SECONDS))).collect() }
+    }
+
+    fn positions(&self) -> Result<Vec<(PreparedPositions, SolarPosition)>, SolarError> { Iterator::try_collect::<Vec<_>>(&mut self.instants.iter().map(|&at| position(&self.sun, at))) }
+
+    fn check(&self, found: &Result<Vec<(PreparedPositions, SolarPosition)>, SolarError>) -> Result<u64, Refused> {
+        let found = found.as_ref().or_refuse("solar positions")?;
+        Refused::equal(found.len(), self.instants.len(), "one position per instant")?;
+        iter::zip(found, &self.instants).try_for_each(|((_, position), &at)| {
+            let ([east, north], up) = (<[f64; 2]>::from(position.azimuth().to_radians().sin_cos()), position.elevation_angle().to_radians());
+            let toward = Vector3::new(up.cos() * east, up.cos() * north, up.sin());
+            Refused::near((toward - meeus(at)).norm().to_degrees(), 0.0, EPHEMERIS_DEGREES, "angle to the low-accuracy Meeus position")
+        })?;
+        Ok(digest(found.iter().flat_map(|(_, position)| [position.azimuth(), position.elevation_angle()]).map(|value| (value * 1.0e9).round().to_le_bytes())))
     }
 }
 
@@ -284,16 +321,39 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Annual::sampled,
             Annual::check,
         )
+        .concurrent()
     });
-    incidence.chain(sky_view).chain(sun_hours).chain(envelopes).chain(sampling)
+    let ephemeris = INSTANTS.into_iter().map(|instants| {
+        Case::new(
+            Id::new("ephemeris", "decades", Size::new(u64::from(instants), "instants")),
+            Throughput::Elements(u64::from(instants)),
+            move || Ephemeris::new(instants),
+            Ephemeris::positions,
+            Ephemeris::check,
+        )
+        .concurrent()
+    });
+    incidence.chain(sky_view).chain(sun_hours).chain(envelopes).chain(sampling).chain(ephemeris)
 }
 
 pub(super) fn place() -> Place {
-    Place {
-        position: must(Position::try_new(Angle::new::<degree>(LATITUDE), Angle::new::<degree>(LONGITUDE))),
-        elevation: must(Elevation::try_new(Length::new::<meter>(100.0))),
-        zone: TimeZone::UTC,
-    }
+    Place { position: must(Position::try_new(Angle::new::<degree>(LATITUDE), Angle::new::<degree>(LONGITUDE))), elevation: must(Elevation::try_new(Length::new::<meter>(100.0))), zone: TimeZone::UTC }
+}
+
+fn meeus(at: Timestamp) -> Vector3<f64> {
+    let days = at.as_duration().as_secs_f64() / 86_400.0 - 10_957.5;
+    let century = (days + DELTA_T.as_secs_f64() / 86_400.0) / 36_525.0;
+    let anomaly = 35_999.050_29_f64.mul_add(century, 357.529_11).to_radians();
+    let node = (-1_934.136_f64).mul_add(century, 125.04).to_radians();
+    let center = 0.000_289_f64.mul_add((3.0 * anomaly).sin(), 0.019_993_f64.mul_add((2.0 * anomaly).sin(), (-0.004_817_f64).mul_add(century, 1.914_602) * anomaly.sin()));
+    let nutation = -0.004_78 * node.sin();
+    let longitude = (36_000.769_83_f64.mul_add(century, 280.466_46) + center + nutation - 0.005_69).to_radians();
+    let obliquity = 0.002_56_f64.mul_add(node.cos(), (-0.013_004_2_f64).mul_add(century, 23.439_291)).to_radians();
+    let sidereal = (nutation.mul_add(obliquity.cos(), 360.985_647_366_29_f64.mul_add(days, 280.460_618_37)) + LONGITUDE).to_radians();
+    let [x, y, z] = [longitude.cos(), obliquity.cos() * longitude.sin(), obliquity.sin() * longitude.sin()];
+    let ((sin, cos), (rise, run)) = (sidereal.sin_cos(), LATITUDE.to_radians().sin_cos());
+    let meridian = x.mul_add(cos, y * sin);
+    Vector3::new(y.mul_add(cos, -x * sin), z.mul_add(run, -meridian * rise), z.mul_add(rise, meridian * run))
 }
 
 fn lowest_slope() -> f64 { LOWEST.to_radians().tan().recip() }
@@ -306,8 +366,7 @@ fn toward(rng: &mut ChaCha8Rng, [low, high]: [f64; 2]) -> UnitVector3<f64> {
 fn viewed(block: &Block, found: &Result<Array1<Ratio>, SolarError>) -> Result<u64, Refused> {
     let found = found.as_ref().or_refuse("sky view")?;
     Refused::equal(found.len(), block.sensors.len(), "one view factor per sensor")?;
-    iter::zip(found, &block.sensors).try_for_each(|(view, sensor)| {
-        Refused::near(view.get::<ratio>(), if Block::shaded(sensor) { 0.0 } else { 1.0 }, 1.0e-12, "open sky view equals 1, none under the slab")
-    })?;
+    iter::zip(found, &block.sensors)
+        .try_for_each(|(view, sensor)| Refused::near(view.get::<ratio>(), if Block::shaded(sensor) { 0.0 } else { 1.0 }, 1.0e-12, "open sky view equals 1, none under the slab"))?;
     Ok(digest(found.iter().map(|view| (view.get::<ratio>() * 1.0e12).round().to_le_bytes())))
 }

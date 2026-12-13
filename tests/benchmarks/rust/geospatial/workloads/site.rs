@@ -1,10 +1,7 @@
-use core::cmp::Ordering;
 use core::f64::consts::TAU;
 use core::iter;
-use core::mem;
 use core::ops::RangeInclusive;
 use std::borrow::Cow;
-use std::rc::Rc;
 
 use geo_types::{LineString, MultiPoint, MultiPolygon, Point, Polygon};
 use geographiclib_rs::{Geodesic, PolygonArea, Winding};
@@ -78,43 +75,39 @@ const LONGITUDE: f64 = 3.0;
 const SEMI_AXES: [f64; 2] = [0.5, 0.4];
 const MERIDIAN_EASTING: f64 = 500_000.0;
 const MERIDIAN_SCALE: f64 = 0.9996;
+const SEMI_MAJOR_AXIS: f64 = 6_378_137.0;
+const FLATTENING: f64 = 1.0 / 298.257_223_563;
 const ROUND_TRIP: f64 = 1.0e-6;
 const EARTH_RADIUS: f64 = 6_400_000.0;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Clone)]
 struct Projected {
     points: MultiPoint<f64>,
-    source: Rc<[Point<f64>]>,
-    forward: Rc<Transformation>,
-    inverse: Rc<Transformation>,
+    forward: Transformation,
+    inverse: Transformation,
 }
 
 impl Projected {
     fn new(grid: Grid, count: u64) -> Self {
         let ([east, north], crs) = (grid.spread(), grid.crs());
         let mut rng = ChaCha8Rng::seed_from_u64(count);
-        let source = (0..count).map(|_| Point::new(LONGITUDE + rng.random_range(-east..east), LATITUDE + rng.random_range(-north..north))).collect::<Rc<[_]>>();
         Self {
-            points: MultiPoint::new(source.to_vec()),
-            source,
-            forward: Rc::new(must(Transformation::new(Crs::WGS84, crs.clone(), Context::default()))),
-            inverse: Rc::new(must(Transformation::new(crs, Crs::WGS84, Context::default()))),
+            points: MultiPoint::new((0..count).map(|_| Point::new(LONGITUDE + rng.random_range(-east..east), LATITUDE + rng.random_range(-north..north))).collect()),
+            forward: must(Transformation::new(Crs::WGS84, crs.clone(), Context::default())),
+            inverse: must(Transformation::new(crs, Crs::WGS84, Context::default())),
         }
     }
 
-    fn apply(&mut self) -> Result<(), SiteError> { self.forward.apply(mem::replace(&mut self.points, MultiPoint::new(Vec::new()))).map(|grid| self.points = grid) }
-
-    fn check(&self, outcome: &Result<(), SiteError>) -> Result<u64, Refused> {
-        outcome.as_ref().or_refuse("forward transformation")?;
-        let returned = self.inverse.apply(self.points.clone()).or_refuse("inverse transformation")?;
-        Refused::equal(returned.0.len(), self.source.len(), "one returned point per source point")?;
-        iter::zip(self.source.iter(), &returned.0).try_for_each(|(source, found)| {
+    fn check(&self, outcome: &Result<MultiPoint<f64>, SiteError>) -> Result<u64, Refused> {
+        let projected = outcome.as_ref().or_refuse("forward transformation")?;
+        let returned = self.inverse.apply(projected.clone()).or_refuse("inverse transformation")?;
+        Refused::equal(returned.0.len(), self.points.0.len(), "one returned point per source point")?;
+        iter::zip(&self.points.0, &returned.0).try_for_each(|(source, found)| {
             let residual = (found.x() - source.x()).to_radians().hypot((found.y() - source.y()).to_radians()) * EARTH_RADIUS;
             Refused::unless(residual < ROUND_TRIP, "round trip below 1 µm")
         })?;
-        Ok(digest(self.points.0.iter().flat_map(|grid| [grid.x(), grid.y()]).map(|value| (value * 1.0e3).round().to_le_bytes())))
+        Ok(digest(projected.0.iter().flat_map(|grid| [grid.x(), grid.y()]).map(|value| (value * 1.0e3).round().to_le_bytes())))
     }
 }
 
@@ -158,16 +151,24 @@ impl Surveyed {
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let transforms = iproduct!(Grid::VARIANTS, POINTS).map(|(&grid, points)| {
-        Case::mutating(Id::new("crs-transform", grid.into(), Size::new(points, "points")), Throughput::Elements(points), move || Projected::new(grid, points), Projected::apply, Projected::check)
+        Case::per_call(
+            Id::new("crs-transform", grid.into(), Size::new(points, "points")),
+            Throughput::Elements(points),
+            move || Projected::new(grid, points),
+            |projected| projected.points.clone(),
+            |projected, points| projected.forward.apply(points),
+            Projected::check,
+        )
     });
     let factors = POINTS.into_iter().map(|points| {
         Case::new(
             Id::new("scale-factors", "utm", Size::new(points, "points")),
             Throughput::Elements(points),
             move || (must(Grid::Utm.crs().factors()), gridded(points)),
-            |((_, factors), grid)| grid.iter().map(|&point| factors(point)).collect::<Result<Vec<_>, _>>(),
+            |((_, factors), grid)| Iterator::try_collect::<Vec<_>>(&mut grid.iter().map(|&point| factors(point))),
             scaled,
         )
+        .concurrent()
     });
     let surveys = iproduct!(Placement::VARIANTS, VERTICES).map(|(&placement, vertices)| {
         Case::new(
@@ -177,6 +178,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |surveyed| measure(&surveyed.boundary),
             Surveyed::check,
         )
+        .concurrent()
     });
     transforms.chain(factors).chain(surveys)
 }
@@ -202,10 +204,19 @@ fn scaled<F>(((_, _), grid): &((Length, F), Vec<Point3<f64>>), found: &Result<Ve
         Refused::near(meridional, parallel, 1.0e-9, "conformal scale alike along both axes")?;
         Refused::near(areal, meridional * parallel, 1.0e-9, "areal scale the product of both axis scales")?;
         Refused::unless((f64::MIN_POSITIVE..=1.0).contains(&elevation), "elevation scale within 0 to 1 above the ellipsoid")?;
-        match point.x.total_cmp(&MERIDIAN_EASTING) {
-            Ordering::Equal => Refused::near(meridional, MERIDIAN_SCALE, 1.0e-9, "scale 0.9996 on the central meridian"),
-            Ordering::Less | Ordering::Greater => Refused::unless(meridional >= MERIDIAN_SCALE - 1.0e-12, "scale above 0.9996 off the central meridian"),
-        }
+        Refused::near(meridional, point_scale(point), 1.0e-9, "scale of the Redfearn series, 0.9996 on the central meridian")
     })?;
     Ok(digest(found.iter().flat_map(|factors| [factors.meridional_scale, factors.elevation_scale]).map(|scale| (scale.get::<ratio>() * 1.0e12).round().to_le_bytes())))
+}
+
+fn point_scale(grid: &Point3<f64>) -> f64 {
+    let third = FLATTENING / (2.0 - FLATTENING);
+    let rectified = grid.y * (1.0 + third) / (MERIDIAN_SCALE * SEMI_MAJOR_AXIS * third.powi(2).mul_add(0.25, 1.0));
+    let footpoint = iter::zip([(-27.0 / 32.0_f64).mul_add(third.powi(3), 1.5 * third), 21.0 / 16.0 * third.powi(2), 151.0 / 96.0 * third.powi(3)], [2.0, 4.0, 6.0])
+        .fold(rectified, |latitude, (amplitude, multiple)| amplitude.mul_add((multiple * rectified).sin(), latitude));
+    let eccentricity = FLATTENING * (2.0 - FLATTENING);
+    let flattened = eccentricity.mul_add(-footpoint.sin().powi(2), 1.0);
+    let offset = ((grid.x - MERIDIAN_EASTING) * flattened / (MERIDIAN_SCALE * SEMI_MAJOR_AXIS)).powi(2) / (1.0 - eccentricity);
+    let second = eccentricity / (1.0 - eccentricity) * footpoint.cos().powi(2);
+    MERIDIAN_SCALE * (offset.powi(2) / 24.0).mul_add(second.mul_add(4.0, 1.0), offset.mul_add(0.5, 1.0))
 }

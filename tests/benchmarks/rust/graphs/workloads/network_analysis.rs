@@ -1,5 +1,6 @@
 use core::iter;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use itertools::{Itertools as _, iproduct, izip};
 use leiden_rs::{LeidenConfig, QualityType};
@@ -62,8 +63,8 @@ const TERMINALS: usize = 16;
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Centralities {
-    graph: StableUnGraph<(), u16>,
     expected: Vec<Centrality>,
+    graph: StableUnGraph<(), u16>,
 }
 
 impl Centralities {
@@ -73,7 +74,7 @@ impl Centralities {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [1_000, 20_000];
+        const SIZES: [usize; 2] = [200, 20_000];
         iproduct!(Degree::VARIANTS, SIZES).map(|(&degree, count)| {
             Case::new(
                 Id::new("centrality", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -102,22 +103,22 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(rows: usize, columns: usize) -> Self {
+    fn graph(rows: usize, columns: usize) -> StableDiGraph<(), ()> {
         let node = |row: usize, column: usize| NodeIndex::new(row * columns + column);
-        let edges = iproduct!(0..rows, 0..columns).flat_map(|(row, column)| {
+        StableDiGraph::from_edges(iproduct!(0..rows, 0..columns).flat_map(|(row, column)| {
             [(row + 1 < rows).then_some((node(row, column), node(row + 1, column))), (column + 1 < columns).then_some((node(row, column), node(row, column + 1)))].into_iter().flatten()
-        });
-        Self { graph: Box::leak(Box::new(StableDiGraph::from_edges(edges))), columns }
+        }))
     }
 
     fn cases() -> impl Iterator<Item = Case> {
         const SIZES: [(usize, usize); 2] = [(25, 40), (250, 400)];
-        SIZES.into_iter().map(|(rows, columns)| {
+        static GRAPHS: [OnceLock<StableDiGraph<(), ()>>; SIZES.len()] = [const { OnceLock::new() }; SIZES.len()];
+        iter::zip(SIZES, &GRAPHS).map(|((rows, columns), graph)| {
             let count = (rows * columns).strict_cast::<u64>();
             Case::new(
                 Id::new("catchment", "grid", Size::new(count, "nodes")),
                 Throughput::Elements(count),
-                move || Self::new(rows, columns),
+                move || Self { graph: graph.get_or_init(|| Self::graph(rows, columns)), columns },
                 |grid| catchment(grid.graph, NodeIndex::new(0), |_| UNIT, |_, cost| cost, Catchment { .. }),
                 |grid, reached| {
                     let reached = reached.as_ref().or_refuse("catchment refused the origin")?;
@@ -131,21 +132,22 @@ impl Grid {
                     Ok(digest(reached.iter().map(|(node, reach)| [node.index().strict_cast::<u64>(), reach.distance.to_bits()]).sorted_unstable().flatten().map(u64::to_le_bytes)))
                 },
             )
+            .concurrent()
         })
     }
 }
 
 struct Routes {
-    graph: &'static StableUnGraph<(), u16>,
-    pairs: Vec<(NodeIndex, NodeIndex)>,
     landmark: Vec<u16>,
     lengths: Vec<u32>,
+    pairs: Vec<(NodeIndex, NodeIndex)>,
+    graph: StableUnGraph<(), u16>,
 }
 
 impl Routes {
     fn new(count: usize) -> Self {
-        let graph = &*Box::leak(Box::new(network(&Degree::Sparse.edges(count), |_, _| 1)));
-        let from = |source: NodeIndex, sink: Option<NodeIndex>| dijkstra(graph, source, sink, |_| 1_u32);
+        let graph = network(&Degree::Sparse.edges(count), |_, _| 1);
+        let from = |source: NodeIndex, sink: Option<NodeIndex>| dijkstra(&graph, source, sink, |_| 1_u32);
         let landmark = from(NodeIndex::new(0), None);
         let pairs = (0..QUERIES).map(|query| query * count / QUERIES).map(|source| (NodeIndex::new(source), NodeIndex::new((source + count / 3) % count))).collect::<Vec<_>>();
         Self {
@@ -168,7 +170,8 @@ impl Routes {
                         .pairs
                         .iter()
                         .map(|&(source, sink)| {
-                            route(routes.graph, source, |node| node == sink, |_| UNIT, |node| PositiveFinite::from(routes.landmark[node.index()].abs_diff(routes.landmark[sink.index()])))
+                            route(&routes.graph, source, |node| node == sink, |_| UNIT, |node| PositiveFinite::from(routes.landmark[node.index()].abs_diff(routes.landmark[sink.index()])))
+                                .map(|found| found.map(|Route { distance, steps }| Route { distance, steps: steps.into_iter().map(|step| (step.source(), step.target())).collect::<Vec<_>>() }))
                         })
                         .collect::<Vec<_>>()
                 },
@@ -176,7 +179,10 @@ impl Routes {
                     Refused::equal(found.len(), routes.pairs.len(), "one answer per query")?;
                     izip!(found, &routes.pairs, &routes.lengths).try_for_each(|(answer, &(source, sink), &length)| {
                         let Route { distance, steps } = answer.as_ref().or_refuse("route refused its source")?.as_ref().or_refuse("connected route absent")?;
-                        let terminal = steps.iter().try_fold(source, |from, step| (step.source() == from).then_some(step.target())).or_refuse("route steps are contiguous")?;
+                        let terminal = steps
+                            .iter()
+                            .try_fold(source, |from, &(start, end)| (start == from && routes.graph.contains_edge(start, end)).then_some(end))
+                            .or_refuse("route steps follow graph edges end to end")?;
                         Refused::unless(terminal == sink, "route ends at its goal")?;
                         Refused::equal(steps.len(), length.strict_cast::<usize>(), "route length equals the Dijkstra distance")?;
                         Refused::near(*distance, f64::from(length), 0.0, "route distance counts its unit steps")
@@ -184,6 +190,7 @@ impl Routes {
                     Ok(digest(routes.lengths.iter().map(|length| length.to_le_bytes())))
                 },
             )
+            .concurrent()
         })
     }
 }
@@ -196,15 +203,11 @@ struct Terminals {
 
 impl Terminals {
     fn new(degree: Degree, count: usize) -> Self {
-        Self {
-            graph: network(&degree.edges(count), capacity),
-            supply: (0..TERMINALS).map(NodeIndex::new).collect(),
-            demand: (count - TERMINALS..count).map(NodeIndex::new).collect(),
-        }
+        Self { graph: network(&degree.edges(count), capacity), supply: (0..TERMINALS).map(NodeIndex::new).collect(), demand: (count - TERMINALS..count).map(NodeIndex::new).collect() }
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [1_000, 20_000];
+        const SIZES: [usize; 2] = [200, 20_000];
         iproduct!(Degree::VARIANTS, SIZES).map(|(&degree, count)| {
             Case::new(
                 Id::new("max-flow", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -237,13 +240,14 @@ impl Terminals {
                     Ok(digest([bound.to_bits().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
 
 struct Pairing {
-    graph: StableUnGraph<(), u16>,
     size: usize,
+    graph: StableUnGraph<(), u16>,
 }
 
 impl Pairing {
@@ -253,7 +257,7 @@ impl Pairing {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [200, 2_000];
+        const SIZES: [usize; 2] = [20, 2_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("matching", Degree::PowerLaw.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -268,13 +272,14 @@ impl Pairing {
                     Ok(digest([edges.len().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
 
 struct Partition {
-    graph: StableUnGraph<(), u16>,
     value: u32,
+    graph: StableUnGraph<(), u16>,
 }
 
 impl Partition {
@@ -288,7 +293,7 @@ impl Partition {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [200, 2_000];
+        const SIZES: [usize; 2] = [20, 2_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("min-cut", Degree::PowerLaw.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
@@ -305,6 +310,7 @@ impl Partition {
                     Ok(digest([partition.value.to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
@@ -318,21 +324,19 @@ impl Cliques {
     fn new(count: usize) -> Self {
         let cliques = count / CLIQUE;
         let members = |clique: usize| clique * CLIQUE..(clique + 1) * CLIQUE;
-        let edges = (0..cliques)
-            .flat_map(|clique| members(clique).tuple_combinations().chain([(clique * CLIQUE, ((clique + 1) % cliques) * CLIQUE + 1)]))
-            .collect::<Vec<_>>();
+        let edges = (0..cliques).flat_map(|clique| members(clique).array_combinations::<2>().map(<(usize, usize)>::from).chain([(clique * CLIQUE, ((clique + 1) % cliques) * CLIQUE + 1)])).collect::<Vec<_>>();
         Self { graph: network(&edges, |_, _| 1), planted: (0..cliques).map(|clique| members(clique).collect()).collect() }
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [usize; 2] = [1_000, 20_000];
+        const SIZES: [usize; 2] = [200, 20_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("leiden", "planted-cliques", Size::new(count.strict_cast::<u64>(), "nodes")),
                 Throughput::Elements(count.strict_cast::<u64>()),
                 move || Self::new(count),
                 |cliques| {
-                    communities(&cliques.graph, &BTreeMap::new(), |_| UNIT, |_| UNIT, LeidenConfig { seed: Some(SEED), quality: QualityType::CPM, resolution: RESOLUTION, ..LeidenConfig::default() })
+                    communities(&cliques.graph, &BTreeMap::new(), |_| UNIT, |_| UNIT, LeidenConfig { resolution: RESOLUTION, seed: Some(SEED), quality: QualityType::CPM, ..LeidenConfig::default() })
                 },
                 |cliques, found| {
                     let Communities { membership, .. } = found.as_ref().or_refuse("leiden refused the network")?;
