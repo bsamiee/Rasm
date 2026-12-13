@@ -42,11 +42,11 @@ const main = Effect.gen(function* () {
         Effect.orDie(Schema.encodeEffect(Programs)(Record.fromIterableWith(held, ({ name, usage }) => [name, usage]))).pipe(Effect.map((text) => ({ file, text }))),
     );
     const manifest = [
+        ...chunks.map(({ file }) => `import ${file} from ${Codegen.literal(`#/programs/catalog/${file}.json`)} with { type: 'json' };`),
+        '',
         divider('CONSTANTS'),
         '',
-        `const chunks: { readonly [chunk in ${chunks.map(({ file }) => Codegen.literal(file)).join(' | ')}]: () => Promise<{ readonly default: { readonly [program: string]: unknown } }> } = {`,
-        ...chunks.map(({ file }) => `    ${Codegen.propertyKey(file)}: () => import(${Codegen.literal(`#/programs/catalog/${file}.json`)}, { with: { type: 'json' } }),`),
-        '};',
+        `const chunks: { readonly [chunk in ${chunks.map(({ file }) => Codegen.literal(file)).join(' | ')}]: { readonly [program: string]: unknown } } = { ${chunks.map(Struct.get('file')).join(', ')} };`,
         'const programs: { readonly [program: string]: keyof typeof chunks } = {',
         ...placed.map(({ file, name }) => `    ${Codegen.propertyKey(name)}: ${Codegen.literal(file)},`),
         '};',

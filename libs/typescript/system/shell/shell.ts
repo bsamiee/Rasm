@@ -1,4 +1,4 @@
-import { Array, Cache, Combiner, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Match, Option, pipe, Record, Schema, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Cache, Combiner, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Match, Option, pipe, Record, Schema, Tuple, UndefinedOr } from 'effect';
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
@@ -6,6 +6,7 @@ import { analyze } from '#/analysis/analyze';
 import { ShellError } from '#/errors';
 import { Scope } from '#/evaluation/scope';
 import { Carapace } from '#/programs/carapace';
+import { manifest } from '#/programs/catalog/manifest';
 import { signatures } from '#/programs/signatures';
 import { Usage } from '#/programs/usage';
 import { Dialect } from '#/syntax/dialect';
@@ -18,32 +19,23 @@ import { Tree } from '#/syntax/tree';
 class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
     make: Effect.fnUntraced(function* (facts: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[] }) {
         const [fs, spawner] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
-        const catalog = yield* Effect.cached(
-            Effect.flatMap(
-                Effect.promise(() => import('#/programs/catalog/manifest')),
-                ({ manifest }) => Effect.map(Effect.all(Record.map(manifest.chunks, (load) => Effect.cached(Effect.map(Effect.promise(load), Struct.get('default'))))), (chunks) => ({ ...manifest, chunks })),
-            ),
-        );
         const named = pipe(
             (yield* Effect.forEach([...signatures, ...(facts.programs ?? [])], (row) => Schema.decodeEffect(Usage)(row))).flatMap((row) => Array.cartesian([row.name, ...row.aliases], [row])),
             Array.groupBy(Tuple.get(0)),
             Record.map(flow(Array.map(Tuple.get(1)), (group) => group.reduce(merging.combine))),
         );
-        const live = yield* Effect.all([Carapace.release, catalog], { concurrency: 'unbounded' }).pipe(
-            Effect.map(([installed, { version, groups }]) => Option.filter(installed, (held) => held.version !== version || !Equal.equals(held.groups, groups))),
-            Effect.cachedWithTTL(cacheOnSuccess),
-        );
+        const live = yield* Carapace.release.pipe(Effect.map((release) => Option.filter(release, (installed) => installed.version !== manifest.version || !Equal.equals(installed.groups, manifest.groups))), Effect.cachedWithTTL(cacheOnSuccess));
         const usages = yield* Cache.makeWith(
             Effect.fnUntraced(
                 function* (program: string) {
                     const exported = yield* Option.match(yield* live, {
                         onSome: ({ completers }) => (Record.has(completers, program) ? Carapace.describe(program) : Effect.succeedNone),
                         onNone: () =>
-                            Effect.flatMap(catalog, ({ chunks, programs }) =>
-                                Option.match(Record.get(programs, program), {
-                                    onNone: () => Effect.succeedNone,
-                                    onSome: (chunk) => Effect.flatMap(chunks[chunk], flow(Record.get(program), Option.map(Schema.decodeUnknownEffect(Usage)), Effect.transposeOption, Effect.orDie)),
-                                }),
+                            Record.get(manifest.programs, program).pipe(
+                                Option.flatMap((chunk) => Record.get(manifest.chunks[chunk], program)),
+                                Option.map(Schema.decodeUnknownEffect(Usage)),
+                                Effect.transposeOption,
+                                Effect.orDie,
                             ),
                     });
                     return Option.makeReducer(merging).combine(exported, Record.get(named, program));
