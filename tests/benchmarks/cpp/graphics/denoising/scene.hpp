@@ -1,0 +1,117 @@
+#pragma once
+
+#if !__has_feature(objc_arc)
+#error "Denoising benchmarks compile with -fobjc-arc"
+#endif
+
+#import <Foundation/NSObject.h>
+#import <Metal/MTLBuffer.h>
+#import <Metal/MTLCommandBuffer.h>
+#import <Metal/MTLCommandQueue.h>
+
+#include <benchmark/state.h>
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "graphics/denoising/denoiser.h"
+#include "metal/compute.hpp"
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@interface RASMCapturingQueue : NSObject
+- (instancetype _Nonnull)initWithQueue:(id<MTLCommandQueue> _Nonnull)queue;
+- (std::size_t)count;
+- (std::vector<id<MTLCommandBuffer>>)take:(std::size_t)count;
+@end
+
+namespace rasm::bench::denoising {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constexpr std::uint32_t denoising_seed = 0x51A0'2026U;
+inline constexpr std::size_t channels_per_pixel = 4U;
+inline constexpr std::size_t alternating_frames = 2U;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Frame {
+    id<MTLBuffer> _Nonnull color;
+    double initial_mse;
+};
+
+struct Scene {
+    std::uint32_t width;
+    std::uint32_t height;
+    std::vector<float> clean;
+    id<MTLBuffer> _Nonnull albedo;
+    id<MTLBuffer> _Nonnull normal;
+    id<MTLBuffer> _Nonnull output;
+    std::vector<Frame> frames;
+
+    auto pixels() const noexcept -> std::size_t { return std::size_t{width} * height; }
+};
+
+struct Oracle {
+    std::uint64_t digest;
+    double denoised_mse;
+};
+
+struct Queue_timing {
+    test::metal::Gpu_interval gpu;
+    test::metal::Gpu_interval schedule;
+};
+
+struct Destroys_denoiser {
+    static auto operator()(rasm_metal_denoiser* denoiser) noexcept -> void { rasm_metal_denoiser_destroy(denoiser); }
+};
+
+struct Session {
+    RASMCapturingQueue* _Nonnull queue;
+    std::unique_ptr<rasm_metal_denoiser, Destroys_denoiser> denoiser;
+};
+
+struct Fixture {
+    Session session;
+    Scene scene;
+    std::vector<rasm_metal_denoise_request> requests;
+    std::vector<Oracle> expected{};
+    std::size_t submitted{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto sync(Session& session) -> std::expected<void, std::string>;
+
+auto submit(Fixture& fixture) -> std::expected<void, std::string>;
+
+auto timing_of(std::span<const id<MTLCommandBuffer>> commands) -> std::expected<Queue_timing, std::string>;
+
+auto fixture_of(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames) -> std::expected<Fixture, std::string>;
+
+auto verify(benchmark::State& state, Fixture& fixture, std::size_t per_iteration) -> void;
+
+inline auto reported(benchmark::State& state, std::expected<void, std::string> outcome) -> std::expected<void, std::string> {
+    if (!outcome) {
+        state.SkipWithError(outcome.error());
+    }
+    return outcome;
+}
+
+auto run_fixture(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames, std::size_t per_iteration, std::invocable<Fixture&> auto body) -> void {
+    auto opened = fixture_of(state, quality, frames);
+    if (!opened) {
+        state.SkipWithError(opened.error());
+        return;
+    }
+    body(*opened);
+    verify(state, *opened, per_iteration);
+}
+
+}

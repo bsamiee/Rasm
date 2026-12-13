@@ -2,7 +2,6 @@
 
 #include <benchmark/managers.h>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -18,12 +17,8 @@ public:
     Allocation_tracker(Allocation_tracker&&) = delete;
     auto operator=(Allocation_tracker&&) -> Allocation_tracker& = delete;
 
-    ~Allocation_tracker() noexcept override;
-
     auto Start() -> void override;
     auto Stop(Result& result) -> void override;
-
-    static auto current() noexcept -> std::optional<Allocation_tracker&>;
 
     auto begin_timed_window() noexcept -> void;
     auto pause_timed_window() noexcept -> void;
@@ -31,29 +26,27 @@ public:
     auto end_timed_window() noexcept -> void;
 
 private:
-    enum class Window_state : std::uint8_t {
+    enum class Window : std::uint8_t {
         idle,
-        running,
-        window_active,
-        window_paused,
-        window_captured,
+        recording,
+        paused,
+        captured,
     };
 
-    auto capture_segment() noexcept -> void;
-    auto start_segment() noexcept -> void;
-    auto reset_counts() noexcept -> void;
+    struct Counts {
+        std::uint64_t allocs;
+        std::uint64_t allocated_bytes;
+        std::uint64_t freed_bytes;
+        std::uint64_t peak_bytes;
+        std::int64_t heap_growth;
+    };
 
-    std::uint64_t alloc_count_{0U};
-    std::uint64_t alloc_bytes_{0U};
-    std::uint64_t free_bytes_{0U};
-    std::uint64_t peak_live_bytes_{0U};
-#ifdef __APPLE__
-    std::size_t segment_start_bytes_{0U};
-    std::int64_t net_zone_delta_{0};
-#endif
-    Window_state state_{Window_state::idle};
+    auto restart() noexcept -> void;
+    auto capture() noexcept -> void;
 
-    static std::atomic<Allocation_tracker*> active_tracker;
+    Counts counts_{};
+    std::optional<std::size_t> heap_at_restart_{};
+    Window window_{Window::idle};
 };
 
 class Allocation_scope final {
@@ -66,7 +59,7 @@ public:
     ~Allocation_scope() noexcept;
 
 private:
-    Allocation_tracker tracker_{};
+    mutable Allocation_tracker tracker_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

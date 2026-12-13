@@ -1,0 +1,58 @@
+#include <benchmark/state.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <ranges>
+#include <vector>
+
+#include "bench/deterministic_lcg.hpp"
+#include "bench/oracle.hpp"
+#include "bench/runner.hpp"
+#include "cases.hpp"
+#include "display_lists.hpp"
+#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/model.hpp"
+#include "rhino/viewport/state.hpp"
+
+namespace rasm::bench::interactive {
+
+namespace {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr std::uint32_t listed_parts = 64U;
+constexpr rasm_rhino_transition animation_step{.seconds = 0.2, .x1 = 0.25, .y1 = 0.1, .x2 = 0.25, .y2 = 1.0};
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::noinline, gnu::aligned(128)]] auto set_list_values(benchmark::State& state) -> void {
+    const auto count = static_cast<std::uint32_t>(state.range(0));
+    Deterministic_lcg lcg{interactive_seed ^ count};
+    const Display_list fixture = display_list_of(listed_parts, count, lcg, chained, sector_of);
+    const auto scene = std::make_shared<rhino::scene::State>(std::make_shared<rhino::viewport::State>(1U), 2U, 3U);
+    const auto handle = scene->lists.add([&](rasm_rhino_handle added) { return list_of(fixture, scene, added); });
+    const auto frames = std::array{2.0, 5.0} | std::views::transform([&lcg, count](double base) {
+        return std::views::iota(0U, count) | std::views::transform([&lcg, base](std::uint32_t) { return base + lcg.next_unit(); }) | std::ranges::to<std::vector>();
+    }) | std::ranges::to<std::vector>();
+    const auto now = rhino::scene::Clock::time_point{} + std::chrono::seconds{1};
+    std::size_t frame = 0U;
+    verify_oracle(state, handle.has_value(), "State::lists refused the display list fixture");
+    const auto last = measure(state, [&] {
+        frame ^= 1U;
+        return rhino::scene::set_list_values(*scene, *handle, 0U, frames[frame], animation_step, now);
+    });
+    const bool requested = handle.and_then([&scene](rasm_rhino_handle held) { return scene->lists.find(held); })
+                               .transform([&](const auto& list) { return std::ranges::equal(list->values | std::views::transform(&rhino::scene::Value::requested), frames[frame]); })
+                               .value_or(false);
+    verify_oracle(state, last.has_value() && requested, "set_list_values left requested values off their last frame");
+    state.SetItemsProcessed(state.iterations() * count);
+    state.SetComplexityN(state.range(0));
+}
+
+}

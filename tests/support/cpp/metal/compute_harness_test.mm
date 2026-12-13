@@ -21,6 +21,9 @@ using rasm::test::metal::Buffer_binding;
 using rasm::test::metal::checked;
 using rasm::test::metal::Compute_failure;
 using rasm::test::metal::Compute_harness;
+using rasm::test::metal::Dispatch;
+using rasm::test::metal::Fill;
+using rasm::test::metal::Step;
 using rasm::test::metal::Texture_binding;
 using rasm::test::metal::upload_buffer;
 
@@ -79,6 +82,32 @@ TEST_CASE("Compute harness creates, binds, and reads back shared 2D textures", "
             return std::array{red * scale[0], green * scale[0], blue * scale[0], alpha + 0.25F};
         }) | std::ranges::to<std::vector>();
         REQUIRE_THAT(checked(harness.read_texture<std::array<float, 4>>(output, format)), Catch::Matchers::RangeEquals(expected));
+    }
+}
+
+TEST_CASE("Compute harness orders Metal 4 commits in flight and reports each GPU interval from commit feedback", "[gpu]") {
+    @autoreleasepool {
+        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
+        const std::array<std::int32_t, 4> source{1, 2, 3, 4};
+        const std::array<std::int32_t, 1> bias{5};
+        const std::vector<std::int32_t> initialized(source.size(), 0);
+        const auto output = upload_buffer(harness, initialized);
+        const std::array<Step, 2> steps{
+            Fill{.buffer = output, .value = 0U},
+            Dispatch{
+                .entry = "compute_probe",
+                .grid = MTLSizeMake(source.size(), 1, 1),
+                .buffers = {{.index = 2, .buffer = upload_buffer(harness, source)}, {.index = 5, .buffer = upload_buffer(harness, bias)}, {.index = 7, .buffer = output}},
+            },
+        };
+        const auto commands = checked(harness.compile(steps));
+        const auto first = checked(harness.commit(commands));
+        const auto second = checked(harness.commit(commands));
+        const auto earlier = checked(first.wait());
+        const auto later = checked(second.wait());
+        CHECK(earlier.seconds() >= 0.0);
+        CHECK(later.start >= earlier.end);
+        REQUIRE_THAT(checked(harness.read<std::int32_t>(output)), Catch::Matchers::RangeEquals(std::array{6, 7, 8, 9}));
     }
 }
 

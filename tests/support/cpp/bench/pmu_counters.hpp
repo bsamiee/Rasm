@@ -2,18 +2,41 @@
 
 #include <benchmark/state.h>
 
-#ifdef __APPLE__
-#include <benchmark/counter.h>
-#include <sys/resource.h>
-
+#include <array>
 #include <cstdint>
 #include <optional>
-#include <vector>
-#endif
 
 #include "bench/allocation_tracker.hpp"
+#include "bench/host.hpp"
 
 namespace rasm::bench {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#if defined(__APPLE__)
+struct Cpi {
+    std::uint64_t instructions;
+    std::uint64_t cycles;
+    std::uint64_t energy_nj;
+};
+
+struct Cpi_levels {
+    Cpi performance;
+    Cpi total;
+};
+
+struct Pmu_window {
+    std::optional<Cpi_levels> start;
+    Cpi_levels total;
+    std::uint64_t footprint_max;
+};
+#elif defined(__linux__)
+struct Pmu_window {
+    std::array<int, 2> descriptors;
+};
+#else
+struct Pmu_window {};
+#endif
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -30,21 +53,15 @@ public:
     auto resume() noexcept -> void;
 
 private:
-#ifdef __APPLE__
     benchmark::State& state_;
-    std::optional<rusage_info_v6> start_;
-    rusage_info_v6 total_{};
-    std::int64_t footprint_change_{};
-    std::vector<benchmark::Counter*> counters_;
-    benchmark::Counter* e_instructions_;
-    benchmark::Counter* footprint_delta_;
-#endif
+    Thermal_state thermal_;
+    Pmu_window window_;
 };
 
 class Scoped_measurement_pause final {
 public:
     Scoped_measurement_pause(benchmark::State& state [[clang::lifetimebound]], Pmu_scope& pmu [[clang::lifetimebound]]) noexcept
-        : state_{state}, timing_{state}, pmu_{pmu} {
+        : timing_{state}, state_{state}, pmu_{pmu} {
         pmu_.pause();
         pause_allocation_window();
     }
@@ -60,13 +77,9 @@ public:
     }
 
 private:
-    benchmark::State& state_;
     benchmark::ScopedPauseTiming timing_;
+    benchmark::State& state_;
     Pmu_scope& pmu_;
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto pin_performance_core() noexcept -> bool;
 
 }

@@ -12,7 +12,7 @@ project(rasm-test-metal LANGUAGES CXX)
 add_library(rasm-test-metal-buffer INTERFACE)
 target_include_directories(rasm-test-metal-buffer INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR NOT TARGET rasm-test-catch2)
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR NOT TARGET rasm-imaging-shaders)
     return()
 endif()
 
@@ -22,13 +22,28 @@ enable_language(OBJCXX)
 
 find_library(metal_framework Metal NO_CACHE REQUIRED)
 find_library(foundation_framework Foundation NO_CACHE REQUIRED)
+find_library(iokit_framework IOKit NO_CACHE REQUIRED)
 include(metallib.cmake)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+add_library(rasm-test-metal-compute STATIC compute.mm)
+target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
+target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders PUBLIC "${metal_framework}" "${foundation_framework}")
+
+if(TARGET rasm-bench)
+    add_library(rasm-bench-metal STATIC gpu_case.mm)
+    target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES gpu_case.hpp)
+    target_link_libraries(rasm-bench-metal PRIVATE "${iokit_framework}" PUBLIC rasm-bench rasm-test-metal-compute)
+endif()
+
+if(NOT TARGET rasm-test-catch2)
+    return()
+endif()
+
 add_library(rasm-test-metal STATIC compute_harness.mm)
-target_sources(rasm-test-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute_harness.hpp)
-target_link_libraries(rasm-test-metal PRIVATE rasm-imaging-shaders PUBLIC rasm-test-catch2 "${metal_framework}" "${foundation_framework}")
+target_sources(rasm-test-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp)
+target_link_libraries(rasm-test-metal PUBLIC rasm-test-metal-compute rasm-test-catch2)
 
 set(probe_library "${CMAKE_CURRENT_BINARY_DIR}/compute.metallib")
 rasm_test_metallib(rasm-test-metal-metallib "${probe_library}" SOURCES compute_probe.metal)

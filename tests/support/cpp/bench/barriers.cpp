@@ -1,50 +1,29 @@
 #include "bench/barriers.hpp"
 
+#include <benchmark/sysinfo.h>
+
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
-#include <optional>
-#include <span>
-
-#ifdef __APPLE__
-#include <sys/sysctl.h>
-#endif
 
 namespace rasm::bench {
 
 namespace {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-#ifdef __APPLE__
-auto read_sysctl_size(std::span<const char> name) noexcept -> std::optional<std::size_t> {
-    std::uint64_t value = 0U;
-    std::size_t length = sizeof(value);
-    return !name.empty() && name.back() == '\0' && sysctlbyname(name.data(), &value, &length, nullptr, 0U) == 0 && value > 0U ? std::optional<std::size_t>{static_cast<std::size_t>(value)}
-                                                                                                                              : std::nullopt;
-}
-#endif
+constexpr std::size_t unreported_cache_floor_bytes = std::size_t{128U} << 20U;
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-auto detected_cache_geometry() noexcept -> Cache_geometry {
-#ifdef __APPLE__
-    const std::size_t line_bytes = read_sysctl_size("hw.cachelinesize").value_or(cache_line_bytes);
-    const std::size_t l3_bytes = read_sysctl_size("hw.l3cachesize").value_or(0U);
-    const std::size_t perf_l2_bytes = read_sysctl_size("hw.perflevel0.l2cachesize").value_or(0U);
-    const std::size_t fallback_l2_bytes = read_sysctl_size("hw.l2cachesize").value_or(0U);
-    const std::size_t detected_llc = std::ranges::max({l3_bytes, perf_l2_bytes, fallback_l2_bytes, default_llc_eviction_bytes / 2U});
-    const std::size_t eviction_bytes = std::ranges::max(default_llc_eviction_bytes, detected_llc * 2U);
-    return Cache_geometry{
-        .line_bytes = line_bytes,
-        .llc_bytes = detected_llc,
-        .eviction_bytes = eviction_bytes,
-    };
-#else
-    return Cache_geometry{};
-#endif
+Cache_evictor::Cache_evictor(std::size_t bytes)
+    : lines_((bytes + sizeof(Line) - 1U) / sizeof(Line)) {}
+
+auto Cache_evictor::eviction_bytes() -> std::size_t {
+    return std::ranges::fold_left(benchmark::CPUInfo::Get().caches, unreported_cache_floor_bytes, [](std::size_t held, const benchmark::CPUInfo::CacheInfo& cache) {
+        return std::ranges::max(held, 2U * static_cast<std::size_t>(std::ranges::max(cache.size, 0)));
+    });
 }
 
 }

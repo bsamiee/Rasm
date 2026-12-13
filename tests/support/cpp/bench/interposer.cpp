@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <functional>
 #include <span>
 #include <tuple>
 
@@ -27,23 +26,19 @@ struct Interposition {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <auto Record>
-constexpr auto record_block = [](const void* const block, std::uint64_t epoch) static noexcept {
+auto record_block(const void* const block, std::uint64_t epoch) noexcept -> void {
     if (epoch != 0U && block != nullptr) {
         Record(malloc_size(block), epoch);
     }
-};
-
-auto batch_view(void** const blocks, std::size_t count) noexcept -> std::span<void* const> {
-#pragma clang unsafe_buffer_usage begin
-    return blocks != nullptr ? std::span<void* const>{blocks, count} : std::span<void* const>{};
-#pragma clang unsafe_buffer_usage end
 }
 
 template <auto Record>
-auto record_batch(std::span<void* const> batch) noexcept -> void {
-    const auto epoch = batch.empty() ? 0U : rasm_bench_tracking_epoch();
-    const auto tracked = epoch != 0U ? batch : std::span<void* const>{};
-    std::ranges::for_each(tracked, std::bind_back(record_block<Record>, epoch));
+auto record_batch(void* const* const blocks, std::size_t count) noexcept -> void {
+    const std::uint64_t epoch = rasm_bench_tracking_epoch();
+#pragma clang unsafe_buffer_usage begin
+    const auto batch = epoch != 0U && blocks != nullptr ? std::span{blocks, count} : std::span<void* const>{};
+#pragma clang unsafe_buffer_usage end
+    std::ranges::for_each(batch, [epoch](const void* const block) noexcept { record_block<Record>(block, epoch); });
 }
 
 template <auto Function>
@@ -61,9 +56,7 @@ constexpr Interposition<Function> writes{
     .replacement =
         [](void** const block, auto... arguments) static {
             const int status = writes<Function>.original(block, arguments...);
-            if (status == 0 && block != nullptr) {
-                record_block<rasm_bench_record_alloc>(*block, rasm_bench_tracking_epoch());
-            }
+            record_block<rasm_bench_record_alloc>(status == 0 && block != nullptr ? *block : nullptr, rasm_bench_tracking_epoch());
             return status;
         },
 };
@@ -81,14 +74,13 @@ template <auto Function, std::size_t PointerIndex = 0U, bool ReleasesOnFailure =
 constexpr Interposition<Function> reallocates{
     .replacement =
         [](auto... arguments) static {
-            const auto epoch = rasm_bench_tracking_epoch();
-            const bool had_input = arguments...[PointerIndex] != nullptr;
-            const auto prior_bytes = epoch != 0U && had_input ? malloc_size(arguments...[PointerIndex]) : 0U;
+            const std::uint64_t epoch = rasm_bench_tracking_epoch();
+            const void* const input = arguments...[PointerIndex];
+            const std::size_t prior_bytes = epoch != 0U && input != nullptr ? malloc_size(input) : 0U;
             auto* const block = reallocates<Function, PointerIndex, ReleasesOnFailure>.original(arguments...);
-            const bool allocated = block != nullptr;
-            const bool released = had_input && (allocated || ReleasesOnFailure);
-            if (epoch != 0U && (allocated || released)) {
-                rasm_bench_record_realloc(allocated ? malloc_size(block) : 0U, released ? prior_bytes : 0U, allocated, released, epoch);
+            record_block<rasm_bench_record_alloc>(block, epoch);
+            if (prior_bytes != 0U && (block != nullptr || ReleasesOnFailure)) {
+                rasm_bench_record_free(prior_bytes, epoch);
             }
             return block;
         },
@@ -97,8 +89,8 @@ constexpr Interposition<Function> reallocates{
 constexpr Interposition<malloc_zone_batch_malloc> allocates_batch{
     .replacement =
         [](malloc_zone_t* const zone, std::size_t size, void** const blocks, unsigned requested) static {
-            const auto count = allocates_batch.original(zone, size, blocks, requested);
-            record_batch<rasm_bench_record_alloc>(batch_view(blocks, count));
+            const unsigned count = allocates_batch.original(zone, size, blocks, requested);
+            record_batch<rasm_bench_record_alloc>(blocks, count);
             return count;
         },
 };
@@ -106,7 +98,7 @@ constexpr Interposition<malloc_zone_batch_malloc> allocates_batch{
 constexpr Interposition<malloc_zone_batch_free> frees_batch{
     .replacement =
         [](malloc_zone_t* const zone, void** const blocks, unsigned count) static {
-            record_batch<rasm_bench_record_free>(batch_view(blocks, count));
+            record_batch<rasm_bench_record_free>(blocks, count);
             frees_batch.original(zone, blocks, count);
         },
 };

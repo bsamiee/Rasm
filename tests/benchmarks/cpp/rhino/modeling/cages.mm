@@ -1,0 +1,118 @@
+#include <benchmark/state.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "bench/deterministic_lcg.hpp"
+#include "bench/oracle.hpp"
+#include "bench/runner.hpp"
+#include "cases.hpp"
+#include "rhino/core/runtime.h"
+#include "rhino/modeling/cages.h"
+
+namespace rasm::bench::modeling {
+
+namespace {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr int cage_order = 4;
+constexpr int refined_axis = 0;
+constexpr double refined_fraction = 0.37;
+constexpr double cage_extent = 10.0;
+constexpr int samples_per_axis = 7;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Cage_fixture {
+    rasm_rhino_cage dimensions;
+    std::vector<double> homogeneous_points;
+    ON_NurbsCage cage;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto lattice_into(ON_NurbsCage& cage, std::span<const double> points) -> bool {
+    const std::array counts{cage.CVCount(0), cage.CVCount(1), cage.CVCount(2)};
+    return std::cmp_equal(points.size(), 4 * cage.CVCount()) && std::ranges::all_of(std::views::indices(cage.CVCount()), [&](int index) {
+        const auto cv = points.subspan(4U * static_cast<std::size_t>(index), 4U);
+        return cage.SetCV(index / counts[2] / counts[1], (index / counts[2]) % counts[1], index % counts[2], ON_4dPoint{cv[0], cv[1], cv[2], cv[3]});
+    });
+}
+
+auto knots_into(ON_NurbsCage& cage, std::span<const double> knots) -> bool {
+    const std::array offsets{0, cage.KnotCount(0), cage.KnotCount(0) + cage.KnotCount(1)};
+    return std::cmp_equal(knots.size(), offsets[2] + cage.KnotCount(2)) && std::ranges::all_of(std::array{0, 1, 2}, [&](int axis) {
+        return std::ranges::all_of(std::views::indices(cage.KnotCount(axis)), [&](int index) { return cage.SetKnot(axis, index, knots[static_cast<std::size_t>(offsets[axis] + index)]); });
+    });
+}
+
+auto cage_of(int side, Deterministic_lcg& lcg) -> Cage_fixture {
+    std::array<ON_3dPoint, 8> corners{};
+    static_cast<void>(ON_BoundingBox{ON_3dPoint{-cage_extent, -cage_extent, -cage_extent}, ON_3dPoint{cage_extent, cage_extent, cage_extent}}.GetCorners(corners.data()));
+    const auto at = [side](int step) { return -cage_extent + (2.0 * cage_extent * static_cast<double>(step) / static_cast<double>(side - 1)); };
+    Cage_fixture fixture{
+        .dimensions = {.box_corners = {}, .order = {cage_order, cage_order, cage_order}, .cv_count = {side, side, side}, .rational = false, .reserved = {}},
+        .homogeneous_points = std::views::indices(side * side * side) | std::views::transform([&](int index) {
+            const auto [dx, dy, dz] = lcg.next_perturbation(0.25);
+            return std::array{at(index / side / side) + dx, at((index / side) % side) + dy, at(index % side) + dz, 1.0};
+        }) | std::views::join | std::ranges::to<std::vector>(),
+        .cage = {},
+    };
+    std::ranges::transform(corners, std::span{fixture.dimensions.box_corners}.begin(), std::bit_cast<rasm_rhino_point, ON_3dPoint>);
+    static_cast<void>(fixture.cage.Create(corners.data(), cage_order, cage_order, cage_order, side, side, side) && lattice_into(fixture.cage, fixture.homogeneous_points));
+    return fixture;
+}
+
+auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const ON_SimpleArray<double>& points, const ON_SimpleArray<double>& knots) -> double {
+    ON_NurbsCage refined;
+    const bool built = refined.Create(3, false, cage.order[0], cage.order[1], cage.order[2], cage.cv_count[0], cage.cv_count[1], cage.cv_count[2])
+                       && lattice_into(refined, std::span{points.Array(), points.UnsignedCount()}) && knots_into(refined, std::span{knots.Array(), knots.UnsignedCount()});
+    const auto at = [&source](int axis, int step) { return source.Domain(axis).ParameterAt(static_cast<double>(step) / (samples_per_axis - 1)); };
+    const auto gap = [&](const auto& step) {
+        const auto [r, s, t] = step;
+        return source.PointAt(at(0, r), at(1, s), at(2, t)).DistanceTo(refined.PointAt(at(0, r), at(1, s), at(2, t)));
+    };
+    const auto steps = std::views::indices(samples_per_axis);
+    return built ? std::ranges::max(std::views::cartesian_product(steps, steps, steps) | std::views::transform(gap)) : std::numeric_limits<double>::infinity();
+}
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::noinline, gnu::aligned(128)]] auto cage_refine(benchmark::State& state) -> void {
+    const auto side = static_cast<int>(state.range(0));
+    Deterministic_lcg lcg{modeling_seed ^ static_cast<std::uint32_t>(side)};
+    const Cage_fixture fixture = cage_of(side, lcg);
+    const rasm_rhino_cage_definition definition{
+        .dimensions = fixture.dimensions,
+        .homogeneous_points = fixture.homogeneous_points.data(),
+        .coordinate_count = fixture.homogeneous_points.size(),
+        .knots = nullptr,
+        .knot_count = 0U,
+        .localizers = nullptr,
+        .localizer_size = 0U,
+    };
+    const double knot = fixture.cage.Domain(refined_axis).ParameterAt(refined_fraction);
+    rasm_rhino_cage cage{};
+    ON_SimpleArray<double> points;
+    ON_SimpleArray<double> knots;
+    verify_oracle(state, fixture.cage.IsValid(), "ON_NurbsCage refused the cage fixture");
+    const auto last = measure(state, [&] { return rasm_rhino_cages_cage_refine(&definition, refined_axis, knot, 1, &cage, &points, &knots); });
+    verify_oracle(state,
+        last == rasm_rhino_status_done && cage.cv_count[refined_axis] == side + 1 && deviation_of(fixture.cage, cage, points, knots) <= ON_SQRT_EPSILON * cage_extent,
+        "rasm_rhino_cages_cage_refine changed the cage shape or inserted no control plane");
+    state.SetItemsProcessed(state.iterations() * side * side * side);
+    state.SetComplexityN(static_cast<benchmark::ComplexityN>(side) * side * side);
+}
+
+}

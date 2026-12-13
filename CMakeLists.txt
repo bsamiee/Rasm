@@ -96,8 +96,11 @@ add_subdirectory(tests/libs/cpp/rhino/package)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
+add_subdirectory(tests/benchmarks/cpp/data/handles)
+add_subdirectory(tests/benchmarks/cpp/graphics/imaging)
 add_subdirectory(tests/benchmarks/cpp/graphics/denoising)
-add_subdirectory(tests/benchmarks/cpp/rhino/boundary)
-add_subdirectory(tests/benchmarks/cpp/rhino/display-eval)
-add_subdirectory(tests/benchmarks/cpp/rhino/opennurbs)
-add_subdirectory(tests/benchmarks/cpp/rhino/sdk-pipeline)
+add_subdirectory(tests/benchmarks/cpp/rhino/modeling)
+add_subdirectory(tests/benchmarks/cpp/rhino/document)
+add_subdirectory(tests/benchmarks/cpp/rhino/events)
+add_subdirectory(tests/benchmarks/cpp/rhino/viewport)
+add_subdirectory(tests/benchmarks/cpp/rhino/interactive)
