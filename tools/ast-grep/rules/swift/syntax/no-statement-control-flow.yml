@@ -3,17 +3,21 @@ severity: error
 utils:
     view-composition:
         all:
-            - has: { kind: statements, has: { kind: 'call_expression, if_statement, switch_statement' } }
-            - not: { has: { kind: statements, has: { kind: 'assignment, control_transfer_statement' } } }
+            - has: { kind: statements, has: { kind: 'call_expression, if_statement, switch_statement, simple_identifier, navigation_expression' } }
+            - not: { has: { kind: statements, has: { kind: 'assignment, control_transfer_statement, for_statement, while_statement, guard_statement, repeat_while_statement' } } }
             - inside:
                   stopBy: { kind: 'function_declaration, init_declaration, class_declaration, computed_setter' }
                   any:
                       - kind: property_declaration
-                        has: { kind: type_annotation, has: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?View$' } } }
+                        any:
+                            - has:
+                                  kind: type_annotation
+                                  has: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent)$' } }
+                            - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(ViewBuilder|SceneBuilder|CommandsBuilder|ToolbarContentBuilder|TableRowBuilder|TableColumnBuilder)$' } } }
                       - kind: function_declaration
                         any:
-                            - has: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?View$' } }
-                            - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?ViewBuilder$' } } }
+                            - has: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent)$' } }
+                            - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(ViewBuilder|SceneBuilder|CommandsBuilder|ToolbarContentBuilder|TableRowBuilder|TableColumnBuilder)$' } } }
 rule:
     any:
         - kind: if_statement

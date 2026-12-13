@@ -130,6 +130,7 @@ testRule({
     accept: [
         { description: 'declared @custom-media in @media', code: '@custom-media --wide (width >= 48rem); @media (--wide) { .a { display: grid; } }' },
         { description: 'declared boolean @custom-media in if(media())', code: '@custom-media --flag true; .a { display: if(media(--flag): grid; else: block); }' },
+        { description: 'resolves a media query after import qualifiers', code: '@custom-media --wide (width > 48rem); @import "screen.css" layer(layout) supports(display: grid) screen and (--wide);' },
         { description: 'decodes escaped, case-sensitive custom media references', code: String.raw`@custom-media --Wide (width > 48rem); @media (--W\69 de) { .a { display: grid; } }` },
         { description: 'standard media features', code: '@media (prefers-reduced-motion: reduce) { .a { animation: none; } }' },
         { description: 'leaves an invalid query to the media grammar rule', code: '@media (--missing) and (width > 0px) or (height > 0px) { .a { display: block; } }' },
@@ -174,12 +175,12 @@ testRule({
         },
         {
             description: 'unknown media query in a function parameter default',
-            code: '@function --f(--size: if(media(--missing): 0; else: 1)) { result: var(--size); }',
+            code: String.raw`@function --f(--size: if(M\45 DIA(--missing): 0; else: 1)) { result: var(--size); }`,
             message: `Unexpected unknown custom media query "--missing" (${RULE_NAME})`,
             line: 1,
-            column: 32,
+            column: 35,
             endLine: 1,
-            endColumn: 41,
+            endColumn: 44,
         },
         {
             description: 'unknown custom media inside compound query with negation',
@@ -269,6 +270,7 @@ testRule({
     config: true,
     accept: [
         { description: 'matches either arm of a declared CSS type', code: '@function --ink(--tone type(<color> | <percentage>)) returns <color> { result: currentColor; } .a { color: --ink(40%); }' },
+        { description: 'a failed type match can use the parameter default', code: '@function --length(--offset <length>: 1px) { result: var(--offset); } .a { width: --length(red); }' },
         { description: 'uses a possible conditional definition with a different argument type', code: '@function --adapt(--arg <length>) { result: var(--arg); } @media (width > 0px) { @function --adapt(--arg <color>) { result: var(--arg); } } .a { width: --adapt(4px); color: --adapt(red); }' },
         {
             description: 'leaves runtime substitution and CSS-wide values unresolved',

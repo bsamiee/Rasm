@@ -1,7 +1,7 @@
 import { type ComponentValue, isFunctionNode, isSimpleBlockNode, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
 import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
 import type { MediaFeature } from '@csstools/media-query-list-parser';
-import { Array, Number, Option, Result } from 'effect';
+import { Array, Match, Number, Option, Result } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -66,8 +66,9 @@ const noUnknownReferences = LintRule.make({
                 call: (fn) => {
                     const name = fn.getName();
                     const { node } = value;
-                    return name.startsWith('--') && !options.ignoreFunctions(name)
-                        ? Result.gen(function* () {
+                    return Match.value(name).pipe(
+                        Match.withReturnType<readonly Finding[]>(),
+                        Match.when((candidate) => candidate.startsWith('--') && !options.ignoreFunctions(candidate), () => Result.gen(function* () {
                               const span = value.at(Value.span(fn));
                               const definitions = yield* Result.fromNullishOr(resolved.functions.get(name), (): readonly Finding[] => [{ node, message: 'function', args: [name], span }]);
                               const args = yield* Result.liftPredicate(parseDashedFunctionArguments(fn.value), (parsed) => parsed !== false, (): readonly Finding[] => [{ node, message: 'functionArguments', args: [name], span }]);
@@ -81,21 +82,23 @@ const noUnknownReferences = LintRule.make({
                               const invalid = ({ parameters }: (typeof ranges)[number]) =>
                                   Array.zip(args, parameters).flatMap(([argument, parameter]) => {
                                       const syntax = parameter.getParameterType();
-                                      return mismatch(syntax, argument)
+                                      return parameter.colon === null && mismatch(syntax, argument)
                                           ? [{ node, message: 'functionArgumentType' as const, args: [name, parameter.getName(), syntax] as const, span: value.at(Value.span(argument)) }]
                                           : [];
                                   });
-                              return candidates.length === 1
-                                  ? invalid(candidates[0])
-                                  : candidates.some((candidate) => invalid(candidate).length === 0) ? [] : [{ node, message: 'functionSignature' as const, args: [name] as const, span }];
-                          }).pipe(Result.merge)
-                        : (Sheet.at('function')(node) && Value.isCall('media')(fn) ? Value.media(fn).flatMap((feature) => media(node, feature)) : []);
+                              return Array.match(candidates.slice(1), {
+                                  onEmpty: () => invalid(candidates[0]),
+                                  onNonEmpty: () => candidates.some((candidate) => invalid(candidate).length === 0) ? [] : [{ node, message: 'functionSignature' as const, args: [name] as const, span }],
+                              });
+                          }).pipe(Result.merge)),
+                        Match.orElse(() => Sheet.at('function')(node) && Value.isCall('media')(fn) ? Value.media(fn).flatMap((feature) => media(node, feature)) : []),
+                    );
                 },
             });
 
         const scopes = new WeakMap<AtRule, ReadonlySet<string>>();
         return [
-            ...sheet.declarations.flatMap((node) => {
+            ...sheet.declarations.filter((node) => mayReference(node.value) || node.prop.toLowerCase() === 'result').flatMap((node) => {
                 const owner = Option.getOrUndefined(Sheet.enclosingFunction(node));
                 const signature = node.prop.toLowerCase() === 'result' && owner !== undefined ? Option.getOrUndefined(Sheet.signature(owner)) : undefined;
                 const value = signature !== undefined || mayReference(node.value) ? Value.parsed(node) : undefined;

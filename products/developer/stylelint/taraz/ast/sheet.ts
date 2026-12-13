@@ -83,7 +83,7 @@ class Registry extends Data.Class<{
             registered: new Map(each((entry) => entry.registered)),
             customMedia: new Set(each((entry) => entry.customMedia)),
             functions: Map.groupBy(
-                each((entry) => entry.functions.values()).flatMap((definitions) => definitions.values()),
+                new Map(each((entry) => entry.functions.values()).flatMap((definitions) => definitions.map((definition) => [definition.toString(), definition] as const))).values(),
                 (definition) => definition.getName(),
             ),
             layers: { declared: HashSet.fromIterable(each((entry) => entry.layers.declared)), scopes: HashSet.fromIterable(each((entry) => entry.layers.scopes)) },
