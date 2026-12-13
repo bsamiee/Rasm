@@ -34,7 +34,8 @@ Compilation peels single-child wrappers, the pattern's root decides the match ra
 - `a` selects the identifier, `a;` the `expression_statement`, `pass` the anonymous token inside `pass_statement`
 - Patterns peeling to one anonymous token match the token `kind` refuses and supply a kind set, `{pattern: pass, inside: {kind: pass_statement}}`
 - Wrong-kind patterns take `pattern: {context: <full-code>, selector: <kind>}`, `run` takes `-p <full-code> --selector <kind>`
-- `selector` takes one kind name and selects its first pre-order node, defining metavariables inside it alone, a lone selected metavariable matches its kind
+- `selector` takes one kind name, selects its first pre-order node, and defines metavariables inside it alone
+- Lone selected metavariables match their kind
 - Patterns with a parse error beside a `kind` load and never match, `run` alone reports them at zero matches, without `kind` the load fails
 
 Strictness decides which nodes matching skips, the levels hold no total order:
@@ -49,9 +50,10 @@ Strictness decides which nodes matching skips, the levels hold no total order:
 |  [06]   | `template`  | Kinds, matched by text alone, a `kind` sits beside it                            |
 
 - `import a` matches `import a, b` under `smart` alone
-- `smart`, `cst`, `template` require the comma before `$$$`, `f($A, $$$R)` matches `f(x,)` and misses `f(x)`, `ast`, `relaxed`, `signature` bind `R` empty
+- `smart`, `cst`, `template` require the comma before `$$$`, `f($A, $$$R)` matching `f(x,)` and missing `f(x)`
+- `ast`, `relaxed`, `signature` bind `R` empty on `f(x)`
 - Root `$X` binds a comment under `smart`, the skip test reads the grammar's `extras`, `relaxed` skips every extra
-- `run` filters files by the pattern's longest literal whatever the strictness, `--strictness signature` misses files lacking it where `scan` finds them
+- `run` filters files by the pattern's longest literal at any strictness, `--strictness signature` misses files lacking it that `scan` finds
 
 Patterns debug through `--debug-query`, `pattern` prints the compiled pattern with its peeled root, `cst` and `ast` a tree, `sexp` an S-expression:
 - Multi-statement snippets print their tree on stderr before exit 8
@@ -76,7 +78,8 @@ Identifier tokens hold Unicode classes per grammar, JavaScript and TypeScript ac
 
 Rule documents load through one strict deserializer:
 - Rule ids come from file names, idless documents of a multi-document file load as `<stem>-<index>`, every util declares `id`
-- Rule and util ids share one namespace across languages, a category checked in more than one names each file `<category>-<language>`, in one the category alone
+- Rule and util ids share one namespace across languages
+- Categories checked in more than one language name each file `<category>-<language>`, in one language the category alone
 - Invalid rule files fail project rule loading, a repeated id as `Duplicate rule id`, unknown rule-document keys fail deserialization
 - Repeated `not:` or `has:` keys in one map fail the load as `duplicate mapping key: <key>`, `not: {any: [<guards>]}` or an `all:` holds both
 - Kind lists inside a flow map are quoted (`{kind: 'block_mapping_pair, flow_pair'}`), an unquoted second kind reads as a key
@@ -85,9 +88,11 @@ Rule documents load through one strict deserializer:
 
 Rule maps conjoin `pattern`, `kind`, `regex`, `nthChild`, `range`, `all`, `any`, `not`, `matches`, then `inside`, `has`, `precedes`, `follows` whatever the YAML key order, a cheap relation beside a costly `any`, `not`, or `matches` runs first only from an ordered `all`:
 - Positive `kind`, `pattern`, `matches`, or `nthChild.ofRule` predicates can derive candidate kinds
-- Scan rules of `regex`, `range`, `not`, `inside`, or unfiltered `nthChild` alone, utils under them included, fail with `Rule must specify a set of AST kinds to match`
+- Scan rules of `regex`, `range`, `not`, `inside`, or unfiltered `nthChild` alone fail with `Rule must specify a set of AST kinds to match`
+  - Utils under those keys supply no kind set
 - `pattern: $X` alone supplies no kind set, `matches` inherits kinds from its selected util
-- Kindless `any:` arms remove the kind set, a sibling `kind` restores it and alone the rule fails to load, `all:` narrows to the intersection of its items
+- Kindless `any:` arms remove the kind set, a sibling `kind` restores it, without one the rule fails to load
+- `all:` narrows the kind set to the intersection of its items
 - Empty kind intersections and `any: []` load and never match, `all: []` fails the load
 
 `kind` holds a selector language:
@@ -99,10 +104,12 @@ Rule maps conjoin `pattern`, `kind`, `regex`, `nthChild`, `range`, `all`, `any`,
 - `kind: ERROR` matches, parse failures otherwise silence a rule at exit 0 and read as conforming code
 - Built-in parsers read the newest syntax (Python PEP 696 defaults and `lazy import`, C# 14 extension blocks) as `ERROR`
 - Rules skip those `ERROR` regions, and a `kind: ERROR` rule flags valid code there
-- `kind: MISSING` fails the load, an inserted token keeps its kind as a zero-width leaf `regex: '^$'` matches, beside an exemption for kinds zero-width when valid
+- `kind: MISSING` fails the load, inserted tokens keep their kind as zero-width leaves `regex: '^$'` matches
+  - Kinds zero-width when valid take an exemption beside that `regex`
 
 Positions:
-- `nthChild` is 1-based and takes `An+B` strings, it counts named siblings and comments, a slot takes `ofRule` naming its kind or excluding every comment kind
+- `nthChild` is 1-based, takes `An+B` strings, and counts named siblings and comments
+- Slots take an `ofRule` naming their kind or excluding every comment kind
 - `nthChild` never matches the root, `reverse` takes the object form beside `position`
 - `ofRule` requires the target to match it as well, its metavariable binds the target alone
 - `range` is exact on both endpoints, lines and columns are 0-based, columns count characters, column is optional
@@ -117,12 +124,14 @@ Relations test one node along one axis:
 - `stopBy: end` walks a candidate's whole axis (`has` the subtree, `inside` every ancestor, `follows` and `precedes` every sibling on that side)
 - Walks stop where their fact ends (a nested function for `return`, depth, and locals, a module for imports), wider walks cost time and false findings
 - `field:` binding names the final relation and survives `stopBy: end` (callee vs argument, key vs value)
-- `has` with `field` and a rule `stopBy` reads the field child and its children alone and misses `((b))`, `has: {field: <role>, any: [<target>, {kind: <wrapper>, has: {stopBy: <stop>, <target>}}]}` descends
+- `has` with `field` and a rule `stopBy` reads the field child and its children alone and misses `((b))`
+  - `has: {field: <role>, any: [<target>, {kind: <wrapper>, has: {stopBy: <stop>, <target>}}]}` descends
 - Unnamed token fields (`operator`) take `has: {field: <role>, pattern: $$_X}`
 - `has` and `inside` with `field` test a repeated field's first child alone, later children take a fieldless relation with kind and direct parent
 - Default `follows` and `precedes` read the adjacent sibling, a comment or unnamed token (`,`) between siblings takes a `stopBy`
 - Stopped `follows` and `precedes` walks locate the candidate by its start byte, under an error-recovered parent they can yield no sibling
-- `has` visits unnamed children and comments, restrict named children with `not: {has: {pattern: $_, not: {any: [<allowed>, {kind: <comment kinds>}]}}}`
+- `has` visits unnamed children and comments
+  - Restrict named children with `not: {has: {pattern: $_, not: {any: [<allowed>, {kind: <comment kinds>}]}}}`
 
 Captures bind in clause order and export from what matched:
 - `not` guards over a capture sit after its binding clause in `all:`, the first clause naming `$VAR` binds any candidate in place of testing equality
@@ -137,28 +146,34 @@ Captures bind in clause order and export from what matched:
 - `any:` keeps the first structurally matching arm with no `constraints` retry, the wrapped pattern precedes the unwrapped one
 
 Constraints test single captures after the rule matches, in unspecified order, `$$$` captures pass unfiltered:
-- Constraint rules need no kind set, see rule captures, and export their own, `{A: {not: {has: {pattern: $K, stopBy: end}}}}` relates capture `A` to capture `K`
+- Constraint rules need no kind set, see rule captures, and export their own
+  - `{A: {not: {has: {pattern: $K, stopBy: end}}}}` relates capture `A` to capture `K`
 - `constraints: {A: {pattern: 'g($Z)'}}` exports `$Z` to `fix`
 - Keys take no `$`, a transform output is rejected as undefined, a capture unbound in the chosen `any:` arm passes
 
 ## [03]-[UTILS]
 
-- Global utils are named `<package>-<shape>` and read `id`, `language`, `arguments`, `rule`, `constraints`, `utils`, and `transform`, other keys load unread
+- Global utils are named `<package>-<shape>`
+- Global utils read `id`, `language`, `arguments`, `rule`, `constraints`, `utils`, and `transform`, other keys load unread
 - Global util captures stay private both ways, a util's `$NAME` binds afresh untested against the caller's, `fix: $P` over one fails as undefined
 - No language check runs between a rule and its util, kind ids compile under the util's language and compare against the caller's nodes
-- Project `utilDirs` load for directory scans, `scan -r`, and `--inline-rules`, stdin included, `-r` and `--inline-rules` load no project rule directory
+- Project `utilDirs` load for directory scans, `scan -r`, and `--inline-rules`, stdin included
+- `-r` and `--inline-rules` load no project rule directory
 - Kind sets bind at the calling rule's whole, a kindless util under `all` beside `kind` loads and matches, a parameter slot contributes none
-- Parameterized utils take `arguments` at the global level alone, a local `'wrap(NAME)'` exits 8, arguments are mandatory, a string `matches: <id>` of a parameterized util exits 8
+- Parameterized utils take `arguments` at the global level alone, a local `'wrap(NAME)'` exits 8
+- Arguments are mandatory, a string `matches: <id>` of a parameterized util exits 8
 - Rules call a parameterized util as `matches: {<util-id>: {<arg>: <rule>}}`, each argument a rule, calls under one `matches` combine as `all`
 - Load order and cycle checks follow composite calls, constraints, and local util definitions, relational children add no edge
-- Parameterized calls directly under a relation fail as `Rule <id> is not defined` where load order reaches the caller first, a local util holding one orders it
+- Parameterized calls directly under a relation fail as `Rule <id> is not defined` where load order reaches the caller first
+  - Local utils holding the call order the load
 - Composite calls of that util in the same document (root `matches`, under `all` or `not`) order the load and keep the relational call
 - Plain relational references resolve lazily and lose the kind pre-check, explicit kinds beside them keep it
 - String `matches: <name>` resolves a parameter, then a local util, then a global util
 - Local utilities read caller captures
 - Every local util compiles whether called or not, an invalid kind in an uncalled one fails the load
 - Uncalled local utils' variables count as defined, a `fix` reading them prints empty
-- Argument rules start without caller captures, `{pattern: $X}` binding the first candidate a util's relation visits, a name test calls the util at that name
+- Argument rules start without caller captures, `{pattern: $X}` binds the first candidate a util's relation visits
+  - Name tests call the util at that name
 - Argument captures export from a util `rule`, an argument read in `constraints` or a nested call exports none
 - Local references passed as arguments do not advertise their bindings for export
 - Non-terminating relation recursion aborts with a stack overflow at exit 134 and no output
@@ -205,7 +220,8 @@ sendAll(((2))) -> sendAll(String(((2)))) | sendAll takes ((2))
 ## [04]-[FIX]
 
 `fix` replaces the whole matched node with a template, `transform` derives text, and `rewriters` change structure inside captures:
-- Children a pattern never named go with the match, `if (a) b;` with fix `X` turns `if (a) b; else c;` into `X`, `strictness: ast` or a `not: {has: ...}` guards it
+- Children a pattern never named go with the match, `if (a) b;` with fix `X` turns `if (a) b; else c;` into `X`
+  - `strictness: ast` or a `not: {has: ...}` keeps unnamed children out of the match
 - Templates are unparsed text, captures substitute anywhere in them without a syntax or precedence check
 - Undefined metavariables fail the rule load under `scan` and substitute empty under `run -r`
 - Literal `$NAME` comes from a `replace` with `by: $$NAME`
@@ -230,12 +246,14 @@ Transforms name outputs without `$` and read their source with `$`:
 - `NEW: substring($OLD, startChar=1, endChar=-1)` uses constant character indexes, negatives count from the end
 - `NEW: convert($OLD, toCase=snakeCase, separatedBy=[underscore])` converts case over the named separators
 - `NEW: rewrite($OLD, rewriters=[<id>])` rewrites nodes
-- String forms split on the value's own quote character, `by="x,y"` holds, `'it''s'` fails, object forms (`replace: {source: $OLD, replace: <regex>, by: <text>}`) take any value
+- String forms split on the value's own quote character, `by="x,y"` holds and `'it''s'` fails
+- Object forms (`replace: {source: $OLD, replace: <regex>, by: <text>}`) take any value
 - String-form values decode as YAML after quote splitting, double quotes take `\\d`
 - `replace` reads Rust regex captures in its `by` field as `$1` or `${NAME}`, with `$$` for a literal dollar
 
 Rewriters sit in the document `rewriters` list and hold `id`, `rule`, and `fix`, optional `constraints`, `transform`, and `utils`, and accept kindless field predicates:
-- Traversal covers the captured root and its descendants, each node of a `$$$` capture included, anonymous tokens through a kindless `regex` (`{regex: '^,$'}`)
+- Traversal covers the captured root and its descendants, each node of a `$$$` capture included
+  - Anonymous tokens match through a kindless `regex` (`{regex: '^,$'}`)
 - Rewriters try listed rules at every captured node and descendant, keep each node's first match, then discard overlapping edits
 - `joinBy` omitted keeps unmatched text, separators and comments between rewritten nodes included, `joinBy` set joins the replacements alone
 - No match returns the source with `joinBy` omitted and empty with it set, a filtering rewriter sets `joinBy`
@@ -244,9 +262,10 @@ Rewriters sit in the document `rewriters` list and hold `id`, `rule`, and `fix`,
 - Nested edits compose only through a rewriter's own `transform`, `f(g(h(1)))` gives `<g>`, a `rewrite` over `$X` inside it gives `<g <h 1>>`
 - One relational key alone reports the related node, `{has: {kind: identifier}}` rewrites `[a, b]` to `[X, b]`, `{kind: array, has: ...}` gives `X`
 - Rewriter lists over a leaf capture act as if/else over text, the fix reads outer captures, one rewriter with `joinBy: ""` gives an optional segment
-- Undefined rewriter ids load and return the source unchanged when the document holds no `rewriters:` key, with the key they fail as `Undefined rewriter`
+- Undefined rewriter ids load and return the source unchanged without a `rewriters:` key, with the key they fail as `Undefined rewriter`
 - Rewriter `utils` share the document's namespace, one util name in the rule and a rewriter fails as `Duplicate rule id`
-- Edits reaching outside the captured slice panic with `joinBy` absent (`expandEnd`, `expandStart`, a lone `inside`), `joinBy` takes a path with no slicing
+- Edits reaching outside the captured slice panic with `joinBy` absent (`expandEnd`, `expandStart`, a lone `inside`)
+  - `joinBy` takes a path with no slicing
 - That panic exits 101 under `--stdin`, on a file it kills a worker thread at exit 0 with `[]`
 - Worker panics drop other rules' findings at random over many files, a count that varies between runs points at one
 
@@ -273,7 +292,8 @@ mix(a)                  -> mix([], [a])
 ```
 
 `fix: {template, expandStart, expandEnd}` widens the replaced range to the sibling the sub-rule matches, a miss keeps the matched range:
-- Expansion stops at the first sibling the sub-rule matches, the adjacent one by default, under `stopBy: end` the first match past others (`not: {regex: '^=$'}` reaching a value past `=`)
+- Expansion stops at the first sibling the sub-rule matches, the adjacent one by default
+  - Under `stopBy: end` expansion stops at the first match past others (`not: {regex: '^=$'}` reaching a value past `=`)
 - Directions apply independently, one comma rule on both removes a comma each side, a sub-rule reads captures, `field` beside them is ignored
 - `fix` as a list of `{title, template}` offers alternatives, `-U` and `--json` take the first and `-i` offers each
 

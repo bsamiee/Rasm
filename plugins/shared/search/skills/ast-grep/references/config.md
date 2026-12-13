@@ -4,13 +4,15 @@
 
 ## [01]-[DISCOVERY]
 
-- `ast-grep` loads the `sgconfig.yml` the nearest ancestor of the working directory holds, `sgconfig.yml` beats `sgconfig.yaml`, a run outside the tree reads none
+- `ast-grep` loads the `sgconfig.yml` of the working directory's nearest ancestor, `sgconfig.yml` beats `sgconfig.yaml`
+- Runs outside the tree read no config
 - Paths inside a config resolve from its canonical folder, a symlinked config resolves from its target's folder
 - `-c` naming a missing file or a directory exits 6
 - Empty `sgconfig.yml` files are valid, the schema requires `ruleDirs` and the loader defaults it, `scan` with no rules exits 0 silently
 - Missing `ruleDirs` or `utilDirs` folders exit 6 on `scan`, `run` reads neither
 - `ruleDirs` and `utilDirs` walkers skip hidden paths and honor `.ignore`, `noIgnore` never reaches them, a hidden folder named as the root loads
-- `noIgnore` governs source walks of `scan`, `run`, and `outline`, `noIgnore: [hidden]` includes dot directories, nonempty CLI `--no-ignore` lists replace it
+- `noIgnore` governs source walks of `scan`, `run`, and `outline`, nonempty CLI `--no-ignore` lists replace it
+  - `noIgnore: [hidden]` includes dot directories
 - Unknown keys load silently at the top level and on an injection entry, inside `rule:` they exit 8
 - Subcommands precede options, default-run detection can read a later subcommand as a path
 
@@ -50,14 +52,17 @@ File-to-language resolution:
 - `libraryPath` takes one path or a map keyed by target triple (`aarch64-apple-darwin`), a triple the map lacks fails the load
 - Native libraries load under `--custom-languages allow` or a trust store listing the canonical config path
 - Default `ignore` warns on stderr, exits 0, and parses with built-in languages
-- No config field or variable sets the policy, `AST_GREP_TRUST_DIR` names the folder holding the store `trusted-configs.json`, a JSON list of config paths
+- No config field or variable sets the policy, `AST_GREP_TRUST_DIR` names the folder holding the store
+  - Store file `trusted-configs.json` is a JSON list of config paths
 - `trust` refuses a non-interactive terminal at exit 7, so no CI job or agent shell records trust through it
-- Projects write their canonical config path into the store at install, CI included, and callers inheriting `AST_GREP_TRUST_DIR` load custom languages with no flag
+- Projects write their canonical config path into the store at install, CI included
+- Callers inheriting `AST_GREP_TRUST_DIR` load custom languages with no flag
 - Missing libraries then fail every command at exit 79
 - Missing stores fail `scan` at exit 1 on a util naming a custom language, `run` and `outline` parse with built-in parsers
 - Rules over a claimed extension name the custom language, `--inspect entity` printing `appliedRuleCount=0` for one naming the built-in language
 - `libraryPath` names the npm prebuild of a grammar package, `node_modules/<package>/prebuilds/<platform>/<package>.node`
-- Grammars without a prebuild take a library `tree-sitter build --output <library>` compiles, after `tree-sitter generate` for an extended `grammar.js`
+- Grammars without a prebuild take a library `tree-sitter build --output <library>` compiles
+  - Extended `grammar.js` files run `tree-sitter generate` first
 - Custom rows parsing `.ts` files with the TSX grammar read an angle-bracket assertion (`<T>x`) as JSX, an `ERROR` that can swallow the lines after it
 
 ## [03]-[YAML]
@@ -101,19 +106,22 @@ Stdin:
 Inspection:
 - `--inspect entity` prints one `language=` line per document under `scan`, regions no rule reads print `appliedRuleCount=0`
 - `appliedRuleCount` tests the working-directory path where matching uses the project path, a run from a subfolder undercounts, read matches for truth
-- `--inspect summary` prints file and rule counts, `skippedRuleCount` counts `severity: off` and `--filter` drops for project rules and `off` alone under `-r` and `--inline-rules`
+- `--inspect summary` prints file and rule counts
+  - `skippedRuleCount` counts `severity: off` and `--filter` drops for project rules, `off` alone under `-r` and `--inline-rules`
 
 Suppression and severity:
 - `unused-suppression` reports a comment suppressing nothing at `hint`, `--filter`, `--off`, `--min-severity`, `-r`, or `--inline-rules` disables it
 - `no-suppress-all` reports an idless comment and is disabled, `--error=<id>` raises either built-in rule
-- `--error`, `--warning`, `--info`, `--hint`, and `--off` set one run's severity per rule id, `--format github` and `--format sarif` print findings for CI
+- `--error`, `--warning`, `--info`, `--hint`, and `--off` set one run's severity per rule id
+- `--format github` and `--format sarif` print findings for CI
 
 ## [05]-[INJECTIONS]
 
 Entries capture embedded source as `$CONTENT` and name its parser in `injected`, a built-in language or a list:
 - `injected` lists set the walk and inferred-`run` matchers alone, `$LANG` takes the parser and beats a static value, off-list names parse
 - List entries without a `$LANG` capture inject nothing
-- `$LANG` resolves raw node text, built-in aliases fold case, a quoted `"css"` or unknown name drops silently, the capture takes `string_fragment` over `string`
+- `$LANG` resolves raw node text, built-in aliases fold case, a quoted `"css"` or unknown name drops silently
+  - `$LANG` captures take `string_fragment` over `string`
 - `transform` cannot supply `LANG` or `CONTENT`, only single-node captures read, `$$$CONTENT` injects nothing
 - Captures reach through relations and local utils, one entry binds them per `any` arm
 - Missing `$CONTENT`, `$$$CONTENT`, and an unknown `injected` load at exit 0 and inject nothing, `id`, `fix`, and unknown keys are ignored

@@ -9,7 +9,8 @@ Commands pay a fixed load before they walk:
 - Batch independent rules over shared files in one scan to share discovery and parsing
 
 Parsing dominates matching over a large file, and a relation at a frequent kind is the one rule form that competes with it, over 291 KB of TypeScript:
-- Rare `kind` with `regex` adds under 1% of a parse, a frequent kind deciding on a field `has` and `regex` about 1%, a frequent leaf with `regex` about 2%
+- Rare `kind` with `regex` adds under 1% of a parse
+- Frequent kind deciding on a field `has` and `regex` adds about 1%, a frequent leaf with `regex` about 2%
 - Frequent leaf with `inside` adds about half a parse whatever its stop, a `regex` clause ahead of the `inside` returns it to about 2%
 - Owner kind with `has` to `end` or to a rule stop at nested owners adds about a sixth of a parse
 
@@ -36,7 +37,8 @@ Pattern sites cost what parsing their snippet costs, a bare `$X` or literal `L` 
 
 - Selector forms fit a kind a lone metavariable parses as and stay where a `kind` beside a bare capture costs more walk than its load saving
 - Composite and multi-kind sites stay bare unless an `any:` of selectors loads cheaper
-- Anchored literals (`regex: '^L$'`) take `pattern: L` with no sibling `kind` where `L` parses clean to a named terminal of the one kind its position holds
+- Anchored literals (`regex: '^L$'`) take `pattern: L` with no sibling `kind`
+  - `L` must parse clean to a named terminal of the one kind its position holds
 - Literal patterns match about 500 fewer instructions per node, anonymous tokens keep `regex` since a pattern compares their kind alone
 - Alternations (`^(?:a|b|c)$`) keep `regex`, an `any:` of patterns loads cheaper and matches dearer per node from a third member on
 - Capture sites repeated across arms bind once in a `utils` entry the arms read, the site compiling once per document
@@ -47,7 +49,8 @@ Regexes compile eagerly per document with no sharing across documents or rules, 
 - `.` costs as much as `^\s`
 - Always-true arms (an optional capture's last, a lineage end) take `{not: {any: []}}`, `regex: ''` compiling one regex per site
 - Gates that only skip work take the cheapest literal superset (`concat|All|prepend`), over-matching costs walk and never findings or rows
-- Text a capture's presence decides (a separator, a constant) comes from a rewriter with a literal fix, a `replace` over `(.)\z` compiling an anchored regex per site
+- Text a capture's presence decides (a separator, a constant) comes from a rewriter with a literal fix
+  - `replace` over `(.)\z` compiles an anchored regex per site
 - Unicode `\b` makes lazy and full DFAs quit at a non-ASCII byte, the search reruns on a slower engine
 
 ## [03]-[CANDIDATES]
@@ -90,15 +93,18 @@ Relations reuse parsed trees, ancestor searches do not parse source again:
 - Rule stops on `has` prune matching subtrees
 - Rule stops repeating a target's kinds compile a second list, `end` replaces them only where the target accepts every node of those kinds
 - Sibling scans run first toward the nearer target, test `has` before `kind`, and join targets in one kindless `any:`
-- `regex` on a literal a candidate's text must hold gates a `has` (`{regex: '^async', has: …}`, root `__all__`), one text scan in place of the walk it skips
+- `regex` on a literal a candidate's text must hold gates a `has` (`{regex: '^async', has: …}`, root `__all__`)
+  - One text scan replaces the walk it skips
 - Positive relations add `secondary` captures whose complete text is repeated in JSON and diagnostic labels
 - For predicates with no exported captures, retain explicit candidate kinds and use double `not` to discard new bindings
 - Walk targets and stopping predicates use atomic kinds when a kind alone states their boundary
 - Repeated atomic boundaries share a YAML anchor, a kind-only util adds a registry lookup at every visited node
 - Consumers needing scope ownership can collect each boundary once and join source ranges instead of repeating ancestor text per match
 - Bind source references once under distinct captures for identity and scope constraints, compare declaration names separately
-- `nthChild` filters all named siblings on each evaluation, quadratic over a wide parent, direct fields state grammar roles and a list pattern arity (`{context: 'f($A, $B)', selector: <list>}`)
-- First-of-kind tests run `not: {follows: {kind: <k>, stopBy: end}}`, stopping at the nearest earlier match, then `nthChild: {position: 1, ofRule: {kind: <k>}}` for siblings an error-recovered parent hides from that walk
+- `nthChild` filters all named siblings on each evaluation, quadratic over a wide parent
+  - Direct fields state grammar roles, a list pattern arity (`{context: 'f($A, $B)', selector: <list>}`)
+- First-of-kind tests run `not: {follows: {kind: <k>, stopBy: end}}`, stopping at the nearest earlier match
+  - `nthChild: {position: 1, ofRule: {kind: <k>}}` follows for siblings an error-recovered parent hides from the walk
 - `nthChild.ofRule` can supply candidate kinds, matching the same filter outside it repeats work unless captures require ordering
 
 ## [05]-[OUTLINE]
@@ -135,7 +141,8 @@ Load splits into YAML deserialization, a per-language walk filter, item compile,
 Extraction adds over parse:
 - Plain items add nothing, field captures a little, a regex cut more, a rewrite of a whole declaration an order of magnitude more
 - Member documents that never match still cost their item's full subtree walk
-- Members matching a name token walk the owner's body, cost rising with how often the member kind occurs there, a declaration kind least and `identifier` most
+- Members matching a name token walk the owner's body
+  - Cost rises with how often the member kind occurs there, a declaration kind least and `identifier` most
 - Each member row pays its captures, transforms, owner climb, and qualifier rewrite, extraction cost grows with rows and not nodes
 - Items a filter drops pay member walk, name and signature render, and flag evaluation before removal
 - Injected parse cost per site scales with host bytes, each site clones the host source
@@ -147,7 +154,8 @@ Injection entries run wherever a command walks a host file:
 - Entries walk every node of every host file whatever their kind or readers of the injected language, an entry joins where hosts hold sites
 - Entry rules pay candidate and relation cost as scan rules do
 - Entry `utils` compile per entry, YAML anchors share source text across entries and compile at each use
-- `scan` and `run` parse every resolvable document, read by a rule or not, `outline` skips languages holding no catalog before parsing, unresolved names build no document
+- `scan` and `run` parse every resolvable document, read by a rule or not, unresolved names build no document
+- `outline` skips languages holding no catalog before parsing
 - Overlapping entries or nested host regions parse the same source repeatedly
 - Choose disjoint ownership, or outer regions only when the injected grammar preserves required coverage
 
