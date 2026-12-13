@@ -43,16 +43,17 @@ pub fn totals(rule: impl Fn(&Decimal) -> bool, window: Range<usize>, orders: &[O
 }
 ```
 
-- Choices a traversal repeats precede it (`LazyCell` if a branch skips one), arms coerced to `fn(&T) -> U`, or to `&dyn Fn(&T) -> U` if capturing
+- Choices and values a traversal repeats precede it (`LazyCell` if a branch skips one), arms coerced to `fn(&T) -> U`, or `&dyn Fn` if capturing
 - Parameters state what no other argument holds, and those a caller could swap or leave at a default take names through a `#[bon::builder]` fn
-- Each `let` binds one step: a value read twice, a read ahead of a write, a state-advancing `next()`, or a pair (`<[_; 2]>::from(pair).map(f)`)
-- Closures called twice bind by `let`, the fn's lifetime on a parameter they return, a nested `fn` holds a generic body, and one call stays inline
-- Copies cover only what a result keeps: `into_iter()` moves owned sources, `Cow` borrows until its first write, `mem::replace` reads a slot it sets
+- Each `let` binds a value read twice or a pair (`<[_; 2]>::from(pair).map(f)`)
+- Values read once stay in their expression, and facts one source decides bind as one tuple (`at.map_or((len, false), |at| (at + 1, true))`)
+- Closures called twice bind by `let`, the fn's lifetime on a parameter they return, and a nested `fn` a body many types call or returning a borrow
+- Copies cover only what a result keeps: `into_iter()` moves owned sources, and `Cow` borrows on the untouched path
 - Formats are literals with data as arguments, writing to their output: `collect_str(&format_args!(..))` in `Serialize`, `fmt::from_fn` as a `Display`
 
 ## [03]-[BRANCHING]
 
-Decisions are one `match` over typed facts, each named boolean a variant, pattern, lift, or rank, and `if` picks by a test computed in place:
+Decisions are one `match` expression over typed facts, each named boolean a variant, pattern, lift, or rank:
 
 ```rust
 impl Order {
@@ -70,11 +71,12 @@ impl Order {
 }
 ```
 
-- Arms over an owned enum list each refused pair (`command @` binds the error), `_` a foreign enum's rest, and `read => read?` follows `Err(Absent)`
+- Arms over an owned enum list each refused pair (`command @` binds the error), and `read => read?` follows `Err(Absent)`
+- `_` matches a foreign enum's rest past variants an arm reads, and a discarded error names each variant (`Err(VariantNotFound) => None`)
 - Facts a value in scope proves are read from it in place of a second query, and arms a prior test or narrowed type (`NonEmptyIterator`) excludes go
 - Tests on a binding move into its arm (`X(v) => test(v).then_some(v)`) when failure yields `None`, and a flag adjusting a value is a guard arm
 - Flags a caller names become an enum, a computed boolean the fact it reads (`a.cmp(&b)`, `0..18`), and a threshold an `Ord` rank (`None < Some(n)`)
-- Patterns nest to fields an arm reads, `deref_patterns` crossing `Box` and `Vec`, `next_array` an iterator, and guards derive the rest by `&& let`
+- Patterns nest to fields an arm reads, `deref_patterns` crossing `Box` and `Vec`, `next_chunk` an iterator, and guards derive the rest by `&& let`
 - Cases of one shape are one arm: `kind @ (A | B) if ..` joins equal results, `if let` guards derive a difference, `(0..n).fold(..)` repeats a step
 
 ## [04]-[ITERATION]
@@ -97,22 +99,22 @@ pub fn priced(bundle: &Bundle) -> Result<Decimal, Overflow> {
 ```
 
 - `try_expand_and_collapse` folds `MappableFrame` layers on a heap stack, and deep trees sit in an arena, as `Box` and `Vec` drops recurse
-- Searches open with `seen.insert(node).then(|| ..)?` and recurse through `find_map`, marks staying, while a path walk removes its node on exit
-- Ordered events append to one `Vec`, where `len()` marks a position, a range an interval, and `truncate(mark)` undoes a failed append
-- Cursors no adapter names are a `gen` block (`gen_blocks`) owning its state in place of an `Iterator` struct, yielding each item before expanding it
+- Searches open with `seen.insert(node).then(|| ..)?` and recurse through `find_map`, marks staying, and a path walk passes `path.update(node)` down
+- Ordered events are one `Vec` a fold returns, where an index marks a position and a range an interval
+- Cursors no adapter names are `successors` over a step returning each item beside its remaining input, in place of an `Iterator` struct
 - `become f(..)` (`explicit_tail_calls`) reuses the caller's frame when signatures match, and `extern "tail" fn` pairs (`rust_tail_cc`) lift that rule
 
-Adapter families replace each loop shape, a `for` runs one effect over items an adapter selected, and `_ = call(..)` discards an infallible return:
+Adapter families name each traversal shape, and `_ = call(..)` discards an infallible return:
 
 | [INDEX] | [FAMILY]  | [MEMBERS]                                                       | [SELECTION]                                                |
 | :-----: | :-------- | :-------------------------------------------------------------- | :--------------------------------------------------------- |
-|  [01]   | Unfold    | `successors`, `itertools::iterate`, `gen` blocks                | `successors` ends at the first `None` step                 |
+|  [01]   | Unfold    | `successors`, `itertools::iterate`                              | `successors` ends at the first `None` step                 |
 |  [02]   | Thread    | `scan`, `map_while`, `take_while_inclusive`, `try_fold`         | `scan` emits each state, `try_fold` ends by `ControlFlow`  |
 |  [03]   | Neighbors | `array_windows`, `map_windows`, `coalesce`, `chunk_by`          | `coalesce` keeps a pair apart through `Err((a, b))`        |
-|  [04]   | Split     | `into_grouping_map_by`, `partition_map`, `Vec::extract_if`      | Keys fold in one pass, `extract_if` groups by a pair test  |
-|  [05]   | Merge     | `merge_join_by`, `kmerge_by`, `match map.entry(key)`            | `Ordering` joins sorted inputs, `Occupied` guards keep one |
+|  [04]   | Split     | `into_grouping_map_by`, `partition_map`, `partition`            | Keys fold in one pass, `partition_map` splits by `Either`  |
+|  [05]   | Merge     | `merge_join_by`, `kmerge_by`, `OrdMap::union_with`              | `Ordering` joins sorted inputs, `union_with` keeps one     |
 |  [06]   | Select    | `exactly_one`, `all_equal_value`, `find_or_first`, `k_smallest` | Errors hold the surplus, `all_equal_value` none if empty   |
-|  [07]   | Parallel  | `map_init`, `walk_tree_prefix`, `fold` then `reduce`            | `map_init` builds scratch once per rayon job               |
+|  [07]   | Parallel  | `map_init`, `walk_tree_prefix`, `fold` then `reduce`            | `map_init` builds a handle once per rayon job              |
 |  [08]   | Reduce    | `sum`, `product`, `fold`                                        | Empty float `sum` is `-0.0`, output totals fold from `0.0` |
 
 ## [05]-[FAILURE]
@@ -122,16 +124,18 @@ Absence is `Option`, an expected failure one error variant, failures handled apa
 ```rust
 pub fn read(form: &Form) -> Result<Order, NEVec<OrderError>> {
     let (head, tail) = form.lines.split_first();
-    let id = form.id.parse::<NonZero<u64>>().map(Id::from).map_err(OrderError::from);
-    let tail = tail.iter().map(Line::read).collect();
-    Validated::from(id).map3(Line::read(head).into(), tail, |id, head, tail| Order { id, lines: NEVec::from((head, tail)), state: State::Draft }).ok()
+    Validated::from(form.id.parse::<NonZero<u64>>().map(Id::from).map_err(OrderError::from))
+        .map3(Line::read(head).into(), tail.iter().map(Line::read).collect(), |id, head, tail| Order { id, lines: NEVec::from((head, tail)), state: State::Draft })
+        .ok()
 }
 ```
 
 - `map3` and `collect::<Validated<(Vec<_>, Vec<_>), _>>` over `Result` pairs join every failure, `try_collect` stops at one, and `ok()?` feeds a step
 - Checks finish before any copy or allocation, cheapest first unless callers rely on order, and factories return `Result<impl FnOnce(A) -> B, E>`
+- Checks on each item share one pass with its reduction: `process_results(|kept| kept.min())` returns a first failure, else that minimum
 - `?` ends a closure early (`let code = stated?;`) or a `try bikeshed Result<T, E> { .. }` (`try_blocks_heterogeneous`), converting by `#[from]`
-- Lifts name what a test decides: `then(|| work)?` defers work, `bool::ok_or` a failure, `then_some(v).map_or_else(f, Ok)` a fallback, `if` an effect
+- Lifts name what a test decides: `then(|| work)?` defers work, `bool::ok_or` a failure, and `then_some(v).map_or_else(f, Ok)` a fallback
+- Checks ahead of one value chain into it (`ok_or_else(refuse).map(|()| value)`)
 
 ## [06]-[EFFECTS]
 
@@ -143,13 +147,17 @@ pub async fn run(
     bound: NonZero<usize>,
     order: Order,
     commands: impl Stream<Item = (Command, Timestamp)>,
-) -> Result<Order, Halt> {
-    let step = async |order: Order, (command, now)| {
-        let (state, effects) = order.decided(command, now)?;
-        stream::iter(effects).map(Ok).try_for_each_concurrent(bound.get(), |effect| apply(effect)).await?;
-        Ok::<_, Halt>(Order { state, ..order })
-    };
-    commands.map(Ok).try_fold(order, step).await
+) -> Result<Order, NEVec<Halt>> {
+    commands
+        .map(Ok)
+        .try_fold(order, async |order: Order, (command, now)| {
+            let (state, effects) = order.decided(command, now).map_err(Halt::from)?;
+            NEVec::try_from_vec(
+                stream::iter(effects).map(|effect| apply(effect)).buffer_unordered(bound.get()).filter_map(async |outcome| outcome.err().map(Halt::from)).collect().await,
+            )
+            .map_or(Ok(Order { state, ..order }), Err)
+        })
+        .await
 }
 ```
 
@@ -159,7 +167,7 @@ pub async fn run(
 
 ## [07]-[DENSITY]
 
-Repetition collapses into one derive, one table, one fn, one generic, or one macro, in that order, and one concept keeps one spelling:
+Repetition collapses into one repeat form (`[item; n]`), one derive, one table, one fn, one generic, or one macro, in that order, and one concept keeps one spelling:
 
 ```rust
 macro_rules! Columns {
@@ -194,6 +202,6 @@ Each smell rebuilds into the form its section states, and adapters swapped insid
 |  [08]   | `if let .. { Some(x) } else { None }`, `and_then` nesting a choice | `let x = stated?;` ahead of it, `find_map(Entity::try_as_line)`    |
 |  [09]   | `if a > b { a } else { b }`, `else if` chain over one value        | `max`, `clamp`, `abs_diff`, `saturating_sub`, `a.cmp(&b)`, ranges  |
 |  [10]   | `while` over a kept stack or accumulator, `fold` into `last_mut()` | `find_map`, `stacksafe` fold, `become`, `try_fold`, `coalesce`     |
-|  [11]   | Out-parameter, `RefCell` scratch, `let mut` filled by setters      | Returned record, `maybe_done` output, `map_init`, `with()` chain   |
+|  [11]   | Out-parameter, `RefCell` scratch, `let mut` filled by setters      | Returned record, `maybe_done` output, `with()` chain               |
 |  [12]   | `if cond { write(..)?; }` runs, `for_each` merges                  | Plan of `then_some` items, one `try_for_each` runs it              |
-|  [13]   | `fold` returning a `mut` state, `for_each` assigning zipped slots  | `for` mutating the owned buffer, `out.iter_mut().set_from(values)` |
+|  [13]   | `fold` returning a `mut` state, `for_each` assigning zipped slots  | `fold` returning `State { .., ..state }`, `zip` then `collect`     |
