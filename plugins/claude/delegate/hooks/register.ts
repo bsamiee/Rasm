@@ -97,8 +97,7 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
     const script = yield* Shell.use((shell) => shell.read(command, { dialect, cwd }));
     const top = (yield* script.invocations).filter(({ within }) => Array.isReadonlyArrayEmpty(within));
     const { stmts } = script.tree.syntax;
-    const stmt = Predicate.isTupleOf(stmts, 1) ? stmts[0] : undefined;
-    const isSimpleCall = stmt !== undefined && !stmt.background && !stmt.negated && stmt.cmd?.type === 'CallExpr';
+    const isSimpleCall = Predicate.isTupleOf(stmts, 1) && !stmts[0].background && !stmts[0].negated && stmts[0].cmd?.type === 'CallExpr';
     const refused = [
         { reason: 'no command', holds: Array.isReadonlyArrayEmpty(top) },
         { reason: 'more than one command', holds: top.length > 1 && top.some(({ stage }) => Option.isNone(stage)) },
@@ -240,15 +239,15 @@ function register(on: On) {
                                         fresh,
                                         Effect.fnUntraced(function* ({ file, size }) {
                                             const relative = path.relative(parsed.cwd, file);
-                                            const facts = Option.match(yield* ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, {
-                                                onNone: Array.empty,
-                                                onSome: (text) =>
-                                                    Match.value({ held: Option.getOrUndefined(Schema.decodeOption(FieldsJson)(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
-                                                        Match.when({ held: Match.defined }, ({ held }) => [describe(held, true)].filter(Array.isReadonlyArrayNonEmpty).map((fields) => `fields ${FORMAT.list(fields)}`)),
-                                                        Match.when({ word: Match.string }, ({ word }) => [`text ${word}`]),
-                                                        Match.orElse(() => [text.split('\n').filter((line) => line.trim() !== '')].filter(Array.isReadonlyArrayNonEmpty).map((counted) => FORMAT.count(counted.length, { one: 'line', other: 'lines' }))),
-                                                    ),
-                                            });
+                                            const facts = yield* ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes)
+                                                ? Effect.map(fs.readFileString(file), (text) =>
+                                                      Match.value({ held: Option.getOrUndefined(Schema.decodeOption(FieldsJson)(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
+                                                          Match.when({ held: Match.defined }, ({ held }) => [describe(held, true)].filter(Array.isReadonlyArrayNonEmpty).map((fields) => `fields ${FORMAT.list(fields)}`)),
+                                                          Match.when({ word: Match.string }, ({ word }) => [`text ${word}`]),
+                                                          Match.orElse(() => [text.split('\n').filter((line) => line.trim() !== '')].filter(Array.isReadonlyArrayNonEmpty).map((counted) => FORMAT.count(counted.length, { one: 'line', other: 'lines' }))),
+                                                      ),
+                                                  )
+                                                : Effect.succeed(Array.empty<string>());
                                             return [`wrote ${Option.match(path.resolveWithin(parsed.cwd, relative), { onNone: () => file, onSome: () => relative })}`, ByteSize.format(size), ...facts].join(', ');
                                         }),
                                     );
