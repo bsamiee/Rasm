@@ -90,14 +90,29 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
                 const key = { specifier: target.toSpecifier(), type };
                 const name = `${plugin}:${type}`;
                 const refused = ObjectModelError.refused(`listener ${name}`);
-                return MutableHashSet.has(attached, key)
-                    ? Effect.succeed(key)
-                    : Effect.try({ try: () => Option.liftPredicate(target.eventListeners.itemByName(name), Struct.get('isValid')), catch: refused }).pipe(
-                          Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (stale) => Effect.try({ try: () => stale.remove(), catch: refused }) })),
-                          Effect.flatMap(() => Effect.try({ try: () => target.eventListeners.add(type, (event: Event) => PubSub.publishUnsafe(hub, [key, event]), false, { name }), catch: refused })),
-                          Effect.tap(() => Effect.sync(() => MutableHashSet.add(attached, key))),
-                          Effect.as(key),
-                      );
+                return Effect.suspend(() =>
+                    MutableHashSet.has(attached, key)
+                        ? Effect.succeed(key)
+                        : Effect.try({ try: () => Option.liftPredicate(target.eventListeners.itemByName(name), Struct.get('isValid')), catch: refused }).pipe(
+                              Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (stale) => Effect.try({ try: () => stale.remove(), catch: refused }) })),
+                              Effect.flatMap(() =>
+                                  Effect.try({
+                                      try: () =>
+                                          target.eventListeners.add(
+                                              type,
+                                              (event: Event) => {
+                                                  PubSub.publishUnsafe(hub, [key, event]);
+                                              },
+                                              false,
+                                              { name },
+                                          ),
+                                      catch: refused,
+                                  }),
+                              ),
+                              Effect.tap(() => Effect.sync(() => MutableHashSet.add(attached, key))),
+                              Effect.as(key),
+                          ),
+                );
             },
             declared,
             declaration: (kind: string) => Option.getOrElse(Record.get(declared.classes, kind), () => Declaration.Model.fields.classes.value.make({ fields: {}, methods: {} })),
@@ -176,36 +191,34 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
             Option.filter(Option.liftThrowable((): unknown => host.app.doScript('resolve(arguments[0])', host.ScriptLanguage.JAVASCRIPT, [path]))(), (resolved): resolved is InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] =>
                 Array.ensure(resolved).every((each) => InDesign.domObject(each) && each.isValid && (Option.isNone(requested) || Equal.equals(readIdKind(each.toSpecifier()), requested))),
             );
-        const resolved = resolvePath(specifier.path, specifier.idKind);
-        if (Option.isSome(resolved)) {
-            return specifier.root || Option.isSome(specifier.selector) || specifier.isProperty ? resolved.value : Array.ensure(resolved.value);
-        }
-        if (specifier.end !== undefined) {
-            return yield* SearchError.of({ subject: 'range', query });
-        }
         const listResolved = flow(resolvePath, Option.toArray, Array.flatMap(Array.ensure));
-        const container = Array.head(listResolved(specifier.parent));
         const held = (holds: Predicate.Predicate<(typeof Declaration.Model.Type)['classes'][string]['fields'][string]>) =>
-            Array.flatMap(Option.toArray(container), (at) => Array.flatMap(Record.keys(Record.filter(host.declaration(at.constructorName).fields, holds)), (field) => Array.ensure<unknown>(Reflect.get(at, field))));
-        return yield* Option.match(specifier.selector, {
-            onNone: () => {
-                const collections = Array.flatMapNullishOr(held(({ collection }) => Option.isSome(collection)).filter(InDesign.collection), (items) => items.everyItem());
-                return Array.findFirst(collections, (every) => every.toSpecifier() === specifier.path).pipe(
-                    Option.map((every) => every.getElements()),
-                    Effect.fromOption(() => SearchError.of({ subject: 'object', query, candidates: specifier.isProperty ? [] : Array.map(collections, (every) => every.toSpecifier()) })),
-                );
-            },
-            onSome: (selector) => {
-                const siblings = listResolved(specifier.withoutSelector);
-                return Specifier.Selector.match(selector, {
-                    Index: () => SearchError.of({ subject: Array.match(siblings, { onEmpty: () => 'object', onNonEmpty: (all) => `object among indexes 0 to ${all.length - 1}` }), query }),
-                    Key: () => {
-                        const sibling = Option.map(Array.head(siblings), (each) => each.constructorName);
-                        const related = Option.match(specifier.name, { onNone: Array.empty, onSome: (name) => held(({ array }) => Option.exists(sibling, (kind) => Option.contains(array, kind))).filter((each): each is Owned['name'] => InDesign.named(each) && each.name === name) });
-                        return SearchError.of({ subject: 'object', query, candidates: Array.dedupe(Array.map([...siblings, ...related], (each) => each.toSpecifier())) });
-                    },
-                });
-            },
+            Array.flatMap(Array.take(listResolved(specifier.parent), 1), (at) => Array.flatMap(Record.keys(Record.filter(host.declaration(at.constructorName).fields, holds)), (field) => Array.ensure<unknown>(Reflect.get(at, field))));
+        return yield* Option.match(resolvePath(specifier.path, specifier.idKind), {
+            onSome: (resolved) => Effect.succeed(specifier.root || Option.isSome(specifier.selector) || specifier.isProperty ? resolved : Array.ensure(resolved)),
+            onNone: () =>
+                specifier.end === undefined
+                    ? Option.match(specifier.selector, {
+                          onNone: () => {
+                              const collections = Array.flatMapNullishOr(held(({ collection }) => Option.isSome(collection)).filter(InDesign.collection), (items) => items.everyItem());
+                              return Array.findFirst(collections, (every) => every.toSpecifier() === specifier.path).pipe(
+                                  Option.map((every) => every.getElements()),
+                                  Effect.fromOption(() => SearchError.of({ subject: 'object', query, candidates: specifier.isProperty ? [] : Array.map(collections, (every) => every.toSpecifier()) })),
+                              );
+                          },
+                          onSome: (selector) => {
+                              const siblings = listResolved(specifier.withoutSelector);
+                              return Specifier.Selector.match(selector, {
+                                  Index: () => SearchError.of({ subject: Array.match(siblings, { onEmpty: () => 'object', onNonEmpty: (all) => `object among indexes 0 to ${all.length - 1}` }), query }),
+                                  Key: () => {
+                                      const sibling = Option.map(Array.head(siblings), (each) => each.constructorName);
+                                      const related = Option.match(specifier.name, { onNone: Array.empty, onSome: (name) => held(({ array }) => Option.exists(sibling, (kind) => Option.contains(array, kind))).filter((each): each is Owned['name'] => InDesign.named(each) && each.name === name) });
+                                      return SearchError.of({ subject: 'object', query, candidates: Array.dedupe(Array.map([...siblings, ...related], (each) => each.toSpecifier())) });
+                                  },
+                              });
+                          },
+                      })
+                    : SearchError.of({ subject: 'range', query }),
         });
     });
     static readonly locate = (specifier: Specifier) => InDesign.resolve(specifier).pipe(Effect.filterOrFail(InDesign.domObject, () => SearchError.of({ subject: 'object', query: Option.some(specifier.path) })));
