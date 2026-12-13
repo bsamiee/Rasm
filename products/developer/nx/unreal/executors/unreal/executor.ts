@@ -63,10 +63,9 @@ const unreal = executor(
                 const searched = NxWorkspace.ancestorsOrSelf(NxWorkspace.normalizeRoot(data.root)).map((folder) => posix.join(folder, 'CMakePresets.json'));
                 const tree = posix.dirname(yield* Effect.findFirst(searched, (file) => fs.exists(join(root, file))).pipe(Effect.flatMap(Effect.fromOption(() => NxError.of({ _tag: 'Missing', searched }, data.root)))));
                 const destination = resolve(dir, at);
-                if (!NxWorkspace.isContained(relative(dir, destination))) {
-                    return yield* NxError.of({ _tag: 'Refused', detail: `native package destination ${at} escapes the plug-in directory` }, descriptor);
-                }
-                return { destination, configuration, tree, installed: posix.relative(tree, data.root) };
+                return yield* NxWorkspace.isContained(relative(dir, destination))
+                    ? Effect.succeed({ destination, configuration, tree, installed: posix.relative(tree, data.root) })
+                    : Effect.fail(NxError.of({ _tag: 'Refused', detail: `native package destination ${at} escapes the plug-in directory` }, descriptor));
             }),
         );
         yield* Effect.forEach(
@@ -103,9 +102,9 @@ const unreal = executor(
                 const index = yield* fs.readFileString(join(reports, 'index.json')).pipe(Effect.flatMap(Schema.decodeEffect(Report)), Effect.result);
                 const failing = Result.match(index, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success').map(({ fullTestPath, state }) => `${fullTestPath} ${state}`) });
                 const after = yield* crashes;
-                if (failing.length > 0 || Result.isFailure(execution) || Result.isFailure(index)) {
-                    return yield* NxError.of({ _tag: 'Refused', detail: `automation failed (${log})`, ...(Array.isReadonlyArrayNonEmpty(failing) && { findings: failing }) }, host, [...Array.getFailures([execution, index]), ...Array.difference(after, before)]);
-                }
+                yield* Array.isReadonlyArrayNonEmpty(failing) || Result.isFailure(execution) || Result.isFailure(index)
+                    ? Effect.fail(NxError.of({ _tag: 'Refused', detail: `automation failed (${log})`, ...(Array.isReadonlyArrayNonEmpty(failing) && { findings: failing }) }, host, [...Array.getFailures([execution, index]), ...Array.difference(after, before)]))
+                    : Effect.void;
             }),
             { discard: true },
         );

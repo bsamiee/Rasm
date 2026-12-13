@@ -37,9 +37,6 @@ const plugin = Plugin({
     versionActions: true,
     dependencies: true,
     nodes: Effect.fnUntraced(function* (missed, { workspaceRoot, configFiles, options, executor, targetName, input, resolveOutput, platformInput }) {
-        if (Array.isReadonlyArrayEmpty(missed)) {
-            return () => undefined;
-        }
         const { Engine } = yield* Effect.promise(() => import('#/engine'));
         const read = yield* Effect.forEach(
             Array.sort(configFiles, Order.String),
