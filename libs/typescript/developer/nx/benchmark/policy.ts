@@ -9,6 +9,7 @@ import { NxError } from '#/errors';
 const POLARITY_SIGN = { lower: 1, higher: -1 } as const;
 const ALPHA = 0.05;
 const TAIL_SAMPLES = 10;
+const MIN_PAIRED_ROUNDS = 6;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,7 +35,7 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
 
     // --- [SAMPLING]
 
-    static readonly pairsFor = (metrics: number, alpha = ALPHA): number => (metrics > 0 ? Number.max(6, Math.floor(Math.log2((2 * metrics) / alpha)) + 1) : 0);
+    static readonly pairsFor = (metrics: number, alpha = ALPHA): number => (metrics > 0 ? Number.max(MIN_PAIRED_ROUNDS, Math.floor(Math.log2((2 * metrics) / alpha)) + 1) : 0);
 
     static readonly roundsFor = (metrics: number, alpha = ALPHA): number => {
         const required = (rounds: number): number => (Sample.roundsFloor(rounds, rounds) < alpha / metrics ? rounds : required(rounds + 1));
@@ -151,7 +152,7 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
             const changed = (qValue === undefined || qValue < this.alpha) && Math.abs(delta) > tolerance;
             const outcome = Match.value({
                 invalid,
-                underpowered: reading.pValue !== undefined && resolution >= this.alpha / family.length,
+                underpowered: (mode === 'paired' && reading.n < MIN_PAIRED_ROUNDS) || (reading.pValue !== undefined && resolution >= this.alpha / family.length),
                 changed,
                 regressed: delta * POLARITY_SIGN[series.polarity] > 0,
                 invariant: series.budget === 'zero-tolerance',
