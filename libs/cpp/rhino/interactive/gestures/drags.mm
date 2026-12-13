@@ -928,8 +928,8 @@ auto step_gizmo(scene::State& state, const std::shared_ptr<scene::List>& list, s
         return std::expected<void, Refusal>{std::unexpected{answer.error_or(command == CRhinoCommand::failure ? Refusal::failed : Refusal::declined)}};
     };
     const auto advanced = [&] -> std::optional<std::expected<void, Refusal>> {
-        const std::expected<void, Refusal> placed =
-            held ? finish_move(*list, *std::move(held), typed, cursor) : number.transform([&](double value) { return enter_number(list, value, serial, cursor); }).value_or(std::expected<void, Refusal>{});
+        const std::expected<void, Refusal> placed = held ? finish_move(*list, *std::move(held), typed, cursor)
+                                                         : number.transform([&](double value) { return enter_number(list, value, serial, cursor); }).value_or(std::expected<void, Refusal>{});
         return result == CRhinoGet::nothing || placed.error_or(Refusal::declined) != Refusal::declined ? std::optional{placed} : std::nullopt;
     };
     return accepts(result) ? advanced() : std::optional{interrupted()};

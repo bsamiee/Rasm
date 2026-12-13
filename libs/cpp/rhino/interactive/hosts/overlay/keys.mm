@@ -124,20 +124,17 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
 }
 
 auto Overlay::watch_shortcuts(bool focused) -> void {
-    const auto start = [this] {
+    if (focused && shortcut_monitor == nil) {
         const auto owner = weak_from_this();
         shortcut_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                                                  handler:^NSEvent* _Nullable(NSEvent* event) {
                                                                      const auto overlay = (event.modifierFlags & chord_modifiers) == 0U ? nullptr : owner.lock();
                                                                      return overlay && contain(false, [&] { return shortcut(*overlay, event); }) ? nil : event;
                                                                  }];
-    };
-    const id active = shortcut_monitor;
-    const auto stop = [this, active] {
-        shortcut_monitor = nil;
+    }
+    if (const id active = focused ? nil : std::exchange(shortcut_monitor, nil); active != nil) {
         [NSEvent removeMonitor:active];
-    };
-    focused == (active != nil) ? void() : focused ? start() : stop();
+    }
 }
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase {

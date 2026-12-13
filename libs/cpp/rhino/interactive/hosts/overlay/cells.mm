@@ -130,7 +130,9 @@ public:
 
 protected:
     auto show_placeholder(const ON_wString& placeholder) -> void {
-        std::ranges::for_each(borrowed(this->PlaceholderText() != placeholder ? &placeholder : nullptr), [this](const ON_wString& shown) { this->SetPlaceholderText(shown.Array()); });
+        if (this->PlaceholderText() != placeholder) {
+            this->SetPlaceholderText(placeholder.Array());
+        }
     }
 
 private:
@@ -230,7 +232,9 @@ public:
                 std::ranges::for_each(cell_row_of(overlay_.lock(), cell), [&](const Cell_row& held) {
                     show_placeholder(scene::text_of(*held.rows, held.row.get().placeholder));
                     const auto& text = scene::text_of(*held.rows, held.row.get().text);
-                    std::ranges::for_each(borrowed(!HasKeyboardFocus() && Text() != text ? &text : nullptr), [this](const ON_wString& shown) { SetText(shown.Array()); });
+                    if (!HasKeyboardFocus() && Text() != text) {
+                        SetText(text.Array());
+                    }
                 });
             },
             [](const Part&) {},
@@ -328,12 +332,12 @@ public:
             const auto items = scene::slice(found.rows->texts, found.rows->formats[found.rows->components[row.component].format].items)
                                | std::views::transform([&found](rasm_rhino_range text) -> const ON_wString& { return scene::text_of(*found.rows, text); });
             const auto current = std::views::indices(ItemCount()) | std::views::transform([this](int index) { return Item(index); });
-            std::ranges::for_each(borrowed(std::ranges::equal(items, current) ? nullptr : &items), [this](const auto& listed) {
+            if (!std::ranges::equal(items, current)) {
                 synced([&] {
                     RemoveAllItems();
-                    std::ranges::for_each(listed, [this](const ON_wString& item) { AddItem(item.Array()); });
+                    std::ranges::for_each(items, [this](const ON_wString& item) { AddItem(item.Array()); });
                 });
-            });
+            }
             show_placeholder(scene::text_of(*found.rows, row.placeholder));
         });
     }

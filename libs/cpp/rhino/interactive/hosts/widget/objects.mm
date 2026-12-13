@@ -206,7 +206,9 @@ auto restore_added(const std::weak_ptr<Object_binding>& binding, unsigned int se
     std::ranges::for_each(active && active->RuntimeSerialNumber() == serial ? active : std::nullopt, [&](CRhinoObject& object) {
         auto saved = std::exchange(live->selection, std::nullopt);
         std::ranges::for_each(saved && saved->grips && object.GripsOn() == 0U ? borrowed(&*saved->grips) : std::nullopt, [&object](CRhinoCopyGripsHelper& grips) { grips.RestoreGripStatus(&object); });
-        std::ranges::for_each(borrowed(enable_grips && (!saved || saved->grips) && object.GripsOn() == 0U ? &object : nullptr), [](CRhinoObject& held) { held.EnableGrips(true); });
+        if (enable_grips && (!saved || saved->grips) && object.GripsOn() == 0U) {
+            object.EnableGrips(true);
+        }
         std::ranges::for_each(
             saved && saved->selected != 0 && object.IsSelected() == 0 ? std::optional{saved->selected == 2} : std::nullopt, [&object](bool persistent) { object.Select(true, true, persistent); });
     });
@@ -397,21 +399,22 @@ protected:
         });
         contain([this, now] {
             Base::AddToDocNotification();
-            auto pending = std::exchange(pending_drop_, std::nullopt);
-            const auto resolve = [&] {
+            if (auto pending = std::exchange(pending_drop_, std::nullopt)) {
                 const auto binding = binding_;
                 const auto shown = scene::access_of(binding->display, binding->list);
                 const auto duplicated = [&] {
-                    shown ? input::cancel(*shown->list, std::move(pending->held), now) : void();
+                    if (shown) {
+                        input::cancel(*shown->list, std::move(pending->held), now);
+                    }
                     post(std::bind_front(delete_object, this->DocumentRuntimeSerialNumber(), this->RuntimeSerialNumber()));
                 };
                 const auto dropped = [&] {
-                    const auto placed = binding->edit([&] { return input::drop(*shown->list, std::move(pending->held), now); });
-                    placed ? void() : scene::redraw(*shown->list);
+                    if (shown && !binding->edit([&] { return input::drop(*shown->list, std::move(pending->held), now); })) {
+                        scene::redraw(*shown->list);
+                    }
                 };
-                this->ModelObjectId() != pending->source ? duplicated() : shown ? dropped() : void();
-            };
-            pending ? resolve() : void();
+                this->ModelObjectId() != pending->source ? duplicated() : dropped();
+            }
         });
     }
 
@@ -419,7 +422,9 @@ protected:
         contain([this] {
             std::ranges::for_each(binding_->hosted && resident_ != 0U ? std::optional{this->IsSelected()} : std::nullopt, [this](int selected) {
                 auto& saved = binding_->selection.emplace(Selection{.selected = selected, .grips = std::nullopt});
-                std::ranges::for_each(borrowed(this->GripsOn() != 0U ? &saved.grips : nullptr), [this](std::optional<CRhinoCopyGripsHelper>& grips) { grips.emplace().SaveGripStatus(this); });
+                if (this->GripsOn() != 0U) {
+                    saved.grips.emplace().SaveGripStatus(this);
+                }
                 binding_->removed_in_edit = binding_->removed_in_edit || binding_->editing;
                 reconcile(binding_);
             });

@@ -415,8 +415,11 @@ private:
         const auto viewport = viewport_of(getter).and_then([&](const CRhinoViewport& candidate) { return drag_viewport_ == candidate.RuntimeSerialNumber() ? borrowed(&candidate) : std::nullopt; });
         m_bNewLocation = false;
         auto moved = live(list->rows) | std::views::filter(&Defined_grip::GripMoved);
-        const auto find = [&](const Defined_grip& grip) { return std::ranges::find(held_, std::optional{grip.part()}, &input::Hold::part); };
-        auto unheld = moved | std::views::filter([&](const Defined_grip& grip) { return find(grip) == held_.end(); });
+        const auto find = [&](const Defined_grip& grip) {
+            const auto found = std::ranges::find(held_, std::optional{grip.part()}, &input::Hold::part);
+            return found == held_.end() ? std::nullopt : std::optional<input::Hold&>{*found};
+        };
+        auto unheld = moved | std::views::filter([&](const Defined_grip& grip) { return !find(grip); });
         std::ranges::for_each(unheld, [&](const Defined_grip& grip) {
             auto point = viewport ? input::pointer_at(*viewport, grip.GripBasePoint(), getter, now).and_then([&](const input::Pointer& at) {
                 return input::press(list, grip.part(), *viewport, at, viewport->DocumentRuntimeSerialNumber());
@@ -426,8 +429,7 @@ private:
             const auto _ = std::move(point).transform([&](input::Hold pressed) { held_.push_back(std::move(pressed)); });
         });
         std::ranges::for_each(moved, [&](const Defined_grip& grip) {
-            const auto found = find(grip);
-            std::ranges::for_each(borrowed(found == held_.end() ? nullptr : &*found), [&](input::Hold& active) {
+            std::ranges::for_each(find(grip), [&](input::Hold& active) {
                 const ON_Xform motion = grip.xform();
                 const auto _ =
                     viewport && motion.IsTranslation()
@@ -529,8 +531,9 @@ auto Enabler::TurnOnGrips(CRhinoObject* object) const -> void {
             const auto owner = std::ranges::fold_left(registrations, std::optional<Grip_owner>{}, [](std::optional<Grip_owner> current, const Grip_owner& candidate) {
                 return !current || current->token < candidate.token ? std::optional{candidate} : current;
             });
-            const bool custom = owner && Defined_grips::enable(target, *owner, m_grips_id, now).has_value();
-            std::ranges::for_each(borrowed(custom ? nullptr : &target), [](CRhinoObject& plain) { plain.EnableGrips(true); });
+            if (!owner || !Defined_grips::enable(target, *owner, m_grips_id, now)) {
+                target.EnableGrips(true);
+            }
         });
     });
 }
