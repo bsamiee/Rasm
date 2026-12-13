@@ -31,6 +31,7 @@ const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', '
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Event.InstanceEvent.fields, unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
+const encodeNotice = Schema.encodeEffect(Notice);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -68,7 +69,7 @@ const Notices = {
                     Option.getOrElse(() => event.instance),
                 );
                 const stalled = Option.flatMap(held, Struct.get('unresponsive'));
-                return Schema.encodeEffect(Notice)({ application, ...event, unresponsiveSince: Option.filter(stalled, () => Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change)) }).pipe(
+                return encodeNotice({ application, ...event, unresponsiveSince: Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
                     Effect.orDie,
                     Effect.map((notice) => ({ ...observed, event, stalled, notice })),
                 );

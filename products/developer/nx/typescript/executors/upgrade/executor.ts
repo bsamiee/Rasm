@@ -4,7 +4,7 @@ import { readJsonFile } from '@nx/devkit';
 import { getCatalogManager, getLockFileName } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, String, Struct } from 'effect';
+import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, Match, Option, Order, pipe, Predicate, Record, Result, Schema, SemVer, String, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
 import { packageRegistryView, parseRegistryViewJson } from 'nx/src/utils/package-manager';
@@ -24,8 +24,8 @@ const KINDS: Record.ReadonlyRecord<string, 'catalog' | 'dependency' | 'override'
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Releases = Schema.Struct({ distTags: Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) });
-const Release = Schema.Struct({ deprecated: Schema.optionalKey(Schema.String), dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey) });
+const decodeReleases = Schema.decodeUnknownEffect(Schema.Struct({ distTags: Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) }));
+const decodeRelease = Schema.decodeUnknownEffect(Schema.Struct({ deprecated: Schema.optionalKey(Schema.String), dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,10 +49,10 @@ const scalar = (token: CST.Token) => Option.fromNullishOr(CST.resolveAsScalar(to
 
 const unanswered = (subject: string) => (cause: unknown) => new Cause.UnknownError(cause, `${subject}: no releases read from its registry`);
 
-const releases = (registry: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(registry), catch: unanswered(registry) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Releases)));
+const releases = (registry: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(registry), catch: unanswered(registry) }).pipe(Effect.flatMap(decodeReleases));
 
 const manifest = (registry: string, version: SemVer.SemVer) =>
-    Effect.tryPromise({ try: () => packageRegistryView(registry, SemVer.format(version), ['deprecated', 'dependencies', 'version', '--json']), catch: unanswered(`${registry}@${SemVer.format(version)}`) }).pipe(Effect.map(parseRegistryViewJson), Effect.flatMap(Schema.decodeUnknownEffect(Release)));
+    Effect.tryPromise({ try: () => packageRegistryView(registry, SemVer.format(version), ['deprecated', 'dependencies', 'version', '--json']), catch: unanswered(`${registry}@${SemVer.format(version)}`) }).pipe(Effect.map(parseRegistryViewJson), Effect.flatMap(decodeRelease));
 
 const parse = (name: string, spec: string) =>
     Option.gen(function* () {
@@ -63,8 +63,6 @@ const parse = (name: string, spec: string) =>
     });
 
 const exact = (name: string, spec: string) => parse(name, spec).pipe(Option.flatMap(({ registry, range, spelled }) => Result.getSuccess(SemVer.parse(range)).pipe(Option.map((version) => ({ registry, version, spelled })))));
-
-const floor = (version: SemVer.SemVer) => (SemVer.isPrerelease(version) ? `^${SemVer.format(SemVer.release(version))}-0` : `^${SemVer.format(version)}`);
 
 const complete = (dependencies: Record.ReadonlyRecord<string, string>, seen: ReadonlySet<string>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
     Effect.forEach(
@@ -100,9 +98,9 @@ const upgrade = executor(
     }),
     function* ({ dryRun, lock, supported, unscripted, pending }, { root, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
-        const listing = Option.match(Option.fromUndefinedOr(supported), {
-            onNone: () => Effect.succeed(Record.empty<string, readonly (readonly [string, string])[]>()),
-            onSome: (support) =>
+        const listing = UndefinedOr.match(supported, {
+            onUndefined: () => Effect.succeed(Record.empty<string, readonly (readonly [string, string])[]>()),
+            onDefined: (support) =>
                 fs.realPath(join(root, 'node_modules', support.package)).pipe(
                     Effect.flatMap((folder) =>
                         Effect.try({
@@ -143,53 +141,6 @@ const upgrade = executor(
                   )
                 : [],
         );
-        const carried = (pin: (typeof pinned)[number], version: SemVer.SemVer) => {
-            const [before, after] = [`${pin.registry}@${SemVer.format(pin.version)}`, `${pin.registry}@${SemVer.format(version)}`];
-            return rows.flatMap((row) =>
-                Match.value(row.kind).pipe(
-                    Match.when('catalog', () =>
-                        pin.kind === 'catalog' && row.name === pin.name && row.token !== pin.token
-                            ? scalar(row.token).pipe(
-                                  Option.flatMap((value) => parse(row.name, value)),
-                                  Option.filter(({ registry, type, range }) => registry === pin.registry && type === 'range' && range.startsWith('^')),
-                                  Option.map(({ spelled }) => ({ ...row, value: `${spelled}${floor(version)}`, context: {} })),
-                                  Option.toArray,
-                              )
-                            : [],
-                    ),
-                    Match.when('dependency', () =>
-                        pin.kind === 'catalog' && row.outside && row.name === pin.name
-                            ? scalar(row.token).pipe(
-                                  Option.flatMap((value) => exact(row.name, value)),
-                                  Option.filter(({ registry, version: held }) => registry === pin.registry && Order.isLessThan(SemVer.Order)(held, version)),
-                                  Option.map(({ spelled }) => ({ ...row, value: `${spelled}${SemVer.format(version)}`, context: {} })),
-                                  Option.toArray,
-                              )
-                            : [],
-                    ),
-                    Match.when('override', () => {
-                        const segments = row.name.split('>');
-                        const parents = segments.slice(0, -1);
-                        return parents.includes(before) ? [{ ...row, token: row.key, value: [...parents.map((segment) => (segment === before ? after : segment)), ...segments.slice(-1)].join('>'), context: { implicitKey: true } }] : [];
-                    }),
-                    Match.when('patch', () =>
-                        row.name === before
-                            ? [
-                                  { ...row, token: row.key, value: after, context: { implicitKey: true } },
-                                  ...scalar(row.token).pipe(
-                                      Option.map((held) => ({ held, at: held.lastIndexOf(`@${SemVer.format(pin.version)}`) })),
-                                      Option.filter(({ at }) => at >= 0),
-                                      Option.map(({ held, at }) => ({ held, value: `${held.slice(0, at)}@${SemVer.format(version)}${held.slice(at + SemVer.format(pin.version).length + 1)}` })),
-                                      Option.map(({ held, value }) => ({ ...row, value, context: {}, renamed: { from: resolve(root, posix.dirname(row.file), held), to: resolve(root, posix.dirname(row.file), value) } })),
-                                      Option.toArray,
-                                  ),
-                              ]
-                            : [],
-                    ),
-                    Match.orElse(() => []),
-                ),
-            );
-        };
         const advance = Effect.fnUntraced(function* (pins: typeof pinned, bounds: Option.Option<Record.ReadonlyRecord<string, readonly (readonly [string, string])[]>>) {
             const [moved, failures] = yield* Effect.partition(
                 Record.values(Array.groupBy(pins, ({ name, spelled, version }) => `${name}@${spelled}${SemVer.format(version)}`)),
@@ -214,7 +165,62 @@ const upgrade = executor(
                 { concurrency: 16 },
             );
             const moves = moved.flat();
-            const edits = [...new Map([...moves.map(([pin, head]) => ({ ...pin, value: `${pin.spelled}${SemVer.format(head.version)}`, context: {} })), ...moves.flatMap(([pin, head]) => carried(pin, head.version))].map((edit) => [edit.token, edit] as const)).values()];
+            const edits = [...new Map(
+                [
+                    ...moves.map(([pin, head]) => ({ ...pin, value: `${pin.spelled}${SemVer.format(head.version)}`, context: {}, renamed: undefined })),
+                    ...moves.flatMap(([pin, { version }]) => {
+                        const current = SemVer.format(pin.version);
+                        const next = SemVer.format(version);
+                        const before = `${pin.registry}@${current}`;
+                        const after = `${pin.registry}@${next}`;
+                        return rows.flatMap((row) =>
+                            Match.value(row.kind).pipe(
+                                Match.withReturnType<readonly ((typeof rows)[number] & { readonly value: string; readonly context: Parameters<typeof CST.setScalarValue>[2]; readonly renamed?: { readonly from: string; readonly to: string } })[]>(),
+                                Match.when('catalog', () =>
+                                    pin.kind === 'catalog' && row.name === pin.name && row.token !== pin.token
+                                        ? scalar(row.token).pipe(
+                                              Option.flatMap((value) => parse(row.name, value)),
+                                              Option.filter(({ registry, type, range }) => registry === pin.registry && type === 'range' && range.startsWith('^')),
+                                              Option.map(({ spelled }) => ({ ...row, value: `${spelled}^${SemVer.isPrerelease(version) ? `${pipe(version, SemVer.release, SemVer.format)}-0` : next}`, context: {} })),
+                                              Option.toArray,
+                                          )
+                                        : [],
+                                ),
+                                Match.when('dependency', () =>
+                                    pin.kind === 'catalog' && row.outside && row.name === pin.name
+                                        ? scalar(row.token).pipe(
+                                              Option.flatMap((value) => exact(row.name, value)),
+                                              Option.filter(({ registry, version: held }) => registry === pin.registry && Order.isLessThan(SemVer.Order)(held, version)),
+                                              Option.map(({ spelled }) => ({ ...row, value: `${spelled}${next}`, context: {} })),
+                                              Option.toArray,
+                                          )
+                                        : [],
+                                ),
+                                Match.when('override', () => {
+                                    const segments = row.name.split('>');
+                                    const parents = segments.slice(0, -1);
+                                    return parents.includes(before) ? [{ ...row, token: row.key, value: [...parents.map((segment) => (segment === before ? after : segment)), ...segments.slice(-1)].join('>'), context: { implicitKey: true } }] : [];
+                                }),
+                                Match.when('patch', () =>
+                                    row.name === before
+                                        ? [
+                                              { ...row, token: row.key, value: after, context: { implicitKey: true } },
+                                              ...scalar(row.token).pipe(
+                                                  Option.map((held) => ({ held, at: held.lastIndexOf(`@${current}`) })),
+                                                  Option.filter(({ at }) => at >= 0),
+                                                  Option.map(({ held, at }) => ({ held, value: `${held.slice(0, at)}@${next}${held.slice(at + current.length + 1)}` })),
+                                                  Option.map(({ held, value }) => ({ ...row, value, context: {}, renamed: { from: resolve(root, posix.dirname(row.file), held), to: resolve(root, posix.dirname(row.file), value) } })),
+                                                  Option.toArray,
+                                              ),
+                                          ]
+                                        : [],
+                                ),
+                                Match.orElse(() => []),
+                            ),
+                        );
+                    }),
+                ].map((edit) => [edit.token, edit] as const),
+            ).values()];
             yield* Effect.forEach(moves, ([pin, head]) => Console.log(`${pin.name} ${SemVer.format(pin.version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.published)}) in ${pin.file}`), { discard: true });
             yield* Effect.forEach(
                 edits.flatMap((edit) =>
@@ -231,7 +237,7 @@ const upgrade = executor(
             const written = dryRun ? [] : edits;
             yield* Effect.forEach(new Map(written.map(({ file, tokens }) => [file, tokens])), ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
             yield* Effect.forEach(
-                written.flatMap((edit) => ('renamed' in edit && edit.renamed.from !== edit.renamed.to ? [edit.renamed] : [])),
+                written.flatMap(({ renamed }) => (renamed !== undefined && renamed.from !== renamed.to ? [renamed] : [])),
                 ({ from, to }) => fs.rename(from, to),
                 { discard: true },
             );

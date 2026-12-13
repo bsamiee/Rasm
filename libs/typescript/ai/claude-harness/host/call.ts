@@ -9,6 +9,7 @@ type Request<A> = ((signal: AbortSignal) => PromiseLike<A>) | { readonly run: (s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isHarnessError = Schema.is(HarnessError);
 const splitEvent = (event: EventName) => {
     const [module, ...method] = String.split(event, '.');
     return { module, method: method.join('.') };
@@ -35,7 +36,7 @@ const HostCall = {
     engine: <A>(event: EventName, subject: string, request: Request<A>) =>
         invoke<A, HarnessError>(
             request,
-            (cause) => (Schema.is(HarnessError)(cause) ? cause : HarnessError.of({ _tag: 'Failed', event }, subject, cause)),
+            (cause) => (isHarnessError(cause) ? cause : HarnessError.of({ _tag: 'Failed', event }, subject, cause)),
             (detail, answer) => HarnessError.of({ _tag: 'Refused', event, ...(detail === '' ? {} : { detail }) }, subject, answer),
         ),
 } as const;

@@ -81,7 +81,7 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                             Effect.transposeOption,
                             Effect.map(Option.getOrElse(Array.empty<string>)),
                         );
-                        const lanes = [
+                        const lanes: readonly (readonly (typeof executor.Command.Type & { readonly cwd: string })[])[] = [
                             Array.fromNullishOr(options.tsc).flatMap(({ commands, cwd }) => commands.map((command) => ({ command, cwd: cwd === undefined ? owned : resolve(context.root, cwd) }))),
                             ...tarballs.map((tarball) => [{ command: ['publint', 'run', tarball, '--strict'] as const, cwd: owned }]),
                             Array.fromNullishOr(options.knip).map(({ config, workspaces }) => ({ command: ['knip', ...Array.fromNullishOr(config).flatMap((at) => ['--config', at]), ...workspaces.flatMap((workspace) => ['--workspace', workspace])] as const, cwd: context.root })),
@@ -90,8 +90,8 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                         ];
                         const outcomes = yield* Effect.forEach(
                             lanes,
-                            (lane) => Effect.forEach(lane, ({ command, cwd, ...options }) =>
-                                run(Array.appendAll(command, passthrough), { cwd, env: { ...npmRunPathEnv({ cwd }), ...('env' in options ? options.env : {}) } }).pipe(
+                            (lane) => Effect.forEach(lane, ({ command, cwd, env }) =>
+                                run(Array.appendAll(command, passthrough), { cwd, env: { ...npmRunPathEnv({ cwd }), ...env } }).pipe(
                                     Effect.catchTag('ExitError', Effect.succeed),
                                     Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
                                 ),

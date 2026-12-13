@@ -23,6 +23,7 @@ const NUMBERS = new Intl.ListFormat('en');
 const Side = GlobalFlag.Setting('longest-side')({
     flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')),
 });
+const isWatched = Schema.is(Instance.Watched);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -106,7 +107,7 @@ const View = {
             const hasSparse = (numbers: ReadonlySet<number | undefined>) => Option.exists(index, (held) => InterfaceIndex.list(held).some(({ element }) => element._tag === 'container' && numbers.has(element.window) && isSparseContainer(element)));
             const needsText = (covers: Predicate.Predicate<Window>, isSparse: typeof hasSparse = hasSparse) => {
                 const targeted = windows(snapshot.state).filter(covers);
-                return ((Schema.is(Instance.Watched)(snapshot) || Option.isSome(index)) && targeted.some(({ container }) => container === undefined)) || isSparse(new Set(targeted.map(Struct.get('number'))));
+                return ((isWatched(snapshot) || Option.isSome(index)) && targeted.some(({ container }) => container === undefined)) || isSparse(new Set(targeted.map(Struct.get('number'))));
             };
             const mode = UndefinedOr.match(duration, {
                 onDefined: (lasting): Capture['mode'] => ({ _tag: 'recording', keyFrameLimit: frames, duration: lasting, ...UndefinedOr.map(into, (movie) => ({ movie })) }),
@@ -194,14 +195,12 @@ const View = {
                     const { cases } = Capture.fields.source;
                     const whole = (number: number) => cases.windows.make({ numbers: [number] });
                     const frame = Element.matchOrElse(element, { option: Function.constUndefined }, (each) => each.frame);
-                    const source = yield* Array.findFirst(windows(state), (each) => each.container === element.ref).pipe(
+                    const source = yield* (element._tag !== 'control' || frame !== undefined || container.frame === undefined ? Array.findFirst(windows(state), (each) => each.container === element.ref).pipe(
                         Option.map(({ number }) => whole(number)),
                         Option.orElse(() => (container.kind !== 'statusItem' && Option.isNone(InterfaceIndex.route(index, element.ref)) ? Option.some(cases.element.make({ ref: element.ref })) : Option.none())),
                         Option.orElse(() => Option.map(Option.fromUndefinedOr(frame), (region) => cases.region.make({ frame: region }))),
                         Option.orElse(() => Option.map(Option.firstSomeOf([Option.fromUndefinedOr(container.window), front(state)]), whole)),
-                        Option.filter(() => element._tag !== 'control' || frame !== undefined || container.frame === undefined),
-                        Effect.fromOption(refuse),
-                    );
+                    ) : Option.none()).pipe(Effect.fromOption(refuse));
                     const captures = [yield* take(aim.live, source)];
                     const opened = yield* element._tag === 'control' && element.opens !== undefined && container.kind !== 'statusItem' ? Effect.asSome(InterfaceIndex.read(aim, { _tag: 'menu', ref: element.ref })) : Effect.succeedNone;
                     return { captures, elements: [...containers.filter(({ kind }) => kind === 'menu'), ...Option.toArray(opened).flatMap(({ tree }) => Array.take(tree.elements, 1))] };

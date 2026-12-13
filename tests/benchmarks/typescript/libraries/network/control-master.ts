@@ -1,5 +1,5 @@
 import { createServer, type Server, type Socket } from 'node:net';
-import { Array, Bytes, Effect, Function, Option, Order, pipe, Tuple } from 'effect';
+import { Array, Bytes, Effect, Function, Option, Order, pipe } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,21 +66,30 @@ const ControlMaster = {
             [SFTP.init]: () => frame(Uint8Array.of(SFTP.version), u32(3), text('limits@openssh.com'), text('1')),
             [SFTP.extended]: (request) => frame(Uint8Array.of(SFTP.extendedReply), u32(request.u32()), ...LIMITS.map(u64)),
             [SFTP.open]: (request) => {
-                const [id, path, flags] = [request.u32(), request.text(), request.u32()];
-                uploads.set(path, (flags & SFTP.truncate) === 0 ? (uploads.get(path) ?? new Map()) : new Map());
+                const id = request.u32();
+                const path = request.text();
+                const flags = request.u32();
+                uploads.set(path, (flags & SFTP.truncate) === 0 ? (uploads.get(path) ?? new Map<bigint, Uint8Array>()) : new Map());
                 return frame(Uint8Array.of(SFTP.handle), u32(id), text(path));
             },
             [SFTP.fstat]: (request) => {
-                const [id, handle] = [request.u32(), request.text()];
+                const id = request.u32();
+                const handle = request.text();
                 return frame(Uint8Array.of(SFTP.attrs), u32(id), u32(SFTP.size), u64(BigInt(files.get(handle)?.length ?? 0)));
             },
             [SFTP.read]: (request) => {
-                const [id, handle, offset, length] = [request.u32(), request.text(), Number(request.u64()), request.u32()];
+                const id = request.u32();
+                const handle = request.text();
+                const offset = Number(request.u64());
+                const length = request.u32();
                 const part = (files.get(handle) ?? new Uint8Array()).subarray(offset, offset + length);
                 return part.length === 0 ? status(id, 1) : frame(Uint8Array.of(SFTP.data), u32(id), blob(part));
             },
             [SFTP.write]: (request) => {
-                const [id, handle, offset, data] = [request.u32(), request.text(), request.u64(), request.bytes()];
+                const id = request.u32();
+                const handle = request.text();
+                const offset = request.u64();
+                const data = request.bytes();
                 uploads.get(handle)?.set(offset, data);
                 return status(id, 0);
             },
@@ -90,7 +99,9 @@ const ControlMaster = {
             Effect.callback<Server>((resume) => {
                 const server = createServer((socket: Socket) => {
                     const state: { mode: 'hello' | 'mux' | 'proxy'; socket: Pending; sftp: Pending } = { mode: 'hello', socket: EMPTY, sftp: EMPTY };
-                    const send = (...parts: readonly Uint8Array[]) => socket.write(frame(...parts));
+                    const send = (...parts: readonly Uint8Array[]) => {
+                        socket.write(frame(...parts));
+                    };
                     const channel = (type: number, ...parts: readonly Uint8Array[]) => send(Uint8Array.of(0, type), u32(0), ...parts);
                     const controls: Record<number, (id: number) => void> = {
                         [MUX.aliveCheck]: (id) => send(u32(MUX.alive), u32(id), u32(MUX.pid)),
@@ -135,11 +146,13 @@ const ControlMaster = {
             (server) =>
                 Effect.callback<void>((resume) => {
                     server.close(() => resume(Effect.void));
-                    sockets.forEach((socket) => socket.destroy());
+                    sockets.forEach((socket) => {
+                        socket.destroy();
+                    });
                 }),
         ).pipe(
             Effect.as({
-                uploaded: (path: string) => Bytes.concat(Array.sort(Array.fromIterable(uploads.get(path) ?? []), Order.mapInput(Order.BigInt, Tuple.get(0))).map(Tuple.get(1))),
+                uploaded: (path: string) => Bytes.concat(Array.fromIterable(uploads.get(path) ?? []).sort(([left], [right]) => Order.BigInt(left, right)).map(([, bytes]) => bytes)),
             }),
         );
     },

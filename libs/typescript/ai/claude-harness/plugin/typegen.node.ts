@@ -19,6 +19,7 @@ const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Trusted = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ hasTrustDialogAccepted: Schema.Literal(true) })) }));
+const encodeTrusted = Schema.encodeEffect(Trusted);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,7 +28,7 @@ const main = Effect.gen(function* () {
     const terminal = yield* Effect.fromOption(Record.get(TERMINAL, process.platform), () => HarnessError.of({ _tag: 'Unconfigured' }, `platform ${process.platform}`));
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'claude-code-typegen-' }).pipe(Effect.flatMap(fs.realPath));
     const mod = path.join(folder, 'mod');
-    const trusted = yield* Schema.encodeEffect(Trusted)({ projects: { [folder]: { hasTrustDialogAccepted: true } } }).pipe(Effect.orDie);
+    const trusted = yield* encodeTrusted({ projects: { [folder]: { hasTrustDialogAccepted: true } } }).pipe(Effect.orDie);
     yield* Effect.forEach(
         Record.toEntries({
             [path.join(mod, Mod.manifest)]: '{ "name": "typegen" }',

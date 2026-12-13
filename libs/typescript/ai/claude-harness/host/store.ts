@@ -13,6 +13,7 @@ const Lease = Schema.Struct({
     owner: Schema.String,
     expiresAtMs: Schema.Finite,
 });
+const decodeLease = Schema.decodeUnknownOption(Lease);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,7 +73,7 @@ function makeStore($: EngineInterface) {
                         const current = yield* getVersioned(key);
                         const stale = yield* current.version === 0
                             ? Effect.succeed(true)
-                            : Option.match(Schema.decodeUnknownOption(Lease)(current.value), {
+                            : Option.match(decodeLease(current.value), {
                                   onNone: () => Effect.succeed(true),
                                   onSome: (held) =>
                                       Match.value({ expired: held.expiresAtMs <= now, check: options.isAlive }).pipe(

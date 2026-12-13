@@ -117,7 +117,7 @@ describe('@rasm/database', () => {
             ).pipe(Effect.provideContext(context));
             const rows = Array.map(cases, ({ count, table, expected }) => [
                 BenchmarkCase.async(bench, `table.select pglite ${count} rows`, {
-                    work: () => Effect.runPromiseWith(context)(selection(table)),
+                    work: () => Effect.runPromiseWith(context)(table.pipe(selection)),
                     validate: (selected) => {
                         assert.isNotEmpty(selected);
                         assert.deepStrictEqual(selected, expected);

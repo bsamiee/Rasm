@@ -70,7 +70,7 @@ const assertComposed = (lines: readonly Line[], count: number) => {
     assert.isTrue(lines.every((line) => line.runs.every(Line.Run.match({ Inline: () => true, Shaped: ({ shaped }) => shaped.missing.length === 0 && shaped.glyphs.length > 0 }))));
 };
 
-const freshFaces = Effect.scoped(Layer.build(Face.layer(4).pipe(Layer.provide(Digest.layerWebCrypto))));
+const freshFaces = Face.layer(4).pipe(Layer.provide(Digest.layerWebCrypto), Layer.build, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -121,7 +121,7 @@ describe('@rasm/typography', () => {
                         fingerprint: layoutProof,
                     }),
                     BenchmarkCase.async(bench, `paragraph.of+compose ${breaking._tag} ${count} paragraphs`, {
-                        work: () => Effect.runPromise(Effect.map(buildDocument(stack, breaking, count), (built) => built.flatMap((paragraph) => paragraph.compose(WIDTH)))),
+                        work: () => Effect.runPromise(buildDocument(stack, breaking, count).pipe(Effect.map((built) => built.flatMap((paragraph) => paragraph.compose(WIDTH))))),
                         validate: (lines) => assertComposed(lines, count),
                         fingerprint: layoutProof,
                     }),
@@ -182,6 +182,7 @@ describe('@rasm/typography', () => {
             const runSync = Effect.runSyncWith(context);
             const style = CharacterStyle.make({ size: 12, weight: 600 });
             const faces = MutableRef.make(yield* freshFaces);
+            const run = Effect.runPromiseWith(yield* Effect.context());
             const plans = [
                 { face: fonts.inter, data: data.inter, text: TypographyCorpus.latin },
                 { face: fonts.serif, data: data.serif, text: TypographyCorpus.latin },
@@ -226,9 +227,7 @@ describe('@rasm/typography', () => {
                         fingerprint: (opened) => opened.map(({ glyphCount, unitsPerEm, axes }) => [glyphCount, unitsPerEm, axes.length]),
                         options: {
                             beforeEach: () =>
-                                Effect.runPromise(freshFaces).then((context) => {
-                                    MutableRef.set(faces, context);
-                                }),
+                                run(freshFaces.pipe(Effect.map((next) => MutableRef.set(faces, next)), Effect.asVoid)),
                         },
                     }),
                     BenchmarkCase.sync(bench, `subset.file pinned woff2 ${count} faces`, {

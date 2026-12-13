@@ -25,6 +25,7 @@ const ToolAnswer = Schema.Union([
     Schema.Struct({ tool: Schema.Literal('NotebookEdit'), result: Schema.Struct({ notebook_path: Schema.String, error: Schema.optional(Schema.String) }) }),
     Schema.Struct({ tool: Schema.Literal('Bash'), result: Schema.Struct({ gitOperation: Schema.optional(Schema.Struct({ commit: Schema.optional(Schema.Struct({ sha: Schema.String })) })) }) }),
 ]);
+const decodeToolAnswer = Schema.decodeUnknownOption(ToolAnswer);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -53,9 +54,9 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                               const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
                                               return {
                                                   programs: Array.filterMap(invocations, (invocation) =>
-                                                      Result.fromOption(
-                                                          Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.filterMap(invocation.arguments.operands, ({ word }) => Result.fromOption(word.text, Function.constVoid)), cwd: invocation.cwd })),
-                                                          Function.constVoid,
+                                                      invocation.name.pipe(
+                                                          Option.map((program) => ({ program, path: invocation.path, operands: Array.filterMap(invocation.arguments.operands, ({ word }) => Result.fromOption(word.text, Function.constVoid)), cwd: invocation.cwd })),
+                                                          Result.fromOption(Function.constVoid),
                                                       ),
                                                   ),
                                                   changes: invocations.flatMap((invocation) => [
@@ -69,7 +70,7 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                   });
                                   const reported: Facts = ran.pipe(
                                       Option.filter(({ isError }) => isError !== true),
-                                      Option.flatMap((result) => Schema.decodeUnknownOption(ToolAnswer)({ ...result, tool: use.tool })),
+                                      Option.flatMap((result) => decodeToolAnswer({ ...result, tool: use.tool })),
                                       Option.match({
                                           onNone: () => ({}),
                                           onSome: (decoded) =>

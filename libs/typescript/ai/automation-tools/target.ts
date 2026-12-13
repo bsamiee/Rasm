@@ -24,6 +24,7 @@ type Hold = Data.TaggedEnum<{
 
 const Hold = Data.taggedEnum<Hold>();
 const encodeEnded = Schema.encodeEffect(Schema.toCodecJson(Schema.Struct({ application: Schema.String, state: Schema.optionalKey(Instance.State) })));
+const isWatched = Schema.is(Instance.Watched);
 class Stored extends Schema.Opaque<Stored>()(
     Schema.Struct({
         held: Schema.OptionFromOptionalKey(Schema.Struct({ bundle: Schema.String, instance: Instance.fields.instance })),

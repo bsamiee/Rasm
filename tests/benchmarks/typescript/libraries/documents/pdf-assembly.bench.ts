@@ -39,9 +39,10 @@ const describeOutput = (bytes: Uint8Array) =>
 describe('@rasm/pdf', () => {
     it('booklet imposition and merged linearized assembly', async ({ bench, random }) => {
         const rows = await Effect.runPromise(
-            Effect.forEach(
+            Effect.contextWith((context) => Effect.forEach(
                 Array.make(8, 64),
                 Effect.fnUntraced(function* (pages: number) {
+                    const run = Effect.runPromiseWith(context);
                     const { bytes, text } = yield* SpecSheets.build(pages, random);
                     const imposed = yield* impose(bytes).pipe(
                         Effect.flatMap((output) => Document.open(output)),
@@ -56,12 +57,12 @@ describe('@rasm/pdf', () => {
                     assert.strictEqual(SpecSheets.digest(imposed), SpecSheets.digest(text));
                     return [
                         BenchmarkCase.async(bench, `imposition.impose+open ${pages} pages`, {
-                            work: () => Effect.runPromise(impose(bytes).pipe(Effect.flatMap(describeOutput))),
+                            work: () => run(impose(bytes).pipe(Effect.flatMap(describeOutput))),
                             validate: ({ pageCount, intact }) => assert.deepStrictEqual({ pageCount, intact }, { pageCount: 2 * Math.ceil(pages / 4), intact: true }),
                             fingerprint: ({ pageCount, intact }) => [pageCount, intact],
                         }),
                         BenchmarkCase.async(bench, `assembly.merge+linearize+open ${pages} pages`, {
-                            work: () => Effect.runPromise(Assembly.merge([Assembly.Source.make({ bytes }), Assembly.Source.make({ bytes })], Document.WriteOptions.cases.Full.make({ linearize: true })).pipe(Effect.flatMap(describeOutput))),
+                            work: () => run(Assembly.merge([Assembly.Source.make({ bytes }), Assembly.Source.make({ bytes })], Document.WriteOptions.cases.Full.make({ linearize: true })).pipe(Effect.flatMap(describeOutput))),
                             validate: ({ bytes: output, pageCount, intact }) => {
                                 assert.deepStrictEqual({ pageCount, intact }, { pageCount: pages * 2, intact: true });
                                 assert.match(new TextDecoder().decode(output.subarray(0, 1024)), /\/Linearized\s+1\b/u);
@@ -70,7 +71,7 @@ describe('@rasm/pdf', () => {
                         }),
                     ];
                 }),
-            ),
+            )),
         );
         await Oracle.scale(bench, rows);
     });
@@ -96,9 +97,10 @@ describe('@rasm/pdf', () => {
         );
         const sign = (bytes: Uint8Array) => Signatures.sign(bytes, { signer: identity.signer, fieldName: 'Approval', level: 'B-B', signingTime: DateTime.toDateUtc(DateTime.makeUnsafe('2025-01-01T00:00:00Z')) });
         const rows = await Effect.runPromise(
-            Effect.forEach(
+            Effect.contextWith((context) => Effect.forEach(
                 SIZES,
                 Effect.fnUntraced(function* (pages: number) {
+                    const run = Effect.runPromiseWith(context);
                     const { bytes } = yield* SpecSheets.build(pages, random);
                     const signed = yield* sign(bytes);
                     const fields = yield* Signatures.list(signed);
@@ -110,13 +112,13 @@ describe('@rasm/pdf', () => {
                     assert.isTrue(report.signatures.every(({ intact, chain }) => intact && chain === 'Trusted'));
                     return [
                         BenchmarkCase.async(bench, `signatures.sign+open ${pages} pages`, {
-                            work: () => Effect.runPromise(sign(bytes).pipe(Effect.flatMap(describeOutput))),
+                            work: () => run(sign(bytes).pipe(Effect.flatMap(describeOutput))),
                             validate: ({ pageCount, intact }) => assert.deepStrictEqual({ pageCount, intact }, { pageCount: pages, intact: true }),
                             fingerprint: ({ pageCount, intact }) => [pageCount, intact],
                         }),
                     ];
                 }),
-            ),
+            )),
         );
         await Oracle.scale(bench, rows);
     });

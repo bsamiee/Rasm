@@ -13,14 +13,12 @@ type Expansions = Parameters<Parameters<Effect.Success<ReturnType<typeof Command
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INPUTS = join(import.meta.dirname, 'inputs');
-const GUARD = 'plugins/antigravity/orchestrate/hooks/orchestrate_guard.py';
 const COMMANDS = 'products/cli/foundry/_cli.py';
 const FOUNDRY = { binary: '.venv/bin/foundry', distribution: 'rasm-foundry' } as const;
 const DERANG = { crate: 'derang', profile: 'dist' } as const;
 const SCAN = { copies: ['1', '4', '16'] } as const;
 const PLANS = ['typescript', 'cpp'] as const;
 const RUNS = { short: 30, long: 10 } as const;
-const PLANNER = 'include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted; "")';
 const PROJECTS = /'--projects=(?<projects>[^']*)'/u;
 const COMMAND_ROW = /^\s+\("(?<command>\w+)", "/gmu;
 
@@ -30,22 +28,20 @@ const CargoMetadata = Schema.fromJsonString(Schema.Struct({ target_directory: Sc
 const Invocation = Schema.fromJsonString(Schema.Struct({ conversationId: Schema.NonEmptyString, modelName: Schema.NonEmptyString }));
 const GuardState = Schema.fromJsonString(Schema.Struct({ initial: Schema.String }));
 const Graph = Schema.fromJsonString(Schema.Struct({ graph: Schema.Struct({ nodes: Schema.Record(Schema.String, Schema.Unknown) }) }));
-const Messages = Schema.Array(Schema.fromJsonString(Schema.Struct({ id: Schema.optionalKey(Schema.Int), result: Schema.optionalKey(Schema.Unknown) })));
+const Messages = Schema.Struct({ id: Schema.optionalKey(Schema.Int), result: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.fromJsonString, Schema.Array);
 const Initialized = Schema.Struct({ serverInfo: Schema.Struct({ name: Schema.String, version: Schema.String }) });
 const Scanned = Schema.Struct({ copies: Schema.FiniteFromString });
 const Listed = Schema.Struct({ tools: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString, inputSchema: Schema.Struct({ type: Schema.Literal('object') }) })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const refused = (name: string, field: string, expected: string, actual: string) => Effect.fail(NxError.of({ _tag: 'Mismatch', field, expected, actual }, name));
 const quoted = (words: readonly [string, ...string[]]) => Effect.fromResult(CommandLine.join(words));
-const answered = <S extends Schema.Decoder<unknown>>(output: string, id: number, schema: S, name: string) =>
+const answered = <S extends Schema.Decoder<unknown>>(output: string, { id, schema, name }: { readonly id: number; readonly schema: S; readonly name: string }) =>
     Schema.decodeEffect(Messages)(output.split('\n').filter(String.isNonEmpty)).pipe(
         Effect.flatMap((messages) => Array.findFirst(messages, (message) => message.id === id).pipe(Effect.fromOption(() => NxError.of({ _tag: 'Missing', expected: `JSON-RPC response ${id}` }, name)))),
         Effect.flatMap(({ result }) => Schema.decodeUnknownEffect(schema)(result)),
         Effect.mapError(NxError.from({ _tag: 'Undecodable' }, name)),
     );
-const projects = (output: string): ReadonlyArray<ReadonlyArray<string>> => output.split('\n').flatMap((line) => Array.fromNullishOr(PROJECTS.exec(line)?.groups?.['projects']).map((listed) => listed.split(',')));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -53,10 +49,10 @@ const suites = {
     startup: Effect.fnUntraced(function* (context: Context) {
         const fs = yield* FileSystem.FileSystem;
         const session = yield* CommandSession.open(context);
-        const guard = join(context.workspace, GUARD);
+        const guard = join(context.workspace, 'plugins/antigravity/orchestrate/hooks/orchestrate_guard.py');
         const foundry = join(context.workspace, FOUNDRY.binary);
-        const { stdout: interpreter } = yield* run(['uv', 'python', 'find', '--script', guard], { cwd: context.workspace });
-        const { stdout: version } = yield* run(['uv', 'version', '--package', FOUNDRY.distribution, '--short'], { cwd: context.workspace });
+        const interpreter = yield* run(['uv', 'python', 'find', '--script', guard], { cwd: context.workspace }).pipe(Effect.map(({ stdout }) => stdout.trim()));
+        const version = yield* run(['uv', 'version', '--package', FOUNDRY.distribution, '--short'], { cwd: context.workspace }).pipe(Effect.map(({ stdout }) => stdout.trim()));
         const metadata = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: context.workspace }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(CargoMetadata)(stdout)));
         const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(Effect.fromOption(() => NxError.of({ _tag: 'Missing', expected: `${DERANG.crate} in cargo metadata` }, DERANG.crate)));
         yield* run(['cargo', 'build', '--profile', DERANG.profile, '--package', derang.name], { cwd: context.workspace });
@@ -74,7 +70,10 @@ const suites = {
                 fs.readFileString(join(session.scratch, 'scratch/.orchestrate_guard', `model_${invocation.conversationId}.json`)).pipe(
                     Effect.flatMap(Schema.decodeEffect(GuardState)),
                     Effect.mapError(NxError.from({ _tag: 'Missing', expected: `state file of conversation ${invocation.conversationId}` }, name)),
-                    Effect.flatMap(({ initial }) => (initial === invocation.modelName ? Effect.void : refused(name, 'initial model', invocation.modelName, initial))),
+                    Effect.filterOrFail(
+                        ({ initial }) => initial === invocation.modelName,
+                        ({ initial }) => NxError.of({ _tag: 'Mismatch', field: 'initial model', expected: invocation.modelName, actual: initial }, name),
+                    ),
                 ),
         };
         return yield* session.measure(
@@ -84,7 +83,12 @@ const suites = {
                     argv: [foundry, '--version'],
                     runs: RUNS.short,
                     profile: { PYTHONPROFILEIMPORTTIME: '1' },
-                    oracle: (expansions, name) => Effect.forEach(expansions, ({ output }) => (output.trim() === version.trim() ? Effect.void : refused(name, 'version', version.trim(), output.trim())), { discard: true }),
+                    oracle: (expansions, name) =>
+                        Effect.forEach(
+                            expansions,
+                            ({ output }) => Effect.filterOrFail(Effect.succeed(output.trim()), (actual) => actual === version, (actual) => NxError.of({ _tag: 'Mismatch', field: 'version', expected: version, actual }, name)),
+                            { discard: true },
+                        ),
                 },
                 {
                     name: 'foundry/help',
@@ -97,7 +101,10 @@ const suites = {
                             ({ output }) =>
                                 Array.match(
                                     commands.filter((command) => !output.includes(command)),
-                                    { onEmpty: () => (commands.length > 0 ? Effect.void : refused(name, 'commands', `rows of ${COMMANDS}`, 'none')), onNonEmpty: (missing) => refused(name, 'commands', commands.join(', '), `missing ${missing.join(', ')}`) },
+                                    {
+                                        onEmpty: () => commands.length > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: `rows of ${COMMANDS}` }, name)),
+                                        onNonEmpty: (missing) => Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'commands', expected: commands.join(', '), actual: `missing ${missing.join(', ')}` }, name)),
+                                    },
                                 ),
                             { discard: true },
                         ),
@@ -111,7 +118,12 @@ const suites = {
                         Effect.forEach(
                             expansions,
                             ({ output }) =>
-                                answered(output, 1, Initialized, name).pipe(Effect.flatMap(({ serverInfo }) => (serverInfo.name === derang.name && serverInfo.version === derang.version ? Effect.void : refused(name, 'serverInfo', `${derang.name} ${derang.version}`, `${serverInfo.name} ${serverInfo.version}`)))),
+                                answered(output, { id: 1, schema: Initialized, name }).pipe(
+                                    Effect.filterOrFail(
+                                        ({ serverInfo }) => serverInfo.name === derang.name && serverInfo.version === derang.version,
+                                        ({ serverInfo }) => NxError.of({ _tag: 'Mismatch', field: 'serverInfo', expected: `${derang.name} ${derang.version}`, actual: `${serverInfo.name} ${serverInfo.version}` }, name),
+                                    ),
+                                ),
                             { discard: true },
                         ),
                 },
@@ -120,10 +132,10 @@ const suites = {
                     argv: [binary, '--folder', session.scratch],
                     input: join(INPUTS, 'tools-list.jsonl'),
                     runs: RUNS.short,
-                    oracle: (expansions, name) => Effect.forEach(expansions, ({ output }) => answered(output, 2, Listed, name), { discard: true }),
+                    oracle: (expansions, name) => Effect.forEach(expansions, ({ output }) => answered(output, { id: 2, schema: Listed, name }), { discard: true }),
                 },
                 { name: 'orchestrate-guard/pre-invocation/runner=uv', argv: ['uv', 'run', '--quiet', '--locked', '--script', guard, 'pre-invocation'], ...guarded },
-                { name: 'orchestrate-guard/pre-invocation/runner=python', argv: [interpreter.trim(), '-I', guard, 'pre-invocation'], ...guarded },
+                { name: 'orchestrate-guard/pre-invocation/runner=python', argv: [interpreter, '-I', guard, 'pre-invocation'], ...guarded },
             ],
             'startup',
         );
@@ -150,32 +162,35 @@ const suites = {
                             ({ values, output }) =>
                                 Schema.decodeUnknownEffect(Scanned)(values).pipe(
                                     Effect.mapError(NxError.from({ _tag: 'Undecodable' }, name)),
-                                    Effect.flatMap(({ copies }) => (output.trim() === `${nodes * copies}` ? Effect.void : refused(name, `projects at copies ${copies}`, `${nodes * copies}`, output.trim()))),
+                                    Effect.filterOrFail(
+                                        ({ copies }) => output.trim() === `${nodes * copies}`,
+                                        ({ copies }) => NxError.of({ _tag: 'Mismatch', field: `projects at copies ${copies}`, expected: `${nodes * copies}`, actual: output.trim() }, name),
+                                    ),
                                 ),
                             { discard: true },
                         ),
                 },
                 ...plans.map(([plan, text]) => ({
                     name: `ci/runs/plan=${plan}/copies={copies}`,
-                    argv: ['jq', '-r', '-L', join(context.workspace, '.github'), '--slurpfile', 'affected', 'affected-{copies}.json', PLANNER, 'graph-{copies}.json'] as const,
+                    argv: ['jq', '-r', '-L', join(context.workspace, '.github'), '--slurpfile', 'affected', 'affected-{copies}.json', 'include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted; "")', 'graph-{copies}.json'] as const,
                     parameters: SCAN,
                     setup,
                     variables: { NX_PLAN: text, RUNNER_OS: 'Linux', RUNNER_TEMP: session.scratch },
                     runs: RUNS.long,
                     oracle: (expansions: Expansions, name: string) =>
-                        Effect.forEach(expansions, ({ values, output }) => Schema.decodeUnknownEffect(Scanned)(values).pipe(Effect.map(({ copies }) => ({ copies, batches: projects(output) })))).pipe(
+                        Effect.forEach(expansions, ({ values, output }) => Schema.decodeUnknownEffect(Scanned)(values).pipe(Effect.map(({ copies }) => {
+                            const batches = output.split('\n').flatMap((line) => Array.fromNullishOr(PROJECTS.exec(line)?.groups?.['projects']).map((listed) => listed.split(',')));
+                            return { copies, projects: new Set(batches.flat()).size, repeats: batches.some((batch) => new Set(batch).size !== batch.length) };
+                        }))).pipe(
                             Effect.mapError(NxError.from({ _tag: 'Undecodable' }, name)),
                             Effect.flatMap((counted) => {
-                                const distinct = ({ batches }: (typeof counted)[number]) => new Set(batches.flat()).size;
                                 const base = Array.headNonEmpty(counted);
                                 return Effect.forEach(
                                     counted,
-                                    (entry) =>
-                                        entry.batches.some((batch) => new Set(batch).size !== batch.length)
-                                            ? refused(name, `batches at copies ${entry.copies}`, 'each project once per batch', 'a repeated project')
-                                            : distinct(base) > 0 && distinct(entry) * base.copies === distinct(base) * entry.copies
-                                              ? Effect.void
-                                              : refused(name, `projects at copies ${entry.copies}`, `${(distinct(base) / base.copies) * entry.copies}`, `${distinct(entry)}`),
+                                    ({ copies, projects, repeats }) => Effect.succeed(projects).pipe(
+                                        Effect.filterOrFail(() => !repeats, () => NxError.of({ _tag: 'Mismatch', field: `batches at copies ${copies}`, expected: 'each project once per batch', actual: 'a repeated project' }, name)),
+                                        Effect.filterOrFail((count) => base.projects > 0 && count * base.copies === base.projects * copies, (count) => NxError.of({ _tag: 'Mismatch', field: `projects at copies ${copies}`, expected: `${(base.projects / base.copies) * copies}`, actual: `${count}` }, name)),
+                                    ),
                                     { discard: true },
                                 );
                             }),
