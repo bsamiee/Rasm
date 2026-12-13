@@ -9,7 +9,7 @@ Rhino tests need a runner that allows both a Rhino install and a license.
 |  [01]   | GitHub-hosted Windows       | Silent installer            | `RHINO_TOKEN`   | Core-hour billing while Rhino runs             |
 |  [02]   | Self-hosted macOS           | Machine owner               | Signed-in Rhino | Template host, runner in the signed-in session |
 |  [03]   | Self-hosted Windows desktop | Machine owner               | Signed-in Rhino | Rhino processes and plug-in files persist      |
-|  [04]   | Linux container             | `rhino3d` apt package       | `RHINO_TOKEN`   | Headless Rhino with no Grasshopper 2           |
+|  [04]   | Linux container             | `rhino3d` apt package       | `RHINO_TOKEN`   | Headless Rhino with Grasshopper 2              |
 |  [05]   | GitHub-hosted macOS         | `setup-rhino3d@v4` dmg copy | None            | No license route for an ephemeral Mac          |
 |  [06]   | GitHub-hosted Linux         | None                        | None            | Rhino-free projects                            |
 
@@ -29,7 +29,7 @@ Rhino tests need a runner that allows both a Rhino install and a license.
 
 `mcneel/setup-rhino3d@v4` installs Rhino on Windows and macOS runners:
 - `email-address` is the address McNeel's download form takes
-- `major-version` and `release-version` (`latest`, `rc`, `wip`) choose a channel
+- `major-version` and `release-version` (`latest`, `rc`) choose a channel, and a WIP build installs through `download-url`
 - `download-url` overrides both and installs one build, its file name holding `rhino_<major>.`
 - Windows installs to `C:\Program Files\Rhino <major>`, and macOS copies the `.app` to `/Applications`
 
