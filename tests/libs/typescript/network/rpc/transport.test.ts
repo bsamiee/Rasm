@@ -96,13 +96,8 @@ const makeResponder = Effect.gen(function* () {
     const spawn = Effect.gen(function* () {
         const count = yield* Ref.updateAndGet(spawns, Number.increment);
         const [requests, exit] = yield* Effect.all([Queue.unbounded<unknown, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
-        if (count === 1) {
-            yield* Deferred.await(killFirst).pipe(Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1))), Effect.andThen(Queue.end(requests)), Effect.forkScoped);
-        }
+        yield* [Deferred.await(killFirst).pipe(Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1))), Effect.andThen(Queue.end(requests)), Effect.forkScoped), Deferred.succeed(restarted, undefined)].at(count - 1) ?? Effect.void;
         const parser = RpcSerialization.ndjson.makeUnsafe();
-        if (count === 2) {
-            yield* Deferred.succeed(restarted, undefined);
-        }
         return {
             stdin: Sink.forEach((bytes: Uint8Array) => Queue.offerAll(requests, parser.decode(bytes))),
             stdout: Stream.fromQueue(requests).pipe(
