@@ -249,7 +249,8 @@ private struct SurfaceTick: Sendable {
 
     func clear(on ring: FrameRing, validate: () throws(RenderingError) -> Void, observePresentation: () -> Void) throws(RenderingError) -> GPUSubmission? {
         let label = "Clear drawable"
-        return try ring.trySubmit(drawable: { drawable }, label: label) { graph throws(RenderingError) in
+        let nextDrawable = { drawable }
+        return try ring.trySubmit(drawable: nextDrawable, label: label) { graph throws(RenderingError) in
             try validate()
             let descriptor = MTL4RenderPassDescriptor()
             descriptor.colorAttachments[0].texture = drawable.texture
@@ -410,7 +411,8 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 switch active.program {
                 case .direct(let encode):
                     defer { finishPreparation(generation) }
-                    let ticket = try frameRing.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface.Dedicated") { graph throws(RenderingError) in
+                    let nextDrawable = { tick.drawable }
+                    let ticket = try frameRing.trySubmit(drawable: nextDrawable, label: "Effects.MetalSurface.Dedicated") { graph throws(RenderingError) in
                         try validate(tick, generation: generation)
                         let encoding = EffectLibrary.$prepared.withValue(active.preparedLibrary) {
                             Result { () throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
@@ -927,7 +929,8 @@ private final class DedicatedDisplayLinkRunner: Thread {
                 try tick.validate()
                 switch (scheduling, prepared?.renderer) {
                 case (.mainDisplayLink(let encoder), _), (.onDemand(let encoder), _):
-                    let ticket = try ring.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface") { graph throws(RenderingError) in
+                    let nextDrawable = { tick.drawable }
+                    let ticket = try ring.trySubmit(drawable: nextDrawable, label: "Effects.MetalSurface") { graph throws(RenderingError) in
                         let encoding = EffectLibrary.$prepared.withValue(prepared?.library) {
                             Result { () throws(RenderingError) in try encoder(&graph, tick.drawable, tick.extent, tick.presentation, context, budget) }
                         }

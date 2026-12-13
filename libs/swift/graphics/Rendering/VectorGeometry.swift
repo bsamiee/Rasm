@@ -8,10 +8,6 @@ internal import Synchronization
 public import VectorLayout
 internal import simd
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-extension ShaderBlendMode: @retroactive CaseIterable { public static let allCases = Array(sequence(first: Self.normal) { mode in Self(rawValue: mode.rawValue + 1) }) }
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct Point16: Hashable, BitwiseCopyable, Sendable {

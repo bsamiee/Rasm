@@ -143,7 +143,7 @@ extension CGImage {
         let b = CIImage(cgImage: second)
         let c = CIImage(cgImage: self)
         let stripPixels = width * stripHeight
-        return try RenderingError.bridging(as: { error in .renderFailed(error) }) {
+        return try RenderingError.bridging(as: RenderingError.Reason.renderFailed) {
             try withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: stripPixels * 3) { pixels in
                 let before = unsafe pixels.baseAddress.unsafelyUnwrapped
                 let reference = unsafe before + stripPixels
@@ -264,6 +264,6 @@ extension CIContext {
         destination.alphaMode = alphaMode
         destination.colorSpace = colorSpace
         destination.isFlipped = true
-        _ = try RenderingError.bridging(as: { error in .renderFailed(error) }) { try startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() }
+        _ = try RenderingError.bridging(as: RenderingError.Reason.renderFailed) { try startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() }
     }
 }

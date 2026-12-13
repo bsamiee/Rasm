@@ -23,6 +23,8 @@ enum CodecFailure {
     TomlDecode(#[from] toml::de::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    JsonField(#[from] serde_path_to_error::Error<serde_json::Error>),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -49,13 +51,14 @@ fn shifted_ascii_letters_preserve_all_other_modifiers(#[strategy = b'a'..=b'z'] 
 fn reserved_pane_token_characterizes_untagged_action_precedence() -> Result<(), CodecFailure> {
     let encoded = serde_json::to_string(&Action::Program(Command::Logs))?;
     assert_eq!(encoded, r#""logs""#);
-    assert_eq!(serde_json::from_str::<Action<Command>>(&encoded)?, Action::Toggle(Pane::Logs));
+    let decoded: Action<Command> = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(&encoded))?;
+    assert_eq!(decoded, Action::Toggle(Pane::Logs));
     Ok(())
 }
 
 #[test]
 fn missing_binding_modifiers_decode_as_an_unmodified_key() -> Result<(), CodecFailure> {
-    let binding: Binding<Command> = serde_json::from_str(r#"{"code":{"Char":"r"},"action":"refresh-view"}"#)?;
+    let binding: Binding<Command> = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(r#"{"code":{"Char":"r"},"action":"refresh-view"}"#))?;
     assert_eq!(binding, Binding { code: KeyCode::Char('r'), modifiers: KeyModifiers::NONE, action: Action::Program(Command::RefreshView) });
     Ok(())
 }

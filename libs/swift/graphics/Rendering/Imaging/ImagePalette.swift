@@ -198,7 +198,7 @@ private struct ImagePaletteExtractor: Sendable {
         let maximumPixels = Self.maximumDimension * Self.maximumDimension
         try RenderingError.require(extent.width <= maximumPixels / extent.height, .capacity(extent.width, limit: maximumPixels / extent.height))
         let count = extent.width * extent.height
-        let pixels = try RenderingError.bridging(as: { error in .renderFailed(error) }) {
+        let pixels = try RenderingError.bridging(as: RenderingError.Reason.renderFailed) {
             try unsafe [SIMD4<Float>](unsafeUninitializedCapacity: count) { buffer, initialized in
                 try unsafe context.renderFloatRGBA(image, into: buffer.baseAddress.unsafelyUnwrapped, bounds: extent.integral, colorSpace: targetSpace, alphaMode: .unpremultiplied)
                 initialized = count

@@ -259,7 +259,8 @@ public struct ColorGradient: Codable, Hashable, Sendable {
 
     private func quartzColors(in space: CGColorSpace, usesWorkingSpace: Bool, maximumDeltaE: Double) -> [(color: PerceptualColor, location: Double)] {
         func matching(_ color: PerceptualColor) -> CGColor? { color.cgColor.converted(to: space, intent: .relativeColorimetric, options: nil) }
-        return sampledColors(maximumDeltaE: maximumDeltaE, project: { color in usesWorkingSpace ? color : (matching(color).flatMap(PerceptualColor.init(cgColor:)) ?? color) }) { lhs, rhs, ratio in
+        let project: (PerceptualColor) -> PerceptualColor = { color in usesWorkingSpace ? color : (matching(color).flatMap(PerceptualColor.init(cgColor:)) ?? color) }
+        return sampledColors(maximumDeltaE: maximumDeltaE, project: project) { lhs, rhs, ratio in
             let straight = lhs.mixed(with: rhs, ratio: ratio, in: .xyzD65, premultiplied: false)
             let matched = usesWorkingSpace ? nil : (matching(lhs)?.components, matching(rhs)?.components)
             switch matched {

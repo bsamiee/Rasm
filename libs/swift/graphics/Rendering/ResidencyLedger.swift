@@ -388,6 +388,7 @@ public final class ResidencyLedger: Sendable {
         let descriptor = MTLResidencySetDescriptor()
         descriptor.label = label
         descriptor.initialCapacity = max(capacity, 0)
-        return try RenderingError.bridging(as: { error in .creationFailed(.residencySet, error) }) { try device.makeResidencySet(descriptor: descriptor) }
+        let mapError: (NSError) -> RenderingError.Reason = { error in .creationFailed(.residencySet, error) }
+        return try RenderingError.bridging(as: mapError) { try device.makeResidencySet(descriptor: descriptor) }
     }
 }

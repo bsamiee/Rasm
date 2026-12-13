@@ -502,25 +502,22 @@ where G: GridPointIndex + LatLons {
     let (ni, nj) = grid.grid_shape();
     (ni >= 2 && nj >= 2).ok_or(Malformed::Grid)?;
     let sign: f64 = if grid.scanning_mode().scans_positively_for_i() { 1.0 } else { -1.0 };
-    let (rows, columns): (Vec<_>, Vec<_>) = Validated::from(grid.ij())
+    let (mut latitudes, mut meridians): (Vec<_>, Vec<_>) = Validated::from(grid.ij())
         .map2(Validated::from(grid.latlons()), Iterator::zip)
         .ok()
         .map_err(Malformed::Decode)?
         .flat_map(|((column, row), (latitude, longitude))| iter::chain((column == 0).then_some(Either::Left((row, latitude))), (row == 0).then_some(Either::Right((column, longitude)))))
         .partition_map(convert::identity);
-    let &(_, origin) = columns.iter().find(|&&(column, _)| column == 0).ok_or(Malformed::Grid)?;
-    let latitudes = rows.into_iter().sorted_by(|south, north| south.1.total_cmp(&north.1)).collect_vec();
-    let meridians = columns
-        .into_iter()
-        .map(|(column, longitude)| (column, sign.mul_add((sign * (longitude - origin)).rem_euclid(full), origin)))
-        .sorted_by(|west, east| west.1.total_cmp(&east.1))
-        .dedup_by(|west, east| east.1 - west.1 < RESOLUTION)
-        .collect_vec();
+    let &(_, origin) = meridians.iter().find(|&&(column, _)| column == 0).ok_or(Malformed::Grid)?;
+    latitudes.sort_by(|south, north| south.1.total_cmp(&north.1));
+    meridians.iter_mut().for_each(|(_, longitude)| *longitude = sign.mul_add((sign * (*longitude - origin)).rem_euclid(full), origin));
+    meridians.sort_by(|west, east| west.1.total_cmp(&east.1));
+    meridians.dedup_by(|east, west| east.1 - west.1 < RESOLUTION);
     let closing = meridians.first().zip(meridians.get(1)).zip(meridians.last()).and_then(|((&(column, first), &(_, next)), &(_, last))| {
         let step = next - first;
         ((first + full - last - step).abs() < step / 2.0).then_some((column, first + full))
     });
-    let longitudes = iter::chain(meridians, closing).collect_vec();
+    meridians.extend(closing);
     let bracket =
         |axis: &[(usize, f64)], at: f64| axis.get(axis.partition_point(|&(_, node)| node < at).saturating_sub(1).min(axis.len().saturating_sub(2))..).and_then(<[_]>::first_chunk::<2>).copied();
     locations
@@ -541,8 +538,8 @@ where G: GridPointIndex + LatLons {
                 });
                 (native_latitude.to_degrees(), native_longitude.to_degrees(), rotation)
             });
-            let longitude = longitudes.first().map_or(longitude, |&(_, first)| first + (longitude - first).rem_euclid(full));
-            let ([south, north], [west, east]) = bracket(&latitudes, latitude).zip(bracket(&longitudes, longitude)).ok_or(Malformed::Grid)?;
+            let longitude = meridians.first().map_or(longitude, |&(_, first)| first + (longitude - first).rem_euclid(full));
+            let ([south, north], [west, east]) = bracket(&latitudes, latitude).zip(bracket(&meridians, longitude)).ok_or(Malformed::Grid)?;
             Ok(Some(Cell { corners: [(south.0, west.0), (south.0, east.0), (north.0, west.0), (north.0, east.0)], axes: [[south.1, north.1], [west.1, east.1]], at: (latitude, longitude), rotation }))
         })
         .collect()

@@ -161,7 +161,7 @@ private enum PreparedPass: Sendable {
             let tables = try commands.map { command throws(RenderingError) in try command.arguments.map { argument throws(RenderingError) in try argument.bindings.makeTable(in: &graph) } }
             try render.descriptor.withLock { descriptor throws(RenderingError) in
                 try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages) { scope throws(RenderingError) in
-                    for (command, tables) in zip(commands, tables) { try command.encode(tables: tables, into: &scope) }
+                    try traverse(Array(zip(commands, tables))[...]) { command, tables throws(RenderingError) in try command.encode(tables: tables, into: &scope) }
                 }
             }
         case .copy(let source, let target): try graph.computePass(label: "Texture copy") { scope in scope.copy(from: source, to: target) }
@@ -372,7 +372,7 @@ public final class Renderer: Sendable {
             switch measurements {
             case let measurements?:
                 graph.measurements = measurements
-                for (index, pass) in ordered.enumerated() {
+                try traverse(Array(ordered.enumerated())[...]) { index, pass throws(RenderingError) in
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2)
                     try pass.encode(into: &graph)
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2 + 1)
@@ -390,10 +390,10 @@ public final class Renderer: Sendable {
     }
 
     private static func encodePrepared(_ ordered: [PreparedPass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) {
-        for (encoding, passes) in ordered.lazy.chunked(on: \.encoding) {
+        try traverse(ordered.chunked(on: \.encoding)[...]) { encoding, passes throws(RenderingError) in
             switch encoding {
             case .compute: try encodeCompute(passes, into: &graph, label: label)
-            case .standalone: for pass in passes { try pass.encode(into: &graph) }
+            case .standalone: try traverse(passes) { pass throws(RenderingError) in try pass.encode(into: &graph) }
             }
         }
     }
@@ -788,5 +788,14 @@ extension PassGraph {
 
     public mutating func encode(_ passes: [Pass], using library: PipelineLibrary? = nil, bundle: Bundle? = nil, preparedOnly: Bool = false, label: String? = nil) throws(RenderingError) {
         try Renderer.encode(passes, into: &self, using: library, bundle: bundle, preparedOnly: preparedOnly, label: label)
+    }
+}
+
+func traverse<Element, Failure: Error>(_ slice: ArraySlice<Element>, _ body: (Element) throws(Failure) -> Void) throws(Failure) {
+    switch slice.first {
+    case nil: ()
+    case let element?:
+        try body(element)
+        try traverse(slice.dropFirst(), body)
     }
 }

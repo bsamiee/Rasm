@@ -267,7 +267,8 @@ public actor PipelineLibrary {
 
     public static func loadEffectsLibrary(device: any MTLDevice, bundle: Bundle? = nil) throws(RenderingError) -> any MTLLibrary {
         let resources = bundle ?? .module
-        return try RenderingError.bridging(as: { error in .libraryNotFound(resources.bundleURL, error) }) { try device.makeDefaultLibrary(bundle: resources) }
+        let mapError: (NSError) -> RenderingError.Reason = { error in .libraryNotFound(resources.bundleURL, error) }
+        return try RenderingError.bridging(as: mapError) { try device.makeDefaultLibrary(bundle: resources) }
     }
 
     public init(device: any MTLDevice, library: (any MTLLibrary)? = nil, captureBinariesForArchive: Bool = false, lookupArchives: [any MTL4Archive] = []) throws(RenderingError) {
@@ -280,10 +281,12 @@ public actor PipelineLibrary {
             }
         let compilerDescriptor = MTL4CompilerDescriptor()
         compilerDescriptor.label = "MetalPipeline.Compiler"
-        let compiler = try RenderingError.bridging(as: { error in .creationFailed(.compiler, error) }) { try device.makeCompiler(descriptor: compilerDescriptor) }
+        let compilerFailure: (NSError) -> RenderingError.Reason = { error in .creationFailed(.compiler, error) }
+        let compiler = try RenderingError.bridging(as: compilerFailure) { try device.makeCompiler(descriptor: compilerDescriptor) }
         let archiveConfiguration: MTL4PipelineDataSetSerializerConfiguration? = captureBinariesForArchive ? .captureBinaries : nil
+        let archiveFailure: (NSError) -> RenderingError.Reason = { error in .creationFailed(.pipelineArchive, error) }
         let archivePair: (compiler: any MTL4Compiler, serializer: any MTL4PipelineDataSetSerializer)? = try archiveConfiguration.map { configuration throws(RenderingError) in
-            try RenderingError.bridging(as: { error in .creationFailed(.pipelineArchive, error) }) {
+            try RenderingError.bridging(as: archiveFailure) {
                 let serializerDescriptor = MTL4PipelineDataSetSerializerDescriptor()
                 serializerDescriptor.configuration = configuration
                 let createdSerializer = device.makePipelineDataSetSerializer(descriptor: serializerDescriptor)
@@ -305,13 +308,15 @@ public actor PipelineLibrary {
     // --- [ARCHIVES]
 
     public func loadArchive(at url: URL) throws(RenderingError) {
-        let archive = try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }) { try device.makeArchive(url: url) }
+        let mapError: (NSError) -> RenderingError.Reason = { error in .archiveSerializationFailed(url, error) }
+        let archive = try RenderingError.bridging(as: mapError) { try device.makeArchive(url: url) }
         lookupArchives.append(archive)
     }
 
     public func serializeArchive(to url: URL) throws(RenderingError) {
+        let mapError: (NSError) -> RenderingError.Reason = { error in .archiveSerializationFailed(url, error) }
         switch serializer {
-        case let serializer?: try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }) { try serializer.serializeAsArchiveAndFlush(url: url) }
+        case let serializer?: try RenderingError.bridging(as: mapError) { try serializer.serializeAsArchiveAndFlush(url: url) }
         case nil: throw .init(.unavailable(.pipelineSerializer))
         }
     }
@@ -363,14 +368,15 @@ public actor PipelineLibrary {
     }
 
     package nonisolated func directComputePipeline(
-        functionName: String, constants: FunctionConstants, reflection: MTL4ShaderReflection = [], prepared: Bool
+        functionName: String, constants: FunctionConstants, reflection: MTL4ShaderReflection = [], prepared: Bool = false
     ) throws(RenderingError) -> any MTLComputePipelineState {
         let key = ComputePipelineKey(
             functionName: functionName, linkage: .unlinked, supportIndirectCommandBuffers: false, reflectionRawValue: reflection.rawValue, constants: try Self.validatedConstants(constants))
         return try computeCache.value(for: key, named: functionName, prepared: prepared) { () throws(RenderingError) in
             try validateFunctionNames(CollectionOfOne(functionName))
             let descriptor = Self.makeComputePipelineDescriptor(key, library: library)
-            return try RenderingError.bridging(as: { error in .pipelineCompilationFailed(functionName, error) }) {
+            let mapError: (NSError) -> RenderingError.Reason = { error in .pipelineCompilationFailed(functionName, error) }
+            return try RenderingError.bridging(as: mapError) {
                 try compiler.makeComputePipelineState(descriptor: descriptor, compilerTaskOptions: nil)
             }
         }
@@ -378,7 +384,7 @@ public actor PipelineLibrary {
 
     package nonisolated func directRenderPipeline(
         vertex: String, fragment: String, colorPixelFormats: [MTLPixelFormat], blendModes: [PipelineBlendMode] = [], rasterSampleCount: Int = 1, writeMasks: [MTLColorWriteMask] = [],
-        functionConstants: FunctionConstants? = nil, vertexConstants: FunctionConstants? = nil, reflection: MTL4ShaderReflection = [], prepared: Bool
+        functionConstants: FunctionConstants? = nil, vertexConstants: FunctionConstants? = nil, reflection: MTL4ShaderReflection = [], prepared: Bool = false
     ) throws(RenderingError) -> any MTLRenderPipelineState {
         switch (colorPixelFormats.count, rasterSampleCount) {
         case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): ()
@@ -397,12 +403,13 @@ public actor PipelineLibrary {
         return try renderCache.value(for: key, named: label, prepared: prepared) { () throws(RenderingError) in
             try validateFunctionNames([vertex, fragment])
             let descriptor = try Self.makeRenderPipelineDescriptor(key, library: library)
-            return try RenderingError.bridging(as: { error in .pipelineCompilationFailed(label, error) }) { try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil) }
+            let mapError: (NSError) -> RenderingError.Reason = { error in .pipelineCompilationFailed(label, error) }
+            return try RenderingError.bridging(as: mapError) { try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil) }
         }
     }
 
     package nonisolated func directRenderPipeline(
-        vertex: String, fragment: String, format: MTLPixelFormat, blend: PipelineBlendMode, vertexConstants: FunctionConstants, reflection: MTL4ShaderReflection = [], prepared: Bool
+        vertex: String, fragment: String, format: MTLPixelFormat, blend: PipelineBlendMode, vertexConstants: FunctionConstants, reflection: MTL4ShaderReflection = [], prepared: Bool = false
     ) throws(RenderingError) -> any MTLRenderPipelineState {
         try directRenderPipeline(vertex: vertex, fragment: fragment, colorPixelFormats: [format], blendModes: [blend], vertexConstants: vertexConstants, reflection: reflection, prepared: prepared)
     }
