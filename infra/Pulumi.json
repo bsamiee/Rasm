@@ -1,0 +1,18 @@
+{
+    "name": "rasm-infra",
+    "runtime": "nodejs",
+    "backend": {
+        "url": "https://api.pulumi.com"
+    },
+    "stackConfigDir": ".cache/stacks",
+    "options": {
+        "refresh": "always"
+    },
+    "packages": {
+        "minio": {
+            "source": "terraform-provider",
+            "version": "1.5.1",
+            "parameters": ["aminueza/minio", "3.48.2"]
+        }
+    }
+}

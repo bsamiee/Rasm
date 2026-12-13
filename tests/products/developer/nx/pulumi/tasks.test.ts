@@ -43,6 +43,10 @@ const STACKS = {
     'packages/conditioned/stacks.mjs': "import 'typed';\nexport {};\n",
     'packages/chained/stacks.mjs': 'export {};\n',
     ...Record.mapEntries(MANIFESTS, (manifest, name) => [`packages/${name}/package.json`, Formatter.formatJson(manifest)]),
+    ...Record.mapEntries(
+        Record.filter(MANIFESTS, ({ bin }) => bin !== undefined),
+        ({ name }) => [`packages/${name}/Pulumi.json`, Formatter.formatJson({ name, runtime: 'nodejs' })],
+    ),
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,6 +128,7 @@ describe('what the program targets hash', () => {
         const graph = await workspace
             .write({
                 'package.json': '{"name":"root","workspaces":["packages/*"]}',
+                'packages/infra/Pulumi.json': '{"name":"infra","runtime":"nodejs"}',
                 'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.ts', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', react: '*' } }),
                 'packages/infra/stacks.ts': ["import type {\n    ComponentType,\n} from 'react';", "const pattern = 'src/**/*.ts';", "import {\n    Zone,\n} from '@pulumi/cloudflare';", "const tail = '*/done';", 'export { pattern, tail, Zone };', 'export type Used = ComponentType;'].join('\n'),
             })

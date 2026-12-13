@@ -37,28 +37,12 @@
     "nx": {
         "metadata": {
             "pulumi": {
-                "cloud": {
-                    "backend": "https://api.pulumi.com",
-                    "organization": "bsamiee",
-                    "project": "rasm-infra",
-                    "stack": "rasm"
-                },
                 "hosts": {
                     "config": "hosting.config.ts"
                 },
                 "codegenTargets": [
                     "install"
-                ],
-                "packages": {
-                    "minio": {
-                        "source": "terraform-provider",
-                        "version": "1.5.1",
-                        "parameters": [
-                            "aminueza/minio",
-                            "3.48.1"
-                        ]
-                    }
-                }
+                ]
             },
             "docker": {
                 "images": {

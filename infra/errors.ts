@@ -8,7 +8,6 @@ class InfraError extends ReasonError.tagged<InfraError>()('InfraError', {
     Unloadable: {},
     InvalidExport: {},
     DirtyCheckout: {},
-    WrongRevision: { expected: Schema.String },
     StackFailed: { operation: Schema.String, step: Schema.Literals(['open', 'run']) },
 }) {}
 

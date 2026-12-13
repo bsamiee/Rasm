@@ -1,9 +1,14 @@
 {
     "executors": {
+        "codegen": {
+            "implementation": "./dist/executors/codegen/executor#codegen",
+            "schema": "./executors/codegen/schema.json",
+            "description": "Generates and compiles local Pulumi Node SDKs before publishing them to the project"
+        },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",
-            "description": "Moves nx.metadata.pulumi package versions and asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release"
+            "description": "Moves Pulumi.json package versions and nx.metadata.pulumi asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release"
         }
     }
 }

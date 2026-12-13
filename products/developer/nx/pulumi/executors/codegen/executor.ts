@@ -1,0 +1,32 @@
+import { join } from 'node:path';
+import { execPath } from 'node:process';
+import { install } from '@rasm/nx/delivery/install';
+import { executor } from '@rasm/nx/executor';
+import { run } from '@rasm/process/child/run';
+import { Effect, FileSystem, Record, Schema } from 'effect';
+import { PulumiProject } from '#/project';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const codegen = executor(Schema.Struct({ packages: PulumiProject.Packages }).annotate({ description: 'Generates and compiles local Pulumi Node SDKs before publishing them to the project' }), function* ({ packages }, { project, root }) {
+    const cwd = join(root, project.data.root);
+    const sdks = join(cwd, PulumiProject.sdks);
+    const fs = yield* FileSystem.FileSystem;
+    const cache = join(cwd, '.cache');
+    yield* fs.makeDirectory(cache, { recursive: true });
+    const stage = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: 'pulumi-codegen-' });
+    const staged = yield* Effect.forEach(
+        Record.toEntries(packages),
+        Effect.fnUntraced(function* ([name, { source, version, parameters = [] }], index) {
+            const output = join(stage, String(index));
+            yield* run(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', PulumiProject.language, '--local', '--out', output, '--', ...parameters], { cwd, stdout: 'inherit', stderr: 'inherit' });
+            yield* run([execPath, '--run', 'postinstall'], { cwd: join(output, PulumiProject.language), stdout: 'inherit', stderr: 'inherit' });
+            return [output, join(sdks, name)] as const;
+        }),
+    );
+    yield* install(staged);
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { codegen };

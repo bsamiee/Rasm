@@ -13,16 +13,11 @@ on:
                 type: boolean
                 default: true
 
-concurrency:
-    group: cloud-deploy
-    queue: max
+concurrency: cloud-deploy
 
 cache-mode: none
 
 permissions: {}
-
-env:
-    DEPLOYMENT_TASK: rasm-pulumi
 
 defaults:
     run:
@@ -31,77 +26,9 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    # --- [PLAN]
-
-    plan:
-        name: Verify deployment revision
-        if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: ubuntu-slim
-        timeout-minutes: 5
-        permissions:
-            contents: read
-            actions: read # verifies the CI job on dispatch
-            checks: read # reads the gate verdict for the selected revision
-            deployments: read # finds the last converged deployment
-        outputs:
-            affected: ${{ steps.current.outputs.verified == 'true' && steps.affected.outputs.affected != 'false' }}
-        env:
-            GH_TOKEN: ${{ github.token }}
-        steps:
-            - id: current
-              name: Resolve verified current main
-              run: |-
-                  current="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
-                  if [[ "${current}" != "${GITHUB_SHA}" ]]; then
-                      printf 'Superseded revision %s. Main is at %s.\n' "${GITHUB_SHA}" "${current}" >> "${GITHUB_STEP_SUMMARY}"
-                      exit 0
-                  fi
-                  printf 'verified=true\n' >> "${GITHUB_OUTPUT}"
-            - id: history
-              name: Read the selected CI gate verdict
-              if: ${{ steps.current.outputs.verified == 'true' && github.event_name != 'push' && !inputs.preview }}
-              uses: $/.github/actions/ci-history
-              with:
-                  revision: ${{ github.sha }}
-            - name: Require a successful CI gate
-              if: ${{ steps.history.outcome == 'success' && !contains(fromJSON(steps.history.outputs.revisions), github.sha) }}
-              run: |
-                  echo '::error::The selected main revision has no passing CI gate'
-                  exit 1
-            - name: Check out verified comparison history
-              if: ${{ steps.current.outputs.verified == 'true' && github.event_name == 'push' }}
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  ref: ${{ github.sha }}
-                  fetch-depth: 0
-                  filter: tree:0
-                  persist-credentials: false
-            - id: affected
-              name: Compare against the last successful cloud apply
-              if: ${{ steps.current.outputs.verified == 'true' && github.event_name == 'push' }}
-              env:
-                  DEPLOYMENTS_QUERY: >-
-                      query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
-                      deployments(first: 20, environments: ["deploy"], orderBy: {field: CREATED_AT, direction: DESC}) {
-                      nodes { task commit { oid } latestStatus { state } } } } }
-              run: |-
-                  receipts="$(gh api graphql -F 'owner={owner}' -F 'name={repo}' -f "query=${DEPLOYMENTS_QUERY}" --jq '.data.repository.deployments.nodes')"
-                  base="$(git rev-list HEAD | jq -Rrs --argjson receipts "${receipts}" --arg task "${DEPLOYMENT_TASK}" '
-                      INDEX(split("\n")[]; .) as $ancestors
-                      | first($receipts[] | select(.task == $task and .latestStatus.state == "SUCCESS").commit.oid | select(. != null and $ancestors[.] != null)) // empty')"
-                  affected=true
-                  if [[ -n "${base}" ]]; then
-                      affected="$(git -c diff.renames=false diff -z --name-only "${base}" HEAD | jq -Rsr -L .github 'include "deploy"; affected')"
-                  fi
-                  printf 'Deploy %s → %s. Cloud inputs changed: %s.\n' "${base:-no converged deployment}" "${GITHUB_SHA}" "${affected}" >> "${GITHUB_STEP_SUMMARY}"
-                  printf 'affected=%s\n' "${affected}" >> "${GITHUB_OUTPUT}"
-
-    # --- [DEPLOY]
-
     deploy:
         name: ${{ case(inputs.preview, 'Preview cloud stack', 'Apply cloud stack') }}
-        needs: plan
-        if: ${{ needs.plan.outputs.affected == 'true' }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ubuntu-26.04
         timeout-minutes: 45
         environment:
@@ -109,16 +36,30 @@ jobs:
             deployment: false
         permissions:
             contents: read
-            deployments: write # records the verified converged revision
+            actions: read # verifies the CI job on dispatch
+            checks: read # reads the gate verdict for the selected revision
             id-token: write # authenticates with Google Cloud and the Nix cache
         steps:
-            - name: Check out verified revision
+            - id: history
+              name: Read the selected CI gate verdict
+              if: ${{ github.event_name != 'push' && !inputs.preview }}
+              uses: $/.github/actions/ci-history
+              with:
+                  revision: ${{ github.sha }}
+            - name: Require a successful CI gate
+              if: ${{ steps.history.outcome == 'success' && !contains(fromJSON(steps.history.outputs.revisions), github.sha) }}
+              run: |-
+                  echo '::error::The selected main revision has no passing CI gate'
+                  exit 1
+            - name: Check out the revision with its history
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ github.sha }}
+                  fetch-depth: 0
+                  filter: tree:0
                   persist-credentials: false
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@9553a20fbcf0372f278fb9e822cbdc75addc5c64 # main
               timeout-minutes: 15
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -130,41 +71,23 @@ jobs:
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
-            - id: apply
-              name: Recheck main and operate on the cloud stack
-              working-directory: infra
+            - name: Operate on the cloud stack
               env:
-                  GH_TOKEN: ${{ github.token }}
                   DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-                  PULUMI_RESULT_FILE: &receipts ${{ runner.temp }}/pulumi-results.jsonl
-                  OPERATION: ${{ case(inputs.preview, 'preview', 'converge') }}
+                  PREVIEW: ${{ inputs.preview }}
               run: |-
-                  current="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
-                  if [[ "${current}" != "${GITHUB_SHA}" ]]; then
-                      printf 'Main advanced to %s before the cloud operation.\n' "${current}" >> "${GITHUB_STEP_SUMMARY}"
-                      exit 0
+                  stack="$(jq -r .name package.json)"
+                  updates() { doppler run --config deploy -- pulumi stack history --cwd infra --stack "${stack}" --json "$@"; }
+                  if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
+                      base="$(updates --page-size 20 | jq -r 'first(.[] | select(.kind == "update" and .result == "succeeded" and .environment["git.dirty"] == "false").environment["git.head"]) // empty')"
+                      if [[ -n "${base}" ]] && git merge-base --is-ancestor "${base}" HEAD &&
+                          ! pnpm exec nx show projects --affected -t deploy --base="${base}" --head=HEAD --json | jq -e 'any(. == "@rasm/infra")' > /dev/null; then
+                          printf 'Cloud inputs unchanged since the stack converged at %s.\n' "${base}" >> "${GITHUB_STEP_SUMMARY}"
+                          exit 0
+                      fi
                   fi
-                  node stacks.ts deploy --operation="${OPERATION}" --revision="${GITHUB_SHA}"
-                  if [[ "${OPERATION}" == 'converge' ]]; then
-                      jq -es -L ../.github --arg sha "${GITHUB_SHA}" 'include "deploy"; converged($sha)' "${PULUMI_RESULT_FILE}" >/dev/null
-                      printf 'applied=true\n' >> "${GITHUB_OUTPUT}"
+                  if [[ "${PREVIEW}" != true ]]; then
+                      pnpm exec nx deploy @rasm/infra
+                      updates --page-size 1 | jq -r '.[] | "### Pulumi \(.kind) \(.result) at \(.environment["git.head"][:12])", "", (.resourceChanges // {} | to_entries[] | "- \(.value) \(.key)")' >> "${GITHUB_STEP_SUMMARY}"
                   fi
-            - name: Record converged deployment
-              if: ${{ steps.apply.outputs.applied == 'true' }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |-
-                  root="repos/${GITHUB_REPOSITORY}/deployments"
-                  id="$(jq -cn --arg ref "${GITHUB_SHA}" \
-                      '{$ref, task: env.DEPLOYMENT_TASK, environment: "deploy", auto_merge: false, required_contexts: [], production_environment: true}' |
-                      gh api "${root}" --input - --jq .id)"
-                  gh api "${root}/${id}/statuses" -f state=success -F auto_inactive=false \
-                      -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > /dev/null
-            - name: Summarize Pulumi receipts
-              if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
-              env:
-                  PULUMI_RESULT_FILE: *receipts
-              run: |-
-                  if [[ -s "${PULUMI_RESULT_FILE}" ]]; then
-                      jq -rs -L .github 'include "deploy"; updates' "${PULUMI_RESULT_FILE}" >> "${GITHUB_STEP_SUMMARY}"
-                  fi
+                  pnpm exec nx dry-run @rasm/infra

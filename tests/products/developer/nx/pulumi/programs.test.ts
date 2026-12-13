@@ -11,19 +11,20 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WORKSPACES = { 'package.json': '{"name":"root","workspaces":["packages/*"]}' };
-const PROGRAM = { name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*' } };
+const PROGRAM = { name: 'infra', bin: './stacks.mjs' };
+const PROJECT = '{"name":"infra","runtime":"nodejs"}';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Pulumi programs and the packages running them', () => {
     it.for([
-        { case: 'string bin and @pulumi/pulumi in dependencies', stated: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*' } }, program: true },
-        { case: 'one-command bin record and @pulumi/pulumi in devDependencies', stated: { bin: { stacks: './stacks.mjs' }, devDependencies: { '@pulumi/pulumi': '*' } }, program: true },
-        { case: 'string bin and no @pulumi/pulumi', stated: { bin: './stacks.mjs' }, program: false },
-        { case: '@pulumi/pulumi and no bin', stated: { dependencies: { '@pulumi/pulumi': '*' } }, program: false },
-        { case: '@pulumi/pulumi and two-command bin record', stated: { bin: { up: './stacks.mjs', down: './stacks.mjs' }, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
-    ])('runs package as program ($program) where manifest states $case', async ({ stated, program }, { workspace }) => {
-        const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }) }).graph(pulumi);
+        { case: 'a Pulumi.json beside a string bin', stated: { bin: './stacks.mjs' }, project: true, program: true },
+        { case: 'a Pulumi.json beside a one-command bin record', stated: { bin: { stacks: './stacks.mjs' } }, project: true, program: true },
+        { case: 'a string bin and @pulumi/pulumi with no Pulumi.json', stated: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*' } }, project: false, program: false },
+        { case: 'a Pulumi.json with no bin', stated: {}, project: true, program: false },
+        { case: 'a Pulumi.json beside a two-command bin record', stated: { bin: { up: './stacks.mjs', down: './stacks.mjs' } }, project: true, program: false },
+    ])('runs package as program ($program) where it holds $case', async ({ stated, project, program }, { workspace }) => {
+        const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }), ...(project && { 'packages/program/Pulumi.json': PROJECT }) }).graph(pulumi);
 
         expect('deploy' in (graph.nodes['program']?.data.targets ?? {})).toBe(program);
     });
@@ -34,15 +35,19 @@ describe('Pulumi programs and the packages running them', () => {
                 ...WORKSPACES,
                 'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
                 'packages/infra/stacks.mjs': 'export {};\n',
+                'packages/infra/Pulumi.json': PROJECT,
                 'packages/site/package.json': '{"name":"site"}',
                 'packages/site/hosting.config.ts': 'export default {};\n',
                 'packages/nested/package.json': '{"name":"nested"}',
                 'packages/nested/server/hosting.config.ts': 'export default {};\n',
                 'packages/dependent/package.json': Formatter.formatJson({ name: 'dependent', dependencies: { infra: 'workspace:*' } }),
                 'packages/silent/package.json': Formatter.formatJson({ ...PROGRAM, name: 'silent' }),
+                'packages/silent/Pulumi.json': PROJECT,
                 'tools/marked/project.json': '{"name":"marked"}',
                 'tools/marked/package.json': Formatter.formatJson({ ...PROGRAM, name: 'marked' }),
+                'tools/marked/Pulumi.json': PROJECT,
                 'tools/unlisted/package.json': Formatter.formatJson({ ...PROGRAM, name: 'unlisted' }),
+                'tools/unlisted/Pulumi.json': PROJECT,
                 'tools/unlisted/hosting.config.ts': 'export default {};\n',
             })
             .graph(pulumi);
@@ -69,10 +74,11 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/package.json': Formatter.formatJson({
                     ...PROGRAM,
                     nx: {
-                        metadata: { pulumi: { hosts, packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } },
+                        metadata: { pulumi: { hosts } },
                         targets: { codegen: { inputs: [] } },
                     },
                 }),
+                'packages/infra/Pulumi.json': Formatter.formatJson({ name: 'infra', runtime: 'nodejs', packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } }),
                 'packages/infra/stacks.mjs': 'export {};',
                 'packages/site/package.json': Formatter.formatJson({
                     name: 'site',
@@ -105,7 +111,7 @@ describe('Pulumi programs and the packages running them', () => {
             storyChange,
         }).toStrictEqual({
             install: ['infra:codegen', 'infra:install', ...builds],
-            deploy: ['infra:codegen', 'infra:deploy', ...builds],
+            deploy: ['infra:codegen', ...builds],
             preview: ['infra:codegen'],
             runtimeChange: ['site:deploy'],
             storyChange: selected,
@@ -122,15 +128,17 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/i/package.json': Formatter.formatJson({ ...PROGRAM, name: 'other' }),
                 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
                 'packages/site/hosting.config.ts': 'export default {};',
+                'packages/[infra]/Pulumi.json': PROJECT,
+                'packages/i/Pulumi.json': PROJECT,
                 [entry]: 'export {};',
                 [unrelated]: 'export {};',
             })
             .graph(pulumi);
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] });
-        const { files } = await workspace.planned({ graph, project: 'site', target: 'deploy' });
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['install'] });
+        const { files } = await workspace.planned({ graph, project: 'site', target: 'install' });
 
-        expect({ dependencies: dependencies['site:deploy']?.map(({ id }) => id).toSorted(), hashesProgram: files.includes(entry), hashesUnrelated: files.includes(unrelated) }).toStrictEqual({
-            dependencies: ['site:build', 'stacks:deploy'],
+        expect({ dependencies: dependencies['site:install']?.map(({ id }) => id).toSorted(), hashesProgram: files.includes(entry), hashesUnrelated: files.includes(unrelated) }).toStrictEqual({
+            dependencies: ['site:build', 'stacks:install'],
             hashesProgram: true,
             hashesUnrelated: false,
         });
@@ -143,8 +151,8 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/package.json': Formatter.formatJson({
                     ...PROGRAM,
                     devDependencies: { '@typescript/native': '*' },
-                    nx: { metadata: { pulumi: { packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } } },
                 }),
+                'packages/infra/Pulumi.json': Formatter.formatJson({ name: 'infra', runtime: 'nodejs', packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } }),
                 'packages/infra/stacks.mjs': 'export {};',
                 'packages/infra/node_modules/@typescript/native/package.json': '{"name":"typescript","version":"7.0.0","exports":"./index.js","bin":{"tsc":"./bin/tsc"}}',
                 'packages/infra/node_modules/@typescript/native/index.js': 'export {};',
@@ -173,11 +181,12 @@ describe('Pulumi programs and the packages running them', () => {
                 'tools/cloud/project.json': '{"name":"cloud-infra"}',
                 'tools/cloud/package.json': Formatter.formatJson({ ...PROGRAM, name: '@scope/infra', nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
                 'tools/cloud/stacks.mjs': 'export {};\n',
+                'tools/cloud/Pulumi.json': PROJECT,
             })
             .graph(pulumi);
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] });
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['install'] });
 
-        expect(dependencies['site:deploy']?.map(({ id }) => id).toSorted()).toStrictEqual(['cloud-infra:deploy', 'site:build']);
+        expect(dependencies['site:install']?.map(({ id }) => id).toSorted()).toStrictEqual(['cloud-infra:install', 'site:build']);
     });
 
     it('wires a hybrid hosted project with both emitting tsconfig.json and vite.config.* to build--vite', async ({ workspace }) => {
@@ -186,6 +195,7 @@ describe('Pulumi programs and the packages running them', () => {
                 ...WORKSPACES,
                 'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
                 'packages/infra/stacks.mjs': 'export {};\n',
+                'packages/infra/Pulumi.json': PROJECT,
                 'packages/site/package.json': Formatter.formatJson({
                     name: 'site',
                     nx: { targets: { 'build--typescript': { command: 'true' }, 'build--vite': { command: 'true' } } },
@@ -201,6 +211,6 @@ describe('Pulumi programs and the packages running them', () => {
             Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] })
                 .dependencies['site:deploy']?.map(({ id }) => id)
                 .toSorted(),
-        ).toStrictEqual(['infra:deploy', 'site:build--vite']);
+        ).toStrictEqual(['site:build--vite']);
     });
 });

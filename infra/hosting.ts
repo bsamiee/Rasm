@@ -46,14 +46,14 @@ const hostingStack = Effect.fnUntraced(function* (project: string, released: Opt
         stackName: `${name}.${host}`,
         program: Effect.gen(function* () {
             const port = 8080;
+            const unloadable = InfraError.from({ _tag: 'Unloadable' }, `${app.name} Vite config`);
+            const { resolveConfig } = yield* Effect.tryPromise({ try: () => import('vite'), catch: unloadable });
             const { root, environments } = yield* Effect.tryPromise({
-                try: async () => {
-                    const { resolveConfig } = await import('vite');
-                    return resolveConfig({ root: project, logLevel: 'silent' }, 'build', 'production', 'production', false, undefined, (plugins) => {
+                try: () =>
+                    resolveConfig({ root: project, logLevel: 'silent' }, 'build', 'production', 'production', false, undefined, (plugins) => {
                         plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
-                    });
-                },
-                catch: InfraError.from({ _tag: 'Unloadable' }, `${app.name} Vite config`),
+                    }),
+                catch: unloadable,
             });
             const server = yield* Effect.fromOption(Record.get(environments, App.bundle.environment), () => InfraError.of({ _tag: 'Missing' }, `${app.name} ${App.bundle.environment} environment`));
             const projected = yield* planContainer({ app, environment, port, bundle: resolve(root, server.build.outDir) });
@@ -67,7 +67,7 @@ const hostingStack = Effect.fnUntraced(function* (project: string, released: Opt
             const machine = Machine.connect({ network: reference.requireOutput('network').apply(Schema.decodeUnknownPromise(Schema.NonEmptyString)), hub: Option.getOrUndefined(hub) });
             const hasAccess = app.access !== undefined;
             const identityEnv = yield* hasAccess ? Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, [owner])) : Effect.succeed({});
-            const buckets = projected.buckets;
+            const { buckets } = projected;
             const storage = Record.isEmptyRecord(buckets) ? undefined : reference.requireOutput('storage').apply(Schema.decodeUnknownPromise(Machine.Storage));
             const { env, ...bucketOptions } = storage === undefined ? { env: {} } : Machine.createBuckets(name, storage, buckets);
             const { address, labels } = machine.route(name, port, {

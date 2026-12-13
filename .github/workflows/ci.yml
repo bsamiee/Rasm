@@ -420,5 +420,4 @@ jobs:
             actions: read # verifies CI run outcomes
             checks: read # reads the gate verdict for a selected revision
             contents: read
-            deployments: write # records converged cloud deployments
-            id-token: write # authenticates with the Nix binary cache
+            id-token: write # authenticates with Google Cloud and the Nix binary cache

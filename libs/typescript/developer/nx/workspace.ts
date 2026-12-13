@@ -293,11 +293,13 @@ const NxWorkspace = {
             }),
         };
     },
-    findPackages: (input: { readonly workspaceRoot: string; readonly file: string; readonly specifiers: readonly string[]; readonly loaded: readonly string[] }) => {
+    findPackages: (input: { readonly workspaceRoot: string; readonly file: string; readonly specifiers: readonly string[]; readonly loaded: readonly string[]; readonly generated?: { readonly root: string; readonly names: readonly string[] } }) => {
         const compute = () => {
-            const { workspaceRoot, file, specifiers, loaded } = input;
+            const { workspaceRoot, file, specifiers, loaded, generated } = input;
             const scanned = Array.isReadonlyArrayEmpty(loaded) ? [] : findImports({ [library.name]: loaded.map((at) => join(workspaceRoot, at)) }).flatMap((imported) => [...imported.staticImportExpressions, ...imported.dynamicImportExpressions].map((specifier) => [specifier, imported.file] as const));
-            const found = [...specifiers.map((specifier) => [specifier, join(workspaceRoot, file)] as const), ...scanned].filter(([specifier]) => !specifier.startsWith('#')).flatMap(([specifier, from]) => Array.fromNullishOr(findManifest(specifier, from)));
+            const found = [...specifiers.map((specifier) => [specifier, join(workspaceRoot, file)] as const), ...scanned]
+                .filter(([specifier, from]) => !specifier.startsWith('#') && !(generated !== undefined && isContained(relative(generated.root, from)) && generated.names.some((name) => specifier === name || specifier.startsWith(`${name}/`))))
+                .flatMap(([specifier, from]) => Array.fromNullishOr(findManifest(specifier, from)));
             const installed = Array.dedupe(found).filter((at) => at.split(sep).includes('node_modules'));
             const [external, projects] = Array.partition(Array.dedupe(installed.map((at) => realpathSync(at))), (at) => {
                 const { name } = readJsonFile<PackageJson>(at);

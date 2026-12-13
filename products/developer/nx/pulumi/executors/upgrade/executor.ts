@@ -5,23 +5,25 @@ import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
+import { PulumiProject } from '#/project';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({
     dryRun: executor.dryRun,
 }).annotate({
-    description: 'Moves nx.metadata.pulumi package versions and asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release',
+    description: `Moves ${PulumiProject.file} package versions and nx.metadata.pulumi asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release`,
 });
 
-const PulumiMetadata = Schema.Struct({
-    packages: Schema.Record(Schema.String, Schema.Struct({ source: Schema.String, version: Schema.String, parameters: Schema.optionalKey(Schema.Unknown) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    assets: Schema.Record(Schema.String, Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-});
-
-const ManifestMetadata = Schema.fromJsonString(
+const ManifestAssets = Schema.fromJsonString(
     Schema.Struct({
-        nx: Schema.Struct({ metadata: Schema.Struct({ pulumi: PulumiMetadata.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        nx: Schema.Struct({
+            metadata: Schema.Struct({
+                pulumi: Schema.Struct({
+                    assets: Schema.Record(Schema.String, Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+                }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+            }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 );
 
@@ -43,17 +45,26 @@ const Pages = Listing.pipe(Schema.fromJsonString, Schema.Array);
 
 const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
-    const file = posix.join(project.data.root, 'package.json');
-    const { nx } = yield* fs.readFileString(join(root, file)).pipe(Effect.flatMap((text) => Schema.decodeEffect(ManifestMetadata)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)))));
-    const { packages, assets } = nx.metadata.pulumi;
+    const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
+    const [{ packages }, { nx }] = yield* Effect.all([
+        fs.readFileString(join(root, files.project)).pipe(
+            Effect.flatMap(Schema.decodeEffect(PulumiProject.Document)),
+            Effect.mapError((cause) => new Cause.UnknownError(cause, `${files.project} does not decode`)),
+        ),
+        fs.readFileString(join(root, files.manifest)).pipe(
+            Effect.flatMap(Schema.decodeEffect(ManifestAssets)),
+            Effect.mapError((cause) => new Cause.UnknownError(cause, `${files.manifest} does not decode`)),
+        ),
+    ]);
     const query = '{ versions: map(select(.draft | not) | { version: (.tag_name | ltrimstr("v")), discovered: .published_at, assets: [.assets[] | select(.digest) | { name, digest, url: .browser_download_url }] }) }';
     const github = [
-        ...Record.collect(packages, (name, { source, version }) => ({ path: ['packages', name], from: version, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
-        ...Record.collect(assets, (key, { url: [, subject, , from, , name] }) => ({
-            path: ['assets', key],
+        ...Record.collect(packages, (name, { source, version }) => ({ file: files.project, path: ['packages', name], from: version, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
+        ...Record.collect(nx.metadata.pulumi.assets, (key, { url: [, subject, , from, , name] }) => ({
+            file: files.manifest,
+            path: ['nx', 'metadata', 'pulumi', 'assets', key],
             from,
             subject,
-            edits: (to: string, files: readonly Asset[]) => files.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })),
+            edits: (to: string, found: readonly Asset[]) => found.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })),
         })),
     ].map((pin) => ({
         ...pin,
@@ -73,26 +84,31 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
                 Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)),
                 Effect.map(Array.of),
             );
-            return { path: ['packages', name, 'parameters'], from, subject: `${host}${pathname}`, listing, edits: (to: string) => [[1, to] as const] };
+            return { file: files.project, path: ['packages', name, 'parameters'], from, subject: `${host}${pathname}`, listing, edits: (to: string) => [[1, to] as const] };
         },
     );
     const pins = Array.filterMap([...github, ...terraform], (pin) => Result.map(SemVer.parse(pin.from), (current) => ({ ...pin, current })));
     const sources = Record.fromIterableWith(pins, ({ subject, listing }) => [subject, listing]);
     const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: 16 }));
-    const moves = pins.flatMap(({ path, subject, from, current, edits }) => {
+    const moves = pins.flatMap(({ file, path, subject, from, current, edits }) => {
         const versions = (listings[subject] ?? []).flatMap(Struct.get('versions'));
         const releases = Array.filterMap(versions, (release) => Result.map(SemVer.parse(release.version), (version) => ({ version, published: release.discovered, edits: edits(release.version, release.assets) }))).filter((release) => release.edits.length > 0);
-        return Array.fromOption(Release.selectNewest(current, releases)).map((to) => ({ path, subject, from, ...to }));
+        return Array.fromOption(Release.selectNewest(current, releases)).map((to) => ({ file, path, subject, from, ...to }));
     });
-    yield* Effect.forEach(moves, ({ path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
-    if (!dryRun && Array.isReadonlyArrayNonEmpty(moves)) {
-        yield* fs.readFileString(join(root, file)).pipe(
-            Effect.flatMap((text) =>
-                fs.writeFileString(
-                    join(root, file),
-                    moves.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, ['nx', 'metadata', 'pulumi', ...path, key], value, {})), written), text),
+    yield* Effect.forEach(moves, ({ file, path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
+    if (!dryRun) {
+        yield* Effect.forEach(
+            Record.toEntries(Array.groupBy(moves, Struct.get('file'))),
+            ([file, changes]) =>
+                fs.readFileString(join(root, file)).pipe(
+                    Effect.flatMap((text) =>
+                        fs.writeFileString(
+                            join(root, file),
+                            changes.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, [...path, key], value, {})), written), text),
+                        ),
+                    ),
                 ),
-            ),
+            { discard: true },
         );
     }
     if (!Record.isEmptyRecord(failures)) {
