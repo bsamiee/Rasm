@@ -1,36 +1,35 @@
-import { defineRule, type ESTree } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
+import { Scopes } from '#/ast/scopes';
+import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EQUALITY = /^[!=]==?$/u;
-const SEARCH = new Set(['findIndex', 'indexOf']);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isSearch = (node: ESTree.Node) => node.type === 'CallExpression' && node.arguments.length === 1 && SEARCH.has(Nodes.key(node.callee) ?? '');
+const EQUALITY = new Set(['==', '===', '!=', '!==']);
+const SEARCH = new Set(['findIndex', 'findLastIndex', 'indexOf', 'lastIndexOf']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noDedupeByIndexOf = defineRule({
-    meta: {
-        type: 'problem',
-        docs: { description: 'Report deduplication by searching the list for each element', recommended: 'recommended' },
-        messages: {
-            scan: '`filter` searches the list again for each element and never matches `NaN`, use `Array.dedupe`, or `Array.groupBy` to keep repeats',
-        },
+const noDedupeByIndexOf = Rule.make(import.meta.url, {
+    type: 'problem',
+    description: 'Report deduplication by searching the list for each element',
+    messages: {
+        scan: '`filter` searches the list again for each element and never matches `NaN`, use `Array.dedupe`, or `Array.groupBy` to keep repeats',
     },
-    create: (context) => ({
-        CallExpression: ({ callee, arguments: [first, second] }) => {
-            const callback = first !== undefined && Nodes.isCallable(first) ? first : second;
+    check: {
+        CallExpression: ({ callee, arguments: [first, second] }, { sourceCode }) => {
+            const callback = Nodes.isCallable(first) ? first : second;
             const test = Nodes.key(callee) === 'filter' ? Nodes.returned(callback) : undefined;
             const [, index] = Nodes.isCallable(callback) ? callback.params : [];
-            const isPosition = (node: ESTree.Node) => index?.type === 'Identifier' && node.type === 'Identifier' && node.name === index.name;
-            if (test?.type === 'BinaryExpression' && EQUALITY.test(test.operator) && ((isPosition(test.left) && isSearch(test.right)) || (isSearch(test.left) && isPosition(test.right)))) {
-                context.report({ node: callee, messageId: 'scan' });
-            }
+            return test?.type === 'BinaryExpression' &&
+                EQUALITY.has(test.operator) &&
+                [
+                    [test.left, test.right],
+                    [test.right, test.left],
+                ].some(([position, search]) => search?.type === 'CallExpression' && search.arguments.length === 1 && SEARCH.has(Nodes.key(search.callee) ?? '') && position !== undefined && Scopes.reads(Scopes.declared(sourceCode, index)).includes(position))
+                ? [{ node: callee, messageId: 'scan' }]
+                : [];
         },
-    }),
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

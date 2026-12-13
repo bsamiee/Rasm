@@ -1,7 +1,7 @@
 {
     "name": "@rasm/oxlint",
     "version": "0.1.0",
-    "description": "Oxlint rules and preset for functional, Effect-based TypeScript: bindings, control flow, module shape, schemas, and fibers",
+    "description": "Oxlint rules and their config for functional, Effect-based TypeScript: bindings, control flow, module shape, schemas, and fibers",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,8 +19,7 @@
     },
     "exports": {
         ".": "./plugin.ts",
-        "./configs/recommended.config": "./configs/recommended.config.ts",
-        "./configs/strict.config": "./configs/strict.config.ts",
+        "./plugin.config": "./plugin.config.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -29,8 +28,7 @@
         },
         "exports": {
             ".": "./dist/plugin.js",
-            "./configs/recommended.config": "./dist/configs/recommended.config.js",
-            "./configs/strict.config": "./dist/configs/strict.config.js",
+            "./plugin.config": "./dist/plugin.config.js",
             "./package.json": "./package.json"
         },
         "access": "public"

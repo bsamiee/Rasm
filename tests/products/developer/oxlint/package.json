@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-oxlint",
     "private": true,
-    "description": "Oxlint rule and preset test suites",
+    "description": "Oxlint rule and config test suites",
     "type": "module",
     "devDependencies": {
         "@rasm/oxlint": "workspace:*",

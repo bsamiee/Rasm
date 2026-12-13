@@ -4,15 +4,11 @@ import plugin from '#/plugin';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const recommended = defineConfig({
+const config = defineConfig({
     jsPlugins: [fileURLToPath(import.meta.resolve('#/plugin'))],
-    rules: Object.fromEntries(
-        Object.entries(plugin.rules)
-            .filter(([, { meta }]) => meta?.docs?.recommended === 'recommended')
-            .map(([name]) => [`rasm/${name}`, 'error']),
-    ),
+    rules: Object.fromEntries(Object.keys(plugin.rules).map((name) => [`${plugin.meta.name}/${name}`, 'error'] as const)),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default recommended;
+export default config;

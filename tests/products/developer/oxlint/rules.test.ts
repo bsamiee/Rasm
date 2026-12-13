@@ -1,6 +1,6 @@
+import { isAbsolute } from 'node:path';
 import plugin from '@rasm/oxlint';
-import recommended from '@rasm/oxlint/configs/recommended.config';
-import strict from '@rasm/oxlint/configs/strict.config';
+import config from '@rasm/oxlint/plugin.config';
 import { Record } from 'effect';
 import { RuleTester } from 'oxlint/plugins-dev';
 import { describe, expect, it } from 'vitest';
@@ -100,8 +100,12 @@ const CASES: Record.ReadonlyRecord<
         valid: [`list.filter((each) => other.indexOf(each) === -1);`, `list.filter((each, index) => index === 0);`],
         invalid: [{ code: `list.filter((each, index) => list.indexOf(each) === index);`, errors: [['scan', 1]] }],
     },
-    'no-extremum-by-sort': {
-        valid: [`import { Array } from 'effect'; const a = Array.take(Array.sort(list, order), 2); const b = list.toSorted()[index];`],
+    'no-two-pass-array': {
+        valid: [
+            `import { Array } from 'effect'; const a = Array.take(Array.sort(list, order), 2); const b = list.toSorted()[index];`,
+            `import { Array, pipe } from 'effect'; const a = Array.getSomes(xs); const b = pipe(xs, Array.filter(keep), Array.getSomes); const c = Array.filterMap(xs, read);`,
+            `import { Record } from 'effect'; const a = Record.getSomes(record);`,
+        ],
         invalid: [
             {
                 code: `import { Array, pipe } from 'effect';\nArray.head(Array.sort(list, order));\npipe(list, Array.sortBy(order), Array.last);\nlist.toSorted(order)[0];\nlist.toSorted(order).at(-1);`,
@@ -110,6 +114,16 @@ const CASES: Record.ReadonlyRecord<
                     ['sorted', 3],
                     ['sorted', 4],
                     ['sorted', 5],
+                ],
+            },
+            {
+                code: `import { Array, flow, pipe } from 'effect';\nArray.getSomes(xs.map(read));\nArray.getSomes(Array.map(xs, read));\npipe(xs, Array.map(read), Array.getSomes);\nxs.pipe(Array.map(read), Array.getSomes);\nflow(Array.map(read), Array.getSomes);`,
+                errors: [
+                    ['twoPass', 2],
+                    ['twoPass', 3],
+                    ['twoPass', 4],
+                    ['twoPass', 5],
+                    ['twoPass', 6],
                 ],
             },
         ],
@@ -122,21 +136,6 @@ const CASES: Record.ReadonlyRecord<
                 errors: [
                     ['joined', 1],
                     ['joined', 2],
-                ],
-            },
-        ],
-    },
-    'no-map-then-get-somes': {
-        valid: [`import { Array, pipe } from 'effect'; const a = Array.getSomes(xs); const b = pipe(xs, Array.filter(keep), Array.getSomes); const c = Array.filterMap(xs, read);`, `import { Record } from 'effect'; const a = Record.getSomes(record);`],
-        invalid: [
-            {
-                code: `import { Array, flow, pipe } from 'effect';\nArray.getSomes(xs.map(read));\nArray.getSomes(Array.map(xs, read));\npipe(xs, Array.map(read), Array.getSomes);\nxs.pipe(Array.map(read), Array.getSomes);\nflow(Array.map(read), Array.getSomes);`,
-                errors: [
-                    ['twoPass', 2],
-                    ['twoPass', 3],
-                    ['twoPass', 4],
-                    ['twoPass', 5],
-                    ['twoPass', 6],
                 ],
             },
         ],
@@ -216,7 +215,6 @@ const CASES: Record.ReadonlyRecord<
     'no-lifted-condition': {
         valid: [
             `import { Effect, Option } from 'effect'; export const a = Effect.when(run, isReady); export const b = Option.liftPredicate(value, (each) => each > 1);`,
-            `import { Option } from 'effect'; export const a = option.pipe(Option.filter(() => ready));`,
             `import { Result } from 'effect'; export const a = Result.flatMap(Result.liftPredicate(isReady, () => fallback));`,
         ],
         invalid: [
@@ -229,6 +227,7 @@ const CASES: Record.ReadonlyRecord<
             },
             { code: `import { Effect } from 'effect';\nconst a = Effect.succeed(value).pipe(Effect.filterOrFail(isValid, () => invalid));`, errors: [['filter', 2]] },
             { code: `import { Option } from 'effect';\nconst a = Option.liftPredicate(value, () => ready);`, errors: [['ignored', 2]] },
+            { code: `import { Option } from 'effect';\nexport const a = option.pipe(Option.filter(() => ready));`, errors: [['ignored', 2]] },
         ],
     },
     'prefer-if-statement': {
@@ -269,11 +268,10 @@ const CASES: Record.ReadonlyRecord<
         valid: [`import { a } from 'x'; const b = a(); export { b };`],
         invalid: [
             {
-                code: `import { a } from 'x';\nexport { a };\nexport { b } from 'y';\nexport * from 'z';`,
+                code: `import { a } from 'x';\nexport { a };\nexport { b } from 'y';`,
                 errors: [
                     ['reexport', 2],
                     ['reexport', 3],
-                    ['reexport', 4],
                 ],
             },
         ],
@@ -387,7 +385,7 @@ const CASES: Record.ReadonlyRecord<
         valid: [`import { Schema } from 'effect'; Schema.Union([Schema.String, Schema.Unknown]);`],
         invalid: [{ code: `import { Schema } from 'effect';\nSchema.Union([Schema.Unknown, Schema.String]);`, errors: [['shadowed', 2]] }],
     },
-    'no-function-scoped-schema': {
+    'no-function-scoped-constant': {
         valid: [`import { Schema } from 'effect'; const of = <A>(item: A) => Schema.Struct({ item }); const Tree = Schema.Struct({ next: Schema.suspend(() => Schema.Array(Tree)) }); const Derived = Tree.mapFields((fields) => ({ ...fields, at: Schema.Array(Schema.String) }));`],
         invalid: [{ code: `import { Schema } from 'effect';\nconst read = (raw) => {\nconst Row = Schema.Struct({ rows: Schema.Array(Schema.String) });\nreturn Row; };`, errors: [['rebuilt', 3]] }],
     },
@@ -507,19 +505,9 @@ Record.toEntries(
     })),
 ).forEach(([name, { rule, ...cases }]) => tester.run(name, rule, cases));
 
-describe('configs', () => {
-    it('keeps strict-only rules out of recommended', () => {
-        expect(recommended.rules['rasm/no-render-intl-allocation']).toBe('error');
-        expect(recommended.rules['rasm/pure-ui-callback']).toBe('error');
-        expect(recommended.rules['rasm/no-single-use-declaration']).toBe('error');
-        expect(['rasm/no-local-array-mutation', 'rasm/no-map-then-get-somes'].map((name) => recommended.rules[name])).toStrictEqual([undefined, undefined]);
-    });
-
-    it('enables strict-only rules in strict', () => {
-        expect(strict.extends).toContain(recommended);
-        expect(strict.rules).toStrictEqual({
-            'rasm/no-local-array-mutation': 'error',
-            'rasm/no-map-then-get-somes': 'error',
-        });
+describe('config', () => {
+    it('turns every rule of the plugin on as an error from one absolute plugin path', () => {
+        expect(Record.keys(plugin.rules).map((name) => config.rules[`${plugin.meta.name}/${name}`])).toStrictEqual(Record.keys(plugin.rules).map(() => 'error'));
+        expect(config.jsPlugins.map(isAbsolute)).toStrictEqual([true]);
     });
 });

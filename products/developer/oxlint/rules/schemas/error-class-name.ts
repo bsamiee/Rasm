@@ -1,6 +1,11 @@
-import { defineRule, type ESTree } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Rule } from '#/rule';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ERRORS = { Cause: ['YieldableError'], Data: ['Error', 'TaggedError'], Schema: ['Error', 'TaggedError'] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -8,25 +13,16 @@ const extended = (node: ESTree.Node, heritage: ESTree.Node): boolean => node ===
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const errorClassName = defineRule({
-    meta: {
-        type: 'problem',
-        docs: { description: 'Require the `Error` suffix on error classes', recommended: 'recommended' },
-        messages: {
-            suffix: 'Error class `{{name}}` takes the suffix `Error`',
-        },
-    },
-    create: (context) => {
-        const { sourceCode } = context;
-        return {
-            Program: () =>
-                Members.uses(sourceCode, { Cause: ['YieldableError'], Data: ['Error', 'TaggedError'], Schema: ['Error', 'TaggedError'] })
-                    .flatMap((member) => {
-                        const owner = Nodes.closest(member, Nodes.isClass);
-                        return owner?.superClass !== null && owner?.superClass !== undefined && owner.id !== null && !owner.id.name.endsWith('Error') && extended(member, owner.superClass) ? [owner.id] : [];
-                    })
-                    .forEach((node) => context.report({ node, messageId: 'suffix', data: { name: node.name } })),
-        };
+const errorClassName = Rule.make(import.meta.url, {
+    type: 'problem',
+    description: 'Require the `Error` suffix on error classes',
+    messages: { suffix: 'Error class `{{name}}` takes the suffix `Error`' },
+    check: {
+        Program: (_, { sourceCode }) =>
+            Members.uses(sourceCode, ERRORS).flatMap((member) => {
+                const owner = Nodes.closest(member, Nodes.isClass);
+                return owner?.superClass !== null && owner?.superClass !== undefined && owner.id !== null && !owner.id.name.endsWith('Error') && extended(member, owner.superClass) ? [{ node: owner.id, messageId: 'suffix', data: { name: owner.id.name } }] : [];
+            }),
     },
 });
 

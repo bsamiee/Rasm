@@ -14,7 +14,7 @@ const Components = {
     callbacks: (sourceCode: SourceCode, names: readonly string[]): readonly { readonly callback: string; readonly value: ESTree.Node }[] =>
         Components.definitions(sourceCode).flatMap((member) => {
             const builder = member.parent?.parent;
-            const spec = BUILDERS.has(Nodes.key(builder) ?? '') && builder?.parent?.type === 'CallExpression' ? builder.parent.arguments[0] : undefined;
+            const spec = BUILDERS.has(Nodes.key(builder) ?? '') ? Nodes.call(builder)?.arguments[0] : undefined;
             return names.flatMap((callback) => {
                 const value = Nodes.property(spec, callback);
                 return value === undefined ? [] : [{ callback, value }];

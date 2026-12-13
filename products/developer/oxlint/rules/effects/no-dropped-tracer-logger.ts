@@ -1,30 +1,29 @@
-import { defineRule } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
+import { Rule } from '#/rule';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TRACERS = { NodeSdk: /^layer/u, OtelTracer: /^layer/u, Otlp: /^layer/u, OtlpTracer: /^layer/u, WebSdk: /^layer/u };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noDroppedTracerLogger = defineRule({
-    meta: {
-        type: 'problem',
-        docs: { description: 'Report a logger list that replaces the tracer logger of a traced program', recommended: 'recommended' },
-        messages: {
-            dropped: 'The list replaces every default logger, so spans lose their log events, add `Logger.tracerLogger` or pass `{ mergeWithExisting: true }`',
-        },
+const noDroppedTracerLogger = Rule.make(import.meta.url, {
+    type: 'problem',
+    description: 'Report a logger list that replaces the tracer logger of a traced program',
+    messages: {
+        dropped: 'The list replaces every default logger, so spans lose their log events, add `Logger.tracerLogger` or pass `{ mergeWithExisting: true }`',
     },
-    create: (context) => {
-        const { sourceCode } = context;
-        return {
-            Program: () => {
-                const isTraced = Members.uses(sourceCode, { NodeSdk: /^layer/u, OtelTracer: /^layer/u, Otlp: /^layer/u, OtlpTracer: /^layer/u, WebSdk: /^layer/u }).length > 0;
-                Members.uses(sourceCode, { Logger: isTraced ? ['layer'] : [] })
-                    .flatMap((member) => Pipes.applied(sourceCode, member) ?? [])
-                    .flatMap(({ subject, rest }) => (subject?.type === 'ArrayExpression' && !Nodes.isLiteral(Nodes.property(rest[0], 'mergeWithExisting'), true) ? [subject] : []))
-                    .filter(({ elements }) => !elements.some((element) => Members.is(sourceCode, element, { Logger: ['tracerLogger'] })))
-                    .forEach((node) => context.report({ node, messageId: 'dropped' }));
-            },
-        };
+    check: {
+        Program: (_, { sourceCode }) =>
+            Members.uses(sourceCode, { Logger: Members.uses(sourceCode, TRACERS).length > 0 ? ['layer'] : [] }).flatMap((member) => {
+                const step = Pipes.applied(sourceCode, member);
+                const subject = step?.subject;
+                return subject?.type === 'ArrayExpression' && !Nodes.isLiteral(Nodes.property(step?.rest[0], 'mergeWithExisting'), true) && !subject.elements.some((element) => Members.is(sourceCode, element, { Logger: ['tracerLogger'] }))
+                    ? [{ node: subject, messageId: 'dropped' }]
+                    : [];
+            }),
     },
 });
 

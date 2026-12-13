@@ -1,6 +1,7 @@
-import { defineRule, type ESTree } from '@oxlint/plugins';
+import type { ESTree, SourceCode } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
+import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -10,42 +11,38 @@ const PATTERN = /[*{}]|:\/\//u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const joined = (use: ESTree.Node): readonly ESTree.Node[] => {
-    const { parent } = use;
-    const call = parent?.parent?.parent;
-    const isTemplate = parent?.type === 'TemplateLiteral' && parent.quasis.find(({ range }) => range[0] >= use.range[1])?.value.raw.startsWith('/') === true && !parent.quasis.some(({ value }) => PATTERN.test(value.raw));
-    const isConcatenated = parent?.type === 'BinaryExpression' && parent.operator === '+' && parent.left === use && parent.right.type === 'Literal' && `${parent.right.value}`.startsWith('/');
-    const isJoined = parent?.type === 'ArrayExpression' && call?.type === 'CallExpression' && Nodes.key(parent.parent) === 'join' && Nodes.isLiteral(call.arguments[0], '/');
-    return [...(parent !== null && (isTemplate || isConcatenated) ? [parent] : []), ...(isJoined ? [call] : [])];
+const text = (sourceCode: SourceCode, node: ESTree.Node | undefined): string => {
+    const value = Scopes.value(sourceCode, node)?.value;
+    return typeof value === 'string' ? value : '';
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noJoinedPath = defineRule({
-    meta: {
-        type: 'problem',
-        docs: { description: 'Report file paths and URLs built from text', recommended: 'recommended' },
-        messages: {
-            url: 'A file URL built from text leaves reserved characters unescaped, call `pathToFileURL` or `fileURLToPath`, or `toFileUrl` and `fromFileUrl` of `Path.Path`',
-            path: 'A path joined with `/` text ignores the host separator, call `join` of `node:path` or `Path.Path`',
-        },
+const noJoinedPath = Rule.make(import.meta.url, {
+    type: 'problem',
+    description: 'Report file paths and URLs built from text',
+    messages: {
+        url: 'A file URL built from text leaves reserved characters unescaped, call `pathToFileURL` or `fileURLToPath`, or `toFileUrl` and `fromFileUrl` of `Path.Path`',
+        path: 'A path joined with `/` text ignores the host separator, call `join` of `node:path` or `Path.Path`',
     },
-    create: (context) => ({
-        MetaProperty: ({ parent }) => {
-            const uses = parent.parent?.type === 'VariableDeclarator' ? Scopes.reads(Scopes.declared(context.sourceCode, parent.parent.id)) : [parent];
-            (LOCATIONS.has(Nodes.key(parent) ?? '') ? uses : []).flatMap(joined).forEach((node) => context.report({ node, messageId: 'path' }));
+    check: {
+        MetaProperty: ({ parent }, { sourceCode }) => {
+            const declarator = parent.parent?.type === 'VariableDeclarator' && parent.parent.init === parent ? parent.parent : undefined;
+            const uses = declarator === undefined ? [parent] : Scopes.reads(Scopes.declared(sourceCode, declarator.id));
+            return (LOCATIONS.has(Nodes.key(parent) ?? '') ? uses : [])
+                .flatMap((use) => {
+                    const { parent: holder } = use;
+                    const call = holder?.parent?.parent;
+                    const isTemplate = holder?.type === 'TemplateLiteral' && holder.quasis.find(({ range }) => range[0] >= use.range[1])?.value.raw.startsWith('/') === true && !holder.quasis.some(({ value }) => PATTERN.test(value.raw));
+                    const isConcatenated = holder?.type === 'BinaryExpression' && holder.operator === '+' && holder.left === use && text(sourceCode, holder.right).startsWith('/');
+                    const isJoined = holder?.type === 'ArrayExpression' && call?.type === 'CallExpression' && Nodes.key(holder.parent) === 'join' && text(sourceCode, call.arguments[0]) === '/';
+                    return [...(holder !== null && (isTemplate || isConcatenated) ? [holder] : []), ...(isJoined ? [call] : [])];
+                })
+                .map((node) => ({ node, messageId: 'path' }));
         },
-        TemplateLiteral: (node) => {
-            if (node.expressions.length > 0 && FILE_SCHEME.test(node.quasis[0]?.value.raw ?? '')) {
-                context.report({ node, messageId: 'url' });
-            }
-        },
-        BinaryExpression: (node) => {
-            if (node.operator === '+' && node.left.type === 'Literal' && FILE_SCHEME.test(`${node.left.value}`)) {
-                context.report({ node, messageId: 'url' });
-            }
-        },
-    }),
+        TemplateLiteral: (node) => (node.expressions.length > 0 && FILE_SCHEME.test(node.quasis[0]?.value.raw ?? '') ? [{ node, messageId: 'url' }] : []),
+        BinaryExpression: (node, { sourceCode }) => (node.operator === '+' && FILE_SCHEME.test(text(sourceCode, node.left)) ? [{ node, messageId: 'url' }] : []),
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

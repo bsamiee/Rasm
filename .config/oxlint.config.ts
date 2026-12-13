@@ -1,5 +1,5 @@
 import premierepro from '@adobe/eslint-plugin-premierepro';
-import strict from '@rasm/oxlint/configs/strict.config';
+import rasm from '@rasm/oxlint/plugin.config';
 import { defineConfig } from 'oxlint';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -7,7 +7,7 @@ import { defineConfig } from 'oxlint';
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
     jsPlugins: ['@adobe/eslint-plugin-premierepro'],
-    extends: [strict],
+    extends: [rasm],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
     options: { typeAware: true, denyWarnings: true, reportUnusedDisableDirectives: 'error', respectEslintDisableDirectives: false },
 
@@ -283,7 +283,7 @@ export default defineConfig({
             files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/plugin.ts', '**/stylelint/configs/*.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js'],
             rules: { 'import/no-default-export': 'off' },
         },
-        { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off', 'effecttsgo/prefer-effect-record': 'off' } }, // pnpm loads it before install, so it imports no package
+        { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off', 'effecttsgo/prefer-effect-record': 'off' } },
         {
             files: ['**/*.es5.ts'],
             rules: {
@@ -307,6 +307,7 @@ export default defineConfig({
             },
         },
         { files: ['**/*.config.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
+        { files: ['**/oxlint/rule.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
         { files: ['**/version-actions.ts'], rules: { 'rasm/single-export': 'off' } },
         { files: ['**/*.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off', 'rasm/no-reexport': 'off' } },
@@ -329,7 +330,7 @@ export default defineConfig({
         },
         {
             files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'],
-            rules: { 'effecttsgo/async-function': 'off', 'rasm/no-function-scoped-schema': 'off', 'rasm/no-ignored-exit-code': 'off' },
+            rules: { 'effecttsgo/async-function': 'off', 'rasm/no-function-scoped-constant': 'off', 'rasm/no-ignored-exit-code': 'off' },
         },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
