@@ -40,7 +40,13 @@ macro_rules! fmi3 {
         impl Fmi3Type {
             fn stored(self, instance: &mut fmi3::instance::InstanceCS, held: &[u32], written: Vec<f64>) -> Result<(), DynamicsError> {
                 match self {
-                    $(Self::$float => stored(instance, held, written, |value| Some(value.cast::<$float_type>()).filter(|narrowed| narrowed.is_finite() || !value.is_finite()), GetSet::${concat(set_, $float_name)}),)+
+                    $(Self::$float => stored(
+                        instance,
+                        held,
+                        written,
+                        |value| Some(value.cast::<$float_type>()).filter(|narrowed| narrowed.is_finite() || !value.is_finite()),
+                        GetSet::${concat(set_, $float_name)},
+                    ),)+
                     $(Self::$integer => stored(instance, held, written, |value| value.round().to_int_checked::<$integer_type>(), GetSet::${concat(set_, $integer_name)}),)+
                     $(Self::$boolean => stored(instance, held, written, |value| Some::<$boolean_type>(value != 0.0), GetSet::${concat(set_, $boolean_name)}),)+
                 }
