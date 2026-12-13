@@ -94,9 +94,7 @@ const suites = {
         const { graph, nxJson, probes } = context;
         const { results } = yield* Invalidation.evaluate(graph, nxJson, probes);
         const findings = results.flatMap(({ probe, affectedTasks, falseInvalidations }) => [...falseInvalidations.map(({ taskId, reason }) => `${probe.file}: ${taskId}: ${reason}`), ...(!Predicate.isTagged(probe, 'Readme') && affectedTasks === 0 ? [`${probe.file}: no task reads it`] : [])]);
-        if (Array.isReadonlyArrayNonEmpty(findings)) {
-            return yield* NxError.of({ _tag: 'Refused', detail: 'edits invalidate tasks their inputs do not declare', findings }, 'cache:invalidation');
-        }
+        yield* Array.match(findings, { onEmpty: () => Effect.void, onNonEmpty: (refused) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'edits invalidate tasks their inputs do not declare', findings: refused }, 'cache:invalidation')) });
         const session = yield* NxSession.open('false', context);
         const hits = yield* Effect.forEach(
             probes.filter((probe) => Predicate.isTagged(probe, 'LeafSource')).filter(({ project }) => Option.match(Schema.decodeUnknownOption(Platforms)(graph.nodes[project]?.data.metadata?.['platforms']), { onNone: Function.constTrue, onSome: (platforms) => platforms.includes(platform) })),
