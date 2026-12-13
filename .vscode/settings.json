@@ -26,7 +26,6 @@
 
     // --- [EXPLORER] --------------------------------------------------------------------
 
-    "explorer.fileNesting.enabled": true,
     "explorer.fileNesting.patterns": {
         "*.csproj": "AnalyzerReleases.*.md, packages*.lock.json",
         "*.props": "${capture}.targets",

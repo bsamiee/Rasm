@@ -16,7 +16,8 @@ Native Go `tsc` and `tsgo` toolchain, `tsconfig` layout, `@effect/tsgo` coupling
 Coupling and configuration constraints:
 - Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs`, keeping `@typescript/native`, `oxlint`, and `tsrs` aligned
 - `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
-- `tsconfig.base.json` sets `"types": []`, `"composite": true`, `"outDir": "${configDir}/dist"`, `"target": "esnext"`, `"lib": ["esnext"]`
+- Programs opt into ambient types through `types`. The compiler loads none by default
+- `tsconfig.base.json` sets `"composite": true`, `"outDir": "${configDir}/dist"`, `"target": "esnext"`, `"lib": ["esnext"]`
 - `tsconfig.base.json` sets `"module": "nodenext"`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, and `noPropertyAccessFromIndexSignature`
 - `tsconfig.base.json` sets `erasableSyntaxOnly`, `verbatimModuleSyntax`, `noImplicitOverride`, `noImplicitReturns`, and `skipLibCheck`
 - Native `tsc` rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`

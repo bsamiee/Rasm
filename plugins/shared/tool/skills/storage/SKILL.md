@@ -91,7 +91,7 @@ Cases:
 - Package and model caches -> `pnpm store prune` and `uvx --from huggingface_hub hf cache prune --dry-run`
 - Cargo caches -> `cargo clean -n` and `cargo -Zgc clean gc -n --max-download-age=<age>`
 - Transfers -> Preview APFS copies with `rsync -aHAXNS -n -i <src>/ <dst>/`. For a VPS use `-aHXS` with the same preview flags
-- Transferred originals -> Delete after the copy succeeds and `rsync -c -n -i` lists no changes
+- Transferred originals -> Keep the same paths and exclusions. Delete only after the copy succeeds and `rsync -aHAXNS -cni` (APFS) or `rsync -aHXS -cni` (VPS) reports no changes
 - Rust toolchains -> Check `rust-toolchain.toml` in each checkout. `rustup toolchain list -v` inventories Rustup installations
 - Homebrew cache -> `brew cleanup -n -s --prune=all` previews cleanup
 - Git LFS -> Preview file clones with `git -C <repo> lfs dedup --test` before `git lfs dedup`

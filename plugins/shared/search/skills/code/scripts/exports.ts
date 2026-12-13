@@ -9,10 +9,6 @@ import { isExportDeclaration, isImportDeclaration, isVariableDeclaration, Syntax
 import { API, type Checker, ModuleKind, type Symbol, SymbolFlags } from '@typescript/native/sync';
 import { Array, Console, Effect, FileSystem, Match, Number, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const OPTIONS = ['--module', 'nodenext', '--moduleResolution', 'nodenext', '--skipLibCheck', '--noEmit', '--types', ''] as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Arguments = Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]);
@@ -45,7 +41,7 @@ const leaves = (value: unknown): readonly string[] =>
         Match.orElse(() => []),
     );
 const firstLine = (text: string) => Array.findFirst(text.split('\n'), (line) => String.isNonEmpty(line.trim()));
-const declarations = (symbol: Symbol) => Array.filterMap(symbol.declarations, (handle) => Result.fromOption(Option.fromUndefinedOr(handle.resolve()), () => handle.path));
+const declarations = (symbol: Symbol) => Array.getSomes(symbol.declarations.map((handle) => Option.fromUndefinedOr(handle.resolve())));
 const walk = (
     checker: Checker,
     { entry, label, module, ancestors }: { readonly entry: string; readonly label: string; readonly module: Symbol; readonly ancestors: ReadonlySet<string> },
@@ -62,27 +58,14 @@ const walk = (
                     onEmpty: () => Result.fail(each.name),
                     onNonEmpty: (first, rest) => {
                         const file = first.getSourceFile();
-                        const held = Array.prepend(
-                            rest.filter((node) => node.getSourceFile() === file),
-                            first,
-                        );
-                        const spanned = Array.map(
-                            Array.appendAll(
-                                held,
-                                (each === target ? [] : declarations(each)).filter((node) => node.getSourceFile() === file),
-                            ),
-                            (node) => (isVariableDeclaration(node) ? node.parent.parent : node),
-                        );
-                        const [start, end] = [
-                            Array.min(
-                                Array.map(spanned, (node) => node.getStart(file, true)),
-                                Number.Order,
-                            ),
-                            Array.max(
-                                Array.map(spanned, (node) => node.getEnd()),
-                                Number.Order,
-                            ),
-                        ].map((position) => file.getLineAndCharacterOfPosition(position).line + 1);
+                        const inFile = (node: typeof first) => node.getSourceFile() === file;
+                        const held = [first, ...rest.filter(inFile)];
+                        const [start, end] = [...held, ...(each === target ? [] : declarations(each).filter(inFile))]
+                            .reduce<readonly [number, number]>(([left, right], declaration) => {
+                                const node = isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
+                                return [Math.min(left, node.getStart(file, true)), Math.max(right, node.getEnd())];
+                            }, [Infinity, -Infinity])
+                            .map((position) => file.getLineAndCharacterOfPosition(position).line + 1);
                         const summary = Option.orElse(firstLine(checker.getDocumentationCommentOfSymbol(each)), () => firstLine(checker.getDocumentationCommentOfSymbol(target)));
                         return Result.succeed([each.name, Array.dedupe(held.map((node) => SyntaxKind[node.kind])).join('+'), `${relative(process.cwd(), file.fileName)}:${start}-${end}`, Option.getOrElse(summary, () => '')].join('\t'));
                     },
@@ -116,16 +99,18 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
             const project = resolve(directory);
             const fs = yield* FileSystem.FileSystem;
             const read = (path: string) => Effect.flatMap(fs.readFileString(path), Schema.decodeEffect(Manifest));
-            const { type } = yield* read(join(project, 'package.json'));
+            const projectManifest = join(project, 'package.json');
+            const { type } = yield* read(projectManifest);
             const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: project })));
-            const { options } = api.parseCommandLine(OPTIONS);
-            const resolver = api.createModuleResolver(options);
-            const locate = (each: string) => Option.fromUndefinedOr(resolver.resolveModuleName(each, project, type).resolvedModule);
+            const { options } = api.parseCommandLine(['--module', 'nodenext', '--skipLibCheck', '--types', '']);
+            const resolver = yield* Effect.acquireDisposable(Effect.sync(() => api.createModuleResolver(options)));
+            const locate = (each: string) => resolver.resolveModuleName(each, project, type).resolvedModule;
             const unresolved = (subject: string) => ExportsError.of({ _tag: 'Unresolved' }, `${subject} from ${project}`);
-            const { name, version } = yield* Effect.fromOption(Option.flatMapNullishOr(locate(specifier), Struct.get('packageId')), unresolved(specifier));
+            const root = yield* Effect.fromOption(Option.fromUndefinedOr(locate(specifier)), unresolved(specifier));
+            const { name, version } = yield* Effect.fromOption(Option.fromUndefinedOr(root.packageId), unresolved(specifier));
             const specifiers = yield* name === specifier
                 ? Effect.gen(function* () {
-                      const manifest = yield* Effect.fromOption(Option.fromUndefinedOr(findPackageJSON(name, pathToFileURL(join(project, 'package.json')))), unresolved(`${name}/package.json`));
+                      const manifest = yield* Effect.fromOption(Option.fromUndefinedOr(findPackageJSON(name, pathToFileURL(projectManifest))), unresolved(`${name}/package.json`));
                       const { exports } = yield* read(manifest);
                       const [wildcards, literals] = Array.partition(
                           Schema.decodeUnknownOption(Subpaths)(exports).pipe(
@@ -134,21 +119,23 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
                           ),
                           ([key, value]) => Option.match(Schema.decodeUnknownOption(Pattern)(key), { onNone: () => Result.fail({ key, value }), onSome: ([head, , tail]) => Result.succeed({ head, tail, value }) }),
                       );
-                      const patterns = wildcards.flatMap(({ head, tail, value }) => Array.getSomes(leaves(value).map((leaf) => Schema.decodeUnknownOption(Pattern)(leaf))).map(([from, , to]) => ({ head, tail, from, to })));
+                      const decodePattern = Schema.decodeUnknownOption(Pattern);
+                      const patterns = wildcards.flatMap(({ head, tail, value }) => Array.getSomes(leaves(value).map((leaf) => decodePattern(leaf))).map(([from, , to]) => ({ head, tail, from: from.replace(/^\.\//, ''), to })));
                       const globbed = yield* Effect.forEach(patterns, ({ head, tail, from, to }) =>
                           Effect.map(
-                              fs.glob(posix.join(from, '**', `*${to}`), { root: dirname(manifest) }),
-                              Array.map((match) => {
-                                  const star = posix.relative(from, match);
-                                  return `${head}${star.slice(0, star.length - to.length)}${tail}`;
-                              }),
+                              fs.glob(posix.join(posix.dirname(`${from}*`), '**', `*${to}`), { root: dirname(manifest) }),
+                              (matches) => matches.filter((match) => match.startsWith(from) && match.endsWith(to)).map((match) => `${head}${match.slice(from.length, match.length - to.length)}${tail}`),
                           ),
                       );
                       return [...literals.filter(({ value }) => value !== null).map(Struct.get('key')), ...globbed.flat()].map((subpath) => posix.join(name, subpath));
                   })
                 : Effect.succeed(Array.empty<string>());
-            const located: readonly { readonly entry: string; readonly file: string }[] = Array.filterMap(Array.dedupe([specifier, ...specifiers]), (each) => Option.match(locate(each), { onNone: () => Result.fail(each), onSome: ({ resolvedFileName }) => Result.succeed({ entry: each, file: resolvedFileName }) }));
-            const entries = Array.dedupeWith(located, (left, right) => left.file === right.file);
+            const located = Array.getSomes(
+                Array.dedupe(specifiers)
+                    .filter((entry) => entry !== specifier)
+                    .map((entry) => Option.map(Option.fromUndefinedOr(locate(entry)), ({ resolvedFileName: file }) => ({ entry, file }))),
+            );
+            const entries = Array.dedupeWith([{ entry: specifier, file: root.resolvedFileName }, ...located], (left, right) => left.file === right.file);
             const files = entries.map(Struct.get('file'));
             const { checker } = api.createProgram(files, options).getProject();
             const groups = Array.dedupeWith(

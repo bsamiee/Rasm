@@ -7,7 +7,6 @@
         "noEmitOnError": true,
         "noErrorTruncation": true,
         "lib": ["esnext"],
-        "types": [],
         "target": "esnext",
         "module": "nodenext",
         "allowUnreachableCode": false,

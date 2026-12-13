@@ -82,6 +82,7 @@ const decodeTsConfigRaw = Schema.decodeResult(TsConfigRaw);
 const lower = (value: unknown): unknown => (Predicate.isString(value) ? value.toLowerCase() : value);
 
 const TS_DEFAULT_OPTIONS: Record.ReadonlyRecord<string, (value: unknown, effective: CompilerOptions) => boolean> = {
+    types: (value) => Array.isArray(value) && value.length === 0,
     strict: (value) => value === true,
     ...Struct.Record(STRICT_SUB_OPTIONS, (value: unknown, effective: CompilerOptions) => value === true && effective.strict !== false),
     esModuleInterop: (value) => value === true,

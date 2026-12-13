@@ -198,7 +198,7 @@ const plugin = Plugin({
                 const workspaceProject = members.find((member) => member.root === root);
                 const shared = UndefinedOr.map(workspaceProject, ({ id }) => resolution[id]?.dependency_groups) ?? [];
                 const workspaceGroups = members.flatMap(({ id }) => resolution[id]?.dependency_groups ?? []);
-                const groupClosures = new Map(Record.values(resolution).flatMap(({ dependency_groups = [] }) => dependency_groups.map(({ id }) => [id, reachDeclared([id])] as const)));
+                const groupClosures = new Map<string, ReadonlySet<string>>();
                 const interpreter = ['uv', '--color', 'never', 'python', 'find', '--project', root, ...(env['UV_PYTHON_PREFERENCE'] === 'only-system' ? ['--system'] : []), ...Array.fromNullishOr(env['UV_PYTHON']).filter(String.isNonEmpty)].map(quoteShellArg).join(' ');
                 const resolutionInputs = [
                     ...['.python-version', '.python-versions', 'uv.toml'].map((file) => NxWorkspace.fileset(root, file)),
@@ -268,7 +268,10 @@ const plugin = Plugin({
                                 const packages = yield* Result.fromNullishOr(providers.get(tool), Function.constVoid);
                                 const included = !declaredClosure.isDisjointFrom(packages);
                                 const eligible = [...own, ...shared].filter((candidate) => (groupName === undefined ? candidate.name !== 'bench' : candidate.name === groupName));
-                                const group = eligible.find(({ id }) => dependencies(id).some((dependency) => packages.has(dependency))) ?? (included && groupName === undefined ? [] : eligible).find(({ id }) => groupClosures.get(id)?.isDisjointFrom(packages) === false);
+                                const group =
+                                    eligible.find(({ id }) => dependencies(id).some((dependency) => packages.has(dependency))) ??
+                                    (included && groupName === undefined ? undefined : eligible.find(({ id }) => !groupClosures.getOrInsertComputed(id, () => reachDeclared([id])).isDisjointFrom(packages)));
+                                yield* Result.liftPredicate((groupName === undefined && included) || group !== undefined, identity, Function.constVoid);
                                 const shadowed = own.some((row) => row.name === group?.name && row.id !== group.id);
                                 const allPackages = owner || shadowed;
                                 const selection = allPackages ? ['--all-packages'] : ['--package', member.name];
@@ -284,7 +287,6 @@ const plugin = Plugin({
                                     const declaring = manifests[id]?.project;
                                     return (matches.includes(STUBS) || !(declaring?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(declaring?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
                                 });
-                                yield* Result.liftPredicate((groupName === undefined && included) || group !== undefined, identity, Function.constVoid);
                                 return { group: group?.name, selection, importInputs, plugins: localNames(plugins, context.readProjectName).filter((name) => name !== nxName) };
                             });
                         const check = (
@@ -387,7 +389,7 @@ const plugin = Plugin({
                                 folders: owner ? [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !NxWorkspace.isContained(posix.relative(root, at))))] : [],
                                 configs: ['ty.toml', MANIFEST],
                                 inputGlobs: [...TYPED_SOURCES, MANIFEST, '.ignore', '.gitignore'],
-                                variables: ['TY_UV', 'TY_CONFIG_FILE'],
+                                variables: ['PYTHONPATH', 'TY_CONFIG_FILE', 'TY_UV', 'UV'],
                                 locked: true,
                                 scoped: true,
                             }),

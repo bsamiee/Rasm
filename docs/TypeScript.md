@@ -106,7 +106,7 @@ tsconfig layout:
 
 | [INDEX] | [FILE]                    | [HOLDS]                                                                                         |
 | :-----: | :------------------------ | :---------------------------------------------------------------------------------------------- |
-|  [01]   | Root `tsconfig.base.json` | Shared compiler options (`"types": []`), no `include`, no `files`                               |
+|  [01]   | Root `tsconfig.base.json` | Shared compiler options, no `include`, `files` or ambient types                                 |
 |  [02]   | Root `tsconfig.json`      | `extends` base, `"files": []`, `references` to workspace projects                               |
 |  [03]   | Package `tsconfig.json`   | `extends` base, `references`, runtime `types` and `lib`                                         |
 |  [04]   | Root `tsconfig.node.json` | `noEmit: true` over root configs, skill scripts, and derang fixtures                            |
@@ -128,7 +128,7 @@ Written compiler options and project references:
 |  [09]   | `exactOptionalPropertyTypes`         | `true`                   | Distinguishes absent keys from `undefined`                      |
 |  [10]   | `noUncheckedIndexedAccess`           | `true`                   | Adds `undefined` to index reads                                 |
 |  [11]   | `noPropertyAccessFromIndexSignature` | `true`                   | Requires bracket access on index signatures                     |
-|  [12]   | `types`                              | Per program (`[]` base)  | Scopes ambient globals (`node`, `@cloudflare/workers-types`)    |
+|  [12]   | `types`                              | Per program, default `[]` | Scopes ambient globals (`node`, `@cloudflare/workers-types`)    |
 
 - Defaults stay omitted (`strict`, `moduleResolution`, `isolatedModules`, `esModuleInterop`, `moduleDetection`, `declarationMap`)
 - `"composite": false` and `compilerOptions.paths` stay banned; UXP apps declare `./with-protocol` `types`

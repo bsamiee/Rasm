@@ -18,14 +18,6 @@ CLIPPY_CONF_DIR                      = { value = ".config", relative = true }
 DYLINT_RUSTFLAGS                     = "-Zflatten-format-args=no"
 PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"
 
-# --- [CACHE] ----------------------------------------------------------------------------
-
-[cache.global-clean]
-max-src-age    = "1 week"
-max-crate-age  = "1 month"
-max-git-co-age = "1 week"
-max-git-db-age = "1 month"
-
 # --- [RESOLVER] -------------------------------------------------------------------------
 
 [resolver]
@@ -45,7 +37,3 @@ git                 = "shallow-deps"
 checksum-freshness = true
 rustc-unicode      = true
 rustdoc-depinfo    = true
-
-# --- [CACHE]
-
-gc = true

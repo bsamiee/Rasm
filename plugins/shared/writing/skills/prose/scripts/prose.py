@@ -141,12 +141,16 @@ class _Markdown(msgspec.Struct, frozen=True, dict=True):
         return tuple(line.text for line in self.lines)
 
     @cached_property
+    def source(self) -> str:
+        return "\n".join(self.texts)
+
+    @cached_property
     def raw(self) -> bytes:
-        return "\n".join(self.texts).encode()
+        return self.source.encode()
 
     @cached_property
     def parsed(self) -> _Parsed:
-        return _parse_markdown(self.texts, self.raw)
+        return _parse_markdown(self.source, self.raw)
 
 
 class _Grammar(msgspec.Struct, frozen=True, gc=False):
@@ -196,8 +200,8 @@ def _display_width(text: str, /) -> int:
     return len(text) if text.isascii() and text.isprintable() else width(text)
 
 
-def _line_starts(texts: Sequence[str], /, *, ascii_only: bool = False) -> tuple[int, ...]:
-    return tuple(accumulate((length + 1 for length in (map(len, texts) if ascii_only else (len(t.encode()) for t in texts))), initial=0))
+def _line_starts(raw: bytes, /) -> tuple[int, ...]:
+    return (0, *(m.end() for m in re.finditer(b"\n", raw)))
 
 
 def _line_span(raw: bytes, starts: tuple[int, ...], start: int, end: int) -> _Span:
@@ -265,8 +269,8 @@ def _build_inline(evs: Sequence[tuple[object, int, int]], kind: Literal["paragra
     return _Inline((start, stop), _line_span(raw, starts, start, stop), kind, item, tuple(sorted(ops)), tuple(codes), min(ref_start, stop), tuple(links), ends_text)
 
 
-def _parse_markdown(texts: tuple[str, ...], raw: bytes) -> _Parsed:
-    source, starts = "\n".join(texts), _line_starts(texts, ascii_only=raw.isascii())
+def _parse_markdown(source: str, raw: bytes, /) -> _Parsed:
+    starts = _line_starts(raw)
     opts = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_TASKLISTS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS
     blocks, tables, inlines, list_firsts = list[_Block](), list[_Table](), list[_Inline](), list[tuple[_Inline, ...]]()
     stack: list[tuple[str, int | None, bool]] = [("Root", None, True)]
@@ -347,7 +351,7 @@ def _parse_markdown(texts: tuple[str, ...], raw: bytes) -> _Parsed:
                     skip = name
             case _ if tag == "Item":
                 buf.append((ev, s, e))
-    limit = len(texts) if timeline is None else timeline
+    limit = len(starts) if timeline is None else timeline
     refs = pyromark.reference_definitions(source, options=opts).values() if "]:" in source else ()
     defs = tuple(_Block("definition", sp, top_level=True) for e in refs if (sp := _line_span(raw, starts, e["span"]["start"], e["span"]["end"]))[1] <= limit)
     ordered = tuple(sorted((*blocks, *defs), key=lambda b: b.span))
@@ -377,15 +381,22 @@ def _inline_edit(doc: _Markdown, inline: _Inline, text: str) -> _Edit:
 def _excess(texts: tuple[str, ...], row_lines: tuple[int, ...]) -> tuple[int, ...]:
     cells = lambda n: len(_UNESCAPED_PIPE.findall(_TRAILING_PIPE.sub("", texts[n].lstrip(" >").rstrip().removeprefix("|")))) + 1
     head, *body = row_lines
-    return tuple(n for n in body if cells(n) > cells(head))
+    limit = cells(head)
+    return tuple(n for n in body if cells(n) > limit)
 
 
 def _table_codes(path: Path, col: str, keep: Callable[[str, dict[str, str]], bool]) -> tuple[str, ...]:
-    texts = tuple(path.read_text(encoding="utf-8").splitlines())
-    raw = "\n".join(texts).encode()
-    cell = lambda c: raw[c.span[0] : c.span[1]].decode() if c.span[0] < c.span[1] else ""
-    rows = ((ld, dict(zip(map(cell, h), map(cell, r))), dict(zip(map(cell, h), r))) for _, _, tr, _, ld in _parse_markdown(texts, raw)[1] for h, *b in (tr,) for r in b)
-    return tuple(code for ld, rt, ri in rows if col in ri and keep(ld, rt) for _, _, code in ri[col].codes)
+    source = "\n".join(path.read_text(encoding="utf-8").splitlines())
+    raw = source.encode()
+    cell = lambda c: raw[c.span[0] : c.span[1]].decode()
+    return tuple(
+        code
+        for _, _, (header, *rows), _, lead in _parse_markdown(source, raw)[1]
+        for columns in (tuple(map(cell, header)),)
+        for row in rows
+        if col in (cells := dict(zip(columns, row))) and keep(lead, {k: cell(v) for k, v in cells.items()})
+        for _, _, code in cells[col].codes
+    )
 
 
 @cache
@@ -489,7 +500,7 @@ def _lexed(g: _Grammar, ts: tuple[str, ...]) -> tuple[tuple[_Code, ...], tuple[_
     c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n.start_point.row, n.start_point.column)}
     b_nodes, col_nodes = sorted(cap.get("bracket", ()), key=lambda n: n.start_byte), cap.get("colon", ())
     m_lines = masked.split("\n")[:-1] if masked is not j else ts
-    starts = _line_starts(m_lines, ascii_only=masked.isascii()) if b_nodes or col_nodes else ()
+    starts = _line_starts(raw) if b_nodes or col_nodes else ()
     offsets = tuple(n.start_byte for n in b_nodes)
     stacks = tuple(accumulate((chr(raw[n.start_byte]) for n in b_nodes), lambda s, c: s + c if c in "([{" else s[:-1], initial=""))
     doc_rows = {n.end_point.row for n in cap.get("doc", ()) if n.children and (tok := n.children[0].text) is not None and tok.endswith((b'"""', b"'''"))}
