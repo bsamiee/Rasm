@@ -31,8 +31,10 @@ describe('custom Clang-tidy diagnostics', () => {
 struct Outcome { Outcome(NSData*, NSError*); };
 void use(Outcome);
 void use(NSError*, NSData*, NSData*);
+NSError* __autoreleasing* replacement(NSError* const*);
 @interface Inspector : NSObject
 - (NSData*)inspect:(NSError* const*)input;
+- (NSData*)inspectValue:(NSError*)input;
 @end
 void read(NSURL* url, NSError* other, Inspector* inspector) {
     NSError* error = nil;
@@ -41,6 +43,8 @@ void read(NSURL* url, NSError* other, Inspector* inspector) {
     use(Outcome{[NSData dataWithContentsOfURL:url options:0 error:&error], error});
     use(Outcome([NSData dataWithContentsOfURL:url options:0 error:&error], other));
     use(Outcome([inspector inspect:&error], error));
+    use(Outcome([inspector inspectValue:*(&error)], error));
+    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:replacement(&error)], error));
     const auto data = [NSData dataWithContentsOfURL:url options:0 error:&error];
     use(Outcome(data, error));
 }
