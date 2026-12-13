@@ -99,7 +99,8 @@ pub fn priced(bundle: &Bundle) -> Result<Decimal, Overflow> {
 ```
 
 - `try_expand_and_collapse` folds `MappableFrame` layers on a heap stack, and deep trees sit in an arena, as `Box` and `Vec` drops recurse
-- Searches thread a persistent `seen` set, `try_fold(seen.update(node), ..)` over neighbours breaking on a find and continuing with the grown set, and a path walk passes `path.update(node)` down
+- Searches thread a persistent `seen` set, `try_fold(seen.update(node), ..)` over neighbours breaking on a find and continuing with the grown set
+- Path walks pass `path.update(node)` down
 - Ordered events are one `Vec` a fold returns, where an index marks a position and a range an interval
 - Cursors no adapter names are `successors` over a step returning each item beside its remaining input, in place of an `Iterator` struct
 - `become f(..)` (`explicit_tail_calls`) reuses the caller's frame when signatures match, and `extern "tail" fn` pairs (`rust_tail_cc`) lift that rule
