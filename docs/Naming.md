@@ -14,6 +14,7 @@ Names follow these rules in every language:
 - Checkers fail the build on a name off its casing, so no exception list grows
 - Renames use each language's rename tool and change every reference, file, and folder in one commit
 - Names another system declares keep that system's spelling: SDK types, generated bindings, and overrides of an SDK member
+- Benchmarks take `<subject>/<operation>[/<axis>=<value>]` in every harness, and jq input generators take `<operation>.jq`
 
 | [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]             | [RULES]                                             |
 | :-----: | :---------- | :----------------------------- | :-------------------- | :-------------------------------------------------- |

@@ -42,7 +42,7 @@ Defs are keyed by name and arity with `.` as implicit subject, so every def comp
 |  [05]   | Output count    | Total defs emit one value, partial defs emit `empty`, generators emit many, none emits `null` |
 
 ```jq
-def tally(stream; key): reduce stream as $x ({}; .[$x | key | tostring] += 1);
+def tally(stream; key): reduce stream as $x ({}; ($x | key | tostring) as $k | .[$k] += 1);
 def tally(key): tally(.[]; key);
 ```
 
@@ -179,6 +179,8 @@ jq has no macros, so tables of paths, generator literals, and one interpreting d
 - `(.[0] | keys_unsorted) as $c | ($c, (.[] | [.[$c[]]])) | format($fmt)` derives a header and renders `@csv`, `@tsv`, or `@sh` by value
 - `(.a, .lines[].price) |= f`, `(.. | strings) |= trim`, `.[] = v`, `{$sku, $qty} | map_values(f)`, `del(.[$ks[]])` act on every path named
 - `INDEX(.id)` builds a lookup (stringified keys, last row wins), and `JOIN($idx; .[]; .ref | tostring; add)` joins on it
+- Assignments (`.[k] = v`, `+=`, `//=`) and `INDEX(f)` copy the object per insert when the key leaves a backtrack point (`,`, `//`, `first`, `join`)
+- Keys with a backtrack point bind first (`(k) as $k | .[$k] = v`) or go through `setpath`
 - `first(([60, "m %Ss"], [1, "s"]) as [$n, $f] | select(. >= $n) | "\(. / $n | floor)\(strftime($f))")` shares one body, as `%-M` fails on Windows
 - `capture` parses named groups into a record, an outer group keeping the whole match, and `sub` and `gsub` read them as `"\(.name)"`
 - `scan($re; $flags)` streams every match, `splits($re; $flags)` every piece between matches, and `index`, `indices`, and slices count code points
