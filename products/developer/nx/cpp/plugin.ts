@@ -256,14 +256,10 @@ const plugin = Plugin({
                         const building = runnable.filter(({ member }) => member.targets.length + member.artifacts.length > 0);
                         const linted = contained.filter(({ member, configuration }) => configuration.tidy.length > 0 && configuration.tidy.every(({ fixesDir }) => fixesDir === undefined) && configuration.tidy.some(({ language }) => member.languages.includes(language)));
                         const fixing = contained.filter(({ member, configuration }) => configuration.tidy.some(({ fixesDir, language }) => fixesDir !== undefined && member.languages.includes(language)));
-                        const tested = contained.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
+                        const tested = runnable.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
                         const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
                         const installing = runnable.filter(({ member, configuration }) => member.install && installRoots.get(configuration)?.has(member.root) === true);
-                        const covered = Array.dedupe(
-                            tested
-                                .filter(({ configuration }) => configuration.tidy.length === 0)
-                                .flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && NxWorkspace.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))),
-                        );
+                        const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && NxWorkspace.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))));
                         const testEnvironment = Array.dedupe(tested.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable }));
                         const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
                         const manifests = Array.dedupeWith(
