@@ -101,10 +101,9 @@
         "metadata": {
             "docker": {
                 "images": {
-                    "postgres": "postgres:19.0-alpine3.24",
-                    "clickhouse": "clickhouse/clickhouse-server:26.11.11.13-alpine",
-                    "rustfs": "rustfs/rustfs:1.0.7",
-                    "ryuk": "testcontainers/ryuk:0.14.0"
+                    "postgres": "postgres:19.0-alpine3.24@sha256:49d9f0e13889c07cc04f112a627f3a8804eaf61a01048f646de94e54eca54a04",
+                    "clickhouse": "clickhouse/clickhouse-server:26.11.11.13-alpine@sha256:4059401d2af53aed71fb4bfa45d9de4bd58e91a83c27c1c4dff0f9afe0dbcab6",
+                    "rustfs": "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"
                 }
             }
         }
