@@ -45,28 +45,14 @@ describe('workspace root', () => {
         const before = await workspace.write(repository).graph(plugin);
         const after = await workspace.write({ [file]: 'name: CI\n' }).graph(plugin);
 
-        expect(before.nodes['repo']?.data.targets?.['upgrade--jactionlint']).toBeUndefined();
+        expect(before.nodes['repo']?.data.targets?.['upgrade']).toBeUndefined();
         expect(after.nodes['repo']?.data.targets).toMatchObject({
-            upgrade: { dependsOn: [{ target: 'upgrade--*', params: 'forward' }] },
-            'upgrade--jactionlint': { executor: '@rasm/nx:upgrade', options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] } },
+            upgrade: { executor: '@rasm/nx:upgrade', metadata: { technologies: ['github-actions'] }, options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] } },
         });
     });
 });
 
 describe('override rows', () => {
-    it.for([
-        { case: 'nx field of package.json', file: 'lib/package.json', stated: { name: 'lib', nx: { targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } } },
-        { case: 'project.json', file: 'lib/project.json', stated: { name: 'lib', targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } },
-    ])('hash into verb target of project where $case states them', async ({ file, stated }, { workspace }) => {
-        const held = { ...repository, 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }', 'lib/stated/one.txt': 'one\n' };
-        const graph = await workspace.write({ ...held, [file]: Formatter.formatJson(stated) }).graph(plugin);
-        const before = await workspace.hashed({ graph, project: 'lib', target: 'check' });
-
-        const after = await workspace.hashed({ graph: await workspace.write({ 'lib/stated/one.txt': 'two\n' }).graph(plugin), project: 'lib', target: 'check' });
-
-        expect([graph.nodes['lib']?.data.targets?.['check']?.dependsOn, before === after]).toStrictEqual([[{ target: 'check--*', params: 'forward' }], false]);
-    });
-
     it('does not bridge package.json scripts or top-level targets into verb aggregates', async ({ workspace }) => {
         const graph = await workspace
             .write({
