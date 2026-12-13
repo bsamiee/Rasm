@@ -78,8 +78,8 @@ jobs:
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   dev-shell: ci-release
             - &prepare-release
-              name: Prepare the release workspace and native analyzers
-              run: dev-setup vcpkg analyzers
+              name: Prepare the release workspace
+              run: dev-setup vcpkg pnpm
             - name: Configure Xcode CMake presets
               run: nx run-many --targets=configure --configuration=xcode
             - id: release

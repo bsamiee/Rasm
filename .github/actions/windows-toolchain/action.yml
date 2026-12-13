@@ -64,7 +64,3 @@ runs:
               $PSNativeCommandUseErrorActionPreference = $true
               pnpm install --frozen-lockfile
               (Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin') >> $env:GITHUB_PATH
-        - name: Build the MSBuild project graph analyzer
-          if: ${{ inputs.env == 'ci-dotnet' }}
-          shell: pwsh
-          run: dotnet publish products/developer/nx/dotnet/analyzer --output products/developer/nx/dotnet/analyzer/dist

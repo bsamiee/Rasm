@@ -511,13 +511,6 @@
                 ];
                 watchFiles = [ (relative patches.clangSharp) ];
                 variables.DOTNET_ROOT = "${dotnetSdk}/share/dotnet";
-                setup = {
-                  msbuild-analyzer = {
-                    dir = "products/developer/nx/dotnet/analyzer";
-                    run = "dotnet publish --output dist";
-                  };
-                  analyzers = [ "msbuild-analyzer" ];
-                };
               };
 
               dotnet-crash.packages = [ pkgs.local.dotnet-dump ];
@@ -627,17 +620,8 @@
                 };
               };
 
-              swift.setup = {
-                swift-analyzer = {
-                  dir = "products/developer/nx/swift/analyzer";
-                  run = "node build.mjs";
-                };
-                nx-swift = [
-                  "pnpm"
-                  "swift-analyzer"
-                ];
-                analyzers = [ "nx-swift" ];
-              };
+              swift = { };
+
 
               editor = {
                 watchFiles = lib.optional isDarwin (relative patches.metalAnalyzer);
