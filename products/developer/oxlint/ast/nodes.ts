@@ -1,9 +1,5 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isAstNode = (value: unknown): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Nodes = {
@@ -38,12 +34,15 @@ const Nodes = {
         const blockReturn = only?.type === 'ReturnStatement' ? (only.argument ?? undefined) : undefined;
         return body?.type === 'BlockStatement' ? blockReturn : body;
     },
-    hasType: (sourceCode: SourceCode, node: ESTree.Node, target: ESTree.Node['type']): boolean =>
-        node.type === target ||
-        (sourceCode.visitorKeys[node.type] ?? []).some((key) => {
-            const value: unknown = Object.getOwnPropertyDescriptor(node, key)?.value;
-            return Array.isArray(value) ? value.some((item) => isAstNode(item) && Nodes.hasType(sourceCode, item, target)) : isAstNode(value) && Nodes.hasType(sourceCode, value, target);
-        }),
+    has: (sourceCode: SourceCode, node: ESTree.Node, { matches, enters = () => true }: { readonly matches: (held: ESTree.Node) => boolean; readonly enters?: (child: ESTree.Node) => boolean }): boolean =>
+        matches(node) ||
+        (sourceCode.visitorKeys[node.type] ?? [])
+            .flatMap((key): readonly unknown[] => {
+                const value: unknown = Object.getOwnPropertyDescriptor(node, key)?.value;
+                return Array.isArray(value) ? value : [value];
+            })
+            .filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string')
+            .some((child) => enters(child) && Nodes.has(sourceCode, child, { matches, enters })),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

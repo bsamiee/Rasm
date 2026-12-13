@@ -47,7 +47,7 @@ const pureUiCallback = defineRule({
                               ...Members.uses(sourceCode, { HtmlKeyboard: ['shortcuts'] }).flatMap((member) => {
                                   const call = member.parent;
                                   const table = call?.type === 'CallExpression' && call.callee === member ? call.arguments[0] : undefined;
-                                  return call !== null && table?.type === 'ArrayExpression' && table.elements.length > 0 && !Nodes.hasType(sourceCode, table, 'ThisExpression')
+                                  return call !== null && table?.type === 'ArrayExpression' && table.elements.length > 0 && !Nodes.has(sourceCode, table, { matches: ({ type }) => type === 'ThisExpression' })
                                       ? callbacks
                                             .filter(({ callback, value }) => RENDER.has(callback) && Nodes.contains(value, call))
                                             .filter(({ value }) => !Scopes.references(sourceCode, table).some(({ resolved }) => resolved?.identifiers.some((identifier) => Nodes.contains(value, identifier) && !Nodes.contains(table, identifier)) === true))

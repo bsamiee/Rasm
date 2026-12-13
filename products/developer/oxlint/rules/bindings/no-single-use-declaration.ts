@@ -58,7 +58,7 @@ const noSingleUseDeclaration = defineRule({
                 emit([...(isPlainFunction(node.init) ? findSingleUse(sourceCode, node, { kind: 'expression', isStrict }) : []), ...plainFindings, ...configFindings]);
             },
             'Program > TSTypeAliasDeclaration': (node: ESTree.TSTypeAliasDeclaration) => emit(isStrict || (node.typeParameters ?? null) === null ? findSingleUse(sourceCode, node, { kind: 'type', isStrict }) : []),
-            'Program > TSInterfaceDeclaration': (node: ESTree.TSInterfaceDeclaration) => emit((node.typeParameters ?? null) === null && !Nodes.hasType(sourceCode, node.body, 'TSThisType') ? findSingleUse(sourceCode, node, { kind: 'type', isStrict }) : []),
+            'Program > TSInterfaceDeclaration': (node: ESTree.TSInterfaceDeclaration) => emit((node.typeParameters ?? null) === null && !Nodes.has(sourceCode, node.body, { matches: ({ type }) => type === 'TSThisType' }) ? findSingleUse(sourceCode, node, { kind: 'type', isStrict }) : []),
         };
     },
 });

@@ -3,6 +3,10 @@ import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const LOOSE = new Set<ESTree.Node['type']>(['ArrowFunctionExpression', 'AssignmentExpression', 'ConditionalExpression', 'SequenceExpression', 'YieldExpression']);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noLiftedCondition = defineRule({
@@ -10,44 +14,47 @@ const noLiftedCondition = defineRule({
         type: 'suggestion',
         fixable: 'code',
         messages: {
-            effect: '`{{test}}` is a plain value lifted into an effect to be tested, write `if ({{test}}) { … }` in the generator, or choose between two effects with a ternary',
+            when: '`{{test}}` is a plain value lifted into an effect to be tested, choose between the effects with a ternary on it (`{{test}} ? effect : Effect.void`), and keep `Effect.when` for a condition that is itself an effect',
+            filter: '`{{test}}` is a plain value lifted into an effect to be filtered, choose between the effects with a ternary on the predicate applied to it',
             ignored: 'The test never reads the value it is given, choose with a ternary over the test itself',
         },
     },
     create: (context) => {
         const { sourceCode } = context;
         const text = (node: ESTree.Node | undefined) => sourceCode.getText(node);
-        const branch = (fixer: Fixer, { node: { parent }, subject }: NonNullable<ReturnType<typeof Pipes.applied>>, test: string) => {
+        const owner = (member: ESTree.Node) => (member.type === 'MemberExpression' ? text(member.object) : undefined);
+        const branch = (fixer: Fixer, { member, step: { node, subject }, test }: { readonly member: ESTree.Node; readonly step: NonNullable<ReturnType<typeof Pipes.applied>>; readonly test: ESTree.Node }) => {
+            const { parent } = node;
             const isPipe = parent?.type === 'CallExpression' && Nodes.key(parent.callee) === 'pipe' && parent.arguments.length === 1;
-            const run = isPipe ? parent.parent : parent;
-            return run?.type === 'YieldExpression' && run.parent.type === 'ExpressionStatement' ? fixer.replaceText(run.parent, `if (${test}) {\n    yield* ${text(subject)};\n}`) : null;
+            const target = isPipe ? parent : node;
+            const run = target.parent;
+            const condition = LOOSE.has(test.type) ? `(${text(test)})` : text(test);
+            const namespace = owner(member);
+            return namespace !== undefined && run?.type === 'YieldExpression' && run.delegate && run.parent.type === 'ExpressionStatement' ? fixer.replaceText(target, `(${condition} ? ${text(subject)} : ${namespace}.void)`) : null;
         };
         return {
             Program: () => {
-                Members.uses(sourceCode, { Effect: ['filterOrElse', 'filterOrFail', 'when'] }).forEach((member) => {
+                const lifted = Members.uses(sourceCode, { Effect: ['filterOrElse', 'filterOrFail', 'when'] }).flatMap((member) => {
                     const step = Pipes.applied(sourceCode, member);
                     const isWhen = Nodes.key(member) === 'when';
-                    const lifted = isWhen ? step?.rest[0] : step?.subject;
-                    if (step !== undefined && lifted?.type === 'CallExpression' && Members.is(sourceCode, lifted.callee, { Effect: ['succeed'] })) {
-                        const test = text(lifted.arguments[0]);
-                        context.report({ node: step.node, messageId: 'effect', data: { test }, fix: (fixer) => (isWhen ? branch(fixer, step, test) : null) });
-                    }
+                    const effect = isWhen ? step?.rest[0] : step?.subject;
+                    const test = effect?.type === 'CallExpression' && Members.is(sourceCode, effect.callee, { Effect: ['succeed'] }) ? effect.arguments[0] : undefined;
+                    return step === undefined || test === undefined ? [] : [{ node: step.node, messageId: isWhen ? 'when' : 'filter', data: { test: text(test) }, fix: (fixer: Fixer) => (isWhen ? branch(fixer, { member, step, test }) : null) }];
                 });
-                Members.uses(sourceCode, { Option: ['liftPredicate'], Result: ['liftPredicate'] }).forEach((member) => {
+                const ignored = Members.uses(sourceCode, { Option: ['liftPredicate'], Result: ['liftPredicate'] }).flatMap((member) => {
                     const step = Pipes.applied(sourceCode, member);
                     const lifter = Members.of(sourceCode, member)?.module;
                     const test = step?.rest[0];
-                    if (step === undefined || step.rest.length !== (lifter === 'Option' ? 1 : 2) || !Nodes.isCallable(test) || test.params.length > 0) {
-                        return;
-                    }
-                    const isOption = lifter === 'Option' && step.node.type === 'CallExpression' && step.node.arguments[0] === step.subject;
+                    const isIgnored = step?.rest.length === (lifter === 'Option' ? 1 : 2) && Nodes.isCallable(test) && test.params.length === 0;
+                    const namespace = lifter === 'Option' && step?.node.type === 'CallExpression' && step.node.arguments[0] === step.subject ? owner(member) : undefined;
                     const condition = Nodes.returned(test);
-                    context.report({ node: step.node, messageId: 'ignored', fix: (fixer) => (isOption && condition !== undefined ? fixer.replaceText(step.node, `(${text(condition)} ? Option.some(${text(step.subject)}) : Option.none())`) : null) });
+                    return isIgnored ? [{ node: step.node, messageId: 'ignored', fix: (fixer: Fixer) => (namespace !== undefined && condition !== undefined ? fixer.replaceText(step.node, `(${text(condition)} ? ${namespace}.some(${text(step.subject)}) : ${namespace}.none())`) : null) }] : [];
                 });
-                Members.uses(sourceCode, { Function: ['constant'] })
+                const constant = Members.uses(sourceCode, { Function: ['constant'] })
                     .map(({ parent }) => parent)
-                    .filter((constant) => constant?.parent?.type === 'CallExpression' && constant.parent.arguments[0] === constant && Members.is(sourceCode, constant.parent.callee, { Match: ['when'] }))
-                    .forEach((constant) => context.report({ node: constant?.parent ?? sourceCode.ast, messageId: 'ignored' }));
+                    .filter((held) => held?.parent?.type === 'CallExpression' && held.parent.arguments[0] === held && Members.is(sourceCode, held.parent.callee, { Match: ['when'] }))
+                    .map((held) => ({ node: held?.parent ?? sourceCode.ast, messageId: 'ignored' }));
+                [...lifted, ...ignored, ...constant].forEach((finding) => context.report(finding));
             },
         };
     },

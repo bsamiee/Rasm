@@ -7,7 +7,6 @@ import { noExtremumBySort } from '#/rules/collections/no-extremum-by-sort';
 import { noJoinedKey } from '#/rules/collections/no-joined-key';
 import { noMapThenGetSomes } from '#/rules/collections/no-map-then-get-somes';
 import { noRangeByLastIndex } from '#/rules/collections/no-range-by-last-index';
-import { noIfReturnLadder } from '#/rules/control-flow/no-if-return-ladder';
 import { noImmediatelyInvokedFunction } from '#/rules/control-flow/no-immediately-invoked-function';
 import { noImperative } from '#/rules/control-flow/no-imperative';
 import { noLiftedCondition } from '#/rules/control-flow/no-lifted-condition';
@@ -60,7 +59,6 @@ const plugin = definePlugin({
         'no-fold-over-run-collect': noFoldOverRunCollect,
         'no-forwarded-member': noForwardedMember,
         'no-function-scoped-schema': noFunctionScopedSchema,
-        'no-if-return-ladder': noIfReturnLadder,
         'no-ignored-exit-code': noIgnoredExitCode,
         'no-immediately-invoked-function': noImmediatelyInvokedFunction,
         'no-imperative': noImperative,

@@ -148,41 +148,45 @@ const CASES: Record.ReadonlyRecord<
         valid: [`import { Array } from 'effect'; Array.range(1, n); Array.range(0, n);`],
         invalid: [{ code: `import { Array } from 'effect'; Array.range(0, n - 1);`, errors: [['range', 1]] }],
     },
-    'no-if-return-ladder': {
-        valid: [
-            `const f = (x: number) => { if (x === 0) { return 'zero'; } if (x === 1) { return 'one'; } return 'many'; };`,
-            `const guard = (a: boolean, b: boolean, c: boolean) => { if (a) { return; } if (b) { return; } if (c) { return; } run(); };`,
-            `function* gen(a: boolean, b: boolean, c: boolean) { if (a) { return yield* err1; } if (b) { return yield* err2; } if (c) { return yield* err3; } return ok; }`,
-            `const mixed = (a: boolean, b: boolean, c: boolean, d: boolean) => { if (a) { return 1; } if (b) { return 2; } if (c) { return; } if (d) { return 3; } return 4; };`,
-            `const sideEffect = (a: boolean, b: boolean, c: boolean) => { if (a) { log(); return 1; } if (b) { log(); return 2; } if (c) { log(); return 3; } return 4; };`,
-        ],
-        invalid: [
-            {
-                code: `const label = (x: number) => {\nif (x === 1) { return 'a'; }\nif (x === 2) { return 'b'; }\nif (x === 3) { return 'c'; }\nreturn 'd';\n};`,
-                errors: [['ladder', 2]],
-            },
-            {
-                code: `const classify = (x: number) => {\nif (x < 0) return 'neg';\nif (x === 0) return 'zero';\nif (x < 10) return 'small';\nif (x < 100) return 'mid';\nreturn 'large';\n};`,
-                errors: [['ladder', 2]],
-            },
-        ],
-    },
     'no-immediately-invoked-function': {
         valid: [`const a = (function* () { yield 1; })();`, `run(() => 1);`],
         invalid: [{ code: `const a = (() => 1)();`, errors: [['invoked', 1]] }],
     },
     'no-imperative': {
-        valid: [`const f = (x: number) => { if (x > 1) { return 1; } return 2; };`],
+        valid: [
+            `import { defineRule } from '@oxlint/plugins'; export const rule = defineRule({ create: (context) => ({ IfStatement: (node) => { if (node.alternate !== null) { context.report({ node }); } } }) });`,
+            `export class Scope extends Base { [Symbol.dispose]() { if (this.open) { this.close(); } } }`,
+            `element.addEventListener('keydown', ({ key }) => { if (key === 'Escape') { hide(); } });`,
+            `const onKeyUp = (event: KeyboardEvent): void => { if (event.key === 'Alt') { event.preventDefault(); } }; addEventListener('keyup', onKeyUp); removeEventListener('keyup', onKeyUp);`,
+            `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`,
+        ],
         invalid: [
             {
-                code: `let a = 1;\nfor (const b of c) d(b);\nwhile (e) f();\nif (a) { b(); } else { c(); }`,
+                code: `let a = 1;\nfor (const b of c) d(b);\nwhile (e) f();\nif (a) { b(); } else if (c) { d(); }`,
                 errors: [
                     ['binding', 1],
                     ['loop', 2],
                     ['loop', 3],
-                    ['branch', 4],
+                    ['value', 4],
                 ],
             },
+            {
+                code: `export const f = (x: number) => {\nif (x > 1) { return 1; }\nreturn 2;\n};\nelement.addEventListener('click', () => {\nif (busy) { return; }\nrun();\n});`,
+                errors: [
+                    ['value', 2],
+                    ['value', 6],
+                ],
+            },
+            {
+                code: `import { Effect } from 'effect';\nexport const f = Effect.fnUntraced(function* (dryRun: boolean) {\nif (dryRun) { return yield* Effect.log('dry'); }\nif (changed) { yield* write; }\n});\nexport const g = Effect.sync(() => {\nif (ready) { start(); }\n});`,
+                errors: [
+                    ['effect', 3],
+                    ['effect', 4],
+                    ['effect', 7],
+                ],
+            },
+            { code: `items.forEach((item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 2]] },
+            { code: `export const Api = {\nwrite: (key: string): void => {\nif (key !== '') { store(key); }\n},\n};`, errors: [['value', 3]] },
         ],
     },
     'no-local-array-mutation': {
@@ -223,11 +227,12 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import { Effect } from 'effect';\nfunction* f() {\n    yield* Effect.when(fail, Effect.succeed(a > 1));\n    yield* fail.pipe(Effect.when(Effect.succeed(b)));\n}`,
                 errors: [
-                    ['effect', 3],
-                    ['effect', 4],
+                    ['when', 3],
+                    ['when', 4],
                 ],
-                output: `import { Effect } from 'effect';\nfunction* f() {\n    if (a > 1) {\n    yield* fail;\n}\n    if (b) {\n    yield* fail;\n}\n}`,
+                output: `import { Effect } from 'effect';\nfunction* f() {\n    yield* (a > 1 ? fail : Effect.void);\n    yield* (b ? fail : Effect.void);\n}`,
             },
+            { code: `import { Effect } from 'effect';\nconst a = Effect.succeed(value).pipe(Effect.filterOrFail(isValid, () => invalid));`, errors: [['filter', 2]] },
             { code: `import { Option } from 'effect';\nconst a = Option.liftPredicate(value, () => ready);`, errors: [['ignored', 2]], output: `import { Option } from 'effect';\nconst a = (ready ? Option.some(value) : Option.none());` },
         ],
     },
@@ -513,13 +518,12 @@ describe('configs', () => {
         expect(recommended.rules['rasm/no-render-intl-allocation']).toBe('error');
         expect(recommended.rules['rasm/pure-ui-callback']).toBe('error');
         expect(recommended.rules['rasm/no-single-use-declaration']).toBe('error');
-        expect(['rasm/no-if-return-ladder', 'rasm/no-local-array-mutation', 'rasm/no-map-then-get-somes'].map((name) => recommended.rules[name])).toStrictEqual([undefined, undefined, undefined]);
+        expect(['rasm/no-local-array-mutation', 'rasm/no-map-then-get-somes'].map((name) => recommended.rules[name])).toStrictEqual([undefined, undefined]);
     });
 
     it('enables strict-only rules and strict single-use mode in strict', () => {
         expect(strict.extends).toContain(recommended);
         expect(strict.rules).toStrictEqual({
-            'rasm/no-if-return-ladder': 'error',
             'rasm/no-local-array-mutation': 'error',
             'rasm/no-map-then-get-somes': 'error',
             'rasm/no-single-use-declaration': ['error', { strict: true }],

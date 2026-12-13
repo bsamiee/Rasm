@@ -13,7 +13,7 @@ const preferIfStatement = defineRule({
     meta: {
         type: 'problem',
         messages: {
-            statement: 'The present arm runs a side effect and the absent one does nothing, test the value in an `if` statement',
+            statement: 'The present arm runs a side effect and the absent one does nothing, choose between the effect and `Effect.void` with `Option.match` or a ternary, and in a host callback returning nothing test the value in an `if` statement',
         },
     },
     create: (context) => {

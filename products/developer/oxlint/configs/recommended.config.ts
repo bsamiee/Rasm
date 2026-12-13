@@ -4,7 +4,7 @@ import plugin from '#/plugin';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STRICT = new Set(['no-if-return-ladder', 'no-local-array-mutation', 'no-map-then-get-somes']);
+const STRICT = new Set(['no-local-array-mutation', 'no-map-then-get-somes']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
