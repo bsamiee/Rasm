@@ -273,11 +273,7 @@ const plugin = Plugin({
                             ...host,
                             ...(platform === 'darwin' && selected.some(({ inputs }) => inputs.some((input) => input.endsWith('.metal'))) ? [{ runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' }] : []),
                         ];
-                        const tidySteps = (selected: readonly (typeof rows)[number][]) =>
-                            Array.dedupeWith(
-                                selected.map(({ configuration }) => configuration.step),
-                                equivalentStep,
-                            );
+                        const tidySteps = (selected: readonly (typeof rows)[number][]) => Array.dedupeWith(selected.map(Struct.get('configuration')).map(Struct.get('step')), equivalentStep);
                         const configuring = root === tree && configures.length > 0;
                         const configuredInputs = [...Array.dedupe([...presetFiles.map((at) => NxWorkspace.fileset(at)), ...configurations.flatMap(({ inputs, globs }) => [...inputs.map((at) => NxWorkspace.fileset(at)), ...globs.map((glob) => posix.join('{workspaceRoot}', glob))])]), ...host];
                         const versioned = packing.some(({ member }) => member.versioned);
