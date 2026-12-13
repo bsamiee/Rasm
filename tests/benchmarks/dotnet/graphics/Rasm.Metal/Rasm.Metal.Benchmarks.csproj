@@ -36,6 +36,10 @@
         <SupportedPlatform Include="macOS" />
     </ItemGroup>
 
+    <ItemGroup Label="Benchmark Runtime" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <PackageReference Include="Microsoft.Bcl.HashCode;System.Security.Permissions" IncludeAssets="runtime" />
+    </ItemGroup>
+
     <ItemGroup Label="Functional Programming" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>

@@ -211,7 +211,7 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     }
 
     static mismatches(lexer: Lexer, syntax: string, nodes: readonly ComponentValue[]): boolean {
-        return syntax !== '*' && nodes.every((node) => !isSimpleBlockNode(node) && (!isFunctionNode(node) || Option.isSome(Value.color(node)))) && Result.try(() => lexer.match(syntax, stringify([[...nodes]])).error).pipe(Result.exists((error) => error?.name === 'SyntaxMatchError' && 'rawMessage' in error && error.rawMessage === 'Mismatch'));
+        return syntax !== '*' && nodes.every((node) => !isSimpleBlockNode(node) && (!isFunctionNode(node) || Option.isSome(Value.color(node)))) && Result.try(() => lexer.match(syntax, stringify([[...nodes]])).error).pipe(Result.map((error) => error?.name === 'SyntaxMatchError' && 'rawMessage' in error && error.rawMessage === 'Mismatch'), Result.getOrElse(() => false));
     }
 
     // --- [POSITIONS]

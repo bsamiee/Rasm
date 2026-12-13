@@ -80,18 +80,19 @@ impl Pass {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn tested<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, held: Ty<'tcx>) -> Option<Span> {
-    let outer = iter::successors(get_parent_expr(cx, expr), |inner| get_parent_expr(cx, inner)).find(|outer| !matches!(outer.kind, ExprKind::DropTemps(_)))?;
+    let (used, outer) = iter::successors(get_parent_expr(cx, expr).map(|parent| (expr, parent)), |&(_, child)| get_parent_expr(cx, child).map(|parent| (child, parent)))
+        .find(|(_, outer)| !matches!(outer.kind, ExprKind::DropTemps(_)))?;
     let empty = match outer.kind {
         ExprKind::Binary(operator, left, right) if matches!(operator.node, BinOpKind::Eq | BinOpKind::Ne) => {
-            let other = if left.hir_id == expr.hir_id || matches!(left.kind, ExprKind::DropTemps(inner) if inner.hir_id == expr.hir_id) { right } else { left };
+            let other = if left.hir_id == used.hir_id { right } else { left };
             cx.typeck_results().expr_ty_adjusted(other) == held && is_default_equivalent(cx, other)
         }
         ExprKind::Binary(operator, ..) if matches!(operator.node, BinOpKind::And | BinOpKind::Or) => held.is_bool(),
         ExprKind::If(..) | ExprKind::Unary(UnOp::Not, _) => held.is_bool(),
         ExprKind::MethodCall(segment, receiver, [], _)
-            if receiver.hir_id == expr.hir_id && segment.ident.name == sym::is_empty =>
+            if receiver.hir_id == used.hir_id && segment.ident.name == sym::is_empty =>
             fn_def_id(cx, outer).and_then(|callee| impl_owner(cx.tcx, callee)).is_some_and(Ty::is_slice),
-        ExprKind::Match(scrutinee, arms, _) if scrutinee.hir_id == expr.hir_id => {
+        ExprKind::Match(scrutinee, arms, _) if scrutinee.hir_id == used.hir_id => {
             let constants = ConstEvalCtxt::new(cx);
             arms.iter().any(|arm| match arm.pat.kind {
                 PatKind::Slice([], None, []) => true,

@@ -42,7 +42,7 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
                                 onOther: () => ({}),
                             }));
                             const mismatch = dependent.length === 0 && Option.exists(lexer, (grammar) => Value.mismatches(grammar, type, value.nodes));
-                            return mismatch ? [{ node: value.node, message: 'mismatchedInitialValue' as const, args: [name, type] as const, span: value.at(Value.span(value.nodes)) }] : dependent.map((part) => ({ node: value.node, message: 'dependentInitialValue' as const, args: [part.toString(), name] as const, span: value.at(Value.span(part)) }));
+                            return mismatch ? [{ node: value.node, message: 'mismatchedInitialValue' as const, args: [name, type] as const, span: value.at(value.nodes.length === 0 ? { start: value.source.length, end: value.source.length } : Value.span([...value.nodes])) }] : dependent.map((part) => ({ node: value.node, message: 'dependentInitialValue' as const, args: [part.toString(), name] as const, span: value.at(Value.span(part)) }));
                         })),
                     );
                 }),

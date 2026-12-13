@@ -1,10 +1,10 @@
 # [NO_LOCAL_ARRAY_MUTATION]
 
-`taraz/no-local-array-mutation` reports in-place mutation of an array the function built itself.
+`taraz/no-local-array-mutation` reports in-place mutation of a locally built array.
 
 ## [01]-[REASON]
 
-`push`, `pop`, `shift`, `unshift`, `splice`, `sort`, `reverse`, `fill`, and `copyWithin` change an array after it is bound, so each read depends on the statements before it. A local array comes whole from `Array` transforms, `toSorted`, `toReversed`, `toSpliced`, or a fold. Arrays received as parameters, held by other objects, or built by other constructors stay out of scope.
+`push`, `pop`, `shift`, `unshift`, `splice`, `sort`, `reverse`, `fill`, and `copyWithin` change an array after it is bound, so each read depends on the statements before it. A local array comes whole from `Array` transforms, `toSorted`, `toReversed`, `toSpliced`, or a fold. The rule follows the array's origin, including copies from arrays with explicit type annotations and Effect's `Array` operations.
 
 ## [02]-[REFUSED]
 

@@ -15,10 +15,10 @@ type Decoder = Schema.Top & { readonly DecodingServices: never };
 
 const REGEX_LITERAL = /^\/(?<body>.*)\/(?<flags>[a-z]*)$/u;
 const STYLELINT_OPTIONS = ['severity', 'message', 'url', 'reportDisables', 'disableFix'] as const;
+const ENABLED = Option.some(true as const);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ENABLED = Schema.Literal(true);
 const Matcher = Schema.declare((input: unknown): input is Predicate.Predicate<string> => Predicate.isFunction(input), { expected: 'string predicate' });
 
 const Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
@@ -74,15 +74,19 @@ const LintRule = {
         const { name } = parse(fileURLToPath(url));
         const ruleName = `${manifest.namespace}/${name}` as const;
         const messages = stylelint.utils.ruleMessages(ruleName, spec.messages);
-        const decodePrimary = Schema.decodeUnknownOption(Schema.Union([ENABLED, ...(spec.primary === undefined ? [] : [spec.primary])]));
+        const decodePrimary = spec.primary === undefined ? undefined : Schema.decodeUnknownOption(spec.primary);
         const decodeOptions = Schema.decodeUnknownOption(Schema.Struct(spec.options));
+        const defaults = decodeOptions({});
         const optionNames = new Set([...STYLELINT_OPTIONS, ...Record.keys(spec.options)]);
         return {
             ruleName,
             rule: Object.assign(
                 (primary: unknown, secondary: unknown) => {
-                    const decodedPrimary = decodePrimary(primary);
-                    const decodedOptions = Option.filter(decodeOptions(secondary ?? {}), () => Record.keys(Predicate.isObject(secondary) ? secondary : {}).every((key) => optionNames.has(key)));
+                    const decodedPrimary = primary === true ? ENABLED : (decodePrimary?.(primary) ?? Option.none());
+                    const decodedOptions = Option.match(Option.fromNullishOr(secondary), {
+                        onNone: () => defaults,
+                        onSome: (supplied) => (Predicate.isObject(supplied) && Record.keys(supplied).every((key) => optionNames.has(key)) ? decodeOptions(supplied) : Option.none()),
+                    });
                     return (root: Root, result: PostcssResult) =>
                         stylelint.utils.validateOptions(result, ruleName, { actual: primary, possible: () => Option.isSome(decodedPrimary) }, { actual: secondary, possible: () => Option.isSome(decodedOptions), optional: true }) && Option.isSome(decodedPrimary) && Option.isSome(decodedOptions)
                             ? Iterator.from(

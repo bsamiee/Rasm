@@ -474,10 +474,15 @@
     </ItemGroup>
 
     <ItemGroup Label="Runtime Diagnostics">
+        <PackageVersion Include="Microsoft.Bcl.HashCode"                                  Version="6.0.0" />                               <!-- TraceEvent hash code assembly for self-contained hosts -->
         <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client"                    Version="0.2.750501" />                          <!-- Diagnostics IPC client requesting dumps, traces, and counters from processes -->
         <PackageVersion Include="Microsoft.Diagnostics.Runtime"                           Version="4.2.751201" />                          <!-- Inspection API over live process memory and crash dumps -->
         <PackageVersion Include="Microsoft.Diagnostics.Tracing.TraceEvent"                Version="4.0.2" />                               <!-- ETW and EventPipe trace collection and parsing -->
         <PackageVersion Include="Microsoft.Extensions.DependencyModel;System.Diagnostics.DiagnosticSource" Version="11.0.1" />             <!-- Runtime dependency graph reading from deps.json, and Activity and DiagnosticListener sources that OpenTelemetry instrumentation reads -->
+    </ItemGroup>
+
+    <ItemGroup Label="Runtime Compatibility">
+        <PackageVersion Include="System.Security.Permissions"                             Version="11.0.1" />                              <!-- Code access permission types forwarded by mscorlib -->
     </ItemGroup>
 
     <ItemGroup Label="Observability">

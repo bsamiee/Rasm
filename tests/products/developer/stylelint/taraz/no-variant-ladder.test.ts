@@ -124,8 +124,25 @@ testRule({
         { description: 'periodic An+B parity selectors', code: '.row:nth-child(odd) { opacity: 0.9; } .row:nth-child(even) { opacity: 1; } .row:nth-child(3n+1) { opacity: 0.8; }' },
         { description: 'filtered :nth-child(k of S) not equivalent to sibling-index()', code: '.item:nth-child(1 of .active) { order: 1; } .item:nth-child(2 of .active) { order: 2; } .item:nth-child(3 of .active) { order: 3; }' },
         { description: 'non-numeric keyword values', code: '.slot:nth-child(1) { grid-area: header; } .slot:nth-child(2) { grid-area: main; } .slot:nth-child(3) { grid-area: footer; }' },
+        { description: 'negated positions select overlapping sets instead of one index each', code: '.item:not(:nth-child(1)) { order: 1; } .item:not(:nth-child(2)) { order: 2; } .item:not(:nth-child(3)) { order: 3; }' },
+        { description: 'different cascade priorities cannot share one indexed declaration', code: '.item:nth-child(1) { order: 1 !important; } .item:nth-child(2) { order: 2; } .item:nth-child(3) { order: 3; }' },
+        { description: 'equivalent decimal spellings give every index the same value', code: '.item:nth-child(1) { opacity: 0.4; } .item:nth-child(2) { opacity: .4; } .item:nth-child(3) { opacity: 4e-1; }' },
     ],
     reject: [
+        {
+            description: 'uses exact decimal arithmetic for a linear sequence',
+            code: '.item:nth-child(1) { opacity: 0.1; } .item:nth-child(2) { opacity: 0.2; } .item:nth-child(3) { opacity: 0.3; }',
+            message: `Found 3 indexed rules assigning "opacity" on ".item:nth-child(*)". Share the declaration with sibling-index() and retain the matching indices (${RULE_NAME})`,
+            line: 1,
+            column: 1,
+        },
+        {
+            description: 'derives reverse positions using sibling-count()',
+            code: '.item:nth-last-child(1) { order: 2; } .item:nth-last-child(2) { order: 4; } .item:nth-last-child(3) { order: 6; }',
+            message: `Found 3 indexed rules assigning "order" on ".item:nth-last-child(*)". Share the declaration with calc(sibling-count() - sibling-index() + 1) and retain the matching indices (${RULE_NAME})`,
+            line: 1,
+            column: 1,
+        },
         {
             description: '3-rule transition-delay stagger ladder',
             code: '.item:nth-child(1) { transition-delay: 0ms; } .item:nth-child(2) { transition-delay: 50ms; } .item:nth-child(3) { transition-delay: 100ms; }',

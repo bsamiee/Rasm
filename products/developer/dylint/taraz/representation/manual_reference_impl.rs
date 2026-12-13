@@ -67,8 +67,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .is_some_and(|(called, args)| {
                         let selected = tcx.fn_sig(called).instantiate(tcx, args).skip_normalization().skip_binder();
                         matches!((selected.inputs(), selected.output().kind()), ([input], ty::Ref(_, output, _))
-                            if let ty::Ref(_, owner, _) = input.kind()
-                                && tcx.erase_and_anonymize_regions(*owner) == tcx.erase_and_anonymize_regions(held)
+                            if matches!(input.kind(), ty::Ref(_, owner, _) if tcx.erase_and_anonymize_regions(*owner) == tcx.erase_and_anonymize_regions(held))
                                 && tcx.erase_and_anonymize_regions(*output) == tcx.erase_and_anonymize_regions(target))
                     }),
                 _ => held == target && reads_field(value),
