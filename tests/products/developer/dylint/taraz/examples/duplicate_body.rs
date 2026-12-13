@@ -353,6 +353,7 @@ async fn main() {
     let mut log = Vec::new();
     kept(&mut log, 1);
     recorded(&mut log, 2);
+    platform_recorded(&mut log, 3);
     black_box(log);
 }
 
