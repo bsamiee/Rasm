@@ -16,6 +16,7 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Doc;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.UI;
 
@@ -58,15 +59,12 @@ public static class Canvases {
                guard => IO.lift(() => canvas.PopFocus(guard)))
            from over in use(IO.lift(static () => Ref(Option<IResponsive>.None)), static over => Hover(over, None))
            from hovering in Subscriptions.Inline<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h).Attach(args =>
-               from target in IO.lift(() => args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard)
-                   ? toSeq(canvas.ResponsivesForwards).Rev().Find(responsive => responsive.Responder.IsCoincident(args.Location, canvas.Map(args.Location, CoordinateSystem.Control, CoordinateSystem.Content)))
-                   : None)
+               from target in IO.lift(() => args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard) ? ResponsiveAt(canvas, args.Location) : None)
                from hovered in Hover(over, target)
                from entered in IO.lift(() => target.Iter(found => found.Responder.MouseOver(new ResponseMouseArgs(canvas, args))))
                select unit)
-           from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas)).Match(
-               Some: editor => Disabled((EditorMainMenu)editor.Menu, next),
-               None: static () => unitIO)
+           from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas))
+               .Map(editor => Disabled((EditorMainMenu)editor.Menu, next)).IfNone(unitIO)
            select unit;
 
     public static IO<Unit> Wiring(Canvas canvas, Func<IParameter, IParameter, bool> make, Func<IParameter, IParameter, bool> protect)
@@ -90,8 +88,13 @@ public static class Canvases {
         => over.Exchange(_ => next).Bind(prior => IO.lift(() =>
             prior.Filter(held => !next.Exists(target => ReferenceEquals(target, held))).Iter(static held => held.Responder.MouseLeave())));
 
-    private static IO<Unit> Disabled(EditorMainMenu menu, CanvasActions next)
-        => Seq<(MenuItem Item, bool Allowed)>(
+    private static Option<IResponsive> ResponsiveAt(Canvas canvas, PointF location) {
+        PointF content = canvas.Map(location, CoordinateSystem.Control, CoordinateSystem.Content);
+        return Optional(canvas.ResponsivesBackwards.FirstOrDefault(responsive => responsive.Responder.IsCoincident(location, content)));
+    }
+
+    private static IO<Unit> Disabled(EditorMainMenu menu, CanvasActions next) {
+        Seq<MenuItem> barred = Seq<(MenuItem Item, bool Allowed)>(
                 (menu.EditCut, next.AllowDeleteObject),
                 (menu.EditPaste, next.AllowMakeObject),
                 (menu.EditPasteExotic, next.AllowMakeObject),
@@ -101,14 +104,10 @@ public static class Canvases {
                 (menu.EditGroup, next.AllowMakeObject),
                 (menu.EditChain, next.AllowMakeObject && next.AllowDeleteObject),
                 (menu.EditCluster, next.AllowMakeObject && next.AllowDeleteObject))
-            .Filter(static gate => !gate.Allowed)
-            .Map(static gate => gate.Item)
-            .Strict() switch {
-                var barred =>
-                    from shortcuts in barred.TraverseM(static item => Replaced(() => item.Shortcut, value => item.Shortcut = value, static _ => Keys.None)).As()
-                    from opening in Subscriptions.Inline<EventArgs>(h => menu.Edit.Opening += h, h => menu.Edit.Opening -= h).Attach(_ => IO.lift(() => barred.Iter(static item => item.Enabled = false)))
-                    select unit,
-            };
+            .Filter(static gate => !gate.Allowed).Map(static gate => gate.Item).Strict();
+        return Products.Each(barred.Map(static item => Replaced(() => item.Shortcut, value => item.Shortcut = value, static _ => Keys.None))).Map(unit)
+            >> Subscriptions.Inline<EventArgs>(h => menu.Edit.Opening += h, h => menu.Edit.Opening -= h).Attach(_ => IO.lift(() => barred.Iter(static item => item.Enabled = false)));
+    }
 
     private static Response Gated(Canvas canvas) {
         CanvasActions actions = canvas.AllowedActions;
@@ -170,9 +169,8 @@ public static class Canvases {
     // --- [VIEWING]
 
     public static IO<Unit> Frame(Canvas canvas, Seq<Guid> objects)
-        => from bounds in IO.lift(() => Bounds(canvas, objects))
-           from framed in IO.lift(() => canvas.Navigate(bounds.AdjustSides(20f), (canvas.MinimumZoom, Math.Max(1f, canvas.Projection.Zoom)), Grasshopper2.UI.Animation.Duration.Normal))
-           select unit;
+        => IO.lift(() => Bounds(canvas, objects)).Bind(bounds =>
+            IO.lift(() => canvas.Navigate(bounds.AdjustSides(20f), (canvas.MinimumZoom, Math.Max(1f, canvas.Projection.Zoom)), Grasshopper2.UI.Animation.Duration.Normal)));
 
     public static IO<Bitmap> Capture(Canvas canvas, Option<Seq<Guid>> objects, Size size, bool background = true, bool wires = true, bool messages = true)
         => IO.lift(() => objects.Match(Some: ids => Bounds(canvas, ids), None: static () => (Fin<RectangleF>)RectangleF.Empty)
@@ -211,7 +209,8 @@ public static class Canvases {
             Option<Snapping> snapping = Optional(control as Canvas)
                 .Filter(static canvas => canvas.Document is not null)
                 .Map(static canvas => new Snapping(canvas, SnappingConstraints.CreateFromDocument(canvas.Document)));
-            ResizingFrame frame = new(start, minimum, maximum, snapping.Filter(static held => ReferenceEquals(held.Canvas, Editor.Instance?.Canvas)).Map(static held => held.Constraints).ValueUnsafe(), SnappingSettings.Current);
+            SnappingConstraints? constraints = snapping.Match(static held => ReferenceEquals(held.Canvas, Editor.Instance?.Canvas) ? held.Constraints : null, static () => null);
+            ResizingFrame frame = new(start, minimum, maximum, constraints, SnappingSettings.Current);
             Option<Func<PointF, RectangleF>> step = frame.Begin(point, bands)
                 ? Some<Func<PointF, RectangleF>>(location => {
                     frame.Continue(location);

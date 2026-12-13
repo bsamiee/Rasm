@@ -249,7 +249,7 @@ const plugin = Plugin({
                                 const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const known = new Set([...report.evaluated, ...node.locks]);
                                 const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
-                                const locked = Record.fromIterableWith(node.packages, (reference) => [reference.id, formatExternalName(reference)] as const);
+                                const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
                                 const archive = Match.value(node).pipe(
                                     Match.when({ yak: true }, () => ({
                                         marked: { technology: 'yak' },
@@ -443,7 +443,7 @@ const plugin = Plugin({
                                         ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
                                         ...[...node.implicit, ...node.testPackages].map((name): RawProjectGraphDependency => ({ source: node.root, target: names[name] ?? name, type: DependencyType.implicit })),
                                         ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
-                                        ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked[id]).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
+                                        ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                                     ],
                                     ...stamped(node.root, [node.file, ...report.evaluated, ...node.locks, ...closure.map(Struct.get('file'))]),
                                     ...(listings.length > 0 && { listings }),

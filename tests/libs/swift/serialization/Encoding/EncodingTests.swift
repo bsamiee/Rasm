@@ -243,8 +243,6 @@ private struct SampleError: ModuleError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: depth) + String(repeating: "]", count: depth)).utf8) }
-
 @Suite struct HexTests {
     @Test func roundTrip() async {
         await propertyCheck(input: Gen<UInt8>.value().array(of: 0...64), Gen.bool) { bytes, uppercase in
@@ -274,11 +272,13 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
 }
 
 @Suite struct JSONValueTests {
-    @Test func decodesEveryKind() throws {
-        let text = Data(#"{"a":null,"b":[true,1.5,"x",[2],{"c":[]}],"d":{"e":"f"}}"#.utf8)
+    @Test func decodesEveryKindPreservingDictionaryKeys() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let text = Data(#"{"a":null,"b":[true,1.5,"x",[2],{"empty_list":[]}],"d":{"e":"f"}}"#.utf8)
         expectNoDifference(
-            try JSONDecoder().decode(JSONValue.self, from: text),
-            .object(["a": .null, "b": .array([.bool(true), .number(1.5), .string("x"), .array([.integer(2)]), .object(["c": .array([])])]), "d": .object(["e": .string("f")])]))
+            try decoder.decode(JSONValue.self, from: text),
+            .object(["a": .null, "b": .array([.bool(true), .number(1.5), .string("x"), .array([.integer(2)]), .object(["empty_list": .array([])])]), "d": .object(["e": .string("f")])]))
     }
 
     @Test func encodesEveryKind() throws {
@@ -300,11 +300,13 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
         expectNoDifference(reencoded, json)
     }
 
-    @Test func refusesNestingDeeperThanOneHundredTwentyEightLevels() throws {
-        _ = try JSONDecoder().decode(JSONValue.self, from: nested(128))
-        switch #expect(throws: DecodingError.self, performing: { try JSONDecoder().decode(JSONValue.self, from: nested(129)) }) {
-        case .dataCorrupted, nil: break
-        case let error?: Issue.record("nesting of 129 levels refused as \(error) in place of dataCorrupted")
+    @Test(arguments: [("[", "[]", "]"), (#"{"entry":"#, "{}", "}")]) func refusesNestingDeeperThanOneHundredTwentyEightLevels(prefix: String, leaf: String, suffix: String) throws {
+        let text = String(repeating: prefix, count: 127) + leaf + String(repeating: suffix, count: 127)
+        _ = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        let error = try #require(throws: DecodingError.self) { try JSONDecoder().decode(JSONValue.self, from: Data((prefix + text + suffix).utf8)) }
+        switch error {
+        case .dataCorrupted(let context): expectNoDifference(context.codingPath.count, 128)
+        default: Issue.record("Nesting of 129 levels refused as \(error) in place of dataCorrupted")
         }
     }
 

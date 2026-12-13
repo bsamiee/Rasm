@@ -305,9 +305,15 @@ extension Decoder {
 }
 
 extension DecodingError {
+    init(from error: any Error, at path: [any CodingKey]) { self = error as? Self ?? .dataCorrupted(.init(codingPath: path, debugDescription: "", underlyingError: error)) }
+
     public static func converting<Value: ~Copyable>(at path: [any CodingKey], _ body: () throws(any Error) -> Value) throws(Self) -> Value {
-        do { return try body() } catch { throw error as? Self ?? .dataCorrupted(.init(codingPath: path, debugDescription: "", underlyingError: error)) }
+        do { return try body() } catch { throw .init(from: error, at: path) }
     }
+}
+
+extension DecodingError.Context {
+    func isAt(_ path: [any CodingKey]) -> Bool { codingPath.elementsEqual(path) { found, expected in found.stringValue == expected.stringValue && found.intValue == expected.intValue } }
 }
 
 extension EncodingError {

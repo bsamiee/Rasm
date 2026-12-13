@@ -1,10 +1,11 @@
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RUNNER = /^run(?:Callback|Fork|Promise|PromiseExit|Sync|SyncExit)$/u;
+const RUNNER = /^run(?:Callback|Fork|Promise|PromiseExit|Sync|SyncExit)(?:With)?$/u;
 const UPDATE = /^(?:getAndUpdate|modify|update)\w*$/u;
 const CALLBACKS = {
     Cache: ['make', 'makeWith'],
@@ -29,11 +30,25 @@ const noNestedRun = Rule.make(import.meta.url, {
     },
     check: {
         Program: (_, { sourceCode }) =>
-            Members.uses(sourceCode, { Effect: RUNNER }).flatMap((member) => {
-                const callback = Nodes.closest(member, Nodes.isCallable);
-                const holder = callback?.parent.type === 'Property' ? callback.parent.parent.parent : callback?.parent;
-                return callback?.generator === false && holder?.type === 'CallExpression' && Members.is(sourceCode, Nodes.head(holder), CALLBACKS) && Nodes.call(member) !== undefined ? [{ node: member, messageId: 'nested', data: { name: sourceCode.getText(member) } }] : [];
-            }),
+            Members.uses(sourceCode, { Effect: RUNNER })
+                .filter((member) => Members.isCore(sourceCode, member, { Effect: RUNNER }))
+                .flatMap((member) => {
+                    const configured = Members.of(sourceCode, member)?.name.endsWith('With') === true;
+                    const invocations = Scopes.uses(sourceCode, member).map(Nodes.call).filter(Nodes.is('CallExpression'));
+                    return configured ? invocations.flatMap((call) => Scopes.uses(sourceCode, call).map(Nodes.call).filter(Nodes.is('CallExpression'))) : invocations;
+                })
+                .flatMap(({ callee }) => {
+                    const callback = Nodes.closest(callee, Nodes.isCallable);
+                    const nested =
+                        callback?.generator === false &&
+                        Scopes.uses(sourceCode, callback).some((use) => {
+                            const { parent } = use;
+                            const property = parent?.type === 'Property' && parent.value === use && parent.parent.type === 'ObjectExpression' ? parent.parent : undefined;
+                            const holder = property?.parent ?? parent;
+                            return holder?.type === 'CallExpression' && holder.arguments.some((argument) => argument === (property ?? use)) && Members.isCore(sourceCode, Nodes.head(holder), CALLBACKS);
+                        });
+                    return nested ? [{ node: callee, messageId: 'nested', data: { name: sourceCode.getText(callee) } }] : [];
+                }),
     },
 });
 

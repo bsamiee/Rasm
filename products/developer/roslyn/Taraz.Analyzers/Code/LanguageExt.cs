@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
@@ -18,6 +20,9 @@ public sealed class ResultLiftAnalyzer() : RuleAnalyzer(Descriptors.s_resultLift
 
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
+        INamedTypeSymbol? quoted = types.Resolved(typeof(Expression<>));
         ImmutableArray<(INamedTypeSymbol? Owner, ImmutableArray<(string Name, int Arity)> Factories)> rows = [
             (LanguageExtTypes.Module(package.Fin), [("Succ", 1), ("Fail", 1)]),
             (LanguageExtTypes.Module(package.Either), [("Right", 2), ("Left", 2)]),
@@ -50,6 +55,8 @@ public sealed class ResultLiftAnalyzer() : RuleAnalyzer(Descriptors.s_resultLift
                 && Among(target, targets)
                 && operation.SemanticModel?.ClassifyConversion(value, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { Parameters: [{ Type: var convertedFrom }] } conversion }
                 && SymbolEqualityComparer.Default.Equals(convertedFrom, parameter.Type)
+                && !CapturesText(operation, caller)
+                && Ancestor<IConversionOperation>(operation, held => Same(held.Type, quoted)) is null
                 && !Inferred(operation)
                 && Scope(operation.Syntax) is { } scope
                 ? new Lift(operation, target, conversion, value, scope)
@@ -758,6 +765,7 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
         Mutations mutations = Mutations.For(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
         ImmutableArray<IMethodSymbol> transactions = Members(package.Prelude, "atomic", "atomicIO", "snapshot", "serial");
+        INamedTypeSymbol? transactionalRef = compilation.GetTypeByMetadataName("LanguageExt.Ref`1");
         ImmutableArray<IMethodSymbol> reads = [
             .. package.Atoms.SelectMany(static owner => Members(owner, "Find", "FindSeq", "FindVersion", "ContainsKey", "Peek", "HeadOrNone", "ToHashMap", "ToSeq", "ToDictionary")),
         ];
@@ -766,6 +774,7 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
                                                    from name in observations
                                                    from property in owner.GetMembers(name).OfType<IPropertySymbol>()
                                                    select property];
+        ImmutableArray<IMethodSymbol> convertedReads = [.. package.Atoms.SelectMany(static owner => Members(owner, WellKnownMemberNames.ImplicitConversionName))];
         bool SameCell(ControlFlow.Value? first, ControlFlow.Value? second, CancellationToken token)
             => (first, second) switch {
                 (null, null) => true,
@@ -794,6 +803,7 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
             => operation switch {
                 IInvocationOperation call when Among(call.TargetMethod, reads) => Receiver(call),
                 IPropertyReferenceOperation { Instance: { } held, Property: var property } when Among(property, values) => held,
+                IConversionOperation { OperatorMethod: { } method, Operand: var held } when Among(method, convertedReads) => held,
                 _ => null,
             };
         IOperation? Read(IInvocationOperation call, IOperation receiver, CancellationToken token)
@@ -808,7 +818,7 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
                 }, depthFirst: true, token).FirstOrDefault();
         return package.Atoms.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
             mutations.Mutated(call) is { } receiver
-            && !(Ancestor<IOperation>(call, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
+            && !(Same(receiver.Type, transactionalRef) && Ancestor<IOperation>(call, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
                 is IAnonymousFunctionOperation { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation transaction } } }
                 && Among(transaction.TargetMethod, transactions))
             && Read(call, receiver, analysis.CancellationToken) is { } read

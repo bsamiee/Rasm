@@ -358,7 +358,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationEr
 
         try reasons.forEach { reason in
             let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: AutomationError(reason))))
-            expectNoDifference(fields["_tag"], .string("AutomationError"))
+            expectNoDifference(fields["_tag"], .string(reason.is(\.unmatched) ? "SearchError" : "AutomationError"))
         }
         try reasons.forEach { reason in
             let error = AutomationError(reason)

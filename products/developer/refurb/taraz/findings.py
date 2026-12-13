@@ -58,7 +58,7 @@ def spelled(file: MypyFile, node: Context, *, multiline: bool = False) -> str:
     match node.end_line:
         case end if end == node.line:
             source = first[node.column : node.end_column]
-        case int() as end if multiline:
+        case end if end is not None and multiline:
             source = b"".join((
                 first[node.column :],
                 *(linecache.getline(file.path, line).encode() for line in range(node.line + 1, end)),

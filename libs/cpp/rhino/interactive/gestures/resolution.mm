@@ -476,8 +476,6 @@ auto apply_move(scene::List& list, Hold& held, std::uint32_t component, double v
     });
 }
 
-auto move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void { const auto _ = apply_move(list, held, component, value, now); }
-
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {
     const rasm_rhino_component& row = list.rows->components[component];
     const auto range = std::bit_cast<ON_Interval>(row.range);

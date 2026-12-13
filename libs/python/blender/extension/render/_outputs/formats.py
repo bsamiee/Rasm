@@ -1,6 +1,6 @@
 """Image format settings records, File Output node items with the names the host stores, and written file storage."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
 from types import MappingProxyType
@@ -158,6 +158,9 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
     def _members(item: FileItem) -> Mapping[RnaPath, Value]:
         return member_paths({path: value for path, value in item.members().items() if path != ("name",)})
 
+    def _matched(self, bindings: Mapping[str, tuple[Key, str, str]], inventory: Iterable[str], /) -> tuple[str | None, ...]:
+        return matched_items(((row[:2], identifier) for identifier in inventory if (row := bindings.get(identifier)) is not None), ((key, wanted.name) for key, wanted in self.items.items()))
+
     @staticmethod
     def held(live: bpy.types.CompositorNodeOutputFile, identity: Identity) -> Mapping[Key, bpy.types.NodeCompositorFileOutputItem]:
         """Returns bound native items, omitting items removed from the native collection."""
@@ -193,7 +196,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
         match live:
             case bpy.types.CompositorNodeOutputFile() as output:
                 bindings, inventory, inputs = self._bound(output, identity)
-                _, matched = matched_items(inventory, {identifier: row[:2] for identifier, row in bindings.items()}, ((key, wanted.name) for key, wanted in self.items.items()))
+                matched = self._matched(bindings, inventory)
                 outputs: bpy.types.NodeOutputs = output.outputs
                 positions = (*matched, *(socket.identifier for socket in inputs if socket.identifier not in inventory and socket.enabled))
                 return {
@@ -211,12 +214,13 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
 
         def written(output: bpy.types.CompositorNodeOutputFile) -> Outcome[None]:
             bindings, inventory, inputs = self._bound(output, identity)
-            removed, matched = matched_items(inventory, {identifier: row[:2] for identifier, row in bindings.items()}, ((key, wanted.name) for key, wanted in self.items.items()))
+            matched = self._matched(bindings, inventory)
             names = {identifier: inventory[identifier].name for identifier in matched if identifier is not None}
             items = output.file_output_items
             kept: dict[Key, dict[str, str]] = {}
             answers: list[Outcome[None]] = []
             try:
+                removed = tuple(index for index, identifier in enumerate(inventory) if identifier not in names)
                 for index in reversed(removed):
                     items.remove(items[index])
                 for (key, wanted), retained in zip(self.items.items(), matched):

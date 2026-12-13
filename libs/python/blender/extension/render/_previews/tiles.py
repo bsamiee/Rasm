@@ -17,7 +17,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import converted_image, DisplayView
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Raster
-from rasm.records import accumulated, content_hash, ContentHash, Fault, Faults, Outcome, paired, Reason
+from rasm.records import accumulated, content_hash, ContentHash, Fault, Faults, Outcome, paired, Reason, typed
 
 from ...data._ids.store import Handle, retained
 from ...data._lifecycle.events import updated
@@ -46,7 +46,7 @@ from .scenes import PreviewLighting, PreviewScene, PreviewStack, Restoring, Rout
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Tiled = Valued[Entry] | Valued[LayerStack] | str | tuple[Valued[Entry], ...]
+type Tiled = Valued[Entry | LayerStack] | str | tuple[Valued[Entry], ...]
 type _Requested = tuple[
     tuple[Handle[bpy.types.Scene], str],
     int,
@@ -152,23 +152,25 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                     return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member=name))
                 through = frozenset(itertools.islice(scene.compositor_effects, position + 1))
                 return offered((), tuple(item for item in routed if item.entry in through))
-            case Valued(structure=structure, values=values, prefix=prefix, enables=enables):
-                match structure:
-                    case LayerStack():
-                        held = record.rebased("").to_optional()
-                        layered = tuple(
-                            Valued(structure=entry, values=held, prefix=item_key(layer.key, EFFECTS, index))
-                            for layer, _ in structure.composited()
-                            if isinstance(layer.source, Adjustment)
-                            for index, entry in enumerate(layer.effects, 1)
-                        )
-                        return offered(layered, tuple(item for item in routed if stacked_by(identity, item.entry.node_group).is_none()))
+            case Valued():
+                match record.structure:
                     case Entry() as entry:
                         replaced = next((item for item in routed if rival(entry.record, item)), None)
                         kept = tuple(item for item in routed if item is not replaced)
-                        return offered((Valued(structure=entry, values=values, prefix=prefix, enables=enables),), kept)
-                    case unknown:
-                        return Error(Fault.of(Reason.OUTSIDE, unknown, member=Tiled))
+                        return offered((Valued(structure=entry, values=record.values, prefix=record.prefix, enables=record.enables),), kept)
+                    case structure:
+                        return typed(LayerStack, record, structure).bind(
+                            lambda stack: offered(
+                                tuple(
+                                    Valued(structure=entry, values=held, prefix=item_key(layer.key, EFFECTS, index))
+                                    for held in (record.rebased("").to_optional(),)
+                                    for layer, _ in stack.composited()
+                                    if isinstance(layer.source, Adjustment)
+                                    for index, entry in enumerate(layer.effects, 1)
+                                ),
+                                tuple(item for item in routed if stacked_by(identity, item.entry.node_group).is_none()),
+                            )
+                        )
             case entries:
                 return offered(entries, ())
 

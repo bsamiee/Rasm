@@ -3,9 +3,10 @@ using Rasm.RhinoCommon.PlugIns;
 using Rhino;
 using Rhino.FileIO;
 
+namespace Rasm.RhinoCommon.Persistence;
+
 using NodaTime;
 
-namespace Rasm.RhinoCommon.Persistence;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record HistoryLimits(int Capacity, Duration Window) {

@@ -18,7 +18,7 @@ public static class GrasshopperPreferences {
     // --- [HOSTS]
 
     public static Preference<T> Setting<T>(Settings.Setting<T> setting)
-        => Preference.Of(IO.lift(() => setting.Value), value => IO.lift(() => { setting.Value = value; }), Some(Changed(setting)));
+        => Preference.Property(() => setting.Value, value => setting.Value = value, Some(Changed(setting)));
 
     internal static HostEvent<Unit> Changed<T>(Settings.Setting<T> setting) => Subscriptions.Inline<EventArgs>(h => setting.Changed += h, h => setting.Changed -= h).Signal;
 
@@ -26,19 +26,22 @@ public static class GrasshopperPreferences {
 
     private const string Element = "Value";
 
-    public static Preference<T> Object<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, Nomen nomen) where T : notnull
-        => key.ToString() switch {
-            var name => Preference.Of(
-                IO.lift(() => owner.CustomValues.Get(name, NTuple.Empty) switch {
-                    var tuple when typeof(T).IsEnum => tuple.Get(Element, StringComparison.Ordinal, out int number) ? (T)Enum.ToObject(typeof(T), number) : fallback,
-                    var tuple => tuple.Get(Element, StringComparison.Ordinal, out T stored) ? stored : fallback,
-                }),
-                value => IO.lift(() => owner.CustomValues.Set(name, new NTuple((Element, typeof(T).IsEnum ? Garden.IPear(Convert.ToInt32(value, CultureInfo.InvariantCulture)) : Garden.Pear(value))))) switch {
-                    var set => IO.lift(() => Optional(owner.Document)).Bind(document => document.Match(
-                        Some: placed => DocumentEdits.Commit(placed, ("Set", nomen.Name), actions => IO.lift(() => actions.Add(new CustomValueAction(owner, name))) >> set),
-                        None: () => set)),
-                },
-                Some(Subscriptions.Inline<KeyValueEventArgs>(h => owner.CustomValues.ValueChanged += h, h => owner.CustomValues.ValueChanged -= h)
-                    .Choose(args => string.Equals(args.Key, name, StringComparison.OrdinalIgnoreCase) ? Some(unit) : None))),
-        };
+    public static Preference<T> Object<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, Nomen nomen) where T : notnull {
+        string name = key.ToString();
+        return Preference.Of(
+            IO.lift(() => owner.CustomValues.Get(name, NTuple.Empty) switch {
+                var tuple when typeof(T).IsEnum => tuple.Get(Element, StringComparison.Ordinal, out int number) ? (T)Enum.ToObject(typeof(T), number) : fallback,
+                var tuple => tuple.Get(Element, StringComparison.Ordinal, out T stored) ? stored : fallback,
+            }),
+            value => from document in IO.lift(() => Optional(owner.Document))
+                     let set = IO.lift(() => owner.CustomValues.Set(name, new NTuple((Element, typeof(T).IsEnum ? Garden.IPear(Convert.ToInt32(value, CultureInfo.InvariantCulture)) : Garden.Pear(value)))))
+                     from written in document.Match(
+                         Some: placed => DocumentEdits.Commit(placed, ("Set", nomen.Name), actions => IO.lift(() => actions.Add(new CustomValueAction(owner, name))) >> set),
+                         None: () => set)
+                     select unit,
+            Some(Subscriptions.Merged(
+                Subscriptions.Inline<KeyValueEventArgs>(h => owner.CustomValues.ValueChanged += h, h => owner.CustomValues.ValueChanged -= h),
+                Subscriptions.Inline<KeyValueEventArgs>(h => owner.CustomValues.ValueDeleted += h, h => owner.CustomValues.ValueDeleted -= h))
+                .Choose(args => Conversions.Present(StringComparer.InvariantCultureIgnoreCase.Equals(args.Key, name), unit))));
+    }
 }

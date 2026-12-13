@@ -16,6 +16,11 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
         { code: 'input::-webkit-slider-thumb { margin-inline: 0; } input::-moz-range-thumb { margin-inline: 0; }' },
         { code: '.card { opacity: 1; } .banner:has(img) { opacity: 1; }' },
         { code: '.card:not(.compact) { opacity: 1; } .banner:not(.wide, .compact) { opacity: 1; }' },
+        { code: '.card:not(:checked) { opacity: 1; } .banner:not(.wide, .compact) { opacity: 1; }' },
+        { code: '.card { *color: currentcolor; } .banner { color: currentcolor; }' },
+        { code: '.card { color: currentcolor; } .banner { color: currentcolor; color: revert-rule; }' },
+        { code: String.raw`.card { color: currentcolor; } .banner { color: currentcolor; all: var(--rollback, revert\2d rule); }` },
+        { code: '@function --rollback() { result: revert-rule; } .card { color: currentcolor; } .banner { color: currentcolor; all: --rollback(); }' },
         { code: '@layer base { .card { opacity: 1; } } @layer theme { .banner { opacity: 1; } }' },
         { code: '@scope (.dialog) { .card { opacity: 1; } } @scope (.drawer) { .banner { opacity: 1; } }' },
         { code: '@keyframes blink { 0% { opacity: 0; } 100% { opacity: 0; } }' },
@@ -36,8 +41,16 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
         { code: '@function --a(--x) { result: random(0, var(--x)); } @function --b(--y) { result: random(0, var(--y)); }' },
         { code: '@function --a() { result: 1; } @function --b() { result: 1; } @function --a() { result: 2; }' },
         { code: '@layer base { @function --a() { result: 1; } } @layer theme { @function --b() { result: 1; } }' },
+        { code: '@function --a() { result: 1; @media (width > 30em) { result: 2; } } @function --b() { @media (width > 30em) { result: 2; } result: 1; }' },
+        { code: '@function --a() { result: 1; @media (width > 30em) { result: 2; } } @function --b() { result: 1; @media (width > 40em) { result: 2; } }' },
     ],
     reject: [
+        {
+            code: '@function --scale(--x) { --base: var(--x); @media (width > 30em) { --base: calc(2 * var(--x)); } result: var(--base); }\n@function --space(--y) { --step: var(--y); @media (width > 30em) { --step: calc(2 * var(--y)); } result: var(--step); }',
+            message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
+            line: 2,
+            column: 1,
+        },
         {
             code: '.card { padding-inline: var(--gap); }\n.banner { PADDING-INLINE: var(--gap); }',
             message: 'These declarations repeat ".card". Share the block while preserving each selector\'s specificity (taraz/no-duplicate-rule-bodies)',

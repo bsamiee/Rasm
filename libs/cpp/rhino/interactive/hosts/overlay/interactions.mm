@@ -136,7 +136,13 @@ auto cursor_of(rasm_rhino_input_kind kind) -> NSCursor* {
 
 template <typename Case>
 auto extract(Gesture& gesture) -> std::optional<Case> {
-    return std::holds_alternative<Case>(gesture) ? std::optional{std::get<Case>(std::exchange(gesture, std::monostate{}))} : std::nullopt;
+    return std::move(gesture).visit<std::optional<Case>>(Overloaded{
+        [&](Case matched) {
+            gesture = std::monostate{};
+            return matched;
+        },
+        [](const auto&) { return std::nullopt; },
+    });
 }
 
 auto commit_steps(Overlay& overlay, Stepping stepping, scene::Clock::time_point now) -> void {
@@ -189,10 +195,12 @@ auto stage_of(const Gesture& gesture) noexcept -> Stage {
 
 auto revert(const Overlay& overlay, Gesture gesture, scene::Clock::time_point now) -> void {
     const auto released = [&overlay, now](rasm_rhino_handle handle, input::Hold held) {
-        std::ranges::for_each(borrowed(overlay.list_of(handle).get()), [&](scene::List& found) {
-            input::cancel(found, std::move(held), now);
-            scene::redraw(found);
-        });
+        const auto list = overlay.list_of(handle);
+        const auto cancel = [&] {
+            input::cancel(*list, std::move(held), now);
+            scene::redraw(*list);
+        };
+        list ? cancel() : void();
     };
     std::move(gesture).visit(Overloaded{
         [](One_of<std::monostate, Running> auto) {},
@@ -304,8 +312,7 @@ auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_hand
 
 auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, ON_wString text, scene::Clock::time_point now) -> void {
     const auto source = overlay.list_of(list);
-    std::ranges::for_each(borrowed(source && !source->pending ? source.get() : nullptr),
-        [&](const scene::List& ready) { run(overlay, mouse, Waiting{.list = list, .defined = ready.defined, .action = Raising{.text = std::move(text), .edit = edit}}, now); });
+    source && !source->pending ? run(overlay, mouse, Waiting{.list = list, .defined = source->defined, .action = Raising{.text = std::move(text), .edit = edit}}, now) : void();
 }
 
 auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets, std::optional<ON_4iRect> port) -> std::optional<Part> {
@@ -532,12 +539,12 @@ auto step_scroll(
                            : delta);
             const double whole = std::trunc(travelled);
             current.steps = travelled - whole;
-            std::ranges::for_each(whole == 0.0 ? std::nullopt : std::optional{whole}, [&](double steps) {
-                input::move(*list, current.held, component, input::step_value(*list, component, list->values[component].current, steps), now);
-                scene::redraw(*list);
-            });
+            const auto step = [&] {
+                const double value = input::step_value(*list, component, list->values[component].current, whole);
+                return input::apply_move(*list, current.held, component, value, now).transform([&] { scene::redraw(*list); });
+            };
             const auto keep = [&] { overlay.gesture = std::move(current); };
-            ended || (phase == Scroll_phase::unphased && whole != 0.0) ? finish(std::move(current)) : keep();
+            whole != 0.0 && !step() ? revert(overlay, std::move(current), now) : ended || (phase == Scroll_phase::unphased && whole != 0.0) ? finish(std::move(current)) : keep();
         });
     };
     const auto stop = [&] { std::ranges::for_each(cancelled || ended ? extract<Stepping>(overlay.gesture) : std::nullopt, [&](Stepping& held) { finish(std::move(held)); }); };
@@ -576,7 +583,12 @@ auto handle_run_command(Overlay& overlay, scene::State& state, CRhinoDoc& docume
                     },
                 });
         };
-        return !list || (!std::holds_alternative<Committing>(waiting.action) && !list->current(waiting.defined)) ? CRhinoCommand::nothing : ran();
+        const bool ready = list
+                           && waiting.action.visit(Overloaded{
+                               [](const Committing&) { return true; },
+                               [&](const One_of<Dragging, Raising> auto&) { return list->current(waiting.defined); },
+                           });
+        return ready ? ran() : CRhinoCommand::nothing;
     });
 }
 

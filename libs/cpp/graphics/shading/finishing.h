@@ -1,10 +1,12 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+
 #include "color.h"
 #include "fields.h"
-#include "noise.h"
-
-#ifdef __METAL_VERSION__
+#include "hash.h"
+#include "primitives.h"
 
 namespace finishing {
 

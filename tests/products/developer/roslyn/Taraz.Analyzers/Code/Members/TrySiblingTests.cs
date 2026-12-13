@@ -153,6 +153,8 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
                 internal static uint Short => {|#0:BinaryPrimitives.ReadUInt32BigEndian("é"u8)|};
                 internal static uint Read(ReadOnlySpan<byte> source) => {|#1:BinaryPrimitives.ReadUInt32BigEndian(source)|};
                 internal static uint Guarded(ReadOnlySpan<byte> source) => source.Length >= sizeof(uint) ? BinaryPrimitives.ReadUInt32BigEndian(source) : 0u;
+                internal static uint ReversedWidth(ReadOnlySpan<byte> source) =>
+                    sizeof(uint) <= source.Length ? BinaryPrimitives.ReadUInt32BigEndian(source) : 0u;
                 internal static uint Other(ReadOnlySpan<byte> source, ReadOnlySpan<byte> guard) =>
                     guard.Length >= sizeof(uint) ? {|#2:BinaryPrimitives.ReadUInt32BigEndian(source)|} : 0u;
                 internal static uint Reassigned(ReadOnlySpan<byte> source, ReadOnlySpan<byte> other) {

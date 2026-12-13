@@ -28,8 +28,16 @@ public sealed class MacGuardTests : CSharpAnalyzerVerifier<MacGuardAnalyzer> {
             internal static RhinoDoc OpenInteractive(string file)
                 => {|#1:RhinoDoc.OpenInteractive(file, out _)|} ?? throw new InvalidOperationException(file);
 
-            internal static RhinoDoc? OpenWhenReady(string file, Func<string, RhinoDoc?> waitForWindow)
-                => RhinoDoc.Open(file, out _) ?? waitForWindow(file);
+            internal static void OpenWhenReady(string file, Action<RhinoDoc> useDocument) {
+                RhinoDoc.EndOpenDocumentInitialViewUpdate += OnReady;
+                _ = RhinoDoc.Open(file, out _);
+
+                void OnReady(object? sender, DocumentEventArgs opened) {
+                    if (opened.Document is not { } document || document.Path != file) return;
+                    RhinoDoc.EndOpenDocumentInitialViewUpdate -= OnReady;
+                    useDocument(document);
+                }
+            }
 
             internal static RhinoDoc OpenOnWindows(string file)
                 => OperatingSystem.IsWindows() ? (RhinoDoc.Open(file, out _) ?? throw new InvalidOperationException(file)) : throw new PlatformNotSupportedException();

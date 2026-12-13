@@ -13,6 +13,7 @@ public sealed class TestDetectionWorkspace() : Analyzed(
         ("cases/DeclinedWithTestSdk/DeclinedWithTestSdk.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup>", Package("Microsoft.NET.Test.Sdk"))),
         ("cases/NoPlatformWithTestSdk/NoPlatformWithTestSdk.csproj", TempWorkspace.Project("<PropertyGroup><IsTestingPlatformApplication>false</IsTestingPlatformApplication></PropertyGroup>", Package("Microsoft.NET.Test.Sdk"))),
         ("cases/OneFramework/OneFramework.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net9.0</TargetFrameworks></PropertyGroup><PropertyGroup Condition="'$(TargetFramework)' == 'net9.0'"><IsTestProject>true</IsTestProject></PropertyGroup></Project>"""),
+        ("cases/ReleaseTest/ReleaseTest.csproj", TempWorkspace.Project("""<PropertyGroup Condition="'$(Configuration)' == 'Release'"><IsTestProject>true</IsTestProject></PropertyGroup>""")),
         ("cases/RhinoBench/Directory.Build.props", """
             <Project>
               <PropertyGroup>
@@ -36,16 +37,29 @@ public sealed class TestDetectionTests(TestDetectionWorkspace analyzed) : IClass
     // --- [DETECTION]
 
     [Theory]
-    [InlineData("TestProject", true)]
-    [InlineData("PlatformApplication", true)]
-    [InlineData("TestSdk", true)]
-    [InlineData("TestingPackage", true)]
+    [InlineData("TestProject", true, "net10.0")]
+    [InlineData("PlatformApplication", true, "net10.0")]
+    [InlineData("TestSdk", true, "net10.0")]
+    [InlineData("TestingPackage", true, "net10.0")]
     [InlineData("TestingPrefix", false)]
     [InlineData("DeclinedWithTestSdk", false)]
-    [InlineData("NoPlatformWithTestSdk", true)]
-    [InlineData("OneFramework", true)]
-    public void ProjectIsATestProjectByItsTestPropertiesElseItsTestPlatformPackages(string project, bool test)
-        => Assert.Equal(test, analyzed.Node($"cases/{project}/{project}.csproj").Test);
+    [InlineData("NoPlatformWithTestSdk", true, "net10.0")]
+    [InlineData("OneFramework", true, "net9.0")]
+    public void TestRegistrationPreservesOnlyTheFrameworksSelectedByPropertiesOrPackages(string project, bool test, params string[] frameworks) {
+        Node node = analyzed.Node($"cases/{project}/{project}.csproj");
+
+        Assert.Equal(test, node.Test);
+        Assert.Equal(frameworks, node.Evaluated.TestFrameworks, StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void ReleaseOnlyTestsRegisterTheProjectAndKeepDebugWithoutAnyTestFramework() {
+        Node node = analyzed.Node("cases/ReleaseTest/ReleaseTest.csproj");
+
+        Assert.True(node.Test);
+        Assert.Empty(node.Evaluated.TestFrameworks);
+        Assert.Equal(["net10.0"], Assert.Single(node.Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).TestFrameworks, StringComparer.Ordinal);
+    }
 
     [Fact]
     public void ProjectReportsBenchHostAndEachOptimizedConfigurationOfItsBenchmarkAssembliesWithItsArgumentsAndSuite() {

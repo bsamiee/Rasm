@@ -46,8 +46,12 @@ const READERS: Partial<Record<ESTree.Node['type'], (sourceCode: SourceCode, node
         return cooked === undefined || cooked === null ? undefined : { value: cooked };
     },
     UnaryExpression: (sourceCode, node, seen) => {
-        const operand = node.type === 'UnaryExpression' && node.operator === '-' ? evaluate(sourceCode, node.argument, seen)?.value : undefined;
-        return typeof operand === 'number' || typeof operand === 'bigint' ? { value: -operand } : undefined;
+        const expression = node.type === 'UnaryExpression' && (node.operator === '-' || node.operator === '!') ? node : undefined;
+        const operand = expression === undefined ? undefined : evaluate(sourceCode, expression.argument, seen);
+        const truth = operand === undefined ? undefined : Boolean(operand.value);
+        const negated = expression?.operator === '!' && truth !== undefined ? { value: !truth } : undefined;
+        const number = operand?.value;
+        return negated ?? (typeof number === 'number' || typeof number === 'bigint' ? { value: -number } : undefined);
     },
     Identifier: (sourceCode, node, seen) => {
         const init = Scopes.initializer(sourceCode, node);
@@ -152,6 +156,12 @@ const Scopes = {
         return global(node, name) || (node.type === 'MemberExpression' && Nodes.key(node) === name && (global(node.object, 'globalThis') || global(node.object, 'window')));
     },
     value: (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Static | undefined => (node === null || node === undefined ? undefined : evaluate(sourceCode, node, new Set())),
+    key: (sourceCode: SourceCode, node: ESTree.Node): string | undefined => {
+        const named = Nodes.key(node);
+        const keyed = Nodes.is('MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition')(node) && node.computed ? node : undefined;
+        const value = keyed === undefined || named !== undefined ? undefined : Scopes.value(sourceCode, keyed.type === 'MemberExpression' ? keyed.property : keyed.key);
+        return named ?? (value === undefined ? undefined : String(value.value));
+    },
     isModuleLevel: ({ scope }: Variable): boolean => scope.type === 'module' || scope.type === 'global',
     isClosed: (sourceCode: SourceCode, node: ESTree.Node): boolean => !Nodes.isSuspended(sourceCode, node) && Scopes.references(sourceCode, node).every(({ resolved }) => resolved === null || Scopes.isModuleLevel(resolved) || resolved.identifiers.every((identifier) => Nodes.contains(node, identifier))),
     isUnread: (sourceCode: SourceCode, callable: ESTree.Function | ESTree.ArrowFunctionExpression): boolean =>

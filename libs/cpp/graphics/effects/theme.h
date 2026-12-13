@@ -8,7 +8,6 @@
 #include <stdalign.h>
 #endif
 #include <simd/vector_types.h>
-#include <stdint.h>
 #endif
 
 // --- [MODELS] --------------------------------------------------------------------------

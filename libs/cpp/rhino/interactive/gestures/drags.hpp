@@ -381,8 +381,6 @@ auto apply_move(scene::List& list, Hold& held, const CRhinoViewport& viewport, c
 
 auto apply_move(scene::List& list, Hold& held, const ON_Xform& from_start, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
-auto move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void;
-
 auto apply_move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double;

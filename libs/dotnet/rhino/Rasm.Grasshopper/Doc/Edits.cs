@@ -30,34 +30,24 @@ public static class DocumentEdits {
     ];
 
     public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body)
-        => IO.env.Bind(IO<T> (EnvIO environment) => (from actions in IO.lift(static () => ActionList.Empty)
-                                                     let closed = fun((Action<Record> close) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
-                                                         close(record);
-                                                         document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | action switch {
-                                                             CreateObjectAction => AutoSaveReason.ObjectAdded,
-                                                             DeleteObjectAction => AutoSaveReason.ObjectRemoved,
-                                                             ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
-                                                             ConnectAction => AutoSaveReason.WireAdded,
-                                                             DisconnectAction => AutoSaveReason.WireRemoved,
-                                                             PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
-                                                             ObjectActivityAction => AutoSaveReason.ObjectEnabled,
-                                                             ParameterModifierAction => AutoSaveReason.ModifiersChanged,
-                                                             ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
-                                                             _ => AutoSaveReason.ObjectChanged,
-                                                         }));
-                                                         AutoResponse(document.Undo, record.Response);
-                                                     })))
-                                                     from value in IO.lift(() => body(actions)).Flatten().Scoped(environment).Catch(IO<T> (Error error) =>
-                                                                                     closed(record => record.Undo(document)).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
-                                                     from committed in closed(record => {
-                                                         document.Undo.Do(record);
-                                                         toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
-                                                             .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
-                                                                 s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
-                                                                 Modified(target, entry.Value);
-                                                             }));
-                                                     })
-                                                     select value).Uninterruptible());
+        => IO.env.Bind(IO<T> (EnvIO environment) =>
+            (from actions in IO.lift(static () => ActionList.Empty)
+             let close = fun((Action<Record> complete) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
+                 complete(record);
+                 document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | Reason(action)));
+                 AutoResponse(document.Undo, record.Response);
+             })))
+             from value in IO.lift(() => body(actions)).Flatten().Scoped(environment).Catch(IO<T> (Error error) =>
+                 close(record => record.Undo(document)).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
+             from committed in close(record => {
+                 document.Undo.Do(record);
+                 toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
+                     .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
+                         s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
+                         Modified(target, entry.Value);
+                     }));
+             })
+             select value).Uninterruptible());
 
     public static IO<Unit> Assign<T>(Parameter<T> parameter, Tree<T> data, VerbNoun name)
         => Located(parameter).Bind(document => Commit(document, name, actions => IO.lift(() => {
@@ -84,6 +74,19 @@ public static class DocumentEdits {
             .Zip(toSeq(history.UndoActions) + toSeq(history.RedoActions), static (node, action) => (Node: node, Action: action))
             .Strict());
 
+    private static AutoSaveReason Reason(Grasshopper2.Undo.Action action) => action switch {
+        CreateObjectAction => AutoSaveReason.ObjectAdded,
+        DeleteObjectAction => AutoSaveReason.ObjectRemoved,
+        ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
+        ConnectAction => AutoSaveReason.WireAdded,
+        DisconnectAction => AutoSaveReason.WireRemoved,
+        PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
+        ObjectActivityAction => AutoSaveReason.ObjectEnabled,
+        ParameterModifierAction => AutoSaveReason.ModifiersChanged,
+        ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
+        _ => AutoSaveReason.ObjectChanged,
+    };
+
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     private static extern void AutoResponse(History history, Effects response);
 
@@ -96,12 +99,10 @@ public static class DocumentEdits {
     // --- [GRAPHS]
 
     public static IO<Unit> Connect(IParameter source, IParameter target, ActionList actions, int atSource = int.MaxValue, int atTarget = int.MaxValue)
-        => from shared in IO.lift(() => Fault.Unless(source.Document is not null && source.Document == target.Document, RhinoReason.Invalid, (source.Nomen.Name, target.Nomen.Name)))
+        => from shared in IO.lift(() => Fault.Unless(source.Document is { } document && document == target.Document, RhinoReason.Invalid, (source.Nomen.Name, target.Nomen.Name)))
            from held in IO.lift(() => (Source: source.Outputs.IndexOf(target.InstanceId), Target: target.Inputs.IndexOf(source.InstanceId)))
            let whole = held.Source >= 0 && held.Target >= 0
-           let order = (
-               Source: atSource == int.MaxValue && held.Source >= 0 ? held.Source : int.Clamp(atSource, 0, source.Outputs.Count - (held.Source >= 0 ? 1 : 0)),
-               Target: atTarget == int.MaxValue && held.Target >= 0 ? held.Target : int.Clamp(atTarget, 0, target.Inputs.Count - (held.Target >= 0 ? 1 : 0)))
+           let order = (Source: Position(atSource, held.Source, source.Outputs.Count), Target: Position(atTarget, held.Target, target.Inputs.Count))
            from wired in when(!whole || held != order,
                when(whole, IO.lift(() => actions.Add(new DisconnectAction(source, target)))).As()
                >> Products.Accepted(() => Connections.Connect(source, target, order.Source, order.Target, actions))).As()
@@ -152,6 +153,13 @@ public static class DocumentEdits {
                member.UserName = userName;
            }))
            select unit;
+
+    private static int Position(int requested, int current, int count)
+        => (requested, current) switch {
+            (int.MaxValue, >= 0) => current,
+            (_, >= 0) => int.Clamp(requested, 0, count - 1),
+            _ => int.Clamp(requested, 0, count),
+        };
 
     private static IO<Document> Located(IDocumentObject target)
         => IO.lift(() => Conversions.Required(target.Document, subject: target.Nomen.Name));

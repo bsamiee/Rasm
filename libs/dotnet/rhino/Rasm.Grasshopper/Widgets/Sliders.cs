@@ -5,6 +5,8 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.Slider;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.UI.Rows;
 
 namespace Rasm.Grasshopper.Widgets;
 
@@ -14,7 +16,7 @@ internal sealed class WidgetSliders : Responses, IResponsive {
 
     // --- [STATE]
 
-    private sealed record Row(Knob Knob, Slider Slider);
+    private readonly record struct Row(Knob Knob, Slider Slider);
 
     private readonly IO<Seq<Knob>> _knobs;
     private Seq<Row> _rows;
@@ -35,11 +37,13 @@ internal sealed class WidgetSliders : Responses, IResponsive {
     // --- [DRAWING]
 
     public void Paint(Context context, Skin skin, RectangleF box) {
-        _rows = toHashMap(_rows.Map(static row => (row.Knob.At, row.Slider))) switch {
+        _rows = toHashMap(_rows.Map(static row => (row.Knob.At, row))) switch {
             var prior => Session.Run(Numbered, []).Map(held => {
-                Slider slider = prior.Find(held.Knob.At).IfNone(() => new Slider(held.Number) { GripDisplay = GripShape.Knob, Format = "{6}" });
+                bool reused = prior.TryGetValue(held.Knob.At, out Row row);
+                Slider slider = reused ? row.Slider : new(held.Number) { GripDisplay = GripShape.Knob, Format = "{6}" };
                 Conversions.Present(!_captured.Exists(captured => ReferenceEquals(captured.Slider, slider)) && !slider.Limits.EqualsFull(held.Number), held.Number).Iter(slider.SetLimits);
-                slider.CustomFormatting = value => held.Knob.Text(slider.Limits, value);
+                slider.CustomFormatting = reused && string.Equals(row.Knob.Caption, held.Knob.Caption, StringComparison.Ordinal) && row.Knob.Measure == held.Knob.Measure
+                    ? slider.CustomFormatting : value => held.Knob.Text(slider.Limits, value);
                 return new Row(held.Knob, slider);
             }).Strict(),
         };
@@ -71,9 +75,9 @@ internal sealed class WidgetSliders : Responses, IResponsive {
             None: static () => Response.Ignored);
 
     public override Response KeyDown(Eto.Forms.KeyEventArgs e)
-        => _captured.Match(
-            Some: row => e.Key is Eto.Forms.Keys.Escape ? Ended(row, row.Slider.Responder.KeyDown(e), new Edit<double>.Cancel()) : Moved(held => held.Slider.Responder.KeyDown(e)),
-            None: static () => Response.Ignored);
+        => e.Key is Eto.Forms.Keys.Escape
+            ? _captured.Match(row => Ended(row, row.Slider.Responder.KeyDown(e), new Edit<double>.Cancel()), static () => Response.Ignored)
+            : Moved(row => row.Slider.Responder.KeyDown(e));
 
     public override Response KeyUp(Eto.Forms.KeyEventArgs e) => _captured.Match(Some: row => row.Slider.Responder.KeyUp(e), None: static () => Response.Ignored);
 

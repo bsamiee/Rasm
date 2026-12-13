@@ -383,8 +383,7 @@ public:
 protected:
     // --- [NOTIFICATIONS]
 
-    auto AddToDocNotification() -> void override {
-        const scene::Clock::time_point now = scene::Clock::now();
+    auto added(scene::Clock::time_point now) -> void {
         contain([this] {
             const ON_UUID id = this->ModelObjectId();
             const bool owns = binding_->hosted && this->DocumentRuntimeSerialNumber() == binding_->document && (ON_UuidIsNil(binding_->object) || binding_->object == id);
@@ -398,25 +397,25 @@ protected:
         });
         contain([this, now] {
             Base::AddToDocNotification();
-            std::ranges::for_each(std::exchange(pending_drop_, std::nullopt), [&](Pending_drop& pending) {
+            auto pending = std::exchange(pending_drop_, std::nullopt);
+            const auto resolve = [&] {
                 const auto binding = binding_;
                 const auto shown = scene::access_of(binding->display, binding->list);
                 const auto duplicated = [&] {
-                    std::ranges::for_each(shown, [&](const scene::List_access& held) { input::cancel(*held.list, std::move(pending.held), now); });
+                    shown ? input::cancel(*shown->list, std::move(pending->held), now) : void();
                     post(std::bind_front(delete_object, this->DocumentRuntimeSerialNumber(), this->RuntimeSerialNumber()));
                 };
                 const auto dropped = [&] {
-                    std::ranges::for_each(shown, [&](const scene::List_access& held) {
-                        const bool placed = binding->edit([&] { return input::drop(*held.list, std::move(pending.held), now); }).has_value();
-                        std::ranges::for_each(borrowed(placed ? nullptr : held.list.get()), [](scene::List& list) { scene::redraw(list); });
-                    });
+                    const auto placed = binding->edit([&] { return input::drop(*shown->list, std::move(pending->held), now); });
+                    placed ? void() : scene::redraw(*shown->list);
                 };
-                this->ModelObjectId() != pending.source ? duplicated() : dropped();
-            });
+                this->ModelObjectId() != pending->source ? duplicated() : shown ? dropped() : void();
+            };
+            pending ? resolve() : void();
         });
     }
 
-    auto DeleteFromDocNotification() -> void override {
+    auto removed() -> void {
         contain([this] {
             std::ranges::for_each(binding_->hosted && resident_ != 0U ? std::optional{this->IsSelected()} : std::nullopt, [this](int selected) {
                 auto& saved = binding_->selection.emplace(Selection{.selected = selected, .grips = std::nullopt});
@@ -576,6 +575,11 @@ public:
 
     auto UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_Xform&) const -> void override {}
 
+protected:
+    auto AddToDocNotification() -> void override { added(scene::Clock::now()); }
+
+    auto DeleteFromDocNotification() -> void override { removed(); }
+
 private:
     std::reference_wrapper<const ON_ClassId> geometry_;
 
@@ -595,6 +599,10 @@ public:
     ~Defined_phantom_object() override = default;
 
     // --- [DOCUMENT]
+
+    auto AddToDocNotification() -> void override { added(scene::Clock::now()); }
+
+    auto DeleteFromDocNotification() -> void override { removed(); }
 
     static auto insert(CRhinoDoc& document, const std::shared_ptr<Object_binding>& binding, const State& widgets, std::optional<const ON_3dmObjectAttributes&> attributes)
         -> std::expected<ON_UUID, Refusal> {

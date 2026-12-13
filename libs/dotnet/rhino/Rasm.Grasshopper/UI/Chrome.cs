@@ -5,6 +5,9 @@ using Grasshopper2.Extensions;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Persistence;
 using Rasm.Telemetry;
 
 namespace Rasm.Grasshopper.UI;
@@ -15,17 +18,16 @@ public static class Chrome {
 
     // --- [COMMANDS]
 
-    public static Command Run(Nomen nomen, Func<Canvas, IO<Unit>> run, Keys shortcut = Keys.None, Func<Canvas, bool>? enabled = null)
-        => fun((Canvas? canvas) => Optional(canvas).Filter(enabled ?? (static _ => true))) switch {
-            var ready => new Command {
-                MenuText = nomen.Name,
-                ToolTip = nomen.Info,
-                Shortcut = shortcut,
-                DelegatedCommand = new RelayCommand<Canvas>(
-                    canvas => ready(canvas).Iter(held => Shown(nomen, run(held))),
-                    canvas => ready(canvas).IsSome),
-            },
+    public static Command Run(Nomen nomen, Func<Canvas, IO<Unit>> run, Keys shortcut = Keys.None, Func<Canvas, bool>? enabled = null) {
+        return new Command {
+            MenuText = nomen.Name,
+            ToolTip = nomen.Info,
+            Shortcut = shortcut,
+            DelegatedCommand = new RelayCommand<Canvas>(canvas => Ready(canvas).Iter(held => Shown(nomen, run(held))), canvas => Ready(canvas).IsSome),
         };
+
+        Option<Canvas> Ready(Canvas? canvas) => Optional(canvas).Filter(enabled ?? (static _ => true));
+    }
 
     public static CheckCommand Toggle(Nomen nomen, Preference<bool> state)
         => new((sender, _) => Shown(nomen,
@@ -102,11 +104,11 @@ public static class Chrome {
             where !commands.IsEmpty
             select commands).Iter(commands => {
                 args.Menu.AddSeparator();
-                Updated(commands, static (_, relay) => relay.UpdateCanExecute());
                 commands.Iter(command => {
                     command.CommandParameter = canvas;
                     args.Menu.Items.Add(command);
                 });
+                Updated(commands, static (_, relay) => relay.UpdateCanExecute());
             })));
 
     public static IO<Unit> Floating(FlexControl control, FloatingPosition position, Seq<Command> commands)

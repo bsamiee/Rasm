@@ -32,7 +32,7 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
         }
 
         internal static class Preferences {
-            internal static readonly Tier DefaultTier = Tier.Basic;
+            internal static readonly Shape Placeholder = new Shape.Circle(1d);
         }
 
         [SmartEnum<string>(KeyMemberName = "Code")]
@@ -63,7 +63,7 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
 
             internal static int KeylessSmartEnum(Tier tier) => tier switch { var current when current == Tier.Basic => 1, {|#2:var other => 0|} };
 
-            internal static int UserField(Tier tier) => tier switch { var current when current == Preferences.DefaultTier => 1, _ => 0 };
+            internal static int UserField(Shape shape) => shape switch { var current when current == Preferences.Placeholder => 1, _ => 0 };
 
             internal static int KeyedSmartEnum(Channel channel) => channel switch { var current when current == Channel.Email => 1, null => -1, {|#3:{ } => 0|} };
 

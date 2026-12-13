@@ -1,5 +1,6 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
 #include "../shading/primitives.h"
@@ -59,3 +60,5 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
     const float chord_sq = metal::length_squared(curve[2] - curve[0]);
     return kk <= chord_sq * (4.0F / (32767.0F * 32767.0F)) ? metal::length_squared(segment_offset(pos, curve[0], curve[2])) : curved();
 }
+
+#endif

@@ -66,7 +66,8 @@ def findings(
         path.write_text(request.module.CASES[case], encoding="utf-8")
     found = check_sources(folder, tuple(sorted(files.values())), request.module.RULES)
     paths = frozenset(map(str, files.values()))
-    assert tuple(str(error) for error in found if error.filename not in paths) == ()
+    unexpected = tuple(str(error) for error in found if error.filename not in paths)
+    assert not unexpected, unexpected
     return frozendict({case: tuple(error for error in found if error.filename == str(path)) for case, path in files.items()})
 
 

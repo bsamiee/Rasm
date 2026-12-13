@@ -145,7 +145,7 @@ auto cache_digest_of(const Reader& reader, std::uint32_t primitive) -> ON_SHA1_H
     const auto run = [&](rasm_rhino_range range) { std::ranges::for_each(slice(rows.scalars, range), read); };
     const auto place = [&](const rasm_rhino_place& at) { std::ranges::for_each(std::array{at.x, at.y, at.z}, read); };
     sha1.AccumulateUnsigned64(reader.list().defined);
-    sha1.AccumulateUnsigned32(static_cast<std::uint32_t>(row.shape.index()));
+    sha1.AccumulateUnsigned32(primitive);
     std::ranges::for_each(slice(rows.gradients, row.fill), [&](const rasm_rhino_gradient& gradient) {
         place(gradient.from);
         place(gradient.to);

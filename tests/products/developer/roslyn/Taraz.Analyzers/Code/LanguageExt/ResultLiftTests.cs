@@ -100,6 +100,7 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftAnalyzer, 
     public Task IgnoresFactoryInferringArmLambdaLocalOrBindReturnType() => VerifyAnalyzerAsync(
         """
         using System;
+        using System.Linq.Expressions;
         using System.Runtime.CompilerServices;
         using LanguageExt;
         using LanguageExt.Common;
@@ -117,6 +118,7 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftAnalyzer, 
             }
             internal static Fin<int> Inferred(Fin<int> start) => start.Bind(value => Fin.Succ(value + 1));
             internal static string Spelling(int value) => Capture(Fin.Succ(value));
+            internal static Expression<Func<Fin<int>>> Quoted(int value) => () => Fin.Succ(value);
 
             private static string Capture(Fin<int> value, [CallerArgumentExpression(nameof(value))] string expression = "") =>
                 value.IsSucc ? expression : "";

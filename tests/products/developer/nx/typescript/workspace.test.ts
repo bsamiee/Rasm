@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
@@ -11,11 +10,6 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"root","type":"module","workspaces":["libs/*"]}', 'package-lock.json': '' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hashed = (workspace: Workspace, { graph, target, tool }: { readonly graph: ProjectGraph; readonly target: string; readonly tool: string }) =>
-    workspace.planned({ graph: { ...graph, externalNodes: { [`npm:${tool}`]: { type: 'npm', name: `npm:${tool}`, data: { packageName: tool, version: '6.0.0' } } } }, project: 'root', target }).then(({ files }) => files.toSorted());
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -29,8 +23,9 @@ describe('workspace root checks', () => {
         const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
 
         assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
-        const files = await hashed(workspace, { graph, target: 'check--typescript', tool: 'jscpd' });
+        const { files, runtime } = await workspace.planned({ graph, target: 'check--typescript', project: 'root' });
 
+        expect(runtime).toContain('jscpd --version');
         expect(files.includes(file)).toBe(scanned);
     });
 
@@ -55,7 +50,9 @@ describe('workspace root checks', () => {
             })
             .graph(plugin, { knipConfig: '.config/knip.json' });
 
-        await expect(hashed(workspace, { graph, target: 'check--typescript', tool: 'knip' })).resolves.toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
+        const { files } = await workspace.planned({ graph, target: 'check--typescript', project: 'root' });
+
+        expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
     });
 
     it('wires root clean -c cache and mergeable root fix for unowned scripts', async ({ workspace }) => {

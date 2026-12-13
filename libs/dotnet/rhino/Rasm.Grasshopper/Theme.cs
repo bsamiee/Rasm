@@ -9,6 +9,8 @@ using Grasshopper2.Types.Colour;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.TabbedPanel;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Persistence;
 using Rhino;
 
 namespace Rasm.Grasshopper;
@@ -43,7 +45,7 @@ public sealed record GrasshopperTheme(string Name) {
     public IO<Unit> Install
         => from installed in unless(Settings.SandBox,
             from plugIn in IO.lift(static () => Session.PlugIn)
-            from definition in IO.lift(Definition)
+            from definition in IO.lift(() => Definition)
             from described in IO.lift(() => {
                 definition.Author = plugIn.Name;
                 definition.Description = Optional(plugIn.Description).IfNone(plugIn.Name);
@@ -133,16 +135,15 @@ public sealed record GrasshopperTheme(string Name) {
 
     // --- [DERIVATION]
 
-    public static Func<PropertyId, Option<Binding>> Tinted(OpenColor.Family neutral, OpenColor.Family accent)
-        => memo(static () => SkinDefinition.Default) switch {
-            var host => id => SkinProperties.Family(id) is not (PropertyId.Messaging or PropertyId.Icons) && !SkinProperties.Variant(id).HasFlag(PropertyId.Tentative)
-                ? (SkinProperties.Variant(id).HasFlag(PropertyId.Selected) ? accent : neutral) switch {
-                    var tint => Optional(host.Value[id])
-                        .Filter(static binding => !binding.IsInherited && binding.Kind is PropertyType.Colour)
-                        .Map(_ => host.Value.Resolve(id).ToEto() switch {
-                            var source => Binding.Literal(SkinValue.From(new Color(OpenColor.Approximate(tint, source), source.A))),
-                        }),
-                }
-                : None,
+    public static Func<PropertyId, Option<Binding>> Tinted(OpenColor.Family neutral, OpenColor.Family accent) {
+        Memo<SkinDefinition> host = memo(static () => SkinDefinition.Default);
+        return id => {
+            PropertyId variant = SkinProperties.Variant(id);
+            return SkinProperties.Family(id) is PropertyId.Messaging or PropertyId.Icons || variant.HasFlag(PropertyId.Tentative)
+                ? None : Optional(host.Value[id]).Filter(static binding => !binding.IsInherited && binding.Kind is PropertyType.Colour).Map(_ => {
+                    Color source = host.Value.Resolve(id).ToEto();
+                    return Binding.Literal(SkinValue.From(new Color(OpenColor.Approximate(variant.HasFlag(PropertyId.Selected) ? accent : neutral, source), source.A)));
+                });
         };
+    }
 }

@@ -7,6 +7,7 @@ using Microsoft.Build.FileSystem;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Graph;
 using NuGet.Configuration;
+using NuGet.Packaging.Core;
 using NuGet.ProjectModel;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -336,7 +337,12 @@ internal static partial class Workspace {
                 [.. Held(imports
                         .Append(content)
                         .Append(Items(Seq("Compile", "AdditionalFiles", "PotentialEditorConfigFiles", "GlobalAnalyzerConfigFiles", "UpToDateCheckInput")))
-                        .Append(from instance in instances from target in toSeq(instance.Targets.Values) from input in toSeq(instance.ExpandString(ThisFile.Replace(target.Inputs, reference => ProjectCollection.Escape(definition(target.FullPath).ExpandString(reference.Value)))).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) select Path.GetFullPath(Path.Combine(instance.Directory, input))))
+                        .Append(from instance in instances
+                                from target in toSeq(instance.Targets.Values)
+                                let escaped = target.Inputs.Replace("%", ProjectCollection.Escape("%"), StringComparison.Ordinal)
+                                let inputs = instance.ExpandString(ThisFile.Replace(escaped, reference => ProjectCollection.Escape(ProjectCollection.Escape(definition(target.FullPath).ExpandString(reference.Value)))))
+                                from input in toSeq(inputs.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                                select Path.GetFullPath(ProjectCollection.Unescape(input), instance.Directory)))
                     .Append(held.Loaded)
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
@@ -347,8 +353,13 @@ internal static partial class Workspace {
                     .Bind(static target => toSeq(target.Dependencies))
                     .Filter(static dependency => dependency.Type is not PackageDependencyType.Project)
                     .AsEnumerable()
-                    .DistinctBy(static dependency => (dependency.Id, dependency.ResolvedVersion))
-                    .Select(static dependency => new Package(dependency.Id, dependency.ResolvedVersion.ToNormalizedString(), dependency.ContentHash, dependency.Type is PackageDependencyType.Direct, [.. dependency.Dependencies.Select(static held => held.Id)]))],
+                    .GroupBy(static dependency => new PackageIdentity(dependency.Id, dependency.ResolvedVersion), PackageIdentityComparer.Default)
+                    .Select(static dependencies => new Package(
+                        dependencies.Key.Id,
+                        dependencies.Key.Version.ToNormalizedString(),
+                        dependencies.First().ContentHash,
+                        dependencies.Any(static dependency => dependency.Type is PackageDependencyType.Direct),
+                        [.. dependencies.SelectMany(static dependency => dependency.Dependencies).Select(static held => held.Id).Distinct(StringComparer.OrdinalIgnoreCase)]))],
                 [.. locks.Map(locked => Relative(root, locked))],
                 [.. instances
                     .Bind(static instance => toSeq(instance.ImportPaths).Filter(import => Under(import, Extensions(instance))))

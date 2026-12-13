@@ -33,7 +33,8 @@ public sealed class CatchAllArmCodeFix() : RuleCodeFix(new Fix(
                 : (previous.Type ?? previous.ConvertedType) switch {
                     ITypeSymbol type and ({ CanBeReferencedByName: true } or IArrayTypeSymbol or IDynamicTypeSymbol or IPointerTypeSymbol or IFunctionPointerTypeSymbol) =>
                         SyntaxFactory.CastExpression(Punctuation(SyntaxKind.OpenParenToken), TypeExpression(generator, type),
-                            Punctuation(SyntaxKind.CloseParenToken), SyntaxFactory.ParenthesizedExpression(kept.WithoutTrivia()))
+                            Punctuation(SyntaxKind.CloseParenToken), SyntaxFactory.ParenthesizedExpression(
+                                Punctuation(SyntaxKind.OpenParenToken), kept.WithoutTrivia(), Punctuation(SyntaxKind.CloseParenToken)))
                         .WithTriviaFrom(kept),
                     _ => current,
                 };

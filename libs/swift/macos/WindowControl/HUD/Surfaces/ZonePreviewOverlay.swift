@@ -113,13 +113,7 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     public init() {}
 
     mutating func clamp() {
-        borderWidth = borderWidth.isFinite ? max(0, borderWidth) : 0
-        glowRadius = glowRadius.isFinite ? max(0, glowRadius) : 0
-        morphK = morphK.isFinite ? max(0, morphK) : 0
-        shadowFeather = shadowFeather.isFinite ? max(0, shadowFeather) : 0
-        hdrBoost = hdrBoost.isFinite ? max(0, hdrBoost) : 0
-        glassRimIntensity = glassRimIntensity.isFinite ? max(0, glassRimIntensity) : 0
-        padding = padding.isFinite ? max(0, padding) : 0
+        (borderWidth, glowRadius, morphK, shadowFeather, hdrBoost, glassRimIntensity, padding) = clampedHUDMetrics(borderWidth, glowRadius, morphK, shadowFeather, hdrBoost, glassRimIntensity, padding)
     }
 }
 

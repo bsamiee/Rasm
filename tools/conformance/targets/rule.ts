@@ -73,7 +73,7 @@ const rule = createConformanceRule({
         const declaredTargets = nodes.flatMap(({ name, data: { root } }) =>
             TARGET_SOURCES.flatMap(({ filename, prefix, decode }) => {
                 const file = joinPathFragments(root, filename);
-                return Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(
+                return Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
                     Option.flatMap((text) => Result.getSuccess(Result.try((): unknown => parseJson(text)))),
                     Option.flatMap(decode),
                     Option.map((declared) => Record.collect(declared, (targetName, configuration) => ({ name, file, prefix, targetName, configuration }))),

@@ -192,14 +192,9 @@ public struct WindowProxyStyle: Codable, Equatable, Sendable {
     }
 
     mutating func clamp() {
-        shadowFeather = shadowFeather.isFinite ? max(0, shadowFeather) : 0
-        rimWidth = rimWidth.isFinite ? max(0, rimWidth) : 0
-        hdrBoost = hdrBoost.isFinite ? max(0, hdrBoost) : 0
-        burnEmberWidth = burnEmberWidth.isFinite ? max(0, burnEmberWidth) : 0
-        pixelBlockSize = pixelBlockSize.isFinite ? max(1, pixelBlockSize) : 1
-        edgePeekExtent = edgePeekExtent.isFinite ? max(0, edgePeekExtent) : 0
-        feather = feather.isFinite ? max(0, feather) : 0
-        shadowPad = shadowPad.isFinite ? max(0, shadowPad) : 0
+        (shadowFeather, rimWidth, hdrBoost, burnEmberWidth, edgePeekExtent, feather, shadowPad) = clampedHUDMetrics(
+            shadowFeather, rimWidth, hdrBoost, burnEmberWidth, edgePeekExtent, feather, shadowPad)
+        pixelBlockSize = clampedHUDMetrics(pixelBlockSize, minimum: 1)
     }
 }
 
@@ -516,6 +511,10 @@ extension RenderingError.Reason {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+func clampedHUDMetrics<each Metric: FloatingPoint>(_ values: repeat each Metric, minimum: Int = 0) -> (repeat each Metric) {
+    (repeat max((each Metric)(minimum), (each values).isFinite ? each values : -.infinity))
+}
 
 extension PassGraph {
     @MainActor mutating func hudPass(_ passes: [HUDPass], viewport: HUDOverlayViewport, target: any MTLTexture, loadAction: MTLLoadAction = .clear, onEncoded: () -> Void = {}) throws(RenderingError) {

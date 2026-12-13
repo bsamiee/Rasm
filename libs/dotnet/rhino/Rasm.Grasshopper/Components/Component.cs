@@ -27,6 +27,7 @@ using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Widgets;
 using Rhino;
+using static UnitsNet.Length;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -69,7 +70,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     public Guid CustomIoId => DataTypes.IoId(typeof(TSelf));
 
-    public IEnumerable<Guid> SupportedPins => _ports.ToSeq().Bind(static ports => toSeq(ports.SupportedPins));
+    public IEnumerable<Guid> SupportedPins => _ports.Match<IEnumerable<Guid>>(static ports => ports.SupportedPins, static () => []);
 
     // --- [TOPOLOGY]
 
@@ -89,7 +90,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     // --- [DISPLAY]
 
-    private Seq<IWidgetDisplay> Widgets => _ports.ToSeq().Bind(static ports => ports.Widgets);
+    private Seq<IWidgetDisplay> Widgets => _ports.Match(static ports => ports.Widgets, static () => Seq<IWidgetDisplay>());
 
     public sealed override bool DisplayCapable => base.DisplayCapable || !Widgets.IsEmpty;
 
@@ -227,7 +228,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     public Func<IDataAccess, Fin<UnitsNet.Length>> Length(Parameter<double> parameter, Option<double> initial = default, Option<Modularity> modularity = default) {
         Func<IDataAccess, Fin<double>> read = Item(parameter, initial, modularity);
         Func<IDataAccess, double> scale = Units(UnitSystem.Meters);
-        return access => read(access).Map(value => UnitsNet.Length.FromMeters(Quantities.Exact(value / scale(access))));
+        return access => read(access).Map(value => FromMeters(Quantities.Exact(value / scale(access))));
     }
 
     private Func<IDataAccess, Fin<TOut>> Read<TOut>(IParameter bound, Func<IDataAccess, int, Fin<TOut>> get)
@@ -339,10 +340,11 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     public Func<T> Setting<T>(GrasshopperIO.Name key, T fallback, Nomen nomen, Seq<T> choices = default) where T : notnull {
         Preference<T> preference = GrasshopperPreferences.Object(Owner, key, fallback, nomen);
         Func<T> read = () => Session.Run(preference.Read, fallback);
-        Rows = Rows.Add(() => (read(), choices.IsEmpty && typeof(T).IsEnum ? toSeq((T[])Enum.GetValues(typeof(T))) : choices) switch {
-            (bool state, _) => Some<BarItem>(new RadioToggle(icon: null, nomen, state, value => Written(preference, (T)(object)value))),
-            (var current, { IsEmpty: false } offered) => Some<BarItem>(Choice(preference, current, nomen, offered)),
-            (var current, _) => Typed(preference, current, nomen)
+        Seq<T> offered = choices.IsEmpty && typeof(T).IsEnum ? toSeq((T[])Enum.GetValues(typeof(T))) : choices;
+        Rows = Rows.Add(() => read() switch {
+            bool state => Some<BarItem>(new RadioToggle(icon: null, nomen, state, value => Written(preference, (T)(object)value))),
+            var current when !offered.IsEmpty => Some<BarItem>(Choice(preference, current, nomen, offered)),
+            var current => Typed(preference, current, nomen)
                 || Session.Run(IO.fail<Option<BarItem>>(Fault.Of(RhinoReason.Declined, typeof(T))), None),
         });
         return read;

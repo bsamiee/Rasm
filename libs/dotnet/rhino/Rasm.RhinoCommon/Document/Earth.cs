@@ -2,9 +2,10 @@ using Rasm.RhinoCommon.Document.Units;
 using Rhino;
 using Rhino.DocObjects;
 
+namespace Rasm.RhinoCommon.Document;
+
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.Document;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record GeoCoordinate {

@@ -189,9 +189,8 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
                 const arabicText = 'سلام بسلام';
                 const { Tatweel, Stretched } = ParagraphStyle.fields.kashida.schema.cases;
                 const character = CharacterStyle.make({ size: 20, language: Option.some('ar') });
-                const paragraphs = yield* Effect.forEach(
-                    [Tatweel, Stretched],
-                    ({ make }) => makeParagraph(arabicText, arabicFace, {
+                const paragraphs = yield* Effect.forEach([Tatweel, Stretched], ({ make }) =>
+                    makeParagraph(arabicText, arabicFace, {
                         paragraph: ParagraphStyle.make({
                             direction: Option.some('RTL'),
                             alignment: { _tag: 'Justified', last: 'justified', single: 'justified' },

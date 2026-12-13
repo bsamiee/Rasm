@@ -52,9 +52,26 @@ struct Cell_frame {
     unsigned int pipeline;
     unsigned int detached;
     unsigned int host;
+
+    static auto resolve(const CRhinoDisplayPipeline& pipeline, unsigned int serial) -> unsigned int {
+        return composed && composed->detached == serial && composed->pipeline == pipeline.RuntimeSerialNumber() ? composed->host : serial;
+    }
+
+    static auto preserve(const CRhinoDisplayPipeline& pipeline) {
+        const auto before = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
+        const auto enclosing = resolve(pipeline, before);
+        // A detached draw advances the SDK serial inside the enclosing host frame.
+        return boost::scope::make_scope_exit([id = pipeline.RuntimeSerialNumber(), before, enclosing] noexcept {
+            const auto after = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
+            composed = after != before ? std::optional{Cell_frame{.pipeline = id, .detached = after, .host = enclosing}} : composed;
+        });
+    }
+
+private:
+    static thread_local std::optional<Cell_frame> composed;
 };
 
-thread_local std::optional<Cell_frame> composed_frame;
+constinit thread_local std::optional<Cell_frame> Cell_frame::composed{};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -181,13 +198,7 @@ auto draw_offscreen_cell(CRhinoDisplayPipeline& host, ON_Viewport projection, co
         transparent.m_bUseDocumentGrid = transparent.m_bDrawGrid = transparent.m_bDrawAxes = transparent.m_bDrawWorldAxes = false;
         detached.SetFrameSize(local.Width(), local.Height());
         engine.FlushAll();
-        const auto before = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
-        const auto enclosing = frame_serial(host);
-        // SDK advances the shared frame serial when this detached pass draws inside the host frame
-        const boost::scope::scope_exit preserve_frame{[&host, before, enclosing] noexcept {
-            const auto after = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
-            composed_frame = after != before ? std::optional{Cell_frame{.pipeline = host.RuntimeSerialNumber(), .detached = after, .host = enclosing}} : composed_frame;
-        }};
+        const auto preserve_frame = Cell_frame::preserve(host);
         const bool rendered = detached.DrawFrameBuffer(transparent, projection, true, false, 0U);
         return require(rendered && pixels.IsAllocated(), Refusal::declined).transform([&] { with_depth(host, Pass::occluded, [&] { host.DrawBitmap(pixels, port.left, port.top); }); });
     };
@@ -395,10 +406,7 @@ auto selects(Depth depth, double occluded_opacity) noexcept -> bool {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto frame_serial(const CRhinoDisplayPipeline& pipeline) -> unsigned int {
-    const auto serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
-    return composed_frame && composed_frame->detached == serial && composed_frame->pipeline == pipeline.RuntimeSerialNumber() ? composed_frame->host : serial;
-}
+auto frame_serial(const CRhinoDisplayPipeline& pipeline) -> unsigned int { return Cell_frame::resolve(pipeline, CRhinoDisplayPipeline::DrawFrameBufferSerialNumber()); }
 
 auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rasm_rhino_range {
     return selection.parts.value_or(rasm_rhino_range{.first = 0U, .count = static_cast<std::uint32_t>(list.rows->parts.size())});

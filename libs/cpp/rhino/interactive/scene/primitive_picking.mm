@@ -26,7 +26,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Mesh_pick : int {
+enum class Mesh_pick : std::uint8_t {
     wireframe,
     shaded,
 };

@@ -395,9 +395,9 @@ auto set_cage(rasm_rhino_object object, const rasm_rhino_cage_definition& defini
 
 auto create_control(const rasm_rhino_control_definition& definition, std::span<const rasm_rhino_localizer> localizers) -> std::expected<std::unique_ptr<ON_MorphControl>, Refusal> {
     auto made = std::make_unique<ON_MorphControl>();
-    return shape_control(*made, definition)
-        .and_then([&] { return try_for_each(localizers, [&](const rasm_rhino_localizer& row) { return add_localizer(*made, row); }); })
-        .transform([&] { return std::move(made); });
+    return shape_control(*made, definition).and_then([&] { return try_for_each(localizers, [&](const rasm_rhino_localizer& row) { return add_localizer(*made, row); }); }).transform([&] {
+        return std::move(made);
+    });
 }
 
 }

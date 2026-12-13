@@ -5,9 +5,10 @@ using Rhino;
 using Rhino.DocObjects;
 using SuperLinq;
 
+namespace Rasm.RhinoCommon.Document.Tables;
+
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.Document.Tables;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion]

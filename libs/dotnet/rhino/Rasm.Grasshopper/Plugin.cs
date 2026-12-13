@@ -35,7 +35,7 @@ public static class PluginShell {
                     Products.Each(IO.lift(() => PlugInRegistry.Types(assembly)
                                 .Filter(static type => type is { IsAbstract: false, IsVisible: false, ContainsGenericParameters: false }
                                     && type.IsAssignableTo(typeof(IDocumentObject)) && type.GetConstructor(Type.EmptyTypes) is not null)
-                                .Filter(type => !ObjectProxies.RegisterObject(type, host))
+                                .Filter(type => !Registered(type, host))
                                 .Strict())
                             .Bind(static declined => IO.lift(Fault.Unless(declined.IsEmpty, RhinoReason.Declined, declined)))
                             .Cons(definition.Grasshopper))
@@ -43,4 +43,10 @@ public static class PluginShell {
                     CancellationToken.None))
                 .ThrowIfFail(),
             Optional(AbstractIcon.FromResource(IconResource.Mark, assembly)).IfNone(() => StandardIcons.LetterDisc(host.Name)));
+
+    private static bool Registered(Type type, Plugin host)
+        => GrasshopperIO.IO.ValidateIStorable(type, out _)
+        && GrasshopperIO.IO.TryGetIoId(type, out Guid id)
+        && (GrasshopperIO.IO.RegisterRestorableType(type, id) || GrasshopperIO.IO.ResolveType(id) == type)
+        && ObjectProxies.RegisterObject(type, host);
 }

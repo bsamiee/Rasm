@@ -572,9 +572,8 @@ const plugin = Plugin({
                                 Option.map(({ pattern, ignore = [] }) => ({
                                     tool: 'jscpd' as const,
                                     options: { jscpd: { config } },
-                                    inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((ignored) => posix.join('!{workspaceRoot}', ignored)), NxWorkspace.fileset(config), { externalDependencies: ['jscpd'] }],
-                                    help: help('jscpd', '--min-lines', '5'),
-                                    installed: Array.fromNullishOr(NxWorkspace.findManifest('jscpd', base)),
+                                    inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((ignored) => posix.join('!{workspaceRoot}', ignored)), NxWorkspace.fileset(config), { runtime: 'jscpd --version' }],
+                                    help: Plugin.help('jscpd --help', '--min-lines', '5'),
                                 })),
                             ),
                         ),
@@ -676,13 +675,7 @@ const plugin = Plugin({
                         ...(context.options.oxlintConfig === undefined ? oxlintManifest.pipe(Option.as(OXLINT_GLOB), Option.toArray) : [context.options.oxlintConfig]),
                         ...(Option.isSome(oxlintManifest) ? [`**/${TSCONFIG}`, SCRIPTS, ...members.map((at) => `!${posix.join(escapeGlob(at), '**')}`)] : []),
                     ]),
-                    installed: Array.dedupe([
-                        ...Option.toArray(jscpd).flatMap(Struct.get('installed')),
-                        ...Option.toArray(knip).flatMap(Struct.get('installed')),
-                        ...Option.toArray(rootProgram).flatMap(Struct.get('installed')),
-                        ...Option.toArray(oxlintManifest),
-                        ...Option.toArray(stylelintData).flatMap(Struct.get('installed')),
-                    ]),
+                    installed: Array.dedupe([...Option.toArray(knip).flatMap(Struct.get('installed')), ...Option.toArray(rootProgram).flatMap(Struct.get('installed')), ...Option.toArray(oxlintManifest), ...Option.toArray(stylelintData).flatMap(Struct.get('installed'))]),
                 };
             }),
             project: Effect.fnUntraced(function* (file: string, root: string) {

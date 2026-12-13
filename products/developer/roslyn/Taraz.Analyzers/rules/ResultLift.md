@@ -15,7 +15,7 @@ Explicit result lift, write the value.
 
 ## [02]-[REFUSES]
 
-Implicit conversions replace `Fin`, `Either`, `Validation`, or `Try` factory calls, case constructions, and arm casts when overloads and arm types hold.
+Implicit conversions replace `Fin`, `Either`, `Validation`, or `Try` factory calls, case constructions, and arm casts when overloads and arm types hold. Keep syntax observed by an expression tree or `CallerArgumentExpression`.
 
 ## [03]-[MESSAGE]
 

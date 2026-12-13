@@ -73,11 +73,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         gen fn leaves<'hir>(root: UseTree<'hir>, root_node: HirId) -> (UseTree<'hir>, HirId, Option<Ident>) {
             let named = |tree: UseTree<'hir>, parent| tree.prefix.segments.iter().rev().map(|segment| segment.ident).find(|ident| ident.name != kw::SelfLower).or(parent);
             let root_name = named(root, None);
-            let UseKind::Nested { items } = root.kind else {
+            let UseKind::Nested { items: children } = root.kind else {
                 yield (root, root_node, root_name);
                 return;
             };
-            let mut pending = items.iter().rev().map(|&(nested, node, _)| (nested, node, root_name)).collect::<Vec<_>>();
+            let mut pending = children.iter().rev().map(|&(nested, node, _)| (nested, node, root_name)).collect::<Vec<_>>();
             while let Some((tree, at, parent)) = pending.pop() {
                 let original = named(tree, parent);
                 match tree.kind {

@@ -10,7 +10,6 @@ public sealed class ActiveDocumentTests : CSharpAnalyzerVerifier<ActiveDocumentA
     [Fact]
     public Task UsesTheCommandDocumentForModelStateEvenInsideAComparison() => VerifyAnalyzerAsync(
         """
-        using System;
         using Rhino;
         using Rhino.Commands;
 

@@ -1,4 +1,5 @@
 using CsCheck;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
 using QuikGraph;
@@ -24,7 +25,7 @@ public sealed class GraphTests {
                 where source != target && wiring.Edges[source, target]
                 select (From: source, To: target)).Strict();
             (WireGraph graph, Seq<Guid> ids) = await RhinoHost.RunAsync((
-                from document in use(static () => Grasshopper2.Doc.Document.NewInertDocument(), static held => IO.lift(held.Close))
+                from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
                 from relays in toSeq(Enumerable.Range(0, wiring.Count)).TraverseM(_ => DocumentEdits.Add(document, new Relay())).As()
                 from wired in wires.TraverseM(wire => DocumentEdits.Connect(relays[wire.From], relays[wire.To], ActionList.Empty)).As()
                 select (WireGraph.Of(document.Objects.Connectivity), relays.Map(static relay => relay.InstanceId).Strict())).Bracket());

@@ -1,7 +1,8 @@
 import { isFunctionNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenCloseParen, TokenType } from '@csstools/css-tokenizer';
-import { Equal, Hash, Option } from 'effect';
+import { Equal, Hash, Match, Option, Predicate } from 'effect';
 import { AtRule, type Container, Declaration, Rule } from 'postcss';
+import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -14,10 +15,23 @@ const SIMPLE_PSEUDOS = new Set([':active', ':checked', ':disabled', ':empty', ':
 const SELECTOR_LIST_PSEUDOS = new Set([':is', ':not', ':where']);
 const COMBINATORS = new Set([' ', '+', '>', '~']);
 const CONTEXTUAL_FUNCTIONS = new Set(['inherit', 'random', 'random-item', 'style']);
+const FUNCTION_CONDITIONS = new Set(['media', 'supports']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declarations = (container: Container) => ((container.nodes ?? []).every((child) => child instanceof Declaration || child.type === 'comment') ? Sheet.declarations(container) : []);
+
+const functionBody = (node: AtRule, conditions: readonly AtRule[] = []): Option.Option<readonly { readonly decl: Declaration; readonly conditions: readonly AtRule[] }[]> =>
+    Option.map(
+        Option.all(
+            (node.nodes ?? [])
+                .filter((child) => child.type !== 'comment')
+                .map((child): ReturnType<typeof functionBody> =>
+                    child instanceof Declaration ? Option.some([{ decl: child, conditions }]) : Option.liftPredicate(child, (held): held is AtRule => held instanceof AtRule && FUNCTION_CONDITIONS.has(held.name.toLowerCase())).pipe(Option.flatMap((condition) => functionBody(condition, [...conditions, condition]))),
+                ),
+        ),
+        (rows) => rows.flat(),
+    );
 
 const valueKey = (nodes: ReturnType<typeof Value.of>, bindings?: ReadonlyMap<number, number>) => {
     const parts = nodes.slice(
@@ -60,30 +74,29 @@ const scopedValue = (nodes: ReturnType<typeof Value.of>, names: ReadonlyMap<stri
 
 const selectorFeatures = (rule: Rule) =>
     Selector.of(rule).ast.pipe(
-        Option.map(Selector.nodes),
-        Option.filter((nodes) =>
-            nodes.every((node) => {
-                const name = node.type === 'pseudo' ? Selector.pseudoName(node) : undefined;
-                const selector = node.type !== 'string' && (!('qualifiedName' in node) || node.qualifiedName('') === '');
-                const attribute = node.type !== 'attribute' || (node.insensitive !== true && node.sensitive !== true);
-                const combinator = node.type !== 'combinator' || COMBINATORS.has(node.value);
-                const pseudo = node.type === 'pseudo' && name !== undefined && (node.nodes.length > 0 ? SELECTOR_LIST_PSEUDOS.has(name) : SIMPLE_PSEUDOS.has(name));
-                return name === undefined ? selector && attribute && combinator : pseudo;
-            }),
-        ),
-        Option.map(
-            (nodes) =>
-                new Set(
-                    nodes
-                        .values()
-                        .filter((node) => node.type === 'pseudo')
-                        .flatMap((pseudo) => {
+        Option.flatMap((ast) =>
+            Option.all(
+                Selector.nodes(ast).map((node) =>
+                    Match.value(node).pipe(
+                        Match.withReturnType<Option.Option<string | undefined>>(),
+                        Match.when(selectorParser.isPseudo, (pseudo) => {
                             const name = Selector.pseudoName(pseudo);
-                            const simpleNot = name === ':not' && pseudo.nodes.length === 1 && pseudo.nodes[0]?.nodes.length === 1 && pseudo.nodes[0].first.type !== 'pseudo';
-                            return !simpleNot && SELECTOR_LIST_PSEUDOS.has(name) ? [name] : [];
+                            const [args] = pseudo.nodes;
+                            const sole = args?.first;
+                            const simpleNot = name === ':not' && pseudo.nodes.length === 1 && args?.nodes.length === 1 && (sole?.type !== 'pseudo' || SIMPLE_PSEUDOS.has(Selector.pseudoName(sole)));
+                            return pseudo.nodes.length === 0 || simpleNot ? Option.liftPredicate(undefined, () => simpleNot || SIMPLE_PSEUDOS.has(name)) : Option.liftPredicate(name, (feature) => SELECTOR_LIST_PSEUDOS.has(feature));
                         }),
+                        Match.orElse((part) => {
+                            const selector = part.type !== 'string' && (!('qualifiedName' in part) || part.qualifiedName('') === '');
+                            const attribute = part.type !== 'attribute' || (part.insensitive !== true && part.sensitive !== true);
+                            const combinator = part.type !== 'combinator' || COMBINATORS.has(part.value);
+                            return Option.liftPredicate(undefined, () => selector && attribute && combinator);
+                        }),
+                    ),
                 ),
+            ),
         ),
+        Option.map((features) => new Set(features.filter(Predicate.isString))),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -103,34 +116,42 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                 .flatMap((node) => Option.toArray(Sheet.signature(node)).map((signature) => ({ signature, node }))),
             ({ signature }) => signature.getName(),
         );
-        const keys = (rule: Rule) => declarations(rule).map((decl) => [Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase()), decl.important === true, valueKey(Value.of(decl))] as const);
+        const keys = (body: readonly Declaration[]) => body.map((decl) => [decl.raws.before?.trim() ?? '', Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase()), decl.important === true, valueKey(Value.of(decl))] as const);
         const bodies = functions
             .values()
             .flatMap((rows) => (rows.length === 1 ? rows : []))
-            .flatMap(({ node, signature }) => {
-                const body = declarations(node);
-                const result = body.find(({ prop }) => prop.toLowerCase() === 'result');
-                const names = new Map(signature.parameters.map((parameter, slot) => [parameter.getName(), slot]));
-                const locals = body.flatMap((decl) => Option.toArray(Sheet.customProperty(decl)).map((name) => ({ name, decl })));
-                const scope = new Map([...names, ...locals.map(({ name }, slot) => [name, names.size + slot] as const)]);
-                const eligible = result !== undefined && body.length === locals.length + 1 && names.size === signature.parameters.length && scope.size === names.size + locals.length && body.every(({ important }) => important !== true);
-                return eligible
-                    ? Option.all({
-                          parameters: Option.all(
-                              signature.parameters.map((parameter) => {
-                                  const type = parameter.getParameterType();
-                                  const value = parameter.getDefaultValue();
-                                  return value === null ? Option.some([type, null] as const) : scopedValue(Value.parse(value), names).pipe(Option.map((fallback) => [type, fallback] as const));
-                              }),
-                          ),
-                          result: scopedValue(Value.of(result), scope),
-                          locals: Option.all(locals.map(({ decl }) => scopedValue(Value.of(decl), scope))),
-                      }).pipe(
-                          Option.map((signatureBody) => ({ node, name: signature.getName(), key: [signature.getReturnType(), signatureBody] as const })),
-                          Option.toArray,
-                      )
-                    : [];
-            });
+            .flatMap(({ node, signature }) =>
+                functionBody(node).pipe(
+                    Option.flatMap((body) => {
+                        const names = new Map(signature.parameters.map((parameter, slot) => [parameter.getName(), slot]));
+                        const declared = [...new Set(body.flatMap(({ decl }) => Option.toArray(Sheet.customProperty(decl))))].filter((name) => !names.has(name));
+                        const scope = new Map([...names, ...declared.map((name, slot) => [name, names.size + slot] as const)]);
+                        const eligible = body.some(({ decl }) => decl.prop.toLowerCase() === 'result');
+                        return eligible
+                            ? Option.all({
+                                  parameters: Option.all(
+                                      signature.parameters.map((parameter) => {
+                                          const type = parameter.getParameterType();
+                                          const value = parameter.getDefaultValue();
+                                          return value === null ? Option.some([type, null] as const) : scopedValue(Value.parse(value), names).pipe(Option.map((fallback) => [type, fallback] as const));
+                                      }),
+                                  ),
+                                  declarations: Option.all(
+                                      body.map(({ decl, conditions }) => {
+                                          const local = Option.flatMap(Sheet.customProperty(decl), (name) => Option.fromUndefinedOr(scope.get(name)));
+                                          const subject = decl.prop.toLowerCase() === 'result' ? Option.some('result' as const) : local;
+                                          return decl.important === true || Boolean(decl.raws.before?.trim())
+                                              ? Option.none()
+                                              : Option.all([subject, scopedValue(Value.of(decl), scope)]).pipe(Option.map(([target, value]) => [target, conditions.map((group) => [group.name.toLowerCase(), valueKey(Value.of(group))]), value] as const));
+                                      }),
+                                  ),
+                              })
+                            : Option.none();
+                    }),
+                    Option.map((signatureBody) => ({ node, name: signature.getName(), key: [signature.getReturnType(), signatureBody] as const })),
+                    Option.toArray,
+                ),
+            );
         return [
             ...sheet.rules
                 .values()
@@ -139,10 +160,12 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                     return prior instanceof Rule && prior.source?.input === node.source?.input ? [[prior, node] as const] : [];
                 })
                 .flatMap(([prior, node]) => {
-                    const prefix = keys(prior);
-                    const body = keys(node);
+                    const current = declarations(node);
+                    const prefix = keys(declarations(prior));
+                    const body = keys(current);
                     const samePrefix = prefix.length > 0 && prefix.every((decl, index) => Equal.equals(decl, body[index]));
-                    const style = samePrefix && Sheet.ancestors(node).every((parent) => parent.type === 'root' || parent instanceof Rule || (parent instanceof AtRule && STYLE_GROUPS.has(parent.name.toLowerCase())));
+                    const rollsBack = samePrefix && current.slice(prefix.length).some((decl) => Value.collect(Value.of(decl), (part) => ({ emit: Option.contains(Value.ident(part), 'revert-rule') || (isFunctionNode(part) && part.getName().startsWith('--')) ? [true] : [] })).length > 0);
+                    const style = samePrefix && !rollsBack && Sheet.ancestors(node).every((parent) => parent.type === 'root' || parent instanceof Rule || (parent instanceof AtRule && STYLE_GROUPS.has(parent.name.toLowerCase())));
                     const compatible = style && Selector.of(prior).canonical !== Selector.of(node).canonical && Option.exists(Option.all([selectorFeatures(prior), selectorFeatures(node)]), ([left, right]) => left.size === right.size && left.isSubsetOf(right));
                     const message = prefix.length === body.length ? 'repeated' : 'repeatedPrefix';
                     return compatible ? [{ node, message, args: [prior.selector], span: { start: 0, end: Selector.of(node).source.length } } as const] : [];

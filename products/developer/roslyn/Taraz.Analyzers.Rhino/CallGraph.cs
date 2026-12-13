@@ -47,7 +47,7 @@ internal sealed class CallGraph(ControlFlow flow, Func<ISymbol, ImmutableArray<I
             IInvocationOperation call when Sourced(call.TargetMethod) && (!call.IsVirtual || call.TargetMethod.IsSealed || call.TargetMethod.ContainingType.IsSealed)
                 => [call.TargetMethod.OriginalDefinition],
             IPropertyReferenceOperation { Property.GetMethod: { } getter } property when Sourced(getter)
-                && ((!getter.IsVirtual && !getter.IsOverride && !getter.IsAbstract) || getter.IsSealed || getter.ContainingType.IsSealed)
+                && FixedDispatch(getter)
                 && (Consumer(property) is not ISimpleAssignmentOperation assignment || assignment.Target != property)
                 => [getter.OriginalDefinition],
             _ => [],

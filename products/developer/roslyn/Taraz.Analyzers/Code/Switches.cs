@@ -19,12 +19,14 @@ public sealed class CatchAllArmAnalyzer() : RuleAnalyzer(Descriptors.s_coveredCa
             && Successor(links[^1]) is { } fallback
             && Unnamed(subject, [.. links.SelectMany(static link => Opened(link.Condition) is (_, var named) ? named : [])]) is { IsEmpty: false } unnamed
             && (links.Length >= 2 || unnamed.Select(static member => member.ConstantValue).Distinct().Count() is 1)
+            && !Projects(fallback, opened)
                 ? [Diagnostic.Create(Descriptors.s_fallbackCatchAll, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))]
                 : []),
         new Rule.Operations<ISwitchExpressionOperation>([OperationKind.SwitchExpression], (switched, _) =>
             Enumerated(switched, compilation) is ( { } subject, var unnamed)
                 ? switched.Arms
                     .Where(static arm => CatchesAll(arm.Pattern, arm.Guard) || (arm is { Guard: null, Pattern: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded).Any()))
+                    .Where(arm => unnamed.IsEmpty || !Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol))
                     .Select(arm => Diagnostic.Create(unnamed.IsEmpty ? Descriptors.s_coveredCatchAll : Descriptors.s_fallbackCatchAll, arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)))
                 : []),
     ];
@@ -70,6 +72,17 @@ public sealed class CatchAllArmAnalyzer() : RuleAnalyzer(Descriptors.s_coveredCa
 
     private static bool Retests(IOperation condition, IOperation opened)
         => Opened(condition) is ( { } held, _) && Same(held.Type, opened.Type) && SameValue(held, opened);
+
+    private static bool Projects(IOperation result, IOperation subject, ISymbol? bound = null)
+        => Stripped(result) switch {
+            IBlockOperation { Operations: [.., IReturnOperation last] } => Projects(last, subject, bound),
+            IReturnOperation { ReturnedValue: { } value } => Projects(value, subject, bound),
+            IInvocationOperation call when !call.TargetMethod.ReturnsVoid =>
+                (call.Instance is { } instance && Projects(instance, subject, bound)) || call.Arguments.Any(argument => Projects(argument.Value, subject, bound)),
+            IObjectCreationOperation made => made.Arguments.Any(argument => Projects(argument.Value, subject, bound)),
+            IConversionOperation conversion => Projects(conversion.Operand, subject, bound),
+            var value => SameValue(value, subject) || Same(Variable(value), bound),
+        };
 
     private static bool SameValue(IOperation? left, IOperation? right)
         => (left, right) switch {

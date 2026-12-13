@@ -31,7 +31,7 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
             [
                 "\(access) let reason: Reason", "\(access) static var errorDomain: Swift::String { errorTag }", "\(access) var errorDescription: Swift::String? { reason.formattedDescription }",
                 "\(access) var recoverySuggestion: Swift::String? { reason.recoverySuggestion }",
-                "\(access) var errorUserInfo: [Swift::String: Any] { Foundation::NSError.userInfo(underlying: reason.underlyingErrors) }", "\(access) init(_ reason: Reason) { self.reason = reason }"
+                "\(access) var errorUserInfo: [Swift::String: Any] { Foundation::NSError.userInfo(underlying: underlyingErrors) }", "\(access) init(_ reason: Reason) { self.reason = reason }"
             ]
         }
     }

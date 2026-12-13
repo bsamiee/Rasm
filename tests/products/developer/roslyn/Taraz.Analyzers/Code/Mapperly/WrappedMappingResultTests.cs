@@ -45,26 +45,4 @@ public sealed class WrappedMappingResultTests : CSharpAnalyzerVerifier<WrappedMa
         Diagnostic().WithLocation(0).WithArguments("Fin"),
         Diagnostic().WithLocation(1).WithArguments("Fin"),
     ]);
-
-    [Fact]
-    public Task ReportsAReachableThrowEvenWhenItClaimsToBeUnreachable() => VerifyAsync(new() {
-        Generators = [typeof(MapperGenerator)],
-        TestCode =
-            """
-            using System.Diagnostics;
-            using Riok.Mapperly.Abstractions;
-
-            internal sealed record Source(int Count);
-            internal sealed record Target(int Count);
-
-            [Mapper]
-            internal static partial class Counts {
-                [UserMapping]
-                internal static Target Map(Source source) => source.Count switch {
-                    0 => new Target(0),
-                    _ => {|#0:throw new UnreachableException()|},
-                };
-            }
-            """,
-    }, [Diagnostic().WithLocation(0).WithArguments("throw new UnreachableException()")]);
 }

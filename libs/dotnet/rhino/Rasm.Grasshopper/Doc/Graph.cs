@@ -120,7 +120,7 @@ public sealed partial class Relationship {
         connectivity.Find(id, out ConnectiveObject? node) && node is ConnectiveGroup group ? toSeq(group.Contents) : Seq<Guid>());
     public static readonly Relationship Groups = new("Containing Groups", static (document, _, id) => toSeq(document.Objects.ContainingGroups(id)).Map(static group => group.InstanceId));
     public static readonly Relationship Type = new("Objects Of Same Type", static (document, _, id) => Kin(document, id, static member => Some(member.GetType())));
-    public static readonly Relationship Plugin = new("Objects Of Same Plug-in", static (document, _, id) => Kin(document, id, static member => Optional(PluginServer.FindPluginForObject(member)).Map(static owner => owner.Id)));
+    public static readonly Relationship Plugin = new("Objects Of Same Plug-in", static (document, _, id) => Kin(document, id, OwnedBy));
 
     public string Noun { get; }
 
@@ -141,6 +141,12 @@ public sealed partial class Relationship {
            from member in toSeq(document.Objects.Forwards)
            where key(member).Exists(owned => EqualityComparer<TKey>.Default.Equals(owned, shared))
            select member.InstanceId;
+
+    private static Option<Guid> OwnedBy(IDocumentObject member) {
+        Type type = member.GetType();
+        return Optional(GrasshopperIO.IO.TryGetIoId(type, out Guid id) && ObjectProxies.FindById(id) is { Type: var registered } proxy && registered == type
+            ? proxy.Plugin : PluginServer.FindPluginForObject(type)).Map(static owner => owner.Id);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -170,13 +176,13 @@ public static class ObjectSelections {
                     }),
                 });
 
-    public static Seq<IDocumentObject> Find(Document document, string pattern)
-        => (pattern.AsSpan().ContainsAny('*', '?') ? pattern : $"*{pattern}*") switch {
-            var wildcard => toSeq(document.Objects.Forwards)
-                .Filter(member => Seq(member.Nomen.Name, member.UserName, member.DisplayName, member.GetType().Name)
-                    .Exists(text => !string.IsNullOrEmpty(text) && text.WildcardMatch(wildcard, StringComparison.OrdinalIgnoreCase)))
-                .Strict(),
-        };
+    public static Seq<IDocumentObject> Find(Document document, string pattern) {
+        string wildcard = pattern.AsSpan().ContainsAny('*', '?') ? pattern : $"*{pattern}*";
+        return toSeq(document.Objects.Forwards)
+            .Filter(member => Matches(member.Nomen.Name) || Matches(member.UserName) || Matches(member.DisplayName) || Matches(member.GetType().Name)).Strict();
+
+        bool Matches(string? name) => !string.IsNullOrEmpty(name) && name.WildcardMatch(wildcard, StringComparison.OrdinalIgnoreCase);
+    }
 
     public static IO<Unit> Search(Canvas canvas)
         => from document in IO.lift(() => canvas.Document)

@@ -51,24 +51,32 @@ private struct JSONDecodingNode: Decodable {
     init(from decoder: any Decoder) throws(DecodingError) {
         let path = decoder.codingPath
         let limits = Self.context
-        value =
+        let container =
             switch path.count - limits.rootDepth {
             case limits.maximumDepth...: throw .dataCorrupted(.init(codingPath: path, debugDescription: "JSON exceeds \(limits.maximumDepth) levels"))
-            default:
-                let container = try DecodingError.converting(at: path) { try decoder.singleValueContainer() }
-                let scalar =
-                    container.decodeNil()
-                    ? JSONValue.null
-                    : try container.decodeIfMatching(Bool.self).map(JSONValue.bool) ?? container.decodeIfMatching(String.self).map(JSONValue.string) ?? Self.number(from: container)
-                switch scalar {
-                case let value?: value
-                case nil:
-                    switch try container.decodeIfMatching([Self].self) {
-                    case let elements?: .array(elements.map(\.value))
-                    case nil: .object(try DecodingError.converting(at: path) { try container.decode([String: Self].self) }.mapValues(\.value))
-                    }
-                }
+            default: try DecodingError.converting(at: path) { try decoder.singleValueContainer() }
             }
+        let scalar = try DecodingError.converting(at: path) {
+            container.decodeNil()
+                ? JSONValue.null : try container.decodeIfMatching(Bool.self).map(JSONValue.bool) ?? container.decodeIfMatching(String.self).map(JSONValue.string) ?? Self.number(from: container)
+        }
+        switch scalar {
+        case let scalar?: value = scalar
+        case nil:
+            let elements: [Self]? =
+                switch Result(catching: { try [Self](from: decoder) }) {
+                case .success(let decoded): decoded
+                case .failure(DecodingError.typeMismatch(_, let context)) where context.isAt(path): nil
+                case .failure(let error): throw .init(from: error, at: path)
+                }
+            do {
+                value =
+                    switch elements {
+                    case let elements?: .array(elements.map(\.value))
+                    case nil: .object(try container.decode([String: Self].self).mapValues(\.value))
+                    }
+            } catch { throw .init(from: error, at: path) }
+        }
     }
 
     private static func number(from container: some SingleValueDecodingContainer) throws(DecodingError) -> JSONValue? {
@@ -96,13 +104,10 @@ private struct JSONDecodingNode: Decodable {
     }
 
     private static func decodeNumeric<Number: Decodable>(_ type: Number.Type, from container: some SingleValueDecodingContainer) throws(DecodingError) -> Number? {
-        let isLocal: (DecodingError.Context) -> Bool = { context in
-            context.codingPath.elementsEqual(container.codingPath, by: { actual, expected in actual.stringValue == expected.stringValue && actual.intValue == expected.intValue })
-        }
-        return switch Result(catching: { () throws(DecodingError) in try DecodingError.converting(at: container.codingPath) { try container.decode(type) } }) {
+        switch Result(catching: { () throws(DecodingError) in try DecodingError.converting(at: container.codingPath) { try container.decode(type) } }) {
         case .success(let value): value
-        case .failure(.typeMismatch(_, let context)) where isLocal(context): nil
-        case .failure(.dataCorrupted(let context)) where isLocal(context): nil
+        case .failure(.typeMismatch(_, let context)) where context.isAt(container.codingPath): nil
+        case .failure(.dataCorrupted(let context)) where context.isAt(container.codingPath): nil
         case .failure(let error): throw error
         }
     }

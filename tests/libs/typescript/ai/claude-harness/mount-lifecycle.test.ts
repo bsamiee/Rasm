@@ -25,8 +25,7 @@ const driver = ($: EngineInterface = HarnessFixture.host()) => {
         input: Frozen<Args<N>>,
         { core, plugin = 'engine' }: { readonly core: (e: Frozen<Args<N>>) => EventResult<N> | Promise<EventResult<N>>; readonly plugin?: string },
     ) => {
-        type Continue = (e: Frozen<Args<N>>) => Promise<unknown>;
-        const chain = (hooks.get(event) ?? []).reduceRight<Continue>(
+        const chain = (hooks.get(event) ?? []).reduceRight<(e: Frozen<Args<N>>) => Promise<unknown>>(
             (next, entry) => (e) => {
                 const matched =
                     Predicate.isReadonlyObject(entry.matcher) &&

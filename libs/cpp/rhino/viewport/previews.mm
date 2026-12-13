@@ -16,7 +16,8 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto draw_preview(void* pipeline, const void* geometry, rasm_rhino_color color, std::invocable auto prepare, auto draw) noexcept -> rasm_rhino_status {
+auto draw_preview(std::optional<CRhinoDisplayPipeline&> pipeline, std::optional<const ON_Geometry&> geometry, rasm_rhino_color color, std::invocable auto prepare, auto draw) noexcept
+    -> rasm_rhino_status {
     return boundary(
         [&](CRhinoDisplayPipeline& target, const ON_Geometry& subject) {
             const ON_Color tint = color_of(color);
@@ -26,8 +27,8 @@ auto draw_preview(void* pipeline, const void* geometry, rasm_rhino_color color, 
                 });
             });
         },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
-        borrowed(static_cast<const ON_Geometry*>(geometry)));
+        pipeline,
+        geometry);
 }
 
 }
@@ -36,8 +37,8 @@ auto draw_preview(void* pipeline, const void* geometry, rasm_rhino_color color, 
 
 extern "C" rasm_rhino_status rasm_rhino_zebra_preview_draw(void* pipeline, const void* geometry, rasm_rhino_zebra_preview settings, rasm_rhino_color color) noexcept {
     return draw_preview(
-        pipeline,
-        geometry,
+        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        borrowed(static_cast<const ON_Geometry*>(geometry)),
         color,
         [settings] {
             CRhinoZebraAnalysisSettings zebra = CRhinoZebraAnalysisSettings::Default;
@@ -53,8 +54,8 @@ extern "C" rasm_rhino_status rasm_rhino_zebra_preview_draw(void* pipeline, const
 
 extern "C" rasm_rhino_status rasm_rhino_curvature_preview_draw(void* pipeline, const void* geometry, rasm_rhino_curvature_preview settings, rasm_rhino_color color) noexcept {
     return draw_preview(
-        pipeline,
-        geometry,
+        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        borrowed(static_cast<const ON_Geometry*>(geometry)),
         color,
         [settings] {
             CRhinoCurvatureAnalysisSettings curvature = CRhinoCurvatureAnalysisSettings::Default;
@@ -74,8 +75,8 @@ extern "C" rasm_rhino_status rasm_rhino_curvature_preview_draw(void* pipeline, c
 
 extern "C" rasm_rhino_status rasm_rhino_draft_angle_preview_draw(void* pipeline, const void* geometry, rasm_rhino_draft_angle_preview settings, rasm_rhino_color color) noexcept {
     return draw_preview(
-        pipeline,
-        geometry,
+        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        borrowed(static_cast<const ON_Geometry*>(geometry)),
         color,
         [settings] {
             CRhinoDraftAngleAnalysisSettings draft = CRhinoDraftAngleAnalysisSettings::Default;

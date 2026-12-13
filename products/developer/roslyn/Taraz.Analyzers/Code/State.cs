@@ -246,8 +246,11 @@ public sealed class RetriedEffectAnalyzer() : RuleAnalyzer(Descriptors.s_retried
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         Mutations mutations = Mutations.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        ControlFlow flow = ControlFlow.For(compilation);
         INamedTypeSymbol? unit = LanguageExtTypes.For(compilation).Unit;
         INamedTypeSymbol? task = types.Resolved(typeof(Task));
+        INamedTypeSymbol? parsable = types.GetOrCreateTypeByMetadataName("System.IParsable`1");
+        IAssemblySymbol primitives = compilation.GetSpecialType(SpecialType.System_Int32).ContainingAssembly;
         INamedTypeSymbol? imported = types.GetOrCreateTypeByMetadataName("System.Runtime.InteropServices.LibraryImportAttribute");
         ImmutableArray<INamedTypeSymbol> disposables = [compilation.GetSpecialType(SpecialType.System_IDisposable), .. types.Present("System.IAsyncDisposable")];
         bool Disposable(ITypeSymbol? type) => type is not null && !Bases(type).Contains(task, SymbolEqualityComparer.Default) && disposables.Any(face => type.AllInterfaces.Contains(face, SymbolEqualityComparer.Default) || SymbolEqualityComparer.Default.Equals(type, face));
@@ -267,43 +270,67 @@ public sealed class RetriedEffectAnalyzer() : RuleAnalyzer(Descriptors.s_retried
                 var held => Variable(held) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and { } variable
                     && Containers(variable).Skip(1).Any(scope => Same(scope, owner)),
             });
-        bool Effect(IOperation step, ISymbol owner)
+        bool Effect(IOperation step, ISymbol owner, CancellationToken token)
             => step switch {
-                IExpressionStatementOperation { Operation: IInvocationOperation call } => !Owned(call.TargetMethod.IsExtensionMethod ? Receiver(call) : call.Instance, owner),
+                IExpressionStatementOperation { Operation: IInvocationOperation call } =>
+                    !LocalParse(call, owner) && Outside(call.TargetMethod.IsExtensionMethod ? Receiver(call) : call.Instance, owner, token),
                 IExpressionStatementOperation { Operation: IAssignmentOperation assignment } => !Owned(assignment.Target, owner),
                 IExpressionStatementOperation { Operation: IIncrementOrDecrementOperation changed } => !Owned(changed.Target, owner),
                 IAssignmentOperation { Parent: not (IExpressionStatementOperation or IObjectOrCollectionInitializerOperation) } assignment => !Owned(assignment.Target, owner),
                 IVariableDeclaratorOperation { Initializer.Value: var value, Symbol: var declared } => Stripped(value) is IInvocationOperation or IAwaitOperation && (declared.Name is "_" || Same(declared.Type, unit)),
                 _ => false,
             };
+        bool LocalParse(IInvocationOperation call, ISymbol owner)
+            => call.TargetMethod is { IsStatic: true, Name: nameof(int.TryParse), ContainingType: var type }
+            && Same(type.ContainingAssembly, primitives) && type.AllInterfaces.Any(contract => Same(contract, parsable))
+            && call.Arguments is [_, { Parameter.RefKind: RefKind.Out, Value: var assigned }] && Owned(assigned, owner);
+        bool Outside(IOperation? receiver, ISymbol owner, CancellationToken token)
+            => !Owned(receiver, owner) || (receiver is not null && flow.Origins(ControlFlow.At(receiver), token).Any(origin => origin.Operation switch {
+                IFieldReferenceOperation or IPropertyReferenceOperation => true,
+                ILocalReferenceOperation or IParameterReferenceOperation => !Owned(origin.Operation, owner),
+                _ => false,
+            }));
         static IEnumerable<IOperation> Run(IOperation value)
             => value.ChildOperations.Where(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).SelectMany(Run).Prepend(value);
-        static IEnumerable<(IOperation Body, ISymbol Owner)> Declarations(IMethodSymbol method, SemanticModel model)
-            => method.DeclaringSyntaxReferences.Where(reference => reference.SyntaxTree == model.SyntaxTree).Select(reference => model.GetOperation(reference.GetSyntax())).OfType<IOperation>()
-                .Select(body => (body, (ISymbol)method));
-        static IEnumerable<(IOperation Body, ISymbol Owner)> Bodies(IOperation value, SemanticModel model)
-            => (Stripped(value) switch {
-                IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } => [(function.Body, function.Symbol)],
-                IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var method } } => Declarations(method, model),
-                _ => [],
-            }).SelectMany(root => Run(root.Body).OfType<IInvocationOperation>().SelectMany(called => Declarations(called.TargetMethod, model)).Prepend(root));
+        static IEnumerable<(IOperation Body, ISymbol Owner)> Declarations(ISymbol method, IOperation scope, Func<ISymbol, ImmutableArray<IOperation>> bodies)
+            => method is IMethodSymbol { MethodKind: MethodKind.LocalFunction or MethodKind.AnonymousFunction }
+                ? from function in Root(scope).DescendantsAndSelf()
+                  from body in function switch {
+                      ILocalFunctionOperation local when Same(local.Symbol, method) && local.Body is { } owned => [owned],
+                      IAnonymousFunctionOperation anonymous when Same(anonymous.Symbol, method) => [anonymous.Body],
+                      _ => Array.Empty<IBlockOperation>(),
+                  }
+                  select ((IOperation)body, method)
+                : bodies(method).Select(body => (body, method.OriginalDefinition));
         static bool Contingent(IArgumentOperation argument)
             => argument.Parent is IInvocationOperation { TargetMethod: var method }
             && (method.ReturnType.SpecialType is SpecialType.System_Boolean || SymbolEqualityComparer.Default.Equals(method.ReturnType, argument.Parameter?.Type) || method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate));
-        IEnumerable<IOperation> Retried(IArgumentOperation argument, SemanticModel model)
-            => Stripped(argument.Value) switch {
-                IDelegateCreationOperation => Bodies(argument.Value, model).SelectMany(body => Run(body.Body).Where(step => Effect(step, body.Owner) || Creates(step))),
+        IEnumerable<IOperation> Retried(IArgumentOperation argument, Func<ISymbol, ImmutableArray<IOperation>> bodies, CancellationToken token)
+            => argument.Parameter?.Type.TypeKind switch {
+                TypeKind.Delegate => ControlFlow.Trace(
+                    flow.Targets(ControlFlow.At(argument.Value), token).SelectMany(target => Declarations(target, argument, bodies)),
+                    root => {
+                        ImmutableArray<IOperation> steps = [.. Run(root.Body)];
+                        return (steps.OfType<IInvocationOperation>().Where(static call => FixedDispatch(call.TargetMethod))
+                            .SelectMany(call => Declarations(call.TargetMethod, call, bodies)),
+                            steps.Where(step => Effect(step, root.Owner, token) || Creates(step)));
+                    }, depthFirst: false, token),
                 _ when Contingent(argument) => Run(argument.Value).Where(Creates),
                 _ => [],
             };
-        return [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.ObjectCreation], (operation, _) =>
-            operation.SemanticModel is { } model && Target(operation) is { } called
+        return [new Rule.Census<(IArgumentOperation Argument, ISymbol Called)>(
+            [OperationKind.Invocation, OperationKind.ObjectCreation], (operation, _) =>
+            Target(operation) is { } called
                 ? (from argument in (operation switch {
-                           IInvocationOperation call when mutations.Transition(call) is not null => call.Arguments.Where(static argument => Stripped(argument.Value) is IDelegateCreationOperation),
+                           IInvocationOperation call when mutations.Transition(call) is not null => call.Arguments.Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate),
                            _ => [],
                        }).Concat(mutations.Factories(operation)).Distinct()
-                   from found in Retried(argument, model).Take(1)
-                   select Diagnostic.Create(Descriptors.s_retriedEffect, argument.Syntax.GetLocation(), Label(called), found.Syntax))
-                : [])];
+                   select (called.OriginalDefinition, (argument, called)))
+                : [],
+            static _ => [],
+            (ledger, end) =>
+                from candidate in ledger.Seen.Values.SelectMany(static held => held)
+                from found in Retried(candidate.Argument, ledger.Bodies, end.CancellationToken).Take(1)
+                select Diagnostic.Create(Descriptors.s_retriedEffect, candidate.Argument.Syntax.GetLocation(), Label(candidate.Called), found.Syntax))];
     }
 }

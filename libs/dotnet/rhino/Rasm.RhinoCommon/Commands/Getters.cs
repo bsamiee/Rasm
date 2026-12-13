@@ -10,9 +10,10 @@ using Rhino.DocObjects;
 using Rhino.Input;
 using Rhino.Input.Custom;
 
+namespace Rasm.RhinoCommon.Commands;
+
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.Commands;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane);

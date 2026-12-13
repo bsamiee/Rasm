@@ -75,8 +75,9 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateAn
         """);
 
     [Fact]
-    public Task IgnoresCatchOverDeferredIOOrAlwaysTruePredicate() => VerifyAnalyzerAsync(
+    public Task KeepsCatchWhenTheEffectHasNoEligibleFailureOrThePredicateAlwaysMatches() => VerifyAnalyzerAsync(
         """
+        using System;
         using LanguageExt;
         using LanguageExt.Common;
 
@@ -90,14 +91,6 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateAn
                 return supplied.Catch(static _ => false, static _ => IO.pure(0));
             }
         }
-        """);
-
-    [Fact]
-    public Task IgnoresCatchOverWrappedConvertedOrRecoveredFailure() => VerifyAnalyzerAsync(
-        """
-        using System;
-        using LanguageExt;
-        using LanguageExt.Common;
 
         internal static class DeferredWrappers {
             internal static IO<int> Uninterruptible(Error failure) => IO.fail<int>(failure).Uninterruptible().Catch(static _ => false, static _ => IO.pure(0));
@@ -111,95 +104,56 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateAn
         """);
 
     [Fact]
-    public Task RewritesCatchOnlyWhereFailureAssignmentReachesIt() => VerifyCodeFixAsync(
-        """
-        using LanguageExt;
-        using LanguageExt.Common;
-        using LanguageExt.Traits;
-        using static LanguageExt.Prelude;
+    public Task RewritesCatchOnlyWhereFailureAssignmentReachesIt() {
+        static string Source(string looped, string finalized) => $$"""
+            using LanguageExt;
+            using LanguageExt.Common;
+            using LanguageExt.Traits;
+            using static LanguageExt.Prelude;
 
-        internal static class ReachingFailures {
-            internal static IO<int> LaterWrite(Error failure) {
-                IO<int> supplied = IO.pure(1);
-                IO<int> first = supplied.Catch(static _ => false, static _ => IO.pure(0));
-                supplied = IO.fail<int>(failure);
-                return first;
-            }
-            internal static IO<int> Disjoint(Error failure, bool failed) {
-                IO<int> supplied = IO.pure(1);
-                if (failed) {
+            internal static class ReachingFailures {
+                internal static IO<int> LaterWrite(Error failure) {
+                    IO<int> supplied = IO.pure(1);
+                    IO<int> first = supplied.Catch(static _ => false, static _ => IO.pure(0));
                     supplied = IO.fail<int>(failure);
-                    return supplied;
+                    return first;
                 }
-                return supplied.Catch(static _ => false, static _ => IO.pure(0));
-            }
-            internal static IO<int> Looped(Error failure, bool failed) {
-                IO<int> supplied = IO.pure(1);
-                while (failed) {
-                    supplied = IO.fail<int>(failure);
-                    failed = false;
+                internal static IO<int> Disjoint(Error failure, bool failed) {
+                    IO<int> supplied = IO.pure(1);
+                    if (failed) {
+                        supplied = IO.fail<int>(failure);
+                        return supplied;
+                    }
+                    return supplied.Catch(static _ => false, static _ => IO.pure(0));
                 }
-                return {|#0:supplied.Catch(static _ => false, static _ => IO.pure(0))|};
-            }
-            internal static IO<int> FinallyPure(Error failure) {
-                IO<int> supplied = IO.pure(1);
-                try { supplied = IO.fail<int>(failure); }
-                finally { supplied = IO.pure(1); }
-                return supplied.Catch(static _ => false, static _ => IO.pure(0));
-            }
-            internal static IO<int> FinallyFailed(Error failure) {
-                IO<int> supplied = IO.pure(1);
-                try { supplied = IO.pure(1); }
-                finally { supplied = IO.fail<int>(failure); }
-                return {|#1:supplied.Catch(static _ => false, static _ => IO.pure(0))|};
-            }
-        }
-        """,
-        [
-            Diagnostic().WithLocation(0),
-            Diagnostic().WithLocation(1),
-        ],
-        """
-        using LanguageExt;
-        using LanguageExt.Common;
-        using LanguageExt.Traits;
-        using static LanguageExt.Prelude;
-
-        internal static class ReachingFailures {
-            internal static IO<int> LaterWrite(Error failure) {
-                IO<int> supplied = IO.pure(1);
-                IO<int> first = supplied.Catch(static _ => false, static _ => IO.pure(0));
-                supplied = IO.fail<int>(failure);
-                return first;
-            }
-            internal static IO<int> Disjoint(Error failure, bool failed) {
-                IO<int> supplied = IO.pure(1);
-                if (failed) {
-                    supplied = IO.fail<int>(failure);
-                    return supplied;
+                internal static IO<int> Looped(Error failure, bool failed) {
+                    IO<int> supplied = IO.pure(1);
+                    while (failed) {
+                        supplied = IO.fail<int>(failure);
+                        failed = false;
+                    }
+                    return {{looped}};
                 }
-                return supplied.Catch(static _ => false, static _ => IO.pure(0));
-            }
-            internal static IO<int> Looped(Error failure, bool failed) {
-                IO<int> supplied = IO.pure(1);
-                while (failed) {
-                    supplied = IO.fail<int>(failure);
-                    failed = false;
+                internal static IO<int> FinallyPure(Error failure) {
+                    IO<int> supplied = IO.pure(1);
+                    try { supplied = IO.fail<int>(failure); }
+                    finally { supplied = IO.pure(1); }
+                    return supplied.Catch(static _ => false, static _ => IO.pure(0));
                 }
-                return supplied | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
+                internal static IO<int> FinallyFailed(Error failure) {
+                    IO<int> supplied = IO.pure(1);
+                    try { supplied = IO.pure(1); }
+                    finally { supplied = IO.fail<int>(failure); }
+                    return {{finalized}};
+                }
             }
-            internal static IO<int> FinallyPure(Error failure) {
-                IO<int> supplied = IO.pure(1);
-                try { supplied = IO.fail<int>(failure); }
-                finally { supplied = IO.pure(1); }
-                return supplied.Catch(static _ => false, static _ => IO.pure(0));
-            }
-            internal static IO<int> FinallyFailed(Error failure) {
-                IO<int> supplied = IO.pure(1);
-                try { supplied = IO.pure(1); }
-                finally { supplied = IO.fail<int>(failure); }
-                return supplied | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
-            }
-        }
-        """);
+            """;
+        const string caught = "supplied | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0))";
+        return VerifyCodeFixAsync(
+            Source(
+                looped: "{|#0:supplied.Catch(static _ => false, static _ => IO.pure(0))|}",
+                finalized: "{|#1:supplied.Catch(static _ => false, static _ => IO.pure(0))|}"),
+            [Diagnostic().WithLocation(0), Diagnostic().WithLocation(1)],
+            Source(caught, caught));
+    }
 }

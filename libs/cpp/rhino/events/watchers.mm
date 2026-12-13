@@ -125,8 +125,8 @@ auto Watcher::recipients(const Listeners& listeners [[clang::lifetimebound]], ra
 struct Watcher::Notice {
     std::shared_ptr<const Listeners> listeners;
     Event event;
-    rasm_rhino_event_kind kind;
-    Audience audience;
+    rasm_rhino_event_kind kind{};
+    Audience audience{};
     Notice* _Nullable next{};
 
     auto send(Audience to) const -> void {
@@ -151,13 +151,16 @@ public:
 
     static auto observe(Notice&& notice) -> void {
         const auto receives_posted = [kind = notice.kind](const auto& weak) { return receives(weak.lock(), kind, Audience::subscribers); };
-        notice.audience = Audience::subscribers;
-        auto posted = std::ranges::any_of(notice.listeners->rows, receives_posted) ? contain(nullptr, [&] { return std::make_unique<Notice>(std::move(notice)); }) : nullptr;
-        const auto& raised = posted ? *posted : notice;
+        auto posted = std::ranges::any_of(notice.listeners->rows, receives_posted) ? contain(nullptr, [] { return std::make_unique<Notice>(); }) : nullptr;
         synchronous([&] {
-            // Main queue consumes the notice only after the synchronous observers return
-            std::ranges::for_each(borrowed(posted.get()), [&](const Notice&) { enqueue(std::move(posted)); });
-            raised.send(Audience::observers);
+            // Queue before reentrant callbacks. The main queue cannot drain until they return.
+            const auto submit = [&] -> const Notice& {
+                *posted = std::move(notice);
+                const auto& raised = *posted;
+                enqueue(std::move(posted));
+                return raised;
+            };
+            (posted ? submit() : notice).send(Audience::observers);
         });
     }
 
@@ -184,8 +187,8 @@ private:
         auto push(std::unique_ptr<Notice> notice) noexcept -> void {
             Notice*& tail = last == nullptr ? first : last->next;
             tail = notice.release();
-            last = tail == nullptr ? last : tail;
-            count += tail == nullptr ? 0U : 1U;
+            last = tail;
+            ++count;
         }
 
         auto pop() noexcept -> std::unique_ptr<Notice> {
@@ -231,7 +234,7 @@ constinit Watcher::Posted_events Watcher::Posted_events::queue{};
 
 auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event, Delivery mode) -> void {
     const bool inline_observers = mode == Delivery::inline_observers && on_rhino_main_thread();
-    Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = Audience::all};
+    Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = inline_observers ? Audience::subscribers : Audience::all};
     inline_observers ? Posted_events::observe(std::move(notice)) : Posted_events::enqueue(std::make_unique<Notice>(std::move(notice)));
 }
 

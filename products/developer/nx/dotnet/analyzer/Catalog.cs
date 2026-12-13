@@ -40,7 +40,7 @@ internal static partial class Catalog {
         => from pins in IO.lift(() => Pinned(solution))
         from released in Released(root, pins.Bind(static pin => pin.Ids).Distinct())
         let ranked = pins.Map(pin => (Pin: pin, Candidates: Ranked(pin, released))).Strict()
-        let settled = Settled(ranked, released, toHashMap(ranked.Choose(static held => held.Candidates.Head.Map(newest => (held.Pin.Element, newest)))))
+        from settled in IO.lift(() => Settled(ranked, released))
         from moved in IO.lift(() => Written(ranked.Choose(held => settled.Find(held.Pin.Element).Filter(version => held.Candidates.Last.Exists(current => version > current)).Map(version => (held.Pin, Spelled: held.Pin.Spelled(version)))), dry))
         select moved;
 
@@ -134,50 +134,78 @@ internal static partial class Catalog {
             .Add(current));
     }
 
-    private static HashMap<ProjectElement, NuGetVersion> Settled(Seq<(Pin Pin, Seq<NuGetVersion> Candidates)> ranked, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released, HashMap<ProjectElement, NuGetVersion> table) {
-        bool Satisfied(Pin pin, NuGetVersion version)
-            => (from consumer in pin.Consumers
-             from id in pin.Ids
-             from found in Release(released, id, version).ToSeq()
-             from dependencies in Dependencies(found, consumer.Framework).ToSeq()
-             from dependency in dependencies
-             from pinned in consumer.Pinned.Find(dependency.Id).Bind(table.Find).ToSeq()
-             select dependency.VersionRange.Satisfies(pinned))
-            .ForAll(identity);
-        HashMap<ProjectElement, NuGetVersion> next = ranked.Fold(table, (lowered, held) =>
-            (held.Candidates.Find(version => table.Find(held.Pin.Element).ForAll(at => version <= at) && Satisfied(held.Pin, version)) | held.Candidates.Last)
-                .Map(version => lowered.SetItem(held.Pin.Element, version))
-                .IfNone(lowered));
-        return next.Equals(table) ? table : Settled(ranked, released, next);
+    private static HashMap<ProjectElement, NuGetVersion> Settled(Seq<(Pin Pin, Seq<NuGetVersion> Candidates)> ranked, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
+        Seq<(Pin Pin, Seq<NuGetVersion> Candidates)> movable = ranked.Filter(static row => !row.Candidates.IsEmpty);
+        ImmutableDictionary<ProjectElement, Seq<NuGetVersion>> candidates = movable.AsEnumerable().ToImmutableDictionary(static row => row.Pin.Element, static row => row.Candidates);
+        ImmutableDictionary<ProjectElement, Seq<NuGetVersion>> solved = LanguageExt.List.unfold(
+            Seq((Remaining: movable.Map(static row => row.Pin), Choices: candidates)),
+            pending => pending.Head.Map(plan => (plan, plan.Remaining.Head.ToSeq().Bind(pin =>
+                from version in plan.Choices[pin.Element]
+                let held = plan.Choices.SetItem(pin.Element, Seq(version))
+                let required = (from consumer in pin.Consumers
+                                from id in pin.Ids
+                                from found in Release(released, id, version).ToSeq()
+                                from dependencies in Dependencies(found, consumer.Framework).ToSeq()
+                                from dependency in dependencies
+                                from target in consumer.Pinned.Find(dependency.Id).ToSeq()
+                                where held.ContainsKey(target)
+                                select (Target: target, Range: dependency.VersionRange))
+                    .AsEnumerable().ToLookup(static link => link.Target, static link => link.Range)
+                let narrowed = required.Select(ranges => KeyValuePair.Create(ranges.Key, held[ranges.Key].Filter(candidate => ranges.All(range => range.Satisfies(candidate))))).ToArray()
+                where narrowed.All(static row => !row.Value.IsEmpty)
+                select (Remaining: plan.Remaining.Tail, Choices: held.SetItems(narrowed))) + pending.Tail)))
+            .FirstOrDefault(static plan => plan.Remaining.IsEmpty).Choices ?? throw new InvalidOperationException("No catalog versions satisfy the dependencies of every pinned package.");
+        return toHashMap(toSeq(solved).Choose(static row => row.Value.Head.Map(version => (row.Key, version))));
     }
 
     private static int Written(Seq<(Pin Pin, string Spelled)> moves, bool dry) {
-        toSeq(moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject.FullPath, StringComparer.Ordinal)).Filter(_ => !dry).Iter(static file => {
-            Encoding encoding = file.First().Pin.Element.ContainingProject.Encoding;
-            Seq<ReadOnlyMemory<char>> edited = Edited(File.ReadAllText(file.Key, encoding), file.ToFrozenDictionary(static move => (move.Pin.Element.Location.Line, move.Pin.Element.Location.Column), static move => move.Spelled));
-            using StreamWriter output = new(file.Key, append: false, encoding);
-            edited.Iter(part => output.Write(part.Span));
+        (string Path, Encoding Encoding, Seq<ReadOnlyMemory<char>> Parts)[] edits =
+            [.. from file in moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject.FullPath, StringComparer.Ordinal)
+                let encoding = file.First().Pin.Element.ContainingProject.Encoding
+                let pins = file.ToFrozenDictionary(static move => (move.Pin.Element.Location.Line, move.Pin.Element.Location.Column), static move => (move.Pin.Range, move.Spelled))
+                select (file.Key, encoding, Edited(file.Key, File.ReadAllText(file.Key, encoding), pins))];
+        toSeq(edits).Filter(_ => !dry).Iter(static file => {
+            string staging = Path.Combine(Path.GetDirectoryName(file.Path.AsSpan()).ToString(), Path.GetRandomFileName());
+            FileStream stream = new(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            try {
+                using (stream) {
+                    using StreamWriter output = new(stream, file.Encoding, leaveOpen: true);
+                    file.Parts.Iter(part => output.Write(part.Span));
+                }
+
+                if (!OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(staging, File.GetUnixFileMode(file.Path));
+                File.Replace(staging, file.Path, destinationBackupFileName: null);
+            } finally {
+                File.Delete(staging);
+            }
         });
         moves.Iter(static move => Console.Out.WriteLine($"{string.Join(", ", move.Pin.Ids)}: {move.Pin.Written} -> {move.Spelled}"));
         return 0;
     }
 
-    private static Seq<ReadOnlyMemory<char>> Edited(string text, FrozenDictionary<(int Line, int Column), string> spelled) {
+    private static Seq<ReadOnlyMemory<char>> Edited(string path, string text, FrozenDictionary<(int Line, int Column), (VersionRange Range, string Spelled)> spelled) {
         int[] lines = [0, .. text.Index().Where(at => at.Item is '\n' || (at.Item is '\r' && (at.Index + 1 == text.Length || text[at.Index + 1] is not '\n'))).Select(static at => at.Index + 1)];
         int Offset(IXmlLineInfo at) => lines[at.LineNumber - 1] + at.LinePosition - 1;
+        (XObject Node, string Version)[] selected =
+            [.. from element in XDocument.Parse(text, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Descendants()
+                from node in element.Attributes().Append<XObject>(element)
+                let location = (IXmlLineInfo)node
+                let pin = spelled.GetValueOrDefault((location.LineNumber, location.LinePosition - 1))
+                where pin.Range is { } before && VersionRange.TryParse(node is XAttribute attribute ? attribute.Value : element.Value, out VersionRange? range) && range.Equals(before)
+                select (node, pin.Spelled)];
+        if (selected.Length != spelled.Count)
+            throw new InvalidDataException($"{path} changed while resolving its catalog versions.");
         (int Start, int End, string Version)[] edits =
-            (from element in XDocument.Parse(text, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Descendants()
-             from node in element.Attributes().Cast<XObject>().Append(element)
-             let location = (IXmlLineInfo)node
-             from version in Optional(spelled.GetValueOrDefault((location.LineNumber, location.LinePosition - 1))).ToSeq()
-             let quote = node is XAttribute ? text.IndexOfAny(['"', '\''], Offset(location)) : -1
-             from part in node is XElement owner
-                 ? owner.Nodes().OfType<XText>().Where(static value => !string.IsNullOrWhiteSpace(value.Value)).Index()
-                     .Select(held => (Start: Offset(held.Item), Close: held.Item is XCData ? "]]>" : "<", Version: held.Index is 0 ? version : ""))
-                 : [(Start: quote + 1, Close: text[quote].ToString(), Version: version)]
-             let end = text.IndexOf(part.Close, part.Start, StringComparison.Ordinal)
-             let content = text.AsMemory(part.Start, end - part.Start).TrimStart()
-             select (end - content.Length, end - content.Length + content.TrimEnd().Length, part.Version)).ToArray();
+            [.. from position in selected
+                let quote = position.Node is XAttribute ? text.IndexOfAny(['"', '\''], Offset(position.Node)) : -1
+                from part in position.Node is XElement owner
+                    ? owner.Nodes().OfType<XText>().Where(static value => !string.IsNullOrWhiteSpace(value.Value)).Index()
+                        .Select(held => (Start: Offset(held.Item), Close: held.Item is XCData ? "]]>" : "<", Version: held.Index is 0 ? position.Version : ""))
+                    : [(Start: quote + 1, Close: text[quote].ToString(), position.Version)]
+                let end = text.IndexOf(part.Close, part.Start, StringComparison.Ordinal)
+                let content = text.AsMemory(part.Start, end - part.Start).TrimStart()
+                select (end - content.Length, end - content.Length + content.TrimEnd().Length, part.Version)];
         return toSeq(edits.Append((Start: text.Length, End: text.Length, Version: "")).Index())
             .Bind(held => Seq(text.AsMemory((held.Index is 0 ? 0 : edits[held.Index - 1].End)..held.Item.Start), held.Item.Version.AsMemory()))
             .Strict();

@@ -36,10 +36,21 @@ const owned = (sourceCode: SourceCode, value: ESTree.Node): boolean => {
 };
 
 const indexed = (sourceCode: SourceCode, target: ESTree.Node): boolean => {
-    const constant = target.type === 'MemberExpression' && target.computed ? Scopes.value(sourceCode, target.property)?.value : undefined;
-    const key = (target.type === 'MemberExpression' ? Nodes.key(target) : undefined) ?? (typeof constant === 'number' || typeof constant === 'string' ? String(constant) : undefined);
+    const key = target.type === 'MemberExpression' ? Scopes.key(sourceCode, target) : undefined;
     const index = typeof key === 'string' ? Number(key) : Number.NaN;
     return target.type === 'MemberExpression' && (key === 'length' || (key === String(index) && Number.isInteger(index) && index >= 0 && index < 2 ** 32 - 1)) && owned(sourceCode, target.object);
+};
+
+const writesIndex = (sourceCode: SourceCode, target: ESTree.Node | null): boolean => {
+    const node = target === null ? undefined : Nodes.unwrap(target);
+    return (
+        (node !== undefined && indexed(sourceCode, node)) ||
+        (node?.type === 'ArrayPattern' && node.elements.some((part) => writesIndex(sourceCode, part))) ||
+        (node?.type === 'ObjectPattern' && node.properties.some((part) => writesIndex(sourceCode, part))) ||
+        (node?.type === 'Property' && writesIndex(sourceCode, node.value)) ||
+        (node?.type === 'AssignmentPattern' && writesIndex(sourceCode, node.left)) ||
+        (node?.type === 'RestElement' && writesIndex(sourceCode, node.argument))
+    );
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -54,12 +65,12 @@ const noLocalArrayMutation = Rule.make(import.meta.url, {
     check: {
         CallExpression: (node, { sourceCode }) => {
             const { callee } = node;
-            const method = Nodes.key(callee);
+            const method = Scopes.key(sourceCode, callee);
             const receiver = method !== undefined && MUTATORS.has(method) && callee.type === 'MemberExpression' ? callee.object : undefined;
             const empty = (method === 'push' || method === 'unshift') && node.arguments.length === 0;
             return method !== undefined && receiver !== undefined && !empty && owned(sourceCode, receiver) ? [{ node, messageId: 'mutation', data: { method } }] : [];
         },
-        AssignmentExpression: (node, { sourceCode }) => (indexed(sourceCode, node.left) ? [{ node, messageId: 'indexed' }] : []),
+        AssignmentExpression: (node, { sourceCode }) => (writesIndex(sourceCode, node.left) ? [{ node, messageId: 'indexed' }] : []),
         UpdateExpression: (node, { sourceCode }) => (indexed(sourceCode, node.argument) ? [{ node, messageId: 'indexed' }] : []),
     },
 });

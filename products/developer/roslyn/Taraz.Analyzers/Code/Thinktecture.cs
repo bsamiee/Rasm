@@ -35,7 +35,7 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closed
         bool Case(INamedTypeSymbol owner, ISymbol? held)
             => held switch {
                 ITypeSymbol type => generated.Cases(owner).Contains(type, SymbolEqualityComparer.Default) || (!Same(type, owner) && Derives(type, owner)),
-                IFieldSymbol { IsStatic: true, Type: var item } => Same(item, owner),
+                IFieldSymbol item => generated.SmartEnum(owner) && generated.Cases(owner).Contains(item, SymbolEqualityComparer.Default),
                 _ => false,
             };
         (INamedTypeSymbol Owner, Func<IOperation, bool> Names)? Union(IOperation subject)
@@ -125,7 +125,8 @@ public sealed class ThrowingFactoryAnalyzer() : RuleAnalyzer(Descriptors.s_throw
         INamedTypeSymbol? exception = types.GetOrCreateTypeByMetadataName("System.Exception");
         INamedTypeSymbol? parsable = types.GetOrCreateTypeByMetadataName("System.IParsable`1");
         bool Raising(IMethodSymbol method)
-            => method.IsStatic && ((exception is not null && Derives(method.ContainingType, exception)) || Throwing(method)
+            => method.IsStatic && ((exception is not null && Same(method.ContainingAssembly, exception.ContainingAssembly)
+                    && Derives(method.ContainingType, exception) && method.Name.StartsWith("Throw", StringComparison.Ordinal)) || Throwing(method)
                 || (Same(method.ReturnType, method.ContainingType) && generated.SmartEnum(method.ContainingType) && string.Equals(method.Name, lookup, StringComparison.Ordinal) && generated.Emitted(method))
                 || (method is { Name: nameof(DateTime.Parse) or nameof(DateTime.ParseExact) } && method.ContainingType.AllInterfaces.Any(face => Same(face, parsable))));
         static string Passed(IMethodReferenceOperation group)

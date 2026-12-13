@@ -15,7 +15,7 @@ Catch-all arm or fallback branch over enum, name each member.
 
 ## [02]-[REFUSES]
 
-Switch expressions over non-`[Flags]` enums name every member in arms joined by `or` with no catch-all arm, and `==` or `is` chains over one enum value end in no fallback branch once 2 tests or all members but one are named.
+Name the remaining enum members when a fallback gives them one result. Join members that share a result with `or`. This applies to switch expressions and to `==` or `is` chains testing one value twice or covering all but one member. A result computed from the remaining value can distinguish the cases. Flags keep their combinations.
 
 ## [03]-[MESSAGE]
 

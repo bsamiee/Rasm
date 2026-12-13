@@ -78,10 +78,12 @@ public sealed class WidgetsAndThemeTests {
 
     [Fact]
     public async Task AttachedPreferenceChangesUndoAndRedoWithTheOwningDocumentWithoutCreatingNoOpRecords() {
+        Atom<Seq<int>> observed = Atom(Seq<int>());
         (int actual, int reverted, int restored, int count) = await RhinoHost.RunAsync((
             from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
             from relay in DocumentEdits.Add(document, new Relay())
             let preference = GrasshopperPreferences.Object(relay, "Count", 7, new Nomen("Count", "Test count"))
+            from subscribed in preference.Changed(value => IO.lift(() => observed.Swap(values => values.Add(value))).Map(unit))
             from written in preference.Write(29)
             from changed in preference.Read
             from noop in preference.Write(29)
@@ -92,6 +94,7 @@ public sealed class WidgetsAndThemeTests {
             from redone in preference.Read
             select (changed, undone, redone, history)).Bracket().OnUiThread());
         Assert.Equal((29, 7, 29, 1), (actual, reverted, restored, count));
+        Assert.Equal(Seq(29, 7, 29), observed.Value);
     }
 
     // --- [THEMES]

@@ -5,9 +5,10 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rhino.UI;
 using Rhino.UI.Theme;
 
+namespace Rasm.RhinoCommon.UI;
+
 using NodaTime;
 
-namespace Rasm.RhinoCommon.UI;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion]

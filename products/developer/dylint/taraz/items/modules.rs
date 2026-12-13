@@ -499,9 +499,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         let mut first = None;
                         for_each_expr_without_closures(body.value, |expr| match expr.kind {
                             ExprKind::Call(function, _)
-                                if let Some(foreign) = function.basic_res().opt_def_id()
-                                    && tcx.def_kind(tcx.parent(foreign)) == DefKind::ForeignMod
-                                    && *first.get_or_insert(foreign) != foreign =>
+                                if let Some(native) = function.basic_res().opt_def_id()
+                                    && tcx.def_kind(tcx.parent(native)) == DefKind::ForeignMod
+                                    && *first.get_or_insert(native) != native =>
                                 ControlFlow::Break(()),
                             _ => ControlFlow::Continue(()),
                         })

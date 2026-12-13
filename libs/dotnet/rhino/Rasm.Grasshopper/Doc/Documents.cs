@@ -7,6 +7,7 @@ using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI.Canvas;
+using GrasshopperIO.DataBase;
 using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Doc;
@@ -20,24 +21,15 @@ public static class Solutions {
     public static IO<Solution> Run(Document document, SolutionMode mode)
         => (from source in use(static env => CancellationTokenSource.CreateLinkedTokenSource(env.Token))
             from token in cancelToken
-            from faults in atomIO(HashMap<SolutionId, Error>())
+            from fault in atomIO(Option<Error>.None)
             from watched in Subscriptions.Inline<SolutionExceptionEventArgs>(h => document.Solution.SolutionFaulted += h, h => document.Solution.SolutionFaulted -= h).Attach(
-                args => faults.SwapIO(held => held.AddOrUpdate(args.Solution.Id, Error.New(args.Exception))).Map(static _ => unit))
+                args => when(args.Solution.Token == source.Token, fault.SwapIO(_ => Some(Error.New(args.Exception))).Map(static _ => unit)).As())
             from solution in document.State is DocumentState.Inert
                 ? IO.lift(() => document.Solution.StartWait(source, mode))
                 : IO.liftAsync(() => document.Solution.Start(source, mode))
                     .Catch(static error => error.Is(Errors.Cancelled), _ => IO.fail<Solution>(Cancellation(nameof(SolutionServer.Start), token)))
             from owned in IO.lift(Fault.Unless(solution.Token == source.Token, RhinoReason.Taken, solution.Id))
-            from finished in IO.lift((Fin<Solution>)((solution.Phase, Messages: faults.Value.Find(solution.Id).ToSeq()
-                + (from member in toSeq(document.Objects.Forwards)
-                   where member.State?.RelevantId == solution.Id
-                   from message in toSeq(member.IterateOverAllMessages())
-                   where message.Level is MessageLevel.Error
-                   select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text), inner: Optional(message.Info).Filter(static info => info.Length > 0).Map(static info => Error.New(info))))) switch {
-                       (SolutionPhase.Cancelled, _) => Cancellation(solution.Id.ToString(), token),
-                       (SolutionPhase.Completed, { IsEmpty: true }) => solution,
-                       (var phase, var messages) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: messages.IsEmpty ? None : Some(Error.Many(messages))),
-                   }))
+            from finished in IO.lift(() => Finished(document, solution, fault.Value, token))
             select finished).Bracket();
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
@@ -53,6 +45,21 @@ public static class Solutions {
 
     private static Error Cancellation(string subject, CancellationToken token)
         => token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(SolutionServer.EnableSolutions ? RhinoReason.Taken : RhinoReason.Declined, subject);
+
+    private static Fin<Solution> Finished(Document document, Solution solution, Option<Error> fault, CancellationToken token) {
+        Seq<Error> messages = fault.ToSeq() + (
+            from member in toSeq(document.Objects.Forwards)
+            where member.State?.RelevantId == solution.Id
+            from message in toSeq(member.IterateOverAllMessages())
+            where message.Level is MessageLevel.Error
+            select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text),
+                inner: Conversions.Present(message.Info).Map(static info => Error.New(info))));
+        return (solution.Phase, token.IsCancellationRequested, fault.IsSome) switch {
+            (SolutionPhase.Cancelled, true, _) or (SolutionPhase.Cancelled, _, false) => Cancellation(solution.Id.ToString(), token),
+            (SolutionPhase.Completed, _, _) when messages.IsEmpty => solution,
+            (var phase, _, _) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: messages.IsEmpty ? None : Some(Error.Many(messages))),
+        };
+    }
 }
 
 public static class DocumentFiles {
@@ -106,7 +113,7 @@ public static class DocumentFiles {
     // --- [NODES]
 
     public static IO<byte[]> Store(Document document, FileContents contents)
-        => from node in IO.lift(static () => GrasshopperIO.DataBase.Node.Create("Document"))
+        => from node in IO.lift(static () => Node.Create("Document"))
            from stored in IO.lift(() => document.Store(node, contents))
            from bytes in IO.lift(() => GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint: null))
            select bytes;
@@ -119,7 +126,7 @@ public static class DocumentFiles {
     public static IO<Unit> Pop(DocumentBag bag, Document document, bool accept)
         => from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document))
            from hidden in IO.lift(() => { document.Display.Enabled = false; })
-           from popped in IO.lift(() => ignore(bag.Pop(document, accept)))
+           from popped in IO.lift(() => Fault.Unless(bag.Pop(document, accept), RhinoReason.Missing, document))
            select unit;
 
     // --- [PROGRAMS]

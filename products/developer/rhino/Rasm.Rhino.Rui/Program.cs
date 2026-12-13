@@ -25,11 +25,11 @@ internal static class Program {
     // --- [OUTPUT]
 
     private static (string Code, string Message)[] Run(string plugIn, string rui)
-        => [.. RuiFiles.Write(plugIn, rui).RunSafe().Match(Succ: static _ => Seq<(string Code, string Message)>(), Fail: static error => toSeq(error.AsIterable()).Map(Diagnostic))];
-
-    private static (string Code, string Message) Diagnostic(Error leaf)
-        => (leaf.Filter<Fault<RuiReason>>().Head is Fault<RuiReason> fault ? fault.Reason.IfNone(RuiReason.Failed).Key : RuiReason.Failed.Key,
-            leaf.Messages().ReplaceLineEndings(": "));
+        => RuiFiles.Write(plugIn, rui).RunSafe().Match<(string Code, string Message)[]>(
+            Succ: static _ => [],
+            Fail: static error => [.. error.AsIterable().Map(static leaf => (
+                leaf.Filter<Fault<RuiReason>>().Head is Fault<RuiReason> fault ? fault.Reason.IfNone(RuiReason.Failed).Key : RuiReason.Failed.Key,
+                leaf.Messages().ReplaceLineEndings(": ")))]);
 
     // --- [LOADING]
 

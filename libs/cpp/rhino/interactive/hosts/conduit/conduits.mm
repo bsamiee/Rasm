@@ -43,6 +43,11 @@ struct Edges {
 
 struct Hidden {};
 
+struct Placement {
+    std::optional<ON_Xform> motion{};
+    bool visible{true};
+};
+
 struct Scope {
     std::vector<ON_UUID> objects;
     unsigned int geometry;
@@ -63,15 +68,6 @@ struct Effect {
             [](const ON_Xform&) { return CSupportChannels::SC_OBJECTCULLING | CSupportChannels::SC_CALCBOUNDINGBOX; },
             [](const Hidden&) { return CSupportChannels::SC_OBJECTCULLING; },
             [](const One_of<ON_Color, Fade, Dither, rasm_rhino_look_hatch, Edges> auto&) { return CSupportChannels::SC_OBJECTDISPLAYATTRS; },
-        });
-    }
-
-    auto hides() const -> bool { return std::holds_alternative<Hidden>(value); }
-
-    static auto compose(const std::optional<ON_Xform>& prior, const Effect& next) -> std::optional<ON_Xform> {
-        return next.value.visit<std::optional<ON_Xform>>(Overloaded{
-            [&](const ON_Xform& transform) { return prior ? transform * *prior : transform; },
-            [&](const auto&) { return prior; },
         });
     }
 };
@@ -106,10 +102,20 @@ auto channels_of(const Settings& spec, bool draws) -> UINT {
     return list | attributes | spec.look_channels;
 }
 
+auto placement_of(std::ranges::input_range auto&& effects) -> Placement {
+    return std::ranges::fold_left(effects, Placement{}, [](const Placement& prior, const Effect& next) {
+        return !prior.visible ? prior
+                              : next.value.visit(Overloaded{
+                                    [](const Hidden&) { return Placement{.visible = false}; },
+                                    [&](const ON_Xform& transform) { return Placement{.motion = prior.motion ? transform * *prior.motion : transform}; },
+                                    [&](const One_of<ON_Color, Fade, Dither, rasm_rhino_look_hatch, Edges> auto&) { return prior; },
+                                });
+    });
+}
+
 auto place(CRhinoDisplayPipeline& pipeline, int index, std::ranges::input_range auto&& effects) -> bool {
-    const auto pose = std::ranges::fold_left(effects, std::optional<ON_Xform>{}, &Effect::compose);
-    return pose.transform([&](const ON_Xform& motion) { return motion.IsValid() && (borrowed(pipeline.GetObjectTransform(index)) == motion || pipeline.SetObjectTransform(index, motion)); })
-        .value_or(true);
+    const auto [motion, visible] = placement_of(effects);
+    return visible && (!motion || (motion->IsValid() && (borrowed(pipeline.GetObjectTransform(index)) == *motion || pipeline.SetObjectTransform(index, *motion))));
 }
 
 auto apply(const Effect& effect, CDisplayPipelineAttributes& attrs) -> void {
@@ -240,9 +246,8 @@ private:
         const auto placed = [&](int index) {
             return borrowed(pipeline.GetObjectTransform(index)).and_then([&](const ON_Xform& motion) {
                 return borrowed(pipeline.GetObject(index)).and_then([&](const CRhinoObject& object) -> std::optional<ON_BoundingBox> {
-                    auto effects = effects_of(object);
-                    const auto pose = std::ranges::fold_left(effects, std::optional<ON_Xform>{}, &Effect::compose);
-                    auto box = pose == motion && std::ranges::none_of(effects, &Effect::hides) ? object.BoundingBox(&viewport) : ON_BoundingBox::EmptyBoundingBox;
+                    const auto pose = placement_of(effects_of(object));
+                    auto box = pose.visible && pose.motion == motion ? object.BoundingBox(&viewport) : ON_BoundingBox::EmptyBoundingBox;
                     return box.IsValid() && box.Transform(motion) ? std::optional{box} : std::nullopt;
                 });
             });
@@ -257,7 +262,7 @@ private:
             std::ranges::for_each(borrowed(m_pDisplayAttrs), [&](CDisplayPipelineAttributes& display) { std::ranges::for_each(effects, [&](const Effect& effect) { apply(effect, display); }); });
             return;
         case CSupportChannels::SC_OBJECTCULLING:
-            attrs.m_bDrawObject = attrs.m_bDrawObject && std::ranges::none_of(effects, &Effect::hides) && place(pipeline, attrs.m_nObjectIndex, effects);
+            attrs.m_bDrawObject = attrs.m_bDrawObject && place(pipeline, attrs.m_nObjectIndex, effects);
             return;
         default:
             return;

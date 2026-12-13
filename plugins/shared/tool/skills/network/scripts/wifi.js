@@ -219,7 +219,7 @@ const observeNetwork = (network) => {
 };
 
 const evaluateOverlap = (rssis) => {
-    const strongest = Math.max(...rssis);
+    const strongest = rssis.reduce((best, val) => Math.max(best, val), -Infinity);
     const aggregate = Math.round(10 * Math.log10(rssis.reduce((sum, val) => sum + 10 ** (val / 10), 0)));
     const rank = 1 + [strongest >= -82 || aggregate >= -82, strongest >= -72 || aggregate >= -72, strongest >= -62 || aggregate >= -58].filter(Boolean).length;
     return rssis.length === 0 ? NO_OVERLAP : { count: rssis.length, strongest, aggregate, rank };

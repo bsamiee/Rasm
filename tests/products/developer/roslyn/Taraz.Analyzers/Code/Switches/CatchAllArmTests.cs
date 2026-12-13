@@ -126,6 +126,39 @@ public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmAnalyzer
     // --- [TRZ3004]
 
     [Fact]
+    public Task DistinguishesDelegatedValuesFromAConstantFallback() => VerifyAnalyzerAsync(
+        """
+        internal enum State { Empty, Missing, Ready, Rejected }
+
+        internal static class Readings {
+            private static int Code(this State state) => (int)state;
+
+            internal static int Of(State state) =>
+                state is State.Empty ? 0 : state is State.Missing ? -1 : state.Code().CompareTo(0);
+
+            internal static int Match(State state) => state switch {
+                State.Empty => 0,
+                State.Missing => -1,
+                var other => other.Code(),
+            };
+
+            internal static int Separate(State state, State other) =>
+                state is State.Empty ? 0 : state is State.Missing ? -1 : {|#0:other.Code()|};
+
+            internal static int Printed(State state) {
+                if (state is State.Empty) return 0;
+                else if (state is State.Missing) return -1;
+                else {|#1:{
+                    System.Console.WriteLine(state);
+                    return 2;
+                }|}
+            }
+        }
+        """,
+        Diagnostic("TRZ3004").WithLocation(0).WithArguments("State", "`State.Ready`, `State.Rejected`"),
+        Diagnostic("TRZ3004").WithLocation(1).WithArguments("State", "`State.Ready`, `State.Rejected`"));
+
+    [Fact]
     public Task ReportsCatchAllArmListingUnnamedMembersAndIgnoresGuardedFlagsAndExternalEnums() => VerifyAnalyzerAsync(
         """
         using System;

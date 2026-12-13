@@ -2,7 +2,7 @@
 
 Share a nonpublic method implementation when another method in the same type performs the same operations.
 
-Matching follows local and parameter declarations when names differ. Overloads, receiver bindings, conversions, constants and evaluation order must agree.
+Matching follows local and parameter declarations through their uses in patterns, copies, and expressions. Overloads, selected members, conversions, constants, and evaluation order must agree. Calls to `MethodBase.GetCurrentMethod` read method identity.
 
 ```csharp
 internal static class Tiles {

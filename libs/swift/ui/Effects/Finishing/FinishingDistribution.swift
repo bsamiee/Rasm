@@ -97,7 +97,7 @@ public struct FinishingStipple: Equatable, Sendable {
         }
         let cells = try session.makeBuffer(length: pixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.StippleIndex")
         let sums = try session.makeBuffer(length: dotCount * 6 * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.StippleSums")
-        let labels = try (0..<2).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.StippleVoronoi.\(index)") }
+        let (seedTarget, neighbors, field) = try EffectLibrary.jumpFlood(source, session: session, label: "Finishing.StippleVoronoi")
         let columns = min(width, max((dotCount + height - 1) / height, Int((Double(dotCount) * Double(width) / Double(height)).squareRoot().rounded(.up))))
         let rows = (dotCount + columns - 1) / columns
         let parameters = Pass.Argument.array([SIMD4(UInt32(width), UInt32(height), 0, seed), SIMD4(UInt32(columns), UInt32(rows), 0, 0)])
@@ -110,12 +110,8 @@ public struct FinishingStipple: Equatable, Sendable {
         let scatter: [Pass] = [
             EffectLibrary.pass("finishing_stipple_clear_grid", buffers: [.buffer(cells)], grid: .threads(MTLSize(width: pixels, height: 1, depth: 1))),
             EffectLibrary.pass("finishing_stipple_stamp", buffers: [.buffer(cells), .buffer(allocation.positions), parameters], grid: dotGrid),
-            EffectLibrary.pass("finishing_stipple_cells", textures: [labels[0]], buffers: [.buffer(cells)])
+            EffectLibrary.pass("finishing_stipple_cells", textures: [seedTarget], buffers: [.buffer(cells)])
         ]
-        let exponent = Int.bitWidth - (max(width, height) - 1).leadingZeroBitCount
-        let strides = (0..<exponent).reversed().map { Int32(1) << $0 } + (exponent > 0 ? [1] : [])
-        let neighbors = strides.enumerated().map { index, stride in EffectLibrary.pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(stride)]) }
-        let field = labels[neighbors.count % 2]
         let gather: [Pass] = [
             EffectLibrary.pass("finishing_stipple_clear_sums", buffers: [.buffer(sums)], grid: .threads(MTLSize(width: dotCount * 6, height: 1, depth: 1))),
             EffectLibrary.pass("finishing_stipple_measure", textures: [source, field], buffers: [.buffer(cells), .buffer(sums)], grid: .threads(MTLSize(width: width, height: height, depth: 1))),

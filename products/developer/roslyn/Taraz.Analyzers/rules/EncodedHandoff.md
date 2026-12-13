@@ -15,7 +15,7 @@ Raster handed over through an encoded image, copy the pixels.
 
 ## [02]-[REFUSES]
 
-Copy pixels between rasters when decoding data from a local encode. Stream writes must reach the decoder on the same stream.
+Copy pixels between rasters when decoding a local PNG encode. The producer must select PNG explicitly, including through SkiaSharp's PNG options. A lossy round trip can change the pixels, and parameterless `SKImage.Encode()` can reuse the image's original encoded data. The PNG write must reach the decoder on the same stream without another write replacing its contents.
 
 ## [03]-[MESSAGE]
 

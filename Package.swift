@@ -177,8 +177,8 @@ let exported: [(target: Target, suite: [String]?)] = [
     ),
     (
         library(
-            "Effects", "libs/swift/ui/Effects", ["EffectsLayout", "Encoding", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "VectorLayout", "Algorithms", "ConcurrencyExtras"],
-            exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "Interface", "Rendering"]
+            "Effects", "libs/swift/ui/Effects", ["EffectsLayout", "Encoding", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"], exclude: ["Metal"],
+            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "Interface", "Rendering"]
     ),
     (
         library("Canvas", "libs/swift/ui/Canvas", ["Color", "Desktop", "Effects", "Encoding", "Interface", "Pointer", "Rendering", "Algorithms", "OrderedCollections"], swift: resourceSwiftSettings),

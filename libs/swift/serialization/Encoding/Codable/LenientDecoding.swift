@@ -46,8 +46,7 @@ extension SingleValueDecodingContainer {
     public func decodeIfMatching<Value: Decodable>(_ type: Value.Type) throws(DecodingError) -> Value? {
         switch Result(catching: { () throws(DecodingError) in try DecodingError.converting(at: codingPath) { try decode(type) } }) {
         case .success(let value): value
-        case .failure(.typeMismatch(_, let context))
-        where context.codingPath.elementsEqual(codingPath, by: { actual, expected in actual.stringValue == expected.stringValue && actual.intValue == expected.intValue }): nil
+        case .failure(.typeMismatch(_, let context)) where context.isAt(codingPath): nil
         case .failure(let error): throw error
         }
     }

@@ -433,6 +433,7 @@ const CASES: Record.ReadonlyRecord<
             `const cycle = (cycle).map(f); cycle.push(1);`,
             `import { Array } from 'effect'; const xs = Array.fromIterable(external); xs.reverse();`,
             `const data = [1, 2]; data[metadata] = marker;`,
+            `const data = [1, 2]; ({ [data[0]]: entry.value } = values);`,
             `const rows = [1].reduce((out, n) => { out = external; out.push(n); return out; }, []);`,
         ],
         invalid: [
@@ -465,6 +466,8 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             { code: `const rows = [1].reduce((out, n) => {\nout.push(n);\nreturn out;\n}, []);`, errors: [['mutation', 2]] },
+            { code: `const rows = Array.from(values);\nconst append = 'push'; rows[append](5);`, errors: [['mutation', 2]] },
+            { code: `const rows = [1, 2];\n[rows[0], { content: rows[1] }] = [9, { content: 8 }];`, errors: [['indexed', 2]] },
         ],
     },
     'no-lifted-condition': {
@@ -559,10 +562,13 @@ const CASES: Record.ReadonlyRecord<
             `import { entry } from 'host'; export { entry }; export const run = start();`,
             `import { Context } from 'effect'; export class Cache extends Context.Service<Cache>()('Cache', { make: open }) {}`,
             `export function read(input: string): string; export function read(input: number): number; export function read(input: string | number) { return input; }`,
+            `export interface Row { readonly id: string } export const read = (): Row => { const output: Row = { id: 'a' }; return output; };`,
         ],
         invalid: [
             { code: `export type UserId = string;\nexport interface LogReader { read(): string; }`, errors: [['second', 2]] },
             { code: `export type Unrelated = string;\nexport function read() { return 1; }`, errors: [['second', 1]] },
+            { code: `export type InternalLabel = string;\nexport function read(): number { const label: InternalLabel = 'abc'; return label.length; }`, errors: [['second', 1]] },
+            { code: `export type InternalLabel = string;\nexport const read = (): number => { const label: InternalLabel = 'abc'; return label.length; };`, errors: [['second', 1]] },
             { code: `type Item = string;\ntype Other = number;\nexport type { Item, Other };`, errors: [['second', 3]] },
             { code: `const a = 1;\nexport const b = 2;\nexport { a };`, errors: [['second', 3]] },
             { code: `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {}\nexport class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`, errors: [['second', 2]] },
@@ -608,6 +614,7 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-forwarded-member': {
         valid: [
+            `const read = (code: number) => code + 2; export class Decoder { readonly read = read; }`,
             `export const Reflector = { get self() { return Reflector; } };`,
             `export namespace State { export const read = () => 1; }`,
             `const receiver = { read: () => 1 }; export const entry = { read: receiver.read };`,
@@ -642,6 +649,8 @@ const CASES: Record.ReadonlyRecord<
             `import { read } from 'io'; export const X = { set read(path: string) { use(path); }, get read() { return wrap(read); } };`,
         ],
         invalid: [
+            { code: `import { read } from 'host';\nconst key = 'extra';\nexport const Owner = { read, [key]: 1 };`, errors: [['imported', 3]] },
+            { code: `import { read } from 'host';\nexport class Owner { readonly read = read; }`, errors: [['imported', 2]] },
             {
                 code: `import * as io from 'io';\nexport const X = { wrapped: (io.read as typeof io.read), io };`,
                 errors: [
@@ -965,8 +974,13 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect, Stream } from 'effect'; Effect.succeed(() => Effect.runSync(run)); Effect.as(run, { handler: () => Effect.runFork(run) }); Stream.make(() => Effect.runFork(run));`,
             `import { Effect } from 'effect'; Effect.succeed({ run() { return Effect.runFork(task); } });`,
             `import { Effect, Queue, Ref } from 'effect'; Queue.offer(queue, () => Effect.runFork(task)); Ref.make(() => Effect.runFork(task));`,
+            `import { Context, Effect } from 'effect'; Effect.sync(() => Effect.runSyncWith(Context.empty()));`,
+            `import { Effect } from 'effect'; const read = () => Effect.runSync(task); host.on('read', read);`,
         ],
         invalid: [
+            { code: `import { Context, Effect } from 'effect';\nEffect.sync(() => Effect.runSyncWith(Context.empty())(task));`, errors: [['nested', 2]] },
+            { code: `import { Effect } from 'effect';\nfunction read() { return Effect.runSync(task); }\nEffect.sync(read);`, errors: [['nested', 2]] },
+            { code: `import { Context, Effect } from 'effect';\nconst run = Effect.runSyncWith(Context.empty());\nEffect.sync(() => run(task));`, errors: [['nested', 3]] },
             {
                 code: `import { Effect, Stream } from 'effect';\nEffect.map(a, () => Effect.runSync(b));\nEffect.tryPromise({ try: () => Effect.runPromise(b), catch: f });\nStream.map(s, () => Effect.runFork(b));`,
                 errors: [
@@ -1011,8 +1025,16 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-promise-in-callback': {
-        valid: [`import { Effect } from 'effect'; Effect.callback((resume) => { host.once('x', () => resume(Effect.void)); });`],
-        invalid: [{ code: `import { Effect } from 'effect';\nEffect.callback((resume) => {\nrun().then((n) => resume(Effect.succeed(n))); });`, errors: [['settled', 3]] }],
+        valid: [
+            `import { Effect } from 'effect'; Effect.callback((resume) => { host.once('x', () => resume(Effect.void)); });`,
+            `import { Effect } from 'effect'; Effect.callback((resume) => { void pending.then(() => keep(resume)); });`,
+            `import { Effect } from 'effect'; Effect.callback((resume) => { void Promise.resolve(1).then(() => { const resume = keep; return resume(2); }); });`,
+        ],
+        invalid: [
+            { code: `import { Effect } from 'effect';\nEffect.callback((resume) => {\nrun().then((n) => resume(Effect.succeed(n))); });`, errors: [['settled', 3]] },
+            { code: `import { Effect } from 'effect';\nconst pending = Promise.resolve(Effect.succeed(1));\nEffect.callback<number>((resume) => { void pending.then(resume); });`, errors: [['settled', 3]] },
+            { code: `import { Effect } from 'effect';\nconst pending = Promise.resolve(Effect.succeed(1));\nEffect.callback<number>((resume) => { const finish = resume; void pending.then((effect) => finish(effect)); });`, errors: [['settled', 3]] },
+        ],
     },
     'no-projection-generator': {
         valid: [
@@ -1037,12 +1059,20 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-run-outside-program': {
-        valid: [`import { NodeRuntime } from '@effect/platform-node'; NodeRuntime.runMain(program);`, `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`],
+        valid: [
+            `import { NodeRuntime } from '@effect/platform-node'; NodeRuntime.runMain(program);`,
+            `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`,
+            `import { NodeRuntime } from '@effect/platform-node'; export const describeRunner = () => typeof NodeRuntime.runMain;`,
+            `import { NodeRuntime } from '@effect/platform-node'; const launch = NodeRuntime.runMain; if (import.meta.main) launch(program);`,
+            `import { NodeRuntime } from '@effect/platform-node'; const launch = NodeRuntime.runMain({ disableErrorReporting: true }); if (import.meta.main) launch(program);`,
+        ],
         invalid: [
             { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const start = () => NodeRuntime.runMain(program);`, errors: [['outside', 2]] },
             { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const a = 1;\nNodeRuntime.runMain(a);`, errors: [['outside', 3]] },
             { code: `import { NodeRuntime } from '@effect/platform-node';\nNodeRuntime.runMain(program);\nstart();`, errors: [['outside', 2]] },
             { code: `import { NodeRuntime } from '@effect/platform-node';\nqueueMicrotask(() => NodeRuntime.runMain(program));`, errors: [['outside', 2]] },
+            { code: `import { NodeRuntime } from '@effect/platform-node';\nconst launch = NodeRuntime.runMain;\nexport const start = () => launch(program);`, errors: [['outside', 3]] },
+            { code: `import { NodeRuntime } from '@effect/platform-node';\nconst launch = NodeRuntime.runMain({ disableErrorReporting: true });\nexport const start = () => launch(program);`, errors: [['outside', 3]] },
         ],
     },
     'no-single-read-cache': {
@@ -1155,11 +1185,46 @@ const CASES: Record.ReadonlyRecord<
             `import { Schema } from 'other'; Schema.Union([Schema.Unknown, Schema.String]);`,
             `import { Schema } from 'effect'; Schema.Union([Schema.Unknown, Schema.Never]);`,
             `import { Schema } from 'effect'; Schema.Union([Schema.Unknown, ...rest]);`,
+            `import { Schema } from 'effect'; Schema.Union([...[Schema.String], Schema.Unknown]);`,
         ],
         invalid: [
             { code: `import { Schema } from 'effect';\nSchema.Union([Schema.Unknown, Schema.String]);`, errors: [['shadowed', 2]] },
             { code: `import { Schema } from 'effect';\nconst members = [Schema.Void, Schema.DateTimeUtcFromString] as const;\nSchema.Union(members, { mode: 'anyOf' });`, errors: [['shadowed', 2]] },
             { code: `import { Schema } from 'effect';\nconst Fallback = Schema.Unknown;\nSchema.Union([Fallback, Schema.Array(Schema.String)]);`, errors: [['shadowed', 3]] },
+            { code: `import { Schema } from 'effect';\nSchema.Union([...[Schema.Unknown], Schema.DateTimeUtcFromString]);`, errors: [['shadowed', 2]] },
+            { code: `import { Schema } from 'effect';\nSchema.Union([Schema.Unknown, ...[Schema.String]]);`, errors: [['shadowed', 2]] },
+        ],
+    },
+    'no-duplicate-body': {
+        valid: [
+            `const left = (x, y) => x - y; const right = (a, b) => b - a;`,
+            `const left = (x) => trim(x).name; const right = (s) => trim(s).title;`,
+            `const left = (x) => x + start; const right = (start) => start + offset;`,
+            `const left = (n) => ({ n, cost: n * 2 }); const right = (m) => ({ m, cost: m * 2 });`,
+            `const left = ({ n }) => n * 2; const right = ({ m }) => m * 2;`,
+            `const left = ({ n = 1 }) => n * 2; const right = ({ m = 1 }) => m * 2;`,
+            `const left = (x = 1) => x + 1; const right = (y = 2) => y + 1;`,
+            `const left = (x: string) => x.slice(2); const right = (y: string[]) => y.slice(2);`,
+            `const left = async x => read(x); const right = x => read(x);`,
+            `function first(x) { if (x) return\nvalue(x); } function second(y) { if (y) return value(y); }`,
+            `const left = x => x.map(y => x.indexOf(y)); const right = xs => xs.map(x => xs.indexOf(xs));`,
+            `const first = data.map(v => Math.abs(v)); const second = more.map(x => Math.abs(x));`,
+            `class A { private load(s) { return this.parse(s); } } class B { private load(s) { return this.parse(s); } }`,
+            `class A { open() { return this.read(1); } start() { return this.read(1); } }`,
+            `class A { private left(x: string): string; private left(x: unknown) { return String(x).trim(); } private right(x: number): string; private right(x: unknown) { return String(x).trim(); } }`,
+            `function left(n) { return eval('n + 1'); } function right(k) { return eval('n + 1'); }`,
+            `function left() { const fname = () => 1; return fname.name; } function right() { const other = () => 1; return other.name; }`,
+            `function first(s: string): string; function first(s: unknown) { return String(s).trim(); } function second(s: number): string; function second(s: unknown) { return String(s).trim(); }`,
+            `const left = () => []; const right = () => [];`,
+        ],
+        invalid: [
+            { code: `const scale = (n: number) => n * 2;\nfunction double(value: number) { return value * 2; }`, errors: [['duplicate', 2]] },
+            { code: `function trim(raw) { const s = raw.trim(); return s.slice(1); }\nfunction clean(text) { const t = text.trim(); return t.slice(1); }`, errors: [['duplicate', 2]] },
+            { code: `const project = rows => rows.map(row => row.cost * 2);\nconst total = items => items.map(item => item.cost * 2);`, errors: [['duplicate', 2]] },
+            { code: `const left = ({ value: n = 1 }) => ({ cost: n * 2 });\nconst right = ({ value: m = 1 }) => ({ cost: m * 2 });`, errors: [['duplicate', 2]] },
+            { code: `const left = async n => await read(n);\nconst right = async m => await read(m);`, errors: [['duplicate', 2]] },
+            { code: `class A { #lower(s) { return s.trim().toLowerCase(); }\nprivate normalize(text) { return text.trim().toLowerCase(); } }`, errors: [['duplicate', 2]] },
+            { code: `const a = n => n + 1;\nconst b = n => n + 1;\nconst c = x => x + 1;`, errors: [['duplicate', 2], ['duplicate', 3]] },
         ],
     },
     'no-function-scoped-constant': {
@@ -1287,6 +1352,8 @@ const CASES: Record.ReadonlyRecord<
             `declare function is<A>(value: unknown): value is A;`,
             `const is = <A, Items extends readonly A[]>(items: Items, value: unknown): value is A => items.some((item) => Object.is(item, value));`,
             `const is = <A>(input: A | undefined): input is A => input !== undefined;`,
+            `const is = <A>(value: unknown, check: (input: unknown) => input is A): value is A => check(value);`,
+            `function is<A>(value: unknown, check: (input: unknown) => asserts input is A): value is A { check(value); return true; }`,
         ],
         invalid: [
             { code: `const is = <A>(value: unknown): value is A => value !== null;`, errors: [['unchecked', 1]] },
@@ -1296,6 +1363,8 @@ const CASES: Record.ReadonlyRecord<
             { code: `function is<A>(value: unknown, witness: readonly A[]): value is A { type Witness = typeof witness; return typeof value === 'string'; }`, errors: [['unchecked', 1]] },
             { code: `const is = <A>(value: unknown | A): value is A => typeof value === 'string';`, errors: [['unchecked', 1]] },
             { code: `const is = <A>(value: unknown, items: readonly A[]): value is A => items.length > 0 && typeof value === 'string';`, errors: [['unchecked', 1]] },
+            { code: `const is = <A>(value: unknown, items: ReadonlyArray<A>): value is A => items.length > 0;`, errors: [['unchecked', 1]] },
+            { code: `const is = <A>(value: unknown, check: (input: unknown) => input is A): value is A => { check(value); return true; };`, errors: [['unchecked', 1]] },
             { code: `const is = <A>(value: unknown, items: readonly A[]): value is A => (void items, typeof value === 'string');`, errors: [['unchecked', 1]] },
             { code: `function is<A>(this: { test: (input: unknown) => input is A }, input: unknown): input is A { return typeof input === 'string'; }`, errors: [['unchecked', 1]] },
         ],
@@ -1309,6 +1378,8 @@ const CASES: Record.ReadonlyRecord<
             `const bundle = await response.blob(); new Worker(URL.createObjectURL(bundle));`,
             `const bundle = new Blob([await response.arrayBuffer()]); new Worker(URL.createObjectURL(bundle));`,
             `import { Worker } from 'node:worker_threads'; new Worker(new URL('./worker.mts', import.meta.url), { eval: 0 });`,
+            `import { Worker } from 'node:worker_threads'; new Worker(path, { eval: !true });`,
+            `const prefix = './workers/'; new Worker(prefix + moduleName);`,
         ],
         invalid: [
             { code: `import { Worker as Thread } from 'node:worker_threads'; new Thread(source, { eval: true });`, errors: [['evaluated', 1]] },
@@ -1317,6 +1388,8 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Worker } from 'node:worker_threads'; import { URL } from 'node:url'; new Worker(URL.parse('data:text/javascript,0')!);`, errors: [['evaluated', 1]] },
             { code: 'new Worker(`data:text/javascript,${encodeURIComponent(body)}`);', errors: [['evaluated', 1]] },
             { code: `import * as threads from 'worker_threads'; new threads.Worker(source, { eval: 1 });`, errors: [['evaluated', 1]] },
+            { code: `import { Worker } from 'node:worker_threads';\nnew Worker(body, { eval: !false });`, errors: [['evaluated', 2]] },
+            { code: `const scheme = 'data:';\nnew SharedWorker(scheme + mediaType + ',' + content);`, errors: [['evaluated', 2]] },
         ],
     },
     'no-render-intl-allocation': {

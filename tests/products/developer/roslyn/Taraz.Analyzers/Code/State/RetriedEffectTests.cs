@@ -33,6 +33,36 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectAna
     });
 
     [Fact]
+    public Task FollowsStoredFactoriesAndDistinguishesSharedAliasesFromLocalParseResults() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Collections.Concurrent;
+        using System.Collections.Generic;
+
+        internal static class Cache {
+            private static readonly List<int> Journal = [];
+
+            internal static int Parsed(ConcurrentDictionary<string, int> entries, string key) {
+                Func<string, int> parse = static text => {
+                    int.TryParse(text, out int parsed);
+                    return parsed;
+                };
+                return entries.GetOrAdd(key, parse);
+            }
+
+            internal static int Recorded(ConcurrentDictionary<int, int> entries, int key) {
+                Func<int, int> write = static value => {
+                    List<int> alias = Journal;
+                    alias.Add(value);
+                    return value;
+                };
+                return entries.GetOrAdd(key, {|#0:write|});
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("ConcurrentDictionary.GetOrAdd", "alias.Add(value);"));
+
+    [Fact]
     public Task SeparatesFactoryLocalDeconstructionFromWritesOutsideTheFactory() => VerifyAnalyzerAsync(
         """
         using System.Collections.Concurrent;

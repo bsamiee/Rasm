@@ -88,20 +88,21 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                 Array.groupBy(({ data }) => data.version),
                 Record.collect((version, held) => `${version} (${Array.dedupe(held.map(({ data }) => data.packageName)).join(', ')})`),
             );
-            const collections = nodes.flatMap(({ name, data: { root } }) =>
-                Option.fromNullishOr(tree.read(joinPathFragments(root, 'package.json'), 'utf-8')).pipe(
+            const collections = nodes.flatMap(({ name, data: { root } }) => {
+                const file = joinPathFragments(root, 'package.json');
+                return Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
                     Option.flatMap((text) => Result.getSuccess(decodeJson(text, PackageCollections))),
                     Option.toArray,
                     Array.flatMap((manifest) => COLLECTION_FIELDS.flatMap((field) => Array.fromNullishOr(manifest[field]).map((entry) => ({ name, field, file: joinPathFragments(root, entry) })))),
-                ),
-            );
+                );
+            });
             const violations: ConformanceViolation[] = [
                 ...schemaViolations,
                 ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
                 ...nodes.flatMap(({ name, data: { tags = [] } }) => tags.filter((tag) => !allowedTags.has(tag)).map((tag) => ({ sourceProject: name, message: `carries unapproved tag ${tag}, use an allowed tag or project metadata instead` }))),
                 ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(decodeMetadata(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `states invalid metadata, ${message}` })))),
                 ...collections.flatMap(({ name, field, file }) =>
-                    Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(
+                    Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
                         Result.fromOption(() => `${field} names a missing collection`),
                         Result.flatMap((text) => decodeJson(text, CollectionManifest).pipe(Result.mapError((reason) => `${field} collection does not parse, ${reason}`))),
                         Result.match({

@@ -1,9 +1,10 @@
 using Eto;
 using Eto.Forms;
 
+namespace Rasm.RhinoCommon.UI;
+
 using NodaTime;
 
-namespace Rasm.RhinoCommon.UI;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface IHostPlatform {

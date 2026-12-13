@@ -2,9 +2,10 @@ using Rasm.Drafting;
 using Rhino;
 using Rhino.Input;
 
+namespace Rasm.RhinoCommon.Document.Units;
+
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.Document.Units;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class UnitText {

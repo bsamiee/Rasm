@@ -8,9 +8,10 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 
+namespace Rasm.RhinoCommon.Viewport.Printing;
+
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.Viewport.Printing;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion]

@@ -12,7 +12,7 @@ namespace {
 template <typename Edge>
 inline auto marked(const metal::texture2d<float, metal::access::read> depth, const metal::texture2d<float, metal::access::read> prior, const uint first, const uint2 position, const Edge edge)
     -> float4 {
-    const auto crossed = [=](const uint2 partner) { return metal::all(partner < uint2(depth.get_width(), depth.get_height())) && edge(partner) ? depth.read(partner).r : NAN; };
+    const auto crossed = [=](const uint2 partner) { return metal::all(partner < texture_extent(depth)) && edge(partner) ? depth.read(partner).r : NAN; };
     const float own = depth.read(position).r;
     const float4 others = float4(crossed(position + uint2(1, 0)), crossed(position - uint2(1, 0)), crossed(position + uint2(0, 1)), crossed(position - uint2(0, 1)));
     const float2 nearest = metal::min(others.xy, others.zw);
@@ -87,7 +87,7 @@ inline auto silhouette_step(const Bend bend, const float level, const float step
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const int2 at = int2(position);
-    const uint2 extent(output.get_width(), output.get_height());
+    const uint2 extent = texture_extent(output);
     const auto tap = [&](const int2 offset) {
         const uint2 sample = uint2(metal::clamp(at + offset, int2(0), int2(extent) - 1));
         return disparity_of(guide.read(sample).r, parameters.orthographic != 0U);
@@ -131,8 +131,7 @@ inline auto silhouette_step(const Bend bend, const float level, const float step
     metal::texture2d<float, metal::access::read> labels [[texture(1)]],
     constant Jump_flood& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const uint2 extent(labels.get_width(), labels.get_height());
-    output.write(jump_flood_step(position, extent, parameters.step, [&](const uint2 at) { return labels.read(at); }), position);
+    output.write(jump_flood_step(labels, position, parameters.step), position);
 }
 
 [[kernel]] void outlines(metal::texture2d<float, metal::access::write> output [[texture(0)]],

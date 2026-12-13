@@ -13,6 +13,7 @@ using Nanoray.Kiwi;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using Rasm.Grasshopper.Doc;
+using Rasm.RhinoCommon;
 using SuperLinq;
 
 namespace Rasm.Grasshopper.UI;
@@ -145,8 +146,11 @@ public static class Placements {
                 .Map(static document => (Document: document, Rows: Rows(document, toHashSet(toSeq(document.Objects.SelectedObjects).Bind(item => Movable(document, item))))))
                 .Filter(static move => !move.Rows.IsEmpty)
                 .Iter(move => {
-                    Seq<(Guid, PivotAction)> saved = move.Rows.Map(static row => (row.InstanceId, new PivotAction(row))).Strict();
-                    atomic(() => gesture.Swap(held => Some(new Nudge(move.Document, held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()).TryAddRange(saved)))));
+                    Option<Nudge> begun = gesture.Value;
+                    Seq<(Guid, PivotAction)> saved = move.Rows.Filter(row => !begun.Exists(nudge => nudge.Started.ContainsKey(row.InstanceId)))
+                        .Map(static row => (row.InstanceId, new PivotAction(row))).Strict();
+                    Conversions.Present(!saved.IsEmpty, saved).Iter(snapshots => atomic(() =>
+                        gesture.Swap(held => Some(new Nudge(move.Document, held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()).TryAddRange(snapshots))))));
                     move.Rows.Iter(row => row.Attributes.Pivot += offset);
                     args.Handled = true;
                     canvas.Invalidate();
@@ -286,10 +290,11 @@ public static class Placements {
             => Levels.Value.Map(wire => new Rule(Constraint.Equal(Pivots[wire.Target] - Pivots[wire.Source], wire.Offset, Strength.Medium), Seq(wire.Source, wire.Target)));
 
         private Seq<(IDocumentObject A, IDocumentObject B)> Pairs(LayoutAxis axis) {
-            HashMap<Guid, int> order = toHashMap(Rows.Map(static (row, index) => (row.InstanceId, index)));
-            return Rows.Choose(a => Optional(Rows.Filter(b => Precedence(b).CompareTo(Precedence(a)) > 0 && axis.Adjacent(a.Attributes.AggregateBounds, b.Attributes.AggregateBounds)).MinBy(Precedence)).Map(b => (a, b))).Strict();
-
-            (float Rank, int Order) Precedence(IDocumentObject row) => (axis.Rank(row.Attributes.AggregateBounds), order[row.InstanceId]);
+            Seq<(IDocumentObject Object, RectangleF Bounds, (float Rank, int Order) Precedence)> boxes = Rows
+                .Map((row, index) => row.Attributes.AggregateBounds switch { var bounds => (row, bounds, (axis.Rank(bounds), index)) }).Strict();
+            (IDocumentObject Object, RectangleF Bounds, (float Rank, int Order) Precedence)[] ordered = [.. boxes.OrderBy(static row => row.Precedence)];
+            return boxes.Choose(a => Optional(ordered.FirstOrDefault(b => b.Precedence.CompareTo(a.Precedence) > 0 && axis.Adjacent(a.Bounds, b.Bounds)).Object)
+                .Map(b => (a.Object, b))).Strict();
         }
 
         // --- [TERMS]

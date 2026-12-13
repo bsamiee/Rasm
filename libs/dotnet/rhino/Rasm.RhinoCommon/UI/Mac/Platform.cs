@@ -10,11 +10,12 @@ using Eto.Forms;
 using Foundation;
 using Rasm.RhinoCommon.UI.Mac;
 
-using NodaTime;
-
 [assembly: ExportInitializer(typeof(AppKitInitializer), PlatformID = "macOS")]
 
 namespace Rasm.RhinoCommon.UI.Mac;
+
+using NodaTime;
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]

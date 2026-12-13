@@ -21,6 +21,9 @@ const noUncheckedTypePredicate = Rule.make(import.meta.url, {
                     : owner.params.filter((param) => {
                           const annotation = 'typeAnnotation' in param ? param.typeAnnotation?.typeAnnotation : undefined;
                           const type = annotation?.type === 'TSTypeOperator' && annotation.operator === 'readonly' ? annotation.typeAnnotation : annotation;
+                          const named = type?.type === 'TSTypeReference' && type.typeName.type === 'Identifier' ? type.typeName : undefined;
+                          const array = type?.type === 'TSArrayType' || type?.type === 'TSTupleType' || (named !== undefined && (named.name === 'Array' || named.name === 'ReadonlyArray') && !Scopes.binds(sourceCode.getScope(named), named.name));
+                          const predicate = type?.type === 'TSFunctionType' && type.returnType.typeAnnotation.type === 'TSTypePredicate' && !type.returnType.typeAnnotation.asserts;
                           const erased = (type?.type === 'TSUnionType' && type.types.some(Nodes.is('TSUnknownKeyword', 'TSAnyKeyword'))) || (type?.type === 'TSIntersectionType' && type.types.some(Nodes.is('TSAnyKeyword')));
                           const explicitThis = param.type === 'Identifier' && param.name === 'this';
                           return (
@@ -41,7 +44,8 @@ const noUncheckedTypePredicate = Rule.make(import.meta.url, {
                                               const discarded =
                                                   parent.type === 'ExpressionStatement' ||
                                                   (parent.type === 'UnaryExpression' && (parent.operator === 'void' || parent.operator === 'typeof')) ||
-                                                  (type?.type === 'TSArrayType' && parent.type === 'MemberExpression' && parent.object === identifier && Nodes.key(parent) === 'length');
+                                                  (array && parent.type === 'MemberExpression' && parent.object === identifier && Nodes.key(parent) === 'length') ||
+                                                  (predicate && parent.type === 'CallExpression' && parent.callee === identifier && (parent.parent.type === 'ExpressionStatement' || (parent.parent.type === 'UnaryExpression' && parent.parent.operator === 'void')));
                                               return reference.isRead() && !discarded && parent.type !== 'TSTypeQuery' && parent.type !== 'TSQualifiedName' && Nodes.contains(body, identifier);
                                           }),
                                   ))

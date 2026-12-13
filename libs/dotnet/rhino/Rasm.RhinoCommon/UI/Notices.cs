@@ -8,10 +8,11 @@ using Rhino;
 using Rhino.UI;
 using static Rhino.Runtime.Notifications.NotificationCenter;
 
+namespace Rasm.RhinoCommon.UI;
+
 using Rhino.Runtime.Notifications;
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.UI;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]

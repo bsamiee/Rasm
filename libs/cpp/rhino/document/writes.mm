@@ -1,8 +1,10 @@
 #include <bit>
+#include <cstdint>
 #include <expected>
 #include <utility>
 
 #include "rhino/core/boundary.hpp"
+#include "rhino/core/decoding.hpp"
 #include "rhino/core/interop.hpp"
 #include "rhino/document/document.h"
 
@@ -10,13 +12,19 @@ namespace rasm::rhino::document {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto write_states = Correspondence{
+    Row{.encoded = rasm_rhino_write_state_idle, .decoded = CRhinoFileWriteOptions::kNotWriting},
+    Row{.encoded = rasm_rhino_write_state_writing, .decoded = CRhinoFileWriteOptions::kWriteInProgress},
+    Row{.encoded = rasm_rhino_write_state_succeeded, .decoded = CRhinoFileWriteOptions::kWriteSucceeded},
+    Row{.encoded = rasm_rhino_write_state_failed, .decoded = CRhinoFileWriteOptions::kWriteFailed},
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static_assert(std::to_underlying(CRhinoFileWriteOptions::kNotWriting) == rasm_rhino_write_state_idle && std::to_underlying(CRhinoFileWriteOptions::kWriteInProgress) == rasm_rhino_write_state_writing
-              && std::to_underlying(CRhinoFileWriteOptions::kWriteSucceeded) == rasm_rhino_write_state_succeeded
-              && std::to_underlying(CRhinoFileWriteOptions::kWriteFailed) == rasm_rhino_write_state_failed);
-
-auto write_facts(const CRhinoFileWriteOptions& options, ON_wString& path, ON_wString& reason) -> rasm_rhino_document_write {
+auto write_facts(const CRhinoFileWriteOptions& options, ON_wString& path, ON_wString& reason) -> std::expected<rasm_rhino_document_write, Refusal> {
+    const auto state = write_states.encode(options.WriteState());
     const bool selected = options.SelectedObjectFilter() || options.SelectedSubobjectFilter();
     const bool autosave = options.IsAutosave();
     const bool saves_document = !selected && (autosave ? options.FileTypeIs3dm() : options.FileTypeIsComplete3dm() && options.UpdateDocumentPath());
@@ -27,17 +35,19 @@ auto write_facts(const CRhinoFileWriteOptions& options, ON_wString& path, ON_wSt
     static_cast<void>(options.GetDestinationFileName(path) || options.GetFileName(path));
     const auto* const description = options.WriteFailedReasonDescription();
     reason = description != nullptr ? description : L"";
-    return {
-        .destination = destination,
-        .state = static_cast<rasm_rhino_write_state>(options.WriteState()),
-        .file_type = std::bit_cast<rasm_rhino_uuid>(options.FileTypeId()),
-        .file_type_index = options.FileTypeIndex(),
-        .failure = options.WriteFailedReason(),
-        .autosave = autosave,
-        .selected = selected,
-        .batch = options.UseBatchMode(),
-        .reserved = 0U,
-    };
+    return require(state.has_value(), Refusal::unsupported).transform([&] {
+        return rasm_rhino_document_write{
+            .destination = destination,
+            .state = *state,
+            .file_type = std::bit_cast<rasm_rhino_uuid>(options.FileTypeId()),
+            .file_type_index = options.FileTypeIndex(),
+            .failure = options.WriteFailedReason(),
+            .autosave = static_cast<std::uint8_t>(autosave),
+            .selected = static_cast<std::uint8_t>(selected),
+            .batch = static_cast<std::uint8_t>(options.UseBatchMode()),
+            .reserved = 0U,
+        };
+    });
 }
 
 }
@@ -50,7 +60,7 @@ extern "C" rasm_rhino_status rasm_rhino_document_write_read(uint32_t document, v
         [document](ON_wString& destination_file, ON_wString& failure_text) {
             return document_of(document)
                 .and_then([](const CRhinoDoc& found) static { return present(found.WriteFileInProgress(), Refusal::missing); })
-                .transform([&](const CRhinoFileWriteOptions& options) { return write_facts(options, destination_file, failure_text); });
+                .and_then([&](const CRhinoFileWriteOptions& options) { return write_facts(options, destination_file, failure_text); });
         },
         borrowed(static_cast<ON_wString*>(path)),
         borrowed(static_cast<ON_wString*>(reason)));
@@ -66,10 +76,12 @@ extern "C" rasm_rhino_status rasm_rhino_document_file_write(uint32_t document, c
                 unsigned int index = 0;
                 const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target_path, format, index) && !ON_UuidIsNil(format);
                 static_cast<void>(!has_exporter || request.SetFileTypeIdAndIndex(format, index));
-                return require(request.SetFileName(target_path), Refusal::invalid).transform([&] {
+                return require(request.SetFileName(target_path), Refusal::invalid).and_then([&] {
                     CRhinoFileWriteOptions actual;
                     const bool accepted = found.WriteFile(std::move(request), actual);
-                    return rasm_rhino_document_written{.facts = write_facts(actual, actual_path, actual_reason), .accepted = static_cast<std::uint8_t>(accepted), .reserved = {}};
+                    return write_facts(actual, actual_path, actual_reason).transform([accepted](rasm_rhino_document_write facts) {
+                        return rasm_rhino_document_written{.facts = facts, .accepted = static_cast<std::uint8_t>(accepted), .reserved = {}};
+                    });
                 });
             });
         },

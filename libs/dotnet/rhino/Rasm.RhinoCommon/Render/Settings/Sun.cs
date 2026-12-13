@@ -6,9 +6,10 @@ using Rhino.Render;
 using UnitsNet;
 using Rasm.RhinoCommon.Document.Units;
 
+namespace Rasm.RhinoCommon.Render.Settings;
+
 using NodaTime;
 
-namespace Rasm.RhinoCommon.Render.Settings;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SunSite {

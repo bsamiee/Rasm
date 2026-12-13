@@ -40,7 +40,10 @@ internal abstract record Rule {
                         _ => held,
                     }),
                 ];
-                bodies.AddOrUpdate(Member(block.OwningSymbol).OriginalDefinition, added, (_, held) => held.AddRange(added));
+                ISymbol member = Member(block.OwningSymbol);
+                bodies.AddOrUpdate(member.OriginalDefinition, added, (_, held) => held.AddRange(added));
+                if (!Same(member, block.OwningSymbol))
+                    bodies.AddOrUpdate(block.OwningSymbol.OriginalDefinition, added, (_, held) => held.AddRange(added));
                 Record(Survey(block));
             });
             start.RegisterCompilationEndAction(end => Emit(Reduce(

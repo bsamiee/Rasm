@@ -3,7 +3,7 @@ public import Foundation
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol ModuleError: CustomNSError, Encodable, LocalizedError, Sendable {
-    associatedtype Reason: ErrorReason & Sendable
+    associatedtype Reason: ErrorReason, Sendable
 
     static var errorTag: String { get }
     var reason: Reason { get }

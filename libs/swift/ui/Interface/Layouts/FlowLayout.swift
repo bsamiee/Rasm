@@ -115,17 +115,19 @@ public struct FlowLayout: Layout, Equatable {
     }
 
     public func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
-        let arrangement = arrange(in: proposal, subviews: subviews, cache: &cache)
-        let offset = leadingOffset(for: arrangement, in: bounds)
-        return guide.combineExplicit(
-            zip(subviews, arrangement.placements).lazy.map { view, placement in view.dimensions(in: placement.proposal)[explicit: guide].map { offset.x + placement.origin.x + $0 } })
+        guide.combineExplicit(guidePositions(in: bounds, proposal: proposal, subviews: subviews, cache: &cache, along: \.x) { $0[explicit: guide] })
     }
 
     public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
+        guide.combineExplicit(guidePositions(in: bounds, proposal: proposal, subviews: subviews, cache: &cache, along: \.y) { $0[explicit: guide] })
+    }
+
+    private func guidePositions(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData, along coordinate: @escaping (CGPoint) -> CGFloat, _ read: @escaping (ViewDimensions) -> CGFloat?
+    ) -> some Sequence<CGFloat?> {
         let arrangement = arrange(in: proposal, subviews: subviews, cache: &cache)
-        let offset = leadingOffset(for: arrangement, in: bounds)
-        return guide.combineExplicit(
-            zip(subviews, arrangement.placements).lazy.map { view, placement in view.dimensions(in: placement.proposal)[explicit: guide].map { offset.y + placement.origin.y + $0 } })
+        let offset = coordinate(leadingOffset(for: arrangement, in: bounds))
+        return zip(subviews, arrangement.placements).lazy.map { view, placement in read(view.dimensions(in: placement.proposal)).map { offset + coordinate(placement.origin) + $0 } }
     }
 
     // --- [MEASUREMENT]

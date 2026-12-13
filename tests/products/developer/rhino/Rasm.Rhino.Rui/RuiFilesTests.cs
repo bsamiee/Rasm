@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using Eto.Drawing;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Rows;

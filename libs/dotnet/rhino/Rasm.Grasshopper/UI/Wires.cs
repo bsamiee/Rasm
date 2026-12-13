@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
@@ -6,7 +7,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
-using SuperLinq;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.UI;
 
@@ -27,46 +28,52 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
     // --- [STATE]
 
     private readonly Polyline _line;
+    private readonly double _length;
     private readonly float _opacity;
+    private PointF[][]? _solid;
+    private PointF[][]? _dashed;
 
     public RoutedWire(PointF source, PointF target) : base(source, target) {
-        _line = TRoute.Route(source, target) switch {
-            var route => toSeq(route).Map(static point => point.ToPointF()).Strict() switch {
-                { Count: > 2 } points when TRoute.Radius > 0f => [.. (points.Take(1)
-                    + toSeq(points.Window(3, static corner => Corner(corner[0], corner[1], corner[2], TRoute.Radius))).Flatten()
-                    + points.Skip(points.Count - 1)).Map(static point => point.To3d())],
-                _ => route,
-            },
+        _line = (TRoute.Route(source, target), TRoute.Radius) switch {
+            ({ Count: > 2 } route, > 0f and var radius) => [route[0].ToPointF().To3d(),
+                .. Enumerable.Range(1, route.Count - 2).SelectMany(index => Corner(route[index - 1].ToPointF(), route[index].ToPointF(), route[index + 1].ToPointF(), radius)).Select(static point => point.To3d()),
+                route[^1].ToPointF().To3d()],
+            var (route, _) => route,
         };
         Memo<Option<(IParameter Source, IParameter Target)>> ends = memo(() =>
             from objects in Optional((Canvas.CurrentlyDrawingCanvas ?? Editor.Instance?.Canvas)?.Document?.Objects)
             from start in Optional(objects.FindByOutlet(source))
             from end in Optional(objects.FindByInlet(target))
             select (start, end));
-        _opacity = TRoute.Opacity(() => ends.Value, (float)_line.Length);
+        _length = _line.Length;
+        _opacity = TRoute.Opacity(() => ends.Value, (float)_length);
+        BoundingBox box = _line.BoundingBox;
+        Bounds = RectangleF.FromSides((float)box.Min.X, (float)box.Min.Y, (float)box.Max.X, (float)box.Max.Y);
     }
 
     // --- [GEOMETRY]
 
-    public override RectangleF Bounds => _line.BoundingBox switch {
-        var box => RectangleF.FromSides((float)box.Min.X, (float)box.Min.Y, (float)box.Max.X, (float)box.Max.Y),
-    };
+    public override RectangleF Bounds { get; }
 
     public override PointF Project(PointF point) => _line.ClosestPoint(point.To3d()).ToPointF();
 
     public override float DistanceTo(PointF point) => _opacity > 0f ? Project(point).Distance(point) : float.PositiveInfinity;
 
     public override bool Intersects(RectangleF box)
-        => _opacity > 0f && (box.Contains(Source) || toSeq(_line.GetSegments()).Exists(segment => ((LineF)segment).Intersect(box, out _, out _) > 0));
+        => _opacity > 0f && (box.Contains(Source) || Enumerable.Range(1, int.Max(0, _line.Count - 1))
+            .Any(index => new LineF(_line[index - 1].ToPointF(), _line[index].ToPointF()).Intersect(box, out _, out _) > 0));
 
-    private static Seq<PointF> Corner(PointF before, PointF at, PointF after, float radius)
-        => float.Min(radius, float.Min(at.Distance(before), at.Distance(after)) / 2f) switch {
-            > 0f and var reach => ArcF.CreateTangent(new LineF(at, before).PointAt(reach / at.Distance(before)), new LineF(at, after).PointAt(reach / at.Distance(after)), at) switch {
-                { IsUnset: true } => Seq(at),
-                var arc => toSeq(arc.Divide(deviation: 0.1)),
+    private static PointF[] Corner(PointF before, PointF at, PointF after, float radius) {
+        float left = at.Distance(before);
+        float right = at.Distance(after);
+        return float.Min(radius, float.Min(left, right) / 2f) switch {
+            > 0f and var reach => ArcF.CreateTangent(new LineF(at, before).PointAt(reach / left), new LineF(at, after).PointAt(reach / right), at) switch {
+                { IsUnset: true } => [at],
+                var arc => arc.Divide(deviation: 0.1),
             },
-            _ => Seq(at),
+            _ => [at],
         };
+    }
 
     // --- [DRAWING]
 
@@ -74,13 +81,16 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
         using Pen? faded = _opacity is > 0f and < 1f && edge.Brush is SolidBrush solid
             ? new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) { DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit }
             : null;
-        Seq<Seq<Point3d>> runs = _opacity switch {
+        PointF[][] runs = _opacity switch {
             <= 0f => [],
-            _ when edge.DashStyle is { IsSolid: false } && _line.ParameterAtLength(_line.Length / 2.0) is var middle
-                => Seq(toSeq(_line.Trim(0.0, middle)), toSeq(_line.Trim(middle, _line.Count - 1)).Rev()),
-            _ => Seq(toSeq(_line)),
+            _ when edge.DashStyle is { IsSolid: false } => _dashed ??= _line.ParameterAtLength(_length / 2.0) switch {
+                var middle => [Points(_line.Trim(0.0, middle)), Points(_line.Trim(middle, _line.Count - 1).AsEnumerable().Reverse())],
+            },
+            _ => _solid ??= [Points(_line)],
         };
-        runs.Iter(run => graphics.DrawLines(faded ?? edge, run.Map(static point => point.ToPointF())));
+        System.Array.ForEach(runs, run => graphics.DrawLines(faded ?? edge, run));
+
+        static PointF[] Points(IEnumerable<Point3d> line) => [.. line.Select(static point => point.ToPointF())];
     }
 }
 
@@ -94,15 +104,15 @@ public sealed class OrthogonalRoute : IWireRoute {
     public static Polyline Route(PointF source, PointF target) => Route(source, target, stub: 60f, flat: 3f);
 
     public static Polyline Route(PointF source, PointF target, float stub, float flat)
-        => [.. ((target.X >= source.X, Math.Abs(target.Y - source.Y)) switch {
-            (true, var rise) when rise < flat || rise < 0.01f * (target.X - source.X) => Seq(source, target),
+        => (target.X >= source.X, Math.Abs(target.Y - source.Y)) switch {
+            (true, var rise) when rise < flat || rise < 0.01f * (target.X - source.X) => StraightRoute.Route(source, target),
             (true, _) => ((source.X + target.X) / 2f) switch {
-                var middle => Seq(source, new PointF(middle, source.Y), new PointF(middle, target.Y), target),
+                var middle => [source.To3d(), new(middle, source.Y, 0d), new(middle, target.Y, 0d), target.To3d()],
             },
             (false, var rise) => ((rise >= 2f * stub) ? (source.Y + target.Y) / 2f : Math.Max(source.Y, target.Y) + stub) switch {
-                var track => Seq(source, source.Move(stub, 0f), new PointF(source.X + stub, track), new PointF(target.X - stub, track), target.Move(-stub, 0f), target),
+                var track => [source.To3d(), source.Move(stub, 0f).To3d(), new(source.X + stub, track, 0d), new(target.X - stub, track, 0d), target.Move(-stub, 0f).To3d(), target.To3d()],
             },
-        }).Map(static point => point.To3d())];
+        };
 }
 
 public static class Wires {

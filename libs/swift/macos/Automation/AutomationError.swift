@@ -29,6 +29,13 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
 // --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage public struct AutomationError: DomainError, Equatable {
+    public var underlyingErrors: [any Error] {
+        switch reason {
+        case .undelivered(let routes): routes.map(\.failure)
+        default: reason.underlyingErrors
+        }
+    }
+
     @CasePathable @ErrorReason public enum Reason: Equatable {
         case privacy(PrivacyError)
         case alreadyRunning

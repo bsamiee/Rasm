@@ -285,7 +285,9 @@ CustomChecks:
           let source anyOf(enumConstantDecl(), varDecl(isConstexpr()))
           let constant declRefExpr(to(source), hasType(qualType(hasCanonicalType(qualType(hasUnqualifiedDesugaredType(scalar.bind("value")))))))
           let copied varDecl(authored, isConstexpr(), anyOf(isInAnonymousNamespace(), unless(hasExternalFormalLinkage())), hasInitializer(ignoringParenImpCasts(constant)), hasType(qualType(hasCanonicalType(qualType(hasUnqualifiedDesugaredType(type(equalsBoundNode("value")))))))).bind("alias")
-          let identity declRefExpr(to(varDecl(equalsBoundNode("alias"))), unless(hasParent(implicitCastExpr(hasCastKind("CK_LValueToRValue")))))
+          let use declRefExpr(to(varDecl(equalsBoundNode("alias")))).bind("use")
+          let byValue implicitCastExpr(hasCastKind("CK_LValueToRValue"), hasSourceExpression(ignoringParens(expr(equalsBoundNode("use")))))
+          let identity declRefExpr(use, unless(hasAncestor(byValue)))
           match varDecl(authored, hasLocalStorage(), unless(decompositionDecl()), hasInitializer(ignoringParenImpCasts(variable)), hasType(lValueReferenceType(pointee(qualType(hasCanonicalType(qualType(equalsBoundNode("referent")))))))).bind("alias")
           match varDecl(copied, unless(hasAncestor(translationUnitDecl(hasDescendant(identity)))))
       Diagnostic:
@@ -294,16 +296,16 @@ CustomChecks:
     - Name: sdk-enum-cast
       Query: |-
           let target enumDecl(unless(isExpansionInSystemHeader()))
-          let sdk enumDecl(isExpansionInSystemHeader(), unless(isInStdNamespace())).bind("sdk")
+          let sdk enumDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
           let native ignoringParenImpCasts(expr(hasType(qualType(hasCanonicalType(enumType(hasDeclaration(sdk)))))))
-          let bound ignoringParenImpCasts(expr(hasType(qualType(hasCanonicalType(enumType(hasDeclaration(enumDecl(equalsBoundNode("sdk")))))))))
-          let limited callExpr(callee(functionDecl(hasName("::std::clamp"))), hasArgument(0, native), hasArgument(1, bound), hasArgument(2, bound))
+          let limited callExpr(callee(functionDecl(hasName("::std::clamp"))), hasArgument(0, native))
           let ordinal callExpr(callee(functionDecl(hasName("::std::to_underlying"))), hasArgument(0, native))
           let converted implicitCastExpr(hasCastKind("CK_IntegralCast"), hasSourceExpression(native))
           let numeric explicitCastExpr(hasDestinationType(qualType(isInteger())), anyOf(allOf(hasCastKind("CK_IntegralCast"), hasSourceExpression(native)), allOf(hasCastKind("CK_NoOp"), hasSourceExpression(ignoringParens(converted)))))
           let mapped qualType(hasCanonicalType(enumType(hasDeclaration(target))))
-          match explicitCastExpr(anyOf(cxxStaticCastExpr(), cxxFunctionalCastExpr()), hasDestinationType(mapped), hasSourceExpression(ignoringParenImpCasts(expr(anyOf(native, limited, ordinal, numeric))))).bind("cast")
-          match callExpr(callee(functionDecl(hasName("::std::bit_cast"))), hasType(mapped), hasArgument(0, native)).bind("cast")
+          let source ignoringParenImpCasts(expr(anyOf(native, limited, ordinal, numeric)))
+          match explicitCastExpr(anyOf(cxxStaticCastExpr(), cxxFunctionalCastExpr(), cStyleCastExpr()), hasDestinationType(mapped), hasSourceExpression(source)).bind("cast")
+          match callExpr(callee(functionDecl(hasName("::std::bit_cast"))), hasType(mapped), hasArgument(0, source)).bind("cast")
       Diagnostic:
           - BindName: cast
             Message: 'SDK enumeration cast to a separate set of cases, map the named SDK values and handle new SDK cases'
@@ -365,8 +367,13 @@ CustomChecks:
           let result callExpr(called, unless(callee(outcome)))
           let discarded expr(ignoringImplicit(anyOf(result, explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(ignoringImplicit(result))))))
           match compoundStmt(unless(hasParent(stmtExpr())), forEach(discarded))
-          match switchCase(forEach(discarded))
-          match forStmt(eachOf(hasLoopInit(discarded), hasIncrement(discarded)))
+          match caseStmt(forEach(expr(discarded.bind("site"), unless(hasParent(caseStmt(hasCaseConstant(equalsBoundNode("site"))))))))
+          match stmt(anyOf(defaultStmt(), labelStmt()), has(discarded))
+          match ifStmt(eachOf(hasThen(discarded), hasElse(discarded)))
+          match forStmt(eachOf(hasLoopInit(discarded), hasIncrement(discarded), hasBody(discarded)))
+          match whileStmt(hasBody(discarded))
+          match doStmt(hasBody(discarded))
+          match cxxForRangeStmt(hasBody(discarded))
           match cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(declRefExpr(to(varDecl(hasName("::std::ignore")))))), hasArgument(1, ignoringImplicit(called)))
       Diagnostic:
           - BindName: call
@@ -547,10 +554,16 @@ CustomChecks:
             Message: "`gnu::constructor` or `gnu::destructor`, run the work from the interface's opening entry"
     - Name: try-boundary
       Query: |-
-          let callableRecord recordType(hasDeclaration(cxxRecordDecl(anyOf(isLambda(), hasMethod(hasOverloadedOperatorName("()"))))))
-          let callableType qualType(hasCanonicalType(anyOf(templateTypeParmType(), references(templateTypeParmType()), callableRecord, references(callableRecord), pointerType(pointee(functionType())), references(functionType()), references(qualType(hasCanonicalType(pointerType(pointee(functionType()))))))))
-          let combinator functionDecl(anyOf(hasParent(functionTemplateDecl()), allOf(isTemplateInstantiation(), unless(cxxMethodDecl(ofClass(classTemplateSpecializationDecl()))))), hasAnyParameter(parmVarDecl(hasType(callableType))))
-          match stmt(anyOf(cxxTryStmt(), objcTryStmt()), unless(forCallable(combinator)), unless(isExpansionInSystemHeader())).bind("try")
+          let generic functionDecl(anyOf(hasParent(functionTemplateDecl()), allOf(isTemplateInstantiation(), unless(cxxMethodDecl(ofClass(classTemplateSpecializationDecl())))))).bind("boundary")
+          let parameter ignoringParenImpCasts(declRefExpr(to(parmVarDecl(hasDeclContext(functionDecl(equalsBoundNode("boundary")))))))
+          let forward namedDecl(hasAnyName("::std::forward", "::std::forward_like", "::std::move"))
+          let forwarded callExpr(callee(expr(ignoringParenImpCasts(expr(anyOf(declRefExpr(to(forward)), unresolvedLookupExpr(hasAnyDeclaration(forward))))))), hasArgument(0, parameter))
+          let operation expr(ignoringParenImpCasts(expr(anyOf(parameter, forwarded))))
+          let invoke namedDecl(hasAnyName("::std::invoke", "::std::invoke_r"))
+          let invoked callExpr(callee(expr(ignoringParenImpCasts(expr(anyOf(declRefExpr(to(invoke)), unresolvedLookupExpr(hasAnyDeclaration(invoke))))))), hasArgument(0, operation))
+          let work anyOf(callExpr(callee(operation)), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, operation)), invoked)
+          let boundary allOf(forCallable(generic), has(compoundStmt(hasDescendant(work))))
+          match stmt(anyOf(cxxTryStmt(), objcTryStmt()), unless(boundary), unless(isExpansionInSystemHeader())).bind("try")
       Diagnostic:
           - BindName: try
             Message: 'Raw `try` outside a generic callable boundary combinator, wrap the throwing work through `boundary` or `contain`'

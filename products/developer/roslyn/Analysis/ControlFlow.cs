@@ -165,6 +165,11 @@ internal sealed class ControlFlow {
     }
 
     internal sealed class Scope {
+        internal enum PathEnd {
+            Closed = 0,
+            Escaped = 1,
+        }
+
         private readonly ControlFlowGraph _graph;
 
         internal Scope(ControlFlowGraph graph, CancellationToken token) {
@@ -256,19 +261,19 @@ internal sealed class ControlFlow {
                 _ => (Predecessors[position.State].Select(predecessor => (predecessor, Events[States[predecessor].Block].Length)), []),
             }, depthFirst: false, token);
 
-        internal bool Escapes(int state, int after, Func<Value, bool> closes, Func<Value, bool, bool> permits, CancellationToken token)
-            => Trace<(int State, int After), bool>([(state, after)], point => {
+        internal IEnumerable<PathEnd> Ends(int state, int after, Func<Value, bool> closes, Func<Value, bool, bool> permits, CancellationToken token)
+            => Trace<(int State, int After), PathEnd>([(state, after)], point => {
                 BasicBlock block = _graph.Blocks[States[point.State].Block];
                 IEnumerable<(int End, ControlFlowBranch Branch)> edges = Successors[point.State];
                 return (Events[block.Ordinal].Skip(point.After).Any(operation => closes(new Value(operation, (this, point.State)))), edges.Any()) switch {
-                    (true, _) => ([], []),
-                    (false, false) => ([], block.Kind is BasicBlockKind.Exit ? [true] : []),
+                    (true, _) => ([], [PathEnd.Closed]),
+                    (false, false) => ([], block.Kind is BasicBlockKind.Exit ? [PathEnd.Escaped] : []),
                     _ => (
                         edges.Where(edge => block is not { ConditionKind: not ControlFlowConditionKind.None, BranchValue: { } condition }
                                 || permits(new Value(condition, (this, point.State)), edge.Branch.IsConditionalSuccessor == (block.ConditionKind is ControlFlowConditionKind.WhenTrue)))
                             .Select(static edge => (edge.End, 0)),
                         []),
                 };
-            }, depthFirst: false, token).Any();
+            }, depthFirst: false, token);
     }
 }

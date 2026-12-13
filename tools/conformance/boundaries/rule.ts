@@ -5,7 +5,7 @@ import type boundaries from '@nx/conformance/enforce-project-boundaries';
 import { DependencyType } from '@nx/devkit';
 import { fileDataDepTarget } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Function, Option, Record, Struct } from 'effect';
+import { Array, Equal, Function, Option, Record, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,7 +82,7 @@ const rule = createConformanceRule<{
         const appViolations = Record.collect(dependencies, (sourceProject, edges) =>
             Option.toArray(Record.get(classified, sourceProject)).flatMap(({ allowApps, constraint }) =>
                 edges
-                    .filter(({ type, target }) => type !== String(DependencyType.implicit) && nodes[target]?.type === 'app')
+                    .filter(({ type, target }) => !Equal.equals(type, DependencyType.implicit) && nodes[target]?.type === 'app')
                     .filter(
                         ({ target }) =>
                             !allowApps ||

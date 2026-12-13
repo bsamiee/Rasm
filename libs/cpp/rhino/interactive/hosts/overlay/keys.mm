@@ -111,8 +111,7 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
     NSResponder* const responder = window.firstResponder;
     NSView* const focused = [responder isKindOfClass:NSView.class] ? static_cast<NSView*>(responder) : nil;
     const bool editing_text = [focused isKindOfClass:NSTextView.class] && static_cast<NSTextView*>(focused).isEditable;
-    const bool in_viewport = focused == viewport || [focused isDescendantOf:viewport];
-    const bool routed = viewport != nil && viewport.window == window && window.isKeyWindow && !editing_text && in_viewport;
+    const bool routed = viewport != nil && viewport.window == window && window.isKeyWindow && !editing_text && (focused == viewport || [focused isDescendantOf:viewport]);
     const auto edit = routed ? key_stroke_of(Key_delivery::key_down, 0U, 0U, event).and_then([&](const Key_stroke& stroke) { return stroke.edit_in(*list->rows); }) : std::nullopt;
     std::ranges::for_each(edit, [&](std::uint32_t bound) {
         overlay.consumed_key = event;
@@ -133,8 +132,12 @@ auto Overlay::watch_shortcuts(bool focused) -> void {
                                                                      return overlay && contain(false, [&] { return shortcut(*overlay, event); }) ? nil : event;
                                                                  }];
     };
-    const auto stop = [this] { [NSEvent removeMonitor:std::exchange(shortcut_monitor, nil)]; };
-    std::ranges::for_each(focused == (shortcut_monitor != nil) ? std::nullopt : std::optional{focused}, [&](bool watching) { watching ? start() : stop(); });
+    const id active = shortcut_monitor;
+    const auto stop = [this, active] {
+        shortcut_monitor = nil;
+        [NSEvent removeMonitor:active];
+    };
+    focused == (active != nil) ? void() : focused ? start() : stop();
 }
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase {

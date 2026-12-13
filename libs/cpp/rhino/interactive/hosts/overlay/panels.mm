@@ -226,9 +226,10 @@ struct Panels final : public CRhinoMouseCallback {
     }
 
     auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
-        route(view, button, point, [](Overlay& shown, const CRhinoMouseEventArgs& mouse) {
-            shown.last_at = scene::Clock::now();
-            return !claims(shown, mouse) && dismiss(shown, mouse, shown.last_at);
+        const auto now = scene::Clock::now();
+        route(view, button, point, [now](Overlay& shown, const CRhinoMouseEventArgs& mouse) {
+            shown.last_at = now;
+            return !claims(shown, mouse) && dismiss(shown, mouse, now);
         });
     }
 

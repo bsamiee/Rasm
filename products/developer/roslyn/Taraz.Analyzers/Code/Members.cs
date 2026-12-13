@@ -82,18 +82,30 @@ public sealed class TrySiblingAnalyzer() : RuleAnalyzer(Descriptors.s_trySibling
         static bool Stable(IOperation value) => Variable(value) is { } variable
             && variable is not (ILocalSymbol { RefKind: not RefKind.None } or IParameterSymbol { RefKind: not RefKind.None })
             && !Root(value).Descendants().Any(candidate => Same(Variable(candidate), variable) && Written(candidate));
+        static bool AtLeast(IOperation length, IOperation threshold, IOperation supplied, BinaryOperatorKind test, bool holds, int width)
+            => length is IPropertyReferenceOperation { Instance: { } measured, Property.Name: nameof(ReadOnlySpan<>.Length) }
+            && threshold.ConstantValue is { HasValue: true, Value: int limit }
+            && SameOperand(supplied, measured) && ((test, holds) switch {
+                (BinaryOperatorKind.GreaterThanOrEqual, true) or (BinaryOperatorKind.LessThan, false) => limit >= width,
+                (BinaryOperatorKind.GreaterThan, true) or (BinaryOperatorKind.LessThanOrEqual, false) => limit >= width - 1,
+                (BinaryOperatorKind.Equals, true) or (BinaryOperatorKind.NotEquals, false) => limit >= width,
+                _ => false,
+            });
         bool ShortRead(IInvocationOperation read, IMethodSymbol method, CancellationToken token)
             => read.Arguments is [var source] && Width(method.ReturnType) is > 0 and var width && (Stripped(source.Value) switch {
                 IUtf8StringOperation literal => Encoding.UTF8.GetByteCount(literal.Value) < width,
                 IArrayCreationOperation { DimensionSizes: [{ ConstantValue: { HasValue: true, Value: int length } }] } => length < width,
                 ICollectionExpressionOperation literal when literal.Elements.All(static item => item is not ISpreadOperation) => literal.Elements.Length < width,
-                var supplied => Incoming(supplied, token) && !(Stable(supplied) && flow.Guarded(read, (condition, holds) => condition.Operation is IBinaryOperation { LeftOperand: IPropertyReferenceOperation { Instance: { } measured, Property.Name: "Length" }, OperatorKind: var test, RightOperand.ConstantValue: { HasValue: true, Value: int limit } }
-                    && SameOperand(supplied, measured) && ((test, holds) switch {
-                        (BinaryOperatorKind.GreaterThanOrEqual, true) or (BinaryOperatorKind.LessThan, false) => limit >= width,
-                        (BinaryOperatorKind.GreaterThan, true) or (BinaryOperatorKind.LessThanOrEqual, false) => limit >= width - 1,
-                        (BinaryOperatorKind.Equals, true) or (BinaryOperatorKind.NotEquals, false) => limit >= width,
-                        _ => false,
-                    }), token)),
+                var supplied => Incoming(supplied, token) && !(Stable(supplied) && flow.Guarded(read, (condition, holds) =>
+                    condition.Operation is IBinaryOperation { LeftOperand: var left, RightOperand: var right, OperatorKind: var test }
+                    && (AtLeast(left, right, supplied, test, holds, width)
+                        || AtLeast(right, left, supplied, test switch {
+                            BinaryOperatorKind.GreaterThanOrEqual => BinaryOperatorKind.LessThanOrEqual,
+                            BinaryOperatorKind.GreaterThan => BinaryOperatorKind.LessThan,
+                            BinaryOperatorKind.LessThanOrEqual => BinaryOperatorKind.GreaterThanOrEqual,
+                            BinaryOperatorKind.LessThan => BinaryOperatorKind.GreaterThan,
+                            _ => test,
+                        }, holds, width)), token)),
             });
         static bool RefusesWith(IOperation body, IMethodSymbol method, IMethodSymbol sibling)
             => (body is IBlockOperation { Operations: [IReturnOperation { ReturnedValue: { } value }] } ? value : body) is IConditionalOperation {
@@ -152,6 +164,9 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? stream = types.Resolved(typeof(Stream));
+        INamedTypeSymbol? pngOptions = types.GetOrCreateTypeByMetadataName("SkiaSharp.SKPngEncoderOptions");
+        ImmutableArray<ISymbol> pngFormats = [.. types.Present("SkiaSharp.SKEncodedImageFormat", "Eto.Drawing.ImageFormat", "System.Drawing.Imaging.ImageFormat")
+            .SelectMany(static format => format.GetMembers("Png")).Where(static member => !Sourced(member))];
         ImmutableArray<IMethodSymbol> encoders = [.. s_encoders.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Type), row.Member))];
         ImmutableArray<IMethodSymbol> decoders = [.. s_decoders.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Type), row.Member))
             .Where(method => method.MethodKind is not MethodKind.Constructor
@@ -162,6 +177,12 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
         ];
         ControlFlow flow = ControlFlow.For(compilation);
         bool Streamed(ITypeSymbol? type) => stream is not null && Derives(type, stream);
+        bool Png(IInvocationOperation call) => call.Arguments.Any(argument => Same(argument.Parameter?.Type, pngOptions)
+            || pngFormats.Any(format => Same(argument.Parameter?.Type, format.ContainingType) && format switch {
+                IFieldSymbol { HasConstantValue: true } field when argument.Value.ConstantValue is { HasValue: true } supplied
+                    => Equals(supplied.Value, field.ConstantValue),
+                _ => Stripped(argument.Value) is IMemberReferenceOperation reference && Same(reference.Member, format),
+            }));
         ImmutableArray<IMethodSymbol> writes = Members(stream, nameof(Stream.SetLength), nameof(Stream.Write), nameof(Stream.WriteByte), nameof(Stream.WriteAsync), nameof(Stream.BeginWrite));
         bool Carrier(ControlFlow.Value input, ControlFlow.Value observed, CancellationToken token)
             => flow.Origins(input, token).Any(origin =>
@@ -183,15 +204,16 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
                         scope.Reaches(
                             from site in scope.Located(observed.Read) from state in scope.StatesByBlock[site.Block] select (state, site.Before),
                             (state, before) => (from prior in scope.Events[scope.States[state].Block].Take(before).Reverse().OfType<IInvocationOperation>()
-                                let encoded = Among(prior.TargetMethod, encoders) && prior.Arguments.Any(output => Streamed(output.Parameter?.Type)
-                                    && Carrier(new ControlFlow.Value(output.Value, (scope, state)), observed.Value, token))
-                                let overwritten = !encoded && prior.Instance is { } target && Overridden(prior.TargetMethod).Any(method => Among(method, writes))
-                                    && Carrier(new ControlFlow.Value(target, (scope, state)), observed.Value, token)
-                                where encoded || overwritten
-                                select (Found: true, Value: encoded ? prior : null)).FirstOrDefault(),
+                                                let encoded = Among(prior.TargetMethod, encoders) && prior.Arguments.Any(output => Streamed(output.Parameter?.Type)
+                                                    && Carrier(new ControlFlow.Value(output.Value, (scope, state)), observed.Value, token))
+                                                let overwritten = !encoded && prior.Instance is { } target && Overridden(prior.TargetMethod).Any(method => Among(method, writes))
+                                                    && Carrier(new ControlFlow.Value(target, (scope, state)), observed.Value, token)
+                                                where encoded || overwritten
+                                                select (Found: true, Value: encoded ? prior : null)).FirstOrDefault(),
                             token).OfType<IInvocationOperation>(),
                     _ => [],
                 }
+                where Png(encoded)
                 select encoded).FirstOrDefault();
         return encoders.IsEmpty || decoders.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.ObjectCreation], (operation, analysis) =>
             Target(operation) is IMethodSymbol decoder && Among(decoder, decoders) && Encoder(operation, analysis.CancellationToken) is { } encoder

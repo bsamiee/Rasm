@@ -1,6 +1,9 @@
 #pragma once
 
 #include "primitives.h"
+#ifdef __METAL_VERSION__
+#include "sampling.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -327,14 +330,14 @@ static inline auto seed_distances_squared(const int2 point, const float4 seeds) 
     return metal::select(int2(INT_MAX), delta.xz * delta.xz + delta.yw * delta.yw, seeds.xz >= 0.0F);
 }
 
-template <typename Sample>
-static inline auto jump_flood_step(const uint2 point, const uint2 extent, const int stride, const Sample sample) -> float4 {
+static inline auto jump_flood_step(const metal::texture2d<float, metal::access::read> labels, const uint2 point, const int stride) -> float4 {
+    const uint2 extent = texture_extent(labels);
     const int2 own = int2(point);
-    const float4 center = sample(point);
+    const float4 center = labels.read(point);
     const auto flooded = [&](const auto& self, const int tap, const float4 best, const int2 distances) -> float4 {
         const int cell = tap + tap / 4;
         const uint2 at = uint2(own + stride * int2(cell % 3 - 1, cell / 3 - 1));
-        const float4 candidate = metal::all(at < extent) ? sample(at) : best;
+        const float4 candidate = metal::all(at < extent) ? labels.read(at) : best;
         const int2 separations = seed_distances_squared(own, candidate);
         const float4 nearest = metal::select(best, candidate, (separations < distances).xxyy);
         return tap < 7 ? self(self, tap + 1, nearest, metal::min(separations, distances)) : nearest;

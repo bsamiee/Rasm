@@ -97,6 +97,22 @@ public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffA
                 using SKData? data = image.Encode(SKEncodedImageFormat.Png, 100);
                 return {|#5:SKImage.FromEncodedData(data!.ToArray())|};
             }
+
+            internal static SKBitmap Lossy(SKBitmap bitmap) => SKBitmap.Decode(bitmap.Encode(SKEncodedImageFormat.Jpeg, 1));
+
+            internal static SKImage? RetainedEncoding(SKImage image) => SKImage.FromEncodedData(image.Encode());
+
+            internal static SKBitmap Configured(SKPixmap pixmap, SKPngEncoderOptions options) =>
+                {|#7:SKBitmap.Decode(pixmap.Encode(options))|};
+
+            internal static System.Drawing.Bitmap ReencodedAsJpeg(System.Drawing.Bitmap bitmap) {
+                using MemoryStream stream = new();
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                stream.Position = 0;
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Jpeg);
+                stream.Position = 0;
+                return new System.Drawing.Bitmap(stream);
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"),
@@ -105,5 +121,6 @@ public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffA
         Diagnostic().WithLocation(3).WithArguments("new Bitmap", "Image.Save"),
         Diagnostic().WithLocation(4).WithArguments("new Bitmap", "Image.Save"),
         Diagnostic().WithLocation(5).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"),
-        Diagnostic().WithLocation(6).WithArguments("new Bitmap", "Image.Save"));
+        Diagnostic().WithLocation(6).WithArguments("new Bitmap", "Image.Save"),
+        Diagnostic().WithLocation(7).WithArguments("SKBitmap.Decode", "SKPixmap.Encode"));
 }

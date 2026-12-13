@@ -333,6 +333,7 @@ async fn main() {
     black_box((typed_closures::byte_input(), typed_closures::word_input(), typed_closures::byte_output(), typed_closures::word_output()));
     black_box((trait_methods::first::value(&1), trait_methods::last::value(&1), parameter_drops::values()));
     black_box((resolved_paths::standard(b"42"), resolved_paths::qualified(b"42"), resolved_paths::radix(b"42")));
+    black_box((resolved_paths::row_and_stride::<2, 3>(1), resolved_paths::bytes_and_stride::<2, 3>(1), resolved_paths::row_and_width::<2, 3>(1)));
     let state = core::cell::Cell::new(0);
     black_box((stateful_binary::ordered(&state, 1, 2), stateful_binary::reversed(&state, 1, 2), stateful_binary::repeated(&state, 1, 2)));
     black_box((stateful_binary::ordered_calls(&state, 1, 2), stateful_binary::reversed_calls(&state, 1, 2), stateful_binary::repeated_calls(&state, 1, 2)));
@@ -375,6 +376,13 @@ mod resolved_paths {
     pub(super) fn qualified(input: &[u8]) -> Option<u16> { core::str::from_utf8(input).ok()?.parse().ok() } //~ duplicate_body
 
     pub(super) fn radix(input: &[u8]) -> Option<u16> { u16::from_str_radix(core::str::from_utf8(input).ok()?, 16).ok() }
+
+    pub(super) fn row_and_stride<const WIDTH: usize, const STRIDE: usize>(fill: u8) -> ([u8; WIDTH], usize) { (core::array::repeat::<u8, WIDTH>(fill), STRIDE) }
+
+    //~v duplicate_body
+    pub(super) fn bytes_and_stride<const COUNT: usize, const STEP: usize>(value: u8) -> ([u8; COUNT], usize) { (core::array::repeat::<u8, COUNT>(value), STEP) }
+
+    pub(super) fn row_and_width<const WIDTH: usize, const STRIDE: usize>(fill: u8) -> ([u8; WIDTH], usize) { (core::array::repeat::<u8, WIDTH>(fill), WIDTH) }
 }
 
 mod typed_closures {
@@ -483,7 +491,7 @@ mod stateful_binary {
 
     pub(super) fn reversed(state: &Cell<u8>, left: u8, right: u8) -> bool { state.replace(right) == state.replace(left) }
 
-    pub(super) fn repeated(state: &Cell<u8>, left: u8, right: u8) -> bool { state.replace(left) == state.replace(right) }
+    pub(super) fn repeated(source: &Cell<u8>, first: u8, last: u8) -> bool { source.replace(first) == source.replace(last) } //~ duplicate_body
 
     pub(super) fn ordered_calls(state: &Cell<u8>, left: u8, right: u8) -> (u8, u8) { (state.replace(left), state.replace(right)) }
 

@@ -1,5 +1,6 @@
 #include "graphics/shading/filter.h"
 #include "graphics/shading/finishing.h"
+#include "graphics/shading/noise.h"
 #include "viewport/viewport.h"
 
 using namespace finishing;

@@ -48,7 +48,7 @@ public class BakesBenchmarks : IDisposable {
             return (new Point3d(index % columns * 1.5d, inset, index / columns * 3.6d), next);
         }).Items);
         _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(_anchors.AllItems));
-        _baked = Case.Regime is BakesRegime.Replace ? new File3dm() : null;
+        _baked = Case.Regime switch { BakesRegime.Replace => new File3dm(), BakesRegime.Add => null };
         try {
             Optional(_baked).Iter(target => ignore(Reconciled(target)));
             _ = Checked();

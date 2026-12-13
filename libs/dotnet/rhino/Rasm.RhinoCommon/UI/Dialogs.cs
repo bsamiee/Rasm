@@ -11,9 +11,10 @@ using Rhino.UI;
 using Rhino.UI.Controls;
 using Rhino.UI.Forms;
 
+namespace Rasm.RhinoCommon.UI;
+
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.UI;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum]

@@ -160,8 +160,7 @@ auto pen_for(std::vector<Pen>& pens, const Pen_key& key) -> std::optional<const 
         return pen ? std::optional{Pen{.key = key, .native = std::move(pen)}} : std::nullopt;
     };
     const auto remember = [&](Pen pen) {
-        constexpr auto capacity = std::extent_v<decltype(rasm_rhino_style::states)>;
-        Pen& slot = pens.size() < capacity ? pens.emplace_back() : *std::ranges::rotate(pens, std::next(pens.begin())).begin();
+        Pen& slot = pens.size() < std::extent_v<decltype(rasm_rhino_style::states)> ? pens.emplace_back() : *std::ranges::rotate(pens, std::next(pens.begin())).begin();
         slot = std::move(pen);
         return borrowed<const CRhinoDisplayPen>(slot.native.get());
     };

@@ -7,11 +7,12 @@ using Eto.Forms;
 using Microsoft.Win32;
 using Rasm.RhinoCommon.UI.Windows;
 
-using NodaTime;
-
 [assembly: ExportInitializer(typeof(WpfInitializer), PlatformID = "Wpf")]
 
 namespace Rasm.RhinoCommon.UI.Windows;
+
+using NodaTime;
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("windows")]

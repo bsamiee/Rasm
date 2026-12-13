@@ -51,7 +51,7 @@ function register(on: On) {
                 e.props.language === 'report' && e.props.isClosed
                     ? Effect.sync((): Element => {
                           const rows = e.props.source.matchAll(/^(?<label>.*?): (?<value>.*)$/gmu).toArray();
-                          const width = Math.max(0, ...rows.map(([, label = '']) => label.length));
+                          const width = rows.reduce((longest, [, label = '']) => Math.max(longest, label.length), 0);
                           return { _tag: 'Box', flexDirection: 'column', children: rows.map(([, label = '', value = '']) => ({ _tag: 'Text', children: [{ _tag: 'Text', dimColor: true, children: label.padEnd(width + 2) }, value] })) };
                       })
                     : next(),

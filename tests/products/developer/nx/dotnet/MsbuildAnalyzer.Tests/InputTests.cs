@@ -56,7 +56,8 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     public void EvaluationTracksImportedProjectFilesWithoutTrackingCompilerInputs()
         => Assert.Equal(
             ["shared/Directory.Build.props", "shared/apps/Lib/Lib.csproj", "shared/apps/Lib/build/Local.props", "shared/build/Common.props"],
-            analyzed.Report.Evaluated.Where(static file => file.StartsWith("shared/", StringComparison.Ordinal)));
+            analyzed.Report.Evaluated.Where(static file => file.StartsWith("shared/", StringComparison.Ordinal)),
+            StringComparer.Ordinal);
 
     // --- [ANCESTOR_FILES]
 

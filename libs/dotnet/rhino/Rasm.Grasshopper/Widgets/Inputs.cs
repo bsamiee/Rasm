@@ -42,17 +42,27 @@ public sealed class WidgetInput<TState> {
             parameter,
             (access, index, at, state) => (access.GetTree(index, out Tree<T> tree) ? at.Read(tree) : None).Match(Some: value => set(state, value), None: () => state),
             (left, right) => EqualityComparer<T>.Default.Equals(get(left), get(right)),
-            states => parameter.PersistentData = Stored(parameter.PersistentData, states.Map(get)));
+            states => parameter.PersistentData = states.IsEmpty ? parameter.PersistentData : Stored(parameter.PersistentData, states.Map(get)));
 
-    private static Tree<T> Stored<T>(Tree<T> prior, HashMap<WidgetAddress, T> written) {
-        int count = Enumerable.Append(written.Keys.Select(static at => at.Twig + 1), prior.PathCount).Max();
+    private static Tree<T> Stored<T>(Tree<T> prior, HashMap<WidgetAddress, T> written) where T : notnull {
+        int count = int.Max(prior.PathCount, 1 + written.Keys.Max(static at => at.Twig));
+        ILookup<int, int> edits = written.Keys.ToLookup(static at => at.Twig, static at => at.Item);
         IEnumerable<Twig<T>> twigs =
             from twig in Enumerable.Range(0, count)
-            let kept = twig < prior.PathCount ? prior.Twigs[twig].Pears.ToArray() : []
-            let moved = written.Filter((at, _) => at.Twig == twig)
-            let items = Enumerable.Append(moved.Keys.Select(static at => at.Item + 1), kept.Length).Max()
-            select Garden.TwigFromPears(Enumerable.Range(0, items)
-                .Select(item => moved.Find(new WidgetAddress(twig, item)).Match(Some: static value => Garden.Pear(value), None: () => kept.ElementAtOrDefault(item))));
-        return written.IsEmpty ? prior : Garden.TreeFromTwigs(Paths.CreateConsecutive(count, Paths.Zero[0], 0), twigs);
+            let kept = twig < prior.PathCount ? prior.Twigs[twig] : Garden.TwigEmpty<T>()
+            select !edits.Contains(twig) ? kept : Garden.TwigFromPears(Enumerable.Range(0, int.Max(kept.LeafCount, 1 + edits[twig].Max()))
+                .Select(item => written.TryGetValue(new(twig, item), out T value) ? Garden.Pear(value) : item < kept.LeafCount ? kept[item] : default));
+        return Garden.TreeFromTwigs(PathsAtLeast(prior.Paths, count), twigs);
     }
+
+    private static Paths PathsAtLeast(Paths prior, int count)
+        => (prior.Count, count - prior.Count) switch {
+            (_, 0) => prior,
+            (0, _) => Paths.CreateConsecutive(count, Paths.Zero[0], 0),
+            (_, var added) => (prior.Last, added) switch {
+                var (last, needed) => (last.LastElement <= int.MaxValue - needed ? last.Offset(last.Length - 1, 1) : last + 0) switch {
+                    var first => new Paths(prior.Concat(Paths.CreateConsecutive(needed, first, first.Length - 1))),
+                },
+            },
+        };
 }

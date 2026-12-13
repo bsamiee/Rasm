@@ -5,6 +5,7 @@ using System.Reflection;
 using Eto.Forms;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
+using Grasshopper2.Framework;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parsing;
 using Grasshopper2.Types.Assistant;
@@ -17,9 +18,9 @@ using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.PlugIns;
+using static Rhino.Geometry.BoundingBox;
 using SuperLinq;
 using UUIDNext;
-using static Rhino.Geometry.BoundingBox;
 
 namespace Rasm.Grasshopper.Data;
 
@@ -62,11 +63,11 @@ public sealed class ValueParameter<T> : Parameter<T>, GrasshopperIO.ICustomIoId 
 
     public override bool DisplayCapable => TypeAssistant.ZupportsDraw;
 
-    private Option<ValueAssistant<T>> Assistant => Presets.Count is 0 ? Optional(TypeAssistant as ValueAssistant<T>) : None;
+    private Option<ValueAssistant<T>> Assistant => Optional(TypeAssistant as ValueAssistant<T>);
 
     public override IPresets PresetsWeak {
         get {
-            Assistant.Iter(owner => owner.Presets.Iter(preset => Presets.Add(preset)));
+            Assistant.Filter(_ => Presets.Count is 0).Iter(owner => owner.Presets.Iter(preset => Presets.Add(preset)));
             return Presets;
         }
     }
@@ -176,7 +177,7 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
         Func<IEnumerable<Point3d?>, Func<Point3d?, double>, Point3d?> pick, out Point3d site) {
         Point3d? found = pick(Shapes(instance).AsEnumerable().Choose(part => find(part, locus)), at => at.GetValueOrDefault().DistanceToSquared(locus));
         site = found ?? locus;
-        return found.HasValue;
+        return found is not null;
     }
 
     // --- [MEASURES]
@@ -354,7 +355,7 @@ public static class DataTypes {
     internal static Guid IoId(Type type)
         => Uuid.NewNameBased(
             (PlugInRegistry.Identity(type.Assembly).ToOption()
-                | Optional(Grasshopper2.Framework.PluginServer.FindPluginForObject(type)).Map(static plugin => plugin.Id)
+                | Optional(PluginServer.FindPluginForObject(type)).Map(static plugin => plugin.Id)
                 | Session.BoundPlugIn.Map(static plugIn => plugIn.Id))
             .IfNone(() => throw Fault.Of(RhinoReason.Missing, type).ToException()),
             type.ToString());

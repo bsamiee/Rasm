@@ -1,6 +1,7 @@
 import type { ESTree } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -25,7 +26,15 @@ const noRunOutsideProgram = Rule.make(import.meta.url, {
         outside: '`{{name}}` runs where a module can be imported, call it in the last statement of a module exporting nothing, or under `if (import.meta.main)`',
     },
     check: {
-        Program: (_, { sourceCode }) => Members.uses(sourceCode, { BrowserRuntime: ['runMain'], BunRuntime: ['runMain'], NodeRuntime: ['runMain'] }).flatMap((node) => (isEntry(node) ? [] : [{ node, messageId: 'outside', data: { name: sourceCode.getText(node) } }])),
+        Program: (_, { sourceCode }) =>
+            Members.uses(sourceCode, { BrowserRuntime: ['runMain'], BunRuntime: ['runMain'], NodeRuntime: ['runMain'] })
+                .flatMap((member) => Scopes.uses(sourceCode, member).map(Nodes.call).filter(Nodes.is('CallExpression')))
+                .flatMap((invocation) => {
+                    const options = Scopes.origin(sourceCode, invocation.arguments[0]);
+                    const configure = invocation.arguments.length === 0 || (invocation.arguments.length === 1 && (options?.type === 'ObjectExpression' || (options !== undefined && Scopes.isGlobal(sourceCode, options, 'undefined')) || Nodes.call(invocation) !== undefined));
+                    return configure ? Scopes.uses(sourceCode, invocation).map(Nodes.call).filter(Nodes.is('CallExpression')) : [invocation];
+                })
+                .flatMap((call) => (isEntry(call) ? [] : [{ node: call.callee, messageId: 'outside', data: { name: sourceCode.getText(call.callee) } }])),
     },
 });
 

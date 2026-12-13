@@ -482,15 +482,17 @@ Attachment::Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay)
               return held && enter_value(held, document, Part{.list = list, .part = part}, at);
           },
           [weak = std::weak_ptr{overlay_}, list](input::Hold held, scene::Clock::time_point at) {
-              std::ranges::for_each(borrowed(weak.lock().get()), [&](Overlay& shown) {
-                  const auto mouse = mouse_at(shown, held.document);
-                  const auto committed = [&] {
-                      shown.last_at = at;
-                      run(shown, *mouse, Waiting{.list = list, .action = Committing{.held = std::move(held)}}, at);
-                  };
-                  const auto canceled = [&] { std::ranges::for_each(borrowed(shown.list_of(list).get()), [&](scene::List& active) { input::cancel(active, std::move(held), at); }); };
-                  mouse ? committed() : canceled();
-              });
+              const auto shown = weak.lock();
+              const auto mouse = shown ? mouse_at(*shown, held.document) : std::nullopt;
+              const auto commit = [&] {
+                  shown->last_at = at;
+                  run(*shown, *mouse, Waiting{.list = list, .action = Committing{.held = std::move(held)}}, at);
+              };
+              const auto cancel = [&] {
+                  const auto active = shown->list_of(list);
+                  active ? input::cancel(*active, std::move(held), at) : void();
+              };
+              mouse ? commit() : shown ? cancel() : void();
           },
           overlay_->boot_epoch} {}
 

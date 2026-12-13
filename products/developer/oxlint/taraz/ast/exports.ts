@@ -23,7 +23,7 @@ const fields = (sourceCode: SourceCode, input: ESTree.Node, parents: ReadonlySet
     const method = node?.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.optional && !node.callee.optional && Scopes.isGlobal(sourceCode, node.callee.object, 'Object') ? Nodes.key(node.callee) : undefined;
     const inputs = node?.type === 'CallExpression' && method !== undefined ? node.arguments : [];
     const target = method === 'assign' ? Scopes.origin(sourceCode, inputs[0], 'unescaped') : undefined;
-    const plain = target?.type === 'ObjectExpression' && target.properties.every((property) => property.type === 'Property' && property.kind === 'init' && Nodes.key(property) !== undefined && Nodes.key(property) !== '__proto__');
+    const plain = target?.type === 'ObjectExpression' && target.properties.every((property) => property.type === 'Property' && property.kind === 'init' && Scopes.key(sourceCode, property) !== undefined && Scopes.key(sourceCode, property) !== '__proto__');
     const next = node === undefined || parents.has(node) ? undefined : new Set([...parents, node]);
     const rows = method === 'fromEntries' && inputs.length === 1 ? Scopes.origin(sourceCode, inputs[0], 'unescaped') : undefined;
     const indexed =
@@ -38,7 +38,7 @@ const fields = (sourceCode: SourceCode, input: ESTree.Node, parents: ReadonlySet
     const entries =
         node?.type === 'ObjectExpression' && next !== undefined
             ? node.properties.flatMap((property): readonly (Member | null)[] => {
-                  const key = Nodes.key(property);
+                  const key = Scopes.key(sourceCode, property);
                   const getter = property.type === 'Property' && property.kind === 'get' ? Nodes.returned(property.value) : undefined;
                   const value = getter ?? (property.type === 'Property' && property.kind === 'init' ? property.value : property);
                   const prototype = property.type === 'Property' && !property.computed && !property.shorthand && !property.method && property.kind === 'init' && key === '__proto__';
@@ -88,8 +88,8 @@ const members = (sourceCode: SourceCode, input: ESTree.Node | null | undefined, 
     const own =
         (Nodes.isClass(node)
             ? node.body.body.flatMap((element) => {
-                  const value = (element.type === 'PropertyDefinition' && element.static ? element.value : undefined) ?? (element.type === 'MethodDefinition' && element.kind === 'get' ? Nodes.returned(element.value) : undefined);
-                  const key = Nodes.key(element);
+                  const value = (element.type === 'PropertyDefinition' ? element.value : undefined) ?? (element.type === 'MethodDefinition' && element.kind === 'get' ? Nodes.returned(element.value) : undefined);
+                  const key = Scopes.key(sourceCode, element);
                   return value !== undefined && key !== undefined && isPublic(element) ? [{ key, node: element, value }] : [];
               })
             : undefined) ??

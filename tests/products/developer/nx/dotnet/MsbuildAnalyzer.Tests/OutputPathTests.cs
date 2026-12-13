@@ -26,10 +26,10 @@ public sealed class OutputPathWorkspace : Analyzed {
 
     public override async ValueTask InitializeAsync() {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        Restored = await Workspace.WrittenAsync(cancellation, "restore", "built.slnx").ConfigureAwait(false);
-        Built = await Workspace.WrittenAsync(cancellation, "publish", "built.slnx", "--no-restore", "--configuration", "Release").ConfigureAwait(false);
-        Packed = await Workspace.WrittenAsync(cancellation, "pack", "built.slnx", "--no-build", "--configuration", "Release").ConfigureAwait(false);
-        Debugged = await Workspace.WrittenAsync(cancellation, "build", "built.slnx", "--no-restore").ConfigureAwait(false);
+        Restored = await Workspace.ChangedAsync(cancellation, "restore", "built.slnx").ConfigureAwait(false);
+        Built = await Workspace.ChangedAsync(cancellation, "publish", "built.slnx", "--no-restore", "--configuration", "Release").ConfigureAwait(false);
+        Packed = await Workspace.ChangedAsync(cancellation, "pack", "built.slnx", "--no-build", "--configuration", "Release").ConfigureAwait(false);
+        Debugged = await Workspace.ChangedAsync(cancellation, "build", "built.slnx", "--no-restore").ConfigureAwait(false);
         await base.InitializeAsync().ConfigureAwait(false);
     }
 }
@@ -42,7 +42,7 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     [InlineData("apps/Lib/Lib.csproj", "apps/Lib/")]
     [InlineData("apps/Tool/Tool.csproj", "apps/Tool/")]
     [InlineData("central/src/Core/Core.csproj", "central/")]
-    public void ReleaseFoldersHoldThePublishedAssemblyEveryReleaseWriteOutsideTheIntermediateFolderAndThePackageButNoDebugWrite(string project, string area) {
+    public void PublishedAndBuildFoldersMatchTheReleaseFilesWrittenByTheSdk(string project, string area) {
         Mode release = Assert.Single(analyzed.Node(project).Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal));
         string[] outputs = [.. release.Outputs, .. release.Published];
         string[] built = [.. analyzed.Built.Where(file => file.StartsWith(area, StringComparison.Ordinal) && !file.Contains("/obj/", StringComparison.Ordinal))];
@@ -51,6 +51,7 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
         Assert.Contains(built, file => file.EndsWith(".dll", StringComparison.Ordinal) && release.Published.Any(folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
         Assert.Contains(analyzed.Debugged, file => file.StartsWith(area, StringComparison.Ordinal) && file.EndsWith(".dll", StringComparison.Ordinal));
         Assert.All(built, file => Assert.Contains(outputs, folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
+        Assert.All(outputs, folder => Assert.Contains(built, file => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
         Assert.DoesNotContain(analyzed.Debugged, file => outputs.Any(folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
         Assert.Equal(release.Packed, Path.GetDirectoryName(Assert.Single(packed))?.Replace('\\', '/'));
     }
@@ -58,11 +59,14 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     [Theory]
     [InlineData("apps/Lib/Lib.csproj", "apps/Lib/")]
     [InlineData("central/src/Core/Core.csproj", "central/")]
-    public void RestoredFilesAreTheImportsRestoreWrote(string project, string area)
-        => Assert.Equal(
+    public void RestoreReportsTheAssetsFileAndEveryGeneratedImport(string project, string area) {
+        Node node = analyzed.Node(project);
+        Assert.Equal(
             analyzed.Restored.Where(file => file.StartsWith(area, StringComparison.Ordinal) && file.Contains(".nuget.g.", StringComparison.Ordinal)).Order(StringComparer.Ordinal),
-            analyzed.Node(project).Restored,
+            node.Restored,
             StringComparer.Ordinal);
+        Assert.Equal(Assert.Single(analyzed.Restored, file => file.StartsWith(area, StringComparison.Ordinal) && file.EndsWith("/project.assets.json", StringComparison.Ordinal)), node.AssetsFile);
+    }
 
     // --- [EVALUATION]
 

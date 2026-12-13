@@ -1,6 +1,7 @@
 import type { Plugin } from '@oxlint/plugins';
 import manifest from '#/package.json' with { type: 'json' };
 import { noAliasedBinding } from '#/rules/bindings/no-aliased-binding';
+import { noDuplicateBody } from '#/rules/bindings/no-duplicate-body';
 import { noFunctionScopedConstant } from '#/rules/bindings/no-function-scoped-constant';
 import { noPackedBinding } from '#/rules/bindings/no-packed-binding';
 import { noSingleUseDeclaration } from '#/rules/bindings/no-single-use-declaration';
@@ -54,6 +55,7 @@ const plugin = {
     meta: { name: manifest.name.replace(/^oxlint-plugin-/u, '') },
     rules: Object.fromEntries([
         noAliasedBinding,
+        noDuplicateBody,
         noFunctionScopedConstant,
         noPackedBinding,
         noSingleUseDeclaration,

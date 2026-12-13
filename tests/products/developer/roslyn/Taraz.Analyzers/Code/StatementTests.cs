@@ -8,6 +8,63 @@ namespace Taraz.Analyzers.Tests.Code;
 
 public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
     [Fact]
+    public Task ReportsOnlyUnconditionalFallbacksWhoseValuesCanBeLifted() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Threading.Tasks;
+
+        internal static class Loader {
+            internal static int Divide(int total, int parts) {
+                {|#0:try|} { return total / parts; }
+                catch (Exception) { return -1; }
+            }
+            internal static string Message(Func<string> read) {
+                try { return read(); }
+                catch (Exception error) { return $"Failed: {error.Message}"; }
+            }
+            internal static int Index(int[] values, int index) {
+                {|#1:try|} { return values[index]; }
+                catch { return -1; }
+            }
+            internal static int Unproven(Func<int> read) {
+                try { return read(); }
+                catch { return -1; }
+            }
+            internal static int Format(string input) {
+                try { return int.Parse(input); }
+                catch (FormatException) { return -1; }
+            }
+            internal static int Filter(Func<int> read, bool ignore) {
+                try { return read(); }
+                catch (Exception) when (ignore) { return -1; }
+            }
+            internal static int Cleanup(Func<int> read, Action close) {
+                try { return read(); }
+                catch { return -1; }
+                finally { close(); }
+            }
+            internal static int First(ReadOnlySpan<int> values) {
+                try { return values[0]; }
+                catch { return -1; }
+            }
+            internal static int Restore(Func<int> read, ref int saved) {
+                try { return read(); }
+                catch { return saved; }
+            }
+            internal static async Task<int> Wait(Task<int> read) {
+                try { return await read; }
+                catch { return -1; }
+            }
+            internal static string Detail(Func<string> read) {
+                try { return read(); }
+                catch (Exception error) { return error.ToString(); }
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("try", "result fallback", "`Try.lift` with `Run().IfFail(...)`"),
+        Diagnostic().WithLocation(1).WithArguments("try", "result fallback", "`Try.lift` with `Run().IfFail(...)`"));
+
+    [Fact]
     public Task AcceptsSpanWritesRefIterationAndOwnedResultArrays() => VerifyAnalyzerAsync(
         """
         using System;

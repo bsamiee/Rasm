@@ -5,9 +5,10 @@ using Rhino.ApplicationSettings;
 using Rhino.Commands;
 using Rhino.UI;
 
+namespace Rasm.RhinoCommon.Persistence;
+
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.Persistence;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ValueObject<string>]

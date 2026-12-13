@@ -151,10 +151,10 @@ extension AutomationRequest {
         _ = try requiresConsole ? LoginSession.require() : nil
         let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
         let predicate = matching()
-        return switch self {
-        case .subscribe: await Self.subscribe(claim: claim, matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
+        switch self {
+        case .subscribe: return await Self.subscribe(claim: claim, matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
         case .installations(let name):
-            switch await Installation.search(
+            return switch await Installation.search(
                 NSCompoundPredicate(andPredicateWithSubpredicates: [
                     predicate, NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
                 ]), in: []
@@ -163,67 +163,65 @@ extension AutomationRequest {
             case nil: throw AutomationError(.refused)
             }
         case .installation(let url):
-            try .value(AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try ClaimedInstallation(Installation(at: url, matching: predicate)) })
-        case .pasteboard(let content): try await .value(Pasteboard(reading: content))
+            return try .value(AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try ClaimedInstallation(Installation(at: url, matching: predicate)) })
+        case .pasteboard(let content): return try await .value(Pasteboard(reading: content))
         case .watch(let process, let mode):
-            try await .value(
-                watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) -> RunningApplication.Snapshot in
-                    let absent = AutomationError(.absent)
-                    let session = try await sessions.resolve(process, matching: matching)
-                    let (state, language) = await (session.state, session.language)
-                    let snapshot = try process.read(exited: absent) { () throws(AutomationError) in
-                        try RunningApplication.Snapshot(
-                            session.instance, state: state, language: language, usage: Result { () throws(Errno) in try ResourceUsage(of: process) },
-                            powerAssertions: Result { () throws(HostError) in try SystemSleep.assertions(of: process) })
-                    }
-                    await session.watch(mode)
-                    return try process.read(exited: absent) { snapshot }
-                })
-        case .release(let process):
-            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) {
-                await sessions.release(process)
-                return .value(nil)
+            func snapshot() async throws(AutomationError) -> RunningApplication.Snapshot {
+                let absent = AutomationError(.absent)
+                let session = try await sessions.resolve(process, matching: matching)
+                let (state, language) = await (session.state, session.language)
+                let snapshot = try process.read(exited: absent) { () throws(AutomationError) in
+                    let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
+                    let power = Result { () throws(HostError) in try SystemSleep.assertions(of: process) }
+                    return try RunningApplication.Snapshot(session.instance, state: state, language: language, usage: usage, powerAssertions: power)
+                }
+                await session.watch(mode)
+                return try process.read(exited: absent) { () throws(AutomationError) in snapshot }
             }
-        case .interface(let process, let scope, let known): try await .value(sessions.resolve(process, matching: matching).interface(scope, known: known))
-        case .query(let process, let query): try await .value(sessions.resolve(process, matching: matching).query(query))
-        case .actions(let process, let ref): try await .value(sessions.resolve(process, matching: matching).actions(for: ref))
-        case .intern(let process, let locators): try await .value(sessions.resolve(process, matching: matching).intern(locators))
+            return try await .value(watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield, snapshot))
+        case .release(let process):
+            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) in
+                await sessions.release(process)
+            }
+            return .value(nil)
+        case .interface(let process, let scope, let known): return try await .value(sessions.resolve(process, matching: matching).interface(scope, known: known))
+        case .query(let process, let query): return try await .value(sessions.resolve(process, matching: matching).query(query))
+        case .actions(let process, let ref): return try await .value(sessions.resolve(process, matching: matching).actions(for: ref))
+        case .intern(let process, let locators): return try await .value(sessions.resolve(process, matching: matching).intern(locators))
         case .installationsOpening(let document):
-            try await .value(
+            return try await .value(
                 ClaimedListing(AutomationError.catching(as: AutomationError.Reason.init) { () async throws(ApplicationError) in try await Installation.opening(document, matching: predicate) }))
         case .launch(let url, let documents, let arguments, let environment, let new, let opening):
-            try .stream(
+            return try .stream(
                 sessions.launch(
                     AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url, matching: predicate) }, opening: documents, with: opening,
                     arguments: arguments, environment: environment, newInstance: new
                 ).map(\.self))
         case .act(let process, let steps, let record, let observe, let through, let batch):
-            try await { () async throws(AutomationError) -> JSONRPC::Server.Response in
-                var policy = configuration.actionPolicy
-                policy.observations = observe ?? policy.observations
-                policy.through = through
-                policy.batch = batch ?? policy.batch
-                return try await .value(sessions.resolve(process, matching: matching).perform(steps, record: record, policy: policy, clock: clock))
-            }()
-        case .activate(let process): try await .value(sessions.resolve(process, matching: matching).activate())
-        case .quit(let process, let mode): try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode)))
+            var policy = configuration.actionPolicy
+            policy.observations = observe ?? policy.observations
+            policy.through = through
+            policy.batch = batch ?? policy.batch
+            return try await .value(sessions.resolve(process, matching: matching).perform(steps, record: record, policy: policy, clock: clock))
+        case .activate(let process): return try await .value(sessions.resolve(process, matching: matching).activate())
+        case .quit(let process, let mode): return try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode)))
         case .dictionary(let url):
-            try await .value(
+            return try await .value(
                 sessions.dictionaries.dictionary(of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url, matching: predicate) }))
-        case .execute(let process, let arguments): try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
+        case .execute(let process, let arguments): return try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
         case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
-            try await .value(CaptureResult(sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)))
+            return try await .value(CaptureResult(sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)))
         case .capture(let process, let source, let longestSide, .recording(let keyFrameLimit, let duration, let movie)):
-            try await .value(
+            return try await .value(
                 CaptureResult(
                     sessions.resolve(process, matching: matching).record(Recording.Options(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
                         (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
                         try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(for: duration.duration) }
                     }))
-        case .screen(let longestSide): try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
-        case .scale(let image, let longestSide): try await .value(Scaled(Capture.scale(image, longestSide: longestSide)))
+        case .screen(let longestSide): return try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
+        case .scale(let image, let longestSide): return try await .value(Scaled(Capture.scale(image, longestSide: longestSide)))
         case .diagnostics(let application, let folders, let since, let limit, let find):
-            try await .value(
+            return try await .value(
                 sessions.diagnostics(of: application.map { app in (app.url, app.instance) }, folders: folders, since: since?.duration, limit: Int(clamping: limit), find: find, matching: matching))
         }
     }
@@ -311,7 +309,12 @@ public enum AutomationServer: Sendable {
                         try await request.perform(claim: claim, sessions: sessions, watchTurns: watchTurns, configuration: configuration)
                     }.run()
                 }
-            } catch  where error.reason == .cancelled { logger.info("canceled") }
+            } catch {
+                switch error.reason {
+                case .cancelled: logger.info("canceled")
+                default: throw error
+                }
+            }
         }
         AppLifecycle.main(scopes: [AutomationRequest.self], registering: { serving ? [] : $0 }, disclaimingResponsibility: serving, { serving ? [service] : [] })
     }

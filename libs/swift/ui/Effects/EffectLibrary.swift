@@ -349,6 +349,19 @@ public enum EffectLibrary: Sendable {
         return Pass(function, bindings: Dictionary(uniqueKeysWithValues: textureBindings + bufferBindings), library: .bundle(bundle), constants: constants, grid: grid)
     }
 
+    internal static func jumpFlood(_ source: any MTLTexture, session: ComputeEffectSession, label: String) throws(RenderingError) -> (seedTarget: any MTLTexture, passes: [Pass], field: any MTLTexture)
+    {
+        let (width, height) = (source.width, source.height)
+        let exponent = Int.bitWidth - (max(width, height) - 1).leadingZeroBitCount
+        let count = exponent == 0 ? 0 : exponent + 1
+        let labels = try (0..<min(count + 1, 2)).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "\(label).\(index)") }
+        let passes = (0..<count).map { index in
+            let step = Int32(1) << max(0, exponent - index - 1)
+            return pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)])
+        }
+        return (labels[0], passes, labels[passes.count % 2])
+    }
+
     internal static func encode(
         _ passes: [Pass], into graph: inout PassGraph, label: String? = nil, marking initialized: (any MTLBuffer)? = nil, preserving copies: [(from: any MTLTexture, to: any MTLTexture)] = []
     ) throws(RenderingError) {

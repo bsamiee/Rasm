@@ -37,17 +37,18 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         (_component, _minimum, _maximum, _paint, _widget) = (owner, minimum, maximum, paint, widget);
         _modular = Create(owner);
         Responder.OnDrag(static () => Editor.Instance?.Canvas, point => {
+            (SizeF low, SizeF high) = Limits();
             PaddingF margins = Margins;
-            ResizingFrame frame = new(Bounds, Minimum + margins.Size, Maximum + margins.Size, SnappingConstraints.CreateFromDocument(Owner.Document, Owner.InstanceId), SnappingSettings.Current);
+            ResizingFrame frame = new(Bounds, low + margins.Size, high + margins.Size, SnappingConstraints.CreateFromDocument(Owner.Document, Owner.InstanceId), SnappingSettings.Current);
             ResizeAction undo = new(Owner);
-            return Conversions.Present(frame.Begin(point, Drags.Bands(Minimum, Maximum)), new CanvasDrag(
-                location => {
+            return frame.Begin(point, Drags.Bands(low, high))
+                ? new CanvasDrag(location => {
                     frame.Continue(location);
                     Placed(frame.Resized.Size - margins.Size, RectangleF.Inset(frame.Resized, margins).Center);
-                },
-                () => Placed(undo.Size, undo.Pivot)) {
-                Commit = Some(() => Owner.Document?.Undo.Do(new VerbNoun("Resize", Owner.Nomen.Name), undo)),
-            });
+                }, () => Placed(undo.Size, undo.Pivot)) {
+                    Commit = Some(() => Owner.Document?.Undo.Do(new VerbNoun("Resize", Owner.Nomen.Name), undo)),
+                }
+                : None;
         });
         widget.Iter(held => {
             Responses target = held.Responder;
@@ -81,11 +82,16 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         }
     }
 
-    private SizeF Minimum => SizeF.Max(_minimum(), new SizeF(0f, (StandardLayout.ParameterMinHeight * int.Max(_component.ModularInputs.VisibleCount, _component.ModularOutputs.VisibleCount)) - (2f * StandardLayout.IconPadding)));
+    private (SizeF Minimum, SizeF Maximum) Limits() {
+        int rows = int.Max(_component.ModularInputs.VisibleCount, _component.ModularOutputs.VisibleCount);
+        SizeF minimum = SizeF.Max(_minimum(), new SizeF(0f, (StandardLayout.ParameterMinHeight * rows) - (2f * StandardLayout.IconPadding)));
+        return (minimum, SizeF.Max(minimum, _maximum()));
+    }
 
-    private SizeF Maximum => SizeF.Max(Minimum, _maximum());
-
-    private SizeF Limited(SizeF size) => SizeF.Max(Minimum, SizeF.Min(size, Maximum));
+    private SizeF Limited(SizeF size) {
+        (SizeF minimum, SizeF maximum) = Limits();
+        return SizeF.Max(minimum, SizeF.Min(size, maximum));
+    }
 
     private PaddingF Margins => new(ContentBox.Left - Bounds.Left, ContentBox.Top - Bounds.Top, Bounds.Right - ContentBox.Right, Bounds.Bottom - ContentBox.Bottom);
 
@@ -137,8 +143,12 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         Pivot = pivot;
     }
 
-    Cursor? ICursorAwareAttributes.CursorAt(PointF point) {
-        PaddingF margins = Margins;
-        return Bounds.Contains(point, 0.5f) ? new ResizingFrame(Bounds, Minimum + margins.Size, Maximum + margins.Size).CursorAt(point, Drags.Bands(Minimum, Maximum)) : null;
+    Cursor? ICursorAwareAttributes.CursorAt(PointF point)
+        => Bounds.Contains(point, 0.5f) ? ResizeCursor(point) : null;
+
+    private Cursor? ResizeCursor(PointF point) {
+        (SizeF minimum, SizeF maximum) = Limits();
+        SizeF margins = Margins.Size;
+        return new ResizingFrame(Bounds, minimum + margins, maximum + margins).CursorAt(point, Drags.Bands(minimum, maximum));
     }
 }

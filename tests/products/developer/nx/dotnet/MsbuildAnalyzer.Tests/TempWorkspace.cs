@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using CliWrap;
 using CliWrap.Buffered;
@@ -43,14 +44,20 @@ public sealed class TempWorkspace : IDisposable {
     internal static Task<string> RunAsync(string input, CancellationToken cancellation, params string[] arguments)
         => LaunchedAsync(Path.GetTempPath(), input, [Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll"), .. arguments], cancellation);
 
-    internal async Task<ImmutableArray<string>> WrittenAsync(CancellationToken cancellation, params string[] arguments) {
-        FrozenSet<string> before = Files().ToFrozenSet(StringComparer.Ordinal);
+    internal async Task<ImmutableArray<string>> ChangedAsync(CancellationToken cancellation, params string[] arguments) {
+        FrozenDictionary<string, string> before = Files();
         _ = await LaunchedAsync(_root.FullName, "", arguments, cancellation).ConfigureAwait(false);
-        return [.. Files().Where(file => !before.Contains(file))];
+        return [.. Files().Where(file => !before.TryGetValue(file.Key, out string? previous) || !StringComparer.Ordinal.Equals(previous, file.Value)).Select(static file => file.Key)];
     }
 
-    private string[] Files()
-        => [.. _root.EnumerateFiles("*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(_root.FullName, file.FullName).Replace('\\', '/'))];
+    private FrozenDictionary<string, string> Files()
+        => _root.EnumerateFiles("*", SearchOption.AllDirectories).ToFrozenDictionary(
+            file => Path.GetRelativePath(_root.FullName, file.FullName).Replace('\\', '/'),
+            static file => {
+                using FileStream stream = file.OpenRead();
+                return Convert.ToHexString(SHA256.HashData(stream));
+            },
+            StringComparer.Ordinal);
 
     private static async Task<string> LaunchedAsync(string folder, string input, string[] arguments, CancellationToken cancellation) {
         Command command = Cli.Wrap("dotnet").WithWorkingDirectory(folder).WithArguments(arguments)

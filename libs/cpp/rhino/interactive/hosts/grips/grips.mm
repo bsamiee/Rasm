@@ -242,13 +242,14 @@ public:
 
     auto NeighborGrip(int index, int dr, int ds, int dt, bool wrap) const -> CRhinoGripObject* override {
         const auto now = scene::Clock::now();
-        return contain(nullptr, [&] { return ds == 0 && dt == 0 && dr != 0 ? adjacent_to(index, wrap, now, dr).front() : nullptr; });
+        return ds == 0 && dt == 0 && dr != 0 ? contain(std::array<CRhinoGripObject*, 1>{}, [&] { return adjacent_to(index, wrap, now, dr); }).front() : nullptr;
     }
 
     auto GetNeighborGrips(int index, ON_SimpleArray<CRhinoGripObject*>& neighbors, bool wrap) const -> int override {
+        const auto now = scene::Clock::now();
         return contain(0, [&] {
             const int first = neighbors.Count();
-            const auto adjacent = adjacent_to(index, wrap, scene::Clock::now(), -1, 1);
+            const auto adjacent = adjacent_to(index, wrap, now, -1, 1);
             std::ranges::for_each(adjacent | std::views::filter([&neighbors](CRhinoGripObject* grip) { return grip != nullptr && neighbors.Search(grip) < 0; }),
                 [&neighbors](CRhinoGripObject* grip) { neighbors.Append(grip); });
             return neighbors.Count() - first;

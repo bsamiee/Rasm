@@ -277,7 +277,7 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
                     .SelectMany(face => face.GetMembers(property.Name))
                     .Any(member => Overridden(property).Any(candidate => Same(candidate, type.FindImplementationForInterfaceMember(member)))),
             { Name: nameof(Memory<>.Span), ContainingType: var type } => Among(type, owners) || Among(type, views),
-            { Name: nameof(ReadOnlySequence<>.First) or nameof(ReadOnlySequence<>.FirstSpan), ContainingType: var type } => Same(type, sequence),
+            { Name: nameof(ReadOnlySequence<>.First) or "FirstSpan", ContainingType: var type } => Same(type, sequence),
             _ => false,
         };
         static SyntaxNode? Function(SyntaxNode syntax) => syntax.Ancestors().FirstOrDefault(static parent =>
@@ -377,15 +377,15 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
                 (state, before) => Enumerable.Range(1, before).Select(back => scope.Events[scope.States[state].Block][before - back]).OfType<IInvocationOperation>()
                     .FirstOrDefault(call => call.Syntax.Span == origin.Syntax.Span
                         || (call.Instance is { } committed && Advances(call)
-                            && (analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }) is var constructor
+                            && analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } is var constructor
                             && (SameReceiver(receiver, committed, Root(use), constructor)
                                 || (receiver.Type?.IsReferenceType is true && committed.Type?.IsReferenceType is true
                                     && flow.Origins(ControlFlow.At(receiver), analysis.CancellationToken) is [var acquired]
                                     && flow.Origins(new ControlFlow.Value(committed, (scope, state)), analysis.CancellationToken) is [var advanced]
                                     && SameReceiver(acquired.Operation, advanced.Operation, Root(use), constructor))))) switch {
                         { } boundary => (true, boundary.Syntax.Span != origin.Syntax.Span),
-                                null => (!scope.Predecessors.Contains(state), false),
-                            },
+                                        null => (!scope.Predecessors.Contains(state), false),
+                                    },
                 analysis.CancellationToken).DefaultIfEmpty(defaultValue: false).All(static invalid => invalid);
 
         return writer is null ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (advance, analysis) =>
@@ -393,8 +393,10 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
             && body.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault(candidate => Advances(candidate) && Extent(candidate) == body) == advance
                 ? body.DescendantsAndSelf().Select(operation => (operation switch {
                       IReturnOperation { ReturnedValue: { } result } when Same(result.Type, span) || Same(result.Type, memory) => (result, result),
-                      IReturnOperation { ReturnedValue: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } } returned
-                          when Same(instance.Type, span) && analysis.ContainingSymbol is IMethodSymbol { ReturnsByRef: true } => (instance, returned),
+                      IReturnOperation { ReturnedValue: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } indexer }
+                          when Same(instance.Type, span) && analysis.ContainingSymbol is IMethodSymbol { ReturnsByRef: true } => (instance, indexer),
+                      IReturnOperation { ReturnedValue: ILocalReferenceOperation { Local.RefKind: RefKind.Ref } local }
+                          when analysis.ContainingSymbol is IMethodSymbol { ReturnsByRef: true } => (local, local),
                       IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } indexer
                           when Same(instance.Type, span) && Written(indexer) => (instance, indexer.Parent),
                       ILocalReferenceOperation { Local.RefKind: RefKind.Ref, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } local
@@ -469,16 +471,16 @@ public sealed class KdTreeCosineAnalyzer() : RuleAnalyzer(Descriptors.s_kdTreeCo
 
         bool UsesCosine(IOperation value, CancellationToken token)
             => flow.Origins(ControlFlow.At(value), token) is { IsEmpty: false } origins && origins.All(origin => origin.Operation switch {
-            IMethodReferenceOperation method => Among(method.Method, distances),
-            IAnonymousFunctionOperation { Symbol.Parameters: [var first, var second], Body: var body }
-                when Sole(body) is IInvocationOperation { Arguments.Length: 2 } call =>
-                Among(call.TargetMethod, distances) && call.Arguments.All(argument => argument.Parameter?.Ordinal switch {
-                    0 => Same(Variable(Stripped(argument.Value)), first),
-                    1 => Same(Variable(Stripped(argument.Value)), second),
-                    _ => false,
-                }),
-            _ => false,
-        });
+                IMethodReferenceOperation method => Among(method.Method, distances),
+                IAnonymousFunctionOperation { Symbol.Parameters: [var first, var second], Body: var body }
+                    when Sole(body) is IInvocationOperation { Arguments.Length: 2 } call =>
+                    Among(call.TargetMethod, distances) && call.Arguments.All(argument => argument.Parameter?.Ordinal switch {
+                        0 => Same(Variable(Stripped(argument.Value)), first),
+                        1 => Same(Variable(Stripped(argument.Value)), second),
+                        _ => false,
+                    }),
+                _ => false,
+            });
 
         return factory is not { ContainingAssembly.Name: "KDTree" }
             || !Same(factory.ContainingAssembly, tree?.ContainingAssembly)
@@ -489,7 +491,8 @@ public sealed class KdTreeCosineAnalyzer() : RuleAnalyzer(Descriptors.s_kdTreeCo
                 (operation switch {
                     IInvocationOperation call when Among(call.TargetMethod, create) => call.Arguments.FirstOrDefault(argument =>
                         Same(argument.Parameter?.Type, metrics) && argument.Value.ConstantValue is { HasValue: true } held && Equals(held.Value, cosine.ConstantValue))?.Value,
-                    IObjectCreationOperation constructed when Same(constructed.Type, tree) => constructed.Arguments.FirstOrDefault(argument => UsesCosine(argument.Value, analysis.CancellationToken))?.Value,
+                    IObjectCreationOperation constructed when Same(constructed.Type, tree) => constructed.Arguments.FirstOrDefault(argument =>
+                        argument.Parameter?.Type.TypeKind is TypeKind.Delegate && UsesCosine(argument.Value, analysis.CancellationToken))?.Value,
                     ISimpleAssignmentOperation { Target: IPropertyReferenceOperation property, Value: var value } when Same(property.Property, metric) && UsesCosine(value, analysis.CancellationToken) => value,
                     _ => null,
                 }) is { } found ? [Diagnostic.Create(Descriptors.s_kdTreeCosine, found.Syntax.GetLocation())] : [])];

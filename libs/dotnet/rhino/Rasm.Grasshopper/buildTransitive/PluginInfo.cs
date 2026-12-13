@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Runtime.Loader;
 using Grasshopper2.Framework;
 using Grasshopper2.UI.Icon;
@@ -13,12 +14,14 @@ public sealed class PluginInfo : Plugin {
 
     public PluginInfo() {
         AssemblyLoadContext.GetLoadContext(Assembly)?.LoadFromAssemblyPath(Path.ChangeExtension(Path.ChangeExtension(Location, extension: null), Path.GetExtension(Location)));
-        members = Attached(this);
+        Delegate attach = GrasshopperShell.Attach;
+        members = ((Func<Plugin, (Action OnLoaded, IIcon Icon)>)attach)(this);
+        SatelliteAssemblies = [attach.Method.Module.Assembly];
     }
 
     public override IIcon Icon => members.Icon;
 
-    public override void OnLoaded() => members.OnLoaded();
+    protected override Assembly[] SatelliteAssemblies { get; }
 
-    private static (Action OnLoaded, IIcon Icon) Attached(Plugin host) => ((Func<Plugin, (Action OnLoaded, IIcon Icon)>)GrasshopperShell.Attach)(host);
+    public override void OnLoaded() => members.OnLoaded();
 }

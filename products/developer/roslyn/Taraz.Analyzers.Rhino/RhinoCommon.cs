@@ -433,7 +433,7 @@ public sealed class LocationBeforeTwoPointAnalyzer() : RuleAnalyzer(Descriptors.
         ImmutableArray<INamedTypeSymbol> viewports = HostTypes.For(compilation).Viewports;
         ImmutableArray<IMethodSymbol> locations = [.. viewports.SelectMany(static viewport => Members(viewport, "SetCameraLocation", "SetCameraLocations"))];
         ControlFlow flow = ControlFlow.For(compilation);
-        RhinoReceivers receivers = new(flow, []);
+        RhinoReceivers receivers = new(flow, Declared(compilation, "P:Rhino.Display.RhinoView.MainViewport"));
         bool Locates(ControlFlow.Value value, ControlFlow.Value camera, CancellationToken token)
             => value.Operation is IInvocationOperation { Instance: { } aimed } call && Among(call.TargetMethod, locations)
                 && receivers.Matches(camera, value.With(aimed), token);
@@ -449,8 +449,8 @@ public sealed class LocationBeforeTwoPointAnalyzer() : RuleAnalyzer(Descriptors.
                         .Any(value => Locates(new ControlFlow.Value(value, (point.Scope, state)), position.Value.With(camera), token));
                     return (located || !point.Scope.Predecessors.Contains(state), located);
                 }, token).ToImmutableArray() is { IsEmpty: false } history && history.All(static located => located)
-                && point.Scope.Escapes(point.State, position.Before + 1, value => Locates(value, position.Value.With(camera), token),
-                    (condition, taken) => Permitted(condition, taken, position.Value, token), token));
+                && point.Scope.Ends(point.State, position.Before + 1, value => Locates(value, position.Value.With(camera), token),
+                    (condition, taken) => Permitted(condition, taken, position.Value, token), token).Contains(ControlFlow.Scope.PathEnd.Escaped));
 
         return viewports.SelectMany(static viewport => Members(viewport, "ChangeToTwoPointPerspectiveProjection")).ToImmutableArray() is { IsEmpty: false } projections
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
@@ -523,12 +523,14 @@ public sealed class UnclearedObjectEffectAnalyzer() : RuleAnalyzer(Descriptors.s
             => flow.Positions(call, token).Any(position =>
                 position.Value is { Operation: IInvocationOperation { Instance: { } receiver } enable, Context: { } point }
                 && flow.Origins(position.Value.With(receiver), token) is [var source] && Among(Target(source.Operation), attributes)
-                && Amount(enable) is { } amount && AmountIs(position.Value.With(amount), static value => value > 0f, token)
-                && point.Scope.Escapes(point.State, position.Before + 1, reset => reset.Operation is IInvocationOperation { Instance: { } other } write
-                    && Same(write.TargetMethod, call.TargetMethod) && Amount(write) is { } cleared
-                    && receivers.Matches(position.Value.With(receiver), reset.With(other), token)
-                    && (AmountIs(reset.With(cleared), static value => value <= 0f, token) || Saved(reset, write, position.Value.With(receiver), point, position.Before, token)),
-                    static (_, _) => true, token));
+                && Amount(enable) is { } amount && flow.Origins(position.Value.With(amount), token) is var amounts
+                && amounts.Count(static origin => origin.Operation.ConstantValue is { HasValue: true, Value: float strength } && strength > 0f) is var positive
+                && positive > 0 && point.Scope.Ends(point.State, position.Before + 1, reset => reset.Operation is IInvocationOperation { Instance: { } other } write
+                        && Same(write.TargetMethod, call.TargetMethod) && Amount(write) is { } cleared
+                        && receivers.Matches(position.Value.With(receiver), reset.With(other), token)
+                        && (AmountIs(reset.With(cleared), static value => value <= 0f, token) || Saved(reset, write, position.Value.With(receiver), point, position.Before, token)),
+                    static (_, _) => true, token).ToImmutableHashSet() is var outcomes
+                && outcomes.Contains(ControlFlow.Scope.PathEnd.Escaped) && (positive == amounts.Length || !outcomes.Contains(ControlFlow.Scope.PathEnd.Closed)));
 
         bool Drawing(IInvocationOperation call, ISymbol owner)
             => (Ancestor<IOperation>(call, static operation => operation is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
@@ -631,8 +633,9 @@ public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.s_unsetSe
         ImmutableArray<ISymbol> sectionIndices = Declared(compilation, "P:Rhino.DocObjects.SectionStyle.HatchIndex", "P:Rhino.DocObjects.SectionStyle.BoundaryLinetypeIndex");
         ImmutableArray<ISymbol> progress = Declared(compilation, "M:Rhino.UI.StatusBar.UpdateProgressMeter(System.UInt32,System.String,System.Int32,System.Boolean)");
         ImmutableArray<IMethodSymbol> defaults = Members(LanguageExtTypes.For(compilation).Option, "IfNone");
-        bool Encoded(IMemberReferenceOperation sentinel, ISymbol owner)
-            => Chain<IOperation>(sentinel, value => Consumer(value) switch {
+        ControlFlow flow = ControlFlow.For(compilation);
+        bool Encoded(IOperation sentinel, ISymbol owner)
+            => Chain(sentinel, value => Consumer(value) switch {
                 IConditionalOperation { Type: not null } conditional => conditional,
                 ICoalesceOperation coalesce => coalesce,
                 ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choices } => choices,
@@ -649,21 +652,26 @@ public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.s_unsetSe
             };
 
         bool Equality(ISymbol member) => Among(member, equalities);
-        return sentinels.IsEmpty ? [] : [new Rule.Operations<IMemberReferenceOperation>([OperationKind.FieldReference, OperationKind.PropertyReference], (reference, analysis) =>
-            Among(reference.Member, sentinels) && !Encoded(reference, analysis.ContainingSymbol) && Consumer(reference) is var consumer
-            && (consumer switch {
-                IParameterInitializerOperation => "a parameter default",
-                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } } when Among(method, defaults) => "a fallback",
-                ICoalesceOperation { WhenNull: var fallback } when Stripped(fallback) == Stripped(reference) => "a fallback",
-                IConditionalOperation { Type: not null } or ISwitchExpressionArmOperation => "a fallback",
-                _ when !Among(reference.Member, validity) => null,
-                IConstantPatternOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } => "an equality test",
-                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } } when Fulfills(method, Equality) => "an equality test",
-                IInvocationOperation { TargetMethod: var method } when Fulfills(method, Equality) => "an equality test",
-                _ => null,
-            }) is { } use
+        ISymbol? Sentinel(IOperation reference, CancellationToken token) => reference switch {
+            IMemberReferenceOperation member when Among(member.Member, sentinels) => member.Member,
+            ILocalReferenceOperation { IsDeclaration: false } when flow.Origins(ControlFlow.At(reference), token) is [var origin]
+                && origin.Operation is IMemberReferenceOperation member && Among(member.Member, sentinels) => member.Member,
+            _ => null,
+        };
+        return sentinels.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.FieldReference, OperationKind.PropertyReference, OperationKind.LocalReference], (reference, analysis) =>
+            Consumer(reference) is var consumer && (consumer switch {
+                IParameterInitializerOperation => ("a parameter default", false),
+                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } } when Among(method, defaults) => ("a fallback", false),
+                ICoalesceOperation { WhenNull: var fallback } when Stripped(fallback) == Stripped(reference) => ("a fallback", false),
+                IConditionalOperation { Type: not null } or ISwitchExpressionArmOperation => ("a fallback", false),
+                IConstantPatternOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } => ("an equality test", true),
+                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } } when Fulfills(method, Equality) => ("an equality test", true),
+                IInvocationOperation { TargetMethod: var method } when Fulfills(method, Equality) => ("an equality test", true),
+                _ => default,
+            }) is ({ } use, var checksValidity) && Sentinel(reference, analysis.CancellationToken) is { } member
+            && (!checksValidity || Among(member, validity)) && !Encoded(reference, analysis.ContainingSymbol)
                 ? [Diagnostic.Create(Descriptors.s_unsetSentinel, reference.Syntax.GetLocation(), consumer is IConstantPatternOperation
-                    ? Ancestor<IIsPatternOperation>(consumer, static _ => true)?.Syntax ?? consumer.Syntax : consumer?.Syntax ?? reference.Syntax, Label(reference.Member), use)]
+                    ? Ancestor<IIsPatternOperation>(consumer, static _ => true)?.Syntax ?? consumer.Syntax : consumer?.Syntax ?? reference.Syntax, Label(member), use)]
                 : [])];
     }
 }

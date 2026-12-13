@@ -80,6 +80,68 @@ public sealed class DuplicateBodyTests : CSharpAnalyzerVerifier<DuplicateBodyAna
         Diagnostic("TRZ3037").WithLocation(1).WithLocation(0).WithArguments("Verified", "Measured"));
 
     [Fact]
+    public Task MatchesListPatternsAndRecordCopiesWithTheSameSlots() => VerifyAnalyzerAsync(
+        """
+        internal static class Inventory {
+            private record Bin(int Stored, int Reserved);
+
+            private static int {|#0:Stock|}(int[] amounts) =>
+                amounts is [var start, .. var remainder] ? start + remainder.Length : 0;
+
+            private static int {|#1:Available|}(int[] quantities) =>
+                quantities is [var first, .. var rest] ? first + rest.Length : 0;
+
+            private static int Balance(int[] quantities) =>
+                quantities is [.. var rest, var last] ? last + rest.Length : 0;
+
+            private static Bin {|#2:Stocked|}(Bin entry, int count) => entry with { Stored = entry.Stored + count };
+            private static Bin {|#3:Received|}(Bin previous, int quantity) => previous with { Stored = previous.Stored + quantity };
+            private static Bin Allocated(Bin previous, int quantity) => previous with { Reserved = previous.Stored + quantity };
+
+            private static int {|#4:Usable|}(Bin? item) => item switch {
+                (var stock, var reserved) => stock - reserved,
+                null => throw new System.ArgumentNullException(),
+            };
+            private static int {|#5:Free|}(Bin? entry) => entry switch {
+                (var stored, var held) => stored - held,
+                null => throw new System.ArgumentNullException(),
+            };
+            private static int Held(Bin? entry) => entry switch {
+                (var stored, var held) => held - stored,
+                null => throw new System.ArgumentNullException(),
+            };
+        }
+        """,
+        Diagnostic("TRZ3037").WithLocation(1).WithLocation(0).WithArguments("Available", "Stock"),
+        Diagnostic("TRZ3037").WithLocation(3).WithLocation(2).WithArguments("Received", "Stocked"),
+        Diagnostic("TRZ3037").WithLocation(5).WithLocation(4).WithArguments("Free", "Usable"));
+
+    [Fact]
+    public Task MatchesInterpolatedValuesAndOutVariablesWhilePreservingFormatAndDeclarationIdentity() => VerifyAnalyzerAsync(
+        """
+        using System.Reflection;
+
+        internal static class Readings {
+            private static string {|#0:Formatted|}(int reading) => $"Reading {reading + 1,4:X}";
+            private static string {|#1:Rendered|}(int sample) => $"Reading {sample + 1,4:X}";
+            private static string FormattedDecimal(int reading) => $"Reading {reading + 1,4:D}";
+            private static string FormattedRight(int reading) => $"Reading {reading + 1,-4:X}";
+
+            private static int {|#2:Load|}(string text) => int.TryParse(text, out int amount) ? amount + 1 : 0;
+            private static int {|#3:Parse|}(string source) => int.TryParse(source, out int result) ? result + 1 : 0;
+            private static int LoadTwo(string first, string second) =>
+                int.TryParse(first, out int start) && int.TryParse(second, out int finish) ? start + finish : 0;
+            private static int ParseTwo(string first, string second) =>
+                int.TryParse(first, out int start) && int.TryParse(second, out int finish) ? start + start : 0;
+
+            private static string Exact() => MethodBase.GetCurrentMethod()!.Name.ToUpperInvariant();
+            private static string Display() => MethodBase.GetCurrentMethod()!.Name.ToUpperInvariant();
+        }
+        """,
+        Diagnostic("TRZ3037").WithLocation(1).WithLocation(0).WithArguments("Rendered", "Formatted"),
+        Diagnostic("TRZ3037").WithLocation(3).WithLocation(2).WithArguments("Parse", "Load"));
+
+    [Fact]
     public Task PreservesDifferentCalleeBindingsEffectsAndContracts() => VerifyAnalyzerAsync(
         """
         using System;

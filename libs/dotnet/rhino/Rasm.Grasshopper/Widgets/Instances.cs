@@ -14,6 +14,11 @@ using Grasshopper2.UI;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Doc;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.Persistence;
+using Rasm.RhinoCommon.UI.Rows;
+using Rasm.RhinoCommon.Widgets;
 using Rhino;
 using Wacton.Unicolour;
 
@@ -40,7 +45,7 @@ internal sealed record Instance<TState>(object Source, WidgetAddress At, TState 
     public WidgetPresence Presence { get; init; } = WidgetPresence.Shown;
 }
 
-internal sealed record KnobAt(int Display, WidgetAddress At, int Position, int Component);
+internal readonly record struct KnobAt(int Display, WidgetAddress At, int Position, int Component);
 
 internal sealed record Knob(KnobAt At, string Caption, MeasureComponent Measure, double Value, Func<Edit<double>, IO<Unit>> Sent) {
     public Option<UiNumber> Number(double value)
@@ -72,7 +77,9 @@ internal sealed record KnobState(HashMap<KnobAt, double> Values, string Text) : 
     public KnobState(GrasshopperIO.IReader reader) : this(Read(reader), reader.String(nameof(Text))) { }
 
     public static KnobState Of(Seq<Knob> knobs, Func<Knob, double> value)
-        => new(toHashMap(knobs.Map(knob => (knob.At, value(knob)))), string.Join(", ", knobs.Map(knob => knob.Text(value(knob)))));
+        => knobs.Map(knob => (Knob: knob, Value: value(knob))).Strict() switch {
+            var shown => new(toHashMap(shown.Map(static entry => (entry.Knob.At, entry.Value))), string.Join(", ", shown.Map(static entry => entry.Knob.Text(entry.Value)))),
+        };
 
     public HashMap<KnobAt, double> Toward(KnobState end, double fraction)
         => Values.Map((at, value) => end.Values.Find(at).Map(last => double.Lerp(value, last, fraction)).IfNone(value));
@@ -123,16 +130,16 @@ internal sealed class WidgetInstances<TState>(
 
     // --- [SOLUTION]
 
-    public Fin<TState> Read(IDataAccess access, TState state)
-        => (access.CountOut > 0 && access.AccessOut(0) is Access.Item && access.CoverageOut(0) is var coverage
+    public Fin<TState> Read(IDataAccess access, TState state) {
+        WidgetAddress at = access.CountOut > 0 && access.AccessOut(0) is Access.Item && access.CoverageOut(0) is var coverage
             ? new WidgetAddress(coverage.TwigIndex, coverage.ItemIndex)
-            : new WidgetAddress(0, access.Index)) switch {
-                var at => inputs.FoldM(state, (current, port) => port.Read(access, index(port.Parameter), at, current)).As().Map(read => {
-                    access.CustomData.Add(new Instance<TState>(
-                        this, at, read, access.CountIn > 0 && access.AccessIn(0) is Access.Item && access.GetIPear(0, out IPear pear) ? Optional(pear?.Meta) : None));
-                    return read;
-                }),
-            };
+            : new WidgetAddress(0, access.Index);
+        return inputs.FoldM(state, (current, port) => port.Read(access, index(port.Parameter), at, current)).As().Map(read => {
+            access.CustomData.Add(new Instance<TState>(this, at, read,
+                access.CountIn > 0 && access.AccessIn(0) is Access.Item && access.GetIPear(0, out IPear pear) ? Optional(pear?.Meta) : None));
+            return read;
+        });
+    }
 
     // --- [PUBLICATION]
 
@@ -149,14 +156,15 @@ internal sealed class WidgetInstances<TState>(
            select unit;
 
     private IO<Seq<Instance<TState>>> Rows(SolutionData result, Option<DisplayRules> rules)
-        => Tolerances.Bind(tolerances => toSeq(result.CustomData.BagContents.OfType<Instance<TState>>())
+        => Tolerances.Map(tolerances => toSeq(result.CustomData.BagContents.OfType<Instance<TState>>())
             .Filter(row => ReferenceEquals(row.Source, this) && !rules.Exists(set => row.Meta.Exists(set.DoesHide)))
-            .TraverseM(row => Presented(row with { Tint = rules.Bind(set => row.Meta.Bind(meta => Conversions.Present(set.DoesTint(meta, out Color tint), tint))) }, tolerances))
-            .As());
+            .Map(row => Presented(row with { Tint = rules.Bind(set => row.Meta.Bind(meta => Conversions.Present(set.DoesTint(meta, out Color tint), tint))) }, tolerances)).Strict());
 
     [SupportedOSPlatform("macos")]
     private IO<Unit> Placed(Seq<Instance<TState>> rows)
-        => from cleared in Products.Each(toSeq(_shown.Value.Keys).Filter(at => !rows.Exists(row => row.At == at)).Map(at => Products.Clear(_shown, at)))
+        => from shown in IO.lift(() => _shown.Value)
+           let addresses = toHashSet(rows.Map(static row => row.At))
+           from cleared in Products.Each(toSeq(shown.Keys).Filter(at => !addresses.Contains(at)).Map(at => Products.Clear(_shown, at)))
            from placed in Products.Each(rows.Map(row => _shown.Value.Find(row.At).Match(
                Some: slot => Swapped(slot.Value.Cell, current => current == row ? None : Some(row)),
                None: () => Products.Replace(_shown, row.At, Shown(row)).Map(static _ => unit))))
@@ -177,34 +185,33 @@ internal sealed class WidgetInstances<TState>(
 
     // --- [DECLARATIONS]
 
-    private static readonly Func<(TState State, UnitsAndTolerances Tolerances, Func<WidgetState<TState>, Widget> Definition), Seq<DeclaredProperty<TState>>> s_declare =
-        memo<(TState State, UnitsAndTolerances Tolerances, Func<WidgetState<TState>, Widget> Definition), Seq<DeclaredProperty<TState>>>(
-            static held => Hosts.Declare(held.State, held.Tolerances, held.Definition));
+    private readonly Func<(TState State, UnitsAndTolerances Tolerances), Seq<DeclaredProperty<TState>>> _declare =
+        memo<(TState State, UnitsAndTolerances Tolerances), Seq<DeclaredProperty<TState>>>(held => Hosts.Declare(held.State, held.Tolerances, definition));
 
     private static IO<UnitsAndTolerances> Tolerances => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc).Map(Space.Model.Read));
 
-    private Seq<DeclaredProperty<TState>> Declarations(TState state, UnitsAndTolerances tolerances) => s_declare((state, tolerances, definition));
+    private Seq<DeclaredProperty<TState>> Declarations(TState state, UnitsAndTolerances tolerances) => _declare((state, tolerances));
 
-    private IO<Instance<TState>> Presented(Instance<TState> row, UnitsAndTolerances tolerances)
-        => IO.lift(() => (Guises: owner.Document?.Display.Guises ?? Defaults.UserDefault, Stated: presence(row.State)) switch {
-            var (guises, stated) => row with {
+    private Instance<TState> Presented(Instance<TState> row, UnitsAndTolerances tolerances)
+        => (owner.Document?.Display.Guises ?? Defaults.UserDefault, presence(row.State), inputs.Filter(static port => port.Driven).Strict()) switch {
+            var (guises, stated, driven) => row with {
                 Presence = stated with {
                     Visible = stated.Visible
                         && owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
                         && (display.DrawWires || display.DrawMeshes)
                         && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible),
-                    Locked = stated.Locked + Declarations(row.State, tolerances)
+                    Locked = driven.IsEmpty ? stated.Locked : stated.Locked + Declarations(row.State, tolerances)
                         .Map(static (property, position) => (Property: property, Position: position))
-                        .Filter(bound => inputs.Exists(port => port.Driven && bound.Property
+                        .Filter(bound => bound.Property
                             .Set(bound.Property.State, bound.Property.Measure.Components.Map((component, at) => bound.Property.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
-                            .Match(Succ: next => !port.Same(bound.Property.State, next), Fail: static _ => false)))
+                            .Match(Succ: next => driven.Exists(port => !port.Same(bound.Property.State, next)), Fail: static _ => false))
                         .Map(static bound => bound.Position),
                     StyleSheet = Tinted((row.Tint | inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
                         .Combine(stated.StyleSheet)
                         .Combine(owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty),
                 },
             },
-        });
+        };
 
     private static WidgetStyleSheet Tinted(Color colour) => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
 
@@ -320,7 +327,7 @@ internal sealed class WidgetInstances<TState>(
            from slots in IO.lift(() => toSeq(_shown.Value.Values))
            from presented in slots.TraverseM(slot =>
                from row in IO.lift(() => slot.Value.Cell.Value)
-               from next in Presented(row, tolerances)
+               let next = Presented(row, tolerances)
                from swapped in Swapped(slot.Value.Cell, current => current == row && current.Presence != next.Presence ? Some(next) : None)
                select unit).As()
            select unit;

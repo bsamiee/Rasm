@@ -185,7 +185,8 @@ extension InputRoute {
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, tapped: Bool, restored: AutomationError?) {
         let failure = { @Sendable (reason: AutomationError.Reason) in AutomationError(reason) }
         let (source, timeline) = (input.source, input.events)
-        let stateID = Int64(source.sourceStateID.rawValue)
+        let sourceState = source.sourceStateID
+        let stateID = Int64(sourceState.rawValue)
         let capacity = timeline.count * 2 + 1
         let base = Self.issued.wrappingAdd(Int64(capacity), ordering: .relaxed).oldValue
         let id = { @Sendable (index: Int) in base + Int64(index) + 1 }
@@ -259,55 +260,46 @@ extension InputRoute {
         let lead = target?.window.flatMap { _ in pointed }.flatMap { index in
             CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: timeline[index].event.location, mouseButton: .left)
         }
-        let prepareKeyboard = { (offset: Duration) async throws(AutomationError) in
-            try await beforeKeyboard()
-            try AutomationError.checkCancellation()
-            switch self {
-            case .system: try Self.requireKeyFocus(of: receiving, connection: connection)
-            case .process, .window, .focused: ()
-            }
-            return clock.now.advanced(by: .zero - offset)
-        }
-        let delivery = await timeline.indexed().async.reduce(DeliveryState(start: clock.now)) { state, entry in
-            switch state.stopped {
-            case .some: return state
-            case nil:
-                let (index, sample) = entry
-                let step = await Result { () async throws(AutomationError) in
-                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(until: state.start.advanced(by: sample.offset), tolerance: .zero) }
+        var delivery = DeliveryState(start: clock.now)
+        do throws(AutomationError) {
+            for (index, sample) in timeline.indexed() {
+                try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(until: delivery.start.advanced(by: sample.offset), tolerance: .zero) }
+                try AutomationError.checkCancellation()
+                switch target {
+                case nil where receiving.hasExited: throw failure(.system(.noSuchProcess))
+                case .some, nil: ()
+                }
+                var start = delivery.start
+                switch keyboard {
+                case .some(index):
+                    try await beforeKeyboard()
                     try AutomationError.checkCancellation()
-                    switch target {
-                    case nil where receiving.hasExited: throw failure(.system(.noSuchProcess))
-                    case .some, nil: ()
+                    switch self {
+                    case .system: try Self.requireKeyFocus(of: receiving, connection: connection)
+                    case .process, .window, .focused: ()
                     }
-                    let start =
-                        switch keyboard {
-                        case .some(index): try await prepareKeyboard(sample.offset)
-                        case .some, nil: state.start
-                        }
-                    let leadEvent = index == pointed ? lead : nil
-                    switch leadEvent {
-                    case let lead?: try deliver(lead, id(capacity - 1)).get()
-                    case nil: ()
-                    }
-                    try deliver(sample.event, id(index)).get()
-                    var pending = state.pending
-                    switch sample.transition {
-                    case .press(let control): pending[control] = sample.event
-                    case .update(let control) where pending[control] != nil: pending[control] = sample.event
-                    case .release(let control):
-                        pending[control] = nil
-                        onReleased(control)
-                    case .update, nil: ()
-                    }
-                    return DeliveryState(start: start, sent: state.sent + 1, led: state.led || leadEvent != nil, pending: pending, stopped: nil)
+                    start = clock.now.advanced(by: .zero - sample.offset)
+                case .some, nil: ()
                 }
-                return switch step {
-                case .success(let next): next
-                case .failure(let error): DeliveryState(start: state.start, sent: state.sent, led: state.led, pending: state.pending, stopped: error)
+                let leadEvent = index == pointed ? lead : nil
+                switch leadEvent {
+                case let lead?: try deliver(lead, id(capacity - 1)).get()
+                case nil: ()
                 }
+                try deliver(sample.event, id(index)).get()
+                switch sample.transition {
+                case .press(let control): delivery.pending[control] = sample.event
+                case .update(let control) where delivery.pending[control] != nil: delivery.pending[control] = sample.event
+                case .release(let control):
+                    delivery.pending[control] = nil
+                    onReleased(control)
+                case .update, nil: ()
+                }
+                delivery.start = start
+                delivery.sent += 1
+                delivery.led = delivery.led || leadEvent != nil
             }
-        }
+        } catch { delivery.stopped = error }
         let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
         let closing = { @Sendable () -> AutomationError? in
             opened.flatMap { activation in
@@ -325,7 +317,7 @@ extension InputRoute {
             return held.key.release(from: held.value, source: source, flags: flags).map { event in Release.Terminal(control: held.key, id: id(timeline.count + index), event: event) }
         }
         let incomplete = terminals.count == pending.count ? [] : [failure(.refused)]
-        let release = terminals.isEmpty ? nil : Release(stateID: source.sourceStateID, terminals: terminals, cursor: cursor == .restored && stopped == nil ? controller : nil, deliver: deliver)
+        let release = terminals.isEmpty ? nil : Release(stateID: sourceState, terminals: terminals, cursor: cursor == .restored && stopped == nil ? controller : nil, deliver: deliver)
         let restoredInput = stopped.flatMap { _ in release?.post() }
         switch stopped {
         case nil: onPosted(release)

@@ -8,9 +8,10 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI.Gumball;
 
+namespace Rasm.RhinoCommon.Widgets;
+
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.Widgets;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

@@ -44,7 +44,7 @@ const rule = createConformanceRule<{
     description: 'Enforces test support and benchmark roots, benchmark isolation, and Python namespace packaging.',
     implementation: ({ tree, ruleOptions: { support, benchmarks, suites, python } }) =>
         Effect.gen(function* () {
-            const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((file) => tree.read(file, 'utf-8'), ['.gitignore'], true));
+            const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((file) => (tree.isFile(file) ? tree.read(file, 'utf-8') : null), ['.gitignore'], true));
             const children = (folder: string) =>
                 tree.children(folder).flatMap((name) => {
                     const file = joinPathFragments(folder, name);

@@ -35,10 +35,7 @@ internal static class Program {
                 >> Registered(Path.GetFullPath(root))
                 >> IO.lift(() => Write(Workspace.Analyze(Path.GetFullPath(root), toSeq(Console.In.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))))),
             _ => IO.fail<int>(Error.New("Usage: MsbuildAnalyzer <workspace-root>, with workspace-relative files on stdin, one per line, or MsbuildAnalyzer upgrade <solution> [--dry-run], or MsbuildAnalyzer results <workspace-root> <binlog>")),
-        }).RunSafe().IfFail(static error => {
-            Console.Error.WriteLine(error.Message);
-            return 1;
-        });
+        }).Catch(static error => IO.lift(() => Console.Error.WriteLine(error.Message)).Map(static _ => 1)).Run();
 
     private static IO<Unit> Registered(string root)
         => IO.lift(() => toSeq(MSBuildLocator.QueryVisualStudioInstances(new VisualStudioInstanceQueryOptions { DiscoveryTypes = DiscoveryType.DotNetSdk, WorkingDirectory = root })).Head.ToFin(Error.New($"No .NET SDK resolves from {root}")))

@@ -132,15 +132,13 @@ extern "C" rasm_rhino_status rasm_rhino_input_list_drag(rasm_rhino_session* sess
 // --- [HOSTS]
 
 extern "C" rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_host* spec, rasm_rhino_handle* host) noexcept {
+    const auto now = scene::Clock::now();
+    const auto uptime = std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))};
+    const auto boot = now - std::chrono::duration_cast<scene::Clock::duration>(uptime);
     return entry(
         session_key_of(session),
         borrowed(host),
-        [list](rasm_rhino_session& held, const rasm_rhino_host& description) {
-            const auto now = scene::Clock::now();
-            const auto uptime = std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))};
-            const auto boot = now - std::chrono::duration_cast<scene::Clock::duration>(uptime);
-            return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, now, boot);
-        },
+        [list, now, boot](rasm_rhino_session& held, const rasm_rhino_host& description) { return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, now, boot); },
         borrowed(spec));
 }
 

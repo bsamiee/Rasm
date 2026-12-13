@@ -89,8 +89,10 @@ public sealed class TensorPredicateAnalyzer() : RuleAnalyzer(Descriptors.s_tenso
             IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Symbol.Parameters: [var parameter], Body.Operations: [IReturnOperation { ReturnedValue: IInvocationOperation { Arguments: [var argument] } test }] } } =>
                 argument.Value switch {
                     IParameterReferenceOperation read when Same(read.Parameter, parameter) => (test.TargetMethod, false),
-                    IConversionOperation { IsChecked: false, OperatorMethod: null, Type.SpecialType: SpecialType.System_Single,
-                        Operand: IParameterReferenceOperation { Type.SpecialType: SpecialType.System_Double } read } when Same(read.Parameter, parameter) => (test.TargetMethod, true),
+                    IConversionOperation {
+                        IsChecked: false, OperatorMethod: null, Type.SpecialType: SpecialType.System_Single,
+                        Operand: IParameterReferenceOperation { Type.SpecialType: SpecialType.System_Double } read
+                    } when Same(read.Parameter, parameter) => (test.TargetMethod, true),
                     _ => null,
                 },
             _ => null,

@@ -81,8 +81,8 @@ public:
 
     auto enabled() const noexcept -> bool { return enabled_.load(std::memory_order_acquire) && open_->load(std::memory_order_acquire); }
 
-    auto allows(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
-        return !enabled() || (object != nullptr && passes(context, *object) && accepts(context, *object, ignore_selection, ignore_locking, ignore_visibility));
+    auto allows(const CRhinoPickContext& context, std::optional<const CRhinoObject&> object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
+        return !enabled() || (object && passes(context, *object) && accepts(context, *object, ignore_selection, ignore_locking, ignore_visibility));
     }
 
 private:
@@ -154,9 +154,10 @@ public:
         return contain(false, [&] {
             // Callbacks can change the next snapshot while Rhino traverses its own filter array
             const auto rules = snapshot();
+            const auto candidate = borrowed(object);
             return std::ranges::all_of(rules->filters, [&](const auto& entry) {
                 const auto filter = entry.lock();
-                return !filter || filter->allows(context, object, ignore_selection, ignore_locking, ignore_visibility);
+                return !filter || filter->allows(context, candidate, ignore_selection, ignore_locking, ignore_visibility);
             });
         });
     }
@@ -176,10 +177,10 @@ auto dispatcher() -> Pick_dispatcher& {
     return installed;
 }
 
-auto destroy_filter(Defined_pick_filter* filter) noexcept -> void {
-    constexpr auto destroy = [](void* _Nullable address) static noexcept { const std::unique_ptr<Defined_pick_filter> owned{static_cast<Defined_pick_filter*>(address)}; };
+constexpr auto destroy_filter = [](Defined_pick_filter* const filter) static noexcept {
+    constexpr auto destroy = [](void* _Nullable address) static noexcept { std::default_delete<Defined_pick_filter>{}(static_cast<Defined_pick_filter*>(address)); };
     pthread_main_np() != 0 ? destroy(filter) : dispatch_async_f(dispatch_get_main_queue(), filter, destroy);
-}
+};
 
 }
 

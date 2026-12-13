@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using Eto.Forms;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -57,7 +58,7 @@ internal static partial class RhinoPlatform {
                 Completed => IO.pure(Next.Done<uint, Unit>(unit)),
                 Queued => IO.lift(() => {
                     _ = core.DoEvents();
-                    Eto.Forms.Application.Instance?.RunIteration();
+                    Application.Instance?.RunIteration();
                     return Next.Loop<uint, Unit>(0u);
                 }),
                 Drained => IO.lift(() => Next.Loop<uint, Unit>(core.DoIdle() ? 0u : Infinite)),

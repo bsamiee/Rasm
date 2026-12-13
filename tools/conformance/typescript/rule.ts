@@ -280,7 +280,7 @@ const rule = createConformanceRule<Options>({
             const tsconfigEntries = nodes.flatMap(({ name, data: { root } }) =>
                 tree
                     .children(root)
-                    .filter((entry) => TSCONFIG_FILE.test(entry))
+                    .filter((entry) => TSCONFIG_FILE.test(entry) && tree.isFile(joinPathFragments(root, entry)))
                     .map((entry) => {
                         const file = joinPathFragments(root, entry);
                         return { name, root, entry, file, fullPath: join(tree.root, file) };
@@ -330,7 +330,7 @@ const rule = createConformanceRule<Options>({
             const [manifests, manifestFailures] = Array.separate(
                 nodes.flatMap((node) => {
                     const file = joinPathFragments(node.data.root, 'package.json');
-                    return Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(
+                    return Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
                         Option.map((text) =>
                             Result.try({ try: (): unknown => parseJson(text), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }).pipe(
                                 Result.flatMap((parsed) => decodePackageManifest(parsed).pipe(Result.mapError((cause) => cause.message))),

@@ -1,5 +1,6 @@
 import type { ESTree } from '@oxlint/plugins';
 import { Exports } from '#/ast/exports';
+import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
@@ -20,7 +21,10 @@ const singleExport = Rule.make(import.meta.url, {
                     const reached = new Set<ESTree.Node>();
                     const visit = (node: ESTree.Node): void => {
                         reached.add(node);
+                        const initializer = node.type === 'VariableDeclarator' ? node.init : node;
+                        const hidden = Nodes.isCallable(initializer) && (initializer.returnType ?? null) !== null ? initializer.body : null;
                         Iterator.from(Scopes.references(sourceCode, node))
+                            .filter(({ identifier }) => hidden === null || !Nodes.contains(hidden, identifier))
                             .flatMap(({ resolved }) => (resolved !== null && Scopes.isModuleLevel(resolved) ? resolved.defs : []))
                             .map(({ node: next }) => next)
                             .filter((next) => !reached.has(next))
