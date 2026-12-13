@@ -4,7 +4,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
 import { Installation } from '@rasm/macos-automation/application/installation';
-import { Effect, FileSystem, Option, Order, Path, Schema } from 'effect';
+import { Effect, FileSystem, Function, Option, Order, Path, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -71,7 +71,13 @@ describe('ProductRegistry.fromInstallations', () => {
     it.effect.each([
         {
             registry: 'registry row prioritizing beta channel over higher release version, numeric build tiebreak, empty BuildVersion fallback, trailing-slash InstallDir, and bare BETA SAPCode as release',
-            registered: true,
+            seed: (file: string) => {
+                using database = new DatabaseSync(file);
+                const rows = Schema.encodeSync(Json)(REGISTRY);
+                database.exec('CREATE TABLE product_installation_info (SAPCode, ProductVersion, ProcessorFamily, Status, PRIMARY KEY (SAPCode, ProductVersion, ProcessorFamily)); CREATE TABLE product_installation_meta_info (SAPCode, ProductVersion, ProcessorFamily, Key, Value)');
+                database.prepare("INSERT OR IGNORE INTO product_installation_info SELECT value ->> 0, value ->> 1, '64Bit', 1 FROM json_each(?)").run(rows);
+                database.prepare("INSERT INTO product_installation_meta_info SELECT value ->> 0, value ->> 1, '64Bit', value ->> 2, value ->> 3 FROM json_each(?)").run(rows);
+            },
             expected: [
                 ['/Volumes/Archive/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', undefined, '26.10.0', undefined, undefined],
                 ['/Applications/Adobe%20Acrobat%20DC/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', undefined, '26.3.0', undefined, undefined],
@@ -84,7 +90,7 @@ describe('ProductRegistry.fromInstallations', () => {
         },
         {
             registry: 'no registry, each under its bundle identifier with no channel',
-            registered: false,
+            seed: Function.constVoid,
             expected: [
                 ['/Volumes/Archive/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', undefined, '26.10.0', undefined, undefined],
                 ['/Applications/Adobe%20Acrobat%20DC/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', undefined, '26.3.0', undefined, undefined],
@@ -97,18 +103,10 @@ describe('ProductRegistry.fromInstallations', () => {
         },
     ])(
         'joins each versioned installation to $registry',
-        Effect.fnUntraced(function* ({ registered, expected }) {
+        Effect.fnUntraced(function* ({ seed, expected }) {
             const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const file = path.join(yield* files.makeTempDirectoryScoped(), 'hdpim.db');
-            const rows = yield* Schema.encodeEffect(Json)(REGISTRY);
-            if (registered) {
-                yield* Effect.sync(() => {
-                    using database = new DatabaseSync(file);
-                    database.exec('CREATE TABLE product_installation_info (SAPCode, ProductVersion, ProcessorFamily, Status, PRIMARY KEY (SAPCode, ProductVersion, ProcessorFamily)); CREATE TABLE product_installation_meta_info (SAPCode, ProductVersion, ProcessorFamily, Key, Value)');
-                    database.prepare("INSERT OR IGNORE INTO product_installation_info SELECT value ->> 0, value ->> 1, '64Bit', 1 FROM json_each(?)").run(rows);
-                    database.prepare("INSERT INTO product_installation_meta_info SELECT value ->> 0, value ->> 1, '64Bit', value ->> 2, value ->> 3 FROM json_each(?)").run(rows);
-                });
-            }
+            yield* Effect.sync(() => seed(file));
             const products = yield* Effect.provideService(ProductRegistry.fromInstallations(offered), ProductRegistry, file);
             assert.deepStrictEqual(
                 products.map(({ url, product, channel, version, build, urlSchemes }) => [url.pathname, product, Option.getOrUndefined(channel), Option.getOrUndefined(version), Option.getOrUndefined(build), Option.getOrUndefined(urlSchemes)]),
