@@ -19,6 +19,26 @@ public struct RadialMenuItem<ID: Hashable & Sendable>: Identifiable, Equatable, 
     }
 }
 
+public struct RadialMenuAppearance: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var highlightScale: CGFloat
+    public var minimumHubDiameter: CGFloat?
+    public var hubRadiusMultiplier: Double
+    public var slotRingFraction: Double
+
+    public init(highlightScale: CGFloat = 1.08, minimumHubDiameter: CGFloat? = nil, hubRadiusMultiplier: Double = 1.45, slotRingFraction: Double = 0.52) {
+        self.highlightScale = highlightScale.isFinite && highlightScale > 0 ? highlightScale : 1.08
+        self.minimumHubDiameter = minimumHubDiameter.flatMap { value in value.isFinite && value >= 0 ? value : nil }
+        self.hubRadiusMultiplier = hubRadiusMultiplier.isFinite && hubRadiusMultiplier > 0 ? hubRadiusMultiplier : 1.45
+        self.slotRingFraction = slotRingFraction.isFinite && slotRingFraction > 0 ? slotRingFraction : 0.52
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var radialMenuAppearance: RadialMenuAppearance = .standard }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct RadialMenu<ID: Hashable & Sendable>: View {
@@ -43,6 +63,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     private let onCancel: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.radialMenuAppearance) private var appearance
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
@@ -93,7 +114,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         }.onKeyPress(.escape) {
             switch selection {
             case .resting:
-                cancel();
+                cancel()
                 return .handled
             case .dragging: return .ignored
             }
@@ -114,12 +135,12 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                 Text(item.title).font(theme.typography.caption).lineLimit(1)
             }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(highlighted ? activeFill.swiftUIColor : .clear, in: Capsule())
                 .contentShape(.interaction, Capsule())
-        }.buttonStyle(.plain).disabled(!item.isEnabled).accessibilityAddTraits(highlighted ? .isSelected : []).scaleEffect(highlighted && motionPolicy.permitsSpatialMotion ? 1.08 : 1).motionAnimation(
-            .micro, value: highlighted)
+        }.buttonStyle(.plain).disabled(!item.isEnabled).accessibilityAddTraits(highlighted ? .isSelected : []).scaleEffect(highlighted && motionPolicy.permitsSpatialMotion ? appearance.highlightScale : 1)
+            .motionAnimation(.micro, value: highlighted)
     }
 
     private func centerHub(highlighted: RadialMenuItem<ID>?) -> some View {
-        let hub = max(24, metrics.innerRadius * 1.45)
+        let hub = max(appearance.minimumHubDiameter ?? theme.spacing.xl, metrics.innerRadius * appearance.hubRadiusMultiplier)
         return ZStack {
             Circle().fill(theme.colors.surface).hairlineBorder(theme.colors.border, in: Circle()).allowsHitTesting(false)
 
@@ -137,7 +158,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     private func offset(for index: Int) -> CGSize {
         let angle = angle(for: index) * (.pi / 180)
-        let radius = (metrics.innerRadius + metrics.outerRadius) * 0.52
+        let radius = (metrics.innerRadius + metrics.outerRadius) * appearance.slotRingFraction
         let x = sin(angle) * radius
         return CGSize(width: layoutDirection == .rightToLeft ? -x : x, height: -cos(angle) * radius)
     }
@@ -189,9 +210,11 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             }
         switch (isEnabled, selection, offset) {
         case (true, .resting(let state), let offset?):
-            RovingFocus.step(in: availableSlots, current: state.currentSlot, offset: offset, boundary: .wrap).map { next in
+            switch RovingFocus.step(in: availableSlots, current: state.currentSlot, offset: offset, boundary: .wrap) {
+            case let next?:
                 let angle = angle(for: next)
                 selection = .resting(RadialState(origin: origin, slotCount: items.count, lastAngleDegrees: angle, unwrappedAngleDegrees: angle, currentSlot: next))
+            case nil: break
             }
         default: break
         }
@@ -204,10 +227,12 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             case .some: nil as RadialMenuItem<ID>?
             case nil: centerItem
             }
-        return candidate.flatMap { item in isEnabled && item.isEnabled ? item : nil }.map { item in
+        switch candidate {
+        case let item? where isEnabled && item.isEnabled:
             onSelect(item, ring)
             return true
-        } ?? false
+        default: return false
+        }
     }
 
     private func cancel() {

@@ -73,7 +73,7 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
             }
             (selectedIDs, anchorID) =
                 switch (range, toggles, allowsMultipleSelection, isSelected(id)) {
-                case let (range?, _, _, _): (range.ids, range.anchor)
+                case (let range?, _, _, _): (range.ids, range.anchor)
                 case (nil, true, _, true) where allowsEmptySelection || selectedIDs.count > 1:
                     (selectedIDs.subtracting([id]), anchorID == id ? orderedIDs.first { $0 != id && selectedIDs.contains($0) } : anchorID)
                 case (nil, true, _, true): (selectedIDs, anchorID)
@@ -87,11 +87,13 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
     }
 
     public func extendSelection(to id: ID, in orderedIDs: [ID]) {
-        orderedIDs.firstIndex(of: id).map { target in
+        switch orderedIDs.firstIndex(of: id) {
+        case let target?:
             let anchor = anchorID ?? focusID ?? id
             let start = allowsMultipleSelection ? orderedIDs.firstIndex(of: anchor) : nil
             let range = start.map { rangeSelection(from: $0, to: target, in: orderedIDs, preserving: []) }
             (selectedIDs, anchorID, focusID) = (range ?? [id], start == nil ? id : anchor, id)
+        case nil: break
         }
     }
 

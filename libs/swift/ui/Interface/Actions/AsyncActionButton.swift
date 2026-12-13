@@ -134,8 +134,9 @@ public struct ActionTriggerID: Hashable, Sendable {
         isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ActionProgress) async throws(Failure) -> Void,
         onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
     ) -> Bool {
-        (canStart(isEnabled: isEnabled, policy: policy) ? action : nil).map { action in
-            let previous = task
+        switch (isEnabled, task, policy) {
+        case (false, _, _), (true, .some, .ignoreWhileRunning): return false
+        case (true, let previous, _):
             let progress = ActionProgress()
             let next = Task { @MainActor in
                 switch phase {
@@ -148,7 +149,7 @@ public struct ActionTriggerID: Hashable, Sendable {
             phase = .running(progress, next)
             previous?.cancel()
             return true
-        } ?? false
+        }
     }
 
     private func settle(_ outcome: Result<Void, Failure>, for progress: ActionProgress, onCompletion: @MainActor (Result<Void, Failure>?) -> Void) {
@@ -259,8 +260,8 @@ public struct SurfaceButtonStyle: ButtonStyle {
             }
         }.contentShape([.interaction, .focusEffect], outline).interactiveControl(execution: actionExecution, isPressed: configuration.isPressed, in: outline) { state in
             isHovered = state.pointer == .hovered
-        }.focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isEnabled && configuration.isPressed && motionPolicy.permitsSpatialMotion ? 0.98 : 1.0).motionAnimation(
-            .micro, value: configuration.isPressed)
+        }.focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isEnabled && configuration.isPressed && motionPolicy.permitsSpatialMotion ? theme.controls.pressScaleFactor : 1.0)
+            .motionAnimation(.micro, value: configuration.isPressed)
     }
 
     // --- [APPEARANCE]
@@ -409,10 +410,19 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
             of: registration, initial: true
         ) { previous, current in
             let released = previous.center !== current.center || previous.id != current.id ? previous.id : nil
-            released.map { previous.center?.unregister($0, owner: owner) }
-            current.id.map { current.center?.register($0, owner: owner, action: start) }
+            switch (released, previous.center) {
+            case (let id?, let center?): center.unregister(id, owner: owner)
+            default: break
+            }
+            switch (current.id, current.center) {
+            case (let id?, let center?): center.register(id, owner: owner, action: start)
+            default: break
+            }
         }.onDisappear {
-            triggerID.map { triggerCenter?.unregister($0, owner: owner) }
+            switch (triggerID, triggerCenter) {
+            case (let id?, let center?): center.unregister(id, owner: owner)
+            default: break
+            }
             (cancelsOnDisappear ? runner : nil)?.cancel()
         }
     }
@@ -429,13 +439,15 @@ struct CopyFeedbackButton: View {
     // --- [STATE]
 
     let title: Text
+    let feedbackDuration: Duration
     let action: @MainActor () -> Bool
 
     @Environment(\.theme) private var theme
     @State private var copied: UUID?
 
-    init(_ title: Text, action: @escaping @MainActor () -> Bool) {
+    init(_ title: Text, feedbackDuration: Duration = .seconds(2), action: @escaping @MainActor () -> Bool) {
         self.title = title
+        self.feedbackDuration = feedbackDuration
         self.action = action
     }
 
@@ -449,8 +461,10 @@ struct CopyFeedbackButton: View {
         }.buttonStyle(.plain).help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
             switch copied {
             case let token?:
-                let completed = (try? await Task.sleep(for: .seconds(2))) != nil
-                copied = completed && copied == token ? nil : copied
+                switch await Result(catching: { try await Task.sleep(for: feedbackDuration) }) {
+                case .success where copied == token: copied = nil
+                case .success, .failure: break
+                }
             case nil: break
             }
         }

@@ -106,29 +106,31 @@ extension InteractionState: Hashable where Failure: Hashable {}
 
 extension View {
     public func interactiveControl<Failure: Sendable, Outline: Shape>(
-        execution: ExecutionState<Failure>, selection: SelectionState = .unselected, validation: ValidationStatus = .valid, cursor: CursorStyle? = nil, dwell: HoverDwell = .immediate,
-        isPressed: Bool? = nil, isDragging: Bool = false, in shape: Outline = RoundedRectangle(cornerRadius: 6), onStateChange: (@MainActor (InteractionState<Failure>) -> Void)? = nil
+        execution: ExecutionState<Failure>, selection: SelectionState = .unselected, validation: ValidationStatus = .valid, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate,
+        isPressed: Bool? = nil, isDragging: Bool = false, in shape: Outline = RoundedRectangle(cornerRadius: CornerRadii.regular.control),
+        onStateChange: (@MainActor (InteractionState<Failure>) -> Void)? = nil
     ) -> some View {
         modifier(
             InteractiveSurfaceModifier(
-                selection: selection, execution: execution, validation: validation, cursor: cursor, dwell: dwell, isPressed: isPressed, isDragging: isDragging, shape: shape,
+                selection: selection, execution: execution, validation: validation, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, shape: shape,
                 onStateChange: onStateChange)
         ).windowFocusScope()
     }
 
     public func interactiveControl<Outline: Shape>(
-        selection: SelectionState = .unselected, validation: ValidationStatus = .valid, cursor: CursorStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil, isDragging: Bool = false,
-        in shape: Outline = RoundedRectangle(cornerRadius: 6), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
+        selection: SelectionState = .unselected, validation: ValidationStatus = .valid, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil,
+        isDragging: Bool = false, in shape: Outline = RoundedRectangle(cornerRadius: CornerRadii.regular.control), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
     ) -> some View {
         let execution: ExecutionState<Never> = .idle
         return interactiveControl(
-            execution: execution, selection: selection, validation: validation, cursor: cursor, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape, onStateChange: onStateChange)
+            execution: execution, selection: selection, validation: validation, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape,
+            onStateChange: onStateChange)
     }
 
     public func interactiveSurface<Outline: Shape>(
-        selection: SelectionState = .unselected, cursor: CursorStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil, isDragging: Bool = false,
-        in shape: Outline = RoundedRectangle(cornerRadius: 6), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
-    ) -> some View { interactiveControl(selection: selection, cursor: cursor, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape, onStateChange: onStateChange) }
+        selection: SelectionState = .unselected, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil, isDragging: Bool = false,
+        in shape: Outline = RoundedRectangle(cornerRadius: CornerRadii.regular.control), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
+    ) -> some View { interactiveControl(selection: selection, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape, onStateChange: onStateChange) }
 }
 
 extension View {
@@ -166,7 +168,7 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
     let selection: SelectionState
     let execution: ExecutionState<Failure>
     let validation: ValidationStatus
-    let cursor: CursorStyle?
+    let pointerStyle: PointerStyle?
     let dwell: HoverDwell
     let isPressed: Bool?
     let isDragging: Bool
@@ -229,7 +231,7 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
                     isHovered = engaged
                     channelRelay.sync(phase: pointerState(hovered: engaged, pressed: sampledPress).surfacePhase)
                 }, perform: { sample in channelRelay.sync(sample: sample) }, pressChanged: pressChanged)
-        ).cursorStyle(cursor, overridesEnvironment: cursor != nil).selectionCue(selection == .selected, in: shape).environment(\.surfaceInteractionChannel, channelRelay.channel).onChange(
+        ).pointerStyle(isEnabled && !isSuppressed ? pointerStyle : nil).selectionCue(selection == .selected, in: shape).environment(\.surfaceInteractionChannel, channelRelay.channel).onChange(
             of: key, initial: true
         ) { _, _ in onStateChange?(resolvedState) }.onChange(of: phase, initial: true) { _, updatedPhase in channelRelay.sync(phase: updatedPhase) }.onChange(of: isPressed == nil) {
             sampledPress = false
@@ -254,7 +256,7 @@ private struct SelectionCueModifier<Outline: View>: ViewModifier {
     func body(content: Content) -> some View {
         let showsCue = isSelected && (prominence == .always || differentiateWithoutColor)
         let color = appearsActive ? theme.colors.accent : theme.colors.muted
-        let width: CGFloat = colorSchemeContrast == .increased ? 3 : 2
+        let width = theme.controls.focusRingWidth(for: colorSchemeContrast)
         content.overlay { (showsCue ? color : nil).map { color in outline(color, width).allowsHitTesting(false).accessibilityHidden(true) } }.accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
