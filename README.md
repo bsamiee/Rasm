@@ -137,7 +137,7 @@ Ecosystem details where a host or tool decides:
 - Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
 - Use `docs/Swift.md` for Swift and Xcode workspace files
 - Use `docs/Cpp.md` for C++ workspace files
-- Use `docs/Python.md` for any Python project, uv workspace, lock, or Blender extension manifest file
+- Use `docs/Python.md` for Python and Blender extension workspace files
 
 ## [05]-[COMMANDS]
 
