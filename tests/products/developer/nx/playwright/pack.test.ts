@@ -4,7 +4,7 @@ import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { installPlaywright, runTest } from '#/fixtures';
+import { PlaywrightFixture } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -21,14 +21,14 @@ const config = (outputDir: string, reporter = "[['list']]") => `module.exports =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
-    installPlaywright(workspace).write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
+    PlaywrightFixture.install(workspace).write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
 });
 
 describe('pack of config projects whose own outputDir sits under outputPath', () => {
     it('writes images of those projects only into outputs, without depending on or hashing test files, and test leaves them unrun and undeclared', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') }).graph(plugin, routed);
 
-        const tested = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
+        const tested = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
         const before = workspace.files('node_modules', 'tmp');
         const packed = await workspace.run({ graph, project: 'e2e', target: 'pack' });
         const written = workspace.files('node_modules', 'tmp').difference(before);
@@ -56,7 +56,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
 
     it('declares outputs apart from test that hold every file its run writes, leaving the files test wrote as they were', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media', "[['html', { open: 'never' }]]") }).graph(plugin, routed);
-        const ran = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
+        const ran = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
         const tested = new Map([...workspace.cached({ graph, project: 'e2e', target: 'test' })].map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]));
         const before = workspace.files('node_modules', 'tmp');
 
@@ -95,7 +95,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
                 'apps/e2e/store.media.js': `${drawn('tile')}\ntest.beforeAll(() => require('@playwright/test').expect(require('node:fs').readFileSync('../../${log}', 'utf-8')).toBe(${encodeJson(`${tested}setup\n`)}));`,
             })
             .graph(plugin, routed);
-        const before = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
+        const before = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
         const phases = () => readFileSync(join(workspace.root, log), 'utf-8');
         const afterTest = phases();
         const after = await workspace.run({ graph, project: 'e2e', target: 'pack' });
@@ -128,7 +128,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
             .write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') })
             .graph(plugin, routed);
 
-        const { success } = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
+        const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
 
         expect(success).toBe(true);
         expect(Record.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
@@ -137,7 +137,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
     it('infers no pack and runs every project under test for outputDir outside outputPath', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media') }).graph(plugin, routed);
 
-        const { success } = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
+        const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
 
         expect(success).toBe(true);
         expect(Record.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');

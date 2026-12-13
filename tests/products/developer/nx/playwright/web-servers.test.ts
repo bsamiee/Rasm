@@ -3,7 +3,7 @@ import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Array, Filter, Option, Order, pipe, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { installPlaywright } from '#/fixtures';
+import { PlaywrightFixture } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -30,7 +30,7 @@ const waits = (graph: ProjectGraph) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
-    installPlaywright(workspace);
+    PlaywrightFixture.install(workspace);
 });
 
 describe('test dependencies on webServer tasks', () => {

@@ -4,7 +4,7 @@ import plugin from '@rasm/nx-playwright';
 import { clean } from '@rasm/nx/executors/clean/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect, vi } from 'vitest';
-import { installPlaywright, runTest } from '#/fixtures';
+import { PlaywrightFixture } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -18,7 +18,7 @@ const config = (outputDir: string, reporter = "[['list']]") => `module.exports =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
-    installPlaywright(workspace).write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
+    PlaywrightFixture.install(workspace).write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
 });
 
 describe(clean, () => {
@@ -32,7 +32,7 @@ describe(clean, () => {
             return existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0;
         };
 
-        const { success } = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
+        const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
         const written = readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length;
         const kept = await cleaned();
         const left = await cleaned('cache');
@@ -53,7 +53,7 @@ describe('declared outputs of test', () => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media', reporter) }).graph(plugin, options);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
+        const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
 

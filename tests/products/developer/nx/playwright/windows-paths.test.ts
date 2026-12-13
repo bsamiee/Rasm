@@ -2,7 +2,7 @@ import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { installPlaywright } from '#/fixtures';
+import { PlaywrightFixture } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -18,7 +18,7 @@ const Planned = Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
-    installPlaywright(workspace).write({
+    PlaywrightFixture.install(workspace).write({
         'tsconfig.base.json': '{}',
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json"}',
         'tools/pw/base.js': 'module.exports = {};\n',

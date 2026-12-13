@@ -2,14 +2,14 @@ import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { installPlaywright, runTest } from '#/fixtures';
+import { PlaywrightFixture } from '#/fixtures';
 
 const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
-    installPlaywright(workspace);
+    PlaywrightFixture.install(workspace);
 });
 
 describe('projects test joins', () => {
@@ -72,7 +72,7 @@ describe('projects test joins', () => {
             })
             .graph(plugin);
 
-        const result = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
+        const result = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
 
         expect(result.success).toBe(success);
     });
@@ -142,11 +142,13 @@ describe('projects test joins', () => {
             names: Record.keys(graph.nodes[project]?.data.targets ?? {})
                 .filter((name) => name !== 'nx-release-publish')
                 .toSorted(),
-            test: graph.nodes[project]?.data.targets?.['test'],
+            executor: graph.nodes[project]?.data.targets?.['test']?.executor,
+            options: graph.nodes[project]?.data.targets?.['test']?.options,
         });
         const merged = (root: string) => ({
             names: ['clean', 'test'],
-            test: expect.objectContaining({ executor: '@rasm/nx:run', options: { commands: [{ command: ['npx', 'playwright', 'test', '--forbid-only'], cwd: root }] } }),
+            executor: '@rasm/nx:run',
+            options: { commands: [{ command: ['npx', 'playwright', 'test', '--forbid-only'], cwd: root }] },
         });
 
         expect({ withConfig: planned('with-config'), withDep: planned('with-dep'), solo: planned('solo') }).toStrictEqual({

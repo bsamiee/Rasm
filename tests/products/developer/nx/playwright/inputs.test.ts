@@ -5,7 +5,7 @@ import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { installPlaywright } from '#/fixtures';
+import { PlaywrightFixture } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -22,7 +22,7 @@ const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLE
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
-    installPlaywright(workspace).write({
+    PlaywrightFixture.install(workspace).write({
         'package.json': '{"name":"repo","workspaces":["apps/*","libs/*"]}',
         'tools/pw/base.js': 'module.exports = {};\n',
         'tools/pw/setup.js': 'module.exports = async () => {};\n',

@@ -5,7 +5,7 @@ import { Workspace } from '@rasm/testing/nx/workspace';
 import { Predicate, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
-import { installPlaywright } from '#/fixtures';
+import { PlaywrightFixture } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -17,7 +17,7 @@ const encodeJson = Schema.encodeSync(Json);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
-    installPlaywright(workspace).write({ 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
+    PlaywrightFixture.install(workspace).write({ 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
     vi.stubEnv('PW_TARGET', 'serve');
 });
 
