@@ -61,28 +61,20 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
         => IO.lift(() => Root.Settings.Map(root => Path.Fold(root, static (parent, key) => parent.AddChild(key))));
 
     public IO<Unit> Delete(string key)
-        => from found in Existing
-        from deleted in IO.lift(() => found.Filter(node => node.ChildKeys.Contains(key)).Iter(node => node.DeleteChild(key)))
-        select deleted;
+        => Existing.Bind(found => IO.lift(() => found.Filter(node => node.ChildKeys.Contains(key)).Iter(node => node.DeleteChild(key))));
 
     // --- [READS]
 
     public IO<Option<T>> Default<T>(string key) where T : notnull
-        => from found in Existing
-        from value in IO.lift(() => found.Bind(node => SettingOverloads<T>.Default(node, key)))
-        select value;
+        => Existing.Bind(found => IO.lift(() => found.Bind(node => SettingOverloads<T>.Default(node, key))));
 
     public IO<Seq<(string Key, Option<Type> Type)>> Keys
-        => from found in Existing
-        from keys in IO.lift(() => found.ToSeq()
+        => Existing.Bind(found => IO.lift(() => found.ToSeq()
             .Bind(static node => Names(node).Values.Map(key => (Key: key, Type: Conversions.Present(node.TryGetSettingType(key, out Type type), type))))
-            .Strict())
-        select keys;
+            .Strict()));
 
     public IO<Seq<SettingsNode>> Children
-        => from found in Existing
-        from children in IO.lift(() => found.ToSeq().Bind(static node => toSeq(node.ChildKeys)).Map(Child).Strict())
-        select children;
+        => Existing.Bind(found => IO.lift(() => found.ToSeq().Bind(static node => toSeq(node.ChildKeys)).Map(Child).Strict()));
 
     internal static (Seq<string> Children, Seq<string> Values) Names(PersistentSettings settings) => (toSeq(settings.ChildKeys), toSeq(settings.Keys));
 
@@ -145,11 +137,11 @@ internal static class SettingOverloads<T> where T : notnull {
 
     private static Option<TDelegate> Bound<TDelegate>(Func<string, bool> named) where TDelegate : Delegate
         => from signature in Optional(typeof(TDelegate).GetMethod(nameof(Action.Invoke)))
-        from method in toSeq(typeof(PersistentSettings).GetMethods(BindingFlags.Public | BindingFlags.Instance))
-            .Filter(method => method.IsGenericMethodDefinition == typeof(T).IsEnum && named(method.Name))
-            .Map(static method => method.IsGenericMethodDefinition ? method.MakeGenericMethod(typeof(T)) : method)
-            .Find(method => method.ReturnType == signature.ReturnType && Types(method).Prepend(typeof(PersistentSettings)).SequenceEqual(Types(signature)))
-        select method.CreateDelegate<TDelegate>();
+           from method in toSeq(typeof(PersistentSettings).GetMethods(BindingFlags.Public | BindingFlags.Instance))
+               .Filter(method => method.IsGenericMethodDefinition == typeof(T).IsEnum && named(method.Name))
+               .Map(static method => method.IsGenericMethodDefinition ? method.MakeGenericMethod(typeof(T)) : method)
+               .Find(method => method.ReturnType == signature.ReturnType && Types(method).Prepend(typeof(PersistentSettings)).SequenceEqual(Types(signature)))
+           select method.CreateDelegate<TDelegate>();
 
     private static IEnumerable<Type> Types(MethodInfo method) => method.GetParameters().Select(static parameter => parameter.ParameterType);
 

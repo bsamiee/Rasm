@@ -33,8 +33,7 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
 
     public static IO<Unit> Register(Seq<ContentMenuRow> rows)
         => Products.Each(rows.Map(static (row, order) =>
-                from icon in Icons.DrawingIcon(row.Icon, IconSlot.Small)
-                from added in IO.lift(() => RenderContentMenu.AddMenuItem(
+                Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => RenderContentMenu.AddMenuItem(
                     Session.PlugIn.Id,
                     LocalText.Of(row.Caption).Local,
                     order,
@@ -42,8 +41,7 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
                     row.TopLevel,
                     icon,
                     collection => Session.Run(Results.Of(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run)), Result.Failure),
-                    (collection, context) => Session.Run(IO.lift(() => row.Enabled(Conversions.Rows(collection), context)), failed: false)))
-                select added))
+                    (collection, context) => Session.Run(IO.lift(() => row.Enabled(Conversions.Rows(collection), context)), failed: false))))))
             .Map(unit);
 
     private bool Enabled(Seq<RenderContent> selected, RenderContentMenu.Context context)

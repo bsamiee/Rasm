@@ -37,14 +37,14 @@ internal static class ViewRegistration {
 
     internal static IO<Option<OptionsDialogPage>> Tree(View.Page row, Option<RhinoDoc> document)
         => from scope in RowScope.Open(document, new CommitMode.Immediate())
-        from shown in scope.Holds(row.Visible)
-        from page in shown
-            ? from built in IO.lift(() => new DefinedOptionsPage(row, document))
-              from children in row.SubPages.TraverseM(sub => Tree(sub, document)).As()
-              from added in IO.lift(() => built.Children.AddRange(children.Somes()))
-              select Some<OptionsDialogPage>(built)
-            : IO.pure(Option<OptionsDialogPage>.None)
-        select page;
+           from shown in scope.Holds(row.Visible)
+           from page in shown
+               ? from built in IO.lift(() => new DefinedOptionsPage(row, document))
+                 from children in row.SubPages.TraverseM(sub => Tree(sub, document)).As()
+                 from added in IO.lift(() => built.Children.AddRange(children.Somes()))
+                 select Some<OptionsDialogPage>(built)
+               : IO.pure(Option<OptionsDialogPage>.None)
+           select page;
 
     // --- [SECTIONS]
 
@@ -59,9 +59,7 @@ internal static class ViewRegistration {
 
     public static IO<Unit> RegisterRenderTabs(RenderTabs tabs)
         => Each<View.Tab>(row =>
-            from icon in row.Icon.TraverseM(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
-            from registered in Hosted(row, () => tabs.RegisterTab(Session.PlugIn, row.Identity, row.Scope.TabEngineId(), row.Title.Local, icon.ValueUnsafe()))
-            select registered);
+            row.Icon.TraverseM(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As().Bind(icon => Hosted(row, () => tabs.RegisterTab(Session.PlugIn, row.Identity, row.Scope.TabEngineId(), row.Title.Local, icon.ValueUnsafe()))));
 
     public static IO<Unit> RegisterRenderPanels(RenderPanels panels)
         => Each<View.Pane>(row => Hosted(row, () => panels.RegisterPanel(

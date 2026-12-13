@@ -13,9 +13,7 @@ public static class FilePublication {
 
     public static IO<Unit> Write(OutputPath path, bool overwrite, Func<FileStream, IO<Unit>> encode)
         => Faulted(path, RhinoReason.Unwritable,
-            from staged in IO.lift(() => Path.Join(Directory.CreateDirectory(path.Folder).FullName, $"{Path.GetRandomFileName()}.tmp"))
-            from published in (Encoded(staged, encode) >> Publish(staged, path, overwrite)).Finally(IO.lift(() => File.Delete(staged)))
-            select published).Uninterruptible();
+            IO.lift(() => Path.Join(Directory.CreateDirectory(path.Folder).FullName, $"{Path.GetRandomFileName()}.tmp")).Bind(staged => (Encoded(staged, encode) >> Publish(staged, path, overwrite)).Finally(IO.lift(() => File.Delete(staged))))).Uninterruptible();
 
     public static IO<Unit> Publish(string staged, OutputPath path, bool overwrite)
         => Faulted(path, RhinoReason.Unwritable, cancelToken.Bind(token => IO.lift(() => {

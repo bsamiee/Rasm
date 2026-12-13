@@ -15,9 +15,7 @@ public static class PlugInRegistry {
         => Products.Many(static () => PlugIn.GetInstalledPlugIns().Keys.Select(PlugIn.GetPlugInInfo), required: false);
 
     public static Fin<Guid> Identity(Assembly plugIn)
-        => from declared in Optional(plugIn.GetCustomAttribute<GuidAttribute>()).ToFin(Fault.Of(RhinoReason.Missing, plugIn))
-        from id in parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, plugIn))
-        select id;
+        => Optional(plugIn.GetCustomAttribute<GuidAttribute>()).ToFin(Fault.Of(RhinoReason.Missing, plugIn)).Bind(declared => parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, plugIn)));
 
     public static Seq<Type> Types(Assembly plugIn)
         => toSeq(Try.lift<Type?[]>(plugIn.GetTypes).Run()
@@ -48,16 +46,16 @@ public static class PlugInRegistry {
 
     private static IO<Unit> LoadInstalled(Guid id)
         => from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
-        from silent in IO.lift(Fault.Unless(info.LoadsSilently, RhinoReason.Unavailable, id))
-        from loaded in when(!info.IsLoaded, Products.Accepted(() => PlugIn.LoadPlugIn(id))).As()
-        select unit;
+           from silent in IO.lift(Fault.Unless(info.LoadsSilently, RhinoReason.Unavailable, id))
+           from loaded in when(!info.IsLoaded, Products.Accepted(() => PlugIn.LoadPlugIn(id))).As()
+           select unit;
 
     // --- [PROTECTION]
 
     public static IO<Unit> SetLoadProtection(Guid id, bool loadSilently)
         => from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
-        let changed = info.LoadsSilently != loadSilently
-        from loaded in IO.lift(Fault.Unless(!changed || !info.IsLoaded, RhinoReason.Unavailable, id))
-        from written in when(changed, IO.lift(() => PlugIn.SetLoadProtection(id, loadSilently))).As()
-        select unit;
+           let changed = info.LoadsSilently != loadSilently
+           from loaded in IO.lift(Fault.Unless(!changed || !info.IsLoaded, RhinoReason.Unavailable, id))
+           from written in when(changed, IO.lift(() => PlugIn.SetLoadProtection(id, loadSilently))).As()
+           select unit;
 }

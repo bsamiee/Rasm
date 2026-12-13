@@ -99,12 +99,10 @@ public static class Stage {
             })),
             Unchanged: ReferenceEquals,
             Commit: static (_, staged) =>
-                from settled in IO.lift(() => Optional(staged as SubD).Iter(static subd => {
+                IO.lift(() => Optional(staged as SubD).Iter(static subd => {
                     subd.UpdateAllTagsAndSectorCoefficients();
                     subd.ClearEvaluationCache();
-                }))
-                from valid in IO.lift(staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log)))
-                select valid);
+                })).Bind(settled => IO.lift(staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log)))));
 }
 
 public static class Edits {
@@ -125,12 +123,12 @@ public static class Edits {
 
     private static IO<(T Value, TResult Result)> Staged<T, TResult>(Stage<T> stage, T live, Func<T, IO<(T Current, Seq<T> Versions, TResult Result)>> edit) where T : class
         => (from staged in Retained(live, Products.OnGeometry(live is GeometryBase source ? [source] : [], IO.pure(live).Bind(stage.Copy)))
-         from edited in edit(staged)
-         from committed in Retained(live, Products.OnGeometry(toSeq(new[] { live, edited.Current }.OfType<GeometryBase>()),
-             IO.lift(() => stage.Unchanged(live, edited.Current)).Bind(unchanged => unchanged ? IO.pure(live) : stage.Commit(live, edited.Current))))
-         from released in Products.Each(toSeq(edited.Versions.Reverse().DistinctBy(static value => value, ReferenceEqualityComparer.Instance))
-             .Filter(value => value is IDisposable && !ReferenceEquals(value, committed) && !ReferenceEquals(value, live)).Map(static value => release(value)))
-         select (committed, edited.Result)).BracketFail();
+            from edited in edit(staged)
+            from committed in Retained(live, Products.OnGeometry(toSeq(new[] { live, edited.Current }.OfType<GeometryBase>()),
+                IO.lift(() => stage.Unchanged(live, edited.Current)).Bind(unchanged => unchanged ? IO.pure(live) : stage.Commit(live, edited.Current))))
+            from released in Products.Each(toSeq(edited.Versions.Reverse().DistinctBy(static value => value, ReferenceEqualityComparer.Instance))
+                .Filter(value => value is IDisposable && !ReferenceEquals(value, committed) && !ReferenceEquals(value, live)).Map(static value => release(value)))
+            select (committed, edited.Result)).BracketFail();
 
     internal static IO<T> Retained<T>(T live, IO<T> acquire) where T : class
         => IO.env.Bind(environment => acquire.Scoped(environment).Bind(value =>

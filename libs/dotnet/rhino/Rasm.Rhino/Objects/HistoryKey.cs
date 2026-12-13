@@ -195,9 +195,7 @@ public static class HistoryKey {
         => new((_, record, value) => Products.Accepted(() => write(record, value)), data => Products.Accepted(() => read(data)));
 
     private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)
-        => (from reference in use(() => new ObjRef(doc, target.ObjectId, Conversions.Unset(target.GeometryComponentIndex)))
-         from written in write(reference)
-         select written).Bracket();
+        => use(() => new ObjRef(doc, target.ObjectId, Conversions.Unset(target.GeometryComponentIndex))).Bind(write).Bracket();
 
     private static IO<PickCapture> Captured(ReplayHistoryData data, int slot)
         => use(Products.Of(() => data.GetRhinoObjRef(slot))).Bind(PickCapture.Of).Bracket();

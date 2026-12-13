@@ -109,28 +109,28 @@ public sealed class NamedChange {
 
     public static IO<Seq<Committed<Seq<NamedEvent>>>> Apply(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> changes)
         => from held in NamedTable.Read(doc, tables)
-        from valid in IO.lift(changes.Fold(Fin.Succ(held), static (entries, change) => entries.Bind(change._projected)))
-        from journal in atomIO(new NamedJournal([], []))
-        from committed in toSeq(changes.Segment(static (current, previous, _) => !current.Batches || !previous.Batches))
-            .TraverseM(segment => Applied(doc, tables, toSeq(segment), journal)).As()
-            .Catch(error => Reverted(doc, journal) >> IO.fail<Seq<Committed<Seq<NamedEvent>>>>(error))
-            .Finally(IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static writes => writes.Release))
-        select committed;
+           from valid in IO.lift(changes.Fold(Fin.Succ(held), static (entries, change) => entries.Bind(change._projected)))
+           from journal in atomIO(new NamedJournal([], []))
+           from committed in toSeq(changes.Segment(static (current, previous, _) => !current.Batches || !previous.Batches))
+               .TraverseM(segment => Applied(doc, tables, toSeq(segment), journal)).As()
+               .Catch(error => Reverted(doc, journal) >> IO.fail<Seq<Committed<Seq<NamedEvent>>>>(error))
+               .Finally(IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static writes => writes.Release))
+           select committed;
 
     private static IO<Committed<Seq<NamedEvent>>> Applied(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> segment, Atom<NamedJournal> journal)
         => from before in NamedTable.Read(doc, tables)
-        let ran = segment.TraverseM(change => change._run(doc).Bind(write => IO.lift(() => journal.Swap(held => held with { Writes = held.Writes.Add(write) })))).As()
-        from record in segment.ForAll(static change => change.Batches)
-            ? Commits.Commit(
-                    doc,
-                    string.Join(", ", segment.Map(static change => change.Label)),
-                    segment.Exists(static change => change._redraws) ? new RedrawPolicy.AllViews(Deferred: true) : new RedrawPolicy.Silent(),
-                    ran)
-                .Map(static committed => committed.Record)
-            : Commanded(doc, ran)
-        from noted in IO.lift(() => journal.Swap(held => held with { Records = held.Records + record.ToSeq() }))
-        from after in NamedTable.Read(doc, tables)
-        select new Committed<Seq<NamedEvent>>(NamedEvent.Between(before, after), record);
+           let ran = segment.TraverseM(change => change._run(doc).Bind(write => IO.lift(() => journal.Swap(held => held with { Writes = held.Writes.Add(write) })))).As()
+           from record in segment.ForAll(static change => change.Batches)
+               ? Commits.Commit(
+                       doc,
+                       string.Join(", ", segment.Map(static change => change.Label)),
+                       segment.Exists(static change => change._redraws) ? new RedrawPolicy.AllViews(Deferred: true) : new RedrawPolicy.Silent(),
+                       ran)
+                   .Map(static committed => committed.Record)
+               : Commanded(doc, ran)
+           from noted in IO.lift(() => journal.Swap(held => held with { Records = held.Records + record.ToSeq() }))
+           from after in NamedTable.Read(doc, tables)
+           select new Committed<Seq<NamedEvent>>(NamedEvent.Between(before, after), record);
 
     private static IO<Seq<Unit>> Reverted(RhinoDoc doc, Atom<NamedJournal> journal)
         => Products.Each(Seq(
@@ -139,9 +139,9 @@ public sealed class NamedChange {
 
     private static IO<Option<uint>> Commanded<T>(RhinoDoc doc, IO<T> body)
         => from prior in IO.lift(() => toHashSet(doc.GetUndoRecords().Select(static entry => entry.SerialNumber)))
-        from ran in body
-        from record in IO.lift(() => toSeq(doc.GetUndoRecords()).Map(static entry => entry.SerialNumber).Filter(serial => !prior.Contains(serial)).Max<Seq, uint>())
-        select record;
+           from ran in body
+           from record in IO.lift(() => toSeq(doc.GetUndoRecords()).Map(static entry => entry.SerialNumber).Filter(serial => !prior.Contains(serial)).Max<Seq, uint>())
+           select record;
 }
 
 public sealed record NamedEvent(Option<NamedEntry> Before, Option<NamedEntry> After) {
@@ -210,9 +210,9 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
 
     internal Fin<Seq<NamedEntry>> Renamed(Seq<NamedEntry> entries, string entry, StateName next)
         => from found in Present(entries, entry)
-        from accepted in Accepted(next)
-        from free in Fault.Unless(Find(entries, next).ForAll(taken => taken == found), RhinoReason.Taken, (string)next)
-        select entries.Map(held => held == found ? held with { Name = next } : held);
+           from accepted in Accepted(next)
+           from free in Fault.Unless(Find(entries, next).ForAll(taken => taken == found), RhinoReason.Taken, (string)next)
+           select entries.Map(held => held == found ? held with { Name = next } : held);
 
     internal IO<TRow> Found<TRow>(string entry, Func<Option<TRow>> find)
         => IO.lift(() => find().ToFin(Missing(entry)));
@@ -253,15 +253,13 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
     // --- [EXCHANGE]
 
     public static IO<Unit> Export(RhinoDoc doc, Seq<NamedEntry> entries, OutputPath path)
-        => from rows in IO.lift(() => toSeq(entries.GroupBy(static entry => entry.Table))
+        => IO.lift(() => toSeq(entries.GroupBy(static entry => entry.Table))
             .Traverse(static held => held.Key.Supported(held.Key.Archive).Map(archive => (Archive: archive, Entries: toSeq(held))))
-            .As())
-        from written in (from archive in use(static () => new File3dm())
-                         from units in IO.lift(() => { archive.Settings.ModelUnits = doc.ModelUnits; })
-                         from archived in rows.TraverseM(row => row.Archive(doc, row.Entries, archive)).As()
-                         from persisted in Archives.Persist(archive, path, new File3dmWriteOptions())
-                         select unit).Bracket()
-        select written;
+            .As()).Bind(rows => (from archive in use(static () => new File3dm())
+                                 from units in IO.lift(() => { archive.Settings.ModelUnits = doc.ModelUnits; })
+                                 from archived in rows.TraverseM(row => row.Archive(doc, row.Entries, archive)).As()
+                                 from persisted in Archives.Persist(archive, path, new File3dmWriteOptions())
+                                 select unit).Bracket());
 
     internal IO<NamedWrite> Imported<T>(
         RhinoDoc doc, InputPath path, Option<Seq<StateName>> names, Func<File3dm, IEnumerable<T>> rows, Func<T, string> entry, Func<T, Transform, IO<NamedWrite>> write)

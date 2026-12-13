@@ -26,9 +26,7 @@ public static class Environments {
         => IO.lift(() => Conversions.Required(lighting.FirstChild, subject: (lighting.Id, nameof(RenderContent.FirstChild))));
 
     private static IO<(string Parameter, double Value)> Gain(RenderContent texture)
-        => from found in s_gainParameters.TraverseM(parameter => ContentField.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As()
-        from gain in IO.lift(found.Somes().Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, s_gainParameters))))
-        select gain;
+        => s_gainParameters.TraverseM(parameter => ContentField.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As().Bind(found => IO.lift(found.Somes().Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, s_gainParameters)))));
 
     private static Step<RenderContent> Gained(double intensity)
         => Step.Derived<RenderContent>(texture =>
@@ -47,18 +45,18 @@ public static class Environments {
                 .Rows(Seq(new Vector3d(light.Location), light.Direction, light.Length, light.Width, light.AttenuationVector), static (held, axis) => held.Number(axis.X).Number(axis.Y).Number(axis.Z))
                 .Rows(Seq(light.Intensity, light.PowerWatts, light.SpotAngleRadians, light.HotSpot, light.ShadowIntensity), static (held, scalar) => held.Number(scalar)))),
         }).Strict())
-        from sky in RenderSettingsSource.Read(doc, static scope =>
-            (from sun in use(() => scope.Settings.Sun)
-             from skylight in use(() => scope.Settings.Skylight)
-             from environment in IO.lift(() => Optional(scope.Settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
-                 .Map(static lit => lit.RenderHash))
-             select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
-        select ContentKeys.Of<RenderEnvironment>(stream => stream
-            .Rows(lights, static (row, light) => row.Id(light.Id).Integer(light.Key))
-            .Integer(sky.Sun)
-            .Integer(sky.Skylight ? 1 : 0)
-            .Number(sky.Shadow)
-            .Rows(sky.Environment.ToSeq(), static (row, hash) => row.Integer(hash)));
+           from sky in RenderSettingsSource.Read(doc, static scope =>
+               (from sun in use(() => scope.Settings.Sun)
+                from skylight in use(() => scope.Settings.Skylight)
+                from environment in IO.lift(() => Optional(scope.Settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
+                    .Map(static lit => lit.RenderHash))
+                select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
+           select ContentKeys.Of<RenderEnvironment>(stream => stream
+               .Rows(lights, static (row, light) => row.Id(light.Id).Integer(light.Key))
+               .Integer(sky.Sun)
+               .Integer(sky.Skylight ? 1 : 0)
+               .Number(sky.Shadow)
+               .Rows(sky.Environment.ToSeq(), static (row, hash) => row.Integer(hash)));
 
     // --- [PHYSICAL_SKY]
 

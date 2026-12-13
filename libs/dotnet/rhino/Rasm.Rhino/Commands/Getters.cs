@@ -237,22 +237,19 @@ public static partial class Getters {
             held.Dispose();
             GC.KeepAlive(request);
         }))
-         from wake in IO.lift(static () => new PromptWake())
-         from prompted in IO.lift(() => getter.SetCommandPrompt(LocalText.Of(request.Prompt).Local))
-         let accepted = Accepted(getter, request, doc, wake, observes)
-         from enabled in accepted.TraverseM(static route => route.Enable).As()
-         from configured in request.Configure.TraverseM(configure => configure(getter)).As()
-         from result in CommandOptions.Using(getter, request.Options, chosen =>
-             Routed(own(getter) + accepted + Seq(new Route<T>(GetResult.Option, chosen)),
-                 (from listener in request.Accept.Changed.Traverse(change => change.Signal.Attach(_ => wake.Changed)).As()
-                  from answer in get(getter, wake)
-                  select answer).Bracket(),
-                 request.Prompt, request.Accept.Refused, wake))
-         select result).Bracket();
+            from wake in IO.lift(static () => new PromptWake())
+            from prompted in IO.lift(() => getter.SetCommandPrompt(LocalText.Of(request.Prompt).Local))
+            let accepted = Accepted(getter, request, doc, wake, observes)
+            from enabled in accepted.TraverseM(static route => route.Enable).As()
+            from configured in request.Configure.TraverseM(configure => configure(getter)).As()
+            from result in CommandOptions.Using(getter, request.Options, chosen =>
+                Routed(own(getter) + accepted + Seq(new Route<T>(GetResult.Option, chosen)),
+                    request.Accept.Changed.Traverse(change => change.Signal.Attach(_ => wake.Changed)).As().Bind(listener => get(getter, wake)).Bracket(),
+                    request.Prompt, request.Accept.Refused, wake))
+            select result).Bracket();
 
     private static IO<T> Routed<T>(Seq<Route<T>> routes, IO<GetResult> get, string prompt, Option<Func<Error, IO<T>>> refused, PromptWake wake)
-        => from result in get
-        from answer in wake.Failure.Match(
+        => get.Bind(result => wake.Failure.Match(
             Some: IO.fail<T>,
             None: () => routes.Find(route => route.Result == result).Match(
                 Some: route => result is GetResult.CustomMessage or GetResult.Timeout ? route.Then : refused.Map(refusal => route.Then | @catch(Refuses, refusal)).IfNone(route.Then),
@@ -261,8 +258,7 @@ public static partial class Getters {
                     GetResult.Nothing => Fault.Of(RhinoReason.Nothing, prompt),
                     GetResult.ExitRhino => Fault.Of(RhinoReason.Exited, prompt),
                     _ => Fault.Of(RhinoReason.Declined, (prompt, result)),
-                })))
-        select answer;
+                }))));
 
     private static bool Refuses(Error error)
         => error.IsExpected && !error.IsCancellation && !Results.Ends(error);
@@ -353,10 +349,10 @@ public static partial class Getters {
 
     private static IO<T> World<T>(GetPoint getter, RhinoDoc doc, Func<WorldPick, IO<T>> picked)
         => from reference in Products.Acquired(Products.Maybe(() => getter.PointOnObject()))
-        from pick in Pick(getter, doc)
-        from snap in PointSnap.Read(getter, pick.Point)
-        from value in picked(new WorldPick(pick, getter.GotDefault(), Conversions.Present(getter.TryGetBasePoint(out Point3d start), start), reference, snap))
-        select value;
+           from pick in Pick(getter, doc)
+           from snap in PointSnap.Read(getter, pick.Point)
+           from value in picked(new WorldPick(pick, getter.GotDefault(), Conversions.Present(getter.TryGetBasePoint(out Point3d start), start), reference, snap))
+           select value;
 
     private static IO<PointPick> Pick(GetBaseClass getter, RhinoDoc doc)
         => IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport)).Map(viewport => new PointPick(getter.Point(), Viewports.Units(doc, viewport), viewport.Map(Located)));
@@ -430,9 +426,9 @@ public static partial class Getters {
 
     private static IO<T> Listed<T>(Func<TransformObjectList, IO<Unit>> fill, bool feedback, Func<TransformObjectList, IO<T>> body)
         => (from list in use(() => new TransformObjectList { DisplayFeedbackEnabled = feedback })
-         from filled in fill(list)
-         from value in body(list)
-         select value).Bracket();
+            from filled in fill(list)
+            from value in body(list)
+            select value).Bracket();
 
     // --- [STAGES]
 
@@ -443,12 +439,12 @@ public static partial class Getters {
 
     public static IO<T> Await<T>(RhinoDoc doc, string prompt, Option<string> progress, Func<IProgress<double>, IO<T>> work)
         => (from getter in use(() => new GetCancel { ProgressReporting = progress.IsSome, ProgressMessage = Conversions.Unset(progress) })
-         from answer in IO.liftAsync(async () => {
-             getter.SetCommandPrompt(LocalText.Of(prompt).Local);
-             Task<Fin<T>> running = Task.Run(() => Session.RunSafe(work(getter.Progress), getter.Token), getter.Token);
-             Fin<Unit> waited = Results.Ended(getter.Wait(running, doc));
-             return waited is Fin<Unit>.Fail(var error) ? error : await running.ConfigureAwait(false);
-         })
-         from value in IO.lift(answer)
-         select value).Bracket();
+            from answer in IO.liftAsync(async () => {
+                getter.SetCommandPrompt(LocalText.Of(prompt).Local);
+                Task<Fin<T>> running = Task.Run(() => Session.RunSafe(work(getter.Progress), getter.Token), getter.Token);
+                Fin<Unit> waited = Results.Ended(getter.Wait(running, doc));
+                return waited is Fin<Unit>.Fail(var error) ? error : await running.ConfigureAwait(false);
+            })
+            from value in IO.lift(answer)
+            select value).Bracket();
 }

@@ -88,13 +88,13 @@ public static class Cameras {
     public static Fin<CameraPose> Read(ViewportInfo camera)
         => from frame in Fault.Unless(camera.GetCameraFrame(out Point3d location, out Vector3d x, out Vector3d y, out _), RhinoReason.Invalid, camera.CameraLocation)
             .Map(_ => new Plane(location, x, y))
-        from lens in camera.IsParallelProjection
-            ? Fault.Unless(camera.GetFrustum(out double left, out double right, out double bottom, out double top, out _, out _), RhinoReason.Invalid, camera.FrustumAspect)
-                .Map(_ => (CameraLens)new CameraLens.Parallel(Math.Min(Math.Max(right, -left), Math.Max(top, -bottom))))
-            : Angle.FromRadians(Quantities.Exact(camera.CameraAngle)) switch {
-                var angle => camera.IsTwoPointPerspectiveProjection ? (CameraLens)new CameraLens.TwoPoint(angle, camera.CameraUp) : new CameraLens.Perspective(angle),
-            }
-        select new CameraPose(frame, camera.TargetPoint, lens);
+           from lens in camera.IsParallelProjection
+               ? Fault.Unless(camera.GetFrustum(out double left, out double right, out double bottom, out double top, out _, out _), RhinoReason.Invalid, camera.FrustumAspect)
+                   .Map(_ => (CameraLens)new CameraLens.Parallel(Math.Min(Math.Max(right, -left), Math.Max(top, -bottom))))
+               : Angle.FromRadians(Quantities.Exact(camera.CameraAngle)) switch {
+                   var angle => camera.IsTwoPointPerspectiveProjection ? (CameraLens)new CameraLens.TwoPoint(angle, camera.CameraUp) : new CameraLens.Perspective(angle),
+               }
+           select new CameraPose(frame, camera.TargetPoint, lens);
 
     public static IO<CameraPose> Read(RhinoViewport viewport)
         => use(() => new ViewportInfo(viewport)).Bind(static info => IO.lift(Read(info))).Bracket();
@@ -141,15 +141,13 @@ public static class Cameras {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<CameraPose> Matched(RhinoView view, Seq<(Point3d World, System.Drawing.Point Screen)> pairs)
         => use(static () => new ViewportInfo()).Bind(matched =>
-            from written in Native.Call<Unit>(view.ActiveViewportID, (_, _) => {
+            Native.Call<Unit>(view.ActiveViewportID, (_, _) => {
                 Point3d[] world = [.. pairs.Map(static pair => pair.World)];
                 System.Drawing.Point[] screen = [.. pairs.Map(static pair => pair.Screen)];
                 fixed (Point3d* points = world)
                 fixed (System.Drawing.Point* pixels = screen)
                     return NativeMethods.rasm_rhino_display_perspective_match(view.RuntimeSerialNumber, points, pixels, (nuint)world.Length, (void*)Interop.NativeNonConstPointer(matched));
-            })
-            from pose in IO.lift(Read(matched))
-            select pose).Bracket();
+            }).Bind(written => IO.lift(Read(matched)))).Bracket();
 
     // --- [MOVES]
 
@@ -169,12 +167,12 @@ public static class Cameras {
 
     public static IO<T> Within<T>(RhinoViewport viewport, Func<ViewportInfo, IO<Unit>> edit, IO<T> body)
         => from held in use(() => new ViewportInfo(viewport))
-        from edited in (from camera in use(() => new ViewportInfo(viewport))
-                        from staged in edit(camera)
-                        from applied in IO.lift(Applied(viewport, camera))
-                        select applied).Bracket()
-        from value in body.Finally(IO.lift(() => Applied(viewport, held)))
-        select value;
+           from edited in (from camera in use(() => new ViewportInfo(viewport))
+                           from staged in edit(camera)
+                           from applied in IO.lift(Applied(viewport, camera))
+                           select applied).Bracket()
+           from value in body.Finally(IO.lift(() => Applied(viewport, held)))
+           select value;
 
     private static Fin<Unit> Applied(RhinoViewport viewport, ViewportInfo camera)
         => Fault.Unless(!viewport.LockedProjection, RhinoReason.Unavailable, viewport.Name)

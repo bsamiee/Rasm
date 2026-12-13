@@ -23,32 +23,30 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
 
     public Fin<T> State(RhinoObject owner)
         => from stored in Conversions.Present(owner.Geometry.UserDictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held), held).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))
-        from record in Codec.FromDictionary(stored)
-        from state in record.Present.ToFin(Codec.Refusal(stored))
-        select state;
+           from record in Codec.FromDictionary(stored)
+           from state in record.Present.ToFin(Codec.Refusal(stored))
+           select state;
 
     // --- [DOCUMENTS]
 
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes, Option<HistoryRecord> history)
         => from shell in Construct(doc, state)
-        from id in use(() => shell).Bind(made =>
-            (from _ in IO.lift(() => Insert(doc, made, history.ValueUnsafe()))
-             from placed in IO.lift(Conversions.Required(Conversions.Present(made.Id)))
-             select placed).BracketFail()).Bracket()
-        from written in attributes.Traverse(held => Products.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
-        select id;
+           from id in use(() => shell).Bind(made =>
+               IO.lift(() => Insert(doc, made, history.ValueUnsafe())).Bind(_ => IO.lift(Conversions.Required(Conversions.Present(made.Id)))).BracketFail()).Bracket()
+           from written in attributes.Traverse(held => Products.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
+           select id;
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
         => from changed in IO.lift(() => State(owner).Bind(change))
-        from shell in Construct(doc, changed)
-        from replaced in use(() => shell).Bind(made => Products.Accepted(() => doc.Objects.Replace(new ObjRef(doc, owner.Id), made))).Bracket()
-        select unit;
+           from shell in Construct(doc, changed)
+           from replaced in use(() => shell).Bind(made => Products.Accepted(() => doc.Objects.Replace(new ObjRef(doc, owner.Id), made))).Bracket()
+           select unit;
 
     public IO<RhinoObject> Construct(RhinoDoc doc, T state)
         => from tolerances in Tolerances.Read(doc, Space.Model)
-        from built in Build(tolerances, state)
-        from shell in use(() => built).Bind(geometry => IO.lift(Write(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
-        select shell;
+           from built in Build(tolerances, state)
+           from shell in use(() => built).Bind(geometry => IO.lift(Write(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
+           select shell;
 
     private static Fin<Unit> Insert(RhinoDoc doc, RhinoObject shell, HistoryRecord? history)
         => shell switch {
@@ -63,9 +61,9 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
 
     internal void Update(RhinoObject owner, Func<T, Fin<T>> change)
         => _ = (from state in State(owner)
-             from moved in change(state)
-             from written in Write(owner.Geometry, moved)
-             select written).IfFail(static error => Session.Failed(error));
+                from moved in change(state)
+                from written in Write(owner.Geometry, moved)
+                select written).IfFail(static error => Session.Failed(error));
 
     internal string Name(bool plural, Func<string> fallback) => Description.Match(Some: names => plural ? names.Plural : names.Singular, None: fallback);
 

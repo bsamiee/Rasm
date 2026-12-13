@@ -125,12 +125,10 @@ public static class ActiveCommands {
     // --- [PROXIES]
 
     public static IO<Unit> RunProxyCommand(IO<Unit> body)
-        => from running in IO.lift(Command.InCommand)
-        from answer in running ? body : Products.Captured<Unit>(capture => IO.lift(() => Command.RunProxyCommand(
+        => IO.lift(Command.InCommand).Bind(running => running ? body : Products.Captured<Unit>(capture => IO.lift(() => Command.RunProxyCommand(
             (_, _, _) => {
                 Fin<Unit> result = Session.RunSafe(body, CancellationToken.None);
                 capture(result);
                 return Results.Of(result).IfFail(Result.Failure);
-            }, doc: null, data: null)))
-        select answer;
+            }, doc: null, data: null))));
 }

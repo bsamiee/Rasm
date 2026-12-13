@@ -35,7 +35,7 @@ public static class Contents {
             .Strict());
 
     public static IO<RenderContent> Resolve(RhinoDoc doc, RenderContentKind kinds, ComponentRef<RenderContent> row, Seq<string> slots)
-        => from top in row.Switch(
+        => row.Switch(
                 (Doc: doc, Kinds: kinds),
                 byId: static (state, byId) => IO.lift(() => Optional(RenderContent.FromId(state.Doc, byId.Id)).Filter(found => state.Kinds.HasFlag(KindOf(found)))),
                 byIndex: static (state, byIndex) => Rows(state.Doc, state.Kinds).Map(rows => rows.At(byIndex.Index)),
@@ -44,9 +44,7 @@ public static class Contents {
                     .Bind(named => named.Count > 1
                         ? IO.fail<Option<RenderContent>>(Fault.Of(RhinoReason.Repeated, (state.Kinds, byName.Name)))
                         : IO.pure(named.Head)))
-            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (kinds, row)))))
-        from child in IO.lift(slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As())
-        select child;
+            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (kinds, row))))).Bind(top => IO.lift(slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As()));
 
     // --- [LIFECYCLE]
 
@@ -72,16 +70,16 @@ public static class Contents {
 
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
         => (from rows in Rows(doc, kinds)
-         from undo in use(() => new ContentUndoHelper(doc))
-         from purged in WithinTableChange(doc, Products.Each(rows
-             .Filter(static content => content.UseCount() is 0 && !content.IsDefaultInstance && !content.IsHiddenByAutoDelete)
-             .Map(content => Removed(doc, undo, content))))
-         select purged).Bracket();
+            from undo in use(() => new ContentUndoHelper(doc))
+            from purged in WithinTableChange(doc, Products.Each(rows
+                .Filter(static content => content.UseCount() is 0 && !content.IsDefaultInstance && !content.IsHiddenByAutoDelete)
+                .Map(content => Removed(doc, undo, content))))
+            select purged).Bracket();
 
     private static IO<Guid> Removed(RhinoDoc doc, ContentUndoHelper undo, RenderContent content)
         => (from recorded in IO.lift(() => undo.ModifyContent(content))
-         from removed in use(Products.Accepted(() => ByKind(content, doc.RenderMaterials.Remove, doc.RenderEnvironments.Remove, doc.RenderTextures.Remove)).Map(_ => content))
-         select removed.Id).Bracket();
+            from removed in use(Products.Accepted(() => ByKind(content, doc.RenderMaterials.Remove, doc.RenderEnvironments.Remove, doc.RenderTextures.Remove)).Map(_ => content))
+            select removed.Id).Bracket();
 
     private static IO<T> WithinTableChange<T>(RhinoDoc doc, IO<T> body)
         => IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)) >> body.Finally(IO.lift(doc.RenderMaterials.EndChange));
@@ -90,12 +88,12 @@ public static class Contents {
 
     public static IO<RenderContent> Edit(RenderContent content, RenderContent.ChangeContexts cc, Seq<Step<RenderContent>> steps)
         => (from undo in IO.lift(() => Optional(content.DocumentOwner)).Bind(static owner => owner.Traverse(static doc => use(() => new ContentUndoHelper(doc))).As())
-         from recorded in IO.lift(() => undo.Iter(held => held.ModifyContent(content)))
-         from edited in (from begun in IO.lift(() => content.BeginChange(cc))
-                         from ended in Products.Released(content.EndChange)
-                         from staged in Edits.Apply(Stage.InPlace<RenderContent>(), content, steps)
-                         select staged).Bracket()
-         select edited).Bracket();
+            from recorded in IO.lift(() => undo.Iter(held => held.ModifyContent(content)))
+            from edited in (from begun in IO.lift(() => content.BeginChange(cc))
+                            from ended in Products.Released(content.EndChange)
+                            from staged in Edits.Apply(Stage.InPlace<RenderContent>(), content, steps)
+                            select staged).Bracket()
+            select edited).Bracket();
 
     public static Step<RenderContent> Child(Func<RenderContent?> make, string slot, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => new(target => Products.Transfer(make, child => Products.Accepted(() => target.SetChild(child, slot), member, line), member, line).Map(_ => target), (member, line));

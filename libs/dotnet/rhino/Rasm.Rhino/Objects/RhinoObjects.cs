@@ -73,12 +73,10 @@ public static class RhinoObjects {
         }
 
         public IO<string> Description()
-            => (from log in use(static () => new TextLog())
-             from described in IO.lift(() => {
-                 o.Description(log);
-                 return log.ToString();
-             })
-             select described).Bracket();
+            => use(static () => new TextLog()).Bind(log => IO.lift(() => {
+                o.Description(log);
+                return log.ToString();
+            })).Bracket();
 
         // --- [SUBOBJECTS]
 
@@ -96,7 +94,7 @@ public static class RhinoObjects {
             => from cut in Products.Of(() => thickness.Match(
                 Some: value => (o.CreateSlices(plane, name, value, tolerances.Absolute, out ObjectAttributes[] rows), rows),
                 None: () => (o.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
-            select toSeq(cut.Value).Zip(toSeq(cut.Out)).Map(static pair => (Geometry: pair.First, Attributes: pair.Second)).Strict();
+               select toSeq(cut.Value).Zip(toSeq(cut.Out)).Map(static pair => (Geometry: pair.First, Attributes: pair.Second)).Strict();
     }
 
     // --- [INTERFERENCES]
@@ -118,12 +116,12 @@ public static class RhinoObjects {
 
     public static IO<TResult> ReplaceGeometry<T, TResult>(RhinoDoc doc, Guid id, Func<T, IO<(T Geometry, TResult Result)>> edit) where T : GeometryBase
         => (from live in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)).Bind(static found => Conversions.Cast<T>(found.Geometry)))
-         let stage = Replacement<T>(valid => Products.Accepted(() => doc.Objects.Replace(id, valid, ignoreModes: false)))
-         from staged in Edits.Retained(live, stage.Copy(live))
-         from edited in IO.env.Bind(environment =>
-             (from revision in IO.pure(staged).Bind(edit).Scoped(environment)
-              from retained in Edits.Retained(live, IO.pure(revision.Geometry))
-              select revision).Uninterruptible())
-         from committed in stage.Commit(live, edited.Geometry).OnUiThread()
-         select edited.Result).Bracket().OnUiThread();
+            let stage = Replacement<T>(valid => Products.Accepted(() => doc.Objects.Replace(id, valid, ignoreModes: false)))
+            from staged in Edits.Retained(live, stage.Copy(live))
+            from edited in IO.env.Bind(environment =>
+                (from revision in IO.pure(staged).Bind(edit).Scoped(environment)
+                 from retained in Edits.Retained(live, IO.pure(revision.Geometry))
+                 select revision).Uninterruptible())
+            from committed in stage.Commit(live, edited.Geometry).OnUiThread()
+            select edited.Result).Bracket().OnUiThread();
 }

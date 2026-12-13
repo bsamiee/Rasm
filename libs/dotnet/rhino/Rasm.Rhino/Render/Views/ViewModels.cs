@@ -31,9 +31,7 @@ internal static class SectionModels {
 
     public static IO<T> UndoRecord<T>(ICollapsibleSection section, string description, IO<T> body)
         => Model(section).Bind(model =>
-            (from record in use(() => new UndoRecord(description, model))
-             from value in body
-             select value).Bracket());
+            use(() => new UndoRecord(description, model)).Bind(record => body).Bracket());
 
     public static HostEvent<Guid> DataChanged(EtoCollapsibleSection section)
         => Subscriptions.On<DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h).Choose(static args => Some(args.DataType));

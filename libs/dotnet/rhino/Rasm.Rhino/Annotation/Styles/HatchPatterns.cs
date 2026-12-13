@@ -78,7 +78,5 @@ public static class HatchPatterns {
     // --- [CURRENT]
 
     public static IO<Unit> SetCurrent(RhinoDoc doc, ComponentRef<HatchPattern> address)
-        => from live in Rows.Find(doc.HatchPatterns, address)
-        from changed in unless(doc.HatchPatterns.CurrentHatchPatternIndex == live.Index, IO.lift(() => { doc.HatchPatterns.CurrentHatchPatternIndex = live.Index; })).As()
-        select changed;
+        => Rows.Find(doc.HatchPatterns, address).Bind(live => unless(doc.HatchPatterns.CurrentHatchPatternIndex == live.Index, IO.lift(() => { doc.HatchPatterns.CurrentHatchPatternIndex = live.Index; })).As());
 }

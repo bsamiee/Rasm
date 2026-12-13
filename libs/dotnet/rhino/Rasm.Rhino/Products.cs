@@ -72,9 +72,7 @@ public static class Products {
 
     internal static IO<T> Scoped<T>(
         Func<T> call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0)
-        => (from risky in use(() => new RiskyAction(member, file, caller, line))
-         from value in IO.lift(call)
-         select value).Bracket();
+        => use(() => new RiskyAction(member, file, caller, line)).Bind(risky => IO.lift(call)).Bracket();
 
     internal static IO<Unit> Scoped(
         Action call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0)
@@ -84,9 +82,9 @@ public static class Products {
 
     public static IO<T> Captured<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from answer in atomIO(Option<Fin<T>>.None)
-        from hosted in host(value => answer.Swap(_ => Some(value)))
-        from value in IO.lift(answer.Value.ToFin(Fault.Of(RhinoReason.Missing, (member, line))).Bind(static result => result))
-        select value;
+           from hosted in host(value => answer.Swap(_ => Some(value)))
+           from value in IO.lift(answer.Value.ToFin(Fault.Of(RhinoReason.Missing, (member, line))).Bind(static result => result))
+           select value;
 
     public static IO<T> Captured<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => Captured<T>(answer => IO.lift(() => host(args => answer(Session.RunSafe(body(args), CancellationToken.None)))), member, line);

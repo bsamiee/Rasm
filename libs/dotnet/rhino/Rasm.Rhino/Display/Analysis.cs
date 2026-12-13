@@ -26,23 +26,23 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
 
     public Option<Func<double, Color>> Tabulate()
         => from ordered in Conversions.Present(!Stops.IsEmpty && Range.IsValid, Stops).Map(static stops => stops.OrderBy(static stop => stop.Position).ToArray())
-        let positions = ordered.Select(static stop => stop.Position).ToArray()
-        let table = Enumerable.Range(0, byte.MaxValue + 1).Select(texel => Sampled(ordered, positions, texel / (double)byte.MaxValue)).ToArray()
-        select fun((double value) => {
-            double fraction = Range.NormalizedParameterAt(value);
-            return double.IsNaN(fraction) ? Color.Transparent : table[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * byte.MaxValue, MidpointRounding.ToEven)];
-        });
+           let positions = ordered.Select(static stop => stop.Position).ToArray()
+           let table = Enumerable.Range(0, byte.MaxValue + 1).Select(texel => Sampled(ordered, positions, texel / (double)byte.MaxValue)).ToArray()
+           select fun((double value) => {
+               double fraction = Range.NormalizedParameterAt(value);
+               return double.IsNaN(fraction) ? Color.Transparent : table[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * byte.MaxValue, MidpointRounding.ToEven)];
+           });
 
     // --- [LEGEND]
 
     public IO<Unit> Legend(string heading, int rows, Func<double, string> label)
         => from color in IO.lift(Tabulate().ToFin(Fault.Of(RhinoReason.Missing, Stops)))
-        let fractions = toSeq(Enumerable.Range(0, int.Max(rows, 2))).Map(row => row / (double)(int.Max(rows, 2) - 1)).Strict()
-        from shown in OperatingSystem.IsMacOSVersionAtLeast(27)
-            ? Hosts.Show(new WidgetBinding<Unit>(IO.pure(unit), static _ => IO.pure(unit)), _ => Overlay(heading, fractions, label), new WidgetHost.Overlay()).Map(static _ => unit)
-            : use(IO.lift(() => Grid(heading, fractions.Rev().Map(Range.ParameterAt).Map(value => (Label: label(value), Color: color(value))))),
-                static grid => IO.lift(grid.Unregister)).Map(static _ => unit)
-        select shown;
+           let fractions = toSeq(Enumerable.Range(0, int.Max(rows, 2))).Map(row => row / (double)(int.Max(rows, 2) - 1)).Strict()
+           from shown in OperatingSystem.IsMacOSVersionAtLeast(27)
+               ? Hosts.Show(new WidgetBinding<Unit>(IO.pure(unit), static _ => IO.pure(unit)), _ => Overlay(heading, fractions, label), new WidgetHost.Overlay()).Map(static _ => unit)
+               : use(IO.lift(() => Grid(heading, fractions.Rev().Map(Range.ParameterAt).Map(value => (Label: label(value), Color: color(value))))),
+                   static grid => IO.lift(grid.Unregister)).Map(static _ => unit)
+           select shown;
 
     private Widget Overlay(string heading, Seq<double> fractions, Func<double, string> label)
         => new Panel(
@@ -125,9 +125,9 @@ public sealed partial class CurvatureFit {
 
     public IO<CurvatureAnalysisSettingsState> Fit(Seq<Mesh> meshes, Option<CurvatureAnalysisSettings.CurvatureStyle> style = default)
         => from state in IO.lift(CurvatureAnalysisSettings.GetCurrentState)
-        from selected in IO.lift(() => style.Iter(value => state.Style = value))
-        from fitted in IO.lift(Calculate(meshes, state))
-        select fitted;
+           from selected in IO.lift(() => style.Iter(value => state.Style = value))
+           from fitted in IO.lift(Calculate(meshes, state))
+           select fitted;
 
     [UseDelegateFromConstructor]
     private partial Fin<CurvatureAnalysisSettingsState> Calculate(Seq<Mesh> meshes, CurvatureAnalysisSettingsState state);
@@ -188,18 +188,16 @@ public static class AnalysisModes {
 
     public static IO<Unit> Enable(RhinoDoc doc, Seq<RhinoObject> objects, Guid mode, bool enabled, RedrawPolicy redraw)
         => from found in Products.Of(() => VisualAnalysisMode.Find(mode))
-        from shown in Commits.WithinRedraw(doc, redraw, IO.lift(() => Products.Each(objects, (obj, index) =>
-            Fault.Unless(obj.EnableVisualAnalysisMode(found, enabled), RhinoReason.Declined, obj.Id, index))))
-        select unit;
+           from shown in Commits.WithinRedraw(doc, redraw, IO.lift(() => Products.Each(objects, (obj, index) =>
+               Fault.Unless(obj.EnableVisualAnalysisMode(found, enabled), RhinoReason.Declined, obj.Id, index))))
+           select unit;
 
     public static IO<Seq<Guid>> Refresh(RhinoDoc doc, Guid mode, RedrawPolicy redraw)
-        => from found in Products.Of(() => VisualAnalysisMode.Find(mode))
-        from refreshed in Commits.WithinRedraw(doc, redraw, IO.lift(() => {
+        => Products.Of(() => VisualAnalysisMode.Find(mode)).Bind(found => Commits.WithinRedraw(doc, redraw, IO.lift(() => {
             Seq<RhinoObject> shown = Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true })).Filter(obj => obj.InVisualAnalysisMode(found)).Strict();
             return Products.Each(shown, (obj, index) => Fault.Unless(obj.EnableVisualAnalysisMode(found, enable: false) && obj.EnableVisualAnalysisMode(found, enable: true),
                 RhinoReason.Declined, obj.Id, index)).Map(_ => shown.Map(static obj => obj.Id).Strict());
-        }))
-        select refreshed;
+        })));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -51,27 +51,23 @@ public sealed record ChannelMapping(int Channel, TextureMapping Mapping) {
     // --- [OBJECTS]
 
     public static IO<Seq<ChannelMapping>> Of(RhinoObject rhinoObject)
-        => from channels in IO.lift(() => toSeq(rhinoObject.GetTextureChannels()))
-        from held in channels.TraverseM(channel => Products.Of(() => (rhinoObject.GetTextureMapping(channel, out Transform local), local))
-            .Map(read => new ChannelMapping(channel, read.Value) { Local = Some(read.Out) })).As()
-        select held;
+        => IO.lift(() => toSeq(rhinoObject.GetTextureChannels())).Bind(channels => channels.TraverseM(channel => Products.Of(() => (rhinoObject.GetTextureMapping(channel, out Transform local), local))
+            .Map(read => new ChannelMapping(channel, read.Value) { Local = Some(read.Out) })).As());
 
     public IO<Unit> Assign(RhinoObject rhinoObject)
-        => from accepted in IO.lift(() => Fault.Unless((Mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (Mapping.MappingType, Channel)))
-        from assigned in Products.Accepted(() => Local.Match(
+        => IO.lift(() => Fault.Unless((Mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (Mapping.MappingType, Channel))).Bind(accepted => Products.Accepted(() => Local.Match(
             Some: local => rhinoObject.SetTextureMapping(Channel, Mapping, local),
-            None: () => rhinoObject.SetTextureMapping(Channel, Mapping)) is not 0)
-        select assigned;
+            None: () => rhinoObject.SetTextureMapping(Channel, Mapping)) is not 0));
 
     // --- [COORDINATES]
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
         => from inverse in Products.Accepted(() => (Local.IfNone(Transform.Identity).TryGetInverse(out Transform points), points))
-        let normals = Local.IfNone(Transform.Identity).Transpose()
-        from result in IO.lift(Products.Each(samples, (sample, index) => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, inverse, normals) switch {
-            var side => Fault.Unless(side is not 0, RhinoReason.Declined, sample.Point, index).Map(_ => (Texture: texture, Side: side)),
-        }))
-        select result;
+           let normals = Local.IfNone(Transform.Identity).Transpose()
+           from result in IO.lift(Products.Each(samples, (sample, index) => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, inverse, normals) switch {
+               var side => Fault.Unless(side is not 0, RhinoReason.Declined, sample.Point, index).Map(_ => (Texture: texture, Side: side)),
+           }))
+           select result;
 
     public IO<Option<Either<Seq<Point2d>, Seq<Point3d>>>> Coordinates(Mesh mesh) => IO.lift(() => Copied(mesh.GetCachedTextureCoordinates(Mapping.Id)));
 

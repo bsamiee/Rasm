@@ -26,15 +26,13 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
     public static Fin<NativeSession> Open(Either<Skin, PlugIn> host)
         => host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly switch {
             var product when OperatingSystem.IsMacOSVersionAtLeast(27) =>
-                from id in PlugInRegistry.Identity(product)
-                from session in Try.lift(() => {
+                PlugInRegistry.Identity(product).Bind(id => Try.lift(() => {
                     NativeSession held = new();
                     rasm_rhino_session* opened = null;
                     rasm_rhino_status status = NativeMethods.rasm_rhino_open(NativeMethods.InterfaceDigest, id, &opened);
                     held.SetHandle((nint)opened);
                     return status.ToFin(product, held);
-                }).Run()
-                select session,
+                }).Run()),
             var product => Fault.Of(RhinoReason.Unsupported, product),
         };
 

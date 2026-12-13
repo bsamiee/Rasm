@@ -18,24 +18,24 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, Duration S
 
     public IO<MotionHandle> Drive(RhinoDoc document, Func<Sink<Duration>, IO<Unit>>? frames = null)
         => from rows in Viewport.Viewports.Resolve(document, Viewports)
-        from motions in rows.TraverseM(static row => Cameras.Read(row.Viewport).Map(pose => new ViewportMotion(row, pose))).As()
-        from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
-        from ticks in use(IO.lift(static () => Conduit.make(Buffer<Duration>.New)), static open => open.Complete())
-        from motion in use(IO.lift(() => new Motion(
-            document, this, frames ?? (sink => ScreenFrames(document, sink)), ticks,
-            Ref(new MotionState(motions, To, Duration.Zero, Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
-        from consumer in use(
-            motion.Ticks.Reduce(unit, (_, tick) => motion.Frame(tick)).Finally(motion.Halt()).Fork(),
-            static fork => fork.Cancel)
-        let handle = new MotionHandle(motion, consumer)
-        from resumed in handle.Resume()
-        select handle;
+           from motions in rows.TraverseM(static row => Cameras.Read(row.Viewport).Map(pose => new ViewportMotion(row, pose))).As()
+           from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
+           from ticks in use(IO.lift(static () => Conduit.make(Buffer<Duration>.New)), static open => open.Complete())
+           from motion in use(IO.lift(() => new Motion(
+               document, this, frames ?? (sink => ScreenFrames(document, sink)), ticks,
+               Ref(new MotionState(motions, To, Duration.Zero, Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
+           from consumer in use(
+               motion.Ticks.Reduce(unit, (_, tick) => motion.Frame(tick)).Finally(motion.Halt()).Fork(),
+               static fork => fork.Cancel)
+           let handle = new MotionHandle(motion, consumer)
+           from resumed in handle.Resume()
+           select handle;
 
     private static IO<Unit> ScreenFrames(RhinoDoc document, Sink<Duration> sink)
         => (from window in IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(document)))
-         from linked in IHostPlatform.Current.FrameLink(window, tick => Session.Run(sink.Post(tick).Map(static _ => true), failed: false))
-         from started in linked(true)
-         select unit).OnUiThread();
+            from linked in IHostPlatform.Current.FrameLink(window, tick => Session.Run(sink.Post(tick).Map(static _ => true), failed: false))
+            from started in linked(true)
+            select unit).OnUiThread();
 }
 
 internal sealed record ViewportMotion(ViewportRef Row, CameraPose Opening) {
@@ -85,15 +85,13 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Dura
         => IO.lift(() => Cameras.Write(row.Viewport, pose)) >> row.Commit;
 
     internal IO<Reduced<Unit>> Frame(Duration tick)
-        => (from moved in Transition(held => held.Phase is Phase.Running
+        => Transition(held => held.Phase is Phase.Running
              ? held with { Clock = held.Last.Match(Some: last => held.Clock + (tick - last), None: () => held.Clock), Last = tick }
-             : held)
-         from reduced in moved.Next.Phase.Switch(
+             : held).Bind(moved => moved.Next.Phase.Switch(
              (Motion: this, State: moved.Next),
              running: static (state, _) => state.Motion.Show(state.State, state.Motion.Move.Sample(state.State.Clock - state.State.Start)),
              paused: static (_, _) => Reduced.ContinueIO(unit),
-             stopped: static (_, _) => Reduced.DoneIO(unit))
-         select reduced)
+             stopped: static (_, _) => Reduced.DoneIO(unit)))
         .OnUiThread();
 
     private IO<Reduced<Unit>> Show(MotionState state, Reduced<double> sample)
@@ -102,8 +100,8 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Dura
                 from pose in IO.lift(() => leg.From.Toward(state.To, sample.Value))
                 from written in Written(leg.Row, pose)
                 select leg with { Shown = pose, Written = leg.Row.Viewport.ChangeCounter }).As()))
-        from updated in Transition(held => held with { Viewports = shown })
-        select sample.Continue ? Reduced.Continue(unit) : Reduced.Done(unit);
+           from updated in Transition(held => held with { Viewports = shown })
+           select sample.Continue ? Reduced.Continue(unit) : Reduced.Done(unit);
 }
 
 public sealed class MotionHandle {
@@ -119,14 +117,14 @@ public sealed class MotionHandle {
 
     public IO<Unit> Resume()
         => from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
-        from moved in _motion.Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
-        from started in moved.Prior.Phase.Switch(
-            (Motion: _motion, Scope: scope),
-            running: static (state, _) => IO.lift(state.Scope.Dispose),
-            paused: static (state, _) => state.Motion.Frames(state.Motion.Ticks.Sink).Scoped(state.Scope)
-                .Catch(error => state.Motion.Halt() >> IO.fail<Unit>(error)).As(),
-            stopped: static (state, _) => IO.lift(state.Scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled))
-        select unit;
+           from moved in _motion.Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
+           from started in moved.Prior.Phase.Switch(
+               (Motion: _motion, Scope: scope),
+               running: static (state, _) => IO.lift(state.Scope.Dispose),
+               paused: static (state, _) => state.Motion.Frames(state.Motion.Ticks.Sink).Scoped(state.Scope)
+                   .Catch(error => state.Motion.Halt() >> IO.fail<Unit>(error)).As(),
+               stopped: static (state, _) => IO.lift(state.Scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled))
+           select unit;
 
     public IO<Unit> Retarget(CameraPose goal)
         => _motion.Transition(state => state.Phase is Phase.Stopped

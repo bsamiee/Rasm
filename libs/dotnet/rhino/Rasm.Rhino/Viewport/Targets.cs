@@ -72,9 +72,7 @@ public static class Viewports {
                     + Members(Pages(views.Choose(static view => Optional(view as RhinoPageView))), every.Details)).Strict(),
             })),
             group: static (document, grouped) =>
-                from found in Rows.Find(document.PageViewGroups, grouped.Address)
-                from rows in Products.Acquired(IO.lift(() => Members(Pages(found.GetMembers()), grouped.Details)))
-                select rows);
+                Rows.Find(document.PageViewGroups, grouped.Address).Bind(found => Products.Acquired(IO.lift(() => Members(Pages(found.GetMembers()), grouped.Details)))));
 
     public static IO<T> With<T>(RhinoDoc doc, ViewportTarget target, Func<ViewportRef, IO<T>> body)
         => Resolve(doc, target).Bind(body).Bracket();
@@ -119,17 +117,15 @@ public static class Viewports {
     // --- [HOLDS]
 
     internal static IO<NamedWrite> Held<T>(RhinoDoc doc, ViewportSet set, Func<RhinoViewport, T> read, Func<RhinoViewport, T, IO<Unit>> write, Action<T> release)
-        => from held in (from rows in Resolve(doc, set)
-                      from states in IO.lift(() => rows.Map(row => (row.Viewport.Id, State: read(row.Viewport))).Strict())
-                      select states).Bracket()
-        select new NamedWrite(
-            Products.Each(held.Map(row => Edit(doc, new ViewportSet.One(new ViewportTarget.Id(row.Id)), viewport => write(viewport, row.State), new RedrawPolicy.AllViews(Deferred: true)))).Map(unit),
-            IO.lift(() => held.Iter(row => release(row.State))));
+        => from held in Resolve(doc, set).Bind(rows => IO.lift(() => rows.Map(row => (row.Viewport.Id, State: read(row.Viewport))).Strict())).Bracket()
+           select new NamedWrite(
+               Products.Each(held.Map(row => Edit(doc, new ViewportSet.One(new ViewportTarget.Id(row.Id)), viewport => write(viewport, row.State), new RedrawPolicy.AllViews(Deferred: true)))).Map(unit),
+               IO.lift(() => held.Iter(row => release(row.State))));
 
     internal static IO<NamedWrite> Restored(RhinoDoc doc, ViewportSet set, IO<NamedWrite> hold, Func<RhinoViewport, IO<Unit>> edit)
         => from held in hold
-        from restored in Edit(doc, set, edit, new RedrawPolicy.Silent()).Catch(error => NamedWrite.Undone([held]) >> IO.fail<Seq<Guid>>(error)).As()
-        select held;
+           from restored in Edit(doc, set, edit, new RedrawPolicy.Silent()).Catch(error => NamedWrite.Undone([held]) >> IO.fail<Seq<Guid>>(error)).As()
+           select held;
 
     // --- [SIGNALS]
 
@@ -179,32 +175,32 @@ public static class Viewports {
 
     public static IO<RectangleF> Frame(RhinoView view)
         => from window in IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(view.Document)))
-        let frame = view.ScreenRectangle
-        select new RectangleF(frame.X, frame.Y, frame.Width, frame.Height) / window.LogicalPixelSize;
+           let frame = view.ScreenRectangle
+           select new RectangleF(frame.X, frame.Y, frame.Width, frame.Height) / window.LogicalPixelSize;
 
     // --- [VISIBILITY]
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default)
         => (from ids in use(static () => new SimpleArrayGuid())
-         from found in Native.Call<Unit>((view.RuntimeSerialNumber, region), (_, _) => {
-             System.Drawing.Rectangle area = region.IfNone(default(System.Drawing.Rectangle));
-             return NativeMethods.rasm_rhino_view_visible_read(view.RuntimeSerialNumber, region.IsSome ? &area : null, (void*)ids.NonConstPointer());
-         })
-         select toSeq(ids.ToArray()).Strict()).Bracket();
+            from found in Native.Call<Unit>((view.RuntimeSerialNumber, region), (_, _) => {
+                System.Drawing.Rectangle area = region.IfNone(default(System.Drawing.Rectangle));
+                return NativeMethods.rasm_rhino_view_visible_read(view.RuntimeSerialNumber, region.IsSome ? &area : null, (void*)ids.NonConstPointer());
+            })
+            select toSeq(ids.ToArray()).Strict()).Bracket();
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points)
         => from coordinates in IO.lift(points.ToArray)
-        let hits = new rasm_rhino_screen_hit[coordinates.Length]
-        from found in Native.Call<Unit>(view.RuntimeSerialNumber, (_, _) => {
-            fixed (System.Drawing.Point* at = coordinates)
-            fixed (rasm_rhino_screen_hit* output = hits)
-                return NativeMethods.rasm_rhino_view_hits_read(view.RuntimeSerialNumber, at, output, (nuint)coordinates.Length);
-        })
-        select toSeq(hits).Map(static hit => Conversions.Present(hit.object_id).Map(id => (
-            Object: id,
-            Component: Conversions.Present(new ComponentIndex((ComponentIndexType)hit.component_type, hit.component_index))))).Strict();
+           let hits = new rasm_rhino_screen_hit[coordinates.Length]
+           from found in Native.Call<Unit>(view.RuntimeSerialNumber, (_, _) => {
+               fixed (System.Drawing.Point* at = coordinates)
+               fixed (rasm_rhino_screen_hit* output = hits)
+                   return NativeMethods.rasm_rhino_view_hits_read(view.RuntimeSerialNumber, at, output, (nuint)coordinates.Length);
+           })
+           select toSeq(hits).Map(static hit => Conversions.Present(hit.object_id).Map(id => (
+               Object: id,
+               Component: Conversions.Present(new ComponentIndex((ComponentIndexType)hit.component_type, hit.component_index))))).Strict();
 
     // --- [SPACES]
 

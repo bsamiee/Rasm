@@ -15,9 +15,9 @@ public sealed record ApplicationSetting<T>(string Section, string Key) where T :
 
     public IO<Option<T>> Read
         => from supported in IO.lift(SettingOverloads<T>.Supported)
-        let node = Node
-        from source in node.Existing
-        select source.Bind(settings => SettingOverloads<T>.Read(settings, Key) || SettingOverloads<T>.Default(settings, Key));
+           let node = Node
+           from source in node.Existing
+           select source.Bind(settings => SettingOverloads<T>.Read(settings, Key) || SettingOverloads<T>.Default(settings, Key));
 
     public IO<Unit> Write(T value) => Preference.WriteSettings([Change(value)]);
 
@@ -66,8 +66,8 @@ public sealed class Preference<T> {
 
     public IO<IO<Unit>> Swap(T value)
         => from prior in Read
-        from written in Replaced(prior, value)
-        select Write(prior);
+           from written in Replaced(prior, value)
+           select Write(prior);
 
     public IO<Unit> Changed(Func<T, IO<Unit>> react) => Signal.Attach(_ => Read.Bind(react));
 
@@ -103,9 +103,7 @@ public static class Preference {
     public static Preference<T> Setting<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule = default, bool hidden = false) where T : notnull
         => (Registered: Registered(node, key, fallback, rule, hidden), Holds: fun((T value) => rule.ForAll(check => check(value)))) switch {
             var (registered, holds) => new(
-                from settings in registered
-                from held in IO.lift(() => SettingOverloads<T>.Read(settings, key).Filter(holds).IfNone(fallback))
-                select held,
+                registered.Bind(settings => IO.lift(() => SettingOverloads<T>.Read(settings, key).Filter(holds).IfNone(fallback))),
                 value =>
                     from valid in IO.lift(Fault.Unless(holds(value), RhinoReason.Invalid, (key, value)))
                     from settings in registered
@@ -121,17 +119,17 @@ public static class Preference {
 
     private static IO<PersistentSettings> Registered<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule, bool hidden) where T : notnull
         => from supported in IO.lift(SettingOverloads<T>.Supported)
-        from settings in node.Created
-        from registered in IO.lift(() => SettingOverloads<T>.Register(settings, key, fallback, rule))
-        from concealed in when(hidden, IO.lift(() => settings.HideSettingFromUserInterface(key))).As()
-        select settings;
+           from settings in node.Created
+           from registered in IO.lift(() => SettingOverloads<T>.Register(settings, key, fallback, rule))
+           from concealed in when(hidden, IO.lift(() => settings.HideSettingFromUserInterface(key))).As()
+           select settings;
 
     public static IO<Unit> WriteSettings(Seq<ApplicationSettingChange> changes)
         => (from writes in Products.Each(toSeq(changes.Reverse().DistinctBy(static change => change.Address).Reverse()).Map(static change => change.Prepare))
-         let pending = writes.Somes()
-         from committed in when(!pending.IsEmpty, Products.Each(pending).Map(unit)
-             .Finally(IO.lift(static () => PlugIn.FlushSettingsSavedQueue()))).As()
-         select unit).OnUiThread();
+            let pending = writes.Somes()
+            from committed in when(!pending.IsEmpty, Products.Each(pending).Map(unit)
+                .Finally(IO.lift(static () => PlugIn.FlushSettingsSavedQueue()))).As()
+            select unit).OnUiThread();
 
     // --- [DOCUMENTS]
 

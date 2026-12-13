@@ -186,20 +186,18 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
 
     internal static IO<Unit> Load(ViewCatalog catalog)
         => from published in IO.lift(() => s_loaded.Swap(_ => Some(catalog)))
-        from registered in unless(RhinoApp.IsRunningHeadless, Products.Each(Seq(
-            ViewRegistration.RegisterPanels(),
-            when(catalog.Rows.Exists(static view => view is View.ContentSection),
-                Subscriptions.On<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
-                    .Attach(static args => IO.lift(() => Current.Listed<View.ContentSection>().Iter(row => args.ExpandableContentUI.AddSection(new DefinedContentSection(row)))))).As(),
-            when(catalog.Rows.Exists(static view => view is View.Panel),
-                Subscriptions.On<NotificationEventArgs>(static h => Application.Instance.NotificationActivated += h, static h => Application.Instance.NotificationActivated -= h)
-                    .Attach(static args => IO.lift(() =>
-                            from id in parseGuid(args.UserData)
-                            from panel in Current.Listed<View.Panel>().Find(held => held.Identity.GUID == id)
-                            select panel)
-                        .Bind(static found => found.Traverse(static panel => HostPanels.Show(panel, Panels.FloatPanelMode.Show)).As()).Map(unit))).As(),
-            Toolbars.Registered(catalog.Definition.Toolbars))).Map(unit)).As()
-        select unit;
+           from registered in unless(RhinoApp.IsRunningHeadless, Products.Each(Seq(
+               ViewRegistration.RegisterPanels(),
+               when(catalog.Rows.Exists(static view => view is View.ContentSection),
+                   Subscriptions.On<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
+                       .Attach(static args => IO.lift(() => Current.Listed<View.ContentSection>().Iter(row => args.ExpandableContentUI.AddSection(new DefinedContentSection(row)))))).As(),
+               when(catalog.Rows.Exists(static view => view is View.Panel),
+                   Subscriptions.On<NotificationEventArgs>(static h => Application.Instance.NotificationActivated += h, static h => Application.Instance.NotificationActivated -= h)
+                       .Attach(static args => IO.lift(() =>
+                               parseGuid(args.UserData).Bind(id => Current.Listed<View.Panel>().Find(held => held.Identity.GUID == id)))
+                           .Bind(static found => found.Traverse(static panel => HostPanels.Show(panel, Panels.FloatPanelMode.Show)).As()).Map(unit))).As(),
+               Toolbars.Registered(catalog.Definition.Toolbars))).Map(unit)).As()
+           select unit;
 
     internal Seq<TCase> Listed<TCase>() where TCase : View
         => Rows.Choose(static view => Optional(view as TCase));

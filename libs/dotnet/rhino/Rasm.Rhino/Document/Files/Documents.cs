@@ -91,7 +91,7 @@ public static class Documents {
     // --- [SOURCES]
 
     public static IO<T> With<T>(DocumentSource source, Func<RhinoDoc, IO<T>> body)
-        => (from doc in source.Switch(
+        => source.Switch(
                  live: static live => IO.pure(live.Doc),
                  active: static _ => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)),
                  keyed: static keyed => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(keyed.Serial))),
@@ -104,9 +104,7 @@ public static class Documents {
                          .MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unreadable, Conversions.Unset(template), inner: error) : error)),
                  },
                  archive: static archive => Owned(IO.lift(() => Conversions.Required(RhinoDoc.OpenHeadless(archive.Path, archive.Options.ValueUnsafe())))))
-             .OnUiThread()
-         from value in body(doc)
-         select value).Bracket();
+            .OnUiThread().Bind(body).Bracket();
 
     private static IO<RhinoDoc> Owned(IO<RhinoDoc> open)
         => use(open, static held => IO.lift(held.Dispose).OnUiThread()).Uninterruptible();
@@ -125,52 +123,48 @@ public static class Documents {
     [SupportedOSPlatform("macos")]
     private static IO<(NSDocument Document, bool Reused)> OpenWindow(string path)
         => from url in use(() => NSUrl.FromFilename(path))
-        let controller = NSDocumentController.SharedDocumentController
-        from supported in IO.lift(() => {
-            string type = controller.TypeForUrl(url, out NSError error);
-            return error is null
-                ? Fault.Unless(controller.DocumentClassForType(type)?.Handle == controller.DocumentClassForType(controller.DefaultType).Handle,
-                    RhinoReason.Unsupported, path)
-                : throw new NSErrorException(error);
-        })
-        from result in IO.liftAsync(environment => {
-            TaskCompletionSource<(NSDocument Document, bool Reused)> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            controller.OpenDocument(url, display: true, (document, reused, error) =>
-                Session.Run(IO.lift(() => error is null
-                    ? opened.TrySetResult((document, reused))
-                    : opened.TrySetException(new NSErrorException(error)))));
-            return opened.Task.WaitAsync(environment.Token);
-        })
-        select result;
+           let controller = NSDocumentController.SharedDocumentController
+           from supported in IO.lift(() => {
+               string type = controller.TypeForUrl(url, out NSError error);
+               return error is null
+                   ? Fault.Unless(controller.DocumentClassForType(type)?.Handle == controller.DocumentClassForType(controller.DefaultType).Handle,
+                       RhinoReason.Unsupported, path)
+                   : throw new NSErrorException(error);
+           })
+           from result in IO.liftAsync(environment => {
+               TaskCompletionSource<(NSDocument Document, bool Reused)> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+               controller.OpenDocument(url, display: true, (document, reused, error) =>
+                   Session.Run(IO.lift(() => error is null
+                       ? opened.TrySetResult((document, reused))
+                       : opened.TrySetException(new NSErrorException(error)))));
+               return opened.Task.WaitAsync(environment.Token);
+           })
+           select result;
 
     [SupportedOSPlatform("macos")]
     private static IO<RhinoDoc> WorkingCopy(string path)
-        => from model in use(
+        => use(
             OpenWindow(path).Bind(opened => opened.Reused
                 ? IO.fail<NSDocument>(Fault.Of(RhinoReason.Taken, path))
                 : IO.pure(opened.Document)),
-            static held => IO.lift(held.Close).OnUiThread()).Uninterruptible()
-        from doc in Ready(model, path).OnUiThread()
-        select doc;
+            static held => IO.lift(held.Close).OnUiThread()).Uninterruptible().Bind(model => Ready(model, path).OnUiThread());
 
     [SupportedOSPlatform("macos")]
     private static IO<RhinoDoc> Ready(NSDocument model, string path)
         => (from changes in IO.lift(static () => new AsyncAutoResetEvent())
-         let changed = IO.lift(changes.Set)
-         from updated in Subscriptions.Inline<DocumentOpenEventArgs>(
-             static handler => RhinoDoc.EndOpenDocumentInitialViewUpdate += handler,
-             static handler => RhinoDoc.EndOpenDocumentInitialViewUpdate -= handler).Attach(_ => changed)
-         from removed in Subscriptions.Inline<DocumentEventArgs>(
-             static handler => RhinoDoc.CloseDocument += handler,
-             static handler => RhinoDoc.CloseDocument -= handler).Attach(_ => changed)
-         from shown in use(() => NSWindow.Notifications.ObserveDidBecomeMain((_, _) => Session.Run(changed)))
-         from closed in use(() => NSWindow.Notifications.ObserveWillClose((_, _) => Session.Run(changed)))
-         from initial in changed
-         from found in (from notified in IO.liftAsync(environment => changes.WaitAsync(environment.Token).ToUnit())
-                        from current in IO.lift(() => Available(model, path)).OnUiThread()
-                        select current).RepeatUntil(static current => current.IsSome)
-         from doc in IO.lift(found.ToFin())
-         select doc).Bracket();
+            let changed = IO.lift(changes.Set)
+            from updated in Subscriptions.Inline<DocumentOpenEventArgs>(
+                static handler => RhinoDoc.EndOpenDocumentInitialViewUpdate += handler,
+                static handler => RhinoDoc.EndOpenDocumentInitialViewUpdate -= handler).Attach(_ => changed)
+            from removed in Subscriptions.Inline<DocumentEventArgs>(
+                static handler => RhinoDoc.CloseDocument += handler,
+                static handler => RhinoDoc.CloseDocument -= handler).Attach(_ => changed)
+            from shown in use(() => NSWindow.Notifications.ObserveDidBecomeMain((_, _) => Session.Run(changed)))
+            from closed in use(() => NSWindow.Notifications.ObserveWillClose((_, _) => Session.Run(changed)))
+            from initial in changed
+            from found in IO.liftAsync(environment => changes.WaitAsync(environment.Token).ToUnit()).Bind(notified => IO.lift(() => Available(model, path)).OnUiThread()).RepeatUntil(static current => current.IsSome)
+            from doc in IO.lift(found.ToFin())
+            select doc).Bracket();
 
     [SupportedOSPlatform("macos")]
     private static Fin<Option<RhinoDoc>> Available(NSDocument model, string path) {
@@ -200,11 +194,11 @@ public static class Documents {
 
     public static IO<Unit> Following(Func<RhinoDoc, IO<Unit>> follow)
         => from scope in IO.env
-        from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
-        from arrived in Arrived.Attach(serial => Products.Replace(follows, serial, IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial))).Bind(follow)).Scoped(scope))
-        from closed in Subscriptions.On<DocumentEventArgs>(static h => RhinoDoc.CloseDocument += h, static h => RhinoDoc.CloseDocument -= h)
-            .Attach(args => Products.Clear(follows, args.DocumentSerialNumber).Scoped(scope))
-        select unit;
+           from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
+           from arrived in Arrived.Attach(serial => Products.Replace(follows, serial, IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial))).Bind(follow)).Scoped(scope))
+           from closed in Subscriptions.On<DocumentEventArgs>(static h => RhinoDoc.CloseDocument += h, static h => RhinoDoc.CloseDocument -= h)
+               .Attach(args => Products.Clear(follows, args.DocumentSerialNumber).Scoped(scope))
+           select unit;
 
     // --- [PROPERTIES]
 

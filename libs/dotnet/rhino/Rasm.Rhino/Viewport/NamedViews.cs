@@ -87,32 +87,30 @@ public static class NamedViews {
 
     private static IO<Option<NamedEntry>> Current(RhinoDoc doc, Guid viewport)
         => from pose in Viewports.With(doc, new ViewportTarget.Id(viewport), static row => Cameras.Read(row.Viewport))
-        from tolerances in Tolerances.Read(doc, Space.Model)
-        from matched in Rows(doc, view => IO.lift(() => Cameras.Read(view.Viewport).Map(stored => Conversions.Present(stored.Matches(pose, tolerances), Entry(view)))))
-        select matched.Somes().Head;
+           from tolerances in Tolerances.Read(doc, Space.Model)
+           from matched in Rows(doc, view => IO.lift(() => Cameras.Read(view.Viewport).Map(stored => Conversions.Present(stored.Matches(pose, tolerances), Entry(view)))))
+           select matched.Somes().Head;
 
     // --- [WRITES]
 
     internal static IO<NamedWrite> Staged(RhinoDoc doc, string name, Func<RhinoViewport> copy, Func<RhinoViewport, ViewInfo, IO<Unit>> stage, [CallerMemberName] string action = "")
         => Products.Transfer(copy, held =>
-            from staged in use(() => new ViewInfo(held)).Bind(view => stage(held, view)).Bracket()
-            from written in Written(doc, name, use(() => new ViewInfo(held) { Name = name }).Bind(view => Added(doc, view)).Bracket(), action)
-            select written);
+            use(() => new ViewInfo(held)).Bind(view => stage(held, view)).Bracket().Bind(staged => Written(doc, name, use(() => new ViewInfo(held) { Name = name }).Bind(view => Added(doc, view)).Bracket(), action)));
 
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
         => Rows(doc, view => moves.Find(view.DisplayModeId).Traverse(target => IO.lift(() => { view.DisplayModeId = target; }) >> Added(doc, view)).As()).Map(unit);
 
     private static IO<NamedWrite> Written(RhinoDoc doc, string name, IO<Unit> write, [CallerMemberName] string action = "")
         => from prior in IO.lift(() => Conversions.Present(doc.NamedViews.FindByName(name))).Bind(found => found.Traverse(index => Snapshot(doc, index)).As())
-        from registered in Commits.Register(doc, $"{action} {name}", prior.Match(Some: view => Added(doc, view), None: () => Deleted(doc, name)), write)
-        from written in write
-        select NamedWrite.Undoable;
+           from registered in Commits.Register(doc, $"{action} {name}", prior.Match(Some: view => Added(doc, view), None: () => Deleted(doc, name)), write)
+           from written in write
+           select NamedWrite.Undoable;
 
     private static IO<ViewInfo> Snapshot(RhinoDoc doc, int index)
         => from row in Products.Of(() => doc.NamedViews[index])
-        let name = row.Name
-        from copied in IO.lift(() => { row.Name = name; })
-        select row;
+           let name = row.Name
+           from copied in IO.lift(() => { row.Name = name; })
+           select row;
 
     private static IO<Unit> Added(RhinoDoc doc, ViewInfo view)
         => IO.lift(() => Conversions.Required(Conversions.Present(doc.NamedViews.Add(view)))).Map(unit);
@@ -124,9 +122,9 @@ public static class NamedViews {
 
     internal static IO<Unit> Applied(RhinoDoc doc, int index, RhinoViewport viewport, RestorePacing pacing)
         => from restored in IO.lift(() => pacing.Restore(doc.NamedViews, index, viewport))
-        from stored in use(Products.Of(() => doc.NamedViews[index])).Map(static view => view.DisplayModeId).Bracket()
-        from moded in when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored)).As()
-        select moded;
+           from stored in use(Products.Of(() => doc.NamedViews[index])).Map(static view => view.DisplayModeId).Bracket()
+           from moded in when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored)).As()
+           select moded;
 
     internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set)
         => Viewports.Held(doc, set, static viewport => new RhinoViewport(viewport),
@@ -141,10 +139,10 @@ public static class NamedViews {
 
     private static IO<Unit> Pushed(RhinoViewport viewport, ViewInfo view)
         => (from plane in Products.Changed(static () => ViewSettings.DefinedViewSetCPlane, static value => ViewSettings.DefinedViewSetCPlane = value, value: true)
-         from projection in Products.Changed(static () => ViewSettings.DefinedViewSetProjection, static value => ViewSettings.DefinedViewSetProjection = value, value: true)
-         from pushed in Products.Accepted(() => viewport.PushViewInfo(view, includeTraceImage: true))
-         from named in IO.lift(() => { viewport.Name = view.Name; })
-         select named).Bracket();
+            from projection in Products.Changed(static () => ViewSettings.DefinedViewSetProjection, static value => ViewSettings.DefinedViewSetProjection = value, value: true)
+            from pushed in Products.Accepted(() => viewport.PushViewInfo(view, includeTraceImage: true))
+            from named in IO.lift(() => { viewport.Name = view.Name; })
+            select named).Bracket();
 
     private static IO<Unit> Moded(RhinoViewport viewport, Guid id)
         => Conversions.Present(id).Traverse(found => DisplayModes.With(found, mode => IO.lift(() => { viewport.DisplayMode = mode; }))).As().Map(unit);

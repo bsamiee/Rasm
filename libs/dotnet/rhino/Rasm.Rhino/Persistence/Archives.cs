@@ -98,9 +98,7 @@ public static class Archives {
     // --- [SCOPES]
 
     public static IO<T> Read<T>(ArchiveSource source, Func<ArchiveRead, IO<T>> body)
-        => (from read in use(source.Open(), static read => IO.lift(read.Model.Dispose))
-         from value in body(read)
-         select value).Bracket();
+        => use(source.Open(), static read => IO.lift(read.Model.Dispose)).Bind(body).Bracket();
 
     // --- [READS]
 
@@ -113,18 +111,18 @@ public static class Archives {
                 .Map(static component => (Identity: new ComponentIdentity(component.Id, component.ComponentType), component.Index)).Strict(),
             Links: toSeq(RelationKind.Items).SelectMany(kind => kind.Read(archive), static (kind, reference) => new DanglingLink(reference.Source, kind, reference.Reference)).Strict(),
             Sources: toHashMap(Conversions.Rows(archive.AllInstanceDefinitions).Filter(static definition => definition.IsLinkedType).Map(static definition => (definition.Id, definition.SourceArchive)))))
-        let byId = toHashMap(read.Vertices.Map(static vertex => (vertex.Identity.Id, vertex.Identity)))
-        let byIndex = toHashMap(read.Vertices.Map(static vertex => ((vertex.Identity.Type, vertex.Index), vertex.Identity)))
-        let resolved = (from link in read.Links
-                        let edge = from source in byId.Find(link.Source)
-                                   from target in link.Reference.Match(Left: index => byIndex.Find((link.Kind.Target, index)),
-                                       Right: id => byId.Find(id).Filter(target => target.Type == link.Kind.Target))
-                                   select new ComponentRelation(source, target, link.Kind)
-                        select edge.ToEither(link)).PartitionSequence()
-        let outEdges = resolved.Rights.ToLookup(static edge => edge.Source)
-        select new ArchiveGraph(
-            read.Vertices.Map(static vertex => vertex.Identity).ToBidirectionalGraph(vertex => outEdges[vertex], allowParallelEdges: true).ToArrayBidirectionalGraph(),
-            resolved.Lefts, read.Sources);
+           let byId = toHashMap(read.Vertices.Map(static vertex => (vertex.Identity.Id, vertex.Identity)))
+           let byIndex = toHashMap(read.Vertices.Map(static vertex => ((vertex.Identity.Type, vertex.Index), vertex.Identity)))
+           let resolved = (from link in read.Links
+                           let edge = from source in byId.Find(link.Source)
+                                      from target in link.Reference.Match(Left: index => byIndex.Find((link.Kind.Target, index)),
+                                          Right: id => byId.Find(id).Filter(target => target.Type == link.Kind.Target))
+                                      select new ComponentRelation(source, target, link.Kind)
+                           select edge.ToEither(link)).PartitionSequence()
+           let outEdges = resolved.Rights.ToLookup(static edge => edge.Source)
+           select new ArchiveGraph(
+               read.Vertices.Map(static vertex => vertex.Identity).ToBidirectionalGraph(vertex => outEdges[vertex], allowParallelEdges: true).ToArrayBidirectionalGraph(),
+               resolved.Lefts, read.Sources);
 
     public static IO<Transform> Scaling(File3dm archive, RhinoDoc doc)
         => IO.lift(() => Conversions.Required(Conversions.Present(LengthUnit.Scale(archive.Settings.ModelUnits, doc.ModelUnits)).Filter(static scale => scale > 0d))
@@ -145,9 +143,9 @@ public static class Archives {
         => from candidates in IO.lift(() => Conversions.Rows(archive.EmbeddedFiles)
             .Traverse(file => OutputPath.Of(Path.Join(folder, Path.GetFileName(file.Filename.Replace('\\', Path.AltDirectorySeparatorChar)))).Map(path => (File: file, Path: path)))
             .As())
-        from rows in IO.lift(Conversions.Unique(candidates, static row => (string)row.Path, StringComparer.OrdinalIgnoreCase))
-        from saved in IO.lift(Products.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, (string)row.Path, index)))
-        select rows.Map(static row => row.Path);
+           from rows in IO.lift(Conversions.Unique(candidates, static row => (string)row.Path, StringComparer.OrdinalIgnoreCase))
+           from saved in IO.lift(Products.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, (string)row.Path, index)))
+           select rows.Map(static row => row.Path);
 
     public static IO<StepOutcome> Persist(File3dm archive, OutputPath path, File3dmWriteOptions options)
         => StepOutcome.Write(path, target => IO.lift(() =>

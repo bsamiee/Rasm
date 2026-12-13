@@ -44,12 +44,8 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
         => use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor).Traverse(Of).As())).Bracket();
 
     public IO<Unit> Write(RhinoDoc doc)
-        => from held in Read(doc)
-        from written in unless(held == Some(this),
-            from next in IO.lift(() => Assigned(doc.EarthAnchorPoint))
-            from placed in Commits.Undoable(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.lift(() => doc.EarthAnchorPoint), anchor => IO.lift(() => { doc.EarthAnchorPoint = anchor; }), next)
-            select placed).As()
-        select written;
+        => Read(doc).Bind(held => unless(held == Some(this),
+            IO.lift(() => Assigned(doc.EarthAnchorPoint)).Bind(next => Commits.Undoable(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.lift(() => doc.EarthAnchorPoint), anchor => IO.lift(() => { doc.EarthAnchorPoint = anchor; }), next))).As());
 
     private static Fin<EarthAnchor> Of(EarthAnchorPoint anchor)
         => GeoCoordinate.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude).Map(place => new EarthAnchor(
@@ -75,12 +71,12 @@ public sealed record Georeference {
 
     public static IO<Georeference> Read(RhinoDoc doc)
         => (from scratch in use(() => doc.EarthAnchorPoint)
-         from located in IO.lift(Fault.Unless(scratch.EarthLocationIsSet() && scratch.ModelLocationIsSet(), RhinoReason.Missing, scratch.Name))
-         let elevation = scratch.EarthBasepointElevation
-         from projective in IO.lift(() => { scratch.EarthBasepointElevation = 0d; })
-         from modelToEarth in IO.lift(() => Transform.Translation(0d, 0d, elevation) * scratch.GetModelToEarthTransform(doc.ModelUnits))
-         from earthToModel in Products.Accepted(() => (modelToEarth.TryGetInverse(out Transform inverse), inverse))
-         select new Georeference(modelToEarth, earthToModel)).Bracket();
+            from located in IO.lift(Fault.Unless(scratch.EarthLocationIsSet() && scratch.ModelLocationIsSet(), RhinoReason.Missing, scratch.Name))
+            let elevation = scratch.EarthBasepointElevation
+            from projective in IO.lift(() => { scratch.EarthBasepointElevation = 0d; })
+            from modelToEarth in IO.lift(() => Transform.Translation(0d, 0d, elevation) * scratch.GetModelToEarthTransform(doc.ModelUnits))
+            from earthToModel in Products.Accepted(() => (modelToEarth.TryGetInverse(out Transform inverse), inverse))
+            select new Georeference(modelToEarth, earthToModel)).Bracket();
 
     public Fin<EarthLocation> ToEarth(Point3d point)
         => (ModelToEarth * point) switch {

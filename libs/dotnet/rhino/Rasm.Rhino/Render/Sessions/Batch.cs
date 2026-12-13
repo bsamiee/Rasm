@@ -38,13 +38,13 @@ file sealed class AsyncContext : AsyncRenderContext {
 
     public IO<bool> Start(RenderWindow window, IO<RenderWork> open, LocalizeStringPair caption)
         => (from work in Products.Replace(_works, open).Scoped()
-         from control in work.Ready.Traverse(ready => IO.lift(() => {
-             ExecutionControl registered = new(ready);
-             window.RegisterPostEffectExecutionControl(registered);
-             return registered;
-         })).As()
-         from started in IO.lift(() => StartRenderThread(() => Rendered(window, work.Render, control, caption.Local), caption.English))
-         select started)
+            from control in work.Ready.Traverse(ready => IO.lift(() => {
+                ExecutionControl registered = new(ready);
+                window.RegisterPostEffectExecutionControl(registered);
+                return registered;
+            })).As()
+            from started in IO.lift(() => StartRenderThread(() => Rendered(window, work.Render, control, caption.Local), caption.English))
+            select started)
         .Catch(error => Products.Each(Seq(IO.lift(StopRendering), Products.Clear(_works).Scoped())).Map(static _ => unit) >> IO.fail<bool>(error)).As();
 
     public override void StopRendering()
@@ -119,29 +119,27 @@ file sealed class BatchPipeline : RenderPipeline {
 
     private bool Begin(Option<Size> quiet, [CallerMemberName] string member = "")
         => Session.Run(
-            from window in IO.lift(() => Conversions.Required(FromSessionId(RenderSessionId)))
-            from started in _context.Start(
+            IO.lift(() => Conversions.Required(FromSessionId(RenderSessionId))).Bind(window => _context.Start(
                 window,
                 from view in _start.Switch(
                     _document,
-                    full: static (doc, _) => from source in use(() => new RenderSourceView(doc)) from view in use(Products.Of(source.GetViewInfo)) select view,
+                    full: static (doc, _) => use(() => new RenderSourceView(doc)).Bind(source => use(Products.Of(source.GetViewInfo))),
                     region: static (_, region) => use(() => new ViewInfo(region.View.ActiveViewport)))
                 from feed in Scene(window, view)
                 from work in _engine.Open(_start, quiet, window, feed)
                 select work,
-                _engine.Caption)
-            select started,
+                _engine.Caption)),
             failed: false,
             member);
 
     private IO<DefinedChangeFeed> Scene(RenderWindow window, ViewInfo view)
         => from size in IO.lift(window.Size)
-        from wired in when(_engine.HostWireframe, Products.Accepted(() => window.AddWireframeChannel(
-            _document, view.Viewport, size, _start.Switch(size, full: static (whole, _) => new Rectangle(default, whole), region: static (_, region) => region.Rectangle)))).As()
-        from added in RenderWindowScope.Borrow(window).AddRequested(_engine.RenderChannels, _engine.InitialChannel)
-        from feed in DefinedChangeFeed.Of(_document, view, None, _engine.Queue, None)
-        from built in feed.World
-        select feed;
+           from wired in when(_engine.HostWireframe, Products.Accepted(() => window.AddWireframeChannel(
+               _document, view.Viewport, size, _start.Switch(size, full: static (whole, _) => new Rectangle(default, whole), region: static (_, region) => region.Rectangle)))).As()
+           from added in RenderWindowScope.Borrow(window).AddRequested(_engine.RenderChannels, _engine.InitialChannel)
+           from feed in DefinedChangeFeed.Of(_document, view, None, _engine.Queue, None)
+           from built in feed.World
+           select feed;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -149,13 +147,13 @@ file sealed class BatchPipeline : RenderPipeline {
 public static class Batches {
     public static IO<Result> Render(RhinoDoc doc, RunMode mode, RenderEngine engine, RenderStart start)
         => (from pipeline in Products.Transfer(static () => new AsyncContext(), context => use(() => new BatchPipeline(doc, mode, engine, start, context)))
-         from code in IO.lift(() => start.Switch(
-             pipeline,
-             full: static (session, _) => session.Render(),
-             region: static (session, region) => session.RenderWindow(region.View, region.Rectangle, region.InWindow)))
-         from result in IO.lift(pipeline.CommandResult() switch {
-             Result.Failure => Fin.Fail<Result>(Fault.Of(RhinoReason.Declined, RenderPipeline.LocalizeRenderReturnCode(code))),
-             var ended => ended,
-         })
-         select result).Bracket();
+            from code in IO.lift(() => start.Switch(
+                pipeline,
+                full: static (session, _) => session.Render(),
+                region: static (session, region) => session.RenderWindow(region.View, region.Rectangle, region.InWindow)))
+            from result in IO.lift(pipeline.CommandResult() switch {
+                Result.Failure => Fin.Fail<Result>(Fault.Of(RhinoReason.Declined, RenderPipeline.LocalizeRenderReturnCode(code))),
+                var ended => ended,
+            })
+            select result).Bracket();
 }

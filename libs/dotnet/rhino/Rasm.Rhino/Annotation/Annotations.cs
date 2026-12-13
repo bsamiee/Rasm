@@ -73,9 +73,9 @@ public static class Annotations {
         RhinoDoc doc, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides, Func<DimensionStyle, T?> create, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         where T : AnnotationBase
         => from parent in style.Match(Some: address => Rows.Find(doc.DimStyles, address), None: () => IO.lift(() => doc.DimStyles.Current))
-        from annotation in Products.Of(() => create(parent), member, line)
-        from overridden in unless(overrides.IsEmpty, DimensionStyles.Override(doc, annotation, overrides)).As()
-        select annotation;
+           from annotation in Products.Of(() => create(parent), member, line)
+           from overridden in unless(overrides.IsEmpty, DimensionStyles.Override(doc, annotation, overrides)).As()
+           select annotation;
 
     [SupportedOSPlatform("macos")]
     public static unsafe Preference<Option<Guid>> DimensionLayer(RhinoDoc doc)
@@ -87,29 +87,29 @@ public static class Annotations {
     [SupportedOSPlatform("macos")]
     public static IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<Guid> page)
         => (from held in use(doc.CreateDefaultAttributes)
-         from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
-         from layer in DimensionLayer(doc).Read
-         from layered in IO.lift(() => layer.Iter(dimension => held.LayerIndex = doc.Layers.FindId(dimension).Index))
-         from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
-         select id).Bracket();
+            from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
+            from layer in DimensionLayer(doc).Read
+            from layered in IO.lift(() => layer.Iter(dimension => held.LayerIndex = doc.Layers.FindId(dimension).Index))
+            from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
+            select id).Bracket();
 
     [SupportedOSPlatform("macos")]
     public static IO<Guid> Measured(
         RhinoDoc doc, DetailViewObject detail, Line span, Point3d through, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides)
         => (from page in IO.lift(() => (Xform: detail.WorldToPageTransform, Scale: RhinoMath.UnitScale(doc.PageUnitSystem, doc.ModelUnitSystem) / detail.DetailGeometry.PageToModelRatio))
-         let points = (Start: page.Xform * span.From, End: page.Xform * span.To, Line: page.Xform * through)
-         from dimension in use(Create(doc, style, overrides, parent => LinearDimension.Create(
-             AnnotationType.Rotated, parent, Plane.WorldXY, Vector3d.XAxis, points.Start, points.End, points.Line, Math.Atan2(points.End.Y - points.Start.Y, points.End.X - points.Start.X))))
-         from measured in IO.lift(() => { (dimension.DetailMeasured, dimension.DistanceScale) = (detail.Id, page.Scale); })
-         from id in Add(doc, dimension, Some(detail.Attributes.ViewportId))
-         select id).Bracket();
+            let points = (Start: page.Xform * span.From, End: page.Xform * span.To, Line: page.Xform * through)
+            from dimension in use(Create(doc, style, overrides, parent => LinearDimension.Create(
+                AnnotationType.Rotated, parent, Plane.WorldXY, Vector3d.XAxis, points.Start, points.End, points.Line, Math.Atan2(points.End.Y - points.Start.Y, points.End.X - points.Start.X))))
+            from measured in IO.lift(() => { (dimension.DetailMeasured, dimension.DistanceScale) = (detail.Id, page.Scale); })
+            from id in Add(doc, dimension, Some(detail.Attributes.ViewportId))
+            select id).Bracket();
 
     // --- [EDITS]
 
     public static IO<Unit> Edit<T>(RhinoDoc doc, Guid id, Seq<Step<T>> steps) where T : AnnotationBase
         => (from resolved in ObjectTarget.Resolve<AnnotationObjectBase, T>(doc, id)
-         from edited in Edits.Apply(Staged<T>(doc, id), resolved.Geometry, steps)
-         select unit).Bracket().OnUiThread();
+            from edited in Edits.Apply(Staged<T>(doc, id), resolved.Geometry, steps)
+            select unit).Bracket().OnUiThread();
 
     public static IO<Unit> SaveOverrides(RhinoDoc doc, Guid id)
         => Edit(doc, id, [Rows.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy)).Write]);
@@ -117,9 +117,7 @@ public static class Annotations {
     private static Stage<T> Staged<T>(RhinoDoc doc, Guid id) where T : AnnotationBase
         => new(
             Copy: live =>
-                from parent in DimensionStyles.Parent(doc, live)
-                from copy in Products.Copied(live, staged => staged.ParentDimensionStyle = parent)
-                select copy,
+                DimensionStyles.Parent(doc, live).Bind(parent => Products.Copied(live, staged => staged.ParentDimensionStyle = parent)),
             Unchanged: ReferenceEquals,
             Commit: (live, staged) =>
                 from wrapped in IO.lift(() => staged.TextIsWrapped).Bind(shouldWrap => when(shouldWrap, IO.lift(staged.WrapText)).As())
@@ -130,37 +128,35 @@ public static class Annotations {
 
     public static IO<string> Text(RhinoDoc doc, DimensionObject owner)
         => (from style in DimensionStyles.Effective(doc, owner.AnnotationGeometry, None)
-         let units = owner.Attributes.Space is ActiveSpace.PageSpace ? doc.PageUnits : doc.ModelUnits
-         from text in IO.lift(Fin<string> () => owner.AnnotationGeometry switch {
-             LinearDimension linear => linear.GetDistanceDisplayText(units, style),
-             AngularDimension angular => angular.GetAngleDisplayText(style),
-             RadialDimension radial => radial.GetDistanceDisplayText(units, style),
-             OrdinateDimension ordinate => ordinate.GetDistanceDisplayText(units, style),
-             var other => Fault.Of(RhinoReason.Unsupported, other.AnnotationType),
-         })
-         select text).Bracket();
+            let units = owner.Attributes.Space is ActiveSpace.PageSpace ? doc.PageUnits : doc.ModelUnits
+            from text in IO.lift(Fin<string> () => owner.AnnotationGeometry switch {
+                LinearDimension linear => linear.GetDistanceDisplayText(units, style),
+                AngularDimension angular => angular.GetAngleDisplayText(style),
+                RadialDimension radial => radial.GetDistanceDisplayText(units, style),
+                OrdinateDimension ordinate => ordinate.GetDistanceDisplayText(units, style),
+                var other => Fault.Of(RhinoReason.Unsupported, other.AnnotationType),
+            })
+            select text).Bracket();
 
     public static IO<Transform> TextTransform(AnnotationBase annotation, DimensionStyle style, double scale, Option<RhinoViewport> viewport)
-        => (from info in viewport.Traverse(static view => use(() => new ViewportInfo(view))).As()
-         from xform in IO.lift(Fin<Transform> () => (annotation, info.Case) switch {
-             (Dimension dimension, ViewportInfo view) => dimension.GetTextTransform(view, style, scale, style.DrawForward),
-             (TextEntity text, ViewportInfo view) => text.GetTextTransform(view, scale, style),
-             (TextEntity text, _) => text.GetTextTransform(scale, style),
-             var (other, _) => Fault.Of(RhinoReason.Unsupported, other.AnnotationType),
-         })
-         select xform).Bracket();
+        => viewport.Traverse(static view => use(() => new ViewportInfo(view))).As().Bind(info => IO.lift(Fin<Transform> () => (annotation, info.Case) switch {
+            (Dimension dimension, ViewportInfo view) => dimension.GetTextTransform(view, style, scale, style.DrawForward),
+            (TextEntity text, ViewportInfo view) => text.GetTextTransform(view, scale, style),
+            (TextEntity text, _) => text.GetTextTransform(scale, style),
+            var (other, _) => Fault.Of(RhinoReason.Unsupported, other.AnnotationType),
+        })).Bracket();
 
     public static IO<Seq<Seq<T>>> Outlines<T>(RhinoDoc doc, TextEntity text, Option<Transform> placement, Func<TextEntity, DimensionStyle, IO<Seq<Seq<T>>>> create) where T : GeometryBase
         => (from copy in use(Products.Copied(text))
-         from transformed in placement.Traverse(xform =>
-             from placing in DimensionStyles.Effective(doc, copy, None)
-             from moved in Products.Accepted(() => copy.Transform(xform, placing))
-             from released in release(placing)
-             select released).As()
-         from style in DimensionStyles.Effective(doc, copy, None)
-         from backward in IO.lift(() => { style.DrawForward = false; })
-         from created in create(copy, style)
-         select created).Bracket();
+            from transformed in placement.Traverse(xform =>
+                from placing in DimensionStyles.Effective(doc, copy, None)
+                from moved in Products.Accepted(() => copy.Transform(xform, placing))
+                from released in release(placing)
+                select released).As()
+            from style in DimensionStyles.Effective(doc, copy, None)
+            from backward in IO.lift(() => { style.DrawForward = false; })
+            from created in create(copy, style)
+            select created).Bracket();
 
     extension(AnnotationBase annotation) {
         public (string PlainText, Seq<(int Run, int Start, int Length)> Runs) Runs {
@@ -192,8 +188,8 @@ public static class Annotations {
             hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
             return (Bounds: bounds, Lines: lines, Solid: solid);
         })
-         from bounds in Products.Many(() => display.Bounds)
-         from solid in Products.Maybe(() => display.Solid)
-         from value in body((bounds, toSeq(display.Lines), solid))
-         select value).Bracket();
+            from bounds in Products.Many(() => display.Bounds)
+            from solid in Products.Maybe(() => display.Solid)
+            from value in body((bounds, toSeq(display.Lines), solid))
+            select value).Bracket();
 }

@@ -64,24 +64,20 @@ public static class AttachedData {
         => IO.lift(() => codec.ToDictionary(value)).Bind(dictionary => Write(writer, typeCode, dictionary));
 
     public static IO<Unit> Write(BinaryArchiveWriter writer, uint typeCode, ArchivableDictionary dictionary)
-        => (from begun in use(Products.Accepted(() => writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0)), _ => Products.Accepted(writer.EndWrite3dmChunk))
-         from written in IO.lift(() => writer.WriteDictionary(dictionary))
-         select written).Bracket();
+        => use(Products.Accepted(() => writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0)), _ => Products.Accepted(writer.EndWrite3dmChunk)).Bind(begun => IO.lift(() => writer.WriteDictionary(dictionary))).Bracket();
 
     public static IO<StoredRecord<T>> Read<T>(BinaryArchiveReader reader, uint typeCode, DictionaryCodec<T> codec)
         => from begun in Products.Accepted(() => reader.BeginRead3dmChunk(typeCode, out _, out _))
-        from dictionary in IO.lift(reader.ReadDictionary).Finally(Products.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
-        from stored in IO.lift(codec.FromDictionary(dictionary))
-        select stored;
+           from dictionary in IO.lift(reader.ReadDictionary).Finally(Products.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
+           from stored in IO.lift(codec.FromDictionary(dictionary))
+           select stored;
 
     public static IO<Option<T>> Read<T>(File3dm archive, Guid plugIn, Func<BinaryArchiveReader, IO<T>> read)
-        => from found in IO.lift(() => Conversions.Rows(archive.PlugInData).Find(data => data.PlugInId == plugIn))
-        from value in found.Traverse(data => Products.Captured<T>(answer => IO.lift(() => ignore(archive.PlugInData.TryRead(data, (_, reader) => {
+        => IO.lift(() => Conversions.Rows(archive.PlugInData).Find(data => data.PlugInId == plugIn)).Bind(found => found.Traverse(data => Products.Captured<T>(answer => IO.lift(() => ignore(archive.PlugInData.TryRead(data, (_, reader) => {
             Fin<T> outcome = Session.RunSafe(read(reader), CancellationToken.None);
             answer(outcome);
             return outcome.IsSucc;
-        }))))).As()
-        select value;
+        }))))).As());
 
     // --- [USER_DATA]
 
@@ -92,19 +88,17 @@ public static class AttachedData {
         where TData : DefinedUserData<TState>, new()
         where TState : notnull
         => from identified in IO.lift(Conversions.Identified(typeof(TData)))
-        from found in Find<TData>(target)
-        from stored in found.Match(
-            Some: held => held.Assign(state),
-            None: () => Products.Transfer(static () => new TData(), data => data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).Uninterruptible())
-        select stored;
+           from found in Find<TData>(target)
+           from stored in found.Match(
+               Some: held => held.Assign(state),
+               None: () => Products.Transfer(static () => new TData(), data => data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).Uninterruptible())
+           select stored;
 
     public static IO<Unit> Remove<TData>(CommonObject target) where TData : UserData
         => from found in Find<TData>(target)
-        from removed in found.Traverse(held =>
-            (from data in use(() => held)
-             from detached in Products.Accepted(() => target.UserData.Remove(data))
-             select detached).Bracket()).As()
-        select unit;
+           from removed in found.Traverse(held =>
+               use(() => held).Bind(data => Products.Accepted(() => target.UserData.Remove(data))).Bracket()).As()
+           select unit;
 
     public static IO<Unit> Move(CommonObject source, CommonObject destination, bool append)
         => IO.lift(() => UserData.MoveUserDataFrom(source)).Bind(id =>

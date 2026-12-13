@@ -41,19 +41,15 @@ public record HostEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit
 
     public HostEvent<HashMap<TKey, TValue>> Coalesced<TKey, TValue>(Func<TArgs, TKey> key, Func<TArgs, TValue> value)
         => new(Label, deliver =>
-            from post in Mailboxes.Idle(deliver)
-            from attached in Attach(args => post(key(args), value(args)))
-            select attached);
+            Mailboxes.Idle(deliver).Bind(post => Attach(args => post(key(args), value(args)))));
 
     public HostEvent<TArgs> DistinctUntilChanged<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull
         => new(Label, deliver =>
-            from marks in IO.lift(static () => Ref(HashMap<TKey, TMark>()))
-            from attached in Attach(args =>
+            IO.lift(static () => Ref(HashMap<TKey, TMark>())).Bind(marks => Attach(args =>
                 from raised in IO.lift(() => (Key: key(args), Mark: mark(args)))
                 from seen in marks.Exchange(held => held.AddOrUpdate(raised.Key, raised.Mark))
                 from delivered in unless(seen.Find(raised.Key) == Some(raised.Mark), deliver(args)).As()
-                select unit)
-            select attached);
+                select unit)));
 }
 
 public sealed record DocumentEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit>> Attach, Func<TArgs, Option<uint>> Serial)
@@ -91,7 +87,9 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
         => rows.Count is 0
             ? IO.pure(unit)
             : Subscriptions.Registered(rows.Keys.Aggregate(0UL, static (mask, kind) => mask | (1UL << (int)kind)), headless, subject, label, observeInline,
-                raw => rows[raw.kind].Decode(raw).Iter(read));
+                raw => Optional(rows.GetValueOrDefault(raw.kind)).Match(
+                    Some: row => row.Decode(raw).Iter(read),
+                    None: () => Session.Failed(Fault.Of(RhinoReason.Unsupported, raw.kind), label)));
 }
 
 public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<Func<TArgs, TAnswer>, IO<Unit>> Attach);
@@ -540,10 +538,10 @@ public static class NamedCallbacks {
 
     public static IO<T> Execute<T>(string name, Func<NamedParametersEventArgs, Option<T>> read, params Seq<Action<NamedParametersEventArgs>> entries)
         => (from args in use(static () => new NamedParametersEventArgs())
-         from entered in IO.lift(() => entries.Iter(entry => entry(args)))
-         from executed in Products.Accepted(() => HostUtils.ExecuteNamedCallback(name, args))
-         from value in IO.lift(Conversions.Required(read(args)))
-         select value).Bracket();
+            from entered in IO.lift(() => entries.Iter(entry => entry(args)))
+            from executed in Products.Accepted(() => HostUtils.ExecuteNamedCallback(name, args))
+            from value in IO.lift(Conversions.Required(read(args)))
+            select value).Bracket();
 
     public static Option<Unit> Handled(NamedParametersEventArgs args)
         => Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);
@@ -555,14 +553,14 @@ public static class Mailboxes {
 
     public static IO<Func<TKey, TValue, IO<Unit>>> Idle<TKey, TValue>(Func<HashMap<TKey, TValue>, IO<Unit>> drain)
         => from scope in IO.env
-        from pending in IO.lift(static () => Ref(HashMap<TKey, TValue>()))
-        from waiting in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-        let idle = Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static handler => handler.Invoke)
-            .Attach(_ =>
-                from detached in Products.Clear(waiting).Scoped(scope)
-                from taken in pending.Exchange(static _ => [])
-                from drained in unless(taken.IsEmpty, drain(taken)).As()
-                select unit)
-        select fun((TKey key, TValue value) =>
-            pending.Exchange(held => held.AddOrUpdate(key, value)).Bind(prior => when(prior.IsEmpty, Products.Replace(waiting, idle).Scoped(scope)).As()));
+           from pending in IO.lift(static () => Ref(HashMap<TKey, TValue>()))
+           from waiting in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+           let idle = Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static handler => handler.Invoke)
+               .Attach(_ =>
+                   from detached in Products.Clear(waiting).Scoped(scope)
+                   from taken in pending.Exchange(static _ => [])
+                   from drained in unless(taken.IsEmpty, drain(taken)).As()
+                   select unit)
+           select fun((TKey key, TValue value) =>
+               pending.Exchange(held => held.AddOrUpdate(key, value)).Bind(prior => when(prior.IsEmpty, Products.Replace(waiting, idle).Scoped(scope)).As()));
 }

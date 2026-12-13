@@ -141,9 +141,7 @@ public static class ArchivableDictionaries {
         => source.TryGetValue(key, out object held) ? Conversions.Cast<T>(held, key).Map(Some) : Option<T>.None;
 
     public static Fin<T> Required<T>(ArchivableDictionary source, string key) where T : notnull
-        => from found in Find<T>(source, key)
-        from value in found.ToFin(Fault.Of(RhinoReason.Missing, key))
-        select value;
+        => Find<T>(source, key).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, key)));
 
     public static Fin<Unit> Set<T>(ArchivableDictionary target, string key, T value) where T : notnull
         => Setter<T>.Set.Match(
@@ -165,46 +163,44 @@ public static class ArchivableDictionaries {
 
     public static IO<Option<T>> Read<T>(DictionaryOwner owner, DictionaryCodec<T> codec)
         => from source in owner.Read
-        from stored in IO.lift(Stored(source, codec))
-        from pending in owner.Document.Filter(_ => stored.Older).Traverse(doc => IO.lift(() => Rewrites(doc).AddOrUpdate((source, codec.Name), Rewritten(owner, codec)))).As()
-        select stored.Record.Present;
+           from stored in IO.lift(Stored(source, codec))
+           from pending in owner.Document.Filter(_ => stored.Older).Traverse(doc => IO.lift(() => Rewrites(doc).AddOrUpdate((source, codec.Name), Rewritten(owner, codec)))).As()
+           select stored.Record.Present;
 
     public static IO<Unit> Write<T>(DictionaryOwner owner, DictionaryCodec<T> codec, T value)
-        => from record in IO.lift(() => codec.ToDictionary(value))
-        from written in owner.Edit(target =>
+        => IO.lift(() => codec.ToDictionary(value)).Bind(record => owner.Edit(target =>
             from held in Find<ArchivableDictionary>(target, codec.Name)
             from current in held.Filter(stored => stored.Version > codec.Version).Match(Some: stored => Fin.Fail<Unit>(codec.Refusal(stored)), None: static () => unit)
             from set in Set(target, codec.Name, record)
-            select Earlier(codec).Iter(name => ignore(target.Remove(name))))
-        select written;
+            select Earlier(codec).Iter(name => ignore(target.Remove(name)))));
 
     public static IO<Unit> Remove<T>(DictionaryOwner owner, DictionaryCodec<T> codec)
         => owner.Edit(target => (Seq(codec.Name) + Earlier(codec).ToSeq()).Iter(name => ignore(target.Remove(name))));
 
     internal static IO<Unit> Rewrite(RhinoDoc doc)
         => from pending in IO.lift(() => Rewrites(doc).ToHashMap())
-        from written in Products.Each(toSeq(pending.AsIterable()).Map(row => row.Value.Bind(_ => IO.lift(() => Rewrites(doc).Remove(row.Key)))))
-        select unit;
+           from written in Products.Each(toSeq(pending.AsIterable()).Map(row => row.Value.Bind(_ => IO.lift(() => Rewrites(doc).Remove(row.Key)))))
+           select unit;
 
     private static Fin<(StoredRecord<T> Record, bool Older)> Stored<T>(ArchivableDictionary source, DictionaryCodec<T> codec)
         => from found in (Find<ArchivableDictionary>(source, codec.Name),
                        Earlier(codec).Traverse(name => Find<ArchivableDictionary>(source, name)).As().Map(static earlier => earlier.Flatten()))
             .Apply(static (current, earlier) => (Current: current, Earlier: earlier)).As()
-        from record in (found.Current | found.Earlier).Match(Some: codec.FromDictionary, None: static () => new StoredRecord<T>.Absent())
-        select (record, found.Current.Match(Some: held => held.Version < codec.Version, None: () => found.Earlier.IsSome));
+           from record in (found.Current | found.Earlier).Match(Some: codec.FromDictionary, None: static () => new StoredRecord<T>.Absent())
+           select (record, found.Current.Match(Some: held => held.Version < codec.Version, None: () => found.Earlier.IsSome));
 
     private static Option<string> Earlier<T>(DictionaryCodec<T> codec)
         => codec.Upgrade.Bind(static upgrade => upgrade.Earlier);
 
     private static IO<Unit> Rewritten<T>(DictionaryOwner owner, DictionaryCodec<T> codec)
         => from source in owner.Read
-        from stored in IO.lift(Stored(source, codec))
-        from written in when(stored.Older, stored.Record.Switch(
-            (Owner: owner, Codec: codec),
-            decoded: static (state, decoded) => Write(state.Owner, state.Codec, decoded.Value),
-            absent: static (state, _) => Remove(state.Owner, state.Codec),
-            newer: static (_, _) => IO.pure(unit))).As()
-        select written;
+           from stored in IO.lift(Stored(source, codec))
+           from written in when(stored.Older, stored.Record.Switch(
+               (Owner: owner, Codec: codec),
+               decoded: static (state, decoded) => Write(state.Owner, state.Codec, decoded.Value),
+               absent: static (state, _) => Remove(state.Owner, state.Codec),
+               newer: static (_, _) => IO.pure(unit))).As()
+           select written;
 
     private static AtomHashMap<(ArchivableDictionary Dictionary, string Name), IO<Unit>> Rewrites(RhinoDoc doc)
         => doc.RuntimeData.GetValue(typeof(DictionaryOwner), static _ => AtomHashMap<(ArchivableDictionary Dictionary, string Name), IO<Unit>>());
@@ -233,9 +229,7 @@ public static class ArchivableDictionaries {
                 from written in Set<IEnumerable<byte>>(target, JsonKey, bytes)
                 select target,
             stored =>
-                from bytes in Required<byte[]>(stored, JsonKey)
-                from value in Decoded(name, () => JsonSerializer.Deserialize<T>(bytes, Options))
-                select value,
+                Required<byte[]>(stored, JsonKey).Bind(bytes => Decoded(name, () => JsonSerializer.Deserialize<T>(bytes, Options))),
             upgrade);
 
     public static Fin<T> Decoded<T>(string name, Func<T?> read)

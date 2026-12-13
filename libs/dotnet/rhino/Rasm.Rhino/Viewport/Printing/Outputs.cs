@@ -42,9 +42,9 @@ public abstract partial record PdfSource {
 internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<Seq<FieldRun>, IO<string>> Format) {
     internal IO<ViewCaptureSettings> Decorated(PageText text)
         => from settings in use(Settings)
-        from texts in Products.Each(Seq(text.Header, text.Footer).Map(Format))
-        from decorated in IO.lift(() => { (settings.HeaderText, settings.FooterText) = (texts[0], texts[1]); })
-        select settings;
+           from texts in Products.Each(Seq(text.Header, text.Footer).Map(Format))
+           from decorated in IO.lift(() => { (settings.HeaderText, settings.FooterText) = (texts[0], texts[1]); })
+           select settings;
 }
 
 internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, Func<Seq<FieldRun>, IO<string>> Format) {
@@ -81,9 +81,7 @@ public sealed record PageMark {
 
     public static PageMark Image(System.Drawing.Bitmap bitmap, (Length X, Length Y) corner, (Length Width, Length Height) extent, double rotation)
         => new(page =>
-            from at in IO.pure(page.Placed((corner.X, corner.Y + extent.Height)))
-            from drawn in IO.lift(() => page.Pdf.DrawBitmap(page.Number, bitmap, at.X, at.Y, page.Dots(extent.Width), page.Dots(extent.Height), (float)double.RadiansToDegrees(rotation)))
-            select drawn);
+            IO.pure(page.Placed((corner.X, corner.Y + extent.Height))).Bind(at => IO.lift(() => page.Pdf.DrawBitmap(page.Number, bitmap, at.X, at.Y, page.Dots(extent.Width), page.Dots(extent.Height), (float)double.RadiansToDegrees(rotation)))));
 }
 
 public sealed record PageText(Seq<FieldRun> Header, Seq<FieldRun> Footer);
@@ -105,10 +103,8 @@ public static class Outputs {
         => source.Switch(
             doc,
             viewSet: static (document, views) =>
-                from rows in Viewports.Resolve(document, views.Set)
-                from pages in rows.Filter(row => views.Kind.ForAll(kind => row.Viewport.ViewportType == kind))
-                    .TraverseM(row => Page(document, row, ViewCaptures.Settings(row, views.Request))).As()
-                select pages,
+                Viewports.Resolve(document, views.Set).Bind(rows => rows.Filter(row => views.Kind.ForAll(kind => row.Viewport.ViewportType == kind))
+                    .TraverseM(row => Page(document, row, ViewCaptures.Settings(row, views.Request))).As()),
             named: static (document, named) =>
                 from row in Viewports.Resolve(document, named.Viewport)
                 from index in NamedViews.Find(document, named.Name)
@@ -119,19 +115,19 @@ public static class Outputs {
         => from found in Optional(row.View as RhinoPageView).Traverse(page => new ObjectTarget.Lookup(table => table.GetObjectList(
                 new ObjectEnumeratorSettings { SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true }))
             .Objects(doc)).As()
-        let owner = found.Bind(static objects => objects.Head)
-        select new PrintedPage(settings, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs), obj: owner, topParent: owner));
+           let owner = found.Bind(static objects => objects.Head)
+           select new PrintedPage(settings, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs), obj: owner, topParent: owner));
 
     private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, int index, PageSource.Named named)
         => from mode in use(Products.Of(() => row.Viewport.DisplayMode))
-        from free in use(() => new ViewportRef(row.View, new RhinoViewport(), None))
-        from framed in IO.lift(() => {
-            free.Viewport.Size = named.Request.Media.IfNone(() => row.Viewport.Size);
-            free.Viewport.DisplayMode = mode;
-        })
-        from restored in NamedViews.Applied(doc, index, free.Viewport, RestorePacing.Immediate)
-        from settings in ViewCaptures.Settings(free, named.Request)
-        select settings;
+           from free in use(() => new ViewportRef(row.View, new RhinoViewport(), None))
+           from framed in IO.lift(() => {
+               free.Viewport.Size = named.Request.Media.IfNone(() => row.Viewport.Size);
+               free.Viewport.DisplayMode = mode;
+           })
+           from restored in NamedViews.Applied(doc, index, free.Viewport, RestorePacing.Immediate)
+           from settings in ViewCaptures.Settings(free, named.Request)
+           select settings;
 
     // --- [SHOTS]
 
@@ -139,9 +135,7 @@ public static class Outputs {
         => source.Switch(
             doc,
             printed: static (document, printed) => Pages(document, printed.Source).Map(static pages => pages.Map(static page =>
-                from settings in use(page.Settings)
-                from shot in Captured(Products.Of(() => ViewCapture.CaptureToBitmap(settings)), settings.Resolution)
-                select shot)),
+                use(page.Settings).Bind(settings => Captured(Products.Of(() => ViewCapture.CaptureToBitmap(settings)), settings.Resolution)))),
             screen: static (document, screen) => Views(document, screen.Set, view => Products.Of(() => screen.Capture.CaptureToBitmap(view))),
             mode: static (document, mode) => Views(document, mode.Set, view => Displayed(view, mode)),
             posed: static (document, posed) => IO.pure(posed.Poses.Map(pose => Captured(Viewports.With(document, posed.Viewport, row => Cameras.Within(
@@ -153,9 +147,7 @@ public static class Outputs {
 
     private static IO<System.Drawing.Bitmap> Displayed(RhinoView view, RasterSource.Mode mode)
         => DisplayModes.With(mode.Id, description =>
-            from edited in IO.lift(() => mode.Edits.Iter(edit => edit(description.DisplayAttributes)))
-            from bitmap in Products.Of(() => view.CaptureToBitmap(mode.Pixels.IfNone(() => view.ActiveViewport.Size), description.DisplayAttributes))
-            select bitmap);
+            IO.lift(() => mode.Edits.Iter(edit => edit(description.DisplayAttributes))).Bind(edited => Products.Of(() => view.CaptureToBitmap(mode.Pixels.IfNone(() => view.ActiveViewport.Size), description.DisplayAttributes))));
 
     private static IO<Seq<IO<(System.Drawing.Bitmap Bitmap, Option<double> Density)>>> Views(RhinoDoc doc, ViewportSet set, Func<RhinoView, IO<System.Drawing.Bitmap>> capture)
         => Viewports.Resolve(doc, set).Map(rows => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Map(view => Captured(capture(view))).Strict());
@@ -164,29 +156,29 @@ public static class Outputs {
 
     private static IO<Unit> Added(FilePdf pdf, PrintedPage page, PageText text, bool layers, Seq<PageMark> marks)
         => (from settings in page.Decorated(text)
-         from number in IO.lift(() => {
-             pdf.LayersAsOptionalContentGroups = layers && !settings.RasterMode;
-             return pdf.AddPage(settings);
-         })
-         from drawn in new PdfPage(pdf, number, settings.Resolution, settings.MediaSize.Height, page.Format).Draw(marks)
-         select drawn).Bracket();
+            from number in IO.lift(() => {
+                pdf.LayersAsOptionalContentGroups = layers && !settings.RasterMode;
+                return pdf.AddPage(settings);
+            })
+            from drawn in new PdfPage(pdf, number, settings.Resolution, settings.MediaSize.Height, page.Format).Draw(marks)
+            select drawn).Bracket();
 
     private static IO<Unit> Blank(RhinoDoc doc, FilePdf pdf, PdfSource.Blank blank)
         => from page in IO.lift(() => (Width: Pixels(blank.Sheet.Extent.Width, blank.Density), Height: Pixels(blank.Sheet.Extent.Height, blank.Density)))
-        from number in IO.lift(() => pdf.AddPage(page.Width, page.Height, blank.Density))
-        from drawn in new PdfPage(pdf, number, blank.Density, page.Height, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs))).Draw(blank.Marks)
-        select drawn;
+           from number in IO.lift(() => pdf.AddPage(page.Width, page.Height, blank.Density))
+           from drawn in new PdfPage(pdf, number, blank.Density, page.Height, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs))).Draw(blank.Marks)
+           select drawn;
 
     private static int Pixels(Length length, int density) => int.CreateChecked(double.Round(length.Inches.ToDouble() * density, MidpointRounding.ToEven));
 
     private static IO<FilePdf> Composed(RhinoDoc doc, IterableNE<PdfSource> sources, PageText text, bool layers)
         => from pdf in Products.Of(static () => FilePdf.Create())
-        from added in toSeq(sources).TraverseM(source => source.Switch(
-            (Doc: doc, Pdf: pdf, Text: text, Layers: layers),
-            captured: static (state, captured) => Pages(state.Doc, captured.Source).Bind(pages =>
-                pages.TraverseM(page => Added(state.Pdf, page, state.Text, state.Layers, captured.Marks)).As().Map(unit)).Bracket(),
-            blank: static (state, blank) => Blank(state.Doc, state.Pdf, blank))).As()
-        select pdf;
+           from added in toSeq(sources).TraverseM(source => source.Switch(
+               (Doc: doc, Pdf: pdf, Text: text, Layers: layers),
+               captured: static (state, captured) => Pages(state.Doc, captured.Source).Bind(pages =>
+                   pages.TraverseM(page => Added(state.Pdf, page, state.Text, state.Layers, captured.Marks)).As().Map(unit)).Bracket(),
+               blank: static (state, blank) => Blank(state.Doc, state.Pdf, blank))).As()
+           select pdf;
 
     // --- [TARGETS]
 
@@ -196,10 +188,10 @@ public static class Outputs {
 
     private static IO<Seq<(OutputName Name, OutputPath Path)>> Written<T>(RhinoDoc doc, Seq<IO<T>> planned, FileExtension extension, FileOutput output, Func<T, Stream, IO<Unit>> encode)
         => from names in IO.lift(() => Names(planned.Count, extension, output))
-        from rows in Destinations.Resolve(doc, output.Folder, output.Stem, output.Overwrite, output.Convention, names)
-        from written in planned.Zip(rows).TraverseM(pair => pair.First.Bind(value =>
-            FilePublication.Write(pair.Second.Path, output.Overwrite, stream => encode(value, stream))).Bracket()).As()
-        select rows;
+           from rows in Destinations.Resolve(doc, output.Folder, output.Stem, output.Overwrite, output.Convention, names)
+           from written in planned.Zip(rows).TraverseM(pair => pair.First.Bind(value =>
+               FilePublication.Write(pair.Second.Path, output.Overwrite, stream => encode(value, stream))).Bracket()).As()
+           select rows;
 
     public static IO<Seq<(OutputName Name, OutputPath Path)>> ToPdf(RhinoDoc doc, IterableNE<PdfSource> sources, PageText text, bool layers, FileOutput output)
         => Written(doc, Seq(Composed(doc, sources, text, layers)), FileExtension.Create(".pdf"), output, static (pdf, stream) => IO.lift(() => pdf.Write(stream)));

@@ -27,13 +27,13 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 
     public IO<Seq<Guid>> Run(RhinoDoc doc, Command command, T inputs, Option<ObjectAttributes> attributes)
         => (from built in Products.Acquired(Build(inputs))
-         from supported in IO.lift(Products.Each(built, static (geometry, index) =>
-             Fault.Unless(Represented(geometry, index).Recordable, RhinoReason.Unsupported, geometry.ObjectType, index)
-                 .Bind(_ => Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index))))
-         from record in use(() => new HistoryRecord(command, Version) { CopyOnReplaceObject = CopyOnReplace })
-         from written in Inputs.Write(doc, record, inputs)
-         from placed in built.IsEmpty ? IO.pure(Seq<Guid>()) : Placed(doc, command, record, attributes.ValueUnsafe(), built)
-         select placed).Bracket().OnUiThread();
+            from supported in IO.lift(Products.Each(built, static (geometry, index) =>
+                Fault.Unless(Represented(geometry, index).Recordable, RhinoReason.Unsupported, geometry.ObjectType, index)
+                    .Bind(_ => Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index))))
+            from record in use(() => new HistoryRecord(command, Version) { CopyOnReplaceObject = CopyOnReplace })
+            from written in Inputs.Write(doc, record, inputs)
+            from placed in built.IsEmpty ? IO.pure(Seq<Guid>()) : Placed(doc, command, record, attributes.ValueUnsafe(), built)
+            select placed).Bracket().OnUiThread();
 
     private static IO<Seq<Guid>> Placed(RhinoDoc doc, Command command, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built)
         => IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive && !Command.InCommand())
@@ -59,24 +59,22 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 
     public override IO<Unit> Replay(ReplayHistoryData data)
         => (from version in IO.lift(() => Fault.Unless(data.HistoryVersion == Version, RhinoReason.Mismatched, data.HistoryVersion))
-         from inputs in Inputs.Read(data)
-         from built in Products.Acquired(Build(inputs))
-         let held = data.Results
-         from prepared in IO.lift(Products.Each(built, (geometry, index) => Prepared(data, held.ElementAtOrDefault(index), geometry, index)))
-         from resized in when(prepared.Count != held.Length, IO.lift(() =>
-             data.UpdateResultArray(Enumerable.Range(0, prepared.Count).Select(index => held.ElementAtOrDefault(index))))).As()
-         let targets = data.Results
-         from matched in IO.lift(Fault.Unless(targets.Length == prepared.Count, RhinoReason.Mismatched, targets.Length))
-         from updated in prepared.Map((replace, index) => IO.lift(() => replace(targets[index]))).TraverseM(static update => update).As()
-         select unit).Bracket().OnUiThread();
+            from inputs in Inputs.Read(data)
+            from built in Products.Acquired(Build(inputs))
+            let held = data.Results
+            from prepared in IO.lift(Products.Each(built, (geometry, index) => Prepared(data, held.ElementAtOrDefault(index), geometry, index)))
+            from resized in when(prepared.Count != held.Length, IO.lift(() =>
+                data.UpdateResultArray(Enumerable.Range(0, prepared.Count).Select(index => held.ElementAtOrDefault(index))))).As()
+            let targets = data.Results
+            from matched in IO.lift(Fault.Unless(targets.Length == prepared.Count, RhinoReason.Mismatched, targets.Length))
+            from updated in prepared.Map((replace, index) => IO.lift(() => replace(targets[index]))).TraverseM(static update => update).As()
+            select unit).Bracket().OnUiThread();
 
     private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Prepared(ReplayHistoryData data, ReplayHistoryResult? result, GeometryBase geometry, int index)
-        => from valid in Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index)
-        from represented in (result?.ExistingObject is not { } existing || existing.GetType().Assembly == typeof(RhinoObject).Assembly || existing.ObjectType == geometry.ObjectType)
+        => Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index).Bind(valid => (result?.ExistingObject is not { } existing || existing.GetType().Assembly == typeof(RhinoObject).Assembly || existing.ObjectType == geometry.ObjectType)
             && Represented(geometry, index, data).Replace is { } replace
                 ? Fin.Succ(replace)
-                : Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index)
-        select represented;
+                : Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index));
 
     private static (bool Recordable, Func<ReplayHistoryResult, Fin<Unit>>? Replace) Represented(GeometryBase geometry, int index, ReplayHistoryData? data = null) {
         Fin<Unit> Accepted(bool accepted) => Fault.Unless(accepted, RhinoReason.Declined, geometry.ObjectType, index);

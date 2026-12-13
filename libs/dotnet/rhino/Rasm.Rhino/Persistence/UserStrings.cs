@@ -50,9 +50,7 @@ public static class UserStrings {
     // --- [VIEWPORTS]
 
     public static IO<Unit> Write(RhinoViewport viewport, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => from changed in IO.lift(() => Changed(Of(viewport.GetUserStrings()), edits))
-        from written in unless(changed.IsEmpty, Products.Accepted(() => viewport.SetUserStrings(changed.Map(static edit => KeyValuePair.Create(edit.Key, Conversions.Unset(edit.Value))), replace: false))).As()
-        select written;
+        => IO.lift(() => Changed(Of(viewport.GetUserStrings()), edits)).Bind(changed => unless(changed.IsEmpty, Products.Accepted(() => viewport.SetUserStrings(changed.Map(static edit => KeyValuePair.Create(edit.Key, Conversions.Unset(edit.Value))), replace: false))).As());
 
     // --- [DOCUMENTS]
 
@@ -67,9 +65,9 @@ public static class UserStrings {
 
     private static IO<Option<string>> Replaced(Func<string?> read, Action<string> set, Action delete, Option<string> value)
         => from prior in IO.lift(() => Conversions.Present(read()))
-        let next = value.Bind(Conversions.Present)
-        from written in when(prior != next, next.Match(Some: text => IO.lift(() => set(text)), None: () => IO.lift(delete))).As()
-        select prior;
+           let next = value.Bind(Conversions.Present)
+           from written in when(prior != next, next.Match(Some: text => IO.lift(() => set(text)), None: () => IO.lift(delete))).As()
+           select prior;
 
     public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> Entries(RhinoDoc doc, KeyName section)
         => IO.lift(() => toHashMap<EqStringOrdinalIgnoreCase, string, string>(

@@ -41,14 +41,12 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode)
         => DisplayModes.With(mode, description =>
-            from allowed in IO.lift(() => Assignable(description))
-            from written in OperatingSystem.IsMacOSVersionAtLeast(27)
+            IO.lift(() => Assignable(description)).Bind(allowed => OperatingSystem.IsMacOSVersionAtLeast(27)
                 ? AttributeEdits.WriteOverride(staged, slot, Some(mode))
                 : Products.Accepted(() => {
                     _ = staged.SetDisplayModeOverride(description, slot);
                     return staged.GetDisplayModeOverride(slot) == mode;
-                })
-            select written);
+                })));
 
     private static Fin<Unit> Assignable(DisplayModeDescription mode) => Fault.Unless(mode.AllowObjectAssignment, RhinoReason.Unsupported, mode.EnglishName);
 
@@ -70,42 +68,42 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
         => (from slots in Products.Each(rules.Map(rule => rule.Viewport
              .Match(Some: target => Viewports.With(doc, target, static row => IO.pure(row.Viewport.Id)), None: static () => IO.pure(Guid.Empty))
              .Map(slot => (Slot: slot, Rule: rule))))
-         from current in DisplayMaterialRefs(doc, objects.Map(static found => found.Id))
-         from planned in Products.Each(objects.Map(found => Planned(found, slots, current.Find(found.Id).IfNone(HashMap<Guid, Guid>()))))
-         let writes = toHashMap(planned.Somes().Map(static row => (row.Id, row)))
-         let apply = AttributeEdits.Modify(doc, objects, found =>
-             writes.Find(found.Id).Map(static row => Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write).ToSeq(), quiet: true)
-         from written in writes.IsEmpty ? IO.pure(Seq<Guid>())
-             : doc.UndoRecordingIsActive ? Commits.WithinRedraw(doc, redraw, apply)
-             : Commits.Commit(doc, "Apply display mode rules", redraw, apply).Map(static result => result.Value)
-         select written).OnUiThread();
+            from current in DisplayMaterialRefs(doc, objects.Map(static found => found.Id))
+            from planned in Products.Each(objects.Map(found => Planned(found, slots, current.Find(found.Id).IfNone(HashMap<Guid, Guid>()))))
+            let writes = toHashMap(planned.Somes().Map(static row => (row.Id, row)))
+            let apply = AttributeEdits.Modify(doc, objects, found =>
+                writes.Find(found.Id).Map(static row => Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write).ToSeq(), quiet: true)
+            from written in writes.IsEmpty ? IO.pure(Seq<Guid>())
+                : doc.UndoRecordingIsActive ? Commits.WithinRedraw(doc, redraw, apply)
+                : Commits.Commit(doc, "Apply display mode rules", redraw, apply).Map(static result => result.Value)
+            select written).OnUiThread();
 
     private static IO<Option<RuledObject>> Planned(RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots, HashMap<Guid, Guid> current)
         => from marked in Marked(found.Attributes)
-        from desired in IO.lift(() => toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode))))
-        let ruled = toHashSet(desired.Keys.Concat(marked.Keys).Filter(slot => current.Find(slot).ForAll(mode => marked.Find(slot) == Some(mode))))
-        let planned = new RuledObject(
-            found.Id,
-            toHashMap(toSeq(ruled).Filter(slot => current.Find(slot) != desired.Find(slot)).Map(slot => (slot, desired.Find(slot)))),
-            desired.Filter((slot, _) => ruled.Contains(slot)))
-        select Conversions.Present(!planned.Writes.IsEmpty || planned.Mark != marked, planned);
+           from desired in IO.lift(() => toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode))))
+           let ruled = toHashSet(desired.Keys.Concat(marked.Keys).Filter(slot => current.Find(slot).ForAll(mode => marked.Find(slot) == Some(mode))))
+           let planned = new RuledObject(
+               found.Id,
+               toHashMap(toSeq(ruled).Filter(slot => current.Find(slot) != desired.Find(slot)).Map(slot => (slot, desired.Find(slot)))),
+               desired.Filter((slot, _) => ruled.Contains(slot)))
+           select Conversions.Present(!planned.Writes.IsEmpty || planned.Mark != marked, planned);
 
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Written(ObjectAttributes staged, RuledObject row)
         => from overridden in Products.Each(toSeq<(Guid Slot, Option<Guid> Mode)>(row.Writes).Map(write => write.Mode.Match(
             Some: mode => SetDisplayModeOverride(staged, write.Slot, mode),
             None: () => AttributeEdits.WriteOverride(staged, write.Slot, None))))
-        let owner = DictionaryOwner.Of(IO.pure(staged))
-        from marked in row.Mark.IsEmpty ? ArchivableDictionaries.Remove(owner, s_mark) : ArchivableDictionaries.Write(owner, s_mark, row.Mark)
-        select unit;
+           let owner = DictionaryOwner.Of(IO.pure(staged))
+           from marked in row.Mark.IsEmpty ? ArchivableDictionaries.Remove(owner, s_mark) : ArchivableDictionaries.Write(owner, s_mark, row.Mark)
+           select unit;
 
     // --- [REGISTRATION]
 
     [SupportedOSPlatform("macos")]
     public static IO<Unit> Declared(Seq<DisplayModeRule> rules)
         => from assignable in Products.Each(rules.Map(static rule => rule.Mode).Distinct().Map(static mode => DisplayModes.With(mode, static description => IO.lift(() => Assignable(description)))))
-        from attached in Touched.Coalesced(static key => key, static _ => unit).Attach(pending => Drained(rules, pending))
-        select unit;
+           from attached in Touched.Coalesced(static key => key, static _ => unit).Attach(pending => Drained(rules, pending))
+           select unit;
 
     private static HostEvent<(uint Document, Option<Guid> Object)> Touched
         => Subscriptions.Merged(
