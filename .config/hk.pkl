@@ -480,7 +480,7 @@ steps {
       local manifest = "Package.swift"
       local triggers = List(".config/hk.pkl", "nx.json")
       dependency_sources = swift.metalChecks.toList()
-      local headers = swift.metalHeaders.toList() + swift.metalCheckHeaders.toList()
+      local headers = swift.metalHeaders.toList()
       // A quoted compiler input may have any filename. Each Metal group filters these paths.
       glob = "**/*"
       stdin =

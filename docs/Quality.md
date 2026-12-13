@@ -71,7 +71,7 @@ Placement rules:
 - Linters reading types run in both: `hk` over changed files, Nx over every file of an affected project
 - Steps whose configuration decides results of unchanged files list it in `recheck_on`, or a `<tool>-config` step reruns them over every file
 - `hk` step `metal` and Swift `check` targets share `products/developer/nx/swift/metal.ts`, which checks changed shaders and users of changed headers
-- Shaders join the check group of their SwiftPM target using `MetalShaderPlugin`, which lists extra inputs in `Metal/Inputs.xcfilelist`
+- Shaders join the check group of their SwiftPM target using `MetalShaderPlugin`, which reads `.config/metal.cfg` and tracks the headers its include directories hold
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
 
 ## [04]-[RULES]
