@@ -2,11 +2,14 @@
     "name": "rasm",
     "private": true,
     "description": "Polyglot monorepo for macOS-first development with portable code and tooling for Linux and Windows",
-    "type": "module",
     "license": "MIT",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/bsamiee/Rasm.git"
+    },
+    "type": "module",
+    "imports": {
+        "#/package.json": "./package.json"
     },
     "scripts": {
         "prepare": "effect-tsgo patch --typescript --oxlint --tsrs"

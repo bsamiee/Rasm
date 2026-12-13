@@ -28,7 +28,7 @@ Coupling and configuration constraints:
 - Private leaves and test suites outside `tests/support/**` set `noEmit: true`
 - Programs extend root `tsconfig.base.json`, and runtime layers join by specifier (`@rasm/uxp`, `@rasm/claude-harness` `tsconfig.base.json`)
 - `@rasm/uxp/tsconfig.base.json` is published and self-contained, extending nothing outside its tarball
-- Package solution configs (`"files": []` and `references`) extend nothing, and root `tsconfig.json` extends the base for `@nx/js` solution detection
+- Package solution configs (`"files": []` and `references`) extend nothing and set `composite` alone, which TS6306 requires of a referenced project, and root `tsconfig.json` extends the base for `@nx/js` solution detection
 
 ## [02]-[PARALLEL_FLAGS]
 

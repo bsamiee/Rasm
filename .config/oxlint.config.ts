@@ -283,6 +283,7 @@ export default defineConfig({
             files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/plugin.ts', '**/stylelint/configs/*.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js'],
             rules: { 'import/no-default-export': 'off' },
         },
+        { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off', 'effecttsgo/prefer-effect-record': 'off' } }, // pnpm loads it before install, so it imports no package
         {
             files: ['**/*.es5.ts'],
             rules: {

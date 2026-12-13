@@ -1,32 +1,29 @@
-import { readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import root from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WORKSPACE = join(import.meta.dirname, '..');
-const SOURCE = /^\.\/(?<path>.+)(?<!\.d)\.ts$/;
-const { license, repository } = JSON.parse(readFileSync(join(WORKSPACE, 'package.json'), 'utf8'));
+const SOURCE = /^\.\/(?<path>.+)(?<!\.d)\.ts$/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dist = (target) =>
-    typeof target === 'string'
-        ? target.replace(SOURCE, './dist/$<path>.js')
-        : Array.isArray(target)
-          ? target.map(dist)
-          : typeof target === 'object' && target !== null
-            ? Object.fromEntries(Object.entries(target).map(([condition, value]) => [condition, dist(value)]))
-            : target;
+/** @type {(key: string, value: unknown) => unknown} */
+const built = (_key, value) => (typeof value === 'string' ? value.replace(SOURCE, './dist/$<path>.js') : value);
+
+/** @type {(target: unknown) => unknown} */
+const dist = (target) => (target === undefined ? target : JSON.parse(JSON.stringify(target), built));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const hooks = {
+    /** @type {(pkg: Readonly<{ exports?: unknown; imports?: unknown }>, dir: string) => object} */
     beforePacking: (pkg, dir) => ({
         ...pkg,
         exports: dist(pkg.exports),
         imports: dist(pkg.imports),
-        license,
-        repository: { ...repository, directory: relative(WORKSPACE, dir).replaceAll(sep, '/') },
+        license: root.license,
+        repository: { ...root.repository, directory: relative(WORKSPACE, dir).replaceAll(sep, '/') },
     }),
 };
 
