@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Glob, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Glob, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,7 +49,6 @@ const plugin = Plugin({
                       const configInput = NxWorkspace.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetName('codegen'), declared: readDeclaredTargets(root), jsonCache: tsconfigCache });
                       const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
                       const folders = Array.dedupe(resolved.written.map(relativize));
-                      const cache = Option.getOrUndefined(contained(resolved.cache));
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const sharedInputs: NonNullable<TargetConfiguration['inputs']> = [
                           sourceInput,
@@ -100,18 +99,17 @@ const plugin = Plugin({
                                     : []),
                             ]
                           : [];
-                      const owner = findPackageJSON(pathToFileURL(join(workspaceRoot, file)));
-                      const ownerRelative = Option.flatMap(Option.fromUndefinedOr(owner), contained);
+                      const [outsideOwner, insideOwner] = Array.partition(Array.fromNullishOr(findPackageJSON(pathToFileURL(join(workspaceRoot, file)))), (at) => Result.fromOption(contained(at), () => at));
                       return {
                           projects: {
                               [root]: {
                                   ...(resolved.buildable && { projectType: resolved.library ? ('library' as const) : ('application' as const) }),
                                   targets,
-                                  ...(cache !== undefined && { clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }),
+                                  ...Option.match(contained(resolved.cache), { onNone: () => ({}), onSome: (cache) => ({ clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }) }),
                               },
                           },
-                          sources: Array.dedupe([...resolved.loaded.map(escapeGlob), ...configInput.tsconfigs.map(escapeGlob), ...Option.toArray(contained(resolved.page)).map(escapeGlob), ...Option.toArray(ownerRelative).map(escapeGlob)]),
-                          installed: Array.dedupe([...installed, ...resolved.env.files, ...(owner !== undefined && Option.isNone(ownerRelative) ? [owner] : [])]),
+                          sources: Array.dedupe([...resolved.loaded.map(escapeGlob), ...configInput.tsconfigs.map(escapeGlob), ...Option.toArray(contained(resolved.page)).map(escapeGlob), ...insideOwner.map(escapeGlob)]),
+                          installed: Array.dedupe([...installed, ...resolved.env.files, ...outsideOwner]),
                           environment: ['NODE_ENV', ...resolved.env.prefixes.map((prefix) => `${prefix}*`)],
                       };
                   })
