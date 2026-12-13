@@ -104,7 +104,7 @@ public abstract partial record SubDEdit {
         });
 
     private (rasm_rhino_subd_edit_kind Kind, rasm_rhino_subd_edit_parameters Options, Seq<rasm_rhino_subd_component> Components) Lowered =>
-        Switch<(rasm_rhino_subd_edit_kind, rasm_rhino_subd_edit_parameters, Seq<rasm_rhino_subd_component>)>(
+        Switch(
             patch: static p => (rasm_rhino_subd_edit_kind.patch, new() { patch = new() { style = (byte)p.Style, edge_tag = (byte)p.Tag } }, EdgeRows(p.Edges)),
             bridge: static b => (rasm_rhino_subd_edit_kind.bridge, Join(b.From, 0d, b.Tag), EdgeRows(b.From.Edges + b.To.Edges)),
             extrude: static e => (rasm_rhino_subd_edit_kind.extrude, new() {

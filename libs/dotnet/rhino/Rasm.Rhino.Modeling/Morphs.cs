@@ -144,7 +144,7 @@ public static class Morphs {
          from morphed in NativeAvailable && NativeGeometryMorph.CanBorrow(space)
              ? NativePlanes(space, planes, settings)
              : IO.lift(() => PointSpaceMorph.WithSettings(space, settings, configured =>
-                 Products.Each<Plane, Plane>(planes, (plane, index) => configured.Apply(() => configured.Morph(ref plane), plane, index)
+                 Products.Each(planes, (plane, index) => configured.Apply(() => configured.Morph(ref plane), plane, index)
                      .Map(_ => plane))))
          select morphed).Bracket();
 
