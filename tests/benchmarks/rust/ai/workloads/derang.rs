@@ -113,7 +113,7 @@ async fn debugging(held: usize) -> Result<Debugging, Box<dyn Error>> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
     let mut serving = JoinSet::new();
-    _ = serving.spawn(adapter(listener));
+    drop(serving.spawn(adapter(listener)));
     let mut agent = Command::new(env!("CARGO_BIN_FILE_DERANG"))
         .arg("--folder")
         .arg(folder.path())

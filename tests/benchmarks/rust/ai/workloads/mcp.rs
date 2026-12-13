@@ -171,7 +171,7 @@ async fn requests(request: Request, clients: usize) -> Result<Requests, Box<dyn 
     let address = listener.local_addr()?;
     let service = hub.http(address, Arc::new(LocalSessionManager::default()), StreamableHttpServerConfig::default());
     let mut server = JoinSet::new();
-    _ = server.spawn(axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future());
+    drop(server.spawn(axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future()));
     let calls = (0..clients).map(|client_index| {
         let id = client_index.strict_cast();
         match request {
