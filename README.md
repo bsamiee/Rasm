@@ -4,7 +4,7 @@ Rasm is a polyglot monorepo with macOS-first development and portable code and t
 
 ## [01]-[LAYOUT]
 
-Folders name categories down to a project, the first folder holding a manifest, and folders inside a project group its own concepts:
+Folders name categories down to a project, the first folder holding a manifest, folders inside a project group its own concepts, and every folder holds tracked sources:
 
 ```text
 Rasm/
@@ -79,8 +79,11 @@ Rasm/
 - Each fact sits once in the file its tool reads, and every other use derives it
 - Each concern has one mechanism, the same on every machine and in CI
 - Tool behavior comes from its source and docs at the installed version, and configuration sets only what departs from it
+- Tools write caches under `.cache/<tool>` and outputs under `.artifacts/<tool>/<project>`, set through each tool's own setting
+- Installs, cleanups, and deploys keep no backup, older generation, or replaced copy
 - Checkers report every finding as an error
-- Each ecosystem pins every version, root tooling included, in its root catalog and lock, and targets build from the committed lock
+- Ecosystems pin packages in their root catalog and lock, and targets build from the committed lock
+- `flake.lock` pins toolchains and CLIs through Forge, and the Windows SDK action pins the same releases where Nix does not run
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 - SQL schemas reconcile live databases to owning types with no migration files, and drop or retype only what an owning type retires
@@ -99,12 +102,11 @@ nix develop
 ```
 
 - Forge-managed shells use `flakenv` for directory activation. Run `flakenv allow` if prompted
-- Use `flakenv exec -- <command>` from a harness. The shared terminal plugin calls `flakenv hook claude` for Claude Code sessions
-- Use `nix run .#blender-setup -- blender` and `nix develop .#blender` for Blender's isolated Python environment from the checkout root
-- `lib.devEnvRoutes` selects `blender` for members of the Blender lock and `default` elsewhere. Both shells derive tools from the same flake
+- Harnesses run `flakenv exec -- <command>`, and the shared terminal plugin activates Claude Code sessions through `flakenv hook claude`
+- `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
+- `nix run .#<shell>-setup` prepares another shell (`blender`, `editor`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
-- Run `nix run .#editor-setup` to refresh the editor tool link at `.cache/editor-tools`. Use `docs/Python.md` for Python editor environments
-- Use `docs/Workflows.md` for `ci-*` shells, matching setup apps, and the native Windows SDK actions
+- Use `docs/Python.md` for Python editor environments and `docs/Workflows.md` for CI runner setup
 
 ## [04]-[WORKSPACES]
 
@@ -114,53 +116,46 @@ Projects inherit versions and settings from their ecosystem root:
 | :-----: | :---------- | :--------------------------------------------------------- | :-------------------------------------------------------- |
 |  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `tsconfig.base.json`, project `types` and `lib`           |
 |  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root  |
-|  [03]   | .NET        | `global.json`, root `Directory.*.props`                    | Root and folder `Directory.Build.props`, folder sets kind |
+|  [03]   | .NET        | Forge SDK, root `Directory.*.props`                        | Root and folder `Directory.Build.props`, folder sets kind |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`        |
 |  [05]   | Swift       | `xcode-select`, root `Package.swift` `dependencies`        | `Package.swift` `swiftSettings`                           |
 |  [06]   | C++         | Forge LLVM and Rhino SDK, vcpkg `builtin-baseline`         | Root `CMakeLists.txt`, `CMakePresets.json` families       |
 
 Ecosystem details where a host or tool decides:
-- Python uses CPython 3.15 for the general workspace and CPython 3.13 for Blender. Forge supplies native libraries
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
 - Projects compiling Metal sources build only on macOS; platform-limited projects record supported OSes in `metadata.platforms`
 - `pack` places each `NativeLibrary` row's file under `runtimes/<rid>/native/` and refuses foreign runtime identifiers
-- Rhino projects target `net10.0` while standalone tools target `net11.0`, defaulting to Release with embedded PDBs unless `-c debug` is requested
+- `Directory.Build.props` sets the Rhino target framework and builds Release with embedded PDBs unless `-c debug` is requested
 - ImageSharp projects route through `Rasm.Imaging`, signed by `.config/licenses/sixlabors.lic`
-- Swift modules live in root `Package.swift` and build via `.config/xcode/Rasm.xcworkspace` (`Rasm-Package`, `-c asan`, `-c tsan`)
-- `.config/xcode/xcode.xcconfig` enables Xcode compilation caching (`CompilationCachingDiskSizeLimit` `4G`); apps include `.config/xcode/app.xcconfig`
+- Swift modules live in root `Package.swift` and build through scheme `Rasm-Package` of `.config/xcode/Rasm.xcworkspace`
+- `.config/xcode/xcode.xcconfig` sets `COMPILATION_CACHE_ENABLE_CACHING`, and apps include `.config/xcode/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
-- Forge supplies the macOS Rhino C++ SDK. `Directory.Build.props` declares the compatible RhinoCommon build range
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
-- Forge ClangSharp and the Windows SDK action both build the generator with `.config/patches/ClangSharp.patch`
-- `.config/patches/ClangSharp.patch` escapes keyword enum members, strips enum names from members in any case, and binds `flag_enum` as `[Flags]`
+- Forge ClangSharp and the Windows SDK action build the generator with `.config/patches/ClangSharp.patch`, which binds `flag_enum` as `[Flags]`
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
-- Shared TypeScript UI, chat, and terminal SDKs live in `@rasm/web-ui`, `@rasm/chat`, and `@rasm/tui`
 
 ## [05]-[COMMANDS]
 
 hk checks changed files and Nx runs project targets:
-- `hk check` / `hk fix` -> checks or fixes uncommitted files (`<paths>` for named files, `--all` for every tracked file)
-- `commit-msg` hook validates conventional commit type, scope against `nx show projects`, and absence of breaking markers
-- `nx affected -t <target>` -> runs targets whose inputs changed since `origin/main` (uncommitted edits included)
-- `nx <target> <project>` / `nx run-many -t <target>` -> runs targets; `-c` selects variants (`release`, `debug`, `headless`, `ui`, `asan`, `tsan`)
-- Edits to `nx.json`, `.gitignore`, `.nxignore`, or `tsconfig.base.json` outside `paths` invalidate every task cache
+- `hk check` / `hk fix` -> checks or fixes uncommitted files
+- `nx affected -t <target>` -> runs targets whose inputs changed since `origin/main`, uncommitted edits included
+- `nx <target> <project>` / `nx run-many -t <target>` -> runs a target, `-c` selecting a configuration the target declares
+- `nx show project <project>` -> lists targets and configurations, and `nx show projects --withTarget=<target>` lists projects with a target
 
-Collapsed target names across every ecosystem:
-- `check` reports and `fix` applies project checker diagnostics
-- Root `rasm` exposes `check--{typescript,jscpd,python,rust,dotnet,cpp,conformance}`
-- `build` compiles or bundles outputs; `pack` writes release archives (`.tgz`, `.whl`, `.nupkg`, `.yak`, `.zip`, `.dmg`, `.ccx`)
-- `test` runs portable suites; `test-host` runs isolated host suites (Blender, Rhino, Metal); `bench` runs local benchmarks
-- `configure` builds CMake preset trees and compile databases; `typegen` writes declarations (`cloudflare`, `claude-code`, `unreal`)
-- `codegen` generates SDKs (`pulumi`) and Icon Composer documents (`swift`); `serve` and `preview` run local servers and DevTools workbenches
-- `install` loads development builds into their local host or starts local services (`@rasm/infra:install`)
-- `deploy` and `dry-run` apply or preview Pulumi stacks (`--stack=<name>`) or Chrome Web Store listings
-- `upgrade` moves dependency pins and lockfiles forward; `clean` removes declared outputs (`clean -c cache` clears caches and runs `nx reset`)
+Nx plugins infer every target from project manifests, projects hold no `project.json` or package `scripts`, and each operation has one name:
+- `check` reports and `fix` applies checker diagnostics, and root project `rasm` runs workspace-wide checkers under both
+- `build` compiles or bundles outputs, and `pack` writes release archives
+- `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
+- `configure` writes CMake preset trees and compile databases, and `analyze` runs Xcode static analysis
+- `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
+- `serve` and `preview` run local servers and DevTools workbenches
+- `upgrade` moves dependency pins and lockfiles forward
+- `clean` removes declared outputs, root `rasm` clears `ARTIFACTS_DIR`, and its `cache` configuration clears `CACHE_DIR` and resets Nx
 
 Root workspace commands:
 - `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)
-- `nx conformance:check` / `nx run rasm:check--conformance` -> checks graph and workspace rules in `tools/conformance/`
-- `nx upgrade` -> updates dependency pins for inferred package and infrastructure targets. Use the Update pins workflow for Forge and Actions
-- `nx clean` / `nx clean -c cache` -> removes outputs, caches, and workspace data
+- `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
+- `nx upgrade` -> moves package and infrastructure pins, and the Update pins workflow moves Forge and Action pins
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release
 - Use `docs/Nx.md` for plugin and `nx.json` rules, and `docs/Workflows.md` for CI, Deploy, Release, and Maintenance workflows
 
@@ -169,73 +164,49 @@ Root workspace commands:
 Suites under `tests/` separate unit and integration suites, end-to-end suites, benchmarks, and harnesses:
 - `tests/{libs,products,tools}/` match source paths for unit and integration suites, omitting nested tool roots and plugin folders
 - `tests/support/<lang>/` holds test and benchmark harnesses, and `tests/e2e/` holds suites against served or installed products
-- Portable projects run on every OS; platform and host limits sit in `metadata.platforms` and `metadata.host` in place of custom tags
+- Portable suites run on every OS, and host limits sit in `metadata.host` in place of custom tags
 - C++ projects expose one configuration per available CMake preset (`nx test <project> -c asan`), defaulting to the first preset with tests
-- Host suites bypass task caches (`cache: false`) and run directly through `test-host`:
-
-| [INDEX] | [SUITE]                           | [NX_COMMAND]                                  |
-| :-----: | :-------------------------------- | :-------------------------------------------- |
-|  [01]   | Blender extension                 | `nx run rasm-extension-tests:test-host`       |
-|  [02]   | Blender extension UI              | `nx run rasm-extension-tests:test-host -c ui` |
-|  [03]   | Blender Darkroom queue            | `nx run rasm-darkroom-tests:test-host`        |
-|  [04]   | RhinoCommon                       | `nx run Rasm.Rhino.Tests:test-host`           |
-|  [05]   | Rasm.Rhino.Modeling               | `nx run Rasm.Rhino.Modeling.Tests:test-host`  |
-|  [06]   | Grasshopper 2                     | `nx run Rasm.Grasshopper.Tests:test-host`     |
-|  [07]   | Arches in Rhino                   | `nx run Arches.Tests:test-host`               |
-|  [08]   | Darkroom in desktop Rhino for Mac | `nx run Darkroom.Installed.Tests:test-host`   |
-|  [09]   | Apple silicon Metal               | `nx run Rasm.Metal.Tests:test-host`           |
+- Host suites bypass task caches and run through `test-host`, which `nx show projects --withTarget=test-host` lists
 
 Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
-- Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `rasm:upgrade--dotnet` moves
+- Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `nx upgrade` moves
+- `Rasm.Metal.Tests` gains `test-host` on Apple silicon with the .NET `macos` workload installed
 - Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Installed.Tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
 - Use `docs/Python.md` for locked pytest environments, Blender profiles, and Python benchmarks
 
 ### [06.1]-[BENCHMARKS]
 
-Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/` and run locally with caching and parallelism disabled:
-
-| [INDEX] | [SUITE]                | [NX_COMMAND]                         | [ARTIFACTS]                                           |
-| :-----: | :--------------------- | :----------------------------------- | :---------------------------------------------------- |
-|  [01]   | Python libraries       | `nx bench rasm-libraries-bench`      | `.artifacts/pytest-benchmark/rasm-libraries-bench/`   |
-|  [02]   | Python imaging         | `nx bench rasm-imaging-bench`        | `.artifacts/pytest-benchmark/rasm-imaging-bench/`     |
-|  [03]   | .NET libraries         | `nx bench Rasm.Libraries.Benchmarks` | `.artifacts/dotnet/bench/Rasm.Libraries.Benchmarks/`  |
-|  [04]   | Blender Darkroom queue | `nx bench rasm-darkroom-bench`       | `.artifacts/bench/blender/rasm-darkroom-bench/bench/` |
-|  [05]   | TypeScript libraries   | `nx bench @rasm/bench-libraries`     | `.artifacts/vitest/@rasm/bench-libraries/bench/`      |
-|  [06]   | Stylelint rules        | `nx bench @rasm/bench-stylelint`     | `.artifacts/vitest/@rasm/bench-stylelint/bench/`      |
-|  [07]   | Nx workspace           | `nx bench @rasm/bench-nx`            | `.artifacts/bench/nx/`                                |
-|  [08]   | Adobe hosts            | `nx bench @rasm/bench-adobe`         | `.artifacts/bench/adobe/`                             |
+Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/`, run locally with caching and parallelism disabled, and `nx show projects --withTarget=bench` lists them.
 
 Runs compare with the committed baseline of their platform and architecture, failing on a regression or a missing benchmark:
 - First runs on a platform and architecture without a baseline record one
 - `-c update` records a new baseline and refuses one looser than `HEAD` without `--forceBaselineReset`
 - `-c smoke` runs each benchmark once without a baseline and takes runner flags after `--`, which compared runs refuse as partial
-- Blender benchmarks write `benchmark.json` into their configured host artifact directory
 
 ## [07]-[DELIVERY]
 
-Products deliver locally through `install` and publicly through `nx release`, `attach`, and `nx-release-publish`:
-- `install` replaces the product in the format its local host loads, through the host package manager where one owns installation
-- `install` stages owned files before swapping them and preserves user data and settings
-- Targets derive every deliverable from built outputs (store screenshots and promo tiles included)
-- `doppler run --config release --command 'nx pack <app>'` signs and notarizes Mac `.dmg` archives when `ASC_API_*` secrets are set
-- Apps declaring `SUFeedURL` publish Sparkle feeds via `nx-release-publish` (`rclone` to Cloudflare R2)
-- Commit scopes name one exact `nx show projects` project or stay omitted so `nx release --skip-publish` versions each `release` project cleanly
-- Release projects stay below `1.0.0`, where `feat` bumps patches and `commit-msg` refuses breaking markers
-- New `release` projects start at `0.1.0` with manual annotated tag `<project>@0.1.0`
-- `nx release <version> --projects=<projects> --skip-publish` promotes exact versions, `1.0.0` included
-- `nx run-many -t attach -c release` creates missing GitHub Releases and uploads archives
-- `nx run-many -t nx-release-publish -c release` uploads to npm, PyPI, NuGet, crates.io, Yak, Chrome Web Store, Blender Extensions, and Sparkle R2
-- `NX_DRY_RUN=true` previews publishing without uploading; first publishes for crates.io, NuGet, npm, or dashboard-only stores run manually once
-- Use `docs/ChromeExtensions.md` for Chrome extension builds, store listings, and publishing
+Run `nx install <project>` to install a local build or start local services. List eligible projects with `nx show projects --withTarget=install`.
+
+- Installers use the host's package manager where supported. File-based reinstalls replace owned copies and remove obsolete files
+- App installs on macOS start bundled LaunchAgents from the installed app and report running apps that need to be reopened
+
+Run `nx deploy <project>` to apply cloud infrastructure or update a Chrome Web Store listing. Use `nx dry-run <project>` to preview. See [Infrastructure](docs/Infrastructure.md) and [Chrome Extensions](docs/ChromeExtensions.md).
+
+Use the [Release workflow](docs/Workflows.md#06-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits.
+
+- New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
+- First publishes to crates.io, NuGet, npm, and dashboard-only stores run once by hand
+- `attach` uploads built files to GitHub Releases. `nx-release-publish` publishes tagged packages, extensions, and Sparkle updates
+- `doppler run --config release --command 'nx pack <app> -c release'` exports a Developer ID `.dmg` and notarizes it with `ASC_API_*` credentials
 
 ## [08]-[MACHINES]
 
-Pulumi manages repository settings, cloud resources, and local containers. Forge manages the NixOS hosts:
-- `nx install @rasm/infra` runs the local container stack `local.rasm.localhost`
-- Project `docker` provisions a local daemon: `docker:serve` leases Colima (`COLIMA_HOME`, `COLIMA_PROFILE`) on macOS or checks Docker Engine on Linux
-- `docker:clean` prunes images and cache, and `nx clean -c cache` deletes the Colima VM
+Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
+- `docker:serve` leases Colima on macOS or checks Docker Engine on Linux
+- On macOS, `nx clean docker` prunes unused images and build cache
+- Use `nx run docker:clean:cache` to delete the workspace Colima VM and its data when no Nx lease is active
 - Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:serve`
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
 - Use `docs/Automation.md` for Rasad and Atelier architecture, and `docs/Icons.md` for iconography standards

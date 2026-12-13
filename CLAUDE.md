@@ -5,7 +5,7 @@
 - Read `docs/FileOrganization.md` for source file sections, member groups, and section dividers
 
 - Every language is functional: pure expression-oriented domain logic over few, rich algebraic types, imperative code at system boundaries alone
-- Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path, and commits hold no breaking marker
+- Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
 - Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
@@ -44,7 +44,6 @@
 - Use `search:code` skill for any fact regarding an external dependency
 
 [CLI_TOOLING]:
-- Use `hk check` and `hk fix` to lint and format changed files, and `nx affected -t <target>` to build, check, and test affected projects
 - Use `xcrun simctl` and `xcresulttool` for simulators and test results
 
 | [INDEX] | [TOOL]      | [GUIDANCE]                                                                                                         |
