@@ -87,6 +87,21 @@
         "smoke": {
             "type": "boolean"
         },
+        "paired": {
+            "type": "boolean",
+            "description": "Alternates merge-base and head rounds in ABBA order and compares the two sides, recording ledger rows and no baseline"
+        },
+        "pairs": {
+            "type": "integer",
+            "maximum": 9007199254740991,
+            "minimum": 5,
+            "description": "Round pairs of a paired run"
+        },
+        "baseRef": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Ref whose merge base with HEAD a paired run measures as its base"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -101,5 +116,5 @@
     },
     "required": ["config", "projects"],
     "additionalProperties": true,
-    "description": "Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, and @rasm/nx/benchmark statistical floor-guard gating"
+    "description": "Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, paired merge-base comparison, and @rasm/nx/benchmark statistical gating"
 }

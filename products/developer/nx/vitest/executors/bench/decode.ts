@@ -34,7 +34,6 @@ const decodeBenchmarks = (testCase: TestCase, artifactMode: boolean): Suite['ben
                                             : {
                                                   ...reported?.metrics,
                                                   latency_ns: { samples: task.latency.samples?.map((ms) => ms * 1e6), unit: 'ns', polarity: 'lower', budget: 'latency' },
-                                                  throughput_ops: { samples: task.throughput.samples, unit: 'ops/s', polarity: 'higher', budget: 'latency' },
                                               },
                                         ...(reported?.digest !== undefined && { digest: reported.digest }),
                                     };

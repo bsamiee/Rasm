@@ -15,7 +15,7 @@
         "bench": {
             "implementation": "./dist/executors/bench/executor#bench",
             "schema": "./executors/bench/schema.json",
-            "description": "Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, and @rasm/nx/benchmark statistical floor-guard gating"
+            "description": "Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, paired merge-base comparison, and @rasm/nx/benchmark statistical gating"
         }
     }
 }

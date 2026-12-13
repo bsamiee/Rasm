@@ -220,6 +220,7 @@ const plugin = Plugin({
                                                                 configurations: {
                                                                     update: { updateBaseline: true },
                                                                     smoke: { smoke: true },
+                                                                    paired: { paired: true },
                                                                 },
                                                                 dependsOn: [...configInput.dependsOn],
                                                                 cache: false,
