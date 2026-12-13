@@ -26,6 +26,7 @@ faer         = { workspace = true }
 ndarray      = { workspace = true, public = true }
 num-complex  = { workspace = true, public = true }
 uom          = { workspace = true, public = true }
+typenum      = { workspace = true, public = true }
 apodize      = { workspace = true }
 biquad       = { workspace = true, public = true }
 ndarray-conv = { workspace = true, public = true }

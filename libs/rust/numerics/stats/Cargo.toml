@@ -27,6 +27,7 @@ derive_more          = { workspace = true }
 datasketches         = { workspace = true, public = true }
 itertools            = { workspace = true }
 serde                = { workspace = true, public = true }
+serde_core           = { workspace = true, public = true }
 serde_with           = { workspace = true }
 nutype               = { workspace = true }
 typed_floats         = { workspace = true, public = true }
@@ -35,6 +36,7 @@ nalgebra             = { workspace = true, public = true }
 num-complex          = { workspace = true }
 num-dual             = { workspace = true }
 rand                 = { workspace = true, public = true }
+rand_core            = { workspace = true, public = true }
 sobol_burley         = { workspace = true }
 statrs               = { workspace = true, public = true }
 rustfft              = { workspace = true }

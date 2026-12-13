@@ -43,7 +43,7 @@ fn butterworth_dc_and_nyquist_limits_follow_pass_type(#[case] pass: Pass, #[case
 
 #[test]
 fn zero_phase_impulse_is_symmetric_and_has_squared_butterworth_response() -> Result<(), SpectraError> {
-    let length = 2049;
+    let length = 2049_usize;
     let midpoint = length / 2;
     let input = series(8000.0, (0..length).map(|index| if index == midpoint { 1.0 } else { 0.0 }))?;
     let stage = Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(1000.0)), order: const { NonZero::new(4).unwrap() } };
@@ -56,7 +56,7 @@ fn zero_phase_impulse_is_symmetric_and_has_squared_butterworth_response() -> Res
     let expected_gain = |frequency: f64| 1.0 / (1.0 + ((PI * frequency / 8000.0).tan() / (PI / 8.0).tan()).powi(8));
     [250.0, 500.0, 1000.0, 1700.0, 2500.0].into_iter().for_each(|frequency| {
         let omega = TAU * frequency / 8000.0;
-        let gain: f64 = zero.samples.iter().enumerate().map(|(index, value)| value * (omega * (index as f64 - midpoint as f64)).cos()).sum();
+        let gain: f64 = zero.samples.iter().enumerate().map(|(index, value)| value * (omega * index.abs_diff(midpoint) as f64).cos()).sum();
         assert_abs_diff_eq!(gain, expected_gain(frequency), epsilon = 1.0e-11);
     });
     Ok(())

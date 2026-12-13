@@ -86,8 +86,8 @@ where G: Network + IntoEdgesDirected {
                 DijkstraEvent::Discover(node, distance) => {
                     let tied = frontier.remove(&node).unwrap_or_default().into_iter().filter(|&(_, arrival, _, _)| arrival <= distance || arrival - distance <= tolerance * distance).collect::<Vec<_>>();
                     match tied.iter().map(|&(_, _, spanned, _)| spanned).reduce(f64::min) {
-                        Some(extent) => {
-                            settled.insert(node, Reached { distance, extent, paths: tied.iter().map(|&(_, _, _, paths)| paths).sum(), predecessors: tied.into_iter().map(|(edge, ..)| edge).collect() });
+                        Some(shortest) => {
+                            settled.insert(node, Reached { distance, extent: shortest, paths: tied.iter().map(|&(_, _, _, paths)| paths).sum(), predecessors: tied.into_iter().map(|(edge, ..)| edge).collect() });
                             Control::<()>::Continue
                         }
                         None if node == source => Control::Continue,
@@ -128,7 +128,7 @@ where
 {
     present(graph, [source]).ok().map_err(NetworkError::Refused).map(|_| {
         astar(graph, source, goal, |edge| cost(edge).get(), |node| estimate(node).get()).and_then(|(distance, nodes)| {
-            nodes.array_windows().map(|&[from, to]| graph.edges(from).filter(|edge| edge.target() == to).min_by_key(|&edge| cost(edge))).try_collect::<Vec<_>>().map(|steps| Route { distance, steps })
+            nodes.array_windows().map(|&[from, to]| graph.edges(from).filter(|edge| edge.target() == to).min_by_key(|&edge| cost(edge))).collect::<Option<Vec<_>>>().map(|steps| Route { distance, steps })
         })
     })
 }
@@ -144,14 +144,13 @@ where G: Network {
         })
         .sorted_by_key(|&(node, ..)| node)
         .collect::<Vec<_>>();
-    let turns = ends
-        .chunk_by(|left, right| left.0 == right.0)
+    ends.chunk_by(|left, right| left.0 == right.0)
         .flat_map(|meeting| {
             meeting.iter().enumerate().flat_map(move |(order, &(node, arrival, from, behind, leaving))| {
                 meeting
                     .iter()
                     .enumerate()
-                    .filter(move |&(other, &(_, departure, _, ahead, _))| behind != ahead && ((graph.is_directed() && (arrival, departure) == (Incoming, Outgoing)) || (!graph.is_directed() && order < other)))
+                    .filter(move |&(other, &(_, departure, _, ahead, _))| behind != ahead && if graph.is_directed() { (arrival, departure) == (Incoming, Outgoing) } else { order < other })
                     .map(move |(_, &(_, _, to, ahead, entering))| {
                         PositiveFinite::new((PI - leaving.angle(&*entering)) / FRAC_PI_2).map(|weight| Element::Edge { source: from, target: to, weight }).map_err(|source| NetworkError::Turn {
                             edges: [behind, ahead],
@@ -161,6 +160,5 @@ where G: Network {
                     })
             })
         })
-        .try_collect::<Vec<_>>()?;
-    Ok(StableGraph::from_elements(graph.edge_references().map(|edge| Element::Node { weight: edge.id() }).chain(turns)))
+        .process_results(|turns| StableGraph::from_elements(graph.edge_references().map(|edge| Element::Node { weight: edge.id() }).chain(turns)))
 }

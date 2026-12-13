@@ -205,7 +205,7 @@ where K: Ord {
                 .enumerate()
                 .cartesian_product(iter::chain(0..half, length - half..length))
                 .map(|((trace, Trace { draws, .. }), draw)| Some(draws[(dimension, draw)]).filter(|value| value.is_finite()).ok_or(StatsError::Draw { trace, dimension, draw }))
-                .try_collect::<Vec<_>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
             let mut ordered = Data::new(values.clone());
             let (rhat, bulk) = split(scores(&mut ordered));
             let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| ordered.quantile(tail));

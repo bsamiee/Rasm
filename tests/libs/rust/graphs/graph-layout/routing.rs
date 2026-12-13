@@ -71,10 +71,12 @@ fn opposite_anchor_ports_are_exact_edge_endpoints() -> Result<(), Failure> {
 fn parallel_and_reversed_edges_fan_symmetrically(#[case] count: usize, #[case] expected: &[f64]) -> Result<(), Failure> {
     let mut graph = graph(2)?;
     let (source, target) = (NodeIndex::new(0), NodeIndex::new(1));
-    graph.extend_with_edges((0..count).map(|index| match index % 2 {
-        0 => (source, target),
-        _ => (target, source),
-    }));
+    (0..count).for_each(|index| {
+        _ = match index % 2 {
+            0 => graph.add_edge(source, target, ()),
+            _ => graph.add_edge(target, source, ()),
+        };
+    });
     let drawing = force::layout(
         &force::Options { control_point_step_size: 30.0.try_into()?, .. },
         &mut NoopWorkControl,
@@ -93,10 +95,7 @@ fn parallel_and_reversed_edges_fan_symmetrically(#[case] count: usize, #[case] e
             [PathEl::MoveTo(_), PathEl::LineTo(_)] => Ok(0.0),
             _ => Err(Failure::Missing(Missing::SegmentedParallelEdge)),
         })
-        .try_collect::<Vec<_>>()?
-        .into_iter()
-        .sorted_by(f64::total_cmp)
-        .collect::<Vec<_>>();
+        .process_results(|offsets| offsets.sorted_by(f64::total_cmp).collect::<Vec<_>>())?;
     assert_eq!(offsets.len(), expected.len(), "one fan offset per parallel edge");
     assert_abs_diff_eq!(offsets.as_slice(), expected, epsilon = 1.0e-6);
     Ok(())

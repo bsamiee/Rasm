@@ -8,7 +8,7 @@ use nonempty_collections::nev;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_dynamic_simulation::ode::{self, Method};
-use rasm_dynamic_simulation::{DynamicsError, Node, Options, Parameter, Quantity, Setting, Stop, parameters, problem, steady};
+use rasm_dynamic_simulation::{DynamicsError, Node, Options, Parameter, Quantity, Setting, parameters, problem, steady};
 use rstest::rstest;
 use uom::si::f64::{Power, TemperatureInterval, ThermodynamicTemperature, Time};
 use uom::si::power::watt;

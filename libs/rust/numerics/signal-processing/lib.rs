@@ -1,10 +1,11 @@
-#![feature(array_try_map, control_flow_into_value, default_field_values, deref_patterns, float_conversions, iterator_try_collect, mut_restriction)]
+#![feature(array_try_map, control_flow_into_value, default_field_values, deref_patterns, float_conversions, mut_restriction)]
 
 use core::fmt;
 use core::num::NonZero;
 use core::range::RangeInclusive;
 
 use biquad::Errors;
+use itertools::Itertools as _;
 use ndarray::Array1;
 use uom::fmt::DisplayStyle::Abbreviation;
 use uom::si::f64::{Frequency, Time};
@@ -99,9 +100,7 @@ pub enum SpectraError {
     Section { stage: usize, f0: Frequency },
     #[error("series holds no energy")]
     Silent,
-    #[error("noise truncation {} is not positive and finite", fmt::from_fn(|formatter| {
-        decay::refused(lundeby).enumerate().try_for_each(|(index, (setting, value, unit))| write!(formatter, "{}{setting} {value} {unit}", if index == 0 { "" } else { ", " }))
-    }))]
+    #[error("noise truncation {} is not positive and finite", decay::refused(lundeby).format_with(", ", |(setting, value, unit), sink| sink(&format_args!("{setting} {value} {unit}"))))]
     Lundeby { lundeby: Lundeby },
     #[error("noise truncation finds no decay above the noise floor at iteration {iteration}")]
     Truncation { iteration: usize },

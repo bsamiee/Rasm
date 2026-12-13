@@ -1,4 +1,4 @@
-#![feature(gen_blocks, integer_casts, iterator_try_collect, mut_restriction)]
+#![feature(gen_blocks, integer_casts, mut_restriction)]
 
 use core::num::NonZero;
 use core::range::RangeInclusive;
@@ -76,7 +76,7 @@ pub enum StatsError {
 }
 
 impl From<StatsError> for NEVec<StatsError> {
-    fn from(error: StatsError) -> Self { Self::new(error) }
+    fn from(value: StatsError) -> Self { Self::new(value) }
 }
 
 impl LogpError for StatsError {

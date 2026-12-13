@@ -256,7 +256,7 @@ pub enum DynamicsError {
 }
 
 impl From<DynamicsError> for NEVec<DynamicsError> {
-    fn from(error: DynamicsError) -> Self { Self::new(error) }
+    fn from(value: DynamicsError) -> Self { Self::new(value) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -249,6 +249,7 @@ num-complex    = "0.4.6"                                                        
 num-dual       = "0.16.0"                                                                                               # Forward-mode automatic differentiation
 num-traits     = "0.2.19"                                                                                               # Checked generic arithmetic and numeric identities
 rand           = { version = "0.10.4", features = ["chacha"] }                                                          # Seeded generators passed into domain functions
+rand_core      = "0.10.1"                                                                                               # Defining crate of rand types public APIs expose, declared direct so public-dependency checking sees a public edge
 rust_decimal   = { version = "1.43.0", features = ["serde-with-str"] }                                                  # Fixed-scale decimals holding money and exact values
 sobol_burley   = "0.5.0"                                                                                                # Owen-scrambled Sobol sequences for low-discrepancy sampling
 statrs         = "0.19.1"                                                                                               # Distributions and descriptive statistics
@@ -277,11 +278,12 @@ nuts-rs    = "0.19.1"                                                           
 
 # --- [GRAPHS]
 
-dugong         = "0.12.1"                                                              # Layered layout of directed graphs with routed edges and clusters
-leiden-rs      = { version = "0.8.1", default-features = false, features = ["rayon"] } # Leiden community detection over a `GraphDataBuilder` graph holding node masses, default `cli` adds clap and `gryf` a second graph library
-manatee        = "0.12.1"                                                              # Force-directed fCoSE layout with constraints
-petgraph       = { version = "0.8.3", features = ["serde-1"] }                         # Graph structures with incremental acyclic order, traversal, ordering, shortest paths, maximum flow, and spanning forests
-rustworkx-core = "0.18.1"                                                              # Keyed topological order, DAG layers, cycle search, simple cycles, pruned Dijkstra visits, eigenvector and Katz centrality, connected components, biconnected blocks, minimum cuts, matchings, and Steiner trees over petgraph
+dugong          = "0.12.1"                                                              # Layered layout of directed graphs with routed edges and clusters
+dugong-graphlib = "0.12.1"                                                              # Defining crate of dugong types public APIs expose, declared direct so public-dependency checking sees a public edge
+leiden-rs       = { version = "0.8.1", default-features = false, features = ["rayon"] } # Leiden community detection over a `GraphDataBuilder` graph holding node masses, default `cli` adds clap and `gryf` a second graph library
+manatee         = "0.12.1"                                                              # Force-directed fCoSE layout with constraints
+petgraph        = { version = "0.8.3", features = ["serde-1"] }                         # Graph structures with incremental acyclic order, traversal, ordering, shortest paths, maximum flow, and spanning forests
+rustworkx-core  = "0.18.1"                                                              # Keyed topological order, DAG layers, cycle search, simple cycles, pruned Dijkstra visits, eigenvector and Katz centrality, connected components, biconnected blocks, minimum cuts, matchings, and Steiner trees over petgraph
 
 # --- [GEOMETRY]
 

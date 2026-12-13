@@ -105,9 +105,9 @@ where
         .map(|_| ())
 }
 
-fn merged(geometry: impl IntoIterator<Item = (&'static str, String)>, attributes: Vec<(Cow<'static, str>, Cow<'_, str>)>) -> Vec<(Cow<'static, str>, Cow<'_, str>)> {
+fn merged<'value>(geometry: impl IntoIterator<Item = (&'static str, String)>, attributes: Vec<(Cow<'static, str>, Cow<'value, str>)>) -> Vec<(Cow<'static, str>, Cow<'value, str>)> {
     let kept = geometry.into_iter().filter(|&(key, _)| attributes.iter().all(|(name, _)| *name != key)).map(|(key, value)| (Cow::Borrowed(key), Cow::Owned(value))).collect::<Vec<_>>();
-    kept.into_iter().chain(attributes).collect()
+    iter::chain(kept, attributes).collect()
 }
 
 fn dot<N, E, Ty>(unit: Length, node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, drawing: &Drawing<N, E, Ty>) -> Result<impl fmt::Display, LayoutError>
@@ -233,7 +233,7 @@ where Ty: EdgeType {
                 (reference, merged(iter::chain(Some((POS, pos)).filter(|(_, pos)| !pos.is_empty()), label.map(|rect| ("lp", coordinates(rect.center())))), given))
             })
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let (_, keyword, connector) = DIRECTEDNESS[usize::from(directed)];
     Ok(fmt::from_fn(move |formatter| {
         writeln!(formatter, "{keyword} {{")?;

@@ -25,10 +25,9 @@ fn confidence_excludes_the_closed_boundary(#[case] value: f64, #[case] expected:
 #[rstest]
 #[case::empty(&[])]
 #[case::single(&[9.0])]
-fn student_interval_refuses_insufficient_observations(#[case] observations: &[f64]) -> Result<(), Failure> {
+fn student_interval_refuses_insufficient_observations(#[case] observations: &[f64]) {
     let moments = observations.iter().copied().collect::<Variance>();
     assert_matches!(interval(&moments, const { OpenUnitInterval::try_new(0.95).ok().unwrap() }), Err(StatsError::Observations { found, .. }) if found == moments.len());
-    Ok(())
 }
 
 #[rstest]
@@ -117,7 +116,7 @@ fn bca_rejects_bias_when_every_resample_falls_on_one_side() -> Result<(), Failur
 }
 
 #[test]
-fn bootstrap_refuses_nonfinite_statistic_estimates() -> Result<(), Failure> {
+fn bootstrap_refuses_nonfinite_statistic_estimates() {
     let result = bootstrap(
         &nev![3, 8, 10].as_nonempty_slice(),
         |_| f64::INFINITY,
@@ -128,7 +127,6 @@ fn bootstrap_refuses_nonfinite_statistic_estimates() -> Result<(), Failure> {
         &mut StdRng::seed_from_u64(22),
     );
     assert_matches!(result, Err(StatsError::Degenerate { found: 12, sample: Sample::Resamples }));
-    Ok(())
 }
 
 #[test]

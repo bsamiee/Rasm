@@ -186,7 +186,7 @@ where I: IntoIterator<Item: Borrow<Stage>> {
             let odd = |order: NonZero<u8>| !order.get().is_multiple_of(2);
             let prototype = |pair: Type<f64>, cutoff: Frequency, order: NonZero<u8>, real: fn(Coefficients<f64>) -> Coefficients<f64>| {
                 let f0 = cutoff.get::<hertz>();
-                poles(order).map(|pole| designed(pair, f0, -0.5 / pole.re, 1.0)).chain(odd(order).then(|| designed(Type::SinglePoleLowPass, f0, 0.5, 1.0).map(real))).try_collect::<Vec<_>>()
+                poles(order).map(|pole| designed(pair, f0, -0.5 / pole.re, 1.0)).chain(odd(order).then(|| designed(Type::SinglePoleLowPass, f0, 0.5, 1.0).map(real))).collect::<Result<Vec<_>, _>>()
             };
             let resonances = |band: Band, order: NonZero<u8>, mapped: fn(Complex<f64>) -> Complex<f64>| {
                 let [low, high] = [band.start, band.last].map(|edge| bilinear * (PI * edge.get::<hertz>() / fs).tan());
@@ -235,7 +235,7 @@ where I: IntoIterator<Item: Borrow<Stage>> {
                     let base = designed(Type::HighPass, low, 0.5, 1.0)?;
                     let rest = iter::once(designed(Type::LowPass, high, 0.5, 1.0))
                         .chain(singles.iter().map(|&pole| designed(Type::SinglePoleLowPass, pole, 0.5, 1.0).map(complement)))
-                        .try_collect::<Vec<_>>()?;
+                        .collect::<Result<Vec<_>, _>>()?;
                     Ok(iter::once(scaled(base, gain(iter::once(&base).chain(&rest), REFERENCE / fs).norm().recip())).chain(rest).collect())
                 }
             }

@@ -201,7 +201,7 @@ where T: Sync {
     let count = values.nrows();
     let lanes = Zip::from(values.columns()).and(factors);
     match average {
-        Average::Mean => lanes.par_map_collect(|lane, &factor| factor * (lane.fold(0.0, |sum, entry| sum.algebraic_add(project(entry))) / count as f64)),
+        Average::Mean => lanes.par_map_collect(|lane, &factor| factor * (lane.fold(0.0_f64, |sum, entry| sum.algebraic_add(project(entry))) / count as f64)),
         Average::Median => {
             let bias = (1..=(count - 1) / 2).map(|term| (term * 2) as f64).map(|even| (even + 1.0).recip() - even.recip()).sum::<f64>() + 1.0;
             let mut powers = Array1::zeros(factors.len());

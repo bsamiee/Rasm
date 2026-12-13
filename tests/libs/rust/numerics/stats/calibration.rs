@@ -111,9 +111,8 @@ fn finite_squares_stay_finite_when_scaled_by_residual_degrees_of_freedom() -> Re
 #[case::bias_above(0.050_001, 0.15, false)]
 #[case::bias_below(-0.050_001, 0.15, false)]
 #[case::scatter_above(0.0, 0.150_001, false)]
-fn ashrae_monthly_thresholds_are_inclusive_and_two_sided(#[case] nmbe: f64, #[case] cv_rmse: f64, #[case] expected: bool) -> Result<(), Failure> {
-    assert_eq!(calibrated(Fit { nmbe, cv_rmse, non_finite: 0 }, as_const!(StrictlyPositiveFinite, 0.05), as_const!(StrictlyPositiveFinite, 0.15)), expected);
-    Ok(())
+fn ashrae_monthly_thresholds_are_inclusive_and_two_sided(#[case] nmbe: f64, #[case] cv_rmse: f64, #[case] expected: bool) {
+    assert_eq!(calibrated(Fit { nmbe, cv_rmse, non_finite: 0 }, as_const!(StrictlyPositiveFinite, 0.05), as_const!(StrictlyPositiveFinite, 0.15)), expected, "NMBE {nmbe}, CV(RMSE) {cv_rmse}");
 }
 
 #[test]

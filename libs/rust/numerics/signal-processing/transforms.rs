@@ -147,12 +147,12 @@ where
 fn checked<A>(dimensions: usize, half: Option<Axis>, axes: impl IntoIterator<Item = Axis>, transform: impl Fn(&mut A, Axis)) -> Result<impl FnOnce(A) -> A, SpectraError> {
     let axes = axes
         .into_iter()
-        .map(|Axis(axis)| match axis {
-            _ if axis >= dimensions => Err(SpectraError::Axis { axis, dimensions }),
-            _ if half == Some(Axis(axis)) => Err(SpectraError::Half { axis }),
-            _ => Ok(Axis(axis)),
+        .map(|axis| match axis {
+            Axis(index) if index >= dimensions => Err(SpectraError::Axis { axis: index, dimensions }),
+            Axis(index) if half == Some(axis) => Err(SpectraError::Half { axis: index }),
+            _ => Ok(axis),
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(move |mut array| {
         axes.iter().for_each(|&axis| transform(&mut array, axis));
         array

@@ -20,12 +20,10 @@ fn dag_ranks_follow_every_arc_in_each_direction(
 ) -> Result<(), TestCaseError> {
     let (count, adjacency) = input;
     let mut graph = graph(count)?;
-    graph.extend_with_edges(
-        (0..count - 1)
-            .flat_map(|source| (source + 1..count).map(move |target| (source, target)))
-            .filter(|&(source, target)| (source == 0 && target == count - 1) || adjacency[source * count + target])
-            .map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target))),
-    );
+    (0..count - 1)
+        .flat_map(|source| (source + 1..count).map(move |target| (source, target)))
+        .filter(|&(source, target)| (source == 0 && target == count - 1) || adjacency[source * count + target])
+        .for_each(|(source, target)| _ = graph.add_edge(NodeIndex::new(source), NodeIndex::new(target), ()));
     let drawing = layered::layout(&layered::Options { rankdir: Some(direction), .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph.clone())?;
     prop_assert_eq!(drawing.graph.node_indices().collect::<Vec<_>>(), graph.node_indices().collect::<Vec<_>>());
     prop_assert_eq!(drawing.graph.edge_indices().collect::<Vec<_>>(), graph.edge_indices().collect::<Vec<_>>());
