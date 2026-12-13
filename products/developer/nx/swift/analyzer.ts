@@ -15,9 +15,7 @@ const SOURCES = '{Package.swift,Package.resolved,Sources/**/*}';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const resolveBinary = Effect.fnUntraced(function* () {
-    const folder = yield* Effect.fromNullishOr(findPackageJSON(import.meta.url)).pipe(
-        Effect.mapBoth({ onSuccess: (manifest) => join(dirname(manifest), 'analyzer'), onFailure: () => new Cause.NoSuchElementError('nx-swift-analyzer absent') }),
-    );
+    const folder = yield* Effect.fromNullishOr(findPackageJSON(import.meta.url)).pipe(Effect.mapBoth({ onSuccess: (manifest) => join(dirname(manifest), 'analyzer'), onFailure: () => new Cause.NoSuchElementError('nx-swift-analyzer absent') }));
     const fs = yield* FileSystem.FileSystem;
     const binary = join(SwiftPackage.products(join(folder, '.build'), 'Release'), 'nx-swift-analyzer');
     const editable = yield* fs.exists(join(folder, 'Package.swift'));

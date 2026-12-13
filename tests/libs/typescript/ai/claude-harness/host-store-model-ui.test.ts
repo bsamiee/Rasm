@@ -115,6 +115,7 @@ describe('Model', () => {
         { text: '{"colors":[{"name":"blue"}]}', applied: true },
         { text: '\n```json\n{"colors":[{"name":"blue"}]}\n```\n', applied: false },
         { text: 'The selected value is:\n```json\n{"colors":[{"name":"blue"}]}\n```\nDone.', applied: false },
+        { text: '```json\r\n{"colors":[{"name":"blue"}]}\r\n```\nNotes:\n```text\nDraft\n```', applied: false },
     ])('decodes plain and unapplied fenced JSON: $text', ({ text, applied }) =>
         Effect.gen(function* () {
             const requests = MutableRef.make(Chunk.empty<unknown>());

@@ -81,7 +81,9 @@
                 "dependsOn": [
                     "...",
                     {
-                        "projects": ["NxSwift"],
+                        "projects": [
+                            "NxSwift"
+                        ],
                         "target": "build"
                     }
                 ]

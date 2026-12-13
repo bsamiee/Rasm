@@ -158,12 +158,11 @@ internal static class Filters {
             lanczos: static state => state.Target.Scope.Encode(state.Target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Clamp, static d => new MPSImageLanczosScale(d)), state.Target.Source, state.Target.Destination));
 
     private static IO<Unit> Warp(Target target, PixelExtent extent, Sampling sampling)
-        => target.Dispatch(
-            ShaderCalls.Warped(new PixelPass.Warped(
+        => IO.lift(ShaderCalls.Warped(new PixelPass.Warped(
                 new PixelPass.Frame(),
                 [new WarpSample(
-                    new CoordinateMap.Planar(Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), sampling, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)])),
-            [target.Source]);
+                    new CoordinateMap.Planar(Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), sampling, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)])))
+            .Bind(dispatch => target.Dispatch(dispatch, [target.Source]));
 
     // --- [GLARE]
 

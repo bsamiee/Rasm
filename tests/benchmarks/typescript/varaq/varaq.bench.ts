@@ -38,7 +38,6 @@ const LOOKUPS = [
 
 const tab = (fields: Pick<Tab, 'id' | 'index' | 'title' | 'url' | 'lastAccessed'> & Partial<Omit<Tab, 'host' | 'path'>>) => Rank.Tab.make({ ...TAB_DEFAULTS, ...fields, ...Rank.parseUrl(fields.url) });
 
-
 const recency = (entry: Tab) => [entry.id === HOST_TAB_ID, VISITS[`${entry.id}`] ?? 0, entry.lastAccessed, entry.id] as const;
 
 const scored = (results: readonly ReturnType<typeof Rank.query>[]) => Array.map(results, (hits) => Array.map(hits, ({ entry, score }) => [Rank.entryKey(entry), score] as const));

@@ -1,42 +1,11 @@
 {
-    "targets": [
-        "build",
-        "check",
-        "test"
-    ],
-    "root": [
-        "check--typescript"
-    ],
+    "targets": ["build", "check", "test"],
+    "root": ["check--typescript"],
     "require": {
-        "technologies": [
-            "typescript",
-            "vite",
-            "vitest",
-            "chrome",
-            "uxp",
-            "pulumi",
-            "docker",
-            "cloudflare",
-            "npm"
-        ]
+        "technologies": ["typescript", "vite", "vitest", "chrome", "uxp", "pulumi", "docker", "cloudflare", "npm"]
     },
     "reject": {
-        "technologies": [
-            "rust",
-            "python",
-            "blender",
-            "dotnet",
-            "cpp",
-            "unreal",
-            "playwright",
-            "webdriverio",
-            "webdriver"
-        ],
-        "root": [
-            "tests/products/developer/nx/dotnet",
-            "tests/products/developer/nx/cpp",
-            "tests/products/developer/nx/python",
-            "tests/products/developer/nx/rust"
-        ]
+        "technologies": ["rust", "python", "blender", "dotnet", "cpp", "unreal", "playwright", "webdriverio", "webdriver"],
+        "root": ["tests/products/developer/nx/dotnet", "tests/products/developer/nx/cpp", "tests/products/developer/nx/python", "tests/products/developer/nx/rust"]
     }
 }

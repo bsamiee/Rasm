@@ -100,7 +100,17 @@ const overrides = Record.toEntries(Array.groupBy(sheets, (file) => Option.getOrE
 
 const stylelintConfig: Config = {
     extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', taraz],
-    plugins: ['stylelint-use-nesting', 'stylelint-order', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-plugin-defensive-css', 'stylelint-high-performance-animation', 'stylelint-gamut', '@double-great/stylelint-a11y', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', '@csstools/stylelint-no-invalid-at-import-rules-when-bundling'],
+    plugins: [
+        'stylelint-use-nesting',
+        'stylelint-order',
+        'stylelint-declaration-block-no-ignored-properties',
+        'stylelint-plugin-defensive-css',
+        'stylelint-high-performance-animation',
+        'stylelint-gamut',
+        '@double-great/stylelint-a11y',
+        '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown',
+        '@csstools/stylelint-no-invalid-at-import-rules-when-bundling',
+    ],
     ignoreDisables: true,
     ignoreFiles: IGNORE_FILES,
     languageOptions: {

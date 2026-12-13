@@ -3,7 +3,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { createTestKeymap } from '@opentui/keymap/testing';
 import { TuiHarness } from '@rasm/tui/harness';
 import { KeyMap } from '@rasm/tui/keymap';
-import { Effect, Option, Schema } from 'effect';
+import { Context, Effect, Layer, Option, Schema } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Locator } from 'effect/ui/testing';
 import { vi } from 'vitest';
@@ -24,13 +24,14 @@ const Counter = OpenTui.component({ name: 'KeyCounter', model: Schema.Int, messa
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const setup = Effect.fnUntraced(function* () {
+    const context = yield* Layer.build(AtomRegistry.layer);
+    const registry = Context.get(context, AtomRegistry.AtomRegistry);
     const { keymap, host } = yield* Effect.acquireRelease(
         Effect.sync(() => createTestKeymap({ defaultKeys: true, metadata: { primaryModifier: 'ctrl' } })),
         (opened) => Effect.sync(() => opened.cleanup()),
     );
     const typing = Atom.make(false);
-    const registry = yield* AtomRegistry.AtomRegistry;
-    const keys = yield* KeyMap.make({ keymap, typing: { get: () => registry.get(typing), subscribe: (change) => registry.subscribe(typing, change) } });
+    const keys = yield* KeyMap.make({ keymap, typing: { get: () => registry.get(typing), subscribe: (change) => registry.subscribe(typing, change) } }).pipe(Effect.provideContext(context));
     return {
         keys,
         host,
@@ -42,7 +43,7 @@ const setup = Effect.fnUntraced(function* () {
                 (detach) => Effect.sync(detach),
             ),
     };
-}, Effect.provide(AtomRegistry.layer));
+});
 
 const binding = (key: string, run: () => boolean, desc?: string) => ({ keys: [key], desc, command: Option.none(), run });
 

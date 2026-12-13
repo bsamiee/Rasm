@@ -145,7 +145,8 @@ describe('@rasm/nx-blender:pack', () => {
             .install(PLUGIN_MANIFEST)
             .write({
                 '.gitignore': 'node_modules\n.bin\n.artifacts\nuv-calls.log\n',
-                'environment/pyproject.toml': '[project]\nname = "blender-workspace"\nversion = "0.1.0"\n[tool.uv]\nconstraint-dependencies = ["host-library==2.0.0"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == \'linux\' and platform_machine == \'x86_64\'", "sys_platform == \'darwin\' and platform_machine == \'arm64\'"]\n[tool.uv.workspace]\nmembers = ["../tools"]\n',
+                'environment/pyproject.toml':
+                    '[project]\nname = "blender-workspace"\nversion = "0.1.0"\n[tool.uv]\nconstraint-dependencies = ["host-library==2.0.0"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == \'linux\' and platform_machine == \'x86_64\'", "sys_platform == \'darwin\' and platform_machine == \'arm64\'"]\n[tool.uv.workspace]\nmembers = ["../tools"]\n',
                 'environment/uv.lock': [
                     'version = 1',
                     'required-markers = [',

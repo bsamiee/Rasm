@@ -70,7 +70,9 @@
                 "dependsOn": [
                     "...",
                     {
-                        "projects": ["MsbuildAnalyzer"],
+                        "projects": [
+                            "MsbuildAnalyzer"
+                        ],
                         "target": "build"
                     }
                 ]

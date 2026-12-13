@@ -136,14 +136,14 @@ extension ProcessInstance {
 
     // --- [SPAWNING]
 
-    @discardableResult public static func spawn(executable: FilePath, arguments: [String] = [], options: SpawnOptions) throws(ProcessError) -> Self {
+    @discardableResult public static func spawn(executable: FilePath, options: SpawnOptions, arguments: [String] = []) throws(ProcessError) -> Self {
         try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try spawnPOSIX(executable: executable, arguments: arguments, options: options) }
     }
 
     @discardableResult public static func spawn(
         executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false
     ) throws(ProcessError) -> Self {
-        try spawn(executable: executable, arguments: arguments, options: SpawnOptions(environment: environment, workingDirectory: workingDirectory, createSession: createSession))
+        try spawn(executable: executable, options: SpawnOptions(environment: environment, workingDirectory: workingDirectory, createSession: createSession), arguments: arguments)
     }
 
     private static func spawnPOSIX(executable: FilePath, arguments: [String], options: SpawnOptions) throws(Errno) -> Self {
@@ -196,7 +196,7 @@ extension ProcessInstance {
                 return (waited, errno)
             }.first { waited, code in waited != -1 || code != EINTR }
             switch outcome {
-            case (pid, _)?, (-1, ECHILD)?: source?.cancel()
+            case .some((pid, _)), .some((-1, ECHILD)): source?.cancel()
             default: ()
             }
         }

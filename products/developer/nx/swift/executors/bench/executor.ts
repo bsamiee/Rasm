@@ -41,7 +41,7 @@ const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly u
     retainReleaseDelta: { name: 'retain_release_delta', budget: 'zero-tolerance', modes: ['counted'] },
     instructions: { name: 'instructions', budget: 'instructions', modes: ['instructions'] },
 };
-const REQUIRED = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap(({ name, modes }) => modes.includes(mode) ? [name] : []));
+const REQUIRED = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap(({ name, modes }) => (modes.includes(mode) ? [name] : [])));
 
 // --- [MODELS] --------------------------------------------------------------------------
 

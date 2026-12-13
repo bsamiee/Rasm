@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { env, execPath, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import type { Suite } from '@rasm/nx/benchmark/suite';
 import { Hyperfine } from '@rasm/nx/benchmark/hyperfine';
+import type { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';

@@ -23,7 +23,11 @@ const SCHEMES = {
             Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519)),
             ({ privateKey, publicKey }) => Effect.all({ signing: scheme.loadKey({ keyid: 'deploy', key: privateKey }), verifying: scheme.loadKey({ keyid: 'deploy', key: publicKey }) }),
         ),
-    'hmac-sha256': (scheme: MessageSignature) => Mac.key(Mac.hmacSha256, encoder.encode('rfc9421-shared-secret-of-the-deploy-hook')).pipe(Effect.flatMap((key) => scheme.loadKey({ keyid: 'deploy', key })), Effect.map((key) => ({ signing: key, verifying: key }))),
+    'hmac-sha256': (scheme: MessageSignature) =>
+        Mac.key(Mac.hmacSha256, encoder.encode('rfc9421-shared-secret-of-the-deploy-hook')).pipe(
+            Effect.flatMap((key) => scheme.loadKey({ keyid: 'deploy', key })),
+            Effect.map((key) => ({ signing: key, verifying: key })),
+        ),
 } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -54,7 +58,10 @@ describe('@rasm/http', () => {
                             work: () => run(scheme.verify([verifying], incoming, TOLERANCE)),
                             validate: ({ label, components }) => {
                                 assert.strictEqual(label, 'sig1');
-                                assert.includeMembers(components.map(({ name }) => name), [...COMPONENTS, 'content-digest']);
+                                assert.includeMembers(
+                                    components.map(({ name }) => name),
+                                    [...COMPONENTS, 'content-digest'],
+                                );
                             },
                             fingerprint: ({ label, components }) => [label, components],
                         }),

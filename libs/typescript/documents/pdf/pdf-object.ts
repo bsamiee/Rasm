@@ -22,10 +22,7 @@ const present = (value: PDFObject): Option.Option<PDFObject> => Option.liftPredi
 const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.empty()): readonly (readonly [number, PDFObject])[] => {
     const visited = node.isIndirect() ? HashSet.add(seen, node.asIndirect()) : seen;
     return node.isDictionary()
-        ? [
-              ...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, value]) => (key.isInteger() && value !== undefined ? [[key.asNumber(), value] as const] : [])),
-              ...elements(node.get('Kids')).flatMap((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect()) ? numberTree(kid, visited) : [])),
-          ]
+        ? [...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, value]) => (key.isInteger() && value !== undefined ? [[key.asNumber(), value] as const] : [])), ...elements(node.get('Kids')).flatMap((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect()) ? numberTree(kid, visited) : []))]
         : [];
 };
 

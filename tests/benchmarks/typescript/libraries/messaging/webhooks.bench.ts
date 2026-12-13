@@ -33,7 +33,11 @@ describe('@rasm/webhooks', () => {
                 const pair = yield* keys;
                 return {
                     receiver: yield* Receiver.make({ endpoint: Endpoint.make({ protocol: Scheme.standard, payload: Delivery, tolerance: Duration.hours(1), maxBodySize: ByteSize.mebibytes(2) }), secrets: [pair.verifying] }),
-                    signing: yield* Effect.filterOrFail(Scheme.standard.loadKey(pair.signing), (key) => key._tag === 'Signing', () => new Cause.IllegalArgumentError('Expected a signing key')),
+                    signing: yield* Effect.filterOrFail(
+                        Scheme.standard.loadKey(pair.signing),
+                        (key) => key._tag === 'Signing',
+                        () => new Cause.IllegalArgumentError('Expected a signing key'),
+                    ),
                 };
             }).pipe(Effect.provide(context));
             const rows = yield* Effect.forEach(SIZES, (size) =>

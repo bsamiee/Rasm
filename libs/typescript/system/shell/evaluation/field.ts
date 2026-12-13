@@ -166,7 +166,9 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             ? Option.some(
                   paths
                       ? Matching.Paths({
-                            glob: Option.map(pattern, (text) => Glob.make(zsh || !options.globstar ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsu, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text, { dot: options.dotglob })),
+                            glob: Option.map(pattern, (text) =>
+                                Glob.make(zsh || !options.globstar ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsu, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text, { dot: options.dotglob }),
+                            ),
                             unmatched,
                         })
                       : Matching.Strings({ glob: Option.map(pattern, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) }),

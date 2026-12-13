@@ -323,7 +323,13 @@ const CASES: Record.ReadonlyRecord<
         invalid: [
             { code: `const a = 1;\nexport const b = 2;\nexport { a };`, errors: [['second', 3]] },
             { code: `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {}\nexport class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`, errors: [['second', 2]] },
-            { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const local = Layer.succeed(Cache, store);\nexport const shared = local;`, errors: [['second', 2], ['second', 3]] },
+            {
+                code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const local = Layer.succeed(Cache, store);\nexport const shared = local;`,
+                errors: [
+                    ['second', 2],
+                    ['second', 3],
+                ],
+            },
             { code: `export const entry = make();\nexport default entry;`, errors: [['second', 2]] },
         ],
     },
@@ -458,7 +464,12 @@ const CASES: Record.ReadonlyRecord<
             },
             {
                 code: `import { Duration, Effect, Schedule, Stream } from 'effect';\nconst continuous = Schedule.forever;\nconst schedule = continuous;\nStream.runCollect(Stream.fromSchedule(schedule));\nStream.succeed(1).pipe(Stream.map(read), Stream.forever, Stream.runCollect);\nEffect.timeout(Duration.infinity)(Stream.runCollect(Stream.tick(0)));\nEffect.race(Stream.runCollect(Stream.tick(0)), Effect.never);`,
-                errors: [['unbounded', 4], ['unbounded', 5], ['unbounded', 6], ['unbounded', 7]],
+                errors: [
+                    ['unbounded', 4],
+                    ['unbounded', 5],
+                    ['unbounded', 6],
+                    ['unbounded', 7],
+                ],
             },
         ],
     },
@@ -522,7 +533,10 @@ const CASES: Record.ReadonlyRecord<
             },
             {
                 code: `import { Effect, Schedule } from 'effect';\nconst attempts = [Schedule.recurs(Infinity), Schedule.once] as const;\nEffect.retry(work, Schedule.min(attempts));\nEffect.retry(work, Schedule.concat(Schedule.once, Schedule.recurs(Infinity)));`,
-                errors: [['ineffective', 3], ['ineffective', 4]],
+                errors: [
+                    ['ineffective', 3],
+                    ['ineffective', 4],
+                ],
             },
         ],
     },
@@ -669,7 +683,12 @@ const CASES: Record.ReadonlyRecord<
             },
             {
                 code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: null }));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: AbortSignal.timeout(5_000) }); }).pipe(Effect.timeout(100));\nEffect.promise((signal = fallback) => { const current = signal; const owner = current; return fetch('https://example.test', { signal: owner }); });\nconst short = Effect.timeout(10);\nshort(Effect.promise(() => fetch('https://example.test')));`,
-                errors: [['dropped', 2], ['timeout', 3], ['defaulted', 4], ['timeout', 6]],
+                errors: [
+                    ['dropped', 2],
+                    ['timeout', 3],
+                    ['defaulted', 4],
+                    ['timeout', 6],
+                ],
             },
         ],
     },

@@ -334,11 +334,10 @@ internal static class Statistics {
         Projection.Equirectangular panorama = new(target.Extent);
         return (
             from view in target.Scope.Scratch(latLong.Lens.Extent)
-            from warped in target.Scope.Dispatch(
-                ShaderCalls.Warped(new PixelPass.Warped(
-                    new PixelPass.Frame(),
-                    [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, Sampling.Nearest, panorama.Wrap), Vector4.One)])),
-                view, [target.Source])
+            from warp in IO.lift(ShaderCalls.Warped(new PixelPass.Warped(
+                new PixelPass.Frame(),
+                [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, Sampling.Nearest, panorama.Wrap), Vector4.One)])))
+            from warped in target.Scope.Dispatch(warp, view, [target.Source])
             from sampled in target.Dispatch(dispatch, [view])
             select sampled).Bracket();
     }

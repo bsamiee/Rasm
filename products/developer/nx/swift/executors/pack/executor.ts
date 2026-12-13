@@ -52,9 +52,7 @@ const pack = executor(
                   const generated = join(staging, 'ExportOptions.plist');
                   const submitArgs = yield* release
                       ? Option.all(credentials).pipe(
-                            Option.map(({ ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID }) =>
-                                Effect.as(fs.writeFileString(keyPath, ASC_API_KEY_P8, { mode: 0o600 }), ['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', ASC_API_KEY_ID, '--issuer', ASC_API_ISSUER_ID] as const),
-                            ),
+                            Option.map(({ ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID }) => Effect.as(fs.writeFileString(keyPath, ASC_API_KEY_P8, { mode: 0o600 }), ['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', ASC_API_KEY_ID, '--issuer', ASC_API_ISSUER_ID] as const)),
                             Effect.transposeOption,
                         )
                       : Effect.succeedNone;

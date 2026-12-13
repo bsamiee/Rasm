@@ -86,7 +86,7 @@ const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.ma
     const scope = yield* Effect.scope;
     return {
         open: Effect.fn('DocumentWorker.open')(
-            function* (source: typeof Opening.Type['source'], password?: string) {
+            function* (source: (typeof Opening.Type)['source'], password?: string) {
                 const client = yield* Pool.get(pool);
                 const { id, pages } = yield* Effect.acquireRelease(client.Open({ source, password }), ({ id: opened }) => Effect.ignore(client.Close({ id: opened })));
                 return {

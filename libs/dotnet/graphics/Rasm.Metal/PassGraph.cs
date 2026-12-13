@@ -166,19 +166,9 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
             image: static (graph, image) => graph.Digest(new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply())),
             data: static (graph, data) => graph.Lower(data, new Work.Data(data.Source)),
             point: static (graph, point) => ColorSteps(point.Transform, point.Input) switch { [] => graph.Digest(point.Input), var steps => graph.Lower(point, new Work.FusedChain(point.Input, steps)) },
-            positional: static (graph, positional) => positional.Operation.SwitchPartially<(PassGraph Graph, PixelPass.Positional Positional), Fin<UInt128>>(
-                (graph, positional),
-                @default: static (state, operation) => state.Graph.Lower(state.Positional, new Work.FusedChain(state.Positional.Input, [ShaderCalls.Positional(operation)])),
-                unpremultiply: static (state, unpremultiply) =>
-                    state.Graph.Digest(state.Positional.Input).Bind(input =>
-                        state.Graph._lowered[input].Work is Work.FusedChain { Steps: [var only] } chain && only == ShaderCalls.Premultiply
-                            ? state.Graph.Digest(chain.Source)
-                            : state.Graph.Lower(state.Positional, new Work.FusedChain(state.Positional.Input, [ShaderCalls.Positional(unpremultiply)]))),
-                edgeSource: static (state, edgeSource) => edgeSource.Source is EdgeSource.Color
-                    ? state.Graph.Digest(state.Positional.Input)
-                    : state.Graph.Lower(state.Positional, new Work.FusedChain(state.Positional.Input, [ShaderCalls.Positional(edgeSource)]))),
+            positional: static (graph, positional) => graph.Positioned(positional),
             filtered: static (graph, filtered) => graph.Lower(filtered, new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter))),
-            warped: static (graph, warped) => graph.Lower(warped, new Work.Kernel(ShaderCalls.Warped(warped), [warped.Input])),
+            warped: static (graph, warped) => ShaderCalls.Warped(warped).Bind(dispatch => graph.Lower(warped, new Work.Kernel(dispatch, [warped.Input]))),
             generated: static (graph, generated) => ShaderCalls.Generated(generated).Bind(work => graph.Lower(generated, work)),
             convolved: static (graph, convolved) => graph.Lower(convolved, new Work.Convolved(convolved)),
             composited: static (graph, composited) => graph.Lower(composited, new Work.Kernel(ShaderCalls.Composited(composited), [composited.Backdrop, composited.Layer])),
@@ -210,6 +200,16 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
             denoised: static (graph, denoised) => graph.Lower(denoised, new Work.Denoised(denoised)),
             upscaled: static (graph, upscaled) => graph.Lower(upscaled, new Work.Upscaled(upscaled)),
             kernel: static (graph, kernel) => graph.Lower(kernel, ShaderCalls.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) }));
+
+    private Fin<UInt128> Positioned(PixelPass.Positional pass) {
+        Fin<UInt128> Dispatch() => ShaderCalls.Positional(pass.Operation).Bind(step => Lower(pass, new Work.FusedChain(pass.Input, [step])));
+        return pass.Operation switch {
+            PositionalOperation.EdgeSource { Source: EdgeSource.Color } => Digest(pass.Input),
+            PositionalOperation.Unpremultiply => Digest(pass.Input).Bind(input =>
+                _lowered[input].Work is Work.FusedChain { Steps: [var only] } chain && only == ShaderCalls.Premultiply ? Digest(chain.Source) : Dispatch()),
+            _ => Dispatch(),
+        };
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

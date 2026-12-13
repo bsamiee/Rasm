@@ -58,29 +58,26 @@ const REPORTS = {
             const style = display.findLast(({ important }) => important) ?? display.at(-1);
             return declarations.length < 2 || Selector.nodes(ast).some((node) => selectorParser.isPseudo(node) && INTERACTIVE_PSEUDOS.has(node.value.toLowerCase()))
                 ? []
-                : [{
-                      rule,
-                      variant,
-                      signature: {
-                          declarations: declarations.map(({ prop, important }) => [prop.toLowerCase(), important === true] as const),
-                          display: style === undefined ? undefined : Value.text(Value.of(style)).toLowerCase(),
+                : [
+                      {
+                          rule,
+                          variant,
+                          signature: {
+                              declarations: declarations.map(({ prop, important }) => [prop.toLowerCase(), important === true] as const),
+                              display: style === undefined ? undefined : Value.text(Value.of(style)).toLowerCase(),
+                          },
                       },
-                  }];
+                  ];
         });
         return Array.match(candidates, {
             onEmpty: Array.empty,
             onNonEmpty: ([first]) =>
-                Array.fromIterable(
-                    HashMap.values(candidates.reduce(
-                        (groups, candidate) => HashMap.modifyAt(groups, candidate.signature, (held) =>
-                            Option.some(Chunk.append(Option.getOrElse(held, Chunk.empty<typeof first>), candidate)),
-                        ),
-                        HashMap.empty<typeof first.signature, Chunk.Chunk<typeof first>>(),
-                    )),
-                ).flatMap((group) => {
-                    const variants = new Set(Iterator.from(group).map(({ variant }) => variant)).size;
-                    return variants < 2 ? [] : Option.toArray(Chunk.head(group)).map(({ rule }) => ({ node: rule, message: 'attribute' as const, args: [variants, family] as const }));
-                }),
+                Array.fromIterable(HashMap.values(candidates.reduce((groups, candidate) => HashMap.modifyAt(groups, candidate.signature, (held) => Option.some(Chunk.append(Option.getOrElse(held, Chunk.empty<typeof first>), candidate))), HashMap.empty<typeof first.signature, Chunk.Chunk<typeof first>>()))).flatMap(
+                    (group) => {
+                        const variants = new Set(Iterator.from(group).map(({ variant }) => variant)).size;
+                        return variants < 2 ? [] : Option.toArray(Chunk.head(group)).map(({ rule }) => ({ node: rule, message: 'attribute' as const, args: [variants, family] as const }));
+                    },
+                ),
         });
     },
     number: (family: string, members: readonly Member[], { minRun }: Options) =>
@@ -148,7 +145,7 @@ const noVariantLadder = LintRule.make({
             .flatMap(([family, members]) =>
                 Array.match(members, {
                     onEmpty: Array.empty,
-                    onNonEmpty: ([{ variant }]) => typeof variant === 'number' ? REPORTS.number(family, members, options).toArray() : REPORTS.string(family, members),
+                    onNonEmpty: ([{ variant }]) => (typeof variant === 'number' ? REPORTS.number(family, members, options).toArray() : REPORTS.string(family, members)),
                 }),
             ),
 });

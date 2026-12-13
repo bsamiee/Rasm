@@ -123,26 +123,33 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind
             Effect.map((name) => Record.set(indexed, name, entry)),
         ),
     );
-const restoreModules = Effect.fnUntraced(function* ({ accountId, workerId, versionId, names, directory }: { readonly accountId: string; readonly workerId: string; readonly versionId: string; readonly names: ReadonlySet<string>; readonly directory: string }) {
-    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const modules = yield* HttpClientRequest.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/workers/${workerId}/versions/${versionId}`).pipe(
-        HttpClientRequest.setUrlParam('include', 'modules'),
-        HttpClientRequest.bearerToken(yield* Config.Redacted('CLOUDFLARE_API_TOKEN')),
-        HttpClient.execute,
-        Effect.flatMap(
-            HttpClientResponse.matchStatus({
-                404: () => Effect.succeed([]),
-                orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(readVersionModules), Effect.map(({ result }) => result.modules)),
-            }),
-        ),
-        Effect.provide(FetchHttpClient.layer),
-    );
-    return yield* Effect.forEach(
-        modules.filter(({ name }) => names.has(name)),
-        ({ name, content_base64 }) => fs.makeDirectory(path.dirname(path.join(directory, name)), { recursive: true }).pipe(Effect.andThen(fs.writeFile(path.join(directory, name), content_base64)), Effect.as(name)),
-        { concurrency: 'unbounded' },
-    ).pipe(Effect.map((restored): ReadonlySet<string> => new Set(restored)));
-}, Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, 'workers.versions.modules')));
+const restoreModules = Effect.fnUntraced(
+    function* ({ accountId, workerId, versionId, names, directory }: { readonly accountId: string; readonly workerId: string; readonly versionId: string; readonly names: ReadonlySet<string>; readonly directory: string }) {
+        const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
+        const modules = yield* HttpClientRequest.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/workers/${workerId}/versions/${versionId}`).pipe(
+            HttpClientRequest.setUrlParam('include', 'modules'),
+            HttpClientRequest.bearerToken(yield* Config.Redacted('CLOUDFLARE_API_TOKEN')),
+            HttpClient.execute,
+            Effect.flatMap(
+                HttpClientResponse.matchStatus({
+                    404: () => Effect.succeed([]),
+                    orElse: flow(
+                        HttpClientResponse.filterStatusOk,
+                        Effect.flatMap(readVersionModules),
+                        Effect.map(({ result }) => result.modules),
+                    ),
+                }),
+            ),
+            Effect.provide(FetchHttpClient.layer),
+        );
+        return yield* Effect.forEach(
+            modules.filter(({ name }) => names.has(name)),
+            ({ name, content_base64 }) => fs.makeDirectory(path.dirname(path.join(directory, name)), { recursive: true }).pipe(Effect.andThen(fs.writeFile(path.join(directory, name), content_base64)), Effect.as(name)),
+            { concurrency: 'unbounded' },
+        ).pipe(Effect.map((restored): ReadonlySet<string> => new Set(restored)));
+    },
+    Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, 'workers.versions.modules')),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -273,10 +280,12 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                     ...(UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], source: path.join(bundle, module) }))) ?? []),
                     ...headers.map((source) => ({ name: App.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, source })),
                 ];
-                yield* fs.remove(staged.modules, { recursive: true, force: true }).pipe(
-                    Effect.andThen(Effect.forEach(modules, ({ name, source }) => fs.makeDirectory(path.dirname(path.join(staged.modules, name)), { recursive: true }).pipe(Effect.andThen(fs.copyFile(source, path.join(staged.modules, name)))), { discard: true })),
-                    Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.modules)),
-                );
+                yield* fs
+                    .remove(staged.modules, { recursive: true, force: true })
+                    .pipe(
+                        Effect.andThen(Effect.forEach(modules, ({ name, source }) => fs.makeDirectory(path.dirname(path.join(staged.modules, name)), { recursive: true }).pipe(Effect.andThen(fs.copyFile(source, path.join(staged.modules, name)))), { discard: true })),
+                        Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.modules)),
+                    );
                 const migrate = Effect.fnUntraced(function* ([prior, ...descendants]: readonly Record.ReadonlyRecord<string, unknown>[]) {
                     const version = yield* decodePriorVersion(prior).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `${workerName}.state`)));
                     const absent = yield* Effect.filter(version.inputs.modules ?? [], ({ name, contentFile }) => (contentFile === undefined ? Effect.succeed(false) : Effect.map(fs.exists(path.join(staged.modules, name)), (exists) => !exists))).pipe(

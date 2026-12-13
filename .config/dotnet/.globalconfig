@@ -124,6 +124,7 @@ dotnet_diagnostic.MA0136.severity = none # `.editorconfig` fixes raw string line
 dotnet_diagnostic.MA0168.severity = none # HyperJet passes non-`readonly` `Vector3D<T>` values with `in`
 dotnet_diagnostic.MA0174.severity = none # `all-errors` enables `MA0175`, which omits `class` in record declarations
 dotnet_diagnostic.MA0181.severity = none # Meziantou disables the cast rule by default
+dotnet_diagnostic.MA0211.severity = none # `MA0177` keeps single-line XML inline and preserves multi-line content
 
 # `all-errors` enables both opposing task rules. The `FixAllProvider.Create` callback returns its task directly
 dotnet_diagnostic.MA0214.severity = none
@@ -169,13 +170,11 @@ dotnet_diagnostic.RCS1238.severity = none # Nested ?: chains are the expression 
 dotnet_diagnostic.RCS1241.severity = none # Non-generic `IComparable` adds a member to the public API
 dotnet_diagnostic.RCS1248.severity = error
 dotnet_diagnostic.RCS1252.severity = error
-dotnet_diagnostic.RCS1253.severity = error
 dotnet_diagnostic.ROS0003.severity = error
 
 # --- [OPTIONS]
 
 roslynator_array_creation_type_style = implicit
-roslynator_doc_comment_summary_style = single_line
 roslynator_empty_string_style = literal
 roslynator_enum_flag_value_style = shift_operator
 roslynator_infinite_loop_style = while

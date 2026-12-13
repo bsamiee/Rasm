@@ -51,7 +51,7 @@ public struct OptionSetMacro: MemberMacro, ExtensionMacro, Sendable {
 
     public static func expansion(
         of _: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax], in _: some MacroExpansionContext
-    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
+    ) -> [ExtensionDeclSyntax] {
         let qualified = protocols.compactMap(nominalName).map { TypeSyntax("Swift::\(raw: $0)") }
         return declaration.is(StructDeclSyntax.self) && !qualified.isEmpty ? [extensionDeclaration(of: type, conformingTo: qualified) {}] : []
     }

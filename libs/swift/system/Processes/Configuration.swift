@@ -23,19 +23,20 @@ extension Configuration {
 
     // --- [OUTPUT]
 
-    public func text(within timeout: Duration? = nil, limits: OutputLimits) async throws(ProcessError) -> String {
+    public func text(limits: OutputLimits, within timeout: Duration? = nil) async throws(ProcessError) -> String {
         try await run(input: .none, output: .string(limit: limits.outputBytes), error: .string(limit: limits.errorBytes), within: timeout) { _ in }.standardOutput
     }
 
     public func text(within timeout: Duration? = nil, limit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit) async throws(ProcessError) -> String {
-        try await text(within: timeout, limits: OutputLimits(outputBytes: limit, errorBytes: errorLimit))
+        try await text(limits: OutputLimits(outputBytes: limit, errorBytes: errorLimit), within: timeout)
     }
 
     public func lines<Value: Sendable>(
         maxLineBytes: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit, errors receive: @Sendable (String) -> Void = { _ in },
         _ body: (any AsyncSequence<String, CodingError>) async throws(ProcessError) -> Value
     ) async throws(ProcessError) -> Value {
-        let result = try await run(input: .none, output: .sequence, error: .string(limit: max(0, errorLimit)), accepting: { _ in true }) { execution async throws(ProcessError) in
+        let acceptAll: (TerminationStatus) -> Bool = { _ in true }
+        let result = try await run(input: .none, output: .sequence, error: .string(limit: max(0, errorLimit)), accepting: acceptAll) { execution async throws(ProcessError) in
             try await body(JSONLines.chunks(execution.standardOutput.map(Data.init(buffer:)), maxBytes: maxLineBytes).map { line in String(decoding: line, as: UTF8.self) })
         }
         result.standardError.unicodeScalars.split(separator: "\n").forEach { line in receive(String(line)) }

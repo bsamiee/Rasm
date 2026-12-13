@@ -26,8 +26,8 @@ import { noIneffectiveRetryLimit } from '#/rules/effects/no-ineffective-retry-li
 import { noJoinedPath } from '#/rules/effects/no-joined-path';
 import { noNestedRun } from '#/rules/effects/no-nested-run';
 import { noPipedUninterruptibleFork } from '#/rules/effects/no-piped-uninterruptible-fork';
-import { noPromiseInCallback } from '#/rules/effects/no-promise-in-callback';
 import { noProjectionGenerator } from '#/rules/effects/no-projection-generator';
+import { noPromiseInCallback } from '#/rules/effects/no-promise-in-callback';
 import { noRunOutsideProgram } from '#/rules/effects/no-run-outside-program';
 import { noSingleReadCache } from '#/rules/effects/no-single-read-cache';
 import { noUntracedTrailingStep } from '#/rules/effects/no-untraced-trailing-step';

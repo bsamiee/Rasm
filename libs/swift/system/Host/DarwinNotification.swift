@@ -58,10 +58,12 @@ public struct DarwinNotification: ~Copyable, Sendable {
 
     // --- [STATE]
 
+    private static func mapNotify(_ name: String) -> (NotifyStatus) -> HostError.Reason { { status in .notify(.notification(name), status) } }
+
     public var state: UInt64 {
         get throws(HostError) {
             let name = name
-            return try HostError.catching(as: { status in .notify(.notification(name), status) }) { () throws(NotifyStatus) in
+            return try HostError.catching(as: Self.mapNotify(name)) { () throws(NotifyStatus) in
                 switch token {
                 case let reading?: return try Self.read(reading)
                 case nil:
@@ -75,7 +77,7 @@ public struct DarwinNotification: ~Copyable, Sendable {
 
     public mutating func set(state: UInt64) throws(HostError) {
         let name = name
-        let current: UInt64 = try HostError.catching(as: { status in .notify(.notification(name), status) }) { () throws(NotifyStatus) in
+        let current: UInt64 = try HostError.catching(as: Self.mapNotify(name)) { () throws(NotifyStatus) in
             let holding: Int32 =
                 switch token {
                 case let registered?: registered
@@ -95,7 +97,7 @@ public struct DarwinNotification: ~Copyable, Sendable {
     }
 
     private static func validate(_ name: String) throws(NotifyStatus) {
-        let outcome: Result<Void, NotifyStatus> = name.utf8.firstIndex(of: 0) == nil ? .success(()) : .failure(NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME)))
+        let outcome: Result<Void, NotifyStatus> = !name.utf8.contains(0) ? .success(()) : .failure(NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME)))
         try outcome.get()
     }
 
@@ -116,7 +118,7 @@ public struct DarwinNotification: ~Copyable, Sendable {
 
     public func post() throws(HostError) {
         try Self.validatePostPermission(name: name, euid: geteuid())
-        try HostError.catching(as: { status in .notify(.notification(name), status) }) { () throws(NotifyStatus) in
+        try HostError.catching(as: Self.mapNotify(name)) { () throws(NotifyStatus) in
             try Self.validate(name)
             try Self.check(unsafe notify_post(name))
         }

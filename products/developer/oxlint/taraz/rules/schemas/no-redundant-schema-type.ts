@@ -71,9 +71,7 @@ const noRedundantSchemaType = Rule.make(import.meta.url, {
                 const owner = field?.type === 'PropertyDefinition' && field.static && field.readonly === true && field.value === value ? field.parent.parent : undefined;
                 const base = owner?.type === 'ClassDeclaration' ? owner.superClass : undefined;
                 const circular = base !== undefined && base !== null && reads.some((read) => Nodes.contains(base, read));
-                return !circular && value !== undefined && other === undefined && owner?.type === 'ClassDeclaration' && owner.id !== null && binding !== undefined && Nodes.key(field) === binding.name
-                    ? [{ node: value, messageId: 'forwarded' as const, data: { name: binding.name, owner: owner.id.name } }]
-                    : [];
+                return !circular && value !== undefined && other === undefined && owner?.type === 'ClassDeclaration' && owner.id !== null && binding !== undefined && Nodes.key(field) === binding.name ? [{ node: value, messageId: 'forwarded' as const, data: { name: binding.name, owner: owner.id.name } }] : [];
             });
             return [paired, forwarded];
         },

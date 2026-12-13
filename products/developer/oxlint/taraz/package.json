@@ -3,15 +3,15 @@
     "version": "0.1.0",
     "description": "Oxlint JS plugin and config for functional, Effect-based TypeScript: bindings, collections, control flow, effects, module shape, schemas, types, and web UI callbacks",
     "keywords": [
-        "oxlint",
-        "oxlint-plugin",
-        "oxlint-config",
-        "lint",
-        "typescript",
-        "functional-programming",
         "effect",
         "effect-ts",
-        "estree"
+        "estree",
+        "functional-programming",
+        "lint",
+        "oxlint",
+        "oxlint-config",
+        "oxlint-plugin",
+        "typescript"
     ],
     "homepage": "https://github.com/bsamiee/Rasm/tree/main/products/developer/oxlint/taraz",
     "license": "MIT",

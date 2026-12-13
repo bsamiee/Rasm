@@ -51,13 +51,7 @@ describe('@rasm/nx-blender project inference', () => {
         const graph = await workspace
             .write({
                 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-                'libs/python/blender/uv.lock': [
-                    'version = 1',
-                    'required-markers = [',
-                    `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`,
-                    `    "platform_machine == 'x86_64' and sys_platform == 'linux'",`,
-                    ']',
-                ].join('\n'),
+                'libs/python/blender/uv.lock': ['version = 1', 'required-markers = [', `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`, `    "platform_machine == 'x86_64' and sys_platform == 'linux'",`, ']'].join('\n'),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\n',
                 'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '0.1.0', 'platforms = ["windows-x64"]\n'),
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',

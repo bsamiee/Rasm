@@ -1,20 +1,10 @@
 {
-    "targets": [
-        "check",
-        "test",
-        "build"
-    ],
-    "root": [
-        "check--cpp"
-    ],
+    "targets": ["check", "test", "build"],
+    "root": ["check--cpp"],
     "require": {
-        "technologies": [
-            "cpp"
-        ]
+        "technologies": ["cpp"]
     },
     "accept": {
-        "root": [
-            "tests/products/developer/nx/cpp"
-        ]
+        "root": ["tests/products/developer/nx/cpp"]
     }
 }
