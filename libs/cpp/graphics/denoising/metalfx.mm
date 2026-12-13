@@ -23,10 +23,10 @@ auto create_descriptor() -> std::expected<void* _Nullable, graphics::denoising::
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" void* _Nullable rasm_metal_fx_spatial_descriptor_create(rasm_metal_error* _Nullable* _Nullable error) noexcept {
+extern "C" void* _Nullable rasm_metal_fx_spatial_descriptor_create(const rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), create_descriptor<MTLFXSpatialScalerDescriptor>);
 }
 
-extern "C" void* _Nullable rasm_metal_fx_temporal_descriptor_create(rasm_metal_error* _Nullable* _Nullable error) noexcept {
+extern "C" void* _Nullable rasm_metal_fx_temporal_descriptor_create(const rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), create_descriptor<MTLFXTemporalScalerDescriptor>);
 }

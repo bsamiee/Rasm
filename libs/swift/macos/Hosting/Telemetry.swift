@@ -56,12 +56,9 @@ enum Telemetry {
         var logHandler: JSONLogHandler.Configuration
 
         init(
-            defaultLogFileSize: UInt = AppLifecycle.LoggingConfiguration.defaultMaxFileSize,
-            defaultLogBackups: UInt = AppLifecycle.LoggingConfiguration.defaultBackups,
-            terminalLogLevel: Logging.Logger.Level = .warning,
-            diagnosticLogLevel: Logging.Logger.Level = .warning,
-            diagnosticThrottleCapacity: Int = AppLifecycle.LoggingConfiguration.defaultDiagnosticThrottleCapacity,
-            logHandler: JSONLogHandler.Configuration = .init()
+            defaultLogFileSize: UInt = AppLifecycle.LoggingConfiguration.defaultMaxFileSize, defaultLogBackups: UInt = AppLifecycle.LoggingConfiguration.defaultBackups,
+            terminalLogLevel: Logging.Logger.Level = .warning, diagnosticLogLevel: Logging.Logger.Level = .warning,
+            diagnosticThrottleCapacity: Int = AppLifecycle.LoggingConfiguration.defaultDiagnosticThrottleCapacity, logHandler: JSONLogHandler.Configuration = .init()
         ) {
             self.defaultLogFileSize = max(1, defaultLogFileSize)
             self.defaultLogBackups = defaultLogBackups
@@ -73,12 +70,8 @@ enum Telemetry {
 
         init(_ logging: AppLifecycle.LoggingConfiguration) {
             self.init(
-                defaultLogFileSize: logging.maxFileSize,
-                defaultLogBackups: logging.backups,
-                terminalLogLevel: logging.terminalLogLevel,
-                diagnosticLogLevel: logging.diagnosticLogLevel,
-                diagnosticThrottleCapacity: logging.diagnosticThrottleCapacity,
-                logHandler: JSONLogHandler.Configuration(errorMaximumCauseDepth: logging.errorMaximumCauseDepth))
+                defaultLogFileSize: logging.maxFileSize, defaultLogBackups: logging.backups, terminalLogLevel: logging.terminalLogLevel, diagnosticLogLevel: logging.diagnosticLogLevel,
+                diagnosticThrottleCapacity: logging.diagnosticThrottleCapacity, logHandler: JSONLogHandler.Configuration(errorMaximumCauseDepth: logging.errorMaximumCauseDepth))
         }
     }
 
@@ -166,8 +159,7 @@ enum Telemetry {
                 return blocked.isDisjoint(with: reachable) ? nil : (variable, value)
             }
         }.forEach { variable, rejected in
-            diagnostics.warning(
-                "Unsupported OpenTelemetry setting ignored", metadata: ["environment_key": "\(variable, privacy: .public)", "environment_value": "\(rejected, privacy: .private)"])
+            diagnostics.warning("Unsupported OpenTelemetry setting ignored", metadata: ["environment_key": "\(variable, privacy: .public)", "environment_value": "\(rejected, privacy: .private)"])
         }
         func start<Backend>(_ enabled: Bool, _ build: (OTel.Configuration) throws -> Backend) -> (backend: Backend?, failure: (any Error)?) {
             switch enabled ? Result(catching: { try build(configuration) }) : nil {

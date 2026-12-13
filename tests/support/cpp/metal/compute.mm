@@ -328,7 +328,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
             [](const Fill& fill) -> std::expected<Command, Compute_error> { return Command{fill}; },
             [](const Copy& copy) -> std::expected<Command, Compute_error> { return Command{copy}; },
         };
-        return collected(steps | std::views::transform([&](const Step& step) { return std::visit(resolve, step); })).transform([&](std::vector<Command> commands) {
+        return collected(steps | std::views::transform([&resolve](const Step& step) { return step.visit(resolve); })).transform([&](std::vector<Command> commands) {
             const auto add = [&held](id<MTLAllocation> allocation) { [held.residency containsAllocation:allocation] ? void() : [held.residency addAllocation:allocation]; };
             const Overloaded allocations{
                 [&](const Kernel& kernel) {
@@ -342,7 +342,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                 },
             };
             const auto before = held.residency.allocationCount;
-            std::ranges::for_each(commands, [&](const Command& command) { std::visit(allocations, command); });
+            std::ranges::for_each(commands, [&allocations](const Command& command) { command.visit(allocations); });
             if (held.residency.allocationCount != before) {
                 [held.residency commit];
                 [held.residency requestResidency];
@@ -382,10 +382,10 @@ auto Compute_harness::commit(std::span<const Command> commands) const -> std::ex
                         };
                         [pass barrierAfterQueueStages:ordered_stages beforeStages:ordered_stages visibilityOptions:MTL4VisibilityOptionDevice];
                         [pass setArgumentTable:held.table];
-                        std::ranges::for_each(commands | std::views::take(1), [&](const Command& command) { std::visit(encode, command); });
+                        std::ranges::for_each(commands | std::views::take(1), [&encode](const Command& command) { command.visit(encode); });
                         std::ranges::for_each(commands | std::views::drop(1), [&](const Command& command) {
                             [pass barrierAfterEncoderStages:ordered_stages beforeEncoderStages:ordered_stages visibilityOptions:MTL4VisibilityOptionDevice];
-                            std::visit(encode, command);
+                            command.visit(encode);
                         });
                         [pass endEncoding];
                     });
@@ -423,13 +423,15 @@ auto Compute_harness::run(std::span<const Step> steps) const -> std::expected<Gp
 
 auto Compute_harness::dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup, std::span<const Texture_binding> textures) const
     -> std::expected<void, Compute_error> {
-    const std::array<Step, 1> steps{Dispatch{
-        .entry = std::string{entry},
-        .grid = grid,
-        .buffers = bindings | std::ranges::to<std::vector>(),
-        .textures = textures | std::ranges::to<std::vector>(),
-        .threadgroup = threadgroup,
-    }};
+    const std::array steps{
+        Step{Dispatch{
+            .entry = std::string{entry},
+            .grid = grid,
+            .buffers = bindings | std::ranges::to<std::vector>(),
+            .textures = textures | std::ranges::to<std::vector>(),
+            .threadgroup = threadgroup,
+        }},
+    };
     return run(steps).transform([](Gpu_interval) {});
 }
 

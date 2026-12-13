@@ -5,6 +5,11 @@
 #include "simulation/particle_flow.h"
 #include "viewport/viewport.h"
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constant bool ribbon_planar [[function_constant(0)]];
+constant bool ribbon_volume [[function_constant(1)]];
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Layer_particle {
@@ -35,9 +40,6 @@ struct Ribbon_section {
 
 static_assert(sizeof(Image_particle) == 32U);
 static_assert(sizeof(Ribbon_sample) == 32U);
-
-constant bool ribbon_planar [[function_constant(0)]];
-constant bool ribbon_volume [[function_constant(1)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

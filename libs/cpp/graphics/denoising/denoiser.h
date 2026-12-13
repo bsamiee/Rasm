@@ -90,21 +90,21 @@ typedef struct rasm_metal_denoiser rasm_metal_denoiser;
 
 [[gnu::nothrow]] const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error);
 
-[[gnu::nothrow]] void rasm_metal_error_destroy(rasm_metal_error* _Nullable error);
+[[gnu::nothrow]] void rasm_metal_error_destroy(const rasm_metal_error* _Nullable error);
 
 [[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_create(
-    uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error);
+    uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, const rasm_metal_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void rasm_metal_denoiser_destroy(rasm_metal_denoiser* _Nullable denoiser);
 
 [[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_execute(
-    rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, rasm_metal_error* _Nullable* _Nullable error);
+    rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, const rasm_metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void* _Nullable rasm_metal_fx_spatial_descriptor_create(rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] void* _Nullable rasm_metal_fx_spatial_descriptor_create(const rasm_metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void* _Nullable rasm_metal_fx_temporal_descriptor_create(rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] void* _Nullable rasm_metal_fx_temporal_descriptor_create(const rasm_metal_error* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

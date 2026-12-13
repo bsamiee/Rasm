@@ -3,12 +3,14 @@
 #include "graphics/effects/pair.h"
 #include "graphics/shading/aperture.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Aperture_sample {
     float4 color;
     float weight;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Apply>
 static inline auto pair_texture_transition(const Pair_location location,

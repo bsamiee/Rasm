@@ -277,10 +277,10 @@ extern "C" uint64_t rasm_metal_denoiser_interface_digest() noexcept { return RAS
 
 extern "C" const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error) noexcept { return error != nullptr ? error->message : ""; }
 
-extern "C" void rasm_metal_error_destroy(rasm_metal_error* _Nullable error) noexcept { const std::unique_ptr<graphics::denoising::Owned_error> owned{error != nullptr ? error->owner : nullptr}; }
+extern "C" void rasm_metal_error_destroy(const rasm_metal_error* _Nullable error) noexcept { const std::unique_ptr<graphics::denoising::Owned_error> owned{error != nullptr ? error->owner : nullptr}; }
 
 extern "C" rasm_metal_status rasm_metal_denoiser_create(
-    uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error) noexcept {
+    uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, const rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), [&] -> std::expected<void, Failure> {
         std::ranges::fill(graphics::denoising::borrowed(denoiser), nullptr);
         return denoiser == nullptr || command_queue == nullptr || interface_digest != RASM_DENOISING_INTERFACE_DIGEST
@@ -299,7 +299,7 @@ extern "C" void rasm_metal_denoiser_destroy(rasm_metal_denoiser* _Nullable denoi
 }
 
 extern "C" rasm_metal_status rasm_metal_denoiser_execute(
-    rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, rasm_metal_error* _Nullable* _Nullable error) noexcept {
+    rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, const rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), [&] -> std::expected<void, Failure> {
         return denoiser == nullptr || request == nullptr ? std::unexpected{Failure{.status = rasm_metal_status_invalid}} : decode_request(*request).and_then([&](const Denoise_request& job) {
             const std::scoped_lock lock{denoiser->mutex};
@@ -308,7 +308,7 @@ extern "C" rasm_metal_status rasm_metal_denoiser_execute(
     });
 }
 
-extern "C" rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error) noexcept {
+extern "C" rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), [&] -> std::expected<void, Failure> {
         return denoiser == nullptr ? std::unexpected{Failure{.status = rasm_metal_status_invalid}} : [&] {
             const std::scoped_lock lock{denoiser->mutex};

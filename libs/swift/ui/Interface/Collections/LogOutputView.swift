@@ -121,7 +121,8 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                     } action: { height in
                         contentHeight = height
                     }
-                }.concentricScrollIndicators(edges: axes).scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($scrollPosition).defaultScrollAnchor(.bottom, for: .initialOffset).frame(
+                }.scrollEdgeEffectStyle(.soft, for: wrapsLines ? .vertical : .all).concentricScrollIndicators(edges: wrapsLines ? .vertical : .all).scrollBounceBehavior(.basedOnSize, axes: axes)
+                    .scrollPosition($scrollPosition).defaultScrollAnchor(.bottom, for: .initialOffset).frame(
                     maxHeight: maxFittedHeight.map { min($0, contentHeight ?? $0) }
                 ).onScrollTargetVisibilityChange(idType: ID.self) { ids in firstVisible = ids.first }.background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape)
                     .onScrollPhaseChange { previous, phase, context in

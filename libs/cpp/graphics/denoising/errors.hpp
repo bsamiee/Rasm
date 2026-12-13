@@ -32,6 +32,10 @@ struct rasm_metal_error {
 
 namespace graphics::denoising {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constexpr rasm_metal_error out_of_memory_error{.message = "out of memory"};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Failure {
@@ -68,20 +72,15 @@ inline auto described_failure(rasm_metal_status status, std::string_view text) n
     return copied ? Failure{.status = status, .message = std::move(*copied)} : Failure{.status = rasm_metal_status_out_of_memory};
 }
 
-inline auto out_of_memory_error() noexcept -> rasm_metal_error& {
-    static constinit rasm_metal_error instance{.message = "out of memory"};
-    return instance;
-}
-
-inline auto write_error(std::optional<rasm_metal_error* _Nullable&> error_out, Failure failure) noexcept -> void {
-    std::ranges::for_each(error_out, [&](rasm_metal_error* _Nullable& slot) {
+inline auto write_error(std::optional<const rasm_metal_error* _Nullable&> error_out, Failure failure) noexcept -> void {
+    std::ranges::for_each(error_out, [&](const rasm_metal_error* _Nullable& slot) {
         const bool described = !failure.message.empty();
-        const auto allocated = described ? recover_oom([&] -> rasm_metal_error& { return std::make_unique<Owned_error>(std::move(failure.message)).release()->handle; }) : std::nullopt;
-        slot = allocated ? &*allocated : described || failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error() : nullptr;
+        const auto allocated = described ? recover_oom([&] -> const rasm_metal_error& { return std::make_unique<Owned_error>(std::move(failure.message)).release()->handle; }) : std::nullopt;
+        slot = allocated ? &*allocated : described || failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error : nullptr;
     });
 }
 
-inline auto outcome_of(std::optional<rasm_metal_error* _Nullable&> error_out, std::expected<void, Failure> result) noexcept -> rasm_metal_status {
+inline auto outcome_of(std::optional<const rasm_metal_error* _Nullable&> error_out, std::expected<void, Failure> result) noexcept -> rasm_metal_status {
     return std::move(result)
         .transform([] static noexcept { return rasm_metal_status_done; })
         .or_else([&](Failure failure) noexcept -> std::expected<rasm_metal_status, Failure> {
@@ -93,7 +92,7 @@ inline auto outcome_of(std::optional<rasm_metal_error* _Nullable&> error_out, st
 }
 
 template <typename Value>
-inline auto outcome_of(std::optional<rasm_metal_error* _Nullable&> error_out, std::expected<Value, Failure> result) noexcept -> Value {
+inline auto outcome_of(std::optional<const rasm_metal_error* _Nullable&> error_out, std::expected<Value, Failure> result) noexcept -> Value {
     return std::move(result)
         .or_else([&](Failure failure) noexcept -> std::expected<Value, Failure> {
             write_error(error_out, std::move(failure));
@@ -125,7 +124,7 @@ auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation&>
 }
 
 template <std::invocable Operation, typename Result = std::invoke_result_t<Operation&>>
-auto boundary(std::optional<rasm_metal_error* _Nullable&> error_out, Operation&& operation) noexcept
+auto boundary(std::optional<const rasm_metal_error* _Nullable&> error_out, Operation&& operation) noexcept
     -> std::conditional_t<std::is_void_v<typename Result::value_type>, rasm_metal_status, typename Result::value_type> {
     std::ranges::fill(error_out, nullptr);
     return outcome_of(error_out, contain(std::forward<Operation>(operation)));

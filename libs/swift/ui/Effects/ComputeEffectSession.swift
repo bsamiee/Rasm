@@ -126,3 +126,19 @@ public final class ComputeEffectSession: Sendable {
         return matches
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLTexture {
+    internal func validateField(inputs: [any MTLTexture], device: any MTLDevice, formats: [MTLPixelFormat]? = nil, matchingSize: Bool = true) throws(RenderingError) {
+        let compatible = [self] + inputs
+        try RenderingError.require(compatible.allSatisfy { texture in texture.device === device }, .sameDevice)
+        switch compatible.first(where: { texture in texture.textureType != .type2D }) {
+        case let mismatched?: throw .init(.unmet(.textureType(mismatched.textureType)))
+        case nil: ()
+        }
+        try RenderingError.require(!matchingSize || compatible.allSatisfy { texture in texture.width == width && texture.height == height }, .matchingExtent)
+        try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, self) }, .disjointStorage)
+        try RenderingError.require(formats?.contains(pixelFormat) ?? true, .pixelFormat(pixelFormat))
+    }
+}

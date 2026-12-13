@@ -6,7 +6,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
     static readonly filename = 'CMakeLists.txt';
 
     get #tokens() {
-        const match = /(?<bracket>#?\[(?<equals>=*)\[)|(?<trivia>#[^\r\n]*|[\t \r\n]+)|(?<quoted>"(?:\\[\s\S]|[^"\\])*")|(?<paren>[()])|(?<bare>(?:\\[\s\S]|[^\s()#"\\])+)/yu;
+        const match = /(?<bracket>#?\[(?<equals>=*)\[)|(?<trivia>#[^\r\n]*|[\t \r\n]+)|(?<quoted>"(?:\\[\s\S]|[^"\\])*")|(?<paren>[()])|(?<bare>(?:\\[\s\S]|[^\s()#"\\])+)/uy;
         const spans = Iterable.unfold(0, (at) => {
             match.lastIndex = at;
             const token = match.exec(this.text);

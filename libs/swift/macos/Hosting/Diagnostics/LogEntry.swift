@@ -25,9 +25,7 @@ package struct LogEntry: Encodable, Sendable {
         package var errorByteLimit: Int
 
         package init(
-            windowSpan: Duration = Self.defaultWindowSpan,
-            defaultLevels: [Level] = Self.defaultLevels,
-            logExecutablePath: FilePath = Self.defaultLogExecutablePath,
+            windowSpan: Duration = Self.defaultWindowSpan, defaultLevels: [Level] = Self.defaultLevels, logExecutablePath: FilePath = Self.defaultLogExecutablePath,
             errorByteLimit: Int = Configuration.outputByteLimit
         ) {
             self.windowSpan = max(.seconds(1), windowSpan)

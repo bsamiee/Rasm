@@ -60,7 +60,7 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
         const float2 extent = uniforms.from_rect.xy;
         const float2 edge = (pixel.edge - pixel.opening) * extent;
         const float2 point = (pixel.uv - pixel.opening) * extent;
-        const float crack = metal::abs(point.x * edge.y - point.y * edge.x) / metal::max(1e-5F, metal::length(edge));
+        const float crack = metal::abs(wedge(point, edge)) / metal::max(1e-5F, metal::length(edge));
         const float alpha = 1.0F - metal::smoothstep(0.65F, 1.0F, pixel.movement);
         const float rim = (1.0F - metal::smoothstep(0.0F, 1.75F, crack)) * metal::smoothstep(0.0F, 0.08F, pixel.movement);
         const float4 image = pair_texture_sample(from, pixel.uv, Pair_pixel_format(uniforms.pixel_formats.x), manual);

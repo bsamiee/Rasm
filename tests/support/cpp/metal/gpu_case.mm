@@ -53,13 +53,13 @@ auto digest_of(const Compute_harness& harness, const Gpu_case::Output& output) -
             return harness.read_texture<std::byte>(texture, texture.pixelFormat).transform_error(described).transform([](const std::vector<std::byte>& bytes) { return digest_bytes(bytes); });
         },
     };
-    return std::visit(digest, output);
+    return output.visit(digest);
 }
 
 auto registry_number(io_registry_entry_t entry, CFStringRef key) -> std::optional<long long> {
     const std::unique_ptr<const void, decltype([](CFTypeRef held) noexcept { CFRelease(held); })> value{IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0)};
     long long number{};
-    return value && CFGetTypeID(value.get()) == CFNumberGetTypeID() && CFNumberGetValue(static_cast<CFNumberRef>(value.get()), kCFNumberLongLongType, &number) ? std::optional{number} : std::nullopt;
+    return value && CFGetTypeID(value.get()) == CFNumberGetTypeID() && CFNumberGetValue(static_cast<CFNumberRef>(value.get()), kCFNumberLongLongType, &number) != 0 ? std::optional{number} : std::nullopt;
 }
 
 }
@@ -70,11 +70,13 @@ auto Gpu_case::open(const Compute_harness& harness, std::span<const std::vector<
     return test::metal::collected(frames | std::views::transform([&harness](const std::vector<test::metal::Step>& frame) { return harness.compile(frame); }))
         .transform_error(described)
         .and_then([&](std::vector<std::vector<Command>> compiled) {
+            const test::metal::Overloaded copied_source{
+                [](const Copy& copy, id<MTLBuffer> buffer) -> id<MTLBuffer> _Nullable { return buffer == copy.destination && copy.source.length == buffer.length ? copy.source : nil; },
+                [](const auto&, const auto&) -> id<MTLBuffer> _Nullable { return nil; },
+            };
             return test::metal::collected(compiled | std::views::transform([&](const std::vector<Command>& frame) {
-                const Copy* copy = frame.size() == 1U ? std::get_if<Copy>(&frame.front()) : nullptr;
-                const auto* buffer = std::get_if<id<MTLBuffer>>(&output);
-                return copy != nullptr && buffer != nullptr && *buffer == copy->destination && copy->source.length == copy->destination.length
-                           ? digest_of(harness, Output{copy->source})
+                const id<MTLBuffer> source = frame.size() == 1U ? std::visit(copied_source, frame.front(), output) : nil;
+                return source != nil ? digest_of(harness, Output{source})
                            : harness.commit(frame).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); }).transform_error(described).and_then([&](Gpu_interval) {
                                  return digest_of(harness, output);
                              });
@@ -143,8 +145,11 @@ auto Gpu_case::measure(benchmark::State& state) -> void {
                                                                                            : std::expected<double, std::string>{std::unexpect, "GPU interval is shorter than one timestamp tick"};
                                            });
     if (!warmed) {
-        state.SkipWithError(warmed.error());
-        static_cast<void>(drain());
+        const auto failure = pending_ ? drain().transform_error([&](const std::string& error) {
+            return std::format("{}; waiting for the pending GPU commit also failed: {}", warmed.error(), error);
+        }).error_or(warmed.error())
+                                      : warmed.error();
+        state.SkipWithError(failure);
         return;
     }
     measure_gpu(state, submit);

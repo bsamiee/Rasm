@@ -46,17 +46,10 @@ static inline auto particle_life(const shader_particle_state state, const float 
 
 static inline auto particle_spawn_offset(const float3 draw, const Particle_emitter shape) -> float2 {
     const float2 radial = float2(metal::cospi(2.0F * draw.x), metal::sinpi(2.0F * draw.x));
-    switch (shape) {
-    case Particle_emitter::box:
-        return 2.0F * draw.xy - 1.0F;
-    case Particle_emitter::ellipse:
-        return radial * metal::sqrt(draw.y);
-    case Particle_emitter::ring:
-        return radial;
-    case Particle_emitter::point:
-        return float2(0.0F);
-    }
-    return float2(0.0F);
+    return shape == Particle_emitter::box       ? 2.0F * draw.xy - 1.0F
+           : shape == Particle_emitter::ellipse ? radial * metal::sqrt(draw.y)
+           : shape == Particle_emitter::ring    ? radial
+                                                : float2(0.0F);
 }
 
 static inline auto particle_tumble_quad(const float2 local, const float3 angles) -> float2 {
@@ -64,6 +57,25 @@ static inline auto particle_tumble_quad(const float2 local, const float3 angles)
     const float3 s = metal::sin(angles);
     const float2 pitched = float2(c.x * local.x, c.y * local.y + s.x * s.y * local.x);
     return float2(c.z * pitched.x - s.z * pitched.y, s.z * pitched.x + c.z * pitched.y);
+}
+
+static inline auto particle_vertex_value(const shader_particle_state state, const float2 target_extent, const uint2 indices) -> Particle_vertex_out {
+    const auto [id, vertex_id] = indices;
+    const float2 local = 2.0F * float2(vertex_id & 1U, vertex_id >> 1U) - 1.0F;
+    const float life = metal::saturate(state.life);
+    const float stretch = is_function_constant_defined(particle_velocity_stretch) ? metal::max(particle_velocity_stretch, 0.0F) : 0.0F;
+    const float tumble = is_function_constant_defined(particle_tumble) ? particle_tumble : 0.0F;
+    const float3 random = unit_draws(pcg(uint3(id, state.seed, 0U)));
+    const float3 angles = (2.0F * random - 1.0F) * tumble * (1.0F - life);
+    const float radius = 2.0F * metal::max(state.size, 1.5F);
+    const float2 tumbled = particle_tumble_quad(local, angles);
+    const float2 velocity = state.position_velocity.zw;
+    const float2 axis = safe_normalize(velocity);
+    const float2 stretched = tumbled + axis * metal::dot(tumbled, axis) * metal::length(velocity) * stretch;
+    const float2 pixel = state.position_velocity.xy + radius * stretched;
+    const float2 clip = (pixel * (2.0F / target_extent) - 1.0F) * float2(1.0F, -1.0F);
+    const half alpha = half(metal::saturate(life * state.color.a));
+    return {float4(clip, 0.0F, 1.0F), local, half4(half3(state.color.rgb) * alpha, alpha)};
 }
 
 }
@@ -142,25 +154,6 @@ static inline auto particle_tumble_quad(const float2 local, const float3 angles)
     if (alive) {
         alive_indices[base + rank] = id;
     }
-}
-
-static inline auto particle_vertex_value(const shader_particle_state state, const float2 target_extent, const uint2 indices) -> Particle_vertex_out {
-    const auto [id, vertex_id] = indices;
-    const float2 local = 2.0F * float2(vertex_id & 1U, vertex_id >> 1U) - 1.0F;
-    const float life = metal::saturate(state.life);
-    const float stretch = is_function_constant_defined(particle_velocity_stretch) ? metal::max(particle_velocity_stretch, 0.0F) : 0.0F;
-    const float tumble = is_function_constant_defined(particle_tumble) ? particle_tumble : 0.0F;
-    const float3 random = unit_draws(pcg(uint3(id, state.seed, 0U)));
-    const float3 angles = (2.0F * random - 1.0F) * tumble * (1.0F - life);
-    const float radius = 2.0F * metal::max(state.size, 1.5F);
-    const float2 tumbled = particle_tumble_quad(local, angles);
-    const float2 velocity = state.position_velocity.zw;
-    const float2 axis = safe_normalize(velocity);
-    const float2 stretched = tumbled + axis * metal::dot(tumbled, axis) * metal::length(velocity) * stretch;
-    const float2 pixel = state.position_velocity.xy + radius * stretched;
-    const float2 clip = (pixel * (2.0F / target_extent) - 1.0F) * float2(1.0F, -1.0F);
-    const half alpha = half(metal::saturate(life * state.color.a));
-    return {float4(clip, 0.0F, 1.0F), local, half4(half3(state.color.rgb) * alpha, alpha)};
 }
 
 [[vertex]] auto particle_vertex(const device shader_particle_state* const particles [[buffer(0)]],

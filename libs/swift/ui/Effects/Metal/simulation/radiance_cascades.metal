@@ -14,21 +14,19 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
     const float2 fraction = metal::fract(origin);
     const float2 crossings = metal::select(metal::select(fraction, 1.0F - fraction, positive) * inverse, float2(FLT_MAX), direction == 0.0F);
     const auto trace = [&](const auto& self, const int2 cell, const float2 next, const float t, const float4 ray) -> float4 {
-        if (t < extent && ray.a > 0.0001F && metal::all(uint2(cell) < size)) {
-            const float end = metal::min3(next.x, next.y, extent);
-            const float distance = end - t;
-            const float4 material = scene.read(uint2(cell));
-            const float alpha = metal::saturate(material.a);
-            const float opacity = distance <= 0.0F || alpha == 0.0F ? 0.0F
-                                  : alpha == 1.0F                   ? 1.0F
-                                  : alpha < 0x1p-10F                ? alpha * distance * (1.0F + 0.5F * (1.0F - distance) * alpha)
-                                                                    : 1.0F - metal::powr(1.0F - alpha, distance);
-            const float3 emitted = alpha > 0.0F ? material.rgb * (opacity / alpha) : float3(0.0F);
-            const float4 merged = merge_segments(ray, float4(emitted, 1.0F - opacity));
-            const bool2 crossed = next <= metal::min(next.x, next.y);
-            [[clang::musttail]] return self(self, cell + metal::select(int2(0), step, crossed), next + metal::select(float2(0.0F), inverse, crossed), end, merged);
-        }
-        return ray;
+        const bool active = t < extent && ray.a > 0.0001F && metal::all(uint2(cell) < size);
+        const float end = metal::min3(next.x, next.y, extent);
+        const float distance = end - t;
+        const float4 material = active ? scene.read(uint2(cell)) : float4(0.0F);
+        const float alpha = metal::saturate(material.a);
+        const float opacity = distance <= 0.0F || alpha == 0.0F ? 0.0F
+                              : alpha == 1.0F                   ? 1.0F
+                              : alpha < 0x1p-10F                ? alpha * distance * (1.0F + 0.5F * (1.0F - distance) * alpha)
+                                                                : 1.0F - metal::powr(1.0F - alpha, distance);
+        const float3 emitted = alpha > 0.0F ? material.rgb * (opacity / alpha) : float3(0.0F);
+        const float4 merged = merge_segments(ray, float4(emitted, 1.0F - opacity));
+        const bool2 crossed = next <= metal::min(next.x, next.y);
+        return active ? self(self, cell + metal::select(int2(0), step, crossed), next + metal::select(float2(0.0F), inverse, crossed), end, merged) : ray;
     };
     const float4 empty(0.0F, 0.0F, 0.0F, 1.0F);
     const bool inside = metal::all(origin >= 0.0F) && metal::all(origin < float2(size));

@@ -74,8 +74,7 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     const float dist = metal::length(uv);
     const float factor = metal::max(radius - dist, 0.0F) / radius;
     const float theta = factor * factor * 8.0F * p;
-    const float2 turn = float2(metal::cos(theta), metal::sin(theta));
-    const float2 rotated = metal::float2x2(turn, float2(-turn.y, turn.x)) * uv + 0.5F;
+    const float2 rotated = rotation(theta) * uv + 0.5F;
     const half4 sampled = swiftui_sample_clamped(layer, bounds.xy + rotated * bounds.zw, bounds);
     return sampled * half(1.0F - p);
 }
@@ -129,8 +128,8 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds);
-    const float nx = gradient_noise(2, float4(uv * 5.0F, 0.0F, 0.0F), 91U, gradient_shift(91U));
-    const float ny = gradient_noise(2, float4(uv * 5.0F + 7.3F, 0.0F, 0.0F), 97U, gradient_shift(97U));
+    const float nx = gradient_noise(uv * 5.0F, 91U);
+    const float ny = gradient_noise(uv * 5.0F + 7.3F, 97U);
     const float2 advected = position + float2(nx, ny) * (p * metal::max(uniforms.params.x, 4.0F));
     const half4 sampled = swiftui_sample_clamped(layer, advected, bounds);
     const float dust = cell_draws(position, 101U).x;

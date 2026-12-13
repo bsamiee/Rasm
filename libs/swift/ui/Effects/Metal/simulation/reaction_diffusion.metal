@@ -20,18 +20,17 @@ static inline auto stencil_sum(const metal::texture2d<float, metal::access::read
     const device uint& initialized [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
 #pragma METAL fp math_mode(relaxed)
-    if (initialized != 0U) {
-        return;
+    if (initialized == 0U) {
+        const float extent = float(metal::min(output.get_width(), output.get_height()));
+        const float cell_size = extent / metal::clamp(scale, 1.0F, metal::max(extent * 0.25F, 1.0F));
+        const float2 cell_position = (float2(gid) + 0.5F) / cell_size;
+        const uint2 cell = uint2(metal::floor(cell_position));
+        const float3 draws = unit_draws(pcg(uint3(cell, seed)));
+        const float2 center = 0.3F + 0.4F * draws.xy;
+        const float radius = metal::max(0.12F + 0.12F * draws.z, 0.75F / cell_size);
+        const float amount = 1.0F - metal::smoothstep(radius * 0.75F, radius, metal::length(metal::fract(cell_position) - center));
+        output.write(float4(1.0F - 0.5F * amount, 0.25F * amount, 0.0F, 1.0F), gid);
     }
-    const float extent = float(metal::min(output.get_width(), output.get_height()));
-    const float cell_size = extent / metal::clamp(scale, 1.0F, metal::max(extent * 0.25F, 1.0F));
-    const float2 cell_position = (float2(gid) + 0.5F) / cell_size;
-    const uint2 cell = uint2(metal::floor(cell_position));
-    const float3 draws = unit_draws(pcg(uint3(cell, seed)));
-    const float2 center = 0.3F + 0.4F * draws.xy;
-    const float radius = metal::max(0.12F + 0.12F * draws.z, 0.75F / cell_size);
-    const float amount = 1.0F - metal::smoothstep(radius * 0.75F, radius, metal::length(metal::fract(cell_position) - center));
-    output.write(float4(1.0F - 0.5F * amount, 0.25F * amount, 0.0F, 1.0F), gid);
 }
 
 [[kernel]] void field_reaction_diffusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -66,8 +66,8 @@ impl Fixture {
         };
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(path);
         let source = fs_err::tokio::read_to_string(&file).await?;
-        let mut marked = source.lines().map(str::trim).enumerate().filter(|(_, line)| line.ends_with(marker));
-        let (index, statement) = marked.next().filter(|_| marked.next().is_none()).ok_or_else(|| TestError::Statement { file: file.clone(), marker })?;
+        let mut locations = source.lines().map(str::trim).enumerate().filter(|(_, line)| line.ends_with(marker));
+        let (index, statement) = locations.next().filter(|_| locations.next().is_none()).ok_or_else(|| TestError::Statement { file: file.clone(), marker })?;
         let compiled = folder.join("program");
         let (program, launcher) = match language {
             Language::Javascript => (file.clone(), vec!["node".to_owned()]),
