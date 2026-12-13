@@ -325,20 +325,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b26ef1abb587d09002f7f3167b3fffc877cbcbb4639fb6c1a701579b4510757a"
 dependencies = [
- "approx-derive",
  "paste",
-]
-
-[[package]]
-name = "approx-derive"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3135452d75da6f55d77d50f6609af66856d057048d8949ce6dc22ea2cc184665"
-dependencies = [
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -4761,19 +4748,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9985c9503b412198aa4197559e9a318524ebc4519c229bfa05a535828c950b9d"
 
 [[package]]
-name = "globset"
-version = "0.4.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0"
-dependencies = [
- "aho-corasick",
- "bstr",
- "log",
- "regex-automata",
- "regex-syntax",
-]
-
-[[package]]
 name = "gloo-timers"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6111,7 +6085,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b67d3d2e287e4b86c10b3f3b641033d1f89b74bdb39d05f34952e2b9a6fe21cd"
 dependencies = [
  "console",
- "globset",
  "once_cell",
  "pest",
  "pest_derive",
@@ -6120,7 +6093,6 @@ dependencies = [
  "similar 2.7.0",
  "strip-ansi-escapes",
  "tempfile",
- "walkdir",
 ]
 
 [[package]]
@@ -8723,7 +8695,6 @@ dependencies = [
  "kinded",
  "proc-macro2",
  "quote",
- "regex",
  "rust_decimal",
  "rustc_version",
  "syn 2.0.119",
@@ -9553,7 +9524,6 @@ dependencies = [
  "hashbrown 0.15.5",
  "indexmap 2.14.2",
  "serde",
- "serde_derive",
 ]
 
 [[package]]
@@ -10728,7 +10698,9 @@ dependencies = [
  "perf-event2",
  "rayon",
  "serde",
+ "serde_core",
  "serde_json",
+ "serde_path_to_error",
  "tango-bench",
  "thiserror 2.0.21",
  "tokio",
@@ -10741,6 +10713,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bytes",
+ "clap",
+ "dap-types",
  "derang",
  "futures",
  "gungraun",
@@ -10754,12 +10728,11 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "strum 0.28.0",
  "tango-bench",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
- "tokio-stream",
  "tokio-util",
  "url",
 ]
@@ -11039,10 +11012,10 @@ dependencies = [
  "rasm-bench",
  "rasm-process",
  "rasm-telemetry",
- "serde",
  "serde_json",
  "strum 0.28.0",
  "tango-bench",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -11428,9 +11401,12 @@ version = "0.1.0"
 dependencies = [
  "derive_more",
  "diffsol",
+ "diffsol-la",
+ "either",
  "enum-map",
  "faer",
  "fmi",
+ "fmi-schema",
  "itertools 0.15.0",
  "nalgebra",
  "nonempty-collections",
@@ -11439,6 +11415,7 @@ dependencies = [
  "rasm-dependency-graph",
  "rayon",
  "thiserror 2.0.21",
+ "typenum",
  "uom",
  "validated",
 ]
@@ -11502,6 +11479,8 @@ version = "0.1.0"
 dependencies = [
  "derive_more",
  "dugong",
+ "dugong-graphlib",
+ "either",
  "itertools 0.15.0",
  "kurbo",
  "manatee",
@@ -11512,6 +11491,7 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
+ "typenum",
  "uom",
 ]
 
@@ -12219,6 +12199,7 @@ dependencies = [
  "realfft",
  "rustfft",
  "thiserror 2.0.21",
+ "typenum",
  "uom",
 ]
 
@@ -12341,9 +12322,11 @@ dependencies = [
  "nuts-rs",
  "nutype",
  "rand 0.10.4",
+ "rand_core 0.10.1",
  "rayon",
  "rustfft",
  "serde",
+ "serde_core",
  "serde_with",
  "sobol_burley",
  "statrs",
@@ -12522,17 +12505,23 @@ version = "0.1.0"
 dependencies = [
  "cap-std",
  "derive_more",
+ "ecow",
  "indexmap 2.14.2",
  "itertools 0.15.0",
  "jiff 1.1.0",
  "merman",
+ "merman-export",
+ "merman-model",
  "opentelemetry-semantic-conventions",
  "papaya",
  "png",
  "rayon",
+ "read-fonts 0.47.0",
  "reqwest",
  "rmp-serde",
+ "rustc-hash",
  "serde",
+ "serde_core",
  "serde_path_to_error",
  "skrifa 0.50.0",
  "stacksafe",
@@ -12544,9 +12533,12 @@ dependencies = [
  "typst-html",
  "typst-kit",
  "typst-layout",
+ "typst-library",
  "typst-pdf",
  "typst-render",
  "typst-svg",
+ "typst-syntax",
+ "typst-utils",
  "validated",
 ]
 
@@ -12645,12 +12637,14 @@ dependencies = [
  "calamine",
  "derive_more",
  "ironcalc",
+ "ironcalc_base",
  "jiff 1.1.0",
  "msoffice-crypto",
  "roxmltree",
  "rust_xlsxwriter",
  "secrecy",
  "serde",
+ "serde_core",
  "thiserror 2.0.21",
  "umya-spreadsheet",
  "zip",
@@ -13787,7 +13781,6 @@ dependencies = [
  "indexmap 2.14.2",
  "ref-cast",
  "schemars_derive",
- "semver",
  "serde",
  "serde_json",
  "url",
@@ -14940,7 +14933,6 @@ dependencies = [
  "serde_json",
  "shared_memory",
  "thiserror 1.0.69",
- "tokio",
  "windows 0.62.2",
 ]
 

@@ -27,6 +27,7 @@ secrecy          = { workspace = true, public = true }
 calamine         = { workspace = true, public = true }
 msoffice-crypto  = { workspace = true, public = true }
 ironcalc         = { workspace = true, public = true }
+ironcalc_base    = { workspace = true, public = true }
 rust_xlsxwriter  = { workspace = true, public = true }
 umya-spreadsheet = { workspace = true, public = true }
 roxmltree        = { workspace = true, public = true }
