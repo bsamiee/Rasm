@@ -12,17 +12,14 @@ const run = executor.batch(
     Request.Options.annotate({
         description: 'Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task',
     }),
-    (tasks, { root }) => {
+    (tasks, { root, target }) => {
+        const browser = target?.executor !== undefined && parseExecutor(target.executor)[1] === 'browser';
         const groups = Record.values(Array.groupBy(tasks, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))));
         const maxWorkers = groups.length > 1 ? Math.max(1, Math.floor(availableParallelism() / groups.length)) : undefined;
         return Stream.fromIterable(groups).pipe(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {
                     const { config, __unparsed__: words } = Array.headNonEmpty(group).options;
-                    const browser = group.some((task) => {
-                        const executorName = task.project.data.targets?.[task.target]?.executor;
-                        return executorName !== undefined && parseExecutor(executorName)[1] === 'browser';
-                    });
                     const cwd = dirname(resolve(root, config));
                     const request = Request.make({ root, words, group, ...(maxWorkers !== undefined && { maxWorkers }) });
                     const runner = groups.length === 1 && !browser && env['VITEST'] !== 'true' ? yield* Effect.promise(() => import('#/executors/run/runner')) : undefined;

@@ -267,7 +267,7 @@ describe('test hashes the output files of the codegen tasks it depends on', () =
             .write({
                 ...ROOT,
                 '.gitignore': 'generated\n',
-                'libs/lib/package.json': '{"name":"lib","nx":{"targets":{"codegen--data":{"command":"echo","outputs":["{projectRoot}/generated"]}}}}',
+                'libs/lib/package.json': '{"name":"lib","nx":{"targets":{"codegen":{"command":"echo","outputs":["{projectRoot}/generated"]}}}}',
                 'libs/lib/generated/data.json': '{"rows":1}\n',
                 'libs/lib/vitest.config.ts': 'export default {};\n',
             })

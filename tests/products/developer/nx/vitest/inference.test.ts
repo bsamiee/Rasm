@@ -208,7 +208,7 @@ describe('benchmark inference', () => {
         expect(graph.nodes['a']?.data.targets?.['bench']?.inputs).toContain('{workspaceRoot}/libs/a/perf/*.bench.ts');
     });
 
-    it('emits test--vitest when a sibling playwright.config.* sits beside the project root', async ({ workspace }) => {
+    it('runs vitest as an executor step of one mergeable test when a sibling playwright.config.* sits beside the project root', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
@@ -218,7 +218,7 @@ describe('benchmark inference', () => {
             })
             .graph(plugin);
 
-        expect(graph.nodes['hybrid']?.data.targets?.['test']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'test--vitest', params: 'forward' }] });
-        expect(graph.nodes['hybrid']?.data.targets?.['test--vitest']).toMatchObject({ executor: '@rasm/nx-vitest:test', options: { config: 'libs/hybrid/vitest.config.ts', projects: [''] } });
+        expect(Record.keys(graph.nodes['hybrid']?.data.targets ?? {}).filter((name) => name.startsWith('test'))).toStrictEqual(['test']);
+        expect(graph.nodes['hybrid']?.data.targets?.['test']).toMatchObject({ executor: '@rasm/nx:run', options: { commands: [{ executor: '@rasm/nx-vitest:test', options: { config: 'libs/hybrid/vitest.config.ts', projects: [''] } }] } });
     });
 });
