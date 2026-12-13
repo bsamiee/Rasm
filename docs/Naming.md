@@ -7,6 +7,9 @@ Names of identifiers, files, and folders in every language: words from their fie
 Names follow these rules in every language:
 - Words are the terms the field's documentation uses for the concept a unit holds, a noun for a value and a verb for a function, one word per concept
 - Files and folders name the concept they hold, never a catch-all (`utils`, `helpers`, `common`, `types`), `src`, `internal`, or their parent's word
+- Category folders under `libs/` take one domain name across languages
+- `lib-folders` hk step refuses `utils`, `helpers`, `common`, `misc`, `drivers`, `types`, and `testing` folders under `libs/`
+- `typescript-paths` hk step refuses `.ts`, `.tsx`, and `.js` files under `src/` or `internal/`, and `{index,error,failure,failures}.ts` files
 - Casing comes from the language's own guide, never a repository variant
 - Checkers fail the build on a name off its casing, so no exception list grows
 - Renames use each language's rename tool and change every reference, file, and folder in one commit
@@ -47,7 +50,7 @@ C, C++, and MSL take the NL.10 form that capitalizes a project's own types, as v
 - C interface enumerators open with their enum's name (`rasm_rhino_status_done`), and functions end on a verb (`rasm_rhino_gumball_frame_read`)
 - C flag enums end on `_flags` and declare `__attribute__((flag_enum))` to bind as `[Flags]` in C# and an option set in Swift
 - Types take no `_t` suffix, as POSIX reserves it
-- Files take `snake_case` (`shader_types.h`)
+- Files take `snake_case` (`pixel_format.h`)
 - SDK names keep their spelling (`CRhinoDoc`, `ON_3dPoint`, `MTLDevice`), and overrides keep the base member's name
 
 ## [04]-[OBJECTIVE_C]
@@ -84,11 +87,11 @@ Rust takes these forms:
 ## [08]-[TYPESCRIPT]
 
 TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `rasm/error-class-name`, `rasm/single-export`) and `hk` step `typescript-paths`:
-- `kebab-case` file names, one export per module, and `errors.ts` exporting `*Error` names (`index.ts` banned)
+- `kebab-case` file names, one export per module, and `errors.ts` exporting `*Error` names
 - `PascalCase`: types, interfaces, classes, merged type/value `Schema` structs and `Context.Service` declarations (`RenderQueue`)
 - `camelCase`: functions, methods, properties, parameters, and locals (`sampleCount`)
 - `UPPER_SNAKE_CASE`: module-scope literal constants (`MAX_SAMPLES`)
 - `#camelCase`: ES private class fields and methods (`#formatValue`), omitting `I` prefixes on interfaces and `_` prefixes on private members
 - Functions use imperative verbs (`read*`, `parse*`, `find*`, `encode*`, `check*`, `with*`); predicates and boolean getters use `is*`/`has*`
 - O(1) derived reads use getters, O(n) queries use methods, and aliases (`as`, `x: x`) stay banned
-- Modules and exports omit coined words (`wire`, `admit`, `stance`, `bridge`, `serde`, `paper`, `contract`, `raw`)
+- Modules and exports omit coined words (`wire`, `admit`, `stance`, `bridge`, `serde`, `paper`, `contract`, `raw`, `settle`)
