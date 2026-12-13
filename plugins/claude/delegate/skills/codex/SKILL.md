@@ -34,7 +34,7 @@ Every `codex` command runs through `mcp__delegate__run`, loaded once with `ToolS
 
 ```json
 {
-    "command": "codex exec <mode> -m <model> -c model_reasoning_effort='\"xhigh\"' -c service_tier='\"default\"' -o <answer> \"$(cat <brief>)\" </dev/null",
+    "command": "codex exec <mode> -m <model> -c model_reasoning_effort='\"xhigh\"' -c service_tier='\"default\"' -o <answer> \"$(< <brief>)\" </dev/null",
     "description": "<job> <subject>",
     "limit": "90 minutes"
 }

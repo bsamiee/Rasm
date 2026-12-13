@@ -34,7 +34,7 @@ Every `agy` command runs through `mcp__delegate__run`, loaded once with `ToolSea
 
 ```json
 {
-    "command": "agy -p \"$(cat <brief>)\" --disable-slash-commands --model gemini-4-neon --effort <effort> <mode> --output-format json --print-timeout 60m > <result.json>",
+    "command": "agy -p \"$(< <brief>)\" --disable-slash-commands --model gemini-4-neon --effort <effort> <mode> --output-format json --print-timeout 60m > <result.json>",
     "description": "<job> <subject>",
     "limit": "70 minutes"
 }
@@ -52,7 +52,7 @@ Every `agy` command runs through `mcp__delegate__run`, loaded once with `ToolSea
 - Refusal: an unknown slug, an `--effort` the model lacks, or one conflicting with the slug's suffix exits 1 with no fallback
 - Quota: `agy -p /usage --output-format json > <usage.json>` costs no turn and returns `remaining_fraction` per model group for 5h and weekly windows
 - Data: `--json-schema '<schema>'` or a schema file returns the answer in `.structured_output`, the schema root is `"type":"object"`
-- Read: `--settings '{"permissions":{"deny":["write_file(*)"]}}'` refuses file writes and keeps shell tools (`ffprobe`, `mutool`), which can still write
+- Read: `--settings '{"permissions":{"deny":["write_file(*)"]}}'` refuses file writes, while shell tools (`ffprobe`, `mutool`) can still write
 - Look-only: adding `"command(*)"` to that list refuses every shell command
 - Write: no `--settings`, the brief alone bounds the run's task
 - Timeout: without `--print-timeout` a run waits for every background task, a grind takes its length in hours
