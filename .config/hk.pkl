@@ -575,7 +575,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     }
     ["gersemi"] = new Dependent {
       local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
-      local definitions = List(".config/cmake", "tests/support/cpp")
+      local definitions = List(".config/cmake", "libs/cpp/rhino/core", "tests/support/cpp")
       glob = "**/\(cmakeFiles)"
       recheck_on = List("**/.gersemirc") + definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
       local gersemi =

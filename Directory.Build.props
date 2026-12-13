@@ -26,6 +26,7 @@
 
     <PropertyGroup Label="Target Framework">
         <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Target framework of libraries that load into Rhino -->
+        <ToolTargetFramework>net11.0</ToolTargetFramework> <!-- MSBuild and NuGet run on the released SDK as well as the daily SDK -->
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
         <LangVersion>preview</LangVersion>
     </PropertyGroup>

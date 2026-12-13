@@ -60,7 +60,7 @@ jobs:
                   echo '::error::The selected main revision has no passing CI run'
                   exit 1
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
               with:
                   cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}

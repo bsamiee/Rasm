@@ -16,10 +16,10 @@ internal static class MountFixtures {
 
     // --- [HOSTS]
 
-    private const string Font = "Rasm.UI.Benchmarks.Mansub-Regular.ttf";
+    private const string Font = "assets/fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf";
     private const float Pitch = 24f;
 
-    internal static SKTypeface Typeface { get; } = Embedded();
+    private static SKTypeface Typeface { get; } = LoadTypeface();
     internal static Shaping Shaping { get; } = new([Typeface]);
     internal static SKImageInfo Format { get; } = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
     internal static CultureInfo Persian { get; } = CultureInfo.GetCultureInfo("fa-IR");
@@ -27,7 +27,7 @@ internal static class MountFixtures {
     internal static StyleSheet Spacious { get; } = StyleSheet.Base.Combine(new(HashMap((StyleRole.ListRow, new ViewStyle { Metrics = HashMap((Metric.Gap, 8f), (Metric.Inset, 6f)) }))));
 
     private static Theme Theme { get; } =
-        Theme.Validated(new Seeds(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")), new TextFace { Family = "Mansub" }, 13f).ThrowIfFail();
+        Theme.Validated(new Seeds(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")), new TextFace { Family = Typeface.FamilyName }, 13f).ThrowIfFail();
 
     internal static CultureInfo Culture(TextCorpus script)
         => script switch {
@@ -39,10 +39,19 @@ internal static class MountFixtures {
 
     internal static Mount Mounted(int rows, TextCorpus script) => Mount.Create(Host(rows, Culture(script)), StyleSheet.Base, List(rows, script), Shaping).ThrowIfFail();
 
-    private static SKTypeface Embedded() {
-        using Stream font = typeof(MountFixtures).Assembly.GetManifestResourceStream(Font) ?? throw new InvalidDataException($"Embedded font {Font} is missing.");
-        return SKTypeface.FromStream(font) ?? throw new InvalidDataException($"Embedded font {Font} is unreadable.");
+    private static SKTypeface LoadTypeface() {
+        string path = FindFont(new DirectoryInfo(AppContext.BaseDirectory)) ?? FindFont(new DirectoryInfo(Environment.CurrentDirectory))
+            ?? throw new FileNotFoundException("Running the UI benchmark requires the font from the assets submodule.", Font);
+        using FileStream font = File.OpenRead(path);
+        return SKTypeface.FromStream(font) ?? throw new InvalidDataException($"Benchmark font '{path}' is unreadable.");
     }
+
+    private static string? FindFont(DirectoryInfo? directory)
+        => directory switch {
+            null => null,
+            _ when Path.Combine(directory.FullName, Font) is var path && File.Exists(path) => path,
+            _ => FindFont(directory.Parent),
+        };
 
     // --- [VIEWS]
 

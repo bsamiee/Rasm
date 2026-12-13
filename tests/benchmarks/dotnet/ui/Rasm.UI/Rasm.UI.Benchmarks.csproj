@@ -27,10 +27,6 @@
         <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
-    <ItemGroup Label="Embedded Fonts">
-        <EmbeddedResource Include="../../../../../assets/fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf" LogicalName="Rasm.UI.Benchmarks.Mansub-Regular.ttf" />
-    </ItemGroup>
-
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>

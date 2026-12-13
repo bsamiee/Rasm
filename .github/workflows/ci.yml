@@ -170,7 +170,7 @@ jobs:
               uses: actions/cache/restore@v6.1.0
               with:
                   # Source-built wheels sit under a folder named for their build ABI, so any entry is safe to reuse
-                  path: &uv-cache .cache/uv
+                  path: &uv-cache ~/.cache/uv
                   key: uv-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', 'libs/python/blender/uv.lock') }}
                   restore-keys: uv-v3-${{ runner.os }}-${{ runner.arch }}-
             - id: vcpkg
@@ -183,7 +183,7 @@ jobs:
                   key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
                   restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
@@ -371,7 +371,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
               with:
                   cache-access-key: *cache-access-key
                   cache-secret-key: *cache-secret-key
@@ -420,7 +420,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
               with:
                   install: skip
                   dev-shell: ci-unreal

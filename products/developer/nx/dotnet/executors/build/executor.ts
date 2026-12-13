@@ -81,7 +81,7 @@ const build = executor.batch(
                                     <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
                                 </Project>`,
                             );
-                            const built = yield* run(['dotnet', verb, join(folder, 'batch.proj'), ...switches, '-check', '-mt', `-bl:${log}`, ...__unparsed__], { cwd: root }).pipe(
+                            const built = yield* run(['dotnet', verb, join(folder, 'batch.proj'), ...switches, '-check', `-bl:${log}`, ...__unparsed__], { cwd: root }).pipe(
                                 Effect.map(({ stdout, stderr }) => Result.succeed([stdout, stderr].filter(String.isNonEmpty).join('\n'))),
                                 Effect.catchTag('ExitError', (error) => fs.access(log).pipe(Effect.as(Result.fail([error.stdout, error.stderr].filter(String.isNonEmpty).join('\n') || error.message)), Effect.mapError(Function.constant(error)))),
                             );

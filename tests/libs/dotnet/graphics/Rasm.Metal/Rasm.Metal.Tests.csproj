@@ -32,6 +32,7 @@
         <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
         <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
         <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+        <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath>
         <RestoreLockedMode>false</RestoreLockedMode>
     </PropertyGroup>
 

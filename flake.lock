@@ -163,11 +163,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797187103,
-        "narHash": "sha256-+f35zrqipCv4eQ1LaGjTS5k83Lslwz3iWUKIGVDK+VE=",
+        "lastModified": 1797196036,
+        "narHash": "sha256-VdjBKNImNbT8TM7ODiUVoxWisENpI1u2P2C9TvIDuEw=",
         "owner": "bsamiee",
         "repo": "Parametric_Forge",
-        "rev": "417c9c8b55068091cadde2d09a33126d55f6e60e",
+        "rev": "77f05a1b1862e067d7b1a766b9272cc20d72fff5",
         "type": "github"
       },
       "original": {
@@ -218,6 +218,10 @@
         "flake-parts": [
           "platform",
           "flake-parts"
+        ],
+        "nixpkgs": [
+          "platform",
+          "nixpkgs"
         ],
         "platform": "platform"
       }

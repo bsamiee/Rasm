@@ -18,7 +18,5 @@ jq -e --arg Label "${label}" --arg BundleProgram "${binary#"${CODESIGNING_FOLDER
         SpawnConstraint: {"signing-identifier": $Label, "team-identifier": $team}
     }' "${SCRIPT_INPUT_FILE_2:?}" | plutil -convert xml1 -o "${SCRIPT_OUTPUT_FILE_1:?}" -
 plutil -replace 'com\.apple\.security\.cs\.allow-jit' -bool YES -o "${entitlements}" "${SCRIPT_INPUT_FILE_1:?}"
-if [[ ${DEPLOYMENT_POSTPROCESSING-} != YES ]]; then
-    plutil -replace 'com\.apple\.security\.get-task-allow' -bool YES "${entitlements}"
-fi
+[[ ${DEPLOYMENT_POSTPROCESSING-} == YES ]] || plutil -replace 'com\.apple\.security\.get-task-allow' -bool YES "${entitlements}"
 exec codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:?}" --identifier "${label}" --options runtime --entitlements "${entitlements}" "${binary}"

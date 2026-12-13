@@ -17,6 +17,7 @@
       };
     };
     flake-parts.follows = "platform/flake-parts";
+    nixpkgs.follows = "platform/nixpkgs";
     aftereffects-reference = {
       url = "github:AdobeDocs/uxp-after-effects";
       flake = false;
@@ -105,7 +106,7 @@
                   RYL_SCHEMA_CACHE_DIR = "@root@/.cache/ryl/schemas";
                   SE_CACHE_PATH = "@root@/.cache/selenium";
                   TOMBI_CACHE_HOME = "@root@/.cache/tombi";
-                  UV_CACHE_DIR = "@root@/.cache/uv";
+                  UV_CACHE_DIR = "@cache@/uv";
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
                   CTX7_TELEMETRY_DISABLED = "1";
@@ -235,7 +236,12 @@
                 ];
                 # Installed Rhino brings the rhinocode CLI
                 path = lib.optional isDarwin "/Applications/Rhino ${lib.versions.major pkgs.local.rhino-sdk-cpp.version}.app/Contents/Resources/bin";
-                variables.NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
+                variables = {
+                  NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
+                }
+                // lib.optionalAttrs isLinux {
+                  LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
+                };
                 # The preview SDK ships the .NET 11 Mono build targets through wasm-tools-net11.
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''

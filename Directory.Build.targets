@@ -134,11 +134,11 @@
 
     <Target Name="CheckUsingAliases" BeforeTargets="GenerateGlobalUsings" Condition="'@(Using->HasMetadata('Alias'))' != ''">
         <Error File="%(Using.DefiningProjectFullPath)"
-               Condition="'%(Using.Alias)' != ''
-                          and $([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$(RepositoryRoot)'))
-                          and ('$(NuGetPackageRoot)' == '' or !$([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$([MSBuild]::NormalizeDirectory($(NuGetPackageRoot)))')))
-                          and !$([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$([MSBuild]::NormalizeDirectory($(ArtifactsPath)))'))"
-               Text="Using alias %(Using.Alias) renames %(Using.Identity). Resolve the naming collision at the import or declaration." />
+            Condition="'%(Using.Alias)' != ''
+                and $([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$(RepositoryRoot)'))
+                and ('$(NuGetPackageRoot)' == '' or !$([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$([MSBuild]::NormalizeDirectory($(NuGetPackageRoot)))')))
+                and !$([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$([MSBuild]::NormalizeDirectory($(ArtifactsPath)))'))"
+            Text="Using alias %(Using.Alias) renames %(Using.Identity). Resolve the naming collision at the import or declaration." />
     </Target>
 
     <Target Name="KeepWindowsDesktopReferencesCompileOnly" AfterTargets="ResolveAssemblyReferences" Condition="'$(_WindowsDesktopReferenceDirectory)' != ''">

@@ -63,7 +63,7 @@ $slices = @{
             'pkgconf-3.0.11-pkg_config_h92eb25d_1.conda'
             'libpkgconf-3.0.11-h7a3f0e1_1.conda'
         ) | ForEach-Object { "https://conda.anaconda.org/conda-forge/win-64/$_" } | Save-SdkArchive -Into $staging
-        & (Join-Path $env:CONDA 'Scripts/conda.exe') create --yes --offline --no-default-packages --prefix (Split-Path $library) @packages
+        & (Join-Path $env:CONDA 'Scripts/conda.exe') create --yes --offline --no-default-packages --prefix (Split-Path $library) @packages | Out-Host
         @{
             Variables = [ordered] @{
                 CMAKE_GENERATOR     = 'Ninja'
@@ -86,14 +86,14 @@ $slices = @{
             "https://github.com/linebender/resvg/releases/download/v$($Versions.resvg)/usvg-win-x86_64.zip"
             "https://github.com/Ortham/svg_to_ico/releases/download/$($Versions.svg_to_ico)/svg_to_ico.7z"
         ) | Save-SdkArchive -Into $staging | ForEach-Object { & $tar -xf $_ -C $bin }
-        dotnet tool install dotnet-dump --version $Versions.'dotnet-dump' --tool-path $bin
+        dotnet tool install dotnet-dump --version $Versions.'dotnet-dump' --tool-path $bin | Out-Host
         # The platform package's patches, which the flake output carries as one text
         $patch = Join-Path $staging 'clangsharp.patch'
         Set-Content -LiteralPath $patch -Value $Versions.'clangsharp-patch' -NoNewline
         git -C $source apply $patch
         # SDK resolves global.json from the working folder, so ClangSharp's own pin applies inside its tree
         Set-Location -LiteralPath $source
-        dotnet publish 'sources/ClangSharpPInvokeGenerator' --runtime win-x64 --no-self-contained -p:RuntimeIdentifiers= -p:PublishAot=false --output $generator
+        dotnet publish 'sources/ClangSharpPInvokeGenerator' --runtime win-x64 --no-self-contained -p:RuntimeIdentifiers= -p:PublishAot=false --output $generator | Out-Host
         @{
             # Rows of the flake's dotnet and dotnet-crash slices
             Variables = @{

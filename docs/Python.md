@@ -32,7 +32,7 @@ Generated paths, which Git ignores:
 | [INDEX] | [PATH]                               | [HOLDS]                                                           |
 | :-----: | :----------------------------------- | :---------------------------------------------------------------- |
 |  [01]   | `.venv`, `libs/python/blender/.venv` | Synced environment of each uv root, `.nix` interpreter GC root    |
-|  [02]   | `.cache/uv/<abi>`                    | `uv` cache per hash of interpreters, compiler, SDK, native prefix |
+|  [02]   | `$XDG_CACHE_HOME/uv/<abi>`           | `uv` cache per hash of interpreters, compiler, SDK, native prefix |
 |  [03]   | `.cache/{ruff,mypy,refurb,pytest}`   | Checker caches, Hypothesis storage inside `.cache/pytest`         |
 |  [04]   | `.cache/blender/wheels`              | Registry wheels `pack` downloads, named by SHA-256                |
 |  [05]   | `.cache/editor-tools`                | Nix `ruff` and `ty` the editor runs                               |
