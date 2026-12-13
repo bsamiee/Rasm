@@ -292,12 +292,15 @@ class Workspace {
             const read = yield* Effect.tryPromise({
                 try: () => retrieveProjectConfigurations({ specifiedPlugins, defaultPlugins: DEFAULT_PLUGINS }, this.root, readNxJson(this.root)),
                 catch: (cause) =>
-                    Match.value(cause).pipe(
-                        Match.when(isProjectConfigurationsError, (error) => {
-                            const { title, bodyLines } = formatProjectGraphError(error, env['NX_VERBOSE_LOGGING'] === 'true');
-                            return new Error([title, ...bodyLines].join('\n'), { cause });
-                        }),
-                        Match.orElse((error) => (Error.isError(error) ? error : new Cause.UnknownError(error, 'Nx could not read project configurations'))),
+                    new Cause.UnknownError(
+                        cause,
+                        Match.value(cause).pipe(
+                            Match.when(isProjectConfigurationsError, (error) => {
+                                const { title, bodyLines } = formatProjectGraphError(error, env['NX_VERBOSE_LOGGING'] === 'true');
+                                return [title, ...bodyLines].join('\n');
+                            }),
+                            Match.orElse(() => 'Nx could not read project configurations'),
+                        ),
                     ),
             });
             const { fileMap, rustReferences } = yield* Effect.promise(() => retrieveWorkspaceFiles(this.root, read.projectRootMap));

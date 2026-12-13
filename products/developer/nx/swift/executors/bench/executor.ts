@@ -7,7 +7,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
-import { Array, Cause, Config, Console, Effect, FileSystem, Match, Option, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Function, Match, Number, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { Metal } from '#/metal';
 import { runSanitized } from '#/run-sanitized';
@@ -112,7 +112,7 @@ const decodeRun = Effect.fnUntraced(function* ({ mode, folder, output }: { reado
 });
 
 const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<ReturnType<typeof decodeRun>>[], gpu?: string) {
-    return yield* Array.match(
+    const suites = yield* Array.match(
         runs.flatMap(({ rows, failed }) => [...rows, ...failed]),
         {
             onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected: 'histogramSamples exports or reported failures', searched: runs.map(Struct.get('folder')) }, 'swift benchmark run')),
@@ -169,6 +169,11 @@ const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<Re
                 }),
         },
     );
+    yield* Array.match(suites.flatMap((suite) => suite.erroredEntries().map(({ benchmark, message }) => `${suite.suite}/${benchmark}: ${message}`)), {
+        onEmpty: () => Effect.void,
+        onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, 'swift benchmark run')),
+    });
+    return suites;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -211,7 +216,10 @@ const bench = Object.assign(
                 const argv = ['swift', 'package', ...traited.flags, '--disable-sandbox', '--scratch-path', traited.scratch, '--force-resolved-versions', 'benchmark', ...flags, ...exported, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
                 return dryRun ? Effect.as(Console.log(`would run: BENCHMARK_MODE=${environment} ${CommandLine.display(argv)}`), Option.none<readonly string[]>()) : Effect.asSome(execute(argv, environment, at.cwd));
             };
-            const record = (selected: keyof typeof MODES, folder: string, at = head) => Effect.flatMap(invoke(selected, [...EXPORT_FLAGS, '--path', folder], at), (output) => Effect.transposeOption(Option.map(output, (lines) => decodeRun({ mode: selected, folder, output: lines }))));
+            const record = (selected: keyof typeof MODES, folder: string, at = head) =>
+                invoke(selected, [...EXPORT_FLAGS, '--path', folder], at).pipe(
+                    Effect.flatMap((output) => output.pipe(Option.map((lines) => decodeRun({ mode: selected, folder, output: lines })), Effect.transposeOption)),
+                );
             return yield* Match.value(mode).pipe(
                 Match.when('executable', () =>
                     Effect.fromNullishOr(executable).pipe(
@@ -245,13 +253,15 @@ const bench = Object.assign(
                                     const pair = (index: number) => {
                                         const previous = record('timed', join(folder, `base-${index + 1}`), base);
                                         const current = record('timed', join(folder, `head-${index + 1}`));
-                                        return index % 2 === 0 ? Effect.all({ previous, current }) : Effect.map(Effect.all({ current, previous }), ({ current, previous }) => ({ previous, current }));
+                                        return index % 2 === 0 ? Effect.all({ previous, current }) : Effect.all({ current, previous });
                                     };
                                     const first = yield* pair(0);
                                     const previews = yield* decodeRuns(Option.toArray(first.current), gpu);
-                                    const count = Math.max(...previews.map((suite) => opened.required(suite, 'paired')));
+                                    const count = Array.max([1, ...previews.map((suite) => opened.required(suite, 'paired'))], Number.Order);
                                     const pairs = [first, ...(yield* Effect.forEach(Array.makeBy(count, (index) => index).slice(1), pair))];
-                                    const [baselines, candidates] = yield* Effect.all([decodeRuns(Array.getSomes(pairs.map(Struct.get('previous'))), gpu), decodeRuns(Array.getSomes(pairs.map(Struct.get('current'))), gpu)]);
+                                    const [baselines, candidates] = yield* Effect.forEach(['previous', 'current'] as const, (side) =>
+                                        decodeRuns(Array.filterMap(pairs, (entry) => Result.fromOption(entry[side], Function.constVoid)), gpu),
+                                    );
                                     yield* Effect.forEach(
                                         candidates,
                                         (suite) =>
@@ -278,20 +288,19 @@ const bench = Object.assign(
                                     const stored = gating.baselinesDir !== undefined;
                                     const previews = stored && Array.isReadonlyArrayNonEmpty(first) ? yield* decodeRuns(first, gpu) : [];
                                     const rest = stored
-                                        ? yield* Effect.forEach(Array.makeBy(Math.max(1, ...previews.map((suite) => opened.required(suite, 'stored'))), (index) => index).slice(1), counts)
+                                        ? yield* Effect.forEach(Array.makeBy(Array.max([1, ...previews.map((suite) => opened.required(suite, 'stored'))], Number.Order), Function.identity).slice(1), counts)
                                         : [
                                               Array.getSomes(
                                                   yield* Effect.forEach(
-                                                      Array.makeBy(rounds, (index) => index + 1),
+                                                      Array.makeBy(rounds, Number.increment),
                                                       (round) => record('timed', join(folder, `timed-${round}`)),
                                                   ),
                                               ),
                                           ];
                                     const runs = [...first, ...rest.flat()];
-                                    yield* Effect.when(
-                                        decodeRuns(runs, gpu).pipe(Effect.flatMap((suites) => Effect.forEach(suites, (suite) => Effect.flatMap(suite.suite === project.name ? Effect.succeed(opened) : gate(suite.suite, gpu), (comparison) => comparison.check(suite)), { discard: true }))),
-                                        Effect.succeed(Array.isReadonlyArrayNonEmpty(runs)),
-                                    );
+                                    yield* Array.isReadonlyArrayNonEmpty(runs)
+                                        ? decodeRuns(runs, gpu).pipe(Effect.flatMap((suites) => Effect.forEach(suites, (suite) => Effect.flatMap(suite.suite === project.name ? Effect.succeed(opened) : gate(suite.suite, gpu), (comparison) => comparison.check(suite)), { discard: true })))
+                                        : Effect.void;
                                 }),
                             ),
                         );
@@ -301,14 +310,7 @@ const bench = Object.assign(
                     Effect.gen(function* () {
                         yield* gate(project.name);
                         const smoked = Option.toArray(yield* record('smoke', yield* fs.makeTempDirectoryScoped()));
-                        const suites = Array.isReadonlyArrayNonEmpty(smoked) ? yield* decodeRuns(smoked) : [];
-                        yield* Array.match(
-                            suites.flatMap((suite) => suite.erroredEntries().map(({ benchmark, message }) => `${suite.suite}/${benchmark}: ${message}`)),
-                            {
-                                onEmpty: () => Effect.void,
-                                onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'smoke run benchmarks failed', findings }, project.name)),
-                            },
-                        );
+                        yield* Array.isReadonlyArrayNonEmpty(smoked) ? decodeRuns(smoked) : Effect.void;
                     }).pipe(Effect.scoped),
                 ),
                 Match.when('stacks', () => Effect.andThen(gate(project.name), Effect.asVoid(invoke('stacks', [])))),

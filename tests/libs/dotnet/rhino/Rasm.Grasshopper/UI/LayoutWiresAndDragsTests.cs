@@ -114,14 +114,14 @@ public sealed class LayoutWiresAndDragsTests {
 
     [Fact]
     public async Task TidySeparatesOverlappingVerticallyAdjacentObjectsWithoutReversingTheirOrder() {
-        (bool initiallyOverlapping, bool moved, float upper, float lower) = await RhinoHost.RunAsync((
+        (bool initiallyOverlapping, bool moved, float firstBottom, float secondTop) = await RhinoHost.RunAsync((
             from placed in Relays(new PointF(30, 72), new PointF(30, 73))
             let overlap = placed.Rows[0].Attributes.AggregateBounds.Bottom > placed.Rows[1].Attributes.AggregateBounds.Top
             from arranged in Placements.Arrange(placed.Document, Ids(placed.Rows), [new ObjectPlacement.Tidy()])
             select (overlap, arranged, placed.Rows[0].Attributes.AggregateBounds.Bottom, placed.Rows[1].Attributes.AggregateBounds.Top)).Bracket().OnUiThread());
         Assert.True(initiallyOverlapping);
         Assert.True(moved);
-        Assert.True(upper <= lower);
+        Assert.True(firstBottom <= secondTop);
     }
 
     // --- [ROUTING]

@@ -61,16 +61,17 @@ public sealed class ValueParameter<T> : Parameter<T>, GrasshopperIO.ICustomIoId 
 
     public override bool DisplayCapable => TypeAssistant.ZupportsDraw;
 
+    private Option<ValueAssistant<T>> Assistant => Presets.Count is 0 ? Optional(TypeAssistant as ValueAssistant<T>) : None;
+
     public override IPresets PresetsWeak {
         get {
-            if (Presets.Count is 0 && TypeAssistant is ValueAssistant<T> owner)
-                owner.Presets.Iter(preset => Presets.Add(preset));
+            Assistant.Iter(owner => owner.Presets.Iter(preset => Presets.Add(preset)));
             return Presets;
         }
     }
 
     public override Control CreateValueControl()
-        => (Presets.Count is 0 && TypeAssistant is ValueAssistant<T> owner ? owner.CreateValueControl(this).ValueUnsafe() : null) ?? base.CreateValueControl();
+        => Assistant.Bind(owner => owner.CreateValueControl(this)).ValueUnsafe() ?? base.CreateValueControl();
 
     protected override IIcon? IconInternal => TypeAssistant?.Icon;
 
@@ -120,15 +121,9 @@ file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option
 
     public override bool Write(GrasshopperIO.IWriter writer, GrasshopperIO.Name location, TValue instance) => key.Write(writer, location, instance.ToValue());
 
-    public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, out TValue instance) {
-        if (key.Read(reader, location, out TKey stored) && KeyConversions<TValue, TKey, TError>.Validated(stored).ToOption().Case is TValue read)
-        {
-            instance = read;
-            return true;
-        }
-
-        return base.Read(reader, location, out instance);
-    }
+    public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, out TValue? instance)
+        => (key.Read(reader, location, out TKey stored) && TValue.Validate(stored, CultureInfo.InvariantCulture, out instance) is null && instance is not null)
+            || base.Read(reader, location, out instance);
 
     // --- [CONTROLS]
 
@@ -153,10 +148,10 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
     // --- [SPACES]
 
     public override BoundingBox BoundingBox(TValue instance)
-        => TValue.Geometry(instance).Fold(Unset, static (box, shape) => Union(box, shape.GetBoundingBox(accurate: true)));
+        => TValue.Geometry(instance).Fold(base.BoundingBox(instance), static (box, shape) => Union(box, shape.GetBoundingBox(accurate: true)));
 
     public override BoundingBox TransformBox(TValue instance, Transform transformation)
-        => TValue.Geometry(instance).Fold(Unset, (box, shape) => Union(box, shape.GetBoundingBox(transformation)));
+        => TValue.Geometry(instance).Fold(base.TransformBox(instance, transformation), (box, shape) => Union(box, shape.GetBoundingBox(transformation)));
 
     public override object Transform(TValue instance, Transform matrix) => TValue.Transform(instance, matrix);
 

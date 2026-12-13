@@ -266,7 +266,7 @@ describe('@rasm/nx-swift:bench executor', () => {
             excessSmoke: refused(/must record one measured iteration/u)(excessSmoke),
             scaled: refused(/undecodable/u)(scaled),
             hostRefused: refused(/refused by its host.*host busy/u)(hostRefused),
-            failedRun: refused(/Flaky_\(n:_4\).*failed in (base|head)-1 run/u)(failedRun),
+            failedRun: refused(/Flaky_\(n:_4\).*failed in (?:base|head)-1 run/u)(failedRun),
             filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
             missingExecutable: refused(/executable option/u)(missingExecutable),
             companion: companion.success,

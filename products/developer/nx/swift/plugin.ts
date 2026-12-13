@@ -470,7 +470,7 @@ const plugin = Plugin({
                           ),
                       ]),
                   );
-                  const inputsOf = (node: PackageGraphNode) => [...node.inputs, ...('at' in node && realSystemPaths.has(node.at) && systemRootOf(node.at) !== node.at ? [NxWorkspace.fileset(systemRootOf(node.at), '**/*')] : [])];
+                  const inputsOf = (node: PackageGraphNode) => [...node.inputs, ...('at' in node && realNativePaths.has(node.at) && nativeRootOf(node.at) !== node.at ? [NxWorkspace.fileset(nativeRootOf(node.at), '**/*')] : [])];
                   const shaded = new Set(metal.flatMap(({ root, units }) => (root !== undefined && units.length > 0 ? [root] : [])));
                   const packageAt = (at: string) => Array.fromNullishOr(placed.get(resolve(workspaceRoot, at)));
                   const packageClosure = (roots: readonly DescribedPackage[]) => reach(roots).filter((node): node is DescribedPackage => !('type' in node));
@@ -547,7 +547,7 @@ const plugin = Plugin({
                                   target.sources.map((source) => join(target.at, source)),
                                   extname,
                               );
-                              const headerFiles = UndefinedOr.match(target.headerRoot, { onUndefined: Array.empty<string>, onDefined: (dir) => clangHeadersByRoot.get(systemRootOf(dir)) ?? [] });
+                              const headerFiles = UndefinedOr.match(target.headerRoot, { onUndefined: Array.empty<string>, onDefined: (dir) => clangHeadersByRoot.get(nativeRootOf(dir)) ?? [] });
                               const [cxxHeaders, cHeaders] = Array.partition(headerFiles, (header) => (CXX_HEADERS.includes(extname(header)) ? Result.succeed(header) : Result.fail(header)));
                               const headerFilter = `--header-filter=(^|/)${RegExp.escape(target.at)}/`;
                               const invocations = [
@@ -570,7 +570,7 @@ const plugin = Plugin({
                                             inputs: [
                                                 ...inputs,
                                                 ...reached.flatMap((node) => [...inputsOf(node), ...('at' in node ? (targetManifests.get(node) ?? []) : [])]),
-                                                ...Array.dedupe([target.at, ...Array.fromNullishOr(target.headerRoot).map(systemRootOf)].flatMap(NxWorkspace.ancestorsOrSelf)).map((at) => NxWorkspace.fileset(at, '.clang-tidy')),
+                                                ...Array.dedupe([target.at, ...Array.fromNullishOr(target.headerRoot).map(nativeRootOf)].flatMap(NxWorkspace.ancestorsOrSelf)).map((at) => NxWorkspace.fileset(at, '.clang-tidy')),
                                                 { runtime: 'clang-tidy --version' },
                                                 { runtime: 'xcrun --sdk macosx --show-sdk-build-version' },
                                                 { runtime: 'xcrun --sdk macosx clang --version | head -n 1' },

@@ -690,7 +690,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor UnclearedObjectEffect = new(
         "TRZ2020",
         "Display object effect left set, reset it after the draw",
-        "`{0}.{1}` sets amount `{2}` that every later object in the frame inherits, reset `{0}.{1}` to amount `0` after the draw in its callback",
+        "`{0}.{1}` leaves amount `{2}` on the display pipeline, restore the earlier state on every exit from the callback",
         Categories.RhinoCommon,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,

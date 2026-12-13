@@ -20,9 +20,7 @@ public sealed class DataTypesAndMetaTests {
         (Option<int> prior, Option<int> updatedCount, Option<string> updatedLabel, Option<string> wrongType) = await RhinoHost.RunAsync(IO.lift(static () => {
             MetaName countKey = MetaName.Create("Count");
             MetaName labelKey = MetaName.Create("Label");
-            MetaData initial = (from one in countKey.Write(new MetaData(), 7)
-                                from two in labelKey.Write(one, "joint")
-                                select two).ThrowIfFail();
+            MetaData initial = countKey.Write(new MetaData(), 7).Bind(one => labelKey.Write(one, "joint")).ThrowIfFail();
             MetaData updated = countKey.Write(initial, 19).ThrowIfFail();
             return (countKey.Read<int>(initial), countKey.Read<int>(updated), labelKey.Read<string>(updated), countKey.Read<string>(updated));
         }));

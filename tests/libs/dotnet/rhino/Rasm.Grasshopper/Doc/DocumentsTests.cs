@@ -75,24 +75,24 @@ public sealed class DocumentsTests(Fixtures fixtures) {
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
             from stopped in IO.liftVAsync(async () => {
                 SolutionServer server = placed.Document.Solution;
-                Option<Solution> interrupted = None;
+                Atom<Option<Solution>> interrupted = Atom(Option<Solution>.None);
                 void CancelRunning(object? sender, BeforeAfterEventArgs<Solution, SolutionPhase> args) {
                     if (args.New is SolutionPhase.Running)
                         source.Cancel();
                 }
 
                 void Watch(object? sender, SolutionEventArgs args) {
-                    interrupted = Some(args.Solution);
+                    _ = interrupted.Swap(_ => Some(args.Solution));
                     args.Solution.StateChanged += CancelRunning;
                 }
 
                 server.SolutionStarted += Watch;
                 try {
                     Fin<Solution> result = await Session.RunSafeAsync(Solutions.Run(placed.Document, SolutionMode.Headless), source.Token);
-                    return (result, HostCanceled: interrupted.Exists(static solution => solution.Phase is SolutionPhase.Cancelled));
+                    return (result, HostCanceled: interrupted.Value.Exists(static solution => solution.Phase is SolutionPhase.Cancelled));
                 } finally {
                     server.SolutionStarted -= Watch;
-                    interrupted.Iter(solution => solution.StateChanged -= CancelRunning);
+                    interrupted.Value.Iter(solution => solution.StateChanged -= CancelRunning);
                 }
             })
             from recovered in Solutions.Run(placed.Document, SolutionMode.Headless)

@@ -4,7 +4,7 @@ import { readJsonFile } from '@nx/devkit';
 import { getCatalogManager, getLockFileName } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Cache, Cause, Console, Data, DateTime, Effect, FileSystem, Filter, Match, Option, Order, pipe, Predicate, Record, Result, Schema, SemVer, String, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, Filter, HashSet, Match, Option, Order, pipe, Predicate, Record, Result, Schema, SemVer, String, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
 import { getGitRepositoryStatus } from 'nx/src/utils/git-utils';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
@@ -81,21 +81,28 @@ const upgrade = executor(
         const fs = yield* FileSystem.FileSystem;
         const releases = yield* Cache.makeWith((name: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(name), catch: unanswered(name) }).pipe(Effect.flatMap(decodeReleases)), { capacity: Infinity });
         const manifests = yield* Cache.makeWith(
-            ([name, version]: readonly [string, string]) => Effect.tryPromise({ try: async () => parseRegistryViewJson(await packageRegistryView(name, version, ['deprecated', 'dependencies', 'version', '--json'])), catch: unanswered(`${name}@${version}`) }).pipe(Effect.flatMap(decodeRelease)),
+            ([name, version]: readonly [string, string]) => {
+                const invalid = unanswered(`${name}@${version}`);
+                return Effect.tryPromise({ try: () => packageRegistryView(name, version, ['deprecated', 'dependencies', 'version', '--json']), catch: invalid }).pipe(
+                    Effect.flatMap((raw) => Effect.try({ try: (): unknown => parseRegistryViewJson(raw), catch: invalid })),
+                    Effect.flatMap(decodeRelease),
+                );
+            },
             { capacity: Infinity },
         );
-        const complete = (dependencies: Record.ReadonlyRecord<string, string>, seen: ReadonlySet<string>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
+        const complete = (dependencies: Record.ReadonlyRecord<string, string>, seen: HashSet.HashSet<readonly [string, string]>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
             Effect.forEach(
                 Record.toEntries(dependencies).flatMap(([name, spec]) =>
                     exact(name, spec).pipe(
-                        Option.map(({ registry, version }) => ({ registry, version: SemVer.format(version) })),
-                        Option.filter(({ registry, version }) => !seen.has(`${registry}@${version}`)),
+                        Option.map(({ registry, version }) => [registry, SemVer.format(version)] as const),
+                        Option.filter((version) => !HashSet.has(seen, version)),
                         Option.toArray,
                     ),
                 ),
-                Effect.fnUntraced(function* ({ registry, version }) {
+                Effect.fnUntraced(function* (release) {
+                    const [registry, version] = release;
                     const { time } = yield* Cache.get(releases, registry);
-                    return Record.has(time, version) && (yield* complete((yield* Cache.get(manifests, Data.tuple(registry, version))).dependencies ?? {}, seen.union(new Set([`${registry}@${version}`]))));
+                    return Record.has(time, version) && (yield* complete((yield* Cache.get(manifests, release)).dependencies ?? {}, HashSet.add(seen, release)));
                 }),
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Boolean.every));
@@ -166,9 +173,9 @@ const upgrade = executor(
                     const head = yield* Effect.findFirst(
                         newer,
                         Effect.fnUntraced(function* (candidate) {
-                            const release = SemVer.format(candidate.version);
-                            const { deprecated, dependencies = {} } = yield* Cache.get(manifests, Data.tuple(registry, release));
-                            return deprecated === undefined && (yield* complete(dependencies, new Set([`${registry}@${release}`])));
+                            const release = [registry, SemVer.format(candidate.version)] as const;
+                            const { deprecated, dependencies = {} } = yield* Cache.get(manifests, release);
+                            return deprecated === undefined && (yield* complete(dependencies, HashSet.make(release)));
                         }),
                     );
                     return Array.cartesian(group, Option.toArray(head));

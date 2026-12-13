@@ -5,14 +5,16 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OPEN = new Map<string, ReadonlySet<string>>([
-    ['fs', new Set(['openSync', 'opendirSync', 'watch'])],
-    ['fs/promises', new Set(['open', 'opendir'])],
-    ['child_process', new Set(['exec', 'execFile', 'fork', 'spawn'])],
-    ['net', new Set(['connect', 'createConnection'])],
-    ['tls', new Set(['connect'])],
-    ['dgram', new Set(['createSocket'])],
+const OPEN = new Map([
+    ['fs', ['open', 'openSync', 'opendir', 'opendirSync', 'watch']],
+    ['fs/promises', ['open', 'opendir']],
+    ['child_process', ['exec', 'execFile', 'fork', 'spawn']],
+    ['net', ['connect', 'createConnection']],
+    ['tls', ['connect']],
+    ['dgram', ['createSocket']],
+    ['worker_threads', ['BroadcastChannel', 'MessageChannel', 'Worker']],
 ]);
+const HOSTS = ['AudioContext', 'BroadcastChannel', 'EventSource', 'MessageChannel', 'RTCPeerConnection', 'SharedWorker', 'WebSocket', 'WebTransport', 'Worker'];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -20,24 +22,25 @@ const noEagerAcquire = Rule.make(import.meta.url, {
     type: 'problem',
     description: 'Report creation of a scoped resource before its acquisition Effect runs',
     messages: {
-        eager: 'This resource is created before acquisition runs. Create it inside the scoped acquisition with `Effect.sync`, `Effect.try`, or `Effect.tryPromise`.',
+        eager: 'Acquisition starts after this resource opens. Open it with `Effect.sync`, `Effect.try`, or `Effect.tryPromise` inside acquisition.',
     },
     check: {
         Program: (_, { sourceCode }) =>
             Members.uses(sourceCode, { Effect: ['acquireDisposable', 'acquireRelease', 'acquireUseRelease'] }).flatMap((member) => {
-                const argument = Nodes.call(member)?.arguments[0];
-                const bound = argument === undefined ? undefined : Nodes.unwrap(argument);
-                const acquire = bound === undefined ? undefined : Nodes.unwrap(Scopes.initializer(sourceCode, bound) ?? bound);
-                const value = acquire?.type === 'CallExpression' ? acquire.arguments[0] : undefined;
-                const direct = acquire?.type === 'CallExpression' && Members.is(sourceCode, acquire.callee, { Effect: ['succeed'] });
-                const sync = acquire?.type === 'CallExpression' && Members.is(sourceCode, acquire.callee, { Effect: ['sync', 'try'] });
-                const deferred = sync ? Nodes.returned(Nodes.property(value, 'try') ?? value) : undefined;
-                const returned = direct ? value : deferred;
-                const use = returned === undefined ? undefined : Nodes.unwrap(returned);
-                const origin = use === undefined ? undefined : Nodes.unwrap(Scopes.initializer(sourceCode, use) ?? use);
-                const api = origin?.type === 'CallExpression' ? Scopes.imported(sourceCode, origin.callee) : undefined;
-                const opens = origin?.type === 'NewExpression' || (api !== undefined && OPEN.get(api.source.replace(/^node:/u, ''))?.has(api.name) === true);
-                return use !== undefined && (direct || origin !== use) && opens ? [{ node: use, messageId: 'eager' }] : [];
+                const acquire = Scopes.origin(sourceCode, Nodes.call(member)?.arguments[0]);
+                const callee = Nodes.head(acquire);
+                const argument = acquire?.type === 'CallExpression' ? acquire.arguments[0] : undefined;
+                const immediate = Members.is(sourceCode, callee, { Effect: ['succeed'] });
+                const callback = Scopes.origin(sourceCode, Scopes.property(sourceCode, argument, 'try') ?? argument);
+                const value = immediate ? argument : Members.is(sourceCode, callee, { Effect: ['sync', 'try'] }) ? Nodes.returned(callback) : undefined;
+                const origin = Scopes.origin(sourceCode, value);
+                const constructor = origin?.type === 'NewExpression';
+                const resource = constructor || origin?.type === 'CallExpression' ? Scopes.origin(sourceCode, origin.callee) : undefined;
+                const imported = resource === undefined ? undefined : Scopes.imported(sourceCode, resource);
+                const opens =
+                    (imported !== undefined && OPEN.get(imported.source.replace(/^node:/u, ''))?.includes(imported.name) === true) ||
+                    (constructor && resource !== undefined && (HOSTS.some((name) => Scopes.isGlobal(sourceCode, resource, name)) || Members.is(sourceCode, member, { Effect: ['acquireDisposable'] })));
+                return value !== undefined && (immediate || (callback !== undefined && origin !== undefined && !Nodes.contains(callback, origin))) && opens ? [{ node: value, messageId: 'eager' }] : [];
             }),
     },
 });

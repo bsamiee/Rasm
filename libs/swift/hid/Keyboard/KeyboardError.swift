@@ -1,7 +1,7 @@
 public import CasePaths
 public import CoreGraphics
 public import Encoding
-public import Foundation
+import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

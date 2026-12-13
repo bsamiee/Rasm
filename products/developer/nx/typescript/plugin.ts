@@ -14,7 +14,6 @@ import { Array, Cause, Effect, FileSystem, Function, Match, Option, Predicate, R
 
 const MANIFEST = 'package.json';
 const TSCONFIG = 'tsconfig.json';
-const CLOUDFLARE = 'cloudflare.config.ts';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 const WORKSPACE_SOURCES = '**/*.{ts,mts,cts,js,mjs,cjs,json}';
 const STYLESHEETS = '**/*.css';
@@ -695,7 +694,7 @@ const plugin = Plugin({
                 const hasTs = tsRoots.has(root);
                 const publint = publishable && !hasTs ? NxWorkspace.findManifest('publint', join(workspaceRoot, file)) : undefined;
                 const stylelint = hasTs ? emptyStylelint : stylelintTargets(root);
-                const cloudflare = posix.join(root, CLOUDFLARE);
+                const cloudflare = posix.join(root, 'cloudflare.config.ts');
                 const config = join(workspaceRoot, cloudflare);
                 const worker = existsSync(config)
                     ? yield* Effect.tryPromise({
@@ -766,7 +765,7 @@ const plugin = Plugin({
                             },
                         },
                     }),
-                    sources: Array.dedupe([escapeGlob(file), ...(manifest !== undefined ? [escapeGlob(posix.join(root, TSCONFIG))] : []), escapeGlob(cloudflare), ...stylelint.sources, ...Option.toArray(worker).flatMap(Struct.get('sources')).map(escapeGlob)]),
+                    sources: Array.dedupe([escapeGlob(file), ...(manifest === undefined ? [] : [escapeGlob(posix.join(root, TSCONFIG))]), escapeGlob(cloudflare), ...stylelint.sources, ...Option.toArray(worker).flatMap(Struct.get('sources')).map(escapeGlob)]),
                     installed: Array.dedupe([...Option.toArray(worker).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };
             }),

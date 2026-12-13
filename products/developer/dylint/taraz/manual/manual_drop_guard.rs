@@ -53,7 +53,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                                 if cx.qpath_res(&path, guard.let_pat.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::OptionSome)
                                     && held(value)
                                     && fn_def_id(cx, guard.let_expr).is_some_and(|method| tcx.item_name(method) == sym::take && impl_owner(tcx, method).is_diag_item(cx, sym::Option))
-                                    && callee.res_local_id() == Some(local)
+                                    && callee.res_local_id() == Some(*local)
                         )
                 }),
             }
