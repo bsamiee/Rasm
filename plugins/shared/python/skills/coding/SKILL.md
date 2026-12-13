@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Python, covering functional design w
 
 # [PYTHON_CODING]
 
-Code is functional and expression-oriented and targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, comprehension unpacking), or the lowest release `requires-python` accepts where older. Examples use Expression, msgspec, anyio, and numpy types as standard library.
+Code is functional and expression-oriented and targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, comprehension unpacking), or the lowest release the member's own `requires-python`, else its uv workspace root's, admits where older. Examples use Expression, msgspec, anyio, and numpy types as standard library.
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Functions as values, from operators and dispatch to iteration, topological order, and pipelines
