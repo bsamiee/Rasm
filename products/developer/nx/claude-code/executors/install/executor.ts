@@ -73,9 +73,7 @@ const install = executor(
         const plugins = yield* claude(root, 'list').pipe(Effect.flatMap(({ stdout }) => readPlugins(stdout)));
         const found = Array.findFirst(plugins, (row) => row.id === pluginId && row.scope === scope && (scope === 'user' || (row.projectPath !== undefined && path.resolve(row.projectPath) === path.resolve(root))));
         const inPlace = Option.flatMapNullishOr(found, Struct.get('readFromFolder'));
-        if (Option.isSome(inPlace)) {
-            return yield* NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${inPlace.value}` }, pluginId);
-        }
+        yield* Option.isSome(inPlace) ? NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${inPlace.value}` }, pluginId) : Effect.void;
         const target = yield* Effect.fromOption(Option.flatMapNullishOr(found, Struct.get('installPath')), () => NxError.of({ _tag: 'Missing', expected: 'installPath' }, pluginId));
         const sessions = path.join(target, SESSIONS);
         yield* delivery.install([[staged, target]], (at) => Effect.when(fs.copy(sessions, path.join(at, SESSIONS)), fs.exists(sessions)));

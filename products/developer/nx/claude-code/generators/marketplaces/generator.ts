@@ -16,12 +16,16 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const readSchema = <S extends Schema.Top>(tree: Tree, file: string, schema: S) =>
     Effect.fromNullishOr(tree.read(file, 'utf-8')).pipe(
         Effect.mapError(() => new Cause.UnknownError(file, `Failed to read ${file}`)),
         Effect.flatMap(Schema.decodeUnknownEffect(schema)),
         Effect.mapError((cause) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `Failed to decode ${file}`))),
     );
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
     Runtime(
@@ -50,14 +54,10 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                 Array.groupBy(discovered, ({ row }) => row.name),
                 (entries) => entries.length > 1,
             );
-            if (!Record.isEmptyRecord(duplicated)) {
-                return yield* new Cause.IllegalArgumentError(Record.collect(duplicated, (name, entries) => `Duplicate plugin name "${name}" found in ${entries.map(Struct.get('folder')).join(', ')}`).join('\n')).pipe(Effect.fail);
-            }
+            yield* Record.isEmptyRecord(duplicated) ? Effect.void : new Cause.IllegalArgumentError(Record.collect(duplicated, (name, entries) => `Duplicate plugin name "${name}" found in ${entries.map(Struct.get('folder')).join(', ')}`).join('\n'));
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
             const changed = !Equal.equals(held, document);
-            if (changed) {
-                yield* Effect.sync(() => writeJson(tree, marketplace, document));
-            }
+            yield* changed ? Effect.sync(() => writeJson(tree, marketplace, document)) : Effect.void;
             yield* Effect.tryPromise({ try: () => formatFiles(tree), catch: (cause) => new Cause.UnknownError(cause, 'Failed to format marketplace files') });
             return {
                 outOfSyncMessage: `The marketplace lists other plugins than the plugin folders under ${pluginsDir}/`,
