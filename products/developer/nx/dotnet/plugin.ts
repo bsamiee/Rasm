@@ -263,8 +263,9 @@ const plugin = Plugin({
                                     executor: context.executor('build'),
                                     ...configure((mode) => ({ project: node.file, ...command(mode) })),
                                     cache: true,
-                                    inputs: readInputs(inputs, owned, '^default', context.platformInput, ...replay),
+                                    inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], owned, '^default', context.platformInput, ...replay),
                                 });
+                                const referenced = closure.filter(({ index }) => index !== node.index).map(Struct.get('name'));
                                 const selections = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const];
                                 const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const known = new Set([...report.evaluated, ...node.locks]);
@@ -357,7 +358,7 @@ const plugin = Plugin({
                                                         ...compile('default', ({ configuration, outputs, published, documents }) => {
                                                             const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                             return {
-                                                                command: [build, '--configuration', configuration],
+                                                                command: [build, '--configuration', configuration, '-p:EnforceCodeStyleInBuild=false'],
                                                                 outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
                                                                 solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
                                                             };
@@ -368,7 +369,7 @@ const plugin = Plugin({
                                                 },
                                                 ...Record.collect(
                                                     {
-                                                        check: { formats: [['style', '--verify-no-changes']], targets: node.checks, settings: { cache: true }, description: `Verifies code style formatting of ${node.name}${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
+                                                        check: { formats: [['style', '--verify-no-changes']], targets: node.checks, settings: { cache: true }, description: `Reports the IDE code style diagnostics of ${node.name}${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
                                                         fix: { formats: [['style'], ['analyzers']], targets: [], settings: { parallelism: false }, description: `Applies dotnet format style and analyzer fixes to ${node.name}` },
                                                     },
                                                     (verb, { formats, targets, settings, description }) => ({
@@ -385,7 +386,7 @@ const plugin = Plugin({
                                                             },
                                                             ...settings,
                                                             dependsOn: [buildName],
-                                                            inputs: readInputs(inputs, 'default', '^default'),
+                                                            inputs: readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : [])),
                                                             metadata: { description },
                                                         },
                                                     }),
