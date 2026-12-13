@@ -1,8 +1,8 @@
 import { inspect } from 'node:util';
 import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
-import { Arbitrary, Array, Effect, Formatter, Option, Redactable, Redacted, Result, Schema, Struct } from 'effect';
-import { Dialects, dialectsLayer } from '#/dialects';
+import { Arbitrary, Array, Effect, Formatter, Layer, Option, Redactable, Redacted, Result, Schema, Struct } from 'effect';
+import { Dialects } from '#/dialects';
 import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ const heredocs = [
 
 // --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(dialectsLayer, { excludeTestServices: true })('construction', (suite) => {
+it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('construction', (suite) => {
     Struct.keys(Oracle.charsets).forEach((charset) => {
         suite.effect.prop(
             `carries any value through every portable hole site and heredoc form, and any operands through argv, as exactly their text, or refuses one inside a quoted command substitution where the shell brace-expands quotes nested there, under the ${charset} charset`,

@@ -1,8 +1,8 @@
 import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
-import { Dialects, dialectsLayer } from '#/dialects';
+import { Arbitrary, Array, Effect, FileSystem, Formatter, Layer, Match, Option, Path, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
+import { Dialects } from '#/dialects';
 import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -125,7 +125,7 @@ const observed = Effect.fnUntraced(function* ({ shell, word, ...at }: Omit<Row, 
 
 // --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(dialectsLayer, { excludeTestServices: true })('expansion', (suite) => {
+it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('expansion', (suite) => {
     suite.effect.each<Row>([
         { shell: 'bash', word: String.raw`a"b c"'d'\ e`, fields: ['Known'], exact: true },
         { shell: 'bash', word: String.raw`"a\$b\\c\d\"e"`, fields: ['Known'], exact: true },

@@ -1,10 +1,10 @@
 import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
-import { Cause, Deferred, Effect, Fiber, FileSystem, Option, Path, Result, Schema, Sink, Stream, Struct } from 'effect';
+import { Cause, Deferred, Effect, Fiber, FileSystem, Layer, Option, Path, Result, Schema, Sink, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { processor } from 'sh-syntax/sync';
-import { Dialects, dialectsLayer } from '#/dialects';
+import { Dialects } from '#/dialects';
 import { Oracle } from '#/oracle';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -13,7 +13,7 @@ const Hosted = Schema.fromJsonString(Schema.Struct({ reached: Schema.Array(Schem
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(dialectsLayer, { excludeTestServices: true })('syntax', (suite) => {
+it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('syntax', (suite) => {
     suite.effect.each([
         { binary: 'dash', source: '[[ -n x ]]' },
         { binary: '/bin/sh', source: '[[ -n x ]]' },

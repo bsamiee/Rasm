@@ -5,7 +5,7 @@ import { Usage } from '@rasm/shell/programs/usage';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, Layer, Option, Schema, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
-import { Dialects, dialectsLayer } from '#/dialects';
+import { Dialects } from '#/dialects';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -147,7 +147,7 @@ describe('usage lookups', () => {
     });
 });
 
-it.layer(dialectsLayer, { excludeTestServices: true })('argument bindings', (suite) => {
+it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('argument bindings', (suite) => {
     suite.layer(programs)('caller usage', (cases) => {
         cases.effect.each([
             {

@@ -2,10 +2,10 @@ import { assert, describe, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
 import { Tree } from '@rasm/shell/syntax/tree';
-import { Array, Effect, Option } from 'effect';
+import { Array, Effect, Layer, Option } from 'effect';
 import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';
-import { dialectsLayer } from '#/dialects';
+import { Dialects } from '#/dialects';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ const symbolic = (prefix: string, suffix: string) => field(`"${prefix}$$${suffix
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(dialectsLayer)('field transformations', (suite) => {
+it.layer(Layer.effectContext(Dialects.open))('field transformations', (suite) => {
     suite.effect.each([
         { directory: '/work/art', value: '../ink/./red', expected: '/work/ink/red' },
         { directory: '/', value: '../../paper', expected: '/paper' },

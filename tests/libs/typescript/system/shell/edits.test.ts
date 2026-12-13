@@ -2,9 +2,9 @@ import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
 import type { Editor } from '@rasm/shell/syntax/editor';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Array, Effect, Option, Redacted, Struct } from 'effect';
+import { Array, Effect, Layer, Option, Redacted, Struct } from 'effect';
 import type { Node } from 'sh-syntax';
-import { Dialects, dialectsLayer } from '#/dialects';
+import { Dialects } from '#/dialects';
 import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,7 +20,7 @@ const finder =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(dialectsLayer, { excludeTestServices: true })('edits', (suite) => {
+it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('edits', (suite) => {
     suite.effect.each([
         ...Array.cartesianWith(
             ['bash', 'zsh'] as const,
