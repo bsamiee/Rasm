@@ -680,8 +680,8 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     }));
     store.register_lints(&patterns::wildcard_workspace_enum_match_arm::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(patterns::wildcard_workspace_enum_match_arm::Pass::new(tcx))));
-    store.register_lints(&representation::empty_string_default::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::empty_string_default::Pass::new(tcx))));
+    store.register_lints(&representation::fallback::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::fallback::Pass::new(tcx))));
     store.register_lints(&representation::formatted_tracing_value::Pass::lint_vec());
     store.register_late_lint_pass(Box::new({
         let renderings = renderings.clone();
@@ -701,8 +701,6 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::option_field_pairs::Pass::new(tcx))));
     store.register_lints(&representation::restated_constant::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::restated_constant::Pass::new(tcx))));
-    store.register_lints(&representation::sentinel_default::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::sentinel_default::Pass::new(tcx))));
     store.register_lints(&representation::single_impl_trait::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::single_impl_trait::Pass::new(tcx))));
     store.register_lints(&representation::stringified_uuid::Pass::lint_vec());

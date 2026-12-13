@@ -105,14 +105,6 @@ impl AsMut<String> for Title {
     fn as_mut(&mut self) -> &mut String { &mut self.0 }
 }
 
-#[derive(Debug)]
-struct Qualified(String);
-
-//~v manual_reference_impl
-impl AsRef<str> for Qualified {
-    fn as_ref(&self) -> &str { AsRef::as_ref(&self.0) }
-}
-
 #[derive(Debug, derive_more::AsRef)]
 struct Derived(String);
 
@@ -264,7 +256,6 @@ fn main() -> ExitCode {
         (reordered, repeated, ignored, Viewed(Content { raw: String::from("abc"), offset: 1 }).as_ref().len()),
         (Coerced(Content { raw: String::from("abc"), offset: 1 }).as_ref().len(), AsRef::<u32>::as_ref(&Constrained(7))),
         Indirect(DerefOnly(String::from("indirect"))).as_ref().len(),
-        Qualified(String::from("qualified")).as_ref().len(),
         Tracked(Callsite).as_ref().len(),
         names.len() == 1,
         {

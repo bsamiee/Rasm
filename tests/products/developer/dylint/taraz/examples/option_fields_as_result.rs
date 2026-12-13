@@ -45,6 +45,7 @@ struct Reply {
 
 #[derive(Debug, Default)]
 struct Pending {
+    sequence: u8,
     value: Option<u32>,
     refusal: Option<Closed>,
 }
@@ -99,7 +100,7 @@ fn parsed(text: &str) -> Parsed {
 
 fn reply(outcome: Result<u16, Closed>) -> Reply { Reply { value: outcome.ok(), refusal: outcome.err() } }
 
-fn pending(outcome: Result<u32, Closed>) -> Pending { Pending { value: outcome.ok(), refusal: outcome.err() } }
+fn pending(outcome: Result<u32, Closed>) -> Pending { Pending { sequence: 1, value: outcome.ok(), refusal: outcome.err() } }
 
 fn wire(allowed: bool) -> WireReply { if allowed { WireReply { value: Some(1), message: None } } else { WireReply { value: None, message: Some("closed".to_owned()) } } }
 
@@ -130,7 +131,7 @@ fn main() {
     let pending = pending(Ok(8080));
     let wire = wire(false);
     let foreign = foreign(Ok(8080));
-    black_box((pending.value, pending.refusal, wire.value, wire.message, foreign.value, foreign.refusal));
+    black_box((pending.sequence, pending.value, pending.refusal, Pending::default().value, wire.value, wire.message, foreign.value, foreign.refusal));
     black_box(&(exchange("1").value, exchange("x").error));
     black_box(&(
         ports,

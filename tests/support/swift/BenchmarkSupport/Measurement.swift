@@ -8,8 +8,10 @@ public enum Measurement: String, Sendable {
 
     public static var current: Self {
         let mode = ProcessInfo.processInfo.environment["BENCHMARK_MODE"] ?? Self.timed.rawValue
-        guard let measurement = Self(rawValue: mode) else { preconditionFailure("Unknown benchmark mode: \(mode)") }
-        return measurement
+        return switch Self(rawValue: mode) {
+        case let measurement?: measurement
+        case nil: preconditionFailure("Unknown benchmark mode: \(mode)")
+        }
     }
 
     public func configuration(tags: [String: String] = [:], timing additions: [BenchmarkMetric] = []) -> Benchmark.Configuration {

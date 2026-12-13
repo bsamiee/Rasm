@@ -1,7 +1,7 @@
 use core::iter;
 
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
-use clippy_utils::{fn_def_id_with_node_args, peel_blocks_with_stmt, peel_hir_expr_refs, sym};
+use clippy_utils::{peel_blocks_with_stmt, peel_hir_expr_refs, sym};
 use rustc_attr_ir::find_attr;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::{Constness, Expr, ExprKind, Item, ItemKind};
@@ -58,15 +58,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             })
             && match value.kind {
                 ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) if held != target && reads_field(receiver) =>
-                    fn_def_id_with_node_args(cx, value).filter(|&(called, _)| associated_trait(tcx, called) == Some(implemented)).is_some_and(|(called, args)| {
+                    (match value.kind {
+                        ExprKind::MethodCall(..) => typeck.type_dependent_def_id(value.hir_id).map(|called| (called, typeck.node_args(value.hir_id))),
+                        ExprKind::Call(callee, _) if let ty::FnDef(called, args) = *typeck.expr_ty(callee).kind() => Some((called, args)),
+                        _ => None,
+                    })
+                    .filter(|&(called, _)| associated_trait(tcx, called) == Some(implemented))
+                    .is_some_and(|(called, args)| {
                         let selected = tcx.fn_sig(called).instantiate(tcx, args).skip_normalization().skip_binder();
-                        if let ([input], ty::Ref(_, output, _)) = (selected.inputs(), selected.output().kind())
-                            && let ty::Ref(_, owner, _) = input.kind()
-                        {
-                            tcx.erase_and_anonymize_regions(*owner) == tcx.erase_and_anonymize_regions(held) && tcx.erase_and_anonymize_regions(*output) == tcx.erase_and_anonymize_regions(target)
-                        } else {
-                            false
-                        }
+                        matches!((selected.inputs(), selected.output().kind()), ([input], ty::Ref(_, output, _))
+                            if let ty::Ref(_, owner, _) = input.kind()
+                                && tcx.erase_and_anonymize_regions(*owner) == tcx.erase_and_anonymize_regions(held)
+                                && tcx.erase_and_anonymize_regions(*output) == tcx.erase_and_anonymize_regions(target))
                     }),
                 _ => held == target && reads_field(value),
             }

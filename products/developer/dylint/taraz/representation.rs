@@ -33,7 +33,7 @@ fn text_view<'tcx>(cx: &LateContext<'tcx>, inner: &'tcx Expr<'tcx>) -> Option<&'
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) mod empty_string_default;
+pub(crate) mod fallback;
 pub(crate) mod formatted_tracing_value;
 pub(crate) mod manual_reference_impl;
 pub(crate) mod manual_serialization;
@@ -42,7 +42,6 @@ pub(crate) mod needless_reference_field;
 pub(crate) mod needless_struct;
 pub(crate) mod option_field_pairs;
 pub(crate) mod restated_constant;
-pub(crate) mod sentinel_default;
 pub(crate) mod single_impl_trait;
 pub(crate) mod stringified_uuid;
 pub(crate) mod stringly_typed_value;

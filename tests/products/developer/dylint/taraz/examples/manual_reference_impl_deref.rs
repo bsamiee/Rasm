@@ -66,6 +66,14 @@ impl Deref for Columns {
 #[deref(forward)]
 struct Selected(Columns);
 
+#[derive(Debug)]
+struct Qualified(String);
+
+//~v manual_reference_impl
+impl AsRef<str> for Qualified {
+    fn as_ref(&self) -> &str { AsRef::as_ref(&self.0) }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() {
@@ -75,6 +83,7 @@ fn main() {
         names.len(),
         Scores::default().len(),
         Shared(Arc::from("shared")).len(),
+        Qualified(String::from("qualified")).as_ref().len(),
         Tracked::default().len(),
         Exported::default().len(),
         Selected(Columns { names: vec![String::from("one"), String::from("two")], offset: 1 }).len(),
