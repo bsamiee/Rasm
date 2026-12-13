@@ -1,4 +1,3 @@
-import { PgClient } from '@effect/sql-pg';
 import { serve } from '@rasm/web-hosting/server';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
@@ -13,7 +12,7 @@ const isTailscaleWarning = Tailscale.payload.value.isAnyOf(['KeyExpiry', 'Policy
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default serve(hosting, ({ POSTGRES_URL, TAILSCALE_WEBHOOK_SECRET }) =>
+export default serve(hosting, ({ DB, TAILSCALE_WEBHOOK_SECRET }) =>
     Receiver.layerRouter([
         Effect.gen(function* () {
             const queue = yield* PersistedQueue.make({ name: 'tailscale', schema: Tailscale.payload });
@@ -34,5 +33,5 @@ export default serve(hosting, ({ POSTGRES_URL, TAILSCALE_WEBHOOK_SECRET }) =>
                 .pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), Effect.logWarning), Effect.forever, Effect.forkScoped);
             return yield* Receiver.mount(Tailscale, { path: '/tailscale', secrets: [TAILSCALE_WEBHOOK_SECRET], handle: ({ id, event }) => queue.offer(event, { id }) });
         }),
-    ]).pipe(Layer.provide(PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()))), Layer.provide(PgClient.layer({ url: POSTGRES_URL }))),
+    ]).pipe(Layer.provide(PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()))), Layer.provide(DB)),
 );

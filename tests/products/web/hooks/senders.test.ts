@@ -1,12 +1,10 @@
 import { createHmac, hash } from 'node:crypto';
 import { join } from 'node:path';
-import { PgClient } from '@effect/sql-pg';
 import { assert, it } from '@effect/vitest';
-import { containers } from '@rasm/testing/containers';
 import { Served } from '@rasm/testing/web/served';
+import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { App } from '@rasm/web-hosting/app';
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { Cause, DateTime, Effect, Layer, Redacted, Schedule, Schema } from 'effect';
+import { Cause, DateTime, Effect, FileSystem, Layer, Schedule, Schema } from 'effect';
 import { HttpBody, HttpClient } from 'effect/http';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
@@ -35,14 +33,14 @@ const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>
 
 const receiver = Layer.unwrap(
     Effect.gen(function* () {
-        const database = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).start()));
+        const filename = join(yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped()), 'hooks.sqlite');
         const { client } = yield* Served.start({
             product: '@rasm/hooks',
             entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
             readiness: App.probes.readiness,
-            env: { POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret },
+            env: { DB: filename, TAILSCALE_WEBHOOK_SECRET: sender.secret },
         });
-        return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(PgClient.layer({ url: Redacted.make(database.getConnectionUri()) })));
+        return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(SqliteNode.layer({ filename })));
     }),
 ).pipe(Layer.provide(Served.platform));
 
@@ -53,7 +51,7 @@ it.layer(receiver, { excludeTestServices: true })('webhook receiver', (methods) 
         { label: '310 seconds ago, past 5 minutes', offset: -310, secret: sender.secret, status: 401, worked: false },
         { label: 'now with another secret', offset: 0, secret: 'tskey-webhook-another', status: 401, worked: false },
     ])(
-        'answers a delivery signed $label with $status, and adds to its Postgres queue only a delivery it accepts, worked once',
+        'answers a delivery signed $label with $status, and adds to its SQLite queue only a delivery it accepts, worked once',
         Effect.fnUntraced(function* ({ label, offset, secret, status, worked }) {
             const body = yield* event(`delivery ${label}`);
             const now = DateTime.toEpochSeconds(yield* DateTime.now);

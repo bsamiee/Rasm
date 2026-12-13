@@ -3574,9 +3574,6 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@effect/sql-pg':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../../libs/typescript/observability/telemetry
@@ -5988,9 +5985,6 @@ importers:
 
   tests/products/web/hooks:
     devDependencies:
-      '@effect/sql-pg':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(vitest@5.2.0-beta.1)
@@ -6000,9 +5994,6 @@ importers:
       '@rasm/web-hosting':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/hosting
-      '@testcontainers/postgresql':
-        specifier: 'catalog:'
-        version: 12.2.2(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -6162,6 +6153,9 @@ importers:
 packages:
 
   '@6over3/zeroperl-ts@1.0.10':
+      '@rasm/database':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/data/database
     resolution: {integrity: sha512-d7fBgN1UaP9BR6kZMyNsjIrxPd0QLqqx29VSprhK66m1csm/7E/anr+rEfp3gJDSne5FfDpM6aKtDGHyXG/vYQ==}
 
   '@adobe-uxp-types/uxp@0.1.4':
