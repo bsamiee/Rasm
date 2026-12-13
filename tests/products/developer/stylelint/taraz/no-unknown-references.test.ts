@@ -34,6 +34,8 @@ testRule({
         { description: 'fallback-guarded var()', code: '.a { aspect-ratio: var(--ratio, 1); }' },
         { description: 'ignored runtime property', code: '.a { block-size: var(--viewport-height); inline-size: var(--ext-w); }' },
         { description: '@function parameter and local variable', code: '@function --double(--n <number>) returns <number> { --factor: 2; result: calc(var(--n) * var(--factor)); }' },
+        { description: 'parameter default can read a later parameter and the body can read a conditional local', code: '@function --scale(--base: var(--step), --step: 2) { @media (width > 0px) { --local: var(--base); } result: var(--local); }' },
+        { description: 'normalizes escapes in declarations, all registered names, and var() calls', code: String.raw`@property --first, --\73 econd { syntax: "<length>"; inherits: false; initial-value: 1px; } :root { --\74 hird: 1px; } .a { margin: v\61 r(\2d \2d second) var(--third); }` },
         { description: 'dashed custom-ident value on RHS of style() equality is not a custom property reference', code: ':root { --mode: --compact; } @container style(--mode: --compact) { .a { display: block; } }' },
         { description: '@container inside @function sees function scope parameters', code: '@function --adaptive(--mode) { @container style(--mode: compact) { result: 1; } result: 0; }' },
     ],
@@ -112,6 +114,7 @@ testRule({
     accept: [
         { description: 'declared @custom-media in @media', code: '@custom-media --wide (width >= 48rem); @media (--wide) { .a { display: grid; } }' },
         { description: 'declared boolean @custom-media in if(media())', code: '@custom-media --flag true; .a { display: if(media(--flag): grid; else: block); }' },
+        { description: 'decodes escaped, case-sensitive custom media references', code: String.raw`@custom-media --Wide (width > 48rem); @media (--W\69 de) { .a { display: grid; } }` },
         { description: 'standard media features', code: '@media (prefers-reduced-motion: reduce) { .a { animation: none; } }' },
         { description: 'ignored custom media', code: '@media (--external) { .a { display: block; } }' },
     ],
@@ -133,6 +136,24 @@ testRule({
             column: 24,
             endLine: 1,
             endColumn: 40,
+        },
+        {
+            description: 'unknown custom media in an import, another custom media, and an inline query',
+            code: ['@import "style.css" (--missing);', '@custom-media --alias (--missing);', '.a { height: if(media(--missing): 0; else: 1px); }'].join('\n'),
+            warnings: [
+                { message: `Unexpected unknown custom media query "--missing" (${RULE_NAME})`, line: 1, column: 22, endLine: 1, endColumn: 31 },
+                { message: `Unexpected unknown custom media query "--missing" (${RULE_NAME})`, line: 2, column: 24, endLine: 2, endColumn: 33 },
+                { message: `Unexpected unknown custom media query "--missing" (${RULE_NAME})`, line: 3, column: 23, endLine: 3, endColumn: 32 },
+            ],
+        },
+        {
+            description: 'reports escapes for the dashes of a missing custom query',
+            code: String.raw`@media (\2d \2d Missing) { .a { display: block; } }`,
+            message: `Unexpected unknown custom media query "--Missing" (${RULE_NAME})`,
+            line: 1,
+            column: 9,
+            endLine: 1,
+            endColumn: 24,
         },
         {
             description: 'unknown custom media inside compound query with negation',
@@ -163,6 +184,7 @@ testRule({
     accept: [
         { description: '0-argument function', code: '@function --flat() { result: 1; } .a { z-index: --flat(); }' },
         { description: 'optional default parameter omitted or provided', code: '@function --pad(--a <length>, --b <length>: 0px) { result: calc(var(--a) + var(--b)); } .a { padding: --pad(4px); margin: --pad(4px, 8px); }' },
+        { description: 'a trailing comma is outside the argument list', code: '@function --take(--size <length>) { result: var(--size); } .a { width: --take(1px,); }' },
         { description: 'curly-braced comma list counts as one argument', code: '@function --pick(--list) { result: var(--list); } .a { padding: --pick({ 1px, 2px }); }' },
         { description: 'ignored function', code: '.a { padding: --ignored(1px); }' },
         { description: 'regular var() is not mistaken for a dashed function call', code: ':root { --ink: black; } .a { color: var(--ink); }' },
@@ -196,6 +218,15 @@ testRule({
             endColumn: 106,
         },
         {
+            description: 'an earlier default cannot fill a later required parameter',
+            code: '@function --f(--first: 0, --required) { result: var(--required); } .a { padding: --f(1); }',
+            message: `Custom function "--f()" expects 2 argument(s), received 1 (${RULE_NAME})`,
+            line: 1,
+            column: 82,
+            endLine: 1,
+            endColumn: 88,
+        },
+        {
             description: 'malformed arguments with mixed curly block',
             code: '@function --step(--n) { result: var(--n); } .a { padding: --step(1px { 2px }); }',
             message: `Custom function "--step()" has malformed arguments (${RULE_NAME})`,
@@ -203,6 +234,35 @@ testRule({
             column: 59,
             endLine: 1,
             endColumn: 78,
+        },
+    ],
+});
+
+testRule({
+    description: 'matches concrete function values against their CSS types',
+    config: true,
+    accept: [
+        { description: 'matches either arm of a declared CSS type', code: '@function --ink(--tone type(<color> | <percentage>)) returns <color> { result: currentColor; } .a { color: --ink(40%); }' },
+        { description: 'uses a possible conditional definition with a different argument type', code: '@function --adapt(--arg <length>) { result: var(--arg); } @media (width > 0px) { @function --adapt(--arg <color>) { result: var(--arg); } } .a { width: --adapt(4px); color: --adapt(red); }' },
+        { description: 'leaves runtime substitution and CSS-wide values unresolved', code: String.raw`@function --size(--default <length>: inherit) returns <length> { result: if(media(width > 0px): var(--default); else: 0px); } :root { --wide: 10px; } .a { width: --size(v\61 r(--wide)); height: --size(attr(data-height type(<length>))); }` },
+    ],
+    reject: [
+        {
+            description: 'mismatched default has the parameter span',
+            code: '@function --paint(--ink <color>: 1px) returns <length> { result: var(--ink); } .a { padding: --paint(red); }',
+            message: `Default for "--ink" in "--paint()" does not match "<color>" (${RULE_NAME})`,
+            line: 1,
+            column: 19,
+            endLine: 1,
+            endColumn: 37,
+        },
+        {
+            description: 'rejects a valid color followed by extra tokens and a wrong typed result',
+            code: ['@function --paint(--ink <color>) returns <length> { result: red; }', '.a { padding: --paint(red blue); }'].join('\n'),
+            warnings: [
+                { message: `Result of "--paint()" does not match "<length>" (${RULE_NAME})`, line: 1, column: 61, endLine: 1, endColumn: 64 },
+                { message: `Argument "--ink" in "--paint()" does not match "<color>" (${RULE_NAME})`, line: 2, column: 15, endLine: 2, endColumn: 32 },
+            ],
         },
     ],
 });

@@ -5,6 +5,7 @@ import { noFunctionScopedConstant } from '#/rules/bindings/no-function-scoped-co
 import { noPackedBinding } from '#/rules/bindings/no-packed-binding';
 import { noSingleUseDeclaration } from '#/rules/bindings/no-single-use-declaration';
 import { noDedupeByIndexOf } from '#/rules/collections/no-dedupe-by-index-of';
+import { noGrowingArrayInReduce } from '#/rules/collections/no-growing-array-in-reduce';
 import { noJoinedKey } from '#/rules/collections/no-joined-key';
 import { noRangeByLastIndex } from '#/rules/collections/no-range-by-last-index';
 import { noTwoPassArray } from '#/rules/collections/no-two-pass-array';
@@ -51,6 +52,7 @@ const plugin = {
         ...noPackedBinding,
         ...noSingleUseDeclaration,
         ...noDedupeByIndexOf,
+        ...noGrowingArrayInReduce,
         ...noJoinedKey,
         ...noRangeByLastIndex,
         ...noTwoPassArray,

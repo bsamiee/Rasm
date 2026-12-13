@@ -43,8 +43,11 @@ const noGrowingArrayInReduce = Rule.make(import.meta.url, {
             const { parent: array } = node;
             const property = array.type === 'ArrayExpression' && array.elements.some((element) => element !== null && element.type !== 'SpreadElement') ? array.parent : undefined;
             const key = Nodes.key(property);
-            const record = property?.type === 'Property' && property.value === array && property.parent.type === 'ObjectExpression' ? property.parent : undefined;
-            const [acc] = record !== undefined && key !== undefined && record.properties.slice(record.properties.indexOf(property) + 1).every((held) => held.type === 'Property' && Nodes.key(held) !== undefined && Nodes.key(held) !== key) ? (reduction(sourceCode, record)?.params ?? []) : [];
+            const record = property?.type === 'Property' && key !== undefined && property.value === array && property.parent.type === 'ObjectExpression' ? property.parent : undefined;
+            const [acc] =
+                record !== undefined && property?.type === 'Property' && record.properties.slice(record.properties.indexOf(property) + 1).every((held) => held.type === 'Property' && Nodes.key(held) !== undefined && Nodes.key(held) !== key)
+                    ? (reduction(sourceCode, record)?.params ?? [])
+                    : [];
             const source = Nodes.unwrap(node.argument);
             const base = source.type === 'MemberExpression' && !source.optional ? source.object : source;
             const variable = acc === undefined || base.type !== 'Identifier' ? undefined : Scopes.resolve(sourceCode, base);
@@ -56,9 +59,10 @@ const noGrowingArrayInReduce = Rule.make(import.meta.url, {
                 definition !== undefined &&
                 acc.properties.some((held) => held.type === 'Property' && Nodes.key(held) === key && held.value === definition.name);
             return (direct || unpacked) &&
-                variable?.references.every(({ identifier, init, isWrite }) => {
+                variable?.references.every((reference) => {
+                    const { identifier, init } = reference;
                     const use = direct && identifier.parent.type === 'MemberExpression' && identifier.parent.object === identifier ? identifier.parent : identifier;
-                    return init || (!isWrite() && (use === source || (use !== identifier && Nodes.key(use) !== key) || use.parent.type === 'SpreadElement' || (use.parent.type === 'Property' && use.parent.value === use)));
+                    return init || (!reference.isWrite() && (use === source || (use !== identifier && Nodes.key(use) !== key) || use.parent.type === 'SpreadElement' || (use.parent.type === 'Property' && use.parent.value === use)));
                 }) === true
                 ? [{ node, messageId: 'growing' }]
                 : [];
