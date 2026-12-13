@@ -11,17 +11,15 @@ export const meta = {
     ],
 };
 
-// --- [CONSTANTS] --------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { guidance, files, focus, base } = args;
 
 const REVIEWERS = ['claude', 'codex', 'antigravity'];
 const KINDS = ['site-left', 'surface-added', 'fake-reduction', 'statement-form', 'deciding-string', 'hardcoded-value', 'extra-pass', 'missed-member', 'consumer-break', 'capability-lost'];
 const VERDICTS = ['improved', 'reshuffled', 'regressed'];
-const OUT = `.artifacts/delegate/refine-round/${focus
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
+const OUT = `.artifacts/delegate/refine-round/${Array.from(focus.toLowerCase().matchAll(/[a-z0-9]+/gu), ([word]) => word)
+    .join('-')
     .slice(0, 40)}-${[...files.join('\n')].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}`;
 
 const READ = `Read in full, every file under a folder: ${guidance.join(', ')}.`;
@@ -46,7 +44,7 @@ const HOLD = 'Commit nothing: the working tree is the record the next agent read
 
 const COMMIT = (hunks) => `Commit ${hunks} alone with a conventional subject: \`git diff -U0 -- <path>\` filtered to those hunks, applied with \`git apply --cached --unidiff-zero\`, and committed from an index holding nothing else, as other sessions edit the same files.`;
 
-// --- [MODELS] -----------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 const text = { type: 'string' };
 const count = { type: 'integer', minimum: 0 };
@@ -69,17 +67,9 @@ const REPORT = strict({
 });
 const HOSTED = strict({ report: { anyOf: [REPORT, { type: 'null' }] } });
 
-// --- [OPERATIONS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/\/+$/, '')}/`));
-
-const merge = (edits) =>
-    Object.values(Object.groupBy(edits, ({ path, old }) => `${path}\u0000${old}`)).map((group) => ({
-        path: group[0].path,
-        old: group[0].old,
-        reviewers: new Set(group.map(({ by }) => by)).size,
-        proposals: group.map(({ by, new: rebuilt, evidence }) => ({ by, new: rebuilt, evidence })),
-    }));
+const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/\/+$/u, '')}/`));
 
 const HOSTS = [
     {
@@ -95,36 +85,39 @@ const HOSTS = [
     },
 ];
 
-// --- [COMPOSITION] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const lanes = (
-    await pipeline(
-        files,
-        (file) =>
-            agent(
-                `Rebuild ${file} for this round's focus. ${READ} Then read ${file} in full and rebuild every site the focus reaches into the forms the guidance states.
+const lanes = await pipeline(
+    files,
+    (file) =>
+        agent(
+            `Rebuild ${file} for this round's focus. ${READ} Then read ${file} in full and rebuild every site the focus reaches into the forms the guidance states.
 ${RULES}
 - ${HOLD}
 
 Return the file's counts before your edit and after it, and the path of every instruction file you read or had loaded for you (project and user instructions, memory, skills, references, docs). ${COUNTS}`,
-                { label: `write:${file}`, phase: 'Write', schema: WRITTEN },
-            ),
-        (written, file) =>
-            agent(
-                `Rebuild ${file} further for this round's focus. A writer rebuilt it from \`git show ${base}:${file}\`, \`git diff ${base} -- ${file}\` is the writer's work, and the writer read ${written?.loaded.join(', ') ?? 'an unreported set of instruction files'}.
+            { label: `write:${file}`, phase: 'Write', schema: WRITTEN },
+        ),
+    (written, file) =>
+        agent(
+            `Rebuild ${file} further for this round's focus. A writer rebuilt it from \`git show ${base}:${file}\`, \`git diff ${base} -- ${file}\` is the writer's work, and the writer read ${written?.loaded.join(', ') ?? 'an unreported set of instruction files'}.
 ${READ} Then read the diff and the file in full, and rebuild wherever the writer stopped short or went wrong.
 ${RULES}
 - ${HOLD}
 
 Return the file's counts after your rebuild, and each miss: \`line\` in the final file, \`kind\`, \`left\` what the writer wrote, and \`cause\` the instruction line that led there or failed to lead away, as \`path\` relative to the working folder with \`line\` and \`quote\` the line, or \`line\` null and \`quote\` the rule \`path\` lacks. ${COUNTS}`,
-                { label: `adversary:${file}`, phase: 'Adversary', model: 'fable', effort: 'xhigh', schema: LANE },
-            ).then((lane) => lane && { file, misses: lane.misses, counts: { before: written?.before ?? null, writer: written?.after ?? null, final: lane.after } }),
-    )
-).filter(Boolean);
+            { label: `adversary:${file}`, phase: 'Adversary', model: 'fable', effort: 'xhigh', schema: LANE },
+        ).then((lane) => lane && { file, misses: lane.misses, counts: { before: written?.before ?? null, writer: written?.after ?? null, final: lane.after } }),
+).then((done) => done.filter(Boolean));
 
 log(
     `misses: ${
-        Object.entries(Object.groupBy(lanes.flatMap(({ misses }) => misses), ({ kind }) => kind))
+        Object.entries(
+            Object.groupBy(
+                lanes.flatMap(({ misses }) => misses),
+                ({ kind }) => kind,
+            ),
+        )
             .map(([kind, found]) => `${kind} ${found.length}`)
             .join(', ') || 'none'
     }`,
@@ -151,30 +144,43 @@ ${JSON.stringify(
 )}`;
 
 const reports = Object.fromEntries(
-    (
-        await parallel([
-            () => agent(brief, { label: 'review:claude', phase: 'Review', model: 'fable', effort: 'high', schema: REPORT }),
-            ...HOSTS.map(
-                ({ name, command, answer }) =>
-                    () =>
-                        agent(
-                            `Run the ${name} review and return its report.
+    await parallel([
+        () => agent(brief, { label: 'review:claude', phase: 'Review', model: 'fable', effort: 'high', schema: REPORT }),
+        ...HOSTS.map(
+            ({ name, command, answer }) =>
+                () =>
+                    agent(
+                        `Run the ${name} review and return its report.
 1. Run this command with Bash and \`run_in_background\`, copied exactly:
 ${command(brief)}
 2. Load Monitor through ToolSearch and arm it with \`timeout_ms\` 1800000 on \`until ! kill -0 "$(cat ${OUT}/${name}.pid)" 2>/dev/null; do sleep 5; done\`, arming it again each time it expires, until it reports the exit.
 3. Return \`report\` as ${answer}, or null when the run left no report.`,
-                            { label: `review:${name}`, phase: 'Review', model: 'haiku', effort: 'low', schema: HOSTED },
-                        ).then((hosted) => hosted?.report ?? null),
-            ),
-        ])
-    ).map((report, at) => [REVIEWERS[at], report ?? null]),
+                        { label: `review:${name}`, phase: 'Review', model: 'haiku', effort: 'low', schema: HOSTED },
+                    ).then((hosted) => hosted?.report ?? null),
+        ),
+    ]).then((done) => REVIEWERS.map((name, at) => [name, done[at] ?? null])),
 );
 
 const missing = REVIEWERS.filter((name) => reports[name] === null);
 
 log(`missing reviewers: ${missing.join(', ') || 'none'}`);
 
-const edits = Object.groupBy(merge(REVIEWERS.flatMap((by) => (reports[by]?.edits ?? []).map((edit) => ({ ...edit, by })))), ({ path }) => (inside(path) ? 'guidance' : 'outside'));
+const edits = Object.groupBy(
+    Object.entries(
+        Object.groupBy(
+            REVIEWERS.flatMap((by) => (reports[by]?.edits ?? []).map((edit) => ({ ...edit, by }))),
+            ({ path }) => path,
+        ),
+    ).flatMap(([path, proposed]) =>
+        Object.entries(Object.groupBy(proposed, ({ old }) => old)).map(([old, group]) => ({
+            path,
+            old,
+            reviewers: new Set(group.map(({ by }) => by)).size,
+            proposals: group.map(({ by, new: rebuilt, evidence }) => ({ by, new: rebuilt, evidence })),
+        })),
+    ),
+    ({ path }) => (inside(path) ? 'guidance' : 'outside'),
+);
 
 await parallel([
     () =>
@@ -196,7 +202,12 @@ ${JSON.stringify(edits.guidance, null, 1)}`,
             : null,
     () =>
         pipeline(
-            Object.entries(Object.groupBy(REVIEWERS.flatMap((by) => (reports[by]?.code ?? []).map((defect) => ({ ...defect, by }))), ({ file }) => file)),
+            Object.entries(
+                Object.groupBy(
+                    REVIEWERS.flatMap((by) => (reports[by]?.code ?? []).map((defect) => ({ ...defect, by }))),
+                    ({ file }) => file,
+                ),
+            ),
             ([file, defects]) =>
                 agent(
                     `Fix ${file}: a writer and an adversary rebuilt it for this round's focus (\`git diff ${base} -- ${file}\`), and reviewers found the defects below in it. ${READ} Then read the diff and the file in full and rebuild each defect site into its fixed form.
