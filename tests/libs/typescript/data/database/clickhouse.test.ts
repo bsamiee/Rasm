@@ -180,7 +180,7 @@ const metricBatch = Array.make(
 
 class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/clickhouse.test/Server') {
     static readonly layer = Effect.gen(function* () {
-        const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containers.clickhouse).start()));
+        const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containers.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
         const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
         return { container, admin, created: yield* Ref.make(0) };
     }).pipe(Layer.effect(Server));
