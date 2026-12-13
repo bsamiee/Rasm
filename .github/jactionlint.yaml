@@ -13,6 +13,7 @@ rules:
     self-hosted-runner: { allow: [ubuntu-*, xcode-*, windows-*], pull-request-only: true }
     stale-action-refs: 'off' # Forge releases from main with no tags, and rasm:upgrade pins its actions to the flake.lock revision
     timeout-too-long: { max: 120 }
+    unpinnable-action: 'off' # actions.lock pins each action a locked composite action uses, as the platform's nix-env action uses tags
 
 # --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 

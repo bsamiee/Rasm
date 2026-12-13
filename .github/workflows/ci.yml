@@ -69,7 +69,7 @@ jobs:
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
         timeout-minutes: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].timeout }}
         # A newer main push cancels the lanes of the run before it, whose comparison base the newer run covers
-        concurrency:
+        concurrency: &lane-concurrency
             group: ${{ github.workflow }}-${{ matrix.name }}-${{ case(github.event_name == 'push' && github.run_attempt == 1, github.ref, github.run_id) }}
             cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == 1 }}
         permissions: &lane-permissions
@@ -145,8 +145,6 @@ jobs:
               name: Restore Cargo build state
               if: ${{ matrix.cargo != '' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
               background: true
-              timeout-minutes: 10
-              continue-on-error: true
               uses: runs-on/cache/restore@v5.0.7
               env: &bucket
                   RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
@@ -185,14 +183,14 @@ jobs:
                   key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
                   restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   cache-signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
                   dev-shell: ${{ matrix.env }}
                   upload: 'true'
-            - wait: [packages, nuget, plugins, uv, vcpkg, metal]
+            - wait: [packages, nuget, plugins, uv, vcpkg]
             - name: Prepare workspace dependencies
               if: ${{ matrix.deps[0] != null }}
               env:
@@ -223,6 +221,8 @@ jobs:
             - name: Allow taskport debugging
               if: ${{ matrix.env == 'ci-derang' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
+            # Metal provisioning overlaps workspace setup, and the hk Metal step and native tasks read it
+            - wait: [cargo, metal]
             # hk.pkl lanes take their steps from the `ci` profile and the lane's own profile
             - id: lint
               name: Run file checks
@@ -249,7 +249,6 @@ jobs:
               with:
                   path: *vcpkg-archives
                   key: ${{ steps.vcpkg.outputs.cache-primary-key }}
-            - wait: cargo
             - &tasks
               id: tasks
               name: Run affected lane tasks
@@ -276,8 +275,6 @@ jobs:
             - &cargo-save
               name: Save Cargo build state
               if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-primary-key != '' && hashFiles('.cache/cargo/CACHEDIR.TAG') != '' }}
-              timeout-minutes: 10
-              continue-on-error: true
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
@@ -329,6 +326,7 @@ jobs:
                     - { name: .NET SDK · Windows, env: ci-dotnet, dotnet: true, projects: { targets: [check, build], require: { technologies: [dotnet] }, native: true } }
         runs-on: windows-2025
         timeout-minutes: 30
+        concurrency: *lane-concurrency
         permissions: *lane-permissions
         env:
             NX_PLAN: ${{ toJSON(matrix.projects) }}
@@ -373,7 +371,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
               with:
                   cache-access-key: *cache-access-key
                   cache-secret-key: *cache-secret-key
@@ -396,6 +394,9 @@ jobs:
                 engine: ${{ fromJSON(needs.engines.outputs.engines) }}
         runs-on: [self-hosted, unreal]
         timeout-minutes: 120
+        concurrency:
+            group: ${{ github.workflow }}-unreal-${{ matrix.engine }}-${{ case(github.event_name == 'push' && github.run_attempt == 1, github.ref, github.run_id) }}
+            cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == 1 }}
         permissions: *lane-permissions
         container:
             image: ghcr.io/epicgames/unreal-engine:dev-slim-${{ matrix.engine }}
@@ -419,7 +420,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
               with:
                   install: skip
                   dev-shell: ci-unreal

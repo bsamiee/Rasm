@@ -25,8 +25,10 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
             - id: versions
               name: Evaluate the Windows toolchain flake outputs
               shell: bash
-              run: '{ printf versions=; nix eval --json --apply "p: p.windows-toolchain // p.windows-ci" ".#legacyPackages.$(nix config show system)"; } >> "${GITHUB_OUTPUT}"'
+              run: |-
+                  system="$(nix config show system)"
+                  { printf versions=; nix eval --json --apply 'p: p.windows-toolchain // p.windows-ci' ".#legacyPackages.${system}"; } >> "${GITHUB_OUTPUT}"

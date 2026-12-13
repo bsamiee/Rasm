@@ -60,7 +60,7 @@ jobs:
                   echo '::error::The selected main revision has no passing CI run'
                   exit 1
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@cda5c72d6aab19b3bec782d3fa54809b56a0465b # main
               with:
                   cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
@@ -70,8 +70,8 @@ jobs:
             - id: cloud
               name: Select cloud stacks, affected ones on push and every one otherwise
               env:
-                  AFFECTED: ${{ case(github.event_name == 'push', '--affected', '') }}
-              run: nx show projects -t deploy --json ${AFFECTED} | jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' >> "${GITHUB_OUTPUT}"
+                  AFFECTED: ${{ github.event_name == 'push' }}
+              run: nx show projects -t deploy --json --affected="${AFFECTED}" | jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' >> "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
               if: &changed ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0

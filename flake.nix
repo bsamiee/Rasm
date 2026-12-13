@@ -122,7 +122,6 @@
 
               # Terminal and editor tools no CI lane runs
               interactive.packages = [
-                pkgs.local.mq
                 pkgs.yq-go
                 pkgs.sd
                 pkgs.git-lfs
@@ -218,9 +217,8 @@
                   DOTNET_DbgEnableMiniDump = "1";
                   DOTNET_DbgMiniDumpType = "1";
                   DOTNET_EnableCrashReport = "1";
-                  DOTNET_DbgMiniDumpName = "@root@/.artifacts/dotnet/%e-%p.dmp";
+                  DOTNET_DbgMiniDumpName.command = "mkdir -p .artifacts/dotnet && printf %s @root@/.artifacts/dotnet/%e-%p.dmp";
                 };
-                hook = ''mkdir -p -- "''${DOTNET_DbgMiniDumpName%/*}"'';
               };
               dotnet = {
                 dotnet = { };
@@ -351,6 +349,8 @@
                 packages = [
                   # @rasm/shell codegen reads completions from carapace
                   pkgs.carapace
+                  # After Effects reference tests query API pages with mq
+                  pkgs.local.mq
                   pkgs.local.jscpd
                   pkgs.claude-code
                   pkgs.local.docker-client
