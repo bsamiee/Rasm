@@ -36,7 +36,7 @@ const ROOT_SOURCE_EXPORT = /^\.\/(?!index\.ts$)[^/*]+\.(?:[cm]?ts|tsx)$/u;
 const SUBPATH_EXPORT = /^\.\/[^*]+$/u;
 const ALLOWED_DEP_SPECIFIER = /^(?:catalog:|workspace:|link:|file:)/u;
 const LEGACY_ENTRY_FIELDS = ['main', 'module', 'types', 'typings'] as const;
-const STRICT_SUB_OPTIONS = ['alwaysStrict', 'noImplicitAny', 'noImplicitThis', 'strictBindCallApply', 'strictFunctionTypes', 'strictNullChecks', 'strictPropertyInitialization', 'useUnknownInCatchVariables'] as const;
+const STRICT_SUB_OPTIONS = ['noImplicitAny', 'noImplicitThis', 'strictBindCallApply', 'strictFunctionTypes', 'strictNullChecks', 'strictPropertyInitialization', 'useUnknownInCatchVariables'] as const;
 const DIST_EXT: Record.ReadonlyRecord<string, string> = { ts: 'js', tsx: 'js', mts: 'mjs', cts: 'cjs' };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -53,7 +53,6 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
         sideEffects: Schema.Union([Schema.Boolean, Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey),
         exports: Schema.optionalKey(Schema.Unknown),
         imports: Schema.optionalKey(Schema.Unknown),
-        publishConfig: Schema.Struct({ exports: Schema.optionalKey(Schema.Unknown), imports: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.optionalKey),
         executors: Schema.optionalKey(Schema.String),
         generators: Schema.optionalKey(Schema.String),
         ...NxWorkspace.Dependencies.fields,
@@ -84,6 +83,7 @@ const lower = (value: unknown): unknown => (Predicate.isString(value) ? value.to
 const TS_DEFAULT_OPTIONS: Record.ReadonlyRecord<string, (value: unknown, effective: CompilerOptions) => boolean> = {
     types: (value) => Array.isArray(value) && value.length === 0,
     strict: (value) => value === true,
+    alwaysStrict: (value) => value === true,
     ...Struct.Record(STRICT_SUB_OPTIONS, (value: unknown, effective: CompilerOptions) => value === true && effective.strict !== false),
     esModuleInterop: (value) => value === true,
     allowSyntheticDefaultImports: (value) => value === true,
@@ -97,6 +97,11 @@ const TS_DEFAULT_OPTIONS: Record.ReadonlyRecord<string, (value: unknown, effecti
     declarationMap: (value) => value === false,
     allowJs: (value) => value === false,
     checkJs: (value) => value === false,
+    libReplacement: (value) => value === false,
+    noUncheckedSideEffectImports: (value) => value === true,
+    stableTypeOrdering: (value) => value === true,
+    deduplicatePackages: (value) => value === true,
+    rootDir: (_value, effective) => effective.rootDir !== undefined && effective.configFilePath !== undefined && normalizePath(effective.rootDir) === normalizePath(dirname(effective.configFilePath)),
 };
 
 const isPlainRecord = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isReadonlyObject(value) && !Array.isArray(value);
@@ -154,39 +159,21 @@ const isValidSourceExport = Match.type<{ readonly key: string; readonly target: 
     Match.orElse(({ key, target }) => SUBPATH_EXPORT.test(key) && (Predicate.isString(target) ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2) : isConditionalSubpath(key, target) || isTypesSubpath(key, target))),
 );
 
-const matchesPublishedExport = Match.type<{ readonly key: string; readonly target: unknown; readonly published: unknown }>().pipe(
-    Match.when({ key: isPassthroughExport }, ({ target, published }) => published === target),
-    Match.when({ target: Predicate.isString }, ({ target, published }) => Option.exists(toDistPath(target), (distPath) => published === distPath)),
-    Match.when(
-        (input): input is { readonly key: string; readonly target: { readonly types: string }; readonly published: unknown } => isTypesSubpath(input.key, input.target),
-        ({ target, published }) => Equal.equals(published, target),
-    ),
-    Match.when(
-        (input): input is { readonly key: string; readonly target: Record.ReadonlyRecord<string, string>; readonly published: unknown } => isConditionalSubpath(input.key, input.target),
-        ({ target, published }) => Option.exists(Option.all(Record.map(target, toDistPath)), (distTarget) => Equal.equals(published, distTarget)),
-    ),
-    Match.orElse(Function.constFalse),
-);
-
-const matchesPublishedImport = Match.type<{ readonly target: unknown; readonly published: unknown }>().pipe(
-    Match.when({ target: Predicate.isString }, ({ target, published }) => Option.match(toDistPath(target), { onSome: (distPath) => published === distPath, onNone: () => !target.endsWith('.ts') && published === target })),
-    Match.when({ target: isPlainRecord }, ({ target, published }) => Equal.equals(target, published)),
-    Match.orElse(Function.constFalse),
-);
-
 const check = {
     tsconfig: (
         treeRoot: string,
         entry: {
+            readonly root: string;
             readonly file: string;
             readonly raw: TsConfigRaw;
             readonly parsed: ParsedCommandLine;
             readonly isSolution: boolean;
+            readonly selectedByDefault: boolean;
             readonly effectiveOptions: Record.ReadonlyRecord<string, unknown>;
             readonly inheritedOptions: Option.Option<Record.ReadonlyRecord<string, unknown>>;
         },
     ): readonly string[] => {
-        const { file, raw, parsed, isSolution, effectiveOptions, inheritedOptions } = entry;
+        const { root, file, raw, parsed, isSolution, selectedByDefault, effectiveOptions, inheritedOptions } = entry;
         const rawOptions = raw.compilerOptions ?? {};
         const { outDir, declarationDir, noEmit } = parsed.options;
         const configDir = dirname(resolve(treeRoot, file));
@@ -205,7 +192,8 @@ const check = {
             ...failing([
                 [rawOptions['composite'] === false, 'sets "composite": false, omit it or set "noEmit": true'],
                 ['paths' in rawOptions, 'declares compilerOptions.paths, resolve package subpaths through package.json instead'],
-                [raw.files === undefined && raw.include?.length === 1 && raw.include[0] === '**/*', 'states redundant include: ["**/*"], drop it'],
+                [selectedByDefault, 'states an include its base or the TypeScript default already selects, drop it'],
+                [isSolution && root !== '.' && raw.extends !== undefined, 'solution config extends a base it never compiles, drop extends'],
                 [collectStrings([raw.include, raw.exclude, raw.files, rawOptions['paths'], rawOptions['rootDir']]).some((item) => FORBIDDEN_PATH_REF.test(item)), 'references forbidden src/, internal/, or index.ts path'],
             ]),
             ...Record.toEntries(rawOptions)
@@ -251,7 +239,7 @@ const check = {
             ...failing([
                 [concreteConfigs.length > 0 && hasTypesNodeDev && concreteOmitsNode && !hasNodeCodegen, "omits 'node' from every concrete tsconfig and runs no node/tsdown codegen, drop @types/node from devDependencies"],
                 [concreteConfigs.length > 0 && !hasTypesNodeAny && !concreteOmitsNode, "uses 'node' in tsconfig compilerOptions.types without @types/node in devDependencies"],
-                [collectStrings([manifest.exports, manifest.imports, manifest.publishConfig, manifest.bin, manifest.files, manifest.sideEffects]).some((item) => FORBIDDEN_PATH_REF.test(item)), 'references forbidden src/, internal/, or index.ts path'],
+                [collectStrings([manifest.exports, manifest.imports, manifest.bin, manifest.files, manifest.sideEffects]).some((item) => FORBIDDEN_PATH_REF.test(item)), 'references forbidden src/, internal/, or index.ts path'],
             ]),
         ];
     },
@@ -281,36 +269,6 @@ const check = {
                   })),
         ];
     },
-    publishConfig: ({ manifest }: ManifestEntry, hasTsconfig: boolean): readonly string[] => {
-        const exportsRecord = isPlainRecord(manifest.exports) ? manifest.exports : undefined;
-        const pubExportsRecord = isPlainRecord(manifest.publishConfig?.exports) ? manifest.publishConfig.exports : undefined;
-        const importsRecord = isPlainRecord(manifest.imports) ? manifest.imports : undefined;
-        const pubImportsRecord = isPlainRecord(manifest.publishConfig?.imports) ? manifest.publishConfig.imports : undefined;
-        const parityChecks = [
-            { field: 'exports', stated: exportsRecord, published: pubExportsRecord, matches: (key: string, target: unknown, published: unknown) => matchesPublishedExport({ key, target, published }) },
-            { field: 'imports', stated: importsRecord, published: pubImportsRecord, matches: (_key: string, target: unknown, published: unknown) => matchesPublishedImport({ target, published }) },
-        ] as const;
-        return [
-            ...failing([
-                [manifest.publishConfig?.exports !== undefined && pubExportsRecord?.['./package.json'] !== './package.json', 'publishConfig.exports must expose "./package.json": "./package.json"'],
-                [manifest.publishConfig !== undefined && hasTsconfig && exportsRecord !== undefined && pubExportsRecord === undefined, 'publishConfig must define exports matching manifest exports'],
-                [pubExportsRecord !== undefined && importsRecord !== undefined && pubImportsRecord === undefined, 'publishConfig must define imports matching manifest imports'],
-            ]),
-            ...parityChecks.flatMap(({ field, stated, published, matches }) =>
-                stated === undefined || published === undefined
-                    ? []
-                    : [
-                          ...new Set(Record.keys(stated))
-                              .symmetricDifference(new Set(Record.keys(published)))
-                              .values()
-                              .map((subpath) => `${field} and publishConfig.${field} disagree on subpath ${Formatter.formatJson(subpath)}`),
-                          ...Record.toEntries(stated)
-                              .filter(([key, target]) => published[key] !== undefined && !matches(key, target, published[key]))
-                              .map(([key]) => `publishConfig.${field}[${Formatter.formatJson(key)}] does not match ${field}`),
-                      ],
-            ),
-        ];
-    },
 } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -318,7 +276,7 @@ const check = {
 const rule = createConformanceRule<Options>({
     name: 'typescript',
     category: 'consistency',
-    description: 'Validates tsconfig hygiene, outDir and exclude invariants, package manifest rules, @types/node parity, and closed 1:1 exports with publishConfig parity.',
+    description: 'Validates tsconfig hygiene, outDir and exclude invariants, package manifest rules, @types/node parity, and closed 1:1 exports.',
     implementation: ({ tree, projectGraph, ruleOptions }) =>
         Effect.gen(function* () {
             const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: tree.root })));
@@ -351,8 +309,17 @@ const rule = createConformanceRule<Options>({
                                   Effect.orElseSucceed(Option.none<Record.ReadonlyRecord<string, unknown>>),
                               )
                             : Effect.succeedNone;
+                        const selectedByDefault = yield* raw.files === undefined && raw.include !== undefined
+                            ? Effect.tryPromise({
+                                  try: () => api.parseJsonConfigFileContent(Struct.omit(raw, ['include']), { configDirectory: dirname(fullPath) }),
+                                  catch: Function.constVoid,
+                              }).pipe(
+                                  Effect.map((base) => new Set(base.fileNames).symmetricDifference(new Set(parsed.fileNames)).size === 0),
+                                  Effect.orElseSucceed(Function.constFalse),
+                              )
+                            : Effect.succeed(false);
                         const isSolution = raw.files?.length === 0 && (raw.include === undefined || raw.include.length === 0);
-                        return { name, root, file, parsed, raw, effectiveOptions, inheritedOptions, isSolution, isConcrete: entry !== 'tsconfig.base.json' && !isSolution };
+                        return { name, root, file, parsed, raw, effectiveOptions, inheritedOptions, isSolution, selectedByDefault, isConcrete: entry !== 'tsconfig.base.json' && !isSolution };
                     }).pipe(Effect.mapError((reason) => ({ sourceProject: name, file, message: `does not parse as a tsconfig, ${reason}` }))),
                 { concurrency: 'unbounded' },
             );
@@ -392,7 +359,7 @@ const rule = createConformanceRule<Options>({
                         ...projectConfigs.flatMap(({ parsed: { options } }) => Array.fromNullishOr(options.outDir).map((folder) => NxWorkspace.relativize(tree.root, folder))),
                         ...Record.keys(entry.node.data.targets ?? {}).flatMap((target) => getOutputsForTargetAndConfiguration({ project: entry.node.name, target }, {}, entry.node)),
                     ];
-                    return [...check.manifest(tree, entry, { ...ruleOptions, concreteConfigs: projectConfigs.filter(({ isConcrete }) => isConcrete) }), ...check.exports(tree, entry, { hasTsconfig: projectConfigs.length > 0, produced }), ...check.publishConfig(entry, projectConfigs.length > 0)].map((message) => ({
+                    return [...check.manifest(tree, entry, { ...ruleOptions, concreteConfigs: projectConfigs.filter(({ isConcrete }) => isConcrete) }), ...check.exports(tree, entry, { hasTsconfig: projectConfigs.length > 0, produced })].map((message) => ({
                         sourceProject: entry.node.name,
                         file: entry.file,
                         message,

@@ -47,7 +47,7 @@ const plugin = Plugin({
     technology: 'pulumi',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, readDeclaredTargets, glob } = context;
+        const { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, glob } = context;
         const fs = yield* FileSystem.FileSystem;
         const manifests = yield* Effect.forEach(
             configFiles
@@ -81,7 +81,6 @@ const plugin = Plugin({
                           project: posix.join(manifest.root, PulumiProject.file),
                           entry: posix.join(manifest.root, commands[0]),
                           projectName: readProjectName(manifest.root),
-                          generates: !Record.isEmptyRecord(pulumi.value.packages) || targetName('codegen') in readDeclaredTargets(manifest.root),
                       },
                   ]
                 : [];
@@ -156,14 +155,14 @@ const plugin = Plugin({
             },
         ) =>
             Record.collect(RUNS, (verb, { args, afterBuild, describe, ...configured }) => {
-                const dependsOn = [...(program.generates ? [codegen] : []), ...before, ...(afterBuild ? after(verb) : [])];
+                const dependsOn = [codegen, ...before, ...(afterBuild ? after(verb) : [])];
                 return {
                     verb,
                     target: {
                         executor: 'nx:run-commands',
                         options: { command: ['node', posix.relative(root, program.entry), ...args, ...flags].map(quoteShellArg).join(' '), cwd: root },
                         cache: false,
-                        ...(dependsOn.length > 0 && { dependsOn }),
+                        dependsOn,
                         inputs: [...inputs, ...(afterBuild ? ordered : [])],
                         ...configured,
                         metadata: { description: describe(stacks) },

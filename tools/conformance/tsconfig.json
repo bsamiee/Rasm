@@ -4,7 +4,6 @@
         "emitDeclarationOnly": true,
         "types": ["node"]
     },
-    "include": ["**/*.ts"],
     "references": [
         {
             "path": "../../libs/typescript/developer/nx"

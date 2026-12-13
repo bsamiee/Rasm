@@ -17,7 +17,7 @@ const plugin = Plugin({
     }),
     technology: 'claude-code',
     versionActions: true,
-    nodes: (_missed, { options, workspaceRoot, isProject, targetName, readJson, readProjectName, readDeclaredTargets, resolveOutput, pack, install }) =>
+    nodes: (_missed, { options, workspaceRoot, isProject, targetName, readJson, readProjectName, resolveOutput, pack, install }) =>
         Effect.fnUntraced(function* (file) {
             const fs = yield* FileSystem.FileSystem;
             const root = posix.dirname(posix.dirname(file));
@@ -32,7 +32,6 @@ const plugin = Plugin({
             ]);
             const projectName = readProjectName(root, name);
             const archive = `${name}.zip`;
-            const built = [targetName('build')].filter((target) => target in readDeclaredTargets(root) || NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite'));
             return {
                 projects: {
                     ...((version !== undefined || Option.isSome(readJson(packageFile, Schema.Unknown))) && {
@@ -40,9 +39,9 @@ const plugin = Plugin({
                             ...(!isProject(root) && { name: projectName }),
                             ...(version !== undefined && { release: { version: { versionActionsOptions: { marketplace } } } }),
                             targets: [
-                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath: resolveOutput(options.outputPath, root, projectName), dependsOn: built, metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
+                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath: resolveOutput(options.outputPath, root, projectName), dependsOn: [targetName('build')], metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
                                 install({
-                                    dependsOn: built,
+                                    dependsOn: [targetName('build')],
                                     ...(listed && { options: { marketplace } }),
                                     metadata: { description: `Installs the build of ${name} into Claude Code`, help: { command: 'claude plugin install --help', example: { args: ['--scope', 'project'] } } },
                                 }),

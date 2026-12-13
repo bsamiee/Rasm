@@ -73,7 +73,7 @@ describe('typescript', () => {
         const expected = [
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'sets "composite": false, omit it or set "noEmit": true' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'declares compilerOptions.paths, resolve package subpaths through package.json instead' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant include: ["**/*"], drop it' },
+            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states an include its base or the TypeScript default already selects, drop it' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.types, drop it' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.strict, drop it' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.strictNullChecks, drop it' },
@@ -133,7 +133,7 @@ describe('typescript', () => {
         expect(violations).toHaveLength(expected.length);
     });
 
-    it('enforces manifest invariants, closed 1:1 exports including .tsx/.mts, sorted export keys, and unified publishConfig parity', async () => {
+    it('enforces manifest invariants, closed 1:1 exports including .tsx/.mts, sorted export keys, and package.json placement', async () => {
         const expected = [
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must set "type": "module"' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must not declare package.json scripts, infer targets through Nx plugins instead' },
@@ -146,17 +146,10 @@ describe('typescript', () => {
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'description must not open with an article' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'references forbidden src/, internal/, or index.ts path' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'exports must expose "./package.json": "./package.json"' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'publishConfig.exports must expose "./package.json": "./package.json"' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'exports keys must be sorted alphabetically' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'export "./s3" violates closed 1:1 exports' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'exports and publishConfig.exports disagree on subpath "./stale"' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'publishConfig.exports["./ok"] does not match exports' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'publishConfig.imports["#/*"] does not match imports' },
             { sourceProject: 'misplaced-pkg', file: 'libs/misplaced-pkg/package.json', message: 'exports must place "./package.json" last' },
-            { sourceProject: 'incomplete-pub', file: 'libs/incomplete-pub/package.json', message: 'omits package description' },
-            { sourceProject: 'incomplete-pub', file: 'libs/incomplete-pub/package.json', message: 'publishConfig must define exports matching manifest exports' },
-            { sourceProject: 'missing-pub-imports', file: 'libs/missing-pub-imports/package.json', message: 'publishConfig must define imports matching manifest imports' },
-            { sourceProject: 'missing-pub-imports', file: 'libs/missing-pub-imports/package.json', message: 'publishConfig.exports["./server"] does not match exports' },
+            { sourceProject: 'undescribed', file: 'libs/undescribed/package.json', message: 'omits package description' },
             { sourceProject: 'string-exports', file: 'libs/string-exports/package.json', message: 'exports must expose "./package.json": "./package.json"' },
         ];
 
@@ -165,8 +158,7 @@ describe('typescript', () => {
                 root: { root: '.', projectFiles: [] },
                 'bad-web': { root: 'libs/typescript/web/routing', projectFiles: [] },
                 'misplaced-pkg': { projectFiles: [] },
-                'incomplete-pub': { projectFiles: [] },
-                'missing-pub-imports': { projectFiles: [] },
+                'undescribed': { projectFiles: [] },
                 'string-exports': { projectFiles: [] },
                 good: { root: 'libs/typescript/web/hosting', projectFiles: [] },
                 plugin: { projectFiles: [] },
@@ -183,10 +175,6 @@ describe('typescript', () => {
                     dependencies: { effect: '^4.0.0' },
                     imports: { '#/*': './*.ts' },
                     exports: { './s3': './src/index.ts', './ok': './ok.ts' },
-                    publishConfig: {
-                        imports: { '#/*': './*.ts' },
-                        exports: { './ok': './dist/wrong.js', './s3': './dist/src/index.js', './stale': './dist/stale.js' },
-                    },
                 },
                 'libs/typescript/web/routing/ok.ts': '',
                 'libs/typescript/web/routing/src/index.ts': '',
@@ -198,25 +186,13 @@ describe('typescript', () => {
                     exports: { './package.json': './package.json', './entry': './entry.ts' },
                 },
                 'libs/misplaced-pkg/entry.ts': '',
-                'libs/incomplete-pub/package.json': {
-                    name: '@test/incomplete-pub',
+                'libs/undescribed/package.json': {
+                    name: '@test/undescribed',
                     type: 'module',
                     exports: { './entry': './entry.ts', './package.json': './package.json' },
-                    publishConfig: { access: 'public' },
                 },
-                'libs/incomplete-pub/entry.ts': '',
-                'libs/incomplete-pub/tsconfig.json': {},
-                'libs/missing-pub-imports/package.json': {
-                    name: '@test/missing-pub-imports',
-                    description: 'Package missing publishConfig imports and mismatched conditional export',
-                    type: 'module',
-                    imports: { '#/*': './*.ts' },
-                    exports: { './server': { workerd: './server/worker.ts', default: './server/node.ts' }, './package.json': './package.json' },
-                    publishConfig: { exports: { './server': { workerd: './dist/server/wrong.js', default: './dist/server/node.js' }, './package.json': './package.json' } },
-                },
-                'libs/missing-pub-imports/server/worker.ts': '',
-                'libs/missing-pub-imports/server/node.ts': '',
-                'libs/missing-pub-imports/tsconfig.json': {},
+                'libs/undescribed/entry.ts': '',
+                'libs/undescribed/tsconfig.json': {},
                 'libs/string-exports/package.json': {
                     name: '@test/string-exports',
                     description: 'String shorthand exports package',
@@ -238,18 +214,6 @@ describe('typescript', () => {
                         './styles.css': './styles.css',
                         './tsconfig.base.json': './tsconfig.base.json',
                         './package.json': './package.json',
-                    },
-                    publishConfig: {
-                        imports: { '#/*': './dist/*.js', '#helper': './dist/helper.js', '#css-tree': { types: 'css-tree', default: 'css-tree/dist/csstree.esm' } },
-                        exports: {
-                            './button': './dist/button.js',
-                            './cjs': './dist/cjs.cjs',
-                            './entry': './dist/entry.mjs',
-                            './server': { workerd: './dist/server/worker.js', default: './dist/server/node.js' },
-                            './styles.css': './styles.css',
-                            './tsconfig.base.json': './tsconfig.base.json',
-                            './package.json': './package.json',
-                        },
                     },
                 },
                 'libs/typescript/web/hosting/button.tsx': '',
@@ -274,16 +238,6 @@ describe('typescript', () => {
                         './generators/*/generator': './generators/*/generator.ts',
                         './package.json': './package.json',
                     },
-                    publishConfig: {
-                        exports: {
-                            '.': './dist/plugin.js',
-                            './executors.json': './executors.json',
-                            './executors/*/executor': './dist/executors/*/executor.js',
-                            './generators.json': './generators.json',
-                            './generators/*/generator': './dist/generators/*/generator.js',
-                            './package.json': './package.json',
-                        },
-                    },
                 },
                 'libs/plugin/plugin.ts': '',
                 'libs/plugin/executors.json': { executors: {} },
@@ -299,10 +253,7 @@ describe('typescript', () => {
     it('allows closed types-only subpath exports for ambient declarations and rejects wrong paths or extra keys', async () => {
         const expected = [
             { sourceProject: 'bad-types-path', file: 'libs/bad-types-path/package.json', message: 'export "./client" violates closed 1:1 exports' },
-            { sourceProject: 'bad-types-path', file: 'libs/bad-types-path/package.json', message: 'publishConfig.exports["./client"] does not match exports' },
             { sourceProject: 'bad-types-extra', file: 'libs/bad-types-extra/package.json', message: 'export "./client" violates closed 1:1 exports' },
-            { sourceProject: 'bad-types-extra', file: 'libs/bad-types-extra/package.json', message: 'publishConfig.exports["./client"] does not match exports' },
-            { sourceProject: 'bad-pub-types', file: 'libs/bad-pub-types/package.json', message: 'publishConfig.exports["./client"] does not match exports' },
         ];
 
         const violations = await checked({
@@ -310,7 +261,6 @@ describe('typescript', () => {
                 'good-types': { projectFiles: [] },
                 'bad-types-path': { projectFiles: [] },
                 'bad-types-extra': { projectFiles: [] },
-                'bad-pub-types': { projectFiles: [] },
             },
             files: {
                 'libs/good-types/package.json': {
@@ -318,7 +268,6 @@ describe('typescript', () => {
                     description: 'Ambient client declaration export',
                     type: 'module',
                     exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' },
-                    publishConfig: { exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' } },
                 },
                 'libs/good-types/client.d.ts': '',
                 'libs/good-types/tsconfig.json': {},
@@ -327,7 +276,6 @@ describe('typescript', () => {
                     description: 'Wrong types path for subpath',
                     type: 'module',
                     exports: { './client': { types: './other.d.ts' }, './package.json': './package.json' },
-                    publishConfig: { exports: { './client': { types: './other.d.ts' }, './package.json': './package.json' } },
                 },
                 'libs/bad-types-path/other.d.ts': '',
                 'libs/bad-types-path/tsconfig.json': {},
@@ -336,20 +284,10 @@ describe('typescript', () => {
                     description: 'Extra condition beside ambient types',
                     type: 'module',
                     exports: { './client': { types: './client.d.ts', default: './client.ts' }, './package.json': './package.json' },
-                    publishConfig: { exports: { './client': { types: './client.d.ts', default: './dist/client.js' }, './package.json': './package.json' } },
                 },
                 'libs/bad-types-extra/client.d.ts': '',
                 'libs/bad-types-extra/client.ts': '',
                 'libs/bad-types-extra/tsconfig.json': {},
-                'libs/bad-pub-types/package.json': {
-                    name: '@test/bad-pub-types',
-                    description: 'Mismatched publishConfig types subpath',
-                    type: 'module',
-                    exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' },
-                    publishConfig: { exports: { './client': { types: './dist/client.d.ts' }, './package.json': './package.json' } },
-                },
-                'libs/bad-pub-types/client.d.ts': '',
-                'libs/bad-pub-types/tsconfig.json': {},
             },
         });
 
