@@ -184,12 +184,14 @@ Select the workflow matching the scope of changes:
 |  [02]   | `scripts/index.py --check <memory-dir>` | Read-only audit across all files with no lock, write, or commit |
 |  [03]   | `scripts/index.py --undo <memory-dir>`  | Reverts latest un-reverted dream commit after byte drift check  |
 |  [04]   | `--source <name>`                       | Sets `Source:` commit trailer (`manual`, `fork`, `dream`)       |
+|  [05]   | `--since <commit>`                      | Diffs `Change` rows from that commit in place of `HEAD`         |
 
 Output, validation, and budget rules:
-- Quiet stdout: 0 bytes on stdout and stderr when errors and warnings are 0
-- Findings format: emits `error: <file>:<line>: <message>` or `warning: <file>:<line>: <message>` on stdout
-- Exit contract: blocking errors on changed files (or any file under `--check`) exit `1` and block commit; warnings alone exit `0`
-- Undo contract: `--undo` checks unmodified tree and byte-exact files, prints `reverted <oid>: restored <n>, removed <m>`, or exits `1` on stderr
+- Rows: stdout holds one JSON object per line, tagged `Finding`, `Change`, `Head`, `Reverted`, or `Refusal` in its `_tag` key
+- Findings: `severity` is `error` or `warning`, beside `path`, `line`, and `message`
+- Changes: topic `path` and `stem`, `status` (`added`, `modified`, `deleted`), `insertions`, `deletions`, `bytes`, and `held` when uncommitted
+- Exit contract: errors on changed files (any file under `--check`) exit `1` and stay uncommitted, other changes commit, warnings alone exit `0`
+- Undo contract: `--undo` checks unmodified tree and byte-exact files and prints `Change` and `Reverted` rows, or a `Refusal` row with exit `1`
 - Frontmatter checks: validates UTF-8, lines 1–30 YAML bounds, `name == stem`, single-line `description <= 150`, and non-conflicting `metadata.type`
 - Link and key checks: rejects broken, aliased, or fragment `[[<stem>]]` links and preserves unknown frontmatter and `metadata` keys
 - Fallback lines: refused files retain their prior `MEMORY.md` line or fall back to `- [<stem>](<stem>.md)`

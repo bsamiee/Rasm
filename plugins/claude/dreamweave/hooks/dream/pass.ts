@@ -50,7 +50,7 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
             Match.when({ isBackgroundEnabled: false }, () => Effect.succeed({ text: 'dream: background agents are disabled', isNotable: true })),
             Match.orElse(
                 Effect.fnUntraced(function* () {
-                    const before = yield* memories.listSnapshot(folder);
+                    const since = yield* memories.head(folder);
                     const agentType = yield* engine.agent.register({
                         name: 'dream',
                         description: 'Audits and consolidates auto-memory files silently',
@@ -81,20 +81,14 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                             ...(config.dream_model === 'session' ? {} : { model: config.dream_model }),
                         })
                         .pipe(Effect.ensuring(memories.unregisterRole('dream')));
-                    const dirty = yield* memories.detectDirty(folder);
-                    const indexed = yield* dirty ? Effect.asSome(memories.reindex(folder, { source: 'dream' })) : Effect.succeedNone;
-                    const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
-                    const failures = [
-                        ...(reason === 'answer' ? [] : [`agent stopped on ${reason}`]),
-                        ...Option.toArray(indexed)
-                            .filter(Struct.get('failed'))
-                            .map(({ report }) => ['index failed', ...Option.toArray(report)].join(': ')),
-                    ];
+                    const indexed = yield* memories.reindex(folder, { source: 'dream', since: Option.getOrUndefined(since) });
+                    const changes = Memories.describe(indexed);
+                    const failures = [...(reason === 'answer' ? [] : [`agent stopped on ${reason}`]), ...(indexed.failed ? Option.toArray(Memories.report(indexed)).map((report) => `index failed: ${report}`) : [])];
                     const summary = reason === 'answer' ? answer.replaceAll(/\s+/gu, ' ').trim() : '';
-                    const notes = [...(Array.isReadonlyArrayNonEmpty(changed) ? [`${changed.length} changed (${changed.join(', ')})`] : []), ...(summary === '' ? [] : [summary]), ...failures];
+                    const notes = [...Option.toArray(changes), ...(summary === '' ? [] : [summary]), ...failures];
                     return {
                         text: `dream: ${Array.isReadonlyArrayNonEmpty(notes) ? notes.join(' — ') : 'corpus clean, no changes'}`,
-                        isNotable: Array.isReadonlyArrayNonEmpty(changed) || Array.isReadonlyArrayNonEmpty(failures) || /graduat/iu.test(summary),
+                        isNotable: Option.isSome(changes) || Array.isReadonlyArrayNonEmpty(failures) || /graduat/iu.test(summary),
                     };
                 }),
             ),
@@ -189,7 +183,16 @@ const dreamPass = {
                                 }),
                             ),
                             Match.when('where', () => Effect.succeed(dir)),
-                            Match.when('undo', () => Memories.use((m) => m.undoDream(dir)).pipe(Effect.map(({ report }) => Option.getOrElse(report, () => '')))),
+                            Match.when('undo', () =>
+                                Memories.use((m) => m.undoDream(dir)).pipe(
+                                    Effect.map((outcome) =>
+                                        Option.match(Memories.reverted(outcome), {
+                                            onNone: () => Option.getOrElse(Memories.report(outcome), () => ''),
+                                            onSome: (commit) => [`dream undo: reverted ${commit}`, ...Option.toArray(Memories.describe(outcome))].join(' — '),
+                                        }),
+                                    ),
+                                ),
+                            ),
                             Match.when('now', () => Effect.map(consolidate(dir), Struct.get('text'))),
                             Match.orElse(() => Effect.succeed('usage: /dream [now|undo|where|status]')),
                         ),

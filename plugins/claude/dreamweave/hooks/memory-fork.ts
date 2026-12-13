@@ -1,7 +1,7 @@
 import { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Model } from '@rasm/claude-harness/session/model';
-import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Record, Schema } from 'effect';
 import { Activity } from '#/hooks/state/activity';
 import { Memories } from '#/hooks/state/memories';
 import { Settings } from '#/hooks/state/settings';
@@ -72,7 +72,7 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
             });
             yield* Option.map(capture, (verdict) =>
                 Effect.gen(function* () {
-                    const before = yield* memories.listSnapshot(folder);
+                    const since = yield* memories.head(folder);
                     const agentType = yield* engine.agent.register({
                         name: 'capture',
                         description: 'Writes verified project memories silently',
@@ -99,19 +99,9 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                             ...(config.fork_model === 'session' ? {} : { model: config.fork_model }),
                         })
                         .pipe(Effect.ensuring(memories.unregisterRole('fork')));
-                    const dirty = yield* memories.detectDirty(folder);
-                    const indexed = yield* dirty ? Effect.asSome(memories.reindex(folder, { source: 'fork' })) : Effect.succeedNone;
-                    const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
-                    const notes = [
-                        ...(Array.isReadonlyArrayNonEmpty(changed) ? [`captured ${changed.join(', ')}`] : []),
-                        ...(reason === 'answer' ? [] : [`writer stopped on ${reason}`]),
-                        ...indexed.pipe(
-                            Option.filter(Struct.get('failed')),
-                            Option.map(({ report }) => ['index failed', ...Option.toArray(report)].join(': ')),
-                            Option.toArray,
-                        ),
-                    ];
-                    yield* Array.match(notes, { onEmpty: () => Effect.void, onNonEmpty: (held) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${held.join(' — ')}` })) });
+                    const indexed = yield* memories.reindex(folder, { source: 'fork', since: Option.getOrUndefined(since) });
+                    const notes = [...Option.toArray(Memories.describe(indexed)), ...(reason === 'answer' ? [] : [`writer stopped on ${reason}`]), ...(indexed.failed ? Option.toArray(Memories.report(indexed)).map((report) => `index failed: ${report}`) : [])];
+                    yield* Array.match(notes, { onEmpty: () => Effect.void, onNonEmpty: (held) => engine.deliver(Engine.Delivery.Transcript({ text: `memory capture: ${held.join(' — ')}` })) });
                 }).pipe(Effect.scoped, (effect) => activity.track('updating memory', effect)),
             ).pipe(Effect.transposeOption, Effect.asVoid);
         }),

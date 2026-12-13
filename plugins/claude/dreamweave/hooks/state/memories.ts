@@ -2,13 +2,13 @@ import type { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { run } from '@rasm/process/child/run';
-import { Array, Context, Duration, Effect, Equivalence, FileSystem, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
+import { Array, ByteSize, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type AgentRole = 'fork' | 'dream';
-type IndexOutcome = { readonly failed: boolean; readonly report: Option.Option<string> };
+type IndexOutcome = { readonly failed: boolean; readonly rows: readonly (typeof IndexRow.Type)[] };
 type Fingerprint = { readonly size: number; readonly mtimeMs: number };
 type TopicFile = Fingerprint & { readonly name: string; readonly stem: string; readonly fullPath: string };
 type RecallCue = { readonly file: TopicFile; readonly score: number };
@@ -21,11 +21,33 @@ const ENCODER = new TextEncoder();
 const SAME_SNAPSHOT = Record.makeEquivalence(Equivalence.strictEqual<string>());
 const CUE_REELIGIBLE = { turns: 6, scoreRatio: 1.5 } as const;
 const EMPTY_SURFACED = { turn: 0, loaded: HashMap.empty<string, Fingerprint>(), cued: HashMap.empty<string, Fingerprint & { readonly turn: number; readonly score: number }>() };
+const CHANGE_FORMS = {
+    added: { verb: 'new', detail: ({ bytes }: { readonly bytes: number }) => ByteSize.format(ByteSize.bytes(bytes)) },
+    modified: { verb: 'edited', detail: ({ insertions, deletions }: { readonly insertions: number; readonly deletions: number }) => `+${insertions} -${deletions}` },
+    deleted: { verb: 'removed', detail: ({ bytes }: { readonly bytes: number }) => ByteSize.format(ByteSize.bytes(bytes)) },
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class SkillEntry extends Schema.Opaque<SkillEntry>()(Schema.Struct({ name: Schema.NonEmptyString, text: Schema.String })) {}
 const SkillCache = Schema.Array(SkillEntry);
+
+const IndexRow = Schema.TaggedUnion({
+    Finding: { severity: Schema.Literals(['error', 'warning']), path: Schema.String, line: Schema.Finite, message: Schema.String },
+    Change: { path: Schema.String, stem: Schema.String, status: Schema.Literals(Struct.keys(CHANGE_FORMS)), insertions: Schema.Finite, deletions: Schema.Finite, bytes: Schema.Finite, held: Schema.Boolean },
+    Head: { commit: Schema.String },
+    Reverted: { commit: Schema.String },
+    Refusal: { message: Schema.String },
+});
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Schema.fromJsonString(IndexRow)));
+const lineOf = IndexRow.match({
+    Finding: ({ severity, path, line, message }) => [`${severity}: ${path}:${line}: ${message}`],
+    Refusal: ({ message }) => [message],
+    Change: Function.constant([]),
+    Head: Function.constant([]),
+    Reverted: Function.constant([]),
+});
+const joined = (parts: readonly string[], separator: string) => Array.match(parts, { onEmpty: Option.none<string>, onNonEmpty: (held) => Option.some(held.join(separator)) });
 
 class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Schema.Finite, counts: Schema.Record(Schema.String, Schema.Finite) })) {}
 
@@ -46,7 +68,8 @@ class Memories extends Context.Service<
         readonly listSnapshot: (folder: string) => Effect.Effect<Record.ReadonlyRecord<string, string>, PlatformError.PlatformError>;
         readonly seedSnapshot: (folder: string) => Effect.Effect<void, PlatformError.PlatformError>;
         readonly detectDirty: (folder: string) => Effect.Effect<boolean, PlatformError.PlatformError>;
-        readonly reindex: (folder: string, options: { readonly source: 'manual' | AgentRole }) => Effect.Effect<IndexOutcome, PlatformError.PlatformError>;
+        readonly reindex: (folder: string, options: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) => Effect.Effect<IndexOutcome, PlatformError.PlatformError | HarnessError>;
+        readonly head: (folder: string) => Effect.Effect<Option.Option<string>>;
         readonly undoDream: (folder: string) => Effect.Effect<IndexOutcome, PlatformError.PlatformError>;
         readonly saveSkill: (name: string, text: string) => Effect.Effect<void>;
         readonly getSkills: (names: readonly string[]) => Effect.Effect<Record.ReadonlyRecord<string, string>>;
@@ -74,10 +97,13 @@ class Memories extends Context.Service<
     static readonly indexName = 'MEMORY.md';
     static readonly validStem = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
     static readonly isTopicFile = (name: string): boolean => !name.startsWith('.') && name.endsWith('.md') && name !== Memories.indexName;
-    static readonly changedStems = (before: Record.ReadonlyRecord<string, string>, after: Record.ReadonlyRecord<string, string>): readonly string[] =>
-        Array.dedupe([...Record.keys(before), ...Record.keys(after)])
-            .filter((name) => name !== Memories.indexName && before[name] !== after[name])
-            .map((name) => name.slice(0, -3));
+    static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => joined(rows.flatMap(lineOf), '\n');
+    static readonly describe = ({ rows }: IndexOutcome): Option.Option<string> =>
+        joined(
+            rows.filter(IndexRow.guards.Change).map((change) => `${CHANGE_FORMS[change.status].verb} ${change.stem} (${CHANGE_FORMS[change.status].detail(change)}${change.held ? ', not committed' : ''})`),
+            ', ',
+        );
+    static readonly reverted = ({ rows }: IndexOutcome): Option.Option<string> => Array.findFirst(rows, IndexRow.guards.Reverted).pipe(Option.map(Struct.get('commit')));
     static readonly layer = Layer.effect(
         this,
         Effect.gen(function* () {
@@ -85,7 +111,7 @@ class Memories extends Context.Service<
             const [lock, rootRef, snapshotRef, pythonRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, pidRef, surfacedRef] = yield* Effect.all([
                 Semaphore.make(1),
                 Ref.make(Option.none<string>()),
-                Ref.make(Option.none<{ readonly folder: string; readonly entries: Record.ReadonlyRecord<string, string> }>()),
+                Ref.make(Option.none<{ readonly folder: string; readonly entries: Record.ReadonlyRecord<string, string>; readonly head: Option.Option<string> }>()),
                 Ref.make(Option.none<string>()),
                 Ref.make(HashMap.empty<string, AgentRole>()),
                 Ref.make(HashSet.empty<AgentRole>()),
@@ -184,22 +210,50 @@ class Memories extends Context.Service<
             });
             const getPython = pythonRef.pipe(Ref.get, Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => syncPython })));
             const runAndRefresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
-                const outcome = yield* Effect.gen(function* () {
+                const ran = yield* Effect.gen(function* () {
                     const [CLAUDE_CODE_SESSION_ID, python] = yield* Effect.all([engine.id, getPython]);
                     const invoke = (interpreter: string) => run([interpreter, '-X', 'lazy_imports=all', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID }, within: Duration.minutes(2) }).pipe(provideSpawner);
-                    return yield* invoke(python).pipe(
+                    const exited = yield* invoke(python).pipe(
                         Effect.catchIf(
                             (error) => (error._tag === 'PlatformError' && error.reason._tag === 'NotFound') || (error._tag === 'ExitError' && error.stderr.includes('ModuleNotFoundError')),
                             () => Ref.set(pythonRef, Option.none()).pipe(Effect.andThen(syncPython), Effect.flatMap(invoke)),
                         ),
-                        Effect.map(({ stdout }): IndexOutcome => ({ failed: false, report: Option.liftPredicate(stdout.trim(), String.isNonEmpty) })),
-                        Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed<IndexOutcome>({ failed: true, report: Array.findFirst([stdout, stderr], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)) })),
+                        Effect.map(({ stdout }) => ({ failed: false, stdout, stderr: '' })),
+                        Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed({ failed: true, stdout, stderr })),
+                    );
+                    return yield* decodeRows(exited.stdout.split('\n').filter(String.isNonEmpty)).pipe(
+                        Effect.map((rows) => Result.succeed<IndexOutcome>({ failed: exited.failed, rows })),
+                        Effect.orElseSucceed(() =>
+                            Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: ['index.py printed no rows', ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') })] }),
+                        ),
                     );
                 }).pipe(
-                    Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as<IndexOutcome>({ failed: true, report: Option.some(`index.py did not run: ${error.message}`) }))),
+                    Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as(Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: `index.py did not run: ${error.message}` })] })))),
                     Semaphore.withPermit(lock),
                 );
-                yield* outcome.failed ? Effect.void : listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))));
+                const outcome = Result.merge(ran);
+                yield* Result.isSuccess(ran)
+                    ? Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]).pipe(
+                          Effect.flatMap(([entries, held]) =>
+                              Ref.set(
+                                  snapshotRef,
+                                  Option.some({
+                                      folder,
+                                      entries,
+                                      head: Array.findFirst(outcome.rows, IndexRow.guards.Head).pipe(
+                                          Option.map(Struct.get('commit')),
+                                          Option.orElse(() =>
+                                              held.pipe(
+                                                  Option.filter((snap) => snap.folder === folder),
+                                                  Option.flatMap(Struct.get('head')),
+                                              ),
+                                          ),
+                                      ),
+                                  }),
+                              ),
+                          ),
+                      )
+                    : Effect.void;
                 yield* engine.invalidate('prompt.context');
                 return outcome;
             });
@@ -237,7 +291,7 @@ class Memories extends Context.Service<
                 listSnapshot,
                 seedSnapshot: Effect.fnUntraced(function* (folder: string) {
                     const held = yield* Ref.get(snapshotRef);
-                    yield* Option.exists(held, (snap) => snap.folder === folder) ? Effect.void : listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))));
+                    yield* Option.exists(held, (snap) => snap.folder === folder) ? Effect.void : listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.none() }))));
                 }),
                 detectDirty: Effect.fnUntraced(function* (folder: string) {
                     const [current, held] = yield* Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]);
@@ -249,7 +303,20 @@ class Memories extends Context.Service<
                         }),
                     );
                 }),
-                reindex: (folder, { source }) => runAndRefresh(folder, ['--source', source, folder]),
+                reindex: (folder, { source, since }) =>
+                    runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
+                        Effect.tap((outcome) => (source === 'manual' ? Option.match(Memories.describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
+                    ),
+                head: (folder) =>
+                    snapshotRef.pipe(
+                        Ref.get,
+                        Effect.map((held) =>
+                            held.pipe(
+                                Option.filter((snap) => snap.folder === folder),
+                                Option.flatMap(Struct.get('head')),
+                            ),
+                        ),
+                    ),
                 undoDream: (folder) => runAndRefresh(folder, ['--undo', folder]),
                 saveSkill: (name, text) =>
                     (name !== '' && byteLength(text) <= SKILL_LIMITS.bytes
