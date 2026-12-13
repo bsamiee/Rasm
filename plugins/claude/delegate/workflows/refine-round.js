@@ -23,6 +23,7 @@ const RULES = `- Focus: ${focus}
 - Capability only grows: every operation, case, option, and setting stays reachable, read today or not, and half-built features get finished; a type, member, or parameter restating another's facts goes.
 - Lines, declarations, and exports fall because logic is rebuilt over fewer, richer types named in the field's terms, never through an extracted helper, moved code, joined lines, an \`if\` turned ternary, renamed exports, or a placeholder record standing in for a union.
 - Jobs and values a language, package, host, or caller performs or states come from its member, strings never decide behavior, and no pass or allocation is extra.
+- Literals a reader could change (paths, names, versions, sizes, counts, limits) are variables or values derived from their owner, a default stated only where no owner holds one.
 - A changed export takes each consumer in the same edit.
 - Git state stays as it is: the diff against HEAD is the record the next agent reads.`;
 
