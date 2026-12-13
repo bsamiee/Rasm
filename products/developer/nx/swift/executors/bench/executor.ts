@@ -29,26 +29,19 @@ const UNIT_LABEL = / \((?<label>[^()]+)\)$/u;
 const METRIC_SUFFIX = /(?<!_per)_(?<suffix>[a-z]+)$/u;
 const FAILED_ENTRY = /^(?<target>[^/]+)\/(?<name>.+)$/u;
 const EXPORT_FAILURE = /^(?:Failed to (?:write to file|open file|close fd for)|Lacking permissions to write to) /u;
-const DERIVED = new Set(['throughput']);
 const UNITS: Record.ReadonlyRecord<string, 'ns' | 'bytes'> = { ns: 'ns', bytes: 'bytes' };
-const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly unit?: 'ns' | 'bytes'; readonly budget: 'latency' | 'ceiling' | 'instructions' | 'zero-tolerance' }> = {
-    wallClock: { name: 'wall_ns', unit: 'ns', budget: 'latency' },
-    cpuTotal: { name: 'cpu_ns', unit: 'ns', budget: 'latency' },
-    mallocCountTotal: { name: 'alloc_count', budget: 'ceiling' },
-    mallocBytesCount: { name: 'alloc_bytes', unit: 'bytes', budget: 'ceiling' },
-    memoryLeakedBytes: { name: 'live_bytes', unit: 'bytes', budget: 'zero-tolerance' },
-    retainCount: { name: 'retain_count', budget: 'ceiling' },
-    releaseCount: { name: 'release_count', budget: 'ceiling' },
-    retainReleaseDelta: { name: 'retain_release_delta', budget: 'zero-tolerance' },
-    instructions: { name: 'instructions', budget: 'instructions' },
+const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly unit?: 'ns' | 'bytes'; readonly budget: 'latency' | 'ceiling' | 'instructions' | 'zero-tolerance'; readonly modes: readonly (keyof typeof MODES)[] }> = {
+    wallClock: { name: 'wall_ns', unit: 'ns', budget: 'latency', modes: ['timed', 'smoke'] },
+    cpuTotal: { name: 'cpu_ns', unit: 'ns', budget: 'latency', modes: ['timed'] },
+    mallocCountTotal: { name: 'alloc_count', budget: 'ceiling', modes: ['counted'] },
+    mallocBytesCount: { name: 'alloc_bytes', unit: 'bytes', budget: 'ceiling', modes: ['counted'] },
+    memoryLeakedBytes: { name: 'live_bytes', unit: 'bytes', budget: 'zero-tolerance', modes: ['counted'] },
+    retainCount: { name: 'retain_count', budget: 'ceiling', modes: ['counted'] },
+    releaseCount: { name: 'release_count', budget: 'ceiling', modes: ['counted'] },
+    retainReleaseDelta: { name: 'retain_release_delta', budget: 'zero-tolerance', modes: ['counted'] },
+    instructions: { name: 'instructions', budget: 'instructions', modes: ['instructions'] },
 };
-const REQUIRED = {
-    instructions: ['instructions'],
-    counted: ['alloc_count', 'alloc_bytes', 'live_bytes', 'retain_count', 'release_count', 'retain_release_delta'],
-    timed: ['wall_ns', 'cpu_ns'],
-    smoke: ['wall_ns'],
-    stacks: [],
-} as const satisfies Record<keyof typeof MODES, readonly string[]>;
+const REQUIRED = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap(({ name, modes }) => modes.includes(mode) ? [name] : []));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -109,7 +102,7 @@ const decodeRun = Effect.fnUntraced(function* ({ mode, folder, output }: { reado
         onEmpty: () => Effect.void,
         onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label)),
     });
-    const files = (yield* NxWorkspace.list(folder)).filter((file) => !DERIVED.has(EXPORT_NAME.exec(file)?.groups?.['metric'] ?? '')).toSorted();
+    const files = (yield* NxWorkspace.list(folder)).filter((file) => EXPORT_NAME.exec(file)?.groups?.['metric'] !== 'throughput').toSorted();
     const rows = yield* Effect.forEach(files, (file) => decodeExport(folder, file));
     return { mode, label, folder, rows };
 });

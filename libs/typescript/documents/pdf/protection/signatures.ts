@@ -22,7 +22,7 @@ const PERMISSIONS = [1, 2, 3] as const satisfies readonly NonNullable<SignOption
 const DOC_MDP = { method: 'DocMDP', permissions: 2 } as const;
 const SHORT_NAMES: Readonly<Record<string, string>> = { '2.5.4.3': 'CN', '2.5.4.7': 'L', '2.5.4.8': 'ST', '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.6': 'C', '2.5.4.9': 'STREET', '0.9.2342.19200300.100.1.25': 'DC', '0.9.2342.19200300.100.1.1': 'UID' };
 const RESERVED = /[",+;<>\\]|^[ #]| $/gu;
-const CONTENTS = /^<[\s\dA-Fa-f]*>$/u;
+const CONTENTS = /^<[\s\dA-F]*>$/iu;
 const END_OF_FILE = /%%EOF(?:\r\n|\r|\n)?/gu;
 const MUPDF = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const PKIJS = { _tag: 'Engine', engine: 'pkijs' } as const satisfies PdfError['reason'];
@@ -72,11 +72,12 @@ const pkijs = Effect.tryPromise({ try: () => import('pkijs'), catch: PdfError.fr
 
 const terminals = (node: PDFObject, parents: readonly string[] = [], seen: HashSet.HashSet<number> = HashSet.empty()): readonly { readonly field: string; readonly node: PDFObject }[] => {
     const path = [...parents, ...Option.toArray(PdfObject.text(node.get('T')))];
+    const visited = node.isIndirect() ? HashSet.add(seen, node.asIndirect()) : seen;
     return Array.match(
-        PdfObject.elements(node.get('Kids')).filter((kid) => kid.get('T').isString() && !(kid.isIndirect() && HashSet.has(seen, kid.asIndirect()))),
+        PdfObject.elements(node.get('Kids')).filter((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect())) && kid.get('T').isString()),
         {
             onEmpty: () => [{ field: path.join('.'), node }],
-            onNonEmpty: (kids) => kids.flatMap((kid) => terminals(kid, path, HashSet.add(seen, kid.asIndirect()))),
+            onNonEmpty: (kids) => kids.flatMap((kid) => terminals(kid, path, visited)),
         },
     );
 };

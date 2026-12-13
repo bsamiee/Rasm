@@ -4,9 +4,9 @@ import Darwin
 import Foundation
 import IOKit
 import IOKit.pwr_mgt
+import Processes
 import Synchronization
 import Testing
-import Processes
 
 @testable import Host
 

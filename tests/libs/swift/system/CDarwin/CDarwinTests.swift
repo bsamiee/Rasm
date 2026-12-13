@@ -9,9 +9,8 @@ internal import TestingSupport
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite struct CDarwinTests {
-    @Test(arguments: [
-        (.canSleep, 0xE000_0270), (.willNotSleep, 0xE000_0290), (.willSleep, 0xE000_0280), (.willPowerOn, 0xE000_0320), (.hasPoweredOn, 0xE000_0300)
-    ] as [(IOSystemPowerMessage, UInt32)]) func ioSystemPowerMessagesMatchTheSDKWireValues(message: IOSystemPowerMessage, rawValue: UInt32) {
+    @Test(arguments: [(.canSleep, 0xE000_0270), (.willNotSleep, 0xE000_0290), (.willSleep, 0xE000_0280), (.willPowerOn, 0xE000_0320), (.hasPoweredOn, 0xE000_0300)] as [(IOSystemPowerMessage, UInt32)])
+    func ioSystemPowerMessagesMatchTheSDKWireValues(message: IOSystemPowerMessage, rawValue: UInt32) {
         #expect(message.rawValue == rawValue)
         #expect(IOSystemPowerMessage(rawValue: rawValue) == message)
     }

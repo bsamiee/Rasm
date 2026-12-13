@@ -59,51 +59,47 @@ const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, 
     const rows = places.filter((row) => row.stage === (Option.isNone(rank) ? 'text' : 'line') && Option.match(row.script, { onNone: Function.constTrue, onSome: (code) => code === script.code }));
     const item = Option.getOrElse(run.item, () => Span.of(run.text));
     return words.words
-        .filter(({ span }) => span.overlaps(item))
-        .flatMap(({ span }) => {
-            const letters = Joining.groups(span.slice(run.text)).map(({ offset, group }) => ({ at: span.start + offset, group }));
-            return Joining.joins(run.text, span).map((join) => ({ word: span, letters, joined: letters.filter(({ at }) => join.contains(at)) }));
-        })
-        .flatMap(({ word, letters, joined }) =>
-            Array.window(joined, 2).flatMap(([before, after], at) => {
-                const next = Option.map(Array.get(joined, at + 2), Struct.get('group'));
-                const index = letters.indexOf(before);
-                const half = index < Math.floor((letters.length - 1) / 2) ? 'start' : 'end';
-                return rows
-                    .filter(
-                        (row) =>
-                            matchesGroups(row.before)(before.group) &&
-                            matchesGroups(row.after)(after.group) &&
-                            Option.match(row.next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => Option.isNone(next), Letter: ({ groups }) => Option.exists(next, matchesGroups(groups)) }) }) &&
-                            Option.match(row.half, { onNone: Function.constTrue, onSome: (wanted) => wanted === half }),
-                    )
-                    .map((row) => ({ word, cluster: after.at, rank: row.rank, distance: Option.contains(row.half, 'start') ? index : letters.length - 2 - index }));
-            }),
-        )
-        .toSorted(BY_PLACE)
-        .reduce(
-            (held, place) =>
-                held.has(place.word) ||
-                !clusters.has(place.cluster) ||
-                !(
-                    alternated.has(place.cluster) ||
-                    safe.getOrInsertComputed(place.cluster, () => {
-                        const base = ShapedText.of(font, { ...run, item: Option.some(place.word) }, style);
-                        const inserted = ShapedText.of(font, { ...lengthen(state, [place.cluster], character).run, item: Option.some(Span.make({ start: place.word.start, end: place.word.end + character.length })) }, style);
-                        return (
-                            inserted.advance() > base.advance() &&
-                            Equal.equals(
-                                base.glyphs.map(Struct.omit(['flags'])),
-                                inserted.glyphs.filter((glyph) => glyph.cluster !== place.cluster).map((glyph) => ({ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > place.cluster ? glyph.cluster - character.length : glyph.cluster })),
-                            )
-                        );
-                    })
-                )
-                    ? held
-                    : held.set(place.word, place),
-            new Map<Span, { readonly cluster: number; readonly rank: number }>(),
-        )
         .values()
+        .filter(({ span }) => span.overlaps(item))
+        .flatMap(({ span: word }) => {
+            const letters = Joining.groups(word.slice(run.text)).map(({ offset, group }) => ({ at: word.start + offset, group }));
+            const places = Joining.joins(run.text, word).flatMap((join) => {
+                const joined = letters.filter(({ at }) => join.contains(at));
+                return Array.window(joined, 2).flatMap(([before, after], at) => {
+                    const next = Option.map(Array.get(joined, at + 2), Struct.get('group'));
+                    const index = letters.indexOf(before);
+                    const half = index < Math.floor((letters.length - 1) / 2) ? 'start' : 'end';
+                    return rows
+                        .filter(
+                            (row) =>
+                                matchesGroups(row.before)(before.group) &&
+                                matchesGroups(row.after)(after.group) &&
+                                Option.match(row.next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => Option.isNone(next), Letter: ({ groups }) => Option.exists(next, matchesGroups(groups)) }) }) &&
+                                Option.match(row.half, { onNone: Function.constTrue, onSome: (wanted) => wanted === half }),
+                        )
+                        .map((row) => ({ cluster: after.at, rank: row.rank, distance: Option.contains(row.half, 'start') ? index : letters.length - 2 - index }));
+                });
+            });
+            return Option.toArray(
+                Array.findFirst(
+                    places.toSorted(BY_PLACE),
+                    ({ cluster }) =>
+                        clusters.has(cluster) &&
+                        (alternated.has(cluster) ||
+                            safe.getOrInsertComputed(cluster, () => {
+                                const base = ShapedText.of(font, { ...run, item: Option.some(word) }, style);
+                                const inserted = ShapedText.of(font, { ...lengthen(state, [cluster], character).run, item: Option.some(Span.make({ start: word.start, end: word.end + character.length })) }, style);
+                                return (
+                                    inserted.advance() > base.advance() &&
+                                    Equal.equals(
+                                        base.glyphs.map(Struct.omit(['flags'])),
+                                        inserted.glyphs.filter((glyph) => glyph.cluster !== cluster).map((glyph) => ({ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - character.length : glyph.cluster })),
+                                    )
+                                );
+                            })),
+                ),
+            );
+        })
         .filter((place) => Option.match(rank, { onNone: Function.constTrue, onSome: (wanted) => place.rank === wanted }))
         .toArray()
         .toSorted(BY_RANK)

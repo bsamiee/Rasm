@@ -7,10 +7,8 @@
 #endif
 
 #include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 
 #include "bench/interposer.h"
@@ -20,8 +18,6 @@ namespace rasm::bench {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-constinit std::atomic<Allocation_tracker*> active_tracker{nullptr};
 
 constexpr auto clamp_metric(std::uint64_t value) noexcept -> std::int64_t {
     return static_cast<std::int64_t>(std::ranges::min(value, static_cast<std::uint64_t>(benchmark::MemoryManager::TombstoneValue - 1)));
@@ -39,16 +35,19 @@ auto heap_in_use() noexcept -> std::optional<std::size_t> {
 #endif
 }
 
-template <auto Step>
-auto step_active() noexcept -> void {
-    if (auto* const tracker = active_tracker.load(std::memory_order_acquire)) {
-        std::invoke(Step, *tracker);
-    }
-}
-
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+Allocation_tracker::Allocation_tracker() noexcept {
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+    benchmark::RegisterMemoryManager(this);
+#endif
+}
+
+Allocation_tracker::~Allocation_tracker() noexcept { benchmark::RegisterMemoryManager(nullptr); }
+
+auto Allocation_tracker::current() noexcept -> std::optional<Allocation_tracker&> { return active_ == nullptr ? std::nullopt : std::optional<Allocation_tracker&>{*active_}; }
 
 auto Allocation_tracker::restart() noexcept -> void {
     heap_at_restart_ = heap_in_use();
@@ -70,10 +69,10 @@ auto Allocation_tracker::capture() noexcept -> void {
     };
 }
 
-auto Allocation_tracker::Start() -> void {
+auto Allocation_tracker::Start() noexcept -> void {
     counts_ = {};
     window_ = Window::recording;
-    active_tracker.store(this, std::memory_order_release);
+    active_ = this;
     restart();
 }
 
@@ -104,8 +103,8 @@ auto Allocation_tracker::end_timed_window() noexcept -> void {
     window_ = window_ == Window::paused ? Window::captured : window_;
 }
 
-auto Allocation_tracker::Stop(Result& result) -> void {
-    active_tracker.store(nullptr, std::memory_order_release);
+auto Allocation_tracker::Stop(Result& result) noexcept -> void {
+    active_ = nullptr;
     pause_timed_window();
     window_ = Window::idle;
     result.num_allocs = clamp_metric(counts_.allocs);
@@ -113,23 +112,5 @@ auto Allocation_tracker::Stop(Result& result) -> void {
     result.max_bytes_used = clamp_metric(counts_.peak_bytes);
     result.net_heap_growth = counts_.heap_growth;
 }
-
-Allocation_scope::Allocation_scope() noexcept {
-#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
-    benchmark::RegisterMemoryManager(&tracker_);
-#endif
-}
-
-Allocation_scope::~Allocation_scope() noexcept { benchmark::RegisterMemoryManager(nullptr); }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto begin_allocation_window() noexcept -> void { step_active<&Allocation_tracker::begin_timed_window>(); }
-
-auto pause_allocation_window() noexcept -> void { step_active<&Allocation_tracker::pause_timed_window>(); }
-
-auto resume_allocation_window() noexcept -> void { step_active<&Allocation_tracker::resume_timed_window>(); }
-
-auto end_allocation_window() noexcept -> void { step_active<&Allocation_tracker::end_timed_window>(); }
 
 }

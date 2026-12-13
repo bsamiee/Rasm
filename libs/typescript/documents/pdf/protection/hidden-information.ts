@@ -67,7 +67,7 @@ const located = (holder: () => PDFObject, at: string, name: string): readonly En
                 ),
             ),
         };
-        return value.isIndirect() || !(dictionary || value.isArray()) ? [entry] : [entry, ...located(() => value, here, entry.name)];
+        return !value.isIndirect() && (dictionary || value.isArray()) ? [entry, ...located(() => value, here, entry.name)] : [entry];
     });
 
 const own: Items = ({ at }) => [at];

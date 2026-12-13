@@ -197,8 +197,9 @@ internal import TestingSupport
         expectNoDifference(root.returnTo(intCheckpoint, value: 6), .checkpointNotFound)
     }
 
-    @MainActor @Test(arguments: [("welcome", "welcome"), ("configure", "configure"), ("finish", "finish"), ("retired", "welcome")])
-    func guidedFlowShowsTheSelectedStepOrRepairsTheSelection(selection: String, expected: String) {
+    @MainActor @Test(arguments: [("welcome", "welcome"), ("configure", "configure"), ("finish", "finish"), ("retired", "welcome")]) func guidedFlowShowsTheSelectedStepOrRepairsTheSelection(
+        selection: String, expected: String
+    ) {
         let steps = [
             GuidedStep(id: "welcome", title: "Welcome", subtitle: "Get started", systemImage: "sparkles"),
             GuidedStep(id: "configure", title: "Configure", subtitle: "Optional setup", isOptional: true), GuidedStep(id: "finish", title: "Finish", canAdvance: true)

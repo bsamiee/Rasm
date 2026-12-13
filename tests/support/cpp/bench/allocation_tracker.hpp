@@ -12,14 +12,16 @@ namespace rasm::bench {
 
 class Allocation_tracker final : public benchmark::MemoryManager {
 public:
-    Allocation_tracker() noexcept = default;
+    Allocation_tracker() noexcept;
 
     Allocation_tracker(Allocation_tracker&&) = delete;
     auto operator=(Allocation_tracker&&) -> Allocation_tracker& = delete;
+    ~Allocation_tracker() noexcept override;
 
-    auto Start() -> void override;
-    auto Stop(Result& result) -> void override;
+    auto Start() noexcept -> void override;
+    auto Stop(Result& result) noexcept -> void override;
 
+    static auto current() noexcept -> std::optional<Allocation_tracker&>;
     auto begin_timed_window() noexcept -> void;
     auto pause_timed_window() noexcept -> void;
     auto resume_timed_window() noexcept -> void;
@@ -44,29 +46,10 @@ private:
     auto restart() noexcept -> void;
     auto capture() noexcept -> void;
 
+    inline static thread_local Allocation_tracker* active_{};
     Counts counts_{};
     std::optional<std::size_t> heap_at_restart_{};
     Window window_{Window::idle};
 };
-
-class Allocation_scope final {
-public:
-    Allocation_scope() noexcept;
-
-    Allocation_scope(Allocation_scope&&) = delete;
-    auto operator=(Allocation_scope&&) -> Allocation_scope& = delete;
-
-    ~Allocation_scope() noexcept;
-
-private:
-    mutable Allocation_tracker tracker_{};
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto begin_allocation_window() noexcept -> void;
-auto pause_allocation_window() noexcept -> void;
-auto resume_allocation_window() noexcept -> void;
-auto end_allocation_window() noexcept -> void;
 
 }
