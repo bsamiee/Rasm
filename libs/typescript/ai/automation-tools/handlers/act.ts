@@ -8,7 +8,7 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Array, Chunk, Data, Effect, Equal, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Chunk, Data, Effect, Equal, Filter, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
@@ -93,9 +93,9 @@ const resolve = (target: Current, state: Instance['state'], { index, step }: { r
             const point = yield* View.point(target, { state, within });
             const aim = Match.type<typeof pointing.pointer>().pipe(
                 Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(prepareTarget(at), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
-                Match.orElse(([x, y, ...pen]) =>
-                    point([x, y]).pipe(
-                        Result.map((pixel) => ({ at: [...pixel.at, ...pen] as const, windows: pixel.windows, opening: [] })),
+                Match.orElse((sample) =>
+                    point(Tuple.pick(sample, [0, 1])).pipe(
+                        Result.map(({ at: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] })),
                         Effect.fromResult,
                     ),
                 ),
@@ -154,14 +154,18 @@ const Act = {
                             () => HashSet.empty<Contact>(),
                             Effect.fnUntraced(function* (held, each) {
                                 const outcome = yield* resolve(target, state, each).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
-                                const nextHeld = Result.isFailure(outcome)
-                                    ? HashSet.empty<Contact>()
-                                    : Array.reduce(outcome.success, held, (current, { step }) =>
-                                          Option.match(edgeContact(step), {
-                                              onNone: () => current,
-                                              onSome: ([edge, contact]) => Edges[edge](current, contact),
-                                          }),
-                                      );
+                                const nextHeld = Result.match(outcome, {
+                                    onFailure: () => HashSet.empty<Contact>(),
+                                    onSuccess: (entries) =>
+                                        Array.reduce(
+                                            Array.filterMap(
+                                                entries,
+                                                Filter.fromPredicateOption(({ step }) => edgeContact(step)),
+                                            ),
+                                            held,
+                                            (current, [edge, contact]) => Edges[edge](current, contact),
+                                        ),
+                                });
                                 return [nextHeld, [{ outcome, held: nextHeld }]] as const;
                             }),
                         ),
