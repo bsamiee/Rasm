@@ -3,9 +3,9 @@ public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 public import CoreGraphics
-public import Foundation
 internal import Desktop
 internal import Encoding
+public import Foundation
 public import Keyboard
 public import WindowServer
 
@@ -15,7 +15,19 @@ public import WindowServer
     // --- [TYPES]
 
     public enum Kind: String, Codable, Sendable {
-        case action, toggle, choice, collection, row, number, measure, text, color, date, item, region, label
+        case action
+        case toggle
+        case choice
+        case collection
+        case row
+        case number
+        case measure
+        case text
+        case color
+        case date
+        case item
+        case region
+        case label
 
         var traits: (valued: Bool, holdsValueAttribute: Bool, defaultActions: Set<NSAccessibility.Action>) {
             switch self {
@@ -30,10 +42,17 @@ public import WindowServer
         }
     }
 
-    public enum Evidence: String, Codable, Sendable { case attribute, marked }
+    public enum Evidence: String, Codable, Sendable {
+        case attribute
+        case marked
+    }
 
     public struct Label: Encodable, Equatable, Sendable {
-        public enum Source: String, Encodable, Sendable { case value, roleDescription, recognized }
+        public enum Source: String, Encodable, Sendable {
+            case value
+            case roleDescription
+            case recognized
+        }
 
         public let text: String
         public let source: Source?
@@ -57,13 +76,33 @@ public import WindowServer
         public let modifiers: [Modifier]
     }
 
-    public enum Popup: String, Encodable, Sendable { case menu, listbox, tree, grid, dialog }
+    public enum Popup: String, Encodable, Sendable {
+        case menu
+        case listbox
+        case tree
+        case grid
+        case dialog
+    }
 
-    public enum Invalid: String, Encodable, Sendable { case `true`, grammar, spelling }
+    public enum Invalid: String, Encodable, Sendable {
+        case `true`
+        case grammar
+        case spelling
+    }
 
-    public enum Current: String, Encodable, Sendable { case `true`, page, step, location, date, time }
+    public enum Current: String, Encodable, Sendable {
+        case `true`
+        case page
+        case step
+        case location
+        case date
+        case time
+    }
 
-    public enum Sort: String, Encodable, Sendable { case ascending, descending }
+    public enum Sort: String, Encodable, Sendable {
+        case ascending
+        case descending
+    }
 
     public struct TextRange: Codable, Equatable, Sendable {
         public let location: Int
@@ -114,7 +153,22 @@ public import WindowServer
         public let required: Bool?
         public let current: Current?
 
-        private enum CodingKeys: CodingKey { case value, enabled, focused, selected, range, opens, opensPopup, popup, expanded, actions, alternateUIVisible, invalid, required, current }
+        private enum CodingKeys: CodingKey {
+            case value
+            case enabled
+            case focused
+            case selected
+            case range
+            case opens
+            case opensPopup
+            case popup
+            case expanded
+            case actions
+            case alternateUIVisible
+            case invalid
+            case required
+            case current
+        }
     }
 
     public struct Menu: Encodable, Equatable, Sendable {
@@ -134,7 +188,15 @@ public import WindowServer
         public let column: String?
         public let scroll: Scroll?
 
-        private enum CodingKeys: CodingKey { case level, index, disclosedBy, total, sort, column, scroll }
+        private enum CodingKeys: CodingKey {
+            case level
+            case index
+            case disclosedBy
+            case total
+            case sort
+            case column
+            case scroll
+        }
     }
 
     public struct Text: Encodable, Equatable, Sendable {
@@ -187,7 +249,13 @@ public import WindowServer
 
     // --- [CODING]
 
-    private enum CodingKeys: CodingKey { case ref, locator, kind, group, positional }
+    private enum CodingKeys: CodingKey {
+        case ref
+        case locator
+        case kind
+        case group
+        case positional
+    }
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) {
@@ -206,7 +274,18 @@ public struct Container: Encodable, Equatable, Sendable {
     // --- [TYPES]
 
     public enum Kind: String, Codable, Sendable {
-        case window, dialog, panel, sheet, popover, drawer, prompt, menuBar, statusItem, menu, toolbar, web
+        case window
+        case dialog
+        case panel
+        case sheet
+        case popover
+        case drawer
+        case prompt
+        case menuBar
+        case statusItem
+        case menu
+        case toolbar
+        case web
 
         var isPrompting: Bool {
             switch self {
@@ -248,8 +327,32 @@ public struct Container: Encodable, Equatable, Sendable {
     public internal(set) var controls: [Control]
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, title, help, document, edited, fullScreen, minimized, loaded, loadingProgress, window, frame, layer, closed, modal, prompting, focused, `default`, cancel, close,
-            windowButtons, text, runs, truncated, opaque
+        case ref
+        case locator
+        case kind
+        case title
+        case help
+        case document
+        case edited
+        case fullScreen
+        case minimized
+        case loaded
+        case loadingProgress
+        case window
+        case frame
+        case layer
+        case closed
+        case modal
+        case prompting
+        case focused
+        case `default`
+        case cancel
+        case close
+        case windowButtons
+        case text
+        case runs
+        case truncated
+        case opaque
     }
 }
 
@@ -371,7 +474,7 @@ extension AccessibilityElement {
     var valueRange: Control.Range? {
         switch (values[.minValue]?.number, values[.maxValue]?.number, values[.valueIncrement]?.number, flag(.valueWraps)) {
         case (nil, nil, nil, nil): nil
-        case let (minimum, maximum, step, wraps): Control.Range(minimum: minimum, maximum: maximum, step: step, wraps: wraps)
+        case (let minimum, let maximum, let step, let wraps): Control.Range(minimum: minimum, maximum: maximum, step: step, wraps: wraps)
         }
     }
 
@@ -396,7 +499,7 @@ extension AccessibilityElement {
         let offsets: [NSAccessibility.Attribute: Double] = Dictionary(
             uniqueKeysWithValues: axes.compactMap { (bar: NSAccessibility.Attribute, axis: KeyPath<CGSize, CGFloat>) -> (NSAccessibility.Attribute, Double)? in
                 switch (content, shown) {
-                case let (content?, shown?) where content[keyPath: axis] <= shown[keyPath: axis]: nil
+                case (let content?, let shown?) where content[keyPath: axis] <= shown[keyPath: axis]: nil
                 case (.some, .some), (nil, _), (_, nil): values[bar]?.element.flatMap { scroller in held[scroller]?.values[.value]?.number }.map { offset in (bar, offset) }
                 }
             })

@@ -22,6 +22,4 @@ const name = reader.text();
 reader.text();
 ```
 
-## [04]-[FIX]
-
-`oxlint --fix` writes one `const` per element of a packed array. An array dropping values gets no fix, as the dropped calls need a place chosen by hand.
+The literal evaluates every element before initializing any of its bindings. Check that splitting declarations preserves that order, including reads through callbacks.

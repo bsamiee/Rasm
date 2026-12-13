@@ -23,7 +23,8 @@ namespace rasm::bench::handles {
     const auto order = access_orders[std::to_underlying(order_kind)](count);
     const auto churned = std::span{order}.first(count / 2U);
     const std::uint64_t last = measure(state, [&pool, &handles, churned] {
-        const std::uint64_t taken = std::ranges::fold_left(churned, std::uint64_t{0U}, [&pool, &handles](std::uint64_t sum, std::size_t index) noexcept { return sum + pool->take(handles[index]).value_or(0U); });
+        const std::uint64_t taken =
+            std::ranges::fold_left(churned, std::uint64_t{0U}, [&pool, &handles](std::uint64_t sum, std::size_t index) noexcept { return sum + pool->take(handles[index]).value_or(0U); });
         std::ranges::for_each(churned, [&pool, &handles](std::size_t index) { handles[index] = add_payload(*pool, index).value_or(data::handles::Handle{}); });
         return taken;
     });
@@ -31,6 +32,5 @@ namespace rasm::bench::handles {
     state.SetItemsProcessed(state.iterations() * std::ssize(churned) * 2);
     state.SetComplexityN(state.range(0));
 }
-
 
 }

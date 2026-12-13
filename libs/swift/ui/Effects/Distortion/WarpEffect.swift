@@ -34,9 +34,16 @@ public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
 
     static let rippleCapacity = MemoryLayout.size(ofValue: RippleUniforms().waves) / MemoryLayout<EffectsLayout::RippleWave>.stride
 
-    public enum SortAxis: UInt32, CaseIterable, Sendable { case horizontal, vertical }
+    public enum SortAxis: UInt32, CaseIterable, Sendable {
+        case horizontal
+        case vertical
+    }
 
-    public enum BrushMode: UInt32, CaseIterable, Sendable { case push, pinch, twirl }
+    public enum BrushMode: UInt32, CaseIterable, Sendable {
+        case push
+        case pinch
+        case twirl
+    }
 
     case ripple(waves: [RippleWave] = [RippleWave()])
     case heatVibration(amplitude: CGFloat = 4, frequency: CGFloat = 12, speed: CGFloat = 1.6, seed: UInt32 = 1)

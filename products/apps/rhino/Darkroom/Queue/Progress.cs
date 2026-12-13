@@ -57,7 +57,7 @@ internal sealed record QueueDocument(Option<string> Path, uint Serial) {
 }
 
 internal sealed record EntryProgress(Option<SequenceNumber> Last, Seq<Duration> Times, HashMap<Seq<NamePart>, OutputVersion> Versions) {
-    public static EntryProgress Empty { get; } = new(None, Seq<Duration>(), HashMap<Seq<NamePart>, OutputVersion>());
+    public static EntryProgress Unstarted { get; } = new(None, [], HashMap<Seq<NamePart>, OutputVersion>());
 
     public Option<FramePublication> Pending { get; init; }
 }
@@ -69,7 +69,7 @@ internal sealed record QueueProgress(
 
     public bool Succeeded => Ended.Exists(static end => end == RunEnd.Succeeded);
 
-    public long Completed => Entries.Values.Fold(0L, static (sum, entry) => sum + entry.Times.Count);
+    public long Completed => Entries.Values.Sum(static entry => (long)entry.Times.Count);
 
     public Option<Relaunch> Relaunch => Job.Map(job => new Relaunch(job, this));
 
@@ -119,7 +119,7 @@ internal sealed record QueueProgress(
              settings.Delay,
              None,
              toHashMap(batch.Entries.Map(entry => entry.Key switch {
-                 var key => (key, resumed.Bind(record => record.Entries.Find(key)).IfNone(EntryProgress.Empty) with {
+                 var key => (key, resumed.Bind(record => record.Entries.Find(key)).IfNone(EntryProgress.Unstarted) with {
                      Versions = toHashMap(entry.Outputs.Choose(static output => output.Name.Version is OutputVersioning.Pinned pinned ? Some((output.Name.Scope, pinned.Version)) : None)),
                  }),
              }))) { Document = Some(document) }).Bracket();
@@ -207,10 +207,8 @@ internal static partial class QueueRuns {
         => (from lease in QueueProgress.Acquire(context.Record)
          from observed in QueueProgress.Observed(context)
          from ran in when(retry.ForAll(relaunch => observed.Prior.Exists(relaunch.Request.Matches)),
-             from run in request
-             from finished in Documents.With(run.Source, doc =>
-                 Running(context, doc, run.Job, run.Resume, prior => run.Plan(doc, prior), observed, retry.Map(static relaunch => relaunch.OnClaim)))
-             select finished).As()
+             request.Bind(run => Documents.With(run.Source, doc =>
+                 Running(context, doc, run.Job, run.Resume, prior => run.Plan(doc, prior), observed, retry.Map(static relaunch => relaunch.OnClaim))))).As()
          select unit).Bracket().Fork().Bind(static forked => forked.Await);
 
     private static IO<Unit> Running(QueueContext context, RhinoDoc doc, Option<string> job, bool resume, Func<Option<QueueProgress>, IO<RenderBatch>> plan,
@@ -225,18 +223,12 @@ internal static partial class QueueRuns {
          from began in IO.lift(context.Clock.GetTimestamp)
          from ran in (from written in QueueProgress.Write(context.Record, started)
                       from noticed in unless(resumed.IsSome, context.Notify(new QueueEvent.Started(batch.Entries.Count, batch.Frames))).As()
-                      from rendered in (from beat in Heartbeat(context, settings.Heartbeat)
-                                        from frames in Frames(context, doc, batch, held, settings.Heartbeat.Silence,
-                                            resumed.IsSome, resumed.IsNone && settings.SampleEstimate && batch.Entries.Count > 1)
-                                        select frames).Bracket() switch {
-                                            var run => settings.KeepAwake
-                                                ? (from activity in use(
-                                                       IO.lift(static () => NSProcessInfo.ProcessInfo.BeginActivity(NSActivityOptions.UserInitiated, Session.Activities.Name)),
-                                                       static activity => NSProcessInfo.ProcessInfo.EndActivity(activity))
-                                                   from value in run
-                                                   select value).Bracket()
-                                                : run,
-                                        }
+                      let render = Heartbeat(context, settings.Heartbeat).Bind(_ => Frames(context, doc, batch, held, settings.Heartbeat.Silence,
+                          resumed.IsSome, resumed.IsNone && settings.SampleEstimate && batch.Entries.Count > 1)).Bracket()
+                      from rendered in settings.KeepAwake
+                          ? use(IO.lift(static () => NSProcessInfo.ProcessInfo.BeginActivity(NSActivityOptions.UserInitiated, Session.Activities.Name)),
+                              static activity => NSProcessInfo.ProcessInfo.EndActivity(activity)).Bind(_ => render).Bracket()
+                          : render
                       from closed in Closed(context, held, began, RunEnd.Succeeded, static (record, elapsed) => new QueueEvent.Complete(record.Completed, elapsed))
                       select rendered)
                  .Catch(error => (Stopping(error)
@@ -270,7 +262,7 @@ internal static partial class QueueRuns {
 
     private const string RenderCommand = "Render";
 
-    private sealed record Pending(QueueEntry<OutputPath> Entry, Seq<SequenceNumber> Frames);
+    private sealed record Pending(UInt128 Key, QueueEntry<OutputPath> Entry, Seq<SequenceNumber> Frames);
 
     private sealed record Request(Pending Run, Conduit<Fin<Unit>, Fin<Unit>> Reply);
 
@@ -278,9 +270,8 @@ internal static partial class QueueRuns {
         Guid RenderCommandId, Duration ReceiptWait, bool Resuming);
 
     private static IO<Unit> Frames(QueueContext context, RhinoDoc doc, RenderBatch batch, Atom<QueueProgress> held, Duration receiptWait, bool resuming, bool sampled)
-        => from render in IO.lift(static () => Conversions.Required(Conversions.Present(Command.LookupCommandId(RenderCommand, searchForEnglishName: true)))).OnUiThread()
-        from ran in Mailed(new RunScope(context, doc, batch, held, render, receiptWait, resuming), sampled)
-        select ran;
+        => IO.lift(static () => Conversions.Required(Conversions.Present(Command.LookupCommandId(RenderCommand, searchForEnglishName: true)))).OnUiThread()
+            .Bind(render => Mailed(new RunScope(context, doc, batch, held, render, receiptWait, resuming), sampled));
 
     private static IO<Unit> Listened(Atom<FrameEvents> heard, TimeProvider clock)
         => from began in Subscriptions.Inline<CommandEventArgs>(static h => Command.BeginCommand += h, static h => Command.BeginCommand -= h).Attach(args =>
@@ -311,10 +302,11 @@ internal static partial class QueueRuns {
 
     private static (Seq<Pending> Sampled, Seq<Pending> Remaining) Order(RenderBatch batch, QueueProgress record, bool sampled)
         => (from entry in batch.Entries
-         let done = record.Entries.Find(entry.Key).Bind(static held => held.Last)
+         let key = entry.Key
+         let done = record.Entries.Find(key).Bind(static held => held.Last)
          let frames = entry.Frames.Numbers.Filter(frame => done.ForAll(last => frame > last))
          where !frames.IsEmpty
-         select new Pending(entry, frames)) switch {
+         select new Pending(key, entry, frames)) switch {
              var pending => sampled
                  ? (pending.Map(static run => run with { Frames = run.Frames.Take(2) }),
                     pending.Map(static run => run with { Frames = run.Frames.Skip(2) }).Filter(static run => !run.Frames.IsEmpty))
@@ -332,15 +324,13 @@ internal static partial class QueueRuns {
         => Ran(scope, request.Run).Bind(_ => request.Reply.Post(unit)).Catch(error => request.Reply.Post(error)).As();
 
     private static IO<Unit> Ran(RunScope scope, Pending run)
-        => from rendered in IO.lift(run.Entry.Rendered)
-        from ran in RenderSettingsSource.Within(scope.Doc, run.Entry.Settings,
+        => IO.lift(run.Entry.Rendered).Bind(rendered => RenderSettingsSource.Within(scope.Doc, run.Entry.Settings,
             (from clay in run.Entry.Queued.Clay.Traverse(albedo => ClayMeshProvider.Register(scope.Doc, albedo)).As()
              from sized in Sized(scope.Doc, run.Entry.Queued, rendered)
              from chain in ChainState.Read(scope.Doc)
              from requested in GuideRoles.Requested(scope.Doc, chain.Needs + (run.Entry.Outputs.Exists(static output => output.Target.Position) ? Seq(GuideRole.Depth) : []))
              from widened in Widened(scope, run, rendered, chain)
-             select widened).Bracket())
-        select ran;
+             select widened).Bracket()));
 
     private static IO<Unit> Sized(RhinoDoc doc, QueuedEntry entry, OverscanFrame rendered)
         => RenderSettingsSource.Edit(doc, scope => IO.lift(() => {
@@ -356,62 +346,61 @@ internal static partial class QueueRuns {
         }));
 
     private static IO<Unit> Widened(RunScope scope, Pending run, OverscanFrame rendered, ChainState chain)
-        => run.Frames.TraverseM(frame => Frame(scope, run.Entry, rendered, frame, chain)).As().Map(unit) switch {
+        => run.Frames.TraverseM(frame => Frame(scope, run, rendered, frame, chain)).As().Map(unit) switch {
             var frames => run.Entry.Queued.Overscan is 0d
                 ? frames
                 : Viewports.With(scope.Doc, new ViewportTarget.Active(), held => Cameras.Within(held.Viewport, rendered.Widen, frames)),
         };
 
-    private static IO<Unit> Frame(RunScope scope, QueueEntry<OutputPath> entry, OverscanFrame rendered, SequenceNumber frame, ChainState chain)
+    private static IO<Unit> Frame(RunScope scope, Pending run, OverscanFrame rendered, SequenceNumber frame, ChainState chain)
         => from last in scope.Held.ValueIO
-        let outputs = entry.Outputs.Filter(output => output.Name.Number.IfNone(SequenceNumber.MinValue) == frame)
+        let outputs = run.Entry.Outputs.Filter(output => output.Name.Number.IfNone(SequenceNumber.MinValue) == frame)
         let destinations = outputs.Map(static output => (string)output.Path).Strict()
-        from recovered in last.Entries[entry.Key].Pending.Match(
-            Some: pending =>
-                from matched in IO.lift(Fault.Unless(pending.Frame == frame && pending.Destinations == destinations, DarkroomReason.Unsaved, (entry.Queued.Label, frame)))
-                from duration in pending.Rendered.IsSome
+        from recovered in last.Entries[run.Key].Pending.Match(
+            Some: pending => IO.lift(Fault.Unless(pending.Frame == frame && pending.Destinations == destinations, DarkroomReason.Unsaved, (run.Entry.Queued.Label, frame)))
+                .Bind(_ => pending.Rendered.IsSome
                     ? pending.Published(overwrite: false).Map(Some)
-                    : pending.Clear().Map(static _ => Option<Duration>.None)
-                select duration,
+                    : pending.Clear().Map(static _ => Option<Duration>.None)),
             None: static () => IO.pure(Option<Duration>.None))
         from completed in recovered.Match(
-            Some: duration => Recorded(scope, entry.Key, frame, duration).Map(unit),
-            None: () => RenderNext(scope, entry, rendered, chain, frame, outputs).OnUiThread())
+            Some: duration => Recorded(scope, run.Key, frame, duration).Map(unit),
+            None: () => RenderNext(scope, run, rendered, chain, frame, outputs).OnUiThread())
         select completed;
 
-    private static IO<Unit> RenderNext(RunScope scope, QueueEntry<OutputPath> entry, OverscanFrame rendered, ChainState chain,
+    private static IO<Unit> RenderNext(RunScope scope, Pending run, OverscanFrame rendered, ChainState chain,
         SequenceNumber frame, Seq<QueueOutput<OutputPath>> outputs)
         => from started in IO.lift(scope.Context.Clock.GetTimestamp)
         from reserved in IO.lift(() => new FramePublication(frame, Guid.NewGuid(), outputs.Map(static output => (string)output.Path).Strict()))
-        from stored in Staged(scope, entry.Key, reserved)
+        from stored in Staged(scope, run.Key, reserved)
         from opened in reserved.Open()
-        from lit in entry.Queued.Sun.Bind(window => window.Frames.At((int)frame)).Traverse(moment => RenderSettingsSource.Edit(scope.Doc, held =>
+        let sunWindow = run.Entry.Queued.Sun
+        from lit in sunWindow.Bind(window => window.Frames.At((int)frame)).Traverse(moment => RenderSettingsSource.Edit(scope.Doc, held =>
             (from sun in use(() => held.Settings.Sun)
              from site in IO.lift(SunSite.Read(sun))
              from set in site.SetDateTime(sun, moment)
              select set).Bracket())).As()
-        from captured in ChainFrame.Captured(scope.Doc, chain, rendered.Padded, entry.Queued.Sun.Map(_ => Duration.FromSeconds((int)frame / 24d)))
-        from completed in captured.Within(scope.Doc, binding => RenderedFrame(scope, entry, reserved, outputs, started, captured.Scene, rendered, binding))
+        from captured in ChainFrame.Captured(scope.Doc, chain, rendered.Padded, sunWindow.Map(_ => Duration.FromSeconds((int)frame / 24d)))
+        from completed in captured.Within(scope.Doc, binding => RenderedFrame(scope, run, reserved, outputs, started, captured.Scene, rendered, binding))
         select completed;
 
-    private static IO<Unit> RenderedFrame(RunScope scope, QueueEntry<OutputPath> entry, FramePublication pending, Seq<QueueOutput<OutputPath>> outputs,
+    private static IO<Unit> RenderedFrame(RunScope scope, Pending run, FramePublication pending, Seq<QueueOutput<OutputPath>> outputs,
         long started, ChainScene scene, OverscanFrame rendered, Guid binding)
-        => from receipt in Render(scope, entry.Queued.Label, pending.Frame, binding)
+        => from receipt in Render(scope, run.Entry.Queued.Label, pending.Frame, binding)
         from metadata in SaveSource.Metadata(scope.Doc, scope.Context.Clock).OnUiThread()
         from written in (from window in use(Products.Of(() => RenderWindow.FromSessionId(receipt.Session)))
-                         let source = new SaveSource(window, scene, rendered, entry.Queued.Region)
+                         let source = new SaveSource(window, scene, rendered, run.Entry.Queued.Region)
                          from encoded in outputs.TraverseM(output => output.Target.FileFormat.Stage(
                              scope.Doc, source, output.Target, metadata, pending.Staged(output.Path))).As()
                          select unit).Bracket().OnUiThread()
         from closed in Documents.RunScript(scope.Doc, "_CloseRenderWindow", echo: false, display: None).OnUiThread()
         from duration in IO.lift(() => scope.Context.Clock.GetElapsedTime(started).ToDuration())
         from staged in pending.Encoded(receipt.Session, duration)
-        from checkpoint in Staged(scope, entry.Key, staged)
-        from published in staged.Published(entry.Overwrite && !scope.Resuming)
+        from checkpoint in Staged(scope, run.Key, staged)
+        from published in staged.Published(run.Entry.Overwrite && !scope.Resuming)
         from finished in IO.lift(scope.Context.Clock.GetTimestamp)
         from resident in IO.lift(SafeNativeMethods.MaxResidentSetSize)
-        let timing = new FrameTiming(entry.Key, pending.Frame, started, receipt.Began, receipt.Saved, finished, resident)
-        from recorded in Recorded(scope, entry.Key, pending.Frame, timing.Time(scope.Context.Clock))
+        let timing = new FrameTiming(pending.Frame, started, receipt.Began, receipt.Saved, finished, resident)
+        from recorded in Recorded(scope, run.Key, pending.Frame, timing.Time(scope.Context.Clock))
         from logged in Reported(scope, timing, recorded)
         select unit;
 
@@ -437,7 +426,7 @@ internal static partial class QueueRuns {
 
     private static IO<Unit> Staged(RunScope scope, UInt128 key, FramePublication pending)
         => Checkpoint(scope.Context, scope.Held, was => was with {
-            Entries = was.Entries.AddOrUpdate(key, entry => entry with { Pending = Some(pending) }, () => EntryProgress.Empty with { Pending = Some(pending) }),
+            Entries = was.Entries.AddOrUpdate(key, entry => entry with { Pending = Some(pending) }, () => EntryProgress.Unstarted with { Pending = Some(pending) }),
         }).Map(unit);
 
     private static IO<QueueProgress> Recorded(RunScope scope, UInt128 key, SequenceNumber frame, Duration duration)
@@ -445,7 +434,7 @@ internal static partial class QueueRuns {
             Entries = was.Entries.AddOrUpdate(
                 key,
                 entry => entry with { Last = Some(frame), Times = entry.Times.Add(duration), Pending = None },
-                () => EntryProgress.Empty with { Last = Some(frame), Times = Seq(duration) }),
+                () => EntryProgress.Unstarted with { Last = Some(frame), Times = Seq(duration) }),
         });
 
     private static IO<Unit> Reported(RunScope scope, FrameTiming timing, QueueProgress record)

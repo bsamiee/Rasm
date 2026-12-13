@@ -15,12 +15,12 @@ Using alias renames a type or namespace, write its name at each use.
 
 ## [02]-[REFUSES]
 
-Write types, delegates, and namespaces by their own names, which an alias choosing between 2 imported types of one name keeps, and give a tuple shape a nested `readonly record struct` in the type reading it.
+Use the original declaration or inferred shape. Keep a same-name alias when it disambiguates imports.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{0}` renames a {1}, write the {1} at each use, a tuple as a nested `readonly record struct` of its owner
+`{0}` renames a {1}, use its declared name or underlying shape
 ```

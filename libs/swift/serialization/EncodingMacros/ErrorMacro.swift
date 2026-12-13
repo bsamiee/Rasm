@@ -51,6 +51,7 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
         }
         let conformance: [TypeSyntax] = protocols.compactMap { protocolType in
             switch nominalName(of: protocolType) {
+            case "Error": "Swift::Error"
             case "DomainError": "Encoding::DomainError"
             case "ClassifyingError" where classifies: "Encoding::ClassifyingError"
             default: nil

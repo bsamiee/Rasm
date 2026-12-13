@@ -1,22 +1,23 @@
 internal import Algorithms
 internal import AppKit
-internal import Concurrency
+internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import CasePaths
-internal import Applications
 internal import CasePathsCore
 internal import Color
+internal import Concurrency
+internal import Desktop
 internal import Encoding
 internal import Foundation
+internal import Privacy
 internal import Processes
 internal import Rendering
-internal import Subprocess
 internal import System
 internal import Tagged
 internal import UniformTypeIdentifiers
-internal import Desktop
 internal import WindowServer
+internal import os
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,6 +57,7 @@ struct WindowServerSession: Sendable {
     private let menuBar: MenuBarClearanceMonitor
     private let hud: HUDPresenter
     private let clock: any Clock<Duration>
+    private let logger = Logger(subsystem: "WindowControl", category: "Session")
 
     init(stateDirectory: FilePath?, hud: HUDPresenter, clock: any Clock<Duration>) throws(WindowServerError) {
         connection = try ServerConnection()
@@ -71,8 +73,8 @@ struct WindowServerSession: Sendable {
 
     // --- [EFFECTS]
 
-    func perform(_ effect: DesktopEffect, settings: WindowSettings, on display: DisplayFrame?) async throws(ControlError) {
-        try await ControlError.catching { [clock] in
+    func perform(_ effect: DesktopEffect, settings: WindowSettings, on display: DisplayFrame?) async throws(WindowControlError) {
+        try await WindowControlError.catching { [clock] in
             switch effect {
             case .focusWindow(let windowID, let pid, let sameAppHandoff):
                 try await revealWindow(windowID.rawValue, of: pid)
@@ -109,11 +111,10 @@ struct WindowServerSession: Sendable {
     }
 
     private func request(_ pid: pid_t, _ action: (NSRunningApplication) -> Bool) throws(WindowServerError) {
-        switch NSRunningApplication(processIdentifier: pid).flatMap({ app in app.isTerminated ? nil : app }).map(action) {
-        case true?: ()
-        case false?: throw .init(.refused)
-        case nil: throw .init(.noSuchProcess)
-        }
+        let outcome: Result<Void, WindowServerError> =
+            NSRunningApplication(processIdentifier: pid).flatMap { app in app.isTerminated ? nil : app }.map { app in action(app) ? .success(()) : .failure(.init(.refused)) }
+            ?? .failure(.init(.noSuchProcess))
+        try outcome.get()
     }
 
     func refreshNavigation(_ key: LogicalWorkspaceKey, in desktop: DesktopState) async {
@@ -122,7 +123,7 @@ struct WindowServerSession: Sendable {
         await hud.refreshNavigation(projection, on: key.surface.displayUUID, accent: tint)
     }
 
-    func presentSwitcherActivationFailure(_ failure: ControlError, session: UInt64, on displayID: DisplayFrame.ID?, settings: WindowSettings) async {
+    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: DisplayFrame.ID?, settings: WindowSettings) async {
         let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.refresh() : []
         await hud.presentSwitcherActivationFailure(failure, session: session, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { $0.displayID == displayID?.rawValue })
     }
@@ -153,16 +154,16 @@ struct WindowServerSession: Sendable {
             case let allowance?: try proceeds(worker.bounded(application, within: allowance)) ? focused() : nil
             case nil: try focused()
             }
-        }.value(for: pid)
+        }.get()
     }
 
     private func revealWindow(_ windowID: CGWindowID, of pid: pid_t) async throws(WindowServerError) {
         switch connection.window(id: windowID) {
         case let record? where record.ownerPID == pid:
             try request(pid) { app in !app.isHidden || app.unhide() }
-            switch record.tags.contains(.minimized) {
-            case true: try await accessor.perform(pid: pid) { [accessor] () throws(WindowServerError) in try accessor.writeFrameAttribute(.minimized, .bool(false), windowID, pid) }
-            case false: ()
+            switch record.tags.contains(.minimized) ? record.id : nil {
+            case let minimized?: try await accessor.perform(pid: pid) { [accessor] () throws(WindowServerError) in try accessor.writeFrameAttribute(.minimized, .bool(false), minimized, pid) }
+            case nil: ()
             }
         case .some, nil: throw .init(.absent)
         }
@@ -172,10 +173,7 @@ struct WindowServerSession: Sendable {
 
     private func confirmFocus(of windowID: CGWindowID, pid: pid_t, policy: DesktopPolicy, clock: some Clock<Duration>) async throws(WindowServerError) {
         try await confirmActivation(policy: policy, clock: clock) { remaining async throws(WindowServerError) -> Bool in
-            switch await Self.isFrontmost(pid) {
-            case true: try await focusedWindow(of: pid, remaining: remaining) == windowID ? await Self.isFrontmost(pid) : false
-            case false: false
-            }
+            await Self.isFrontmost(pid) ? (try await focusedWindow(of: pid, remaining: remaining) == windowID ? await Self.isFrontmost(pid) : false) : false
         }
     }
 
@@ -189,13 +187,11 @@ struct WindowServerSession: Sendable {
             let remaining: @Sendable () -> Duration = { clock.now.duration(to: deadline) }
             settled =
                 try await Task.withDeadline(deadline, clock: clock) { () async throws(WindowServerError) -> Bool in
-                    switch try await confirmed(remaining) {
-                    case true: remaining() > .zero
-                    case false:
-                        try await AsyncTimerSequence(interval: policy.focusVerificationInterval, clock: clock)
+                    try await confirmed(remaining)
+                        ? remaining() > .zero
+                        : try await AsyncTimerSequence(interval: policy.focusVerificationInterval, clock: clock)
                             .map { _ in await Result { () async throws(WindowServerError) -> Bool in try await confirmed(remaining) && remaining() > .zero } }
                             .first { (outcome: Result<Bool, WindowServerError>) in outcome[case: \.success] != false }?.get() ?? false
-                    }
                 } ?? false
         default: settled = try await confirmed(nil)
         }
@@ -226,10 +222,11 @@ struct WindowServerSession: Sendable {
             }
         }.keyed(by: \.id.rawValue)
         let desired: Set<CGWindowID> = observed.union(prior.keys)
-        let reads: [CGWindowID: WindowRead] =
-            switch try? workers.worker(for: pid) {
-            case let worker?:
-                (try? await worker.perform { () throws(WindowServerError) -> [CGWindowID: WindowRead] in
+        let reads: [CGWindowID: WindowRead]
+        switch Result(catching: { () throws(WindowServerError) in try workers.worker(for: pid) }) {
+        case .success(let worker):
+            switch await Result(catching: { () async throws(WindowServerError) -> [CGWindowID: WindowRead] in
+                try await worker.perform { () throws(WindowServerError) -> [CGWindowID: WindowRead] in
                     let opened: [AXUIElement] = (worker.application.elements(.windows).elements ?? []).map(worker.timed)
                     let rows: [(CGWindowID, WindowRead)] = opened.compactMap { (window: AXUIElement) -> (CGWindowID, WindowRead)? in
                         switch window.drawingWindowID {
@@ -239,11 +236,23 @@ struct WindowServerSession: Sendable {
                         }
                     }
                     return Dictionary(rows) { first, _ in first }
-                }.value(for: pid)) ?? [:]
-            case nil: [:]
+                }.get()
+            }) {
+            case .success(let batch): reads = batch
+            case .failure(let error):
+                logger.debug("Window identity read failed for pid \(pid): \(String(describing: error), privacy: .public)")
+                reads = [:]
             }
+        case .failure(let error):
+            logger.debug("AX worker unavailable for pid \(pid): \(String(describing: error), privacy: .public)")
+            reads = [:]
+        }
         let tabs: [CGWindowID: String] = Self.tabGroups(in: desired, read: reads.compactMapValues(\.tabs), retaining: prior.compactMapValues(\.tabGroupID))
-        let process = try? owner.get()
+        let process: ProcessInstance? =
+            switch owner {
+            case .success(let instance): instance
+            case .failure: nil
+            }
         let identities: [(CGWindowID, WindowIdentity)] = desired.map { (id: CGWindowID) -> (CGWindowID, WindowIdentity) in
             let attributes: AXAttributeBatch? = reads[id]?.attributes
             let values: [NSAccessibility.Attribute: AttributeValue] = attributes?.values ?? [:]
@@ -325,16 +334,20 @@ struct WindowServerSession: Sendable {
             switch Permission.screenCapture.status() {
             case .notDetermined: _ = await Permission.request([.screenCapture])
             case .denied, .restricted: return nil
-            case .granted: break
+            case .granted: ()
             }
-            return (try? await wallpaper.palette(for: .wallpaper, on: display)).map { palette in
+            switch await Result(catching: { () async throws(WindowServerError) in try await wallpaper.palette(for: .wallpaper, on: display) }) {
+            case .success(let palette):
                 let swatch: ImagePalette.Swatch = palette.accents.primary
                 return PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(swatch.linearRGB))
+            case .failure(let error):
+                logger.debug("Wallpaper palette unavailable: \(String(describing: error), privacy: .public)")
+                return nil
             }
         }
     }
 
-    func write(_ requests: [FrameWriteRequest], motion: WindowMotion) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
+    func write(_ requests: [FrameWriteRequest], motion: WindowMotion, proxyStyle: WindowProxyStyle = WindowProxyStyle()) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         @Sendable func apply(_ requests: [FrameWriteRequest]) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
             frames.enqueue(requests.span)
             let report = await frames.flush()
@@ -375,7 +388,7 @@ struct WindowServerSession: Sendable {
                 return source.map { window in
                     let proxy = WindowProxyInstanceInput(
                         bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0, cornerRadii: window.resolvedCornerRadii,
-                        opacity: window.alpha)
+                        opacity: window.alpha, pixelBlockSize: proxyStyle.pixelBlockSize, edgePeekExtent: proxyStyle.edgePeekExtent, feather: proxyStyle.feather, shadowPad: proxyStyle.shadowPad)
                     return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, ownerPID: window.ownerPID)
                 }
             }
@@ -387,8 +400,8 @@ struct WindowServerSession: Sendable {
         try await accessor.perform(pid: pid, priority: .medium) { [accessor] () throws(WindowServerError) in try accessor.performSystemMenuAction(action, windowID.rawValue, pid) }
     }
 
-    func launch(_ target: WorkspaceLaunchTarget, bundleID: String) async throws(ControlError) -> ProcessInstance {
-        try await ControlError.catching { try await target.launch(fallbackBundleID: bundleID) }
+    func launch(_ target: WorkspaceLaunchTarget, bundleID: String) async throws(WindowControlError) -> ProcessInstance {
+        try await WindowControlError.catching { try await target.launch(fallbackBundleID: bundleID) }
     }
 }
 
@@ -419,9 +432,7 @@ extension WorkspaceLaunchTarget {
             }.process
         case (let executable?, _):
             switch FilePath(executable) {
-            case let path?:
-                let command = Subprocess.Configuration(executable: .path(path), arguments: Arguments(arguments))
-                return try await ApplicationError.catching { try ProcessInstance(of: await command.launch().value) }
+            case let path?: return try ApplicationError.catching { () throws(ProcessError) in try ProcessInstance.spawn(executable: path, arguments: arguments) }
             case nil: throw .init(.noExecutable)
             }
         case (nil, _):

@@ -62,6 +62,10 @@ async fn joined_infallible() -> Result<Vec<u32>, core::convert::Infallible> { fu
 
 async fn one_outcome(id: u32) -> Result<Vec<u32>, io::Error> { future::join_all([fetch(id)]).await.into_iter().collect() }
 
+async fn optional_outcome(id: Option<u32>) -> Result<Vec<u32>, io::Error> { future::join_all(id.map(fetch)).await.into_iter().collect() }
+
+async fn one_iterator_outcome(id: u32) -> Result<Vec<u32>, io::Error> { future::join_all(core::iter::once(fetch(id))).await.into_iter().collect() }
+
 async fn fail_fast(ids: Vec<u32>) -> Result<Vec<u32>, io::Error> { future::try_join_all(ids.into_iter().map(fetch)).await }
 
 async fn processed(ids: Vec<u32>) -> Result<Vec<u32>, io::Error> {
@@ -156,6 +160,8 @@ async fn main() {
         staged(vec![1]).await,
         joined_infallible().await,
         one_outcome(1).await,
+        optional_outcome(Some(1)).await,
+        one_iterator_outcome(1).await,
         fail_fast(vec![1]).await,
         processed(vec![1]).await,
         kept(vec![1]).await,

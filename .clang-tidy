@@ -195,6 +195,20 @@ CustomChecks:
       Diagnostic:
           - BindName: cast
             Message: '`const_cast` outside an argument or receiver of a system header function, take the object through a mutable reference from its owner'
+    - Name: objc-error-order
+      Query: |-
+          let errorPointer qualType(pointsTo(objcInterfaceDecl(hasName("::NSError"), isExpansionInSystemHeader())))
+          let read declRefExpr(to(varDecl(hasType(errorPointer)).bind("error"))).bind("read")
+          let input ignoringParenImpCasts(expr(equalsBoundNode("read")))
+          let address unaryOperator(hasOperatorName("&"), hasUnaryOperand(ignoringParenImpCasts(declRefExpr(to(varDecl(equalsBoundNode("error")))))))
+          let argument expr(hasType(qualType(pointsTo(qualType(unless(isConstQualified()))))), ignoringParenImpCasts(expr(anyOf(address, has(expr(ignoringParenImpCasts(address)))))))
+          let output ignoringParenImpCasts(objcMessageExpr(hasAnyArgument(argument)))
+          let call callExpr(hasAnyArgument(input), hasAnyArgument(output), unless(cxxOperatorCallExpr(unless(hasOverloadedOperatorName("()")))))
+          let construct cxxConstructExpr(hasAnyArgument(input), hasAnyArgument(output), unless(isListInitialization()))
+          match declRefExpr(read, hasAncestor(expr(anyOf(call, construct))))
+      Diagnostic:
+          - BindName: read
+            Message: 'Error output read by a sibling argument of the same call, evaluate the Objective-C message before reading its error'
     - Name: unscoped-enum
       Query: |-
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))

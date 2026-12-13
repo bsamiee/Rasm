@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import CoreGraphics
-internal import Tagged
 internal import Desktop
+internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -145,7 +145,7 @@ extension DesktopState {
 
     private func stashPlacement(_ id: WindowSnapshot.ID) -> (display: DisplayFrame, frame: CGRect, revealed: Bool)? {
         switch (stash.entries[id], windows[id]) {
-        case let (entry?, window?):
+        case (let entry?, let window?):
             (display(id: entry.displayID) ?? display(for: window)).flatMap { display in
                 stash.stashedFrame(for: id, in: display.usableBounds, policy: policy.stash.geometry).map { frame in (display, frame, entry.isRevealed) }
             }
@@ -161,7 +161,7 @@ extension DesktopState {
     private mutating func settle(_ frames: [WindowSnapshot.ID: CGRect], lane: WriteLane, within spaces: Set<Tagged<Space, UInt64>>?) -> [FrameWriteRequest?] {
         let (due, waiting) = frames.sorted { lhs, rhs in lhs.key < rhs.key }.partitioned { id, _ in
             switch (windows[id]?.spaceID, spaces) {
-            case let (windowSpace?, active?) where !active.isEmpty: !active.contains(windowSpace)
+            case (let windowSpace?, let active?) where !active.isEmpty: !active.contains(windowSpace)
             case (_?, _?): false
             case (nil, _), (_, nil): false
             }

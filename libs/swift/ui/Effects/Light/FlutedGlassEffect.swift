@@ -5,7 +5,11 @@ public import SwiftUI
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct FlutedGlassEffect: InlineSurfaceEffect, ComputeEffect {
-    public enum Profile: UInt8, Equatable, Sendable { case rounded, reeded, block }
+    public enum Profile: UInt8, Equatable, Sendable {
+        case rounded
+        case reeded
+        case block
+    }
 
     public var profile: Profile
     public var pitch: CGFloat

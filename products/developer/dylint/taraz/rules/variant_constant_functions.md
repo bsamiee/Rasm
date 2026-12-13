@@ -1,10 +1,10 @@
 # [VARIANT_CONSTANT_FUNCTIONS]
 
-Reports functions that each match every variant of a fieldless local enum to one constant.
+Reports functions that match a fieldless local enum to constants whenever their callers read the results together from the same enum value.
 
 ## [01]-[REASON]
 
-Functions each matching every variant to a constant spread one table over several matches, and a new variant edits each.
+Reading several facts for the same variant repeats the dispatch. A single match can return the facts together.
 
 ## [02]-[REWRITE]
 

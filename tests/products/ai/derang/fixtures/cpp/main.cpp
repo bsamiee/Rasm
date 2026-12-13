@@ -3,13 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <concepts>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
-#include <functional>
+#include <limits>
 #include <memory>
-#include <print>
 #include <ranges>
 #include <string_view>
 
@@ -17,12 +17,10 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <std::invocable Write>
-auto written(Write write) noexcept -> bool try {
-    std::invoke(write);
-    return std::fflush(stdout) == 0;
-} catch (...) {
-    return false;
+auto written(std::integral auto number) noexcept -> bool {
+    std::array<char, std::numeric_limits<decltype(number)>::digits10 + 3> digits{};
+    const auto result = std::to_chars(digits.begin(), digits.end(), number);
+    return result && std::ranges::all_of(digits.begin(), result.ptr, [](char digit) { return std::putchar(digit) != EOF; }) && std::putchar('\n') != EOF && std::fflush(stdout) == 0;
 }
 
 auto read_line() -> bool {
@@ -50,8 +48,8 @@ auto main(int argc, char** const argv) -> int {
     const auto steps = std::views::iota(0UZ) | std::views::take_while([paced](std::size_t) { return !paced || read_line(); });
     const auto write = [&](std::size_t value) {
         const std::size_t following = value + names.size();
-        return written([following] { std::println("{}", following); }); // @breakpoint
+        return written(following); // @breakpoint
     };
-    const bool ready = !paced || written([] { std::println("{}", getpid()); });
+    const bool ready = !paced || written(getpid());
     return ready && std::ranges::all_of(steps, write) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

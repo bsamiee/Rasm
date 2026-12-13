@@ -1,14 +1,15 @@
 """Structlog log fields lost to event text, positional arguments, or a discarded logger."""
 
 from collections.abc import Collection
+from functools import reduce
 from inspect import getmembers, isfunction, signature
 from itertools import accumulate, chain
 from operator import and_
 from types import MappingProxyType
 from typing import get_protocol_members
 
-from expression import Nothing, Some
-from expression.collections import seq
+from expression import NOTHING, Some
+from expression.collections import Seq
 from mypy.nodes import ArgKind, CallExpr, Expression, ExpressionStmt, FUNC_NO_INFO, FuncDef, get_func_def, ListExpr, MemberExpr, OpExpr, RefExpr, StarExpr, TupleExpr, Var
 from mypy.types import CallableType, find_unpack_in_list, get_proper_type, TupleType, Type, TypeVarTupleType, UnpackType
 import structlog
@@ -69,12 +70,13 @@ def check(node: CallExpr | ExpressionStmt, errors: list[Error]) -> None:
     """Reports each structlog call that loses a log field."""
 
     def logger(expression: Expression) -> bool:
-        *_, root = (
-            expression,
-            *seq.unfold(
+        root = reduce(
+            lambda _, bound: bound,
+            Seq.unfold(
+                lambda bound: Some((bound.callee.expr, bound.callee.expr)) if isinstance(bound, CallExpr) and isinstance(bound.callee, MemberExpr) and bound.callee.name in _BINDERS else NOTHING,
                 expression,
-                lambda bound: Some((bound.callee.expr, bound.callee.expr)) if isinstance(bound, CallExpr) and isinstance(bound.callee, MemberExpr) and bound.callee.name in _BINDERS else Nothing,
             ),
+            expression,
         )
         match root:
             case CallExpr(callee=RefExpr(fullname=name)) if name in _FACTORIES:

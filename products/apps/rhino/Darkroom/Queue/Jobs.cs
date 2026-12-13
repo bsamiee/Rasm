@@ -62,15 +62,13 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
         select new QueueEntry<Unit>(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
 
     internal static IO<QueueJob> Read(string path)
-        => from found in FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
+        => FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
             toSeq((stored[nameof(Entries)] as JsonArray)?.OfType<JsonObject>())
                 .Bind(static entry => toSeq((entry[nameof(Entry.Outputs)] as JsonArray)?.OfType<JsonObject>()))
                 .Choose(static output => Optional(output[nameof(Output.Target)] as JsonObject))
                 .Iter(OutputTarget.Upgrade);
             return stored.Deserialize(s_info);
-        }))
-        from job in IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path)))
-        select job;
+        })).Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path))));
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]

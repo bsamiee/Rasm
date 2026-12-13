@@ -99,7 +99,7 @@ public sealed class PixelsWarpingProceduralTests {
     // --- [WARPING_AND_PROCEDURAL]
 
     [Fact]
-    public void PoseCoordinateMapNoiseBrickVortexGlyphsParticlesDistanceFieldAndScopesValidate() {
+    public void PoseCoordinateMapNoiseBrickVortexParticlesDistanceFieldAndScopesValidate() {
         Pose pose = Pose.Validated(new(10f, -5f), 0.3f, new(1.5f, 0.8f), new(0.1f, -0.05f), new(50f, 50f)).ThrowIfFail();
         Vector2 point = new(120f, 80f);
         Matrix3x2 forward = Matrix3x2.CreateScale(pose.Scale, pose.Pivot) * Matrix3x2.CreateSkew(pose.Skew.X, 0f, pose.Pivot) * Matrix3x2.CreateSkew(0f, pose.Skew.Y, pose.Pivot) * Matrix3x2.CreateRotation(-pose.Rotation, pose.Pivot) * Matrix3x2.CreateTranslation(pose.Offset);
@@ -130,11 +130,6 @@ public sealed class PixelsWarpingProceduralTests {
         float turns = VortexField.Default.Turns(1e9d);
         Assert.InRange(turns, 0f, 1f);
 
-        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A😀B", "Menlo", 16d).ThrowIfFail();
-        Assert.Equal(3, glyphs.Elements.Count);
-        _ = Expect.FailedReason(ProceduralField.Glyphs.Validated("ABA", "Menlo", 16d), ImagingReason.Range);
-        _ = Expect.FailedReason(ProceduralField.Glyphs.Validated("A\nB", "Menlo", 16d), ImagingReason.Range);
-
         ProceduralField.Particles particles = new(
             new PointCells(ShortSideLength.Create(0.1f), 0.5f, 0.5f, 0.1f, 0.1f, 0.1f), 2, Angle.Zero, 0.5f, NoiseBasis.Perlin.Plain, 0f, 0f, 2f, 0.5f, 0.5f,
             Iris.Create(6, 0d, 1d, 0d, 1d), 0f, 0.04d, 0.1f, Covering: false, ColorRamp.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
@@ -160,6 +155,27 @@ public sealed class PixelsWarpingProceduralTests {
         Assert.True(Scope.Histogram.Cumulative([0f, 0f], 0).IsNone);
         _ = Expect.FailedReason(Scope.Vectorscope.Validated(extent, YbrConfiguration.Rec709, 0f), ImagingReason.Range);
     }
+
+    [Theory]
+    [InlineData(0.25d, 1)]
+    [InlineData(16.01d, 17)]
+    public void GlyphsPreserveEachGraphemeAndDeriveTheirAtlas(double cell, int side) {
+        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A😀B", "Menlo", cell).ThrowIfFail();
+        Assert.Equal(["A", "😀", "B"], glyphs.Elements.ToArray());
+        Assert.Equal((cell, side, 2, side * 2, side * 2), (glyphs.Cell, glyphs.Side, glyphs.Columns, glyphs.Extent.Width, glyphs.Extent.Height));
+    }
+
+    [Theory]
+    [InlineData("ABA", 16d)]
+    [InlineData("A\nB", 16d)]
+    [InlineData("AB", 0d)]
+    [InlineData("AB", -1d)]
+    [InlineData("AB", double.NaN)]
+    [InlineData("AB", double.PositiveInfinity)]
+    [InlineData("ABC", 12_000d)]
+    [InlineData("AB", 2_147_483_648d)]
+    public void GlyphsRejectInvalidGraphemesCellsAndAtlasSizes(string characters, double cell)
+        => _ = Expect.FailedReason(ProceduralField.Glyphs.Validated(characters, "Menlo", cell), ImagingReason.Range);
 
     // --- [FIXTURES]
 

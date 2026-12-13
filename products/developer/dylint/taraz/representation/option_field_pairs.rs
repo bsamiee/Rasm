@@ -1,5 +1,7 @@
+use core::cell::OnceCell;
 use core::mem;
 
+use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::ty::option_arg_ty;
 use clippy_utils::{eq_expr_value, peel_blocks, sym};
@@ -13,7 +15,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, AdtDef};
 use rustc_span::Spanned;
 
-use crate::{Place, access, constructed, emit, impl_owner, is_error, is_text, pattern_fields, place};
+use crate::{Place, access, constructed, emit, exported, impl_owner, is_error, is_text, paths, pattern_fields, place};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,6 +31,7 @@ enum FieldPair {
 pub(crate) struct Pass {
     observed: FxIndexMap<DefId, Vec<(FieldPair, Option<u8>)>>,
     written: FxHashSet<LocalDefId>,
+    serialization: OnceCell<FxHashSet<DefId>>,
 }
 
 lint! {
@@ -45,7 +48,23 @@ fn combinations(states: impl IntoIterator<Item = (bool, bool)>) -> u8 { states.i
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        fn field_pairs(cx: &LateContext<'_>, adt: AdtDef<'_>) -> Vec<(FieldPair, Option<u8>)> {
+        fn field_pairs(cx: &LateContext<'_>, adt: AdtDef<'_>, serialization: &OnceCell<FxHashSet<DefId>>) -> Vec<(FieldPair, Option<u8>)> {
+            let tcx = cx.tcx;
+            let representation = adt.repr();
+            let held = tcx.type_of(adt.did()).instantiate_identity().skip_normalization();
+            if adt.did().as_local().is_some_and(|local| exported(cx, local))
+                || representation.c()
+                || representation.transparent()
+                || representation.pack.is_some()
+                || representation.align.is_some()
+                || tcx
+                    .get_diagnostic_item(sym::Default)
+                    .into_iter()
+                    .chain(serialization.get_or_init(|| paths(tcx, PathNS::Type, &["serde::Serialize", "serde::Deserialize"])).iter().copied())
+                    .any(|builder| tcx.non_blanket_impls_for_ty(builder, held).next().is_some())
+            {
+                return Vec::new();
+            }
             let (flags, options): (Vec<_>, Vec<_>) = adt
                 .non_enum_variant()
                 .fields
@@ -64,8 +83,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
         let typeck = cx.typeck_results();
         if let Some((_, fields)) = constructed(typeck, expr)
-            && let Some(adt) = typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct() && adt.did().is_local())
-            && let observations = self.observed.entry(adt.did()).or_insert_with(|| field_pairs(cx, adt))
+            && let Some(adt) = typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct() && adt.did().is_local() && adt.non_enum_variant().fields.len() > 1)
+            && let observations = self.observed.entry(adt.did()).or_insert_with(|| field_pairs(cx, adt, &self.serialization))
             && !observations.is_empty()
         {
             let fields = fields.map(|(field, value)| (field.did, peel_blocks(value))).collect::<FxHashMap<_, _>>();

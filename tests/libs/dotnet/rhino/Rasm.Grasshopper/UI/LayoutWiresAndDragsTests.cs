@@ -67,12 +67,13 @@ public sealed class LayoutWiresAndDragsTests {
     }
 
     [Fact]
-    public async Task LayeringAReversedWirePlacesItsSourceToTheLeftOfItsDestination() {
-        (RectangleF source, RectangleF target) = await RhinoHost.RunAsync((
-            from placed in Relays(new PointF(400, 72), new PointF(0, 72))
-            from connected in DocumentEdits.Connect(placed.Rows[0], placed.Rows[1], ActionList.Empty)
+    public async Task LayeringAReversedWireKeepsTheFirstObjectAnchoredWhenPivotsTie() {
+        (float keptX, RectangleF source, RectangleF target) = await RhinoHost.RunAsync((
+            from placed in Relays(new PointF(200, 121), new PointF(200, 72))
+            from connected in DocumentEdits.Connect(placed.Rows[1], placed.Rows[0], ActionList.Empty)
             from arranged in Placements.Arrange(placed.Document, Ids(placed.Rows), [new ObjectPlacement.Layered()])
-            select (placed.Rows[0].Attributes.AggregateBounds, placed.Rows[1].Attributes.AggregateBounds)).Bracket().OnUiThread());
+            select (placed.Rows[0].Attributes.Pivot.X, placed.Rows[1].Attributes.AggregateBounds, placed.Rows[0].Attributes.AggregateBounds)).Bracket().OnUiThread());
+        Assert.Equal(200f, keptX, precision: 3);
         Assert.True(source.Right < target.Left);
     }
 

@@ -39,7 +39,7 @@ private enum SocketRequest: Decodable, Sendable {
             let request = #"{"jsonrpc":"2.0","id":1,"method":"add","params":{"left":19,"right":23}}"# + "\n"
             try client.writeAll(Data(request.utf8))
             let line = try client.readLine()
-            #expect(line.last == UInt8(ascii: "\n"))
+            expectNoDifference(line.last, UInt8(ascii: "\n"))
             let reply = try JSONDecoder().decode(JSONValue.self, from: line)
             expectNoDifference(reply, .object(["jsonrpc": .string("2.0"), "id": .integer(1), "result": .integer(42)]))
         }
@@ -101,7 +101,7 @@ private enum SocketRequest: Decodable, Sendable {
         let error = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(URL(filePath: socketPath.string))) { (_: SocketRequest) in .value(nil) }.run() }
         let refused = try #require(error.reason[case: \.socket])
         #expect(refused.0 == linkURL)
-        #expect(refused.1 == .notSocket)
+        expectNoDifference(refused.1, .notSocket)
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: socketPath.string) == targetURL.path(percentEncoded: false))
         #expect(try String(contentsOf: targetURL, encoding: .utf8) == "keep")
     }
@@ -120,7 +120,7 @@ private enum SocketRequest: Decodable, Sendable {
             let conflict = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(socketURL)) { (_: SocketRequest) in .value("conflict") }.run() }
             let refused = try #require(conflict.reason[case: \.socket])
             #expect(refused.0 == socketURL)
-            #expect(refused.1 == .addressInUse)
+            expectNoDifference(refused.1, .addressInUse)
             try client.writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"value":"hi"}}"# + "\n").utf8))
             let reply = try JSONDecoder().decode(JSONValue.self, from: client.readLine())
             expectNoDifference(reply, .object(["jsonrpc": .string("2.0"), "id": .integer(2), "result": .string("ok")]))

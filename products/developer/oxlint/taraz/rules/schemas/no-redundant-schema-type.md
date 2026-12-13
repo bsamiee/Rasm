@@ -1,10 +1,10 @@
 # [NO_REDUNDANT_SCHEMA_TYPE]
 
-`taraz/no-redundant-schema-type` reports a type alias repeating a struct's decoded type and an empty class that only forwards a struct to its owner.
+`taraz/no-redundant-schema-type` reports a private alias used at most once for a struct's decoded type and an empty class that only forwards a struct to its owner.
 
 ## [01]-[REASON]
 
-The schema already names its decoded type. A second declaration can hide the fields a reader needs. A recursive schema, a class with behavior, and a schema read by the owner's base class each need their own binding.
+Read the decoded type from its schema at the point of use. Public type contracts and repeated local type references can use a name. A recursive schema, a branded class, a class with behavior, and a schema read by the owner's base class retain their declarations.
 
 ## [02]-[REFUSED]
 

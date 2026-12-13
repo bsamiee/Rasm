@@ -119,6 +119,14 @@ public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReade
             internal int {|#1:HeldCount|} => Held.Value.Count;
 
             internal Action {|#2:Clear|} => Values.Clear;
+
+            internal Func<object> Text => File.ToString;
+
+            internal Action Callback => Values.Clear;
+
+            internal (object Label, Action Work) Describe() => (Text(), Callback);
+
+            internal void Reset() => Clear();
         }
 
         internal abstract class LengthContract {

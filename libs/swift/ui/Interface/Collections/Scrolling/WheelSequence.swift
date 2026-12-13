@@ -214,13 +214,15 @@ package enum WheelDelivery {
             default: nil
             }
 
-        let transition = ownership.routing(timing, interrupt: { $0.receiver?.view?.interrupt() }) {
-            sample.hasMotion
-                ? candidates.flatMap { hit in
-                    let receiver = hit.receivers.first { $0.view?.receive(sample, native: event, at: hit.onset.locationInWindow, onset: hit.onset) == true }
-                    return receiver.map(Destination.receiver) ?? hit.fallback.map(Destination.native)
-                } : nil
-        }
+        let transition = ownership.routing(
+            timing, interrupt: { $0.receiver?.view?.interrupt() },
+            admit: {
+                sample.hasMotion
+                    ? candidates.flatMap { hit in
+                        let receiver = hit.receivers.first { $0.view?.receive(sample, native: event, at: hit.onset.locationInWindow, onset: hit.onset) == true }
+                        return receiver.map(Destination.receiver) ?? hit.fallback.map(Destination.native)
+                    } : nil
+            })
         ownership = transition.ownership
         switch (timing.stage, transition.startsSequence, transition.owner) {
         case (_, true, .receiver): return true

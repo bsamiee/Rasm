@@ -319,9 +319,11 @@ extension FileDescriptor {
         let devices: [DeviceID] = try descriptors.map { descriptor throws(Errno) in try descriptor.stat().deviceID }
         let barriers: [DeviceID: FileDescriptor] = Dictionary(zip(devices, descriptors), uniquingKeysWith: { _, last in last })
         let issued = Set(barriers.values)
-        try descriptors.lazy.filter { descriptor in !issued.contains(descriptor) }.reduce(()) { _, descriptor throws(Errno) in _ = try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) }
-        }
-        try descriptors.lazy.filter(issued.contains).reduce(()) { _, descriptor throws(Errno) in _ = try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, command) } }
+        try [false, true].reduce(Result<Void, Errno>.success(())) { phase, barrier in
+            descriptors.lazy.filter { issued.contains($0) == barrier }.reduce(phase) { result, descriptor in
+                result.flatMap { Result { () throws(Errno) in _ = try fileCall(retryingInterrupts: true) { barrier ? fcntl(descriptor.rawValue, command) : fsync(descriptor.rawValue) } } }
+            }
+        }.get()
     }
 
     // --- [EXTENDED_ATTRIBUTES]

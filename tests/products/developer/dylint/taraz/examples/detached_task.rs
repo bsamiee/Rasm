@@ -51,12 +51,25 @@ fn inspected() -> (bool, tokio::task::Id) {
     (JoinHandle::is_finished(&worker), worker.id())
 }
 
+fn borrowed_without_join() {
+    let worker = thread::spawn(|| 1_i32); //~ detached_task
+    black_box(worker.thread());
+    black_box(&worker);
+}
+
+fn observed_temporary() -> bool { JoinHandle::is_finished(&tokio::spawn(async {})) } //~ detached_task
+
 fn detached_by_path(set: &mut JoinSet<u64>) { JoinSet::detach_all(set); } //~ detached_task
 
 async fn observed_then_joined() -> Result<(), JoinError> {
     let worker = tokio::spawn(async {});
     black_box(worker.is_finished());
     worker.await
+}
+
+async fn borrowed_then_joined() -> Result<(), JoinError> {
+    let mut worker = tokio::spawn(async {});
+    (&mut worker).await
 }
 
 fn restart(worker: &mut Worker) { worker.task = tokio::spawn(async { 2 }); }
@@ -157,8 +170,10 @@ async fn main() {
     replaced_tracked(&tracker);
     untracked(&tracker);
     closure_unread().await;
+    borrowed_without_join();
     black_box(&tokio::runtime::Runtime::new().as_ref().map(runtime_statement));
     tracker.close();
     tracker.wait().await;
     black_box(&(finished(), inspected(), observed_then_joined().await, kept_abort().await, deferred(true).await, worker.task.await, worker.guard.await));
+    black_box(&(observed_temporary(), borrowed_then_joined().await));
 }

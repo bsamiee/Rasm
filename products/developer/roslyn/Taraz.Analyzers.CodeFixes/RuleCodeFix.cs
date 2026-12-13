@@ -32,8 +32,8 @@ public abstract class RuleCodeFix : CodeFixProvider {
 
     public sealed override ImmutableArray<string> FixableDiagnosticIds { get; }
 
-    public sealed override FixAllProvider GetFixAllProvider() =>
-        FixAllProvider.Create((context, document, diagnostics) =>
+    public sealed override FixAllProvider GetFixAllProvider()
+        => FixAllProvider.Create((context, document, diagnostics) =>
             FixedAsync(document, context.CodeActionEquivalenceKey!, [.. diagnostics.Where(diagnostic => string.Equals(diagnostic.Id, context.CodeActionEquivalenceKey, StringComparison.Ordinal))], context.CancellationToken)!,
             [.. WellKnownFixAllProviders.BatchFixer.GetSupportedFixAllScopes()]);
 
@@ -49,41 +49,41 @@ public abstract class RuleCodeFix : CodeFixProvider {
 
     protected static SyntaxNode Site(SyntaxNode root, Location location) => root.FindNode(location.SourceSpan, getInnermostNodeForTie: true);
 
-    private protected static SyntaxTriviaList Relocated(IEnumerable<SyntaxTrivia> triviaList) =>
-        SyntaxFactory.TriviaList(triviaList.SkipWhile(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia)));
+    private protected static SyntaxTriviaList Relocated(IEnumerable<SyntaxTrivia> triviaList)
+        => SyntaxFactory.TriviaList(triviaList.SkipWhile(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia)));
 
-    protected static SyntaxTriviaList Following(IEnumerable<SyntaxTrivia> triviaList) =>
-        Relocated(triviaList) switch { { Count: 0 } empty => empty, var trivia => trivia.Insert(0, SyntaxFactory.Space) };
+    protected static SyntaxTriviaList Following(IEnumerable<SyntaxTrivia> triviaList)
+        => Relocated(triviaList) switch { { Count: 0 } empty => empty, var trivia => trivia.Insert(0, SyntaxFactory.Space) };
 
-    protected static T Extracted<T>(SyntaxNode owner, T value) where T : SyntaxNode =>
-        value.WithLeadingTrivia(owner.GetLeadingTrivia().Concat(Relocated(owner.DescendantTrivia(TextSpan.FromBounds(owner.SpanStart, value.SpanStart)))))
+    protected static T Extracted<T>(SyntaxNode owner, T value) where T : SyntaxNode
+        => value.WithLeadingTrivia(owner.GetLeadingTrivia().Concat(Relocated(owner.DescendantTrivia(TextSpan.FromBounds(owner.SpanStart, value.SpanStart)))))
             .WithTrailingTrivia(Following(owner.DescendantTrivia(TextSpan.FromBounds(value.Span.End, owner.Span.End))).Concat(owner.GetTrailingTrivia()));
 
-    private protected static ParenthesizedExpressionSyntax Parenthesized(ExpressionSyntax expression) =>
-        SyntaxFactory.ParenthesizedExpression(Punctuation(SyntaxKind.OpenParenToken), expression.WithoutTrivia(), Punctuation(SyntaxKind.CloseParenToken))
+    private protected static ParenthesizedExpressionSyntax Parenthesized(ExpressionSyntax expression)
+        => SyntaxFactory.ParenthesizedExpression(Punctuation(SyntaxKind.OpenParenToken), expression.WithoutTrivia(), Punctuation(SyntaxKind.CloseParenToken))
             .WithTriviaFrom(expression).WithAdditionalAnnotations(Simplifier.Annotation);
 
     private protected static SyntaxToken Punctuation(SyntaxKind kind) => SyntaxFactory.Token(default, kind, default);
 
-    private protected static SeparatedSyntaxList<T> Separated<T>(IEnumerable<T> nodes) where T : SyntaxNode =>
-        SyntaxFactory.SeparatedList<T>(nodes.SelectMany(static IEnumerable<SyntaxNodeOrToken> (node, index) => index is 0 ? [node] : [Punctuation(SyntaxKind.CommaToken), node]));
+    private protected static SeparatedSyntaxList<T> Separated<T>(IEnumerable<T> nodes) where T : SyntaxNode
+        => SyntaxFactory.SeparatedList<T>(nodes.SelectMany(static IEnumerable<SyntaxNodeOrToken> (node, index) => index is 0 ? [node] : [Punctuation(SyntaxKind.CommaToken), node]));
 
     protected static IdentifierNameSyntax Identifier(SyntaxGenerator generator, string name) => ((IdentifierNameSyntax)generator.IdentifierName(name)).WithoutTrivia();
 
     private protected static TypeSyntax TypeExpression(SyntaxGenerator generator, ITypeSymbol type) => ((TypeSyntax)generator.TypeExpression(type)).NormalizeWhitespace().WithoutLeadingTrivia();
 
-    protected static MemberAccessExpressionSyntax Access(ExpressionSyntax expression, SimpleNameSyntax name) =>
-        SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, expression, Punctuation(SyntaxKind.DotToken), name)
+    protected static MemberAccessExpressionSyntax Access(ExpressionSyntax expression, SimpleNameSyntax name)
+        => SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, expression, Punctuation(SyntaxKind.DotToken), name)
             .WithAdditionalAnnotations(Simplifier.Annotation);
 
-    protected static InvocationExpressionSyntax Invoked(ExpressionSyntax expression, IEnumerable<ExpressionSyntax> arguments) =>
-        SyntaxFactory.InvocationExpression(expression, SyntaxFactory.ArgumentList(Punctuation(SyntaxKind.OpenParenToken),
+    protected static InvocationExpressionSyntax Invoked(ExpressionSyntax expression, IEnumerable<ExpressionSyntax> arguments)
+        => SyntaxFactory.InvocationExpression(expression, SyntaxFactory.ArgumentList(Punctuation(SyntaxKind.OpenParenToken),
             Separated(arguments.Select(static argument => SyntaxFactory.Argument(argument))), Punctuation(SyntaxKind.CloseParenToken)));
 
     // --- [EDITS]
 
-    protected static Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>> Edited(Action<DocumentEditor, SyntaxNode, Diagnostic, CancellationToken> edit) =>
-        async (document, diagnostics, cancellation) => {
+    protected static Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>> Edited(Action<DocumentEditor, SyntaxNode, Diagnostic, CancellationToken> edit)
+        => async (document, diagnostics, cancellation) => {
             DocumentEditor editor = await DocumentEditor.CreateAsync(document, cancellation).ConfigureAwait(false);
             foreach (Diagnostic diagnostic in diagnostics.OrderBy(static diagnostic => diagnostic.Location.SourceSpan.End).ThenBy(static diagnostic => diagnostic.Location.SourceSpan.Length))
                 edit(editor, Site(editor.OriginalRoot, diagnostic.Location), diagnostic, cancellation);

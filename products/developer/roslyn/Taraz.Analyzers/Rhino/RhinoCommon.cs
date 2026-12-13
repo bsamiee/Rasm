@@ -19,7 +19,6 @@ internal sealed class HostTypes {
     private HostTypes(WellKnownTypeProvider types) {
         RhinoDoc = types.GetOrCreateTypeByMetadataName("Rhino.RhinoDoc");
         RhinoApp = types.GetOrCreateTypeByMetadataName("Rhino.RhinoApp");
-        RhinoMath = types.GetOrCreateTypeByMetadataName("Rhino.RhinoMath");
         HostUtils = types.GetOrCreateTypeByMetadataName("Rhino.Runtime.HostUtils");
         Command = types.GetOrCreateTypeByMetadataName("Rhino.Commands.Command");
         CommandStyle = types.GetOrCreateTypeByMetadataName("Rhino.Commands.CommandStyleAttribute");
@@ -44,8 +43,6 @@ internal sealed class HostTypes {
     internal INamedTypeSymbol? RhinoDoc { get; }
 
     internal INamedTypeSymbol? RhinoApp { get; }
-
-    internal INamedTypeSymbol? RhinoMath { get; }
 
     internal INamedTypeSymbol? HostUtils { get; }
 
@@ -112,7 +109,7 @@ internal sealed class RhinoReceivers(ControlFlow flow, ImmutableArray<ISymbol> c
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ActiveDocumentAnalyzer() : RuleAnalyzer(Descriptors.ActiveDocument) {
+public sealed class ActiveDocumentAnalyzer() : RuleAnalyzer(Descriptors.s_activeDocument) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<IAssemblySymbol> hosts = [.. new[] { host.RhinoDoc?.ContainingAssembly, host.Component?.ContainingAssembly }.OfType<IAssemblySymbol>()];
@@ -125,14 +122,14 @@ public sealed class ActiveDocumentAnalyzer() : RuleAnalyzer(Descriptors.ActiveDo
                 analysis.ContainingSymbol is IMethodSymbol owner && Same(reference.Property, active) && !Compared(reference)
                 && Ancestor<IOperation>(reference, static held => held is INameOfOperation or IAnonymousFunctionOperation or ILocalFunctionOperation) is null
                 && Fulfills(owner, Hosted) && owner.Parameters.FirstOrDefault(parameter => Same(parameter.Type, document)) is { } given
-                    ? [Diagnostic.Create(Descriptors.ActiveDocument, reference.Syntax.GetLocation(), given.Name)]
+                    ? [Diagnostic.Create(Descriptors.s_activeDocument, reference.Syntax.GetLocation(), given.Name)]
                     : [])]
             : [];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ScriptRunnerAnalyzer() : RuleAnalyzer(Descriptors.ScriptRunner, Descriptors.ScriptInEventWatcher) {
+public sealed class ScriptRunnerAnalyzer() : RuleAnalyzer(Descriptors.s_scriptRunner, Descriptors.s_scriptInEventWatcher) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<IMethodSymbol> scripts = Members(host.RhinoApp, "RunScript");
@@ -160,7 +157,7 @@ public sealed class ScriptRunnerAnalyzer() : RuleAnalyzer(Descriptors.ScriptRunn
                     global::System.Collections.Immutable.ImmutableArray<(global::Microsoft.CodeAnalysis.SyntaxNode Syntax, global::Microsoft.CodeAnalysis.Diagnostic Diagnostic)> watched = (from watcher in watchers
                                    from handler in ledger.Cases<IMethodSymbol>(watcher)
                                    from call in Executed(handler)
-                                   select (call.Syntax, Diagnostic: Diagnostic.Create(Descriptors.ScriptInEventWatcher, call.Syntax.GetLocation(), Label(watcher))))
+                                   select (call.Syntax, Diagnostic: Diagnostic.Create(Descriptors.s_scriptInEventWatcher, call.Syntax.GetLocation(), Label(watcher))))
                         .GroupBy(static finding => finding.Syntax).Select(static group => group.First()).ToImmutableArray();
                     return watched.Select(static finding => finding.Diagnostic).Concat(
                         from implementation in CallGraph.Implementations(compilation.Assembly.GlobalNamespace, entry, [.. ledger.Cases<IMethodSymbol>(entry)], analysis.CancellationToken)
@@ -168,25 +165,25 @@ public sealed class ScriptRunnerAnalyzer() : RuleAnalyzer(Descriptors.ScriptRunn
                             is not { ConstructorArguments: [{ Value: int styles }] } || (styles & runner) is 0
                         from call in Executed(implementation.Method)
                         where !watched.Any(finding => finding.Syntax == call.Syntax)
-                        select Diagnostic.Create(Descriptors.ScriptRunner, call.Syntax.GetLocation(), implementation.Type.Name));
+                        select Diagnostic.Create(Descriptors.s_scriptRunner, call.Syntax.GetLocation(), implementation.Type.Name));
                 })]
             : [];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class DisplayModeOverrideAnalyzer() : RuleAnalyzer(Descriptors.DisplayModeOverride) {
+public sealed class DisplayModeOverrideAnalyzer() : RuleAnalyzer(Descriptors.s_displayModeOverride) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation)
         => Members(HostTypes.For(compilation).ObjectAttributes, "SetDisplayModeOverride") is { IsEmpty: false } overrides
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (invocation, _) =>
                 Among(invocation.TargetMethod, overrides) && Consumer(invocation) is not (IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation })
-                    ? [Diagnostic.Create(Descriptors.DisplayModeOverride, invocation.Syntax.GetLocation(), invocation.Syntax)]
+                    ? [Diagnostic.Create(Descriptors.s_displayModeOverride, invocation.Syntax.GetLocation(), invocation.Syntax)]
                     : [])]
             : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class MacGuardAnalyzer() : RuleAnalyzer(Descriptors.MacGuard) {
+public sealed class MacGuardAnalyzer() : RuleAnalyzer(Descriptors.s_macGuard) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
@@ -215,38 +212,32 @@ public sealed class MacGuardAnalyzer() : RuleAnalyzer(Descriptors.MacGuard) {
             => container.GetAttributes() is var marks
             && (marks.Any(mark => Same(mark.AttributeClass, unsupported) && Mac(mark))
                 || (marks.Where(mark => Same(mark.AttributeClass, supported)).ToImmutableArray() is { IsEmpty: false } allowed && !allowed.Any(Mac)));
-        bool Excludes(ControlFlow.Value condition, bool holds, CancellationToken token)
-            => ControlFlow.Trace<(ControlFlow.Value Test, bool Holds), bool>([(condition, holds)], current => (current.Test.Operation, Target(current.Test.Operation), current.Holds) switch {
-                (IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated, _, _) => ([(current.Test.With(negated.Operand), !current.Holds)], []),
-                (_, { } test, true) => ([], [Among(test, others)]),
-                (_, { } test, false) => ([], [Among(test, mac)]),
-                _ when flow.Sources(current.Test, token) is var sources && sources.All(static source => source.HasValue) => (sources.Select(source => (source.Value, current.Holds)), []),
-                _ => ([], [false]),
-            }, depthFirst: false, token).All(static excluded => excluded);
         return host.RhinoView is null ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.SimpleAssignment], (operation, analysis) =>
             (operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value.ConstantValue: { HasValue: true, Value: false } } ? written : Target(operation)) is { } member
             && broken.FirstOrDefault(row => Same(member, row.Member)) is { Member: not null } row
             && !Containers(analysis.ContainingSymbol).Any(Excluding)
-            && !flow.Guarded(operation, (condition, holds) => Excludes(condition, holds, analysis.CancellationToken), analysis.CancellationToken)
-                ? [Diagnostic.Create(Descriptors.MacGuard, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
+            && !flow.Guarded(operation, (condition, holds) => HostConditions.Implies(flow, condition, holds,
+                (test, held) => Among(test, held ? others : mac),
+                analysis.CancellationToken), analysis.CancellationToken)
+                ? [Diagnostic.Create(Descriptors.s_macGuard, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
                 : [])];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class DiscardedUndoSerialAnalyzer() : RuleAnalyzer(Descriptors.DiscardedUndoSerial) {
+public sealed class DiscardedUndoSerialAnalyzer() : RuleAnalyzer(Descriptors.s_discardedUndoSerial) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation)
         => Members(HostTypes.For(compilation).RhinoDoc, "BeginUndoRecord").Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_String }]).ToImmutableArray()
             is { IsEmpty: false } begins
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
                 Among(call.TargetMethod, begins) && Consumer(call) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }
-                    ? [Diagnostic.Create(Descriptors.DiscardedUndoSerial, call.Syntax.GetLocation(), call.Syntax)]
+                    ? [Diagnostic.Create(Descriptors.s_discardedUndoSerial, call.Syntax.GetLocation(), call.Syntax)]
                     : [])]
             : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EmptyStringDeleteAnalyzer() : RuleAnalyzer(Descriptors.EmptyStringDelete) {
+public sealed class EmptyStringDeleteAnalyzer() : RuleAnalyzer(Descriptors.s_emptyStringDelete) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<ISymbol> empty = [.. compilation.GetSpecialType(SpecialType.System_String).GetMembers().Where(static member => member is IFieldSymbol { IsStatic: true, IsReadOnly: true, Type.SpecialType: SpecialType.System_String })];
         return HostTypes.For(compilation).StringTables.SelectMany(static table => Members(table, "SetString"))
@@ -260,14 +251,14 @@ public sealed class EmptyStringDeleteAnalyzer() : RuleAnalyzer(Descriptors.Empty
                     IFieldReferenceOperation { Field: var field } => Among(field, empty),
                     _ => false,
                 }
-                    ? [Diagnostic.Create(Descriptors.EmptyStringDelete, call.Syntax.GetLocation(), table.Syntax, value.Syntax)]
+                    ? [Diagnostic.Create(Descriptors.s_emptyStringDelete, call.Syntax.GetLocation(), table.Syntax, value.Syntax)]
                     : [])]
             : [];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class LoadProtectionBesideOutAnalyzer() : RuleAnalyzer(Descriptors.LoadProtectionBesideOut) {
+public sealed class LoadProtectionBesideOutAnalyzer() : RuleAnalyzer(Descriptors.s_loadProtectionBesideOut) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         static ISymbol? Held(IOperation value)
             => Stripped(value) switch {
@@ -289,14 +280,14 @@ public sealed class LoadProtectionBesideOutAnalyzer() : RuleAnalyzer(Descriptors
                 && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.RefKind is RefKind.Out) is { } silent && Held(silent.Value) is { } held
                 && Extent(call).Descendants().Any(read => read != silent.Value && !Chain<IOperation>(read, static operation => operation.Parent).Contains(silent.Value)
                     && read is ILocalReferenceOperation { IsDeclaration: false } or IMemberReferenceOperation && Same(Held(read), held))
-                    ? [Diagnostic.Create(Descriptors.LoadProtectionBesideOut, call.Syntax.GetLocation(), call.TargetMethod.Name, held.Name)]
+                    ? [Diagnostic.Create(Descriptors.s_loadProtectionBesideOut, call.Syntax.GetLocation(), call.TargetMethod.Name, held.Name)]
                     : [])]
             : [];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class LocationBeforeTwoPointAnalyzer() : RuleAnalyzer(Descriptors.LocationBeforeTwoPoint) {
+public sealed class LocationBeforeTwoPointAnalyzer() : RuleAnalyzer(Descriptors.s_locationBeforeTwoPoint) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<INamedTypeSymbol> viewports = HostTypes.For(compilation).Viewports;
         ImmutableArray<IMethodSymbol> locations = [.. viewports.SelectMany(static viewport => Members(viewport, "SetCameraLocation", "SetCameraLocations"))];
@@ -323,44 +314,39 @@ public sealed class LocationBeforeTwoPointAnalyzer() : RuleAnalyzer(Descriptors.
         return viewports.SelectMany(static viewport => Members(viewport, "ChangeToTwoPointPerspectiveProjection")).ToImmutableArray() is { IsEmpty: false } projections
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
                 Among(call.TargetMethod, projections) && call.Instance is { } camera && Lost(call, analysis.CancellationToken)
-                    ? [Diagnostic.Create(Descriptors.LocationBeforeTwoPoint, call.Syntax.GetLocation(), camera.Syntax)]
+                    ? [Diagnostic.Create(Descriptors.s_locationBeforeTwoPoint, call.Syntax.GetLocation(), camera.Syntax)]
                     : [])]
             : [];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SingleFailureCodeAnalyzer() : RuleAnalyzer(Descriptors.SingleFailureCode) {
+public sealed class SingleFailureCodeAnalyzer() : RuleAnalyzer(Descriptors.s_singleFailureCode) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<IMethodSymbol> coded = Members(HostTypes.For(compilation).Mesh, "CollapseFacesByEdgeLength");
-        IInvocationOperation? Coded(IOperation value, CancellationToken token)
-            => Stripped(value) switch {
-                IInvocationOperation call when Among(call.TargetMethod, coded) => call,
-                ILocalReferenceOperation { Local: var local, SemanticModel: { } model } => local.DeclaringSyntaxReferences.Select(declared => model.GetOperation(declared.GetSyntax(token), token))
-                    .OfType<IVariableDeclaratorOperation>().Select(static declarator => declarator.Initializer?.Value).OfType<IOperation>()
-                    .Select(initial => Coded(initial, token)).FirstOrDefault(static found => found is not null),
-                _ => null,
-            };
-        static IOperation? Code(IOperation value) => Stripped(value) is { ConstantValue: { HasValue: true, Value: int and < 0 } } code ? code : null;
+        ControlFlow flow = ControlFlow.For(compilation);
+        static IOperation? Code(IOperation value) => Stripped(value) is { ConstantValue: { HasValue: true, Value: -1 or -2 } } code ? code : null;
         return coded.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Binary, OperationKind.IsPattern], (operation, analysis) =>
             (operation switch {
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } =>
-                    (Call: Coded(left, analysis.CancellationToken) ?? Coded(right, analysis.CancellationToken), Code: Code(right) ?? Code(left)),
-                IIsPatternOperation { Value: var tested, Pattern: var pattern } =>
-                    (Call: Coded(tested, analysis.CancellationToken), Code: pattern switch {
+                    Code(right) is { } negative ? (left, negative) : (right, Code(left)),
+                IIsPatternOperation { Value: var status, Pattern: var pattern } =>
+                    (status, pattern switch {
                         INegatedPatternOperation { Pattern: IConstantPatternOperation { Value: var constant } } => Code(constant),
                         IConstantPatternOperation { Value: var constant } => Code(constant),
                         _ => null,
                     }),
-                _ => (Call: null, Code: null),
-            }) is ({ } call, { } code)
-                ? [Diagnostic.Create(Descriptors.SingleFailureCode, operation.Syntax.GetLocation(), call.TargetMethod.Name, code.Syntax)]
+                _ => default,
+            }) is ({ } tested, { } code)
+            && flow.Origins(ControlFlow.At(tested), analysis.CancellationToken) is [{ Operation: IInvocationOperation call }, ..] origins
+            && origins.All(origin => origin.Operation is IInvocationOperation candidate && Among(candidate.TargetMethod, coded))
+                ? [Diagnostic.Create(Descriptors.s_singleFailureCode, operation.Syntax.GetLocation(), call.TargetMethod.Name, code.Syntax)]
                 : [])];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UnclearedObjectEffectAnalyzer() : RuleAnalyzer(Descriptors.UnclearedObjectEffect) {
+public sealed class UnclearedObjectEffectAnalyzer() : RuleAnalyzer(Descriptors.s_unclearedObjectEffect) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<ISymbol> attributes = Declared(compilation, "P:Rhino.Display.DisplayPipeline.DisplayPipelineAttributes");
@@ -408,13 +394,13 @@ public sealed class UnclearedObjectEffectAnalyzer() : RuleAnalyzer(Descriptors.U
         return effects.IsEmpty || attributes.IsEmpty || host.Draws.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
             Among(call.TargetMethod, effects) && Drawing(call, analysis.ContainingSymbol) && call.Instance is { } receiver && Amount(call) is { } amount
             && Leaks(call, analysis.CancellationToken)
-                ? [Diagnostic.Create(Descriptors.UnclearedObjectEffect, call.Syntax.GetLocation(), receiver.Syntax, call.TargetMethod.Name, amount.Syntax)]
+                ? [Diagnostic.Create(Descriptors.s_unclearedObjectEffect, call.Syntax.GetLocation(), receiver.Syntax, call.TargetMethod.Name, amount.Syntax)]
                 : [])];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ForeignInstanceIndexAnalyzer() : RuleAnalyzer(Descriptors.ForeignInstanceIndex) {
+public sealed class ForeignInstanceIndexAnalyzer() : RuleAnalyzer(Descriptors.s_foreignInstanceIndex) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<ISymbol> indices = Declared(compilation, "P:Rhino.DocObjects.InstanceDefinition.Index");
@@ -463,7 +449,7 @@ public sealed class ForeignInstanceIndexAnalyzer() : RuleAnalyzer(Descriptors.Fo
                     && Document(source.With(rows), owner, token) is { } a
                     && Document(position.Value.With(table), destination, token) is { } b
                     && Distinct(a, b, call, token))
-                        ? [Diagnostic.Create(Descriptors.ForeignInstanceIndex, call.Syntax.GetLocation(), call.Syntax)]
+                        ? [Diagnostic.Create(Descriptors.s_foreignInstanceIndex, call.Syntax.GetLocation(), call.Syntax)]
                         : [];
             })]
             : [];
@@ -471,27 +457,31 @@ public sealed class ForeignInstanceIndexAnalyzer() : RuleAnalyzer(Descriptors.Fo
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.UnsetSentinel) {
-    private static readonly ImmutableArray<string> s_unsets = ["UnsetValue", "UnsetSingle", "UnsetIntIndex"];
-
+public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.s_unsetSentinel) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
-        ImmutableArray<ISymbol> sentinels = [
-            .. s_unsets.SelectMany(name => host.RhinoMath?.GetMembers(name) ?? []).OfType<IFieldSymbol>(),
-            .. (host.Geometry?.GetTypeMembers() ?? []).Where(static type => type.IsValueType).SelectMany(static type => type.GetMembers("Unset"))
+        ImmutableArray<ISymbol> scalarMissing = Declared(compilation, "F:Rhino.RhinoMath.UnsetValue", "F:Rhino.RhinoMath.UnsetSingle");
+        ImmutableArray<ISymbol> geometryMissing = [
+            .. (host.Geometry?.GetTypeMembers() ?? []).Where(static type => type.TypeKind is TypeKind.Struct).SelectMany(static type => type.GetMembers("Unset"))
                 .Where(static member => member switch {
                     IPropertySymbol { IsStatic: true, Type: var type } => SymbolEqualityComparer.Default.Equals(type, member.ContainingType),
                     IFieldSymbol { IsStatic: true, Type: var type } => SymbolEqualityComparer.Default.Equals(type, member.ContainingType),
                     _ => false,
                 }),
         ];
+        ImmutableArray<ISymbol> sentinels = [.. scalarMissing, .. Declared(compilation, "F:Rhino.RhinoMath.UnsetIntIndex"), .. geometryMissing];
+        ImmutableArray<ISymbol> validity = [.. scalarMissing, .. geometryMissing.Where(static member => member.ContainingType.GetMembers("IsValid")
+            .Concat(member.ContainingType.GetMembers("IsUnset")).Any(static check => check switch {
+                IPropertySymbol { IsStatic: false, Type.SpecialType: SpecialType.System_Boolean } => true,
+                IMethodSymbol { IsStatic: false, Parameters.IsEmpty: true, ReturnType.SpecialType: SpecialType.System_Boolean } => true,
+                _ => false,
+            }))];
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<IMethodSymbol> equalities = [
             .. Members(compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
             .. Members(types.Resolved(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
             .. Members(types.Resolved(typeof(IEqualityComparer<>)), nameof(IEqualityComparer<>.Equals)),
         ];
-        ImmutableArray<ISymbol> integer = Declared(compilation, "F:Rhino.RhinoMath.UnsetIntIndex");
         ImmutableArray<ISymbol> sectionIndices = Declared(compilation, "P:Rhino.DocObjects.SectionStyle.HatchIndex", "P:Rhino.DocObjects.SectionStyle.BoundaryLinetypeIndex");
         ImmutableArray<ISymbol> progress = Declared(compilation, "M:Rhino.UI.StatusBar.UpdateProgressMeter(System.UInt32,System.String,System.Int32,System.Boolean)");
         ImmutableArray<IMethodSymbol> defaults = Members(LanguageExtTypes.For(compilation).Option, "IfNone");
@@ -506,27 +496,28 @@ public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.UnsetSent
                 (IInvocationOperation { Instance: IParameterReferenceOperation receiver }, IReturnOperation) when Among(Target(supplied), defaults)
                     && owner is IMethodSymbol { Parameters: [var input], ReturnType: var output } =>
                         Same(receiver.Parameter, input) && Same(output, sentinel.Type),
-                (_, _) when !Among(sentinel.Member, integer) => false,
+                (_, _) when sentinel.Type?.SpecialType is not SpecialType.System_Int32 => false,
                 (_, IArgumentOperation { Parameter.Ordinal: 2, Parent: IInvocationOperation called }) => Among(called.TargetMethod, progress),
                 (_, ISimpleAssignmentOperation { Target: IPropertyReferenceOperation target }) => Among(target.Property, sectionIndices),
-                (_, IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } comparison) =>
-                    Among(Target(Stripped(comparison.LeftOperand)), sectionIndices) || Among(Target(Stripped(comparison.RightOperand)), sectionIndices),
                 _ => false,
             };
 
         bool Equality(ISymbol member) => Among(member, equalities);
-        return host.Geometry is { ContainingAssembly: var rhino } ? [new Rule.Operations<IMemberReferenceOperation>([OperationKind.FieldReference, OperationKind.PropertyReference], (reference, analysis) =>
+        return sentinels.IsEmpty ? [] : [new Rule.Operations<IMemberReferenceOperation>([OperationKind.FieldReference, OperationKind.PropertyReference], (reference, analysis) =>
             Among(reference.Member, sentinels) && !Encoded(reference, analysis.ContainingSymbol) && Consumer(reference) is var consumer
             && (consumer switch {
                 IParameterInitializerOperation => "a parameter default",
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } => "an equality test",
-                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } } when Fulfills(method, Equality) => "an equality test",
-                IArgumentOperation { Parent: { } owner } when Target(owner) is { } called && !Same(called.ContainingAssembly, rhino) => "a fallback",
+                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } } when Among(method, defaults) => "a fallback",
                 ICoalesceOperation { WhenNull: var fallback } when Stripped(fallback) == Stripped(reference) => "a fallback",
                 IConditionalOperation { Type: not null } or ISwitchExpressionArmOperation => "a fallback",
+                _ when !Among(reference.Member, validity) => null,
+                IConstantPatternOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } => "an equality test",
+                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } } when Fulfills(method, Equality) => "an equality test",
+                IInvocationOperation { TargetMethod: var method } when Fulfills(method, Equality) => "an equality test",
                 _ => null,
             }) is { } use
-                ? [Diagnostic.Create(Descriptors.UnsetSentinel, reference.Syntax.GetLocation(), (consumer ?? reference).Syntax, Label(reference.Member), use)]
-                : [])] : [];
+                ? [Diagnostic.Create(Descriptors.s_unsetSentinel, reference.Syntax.GetLocation(), consumer is IConstantPatternOperation
+                    ? Ancestor<IIsPatternOperation>(consumer, static _ => true)?.Syntax ?? consumer.Syntax : consumer?.Syntax ?? reference.Syntax, Label(reference.Member), use)]
+                : [])];
     }
 }

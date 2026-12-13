@@ -14,72 +14,72 @@ namespace Taraz.Analyzers.CodeFixes.Code;
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(LanguageExtCodeFix))]
 public sealed class LanguageExtCodeFix() : RuleCodeFix(
-    new Fix(Descriptors.ResultLift, static (site, _) => FormattableString.Invariant($"Replace `{site}` with `{Unlifted(site)!}`"), Edited(Unlift)),
-    new Fix(Descriptors.ValidationRoundTrip, static (site, _) => FormattableString.Invariant($"Delete `{Called(site)}()` round trip"), static (document, diagnostics, cancellation) =>
+    new Fix(Descriptors.s_resultLift, static (site, _) => FormattableString.Invariant($"Replace `{site}` with `{Unlifted(site)!}`"), Edited(Unlift)),
+    new Fix(Descriptors.s_validationRoundTrip, static (site, _) => FormattableString.Invariant($"Delete `{Called(site)}()` round trip"), static (document, diagnostics, cancellation) =>
         Edited(Unwrap)(document, [.. diagnostics.SelectMany(static diagnostic => diagnostic.AdditionalLocations.Select(hop => Diagnostic.Create(diagnostic.Descriptor, hop)))], cancellation)),
-    new Fix(Descriptors.SeqSpread, static (site, _) => site is CollectionExpressionSyntax { Elements: [SpreadElementSyntax spread, var item] }
+    new Fix(Descriptors.s_seqSpread, static (site, _) => site is CollectionExpressionSyntax { Elements: [SpreadElementSyntax spread, var item] }
         ? FormattableString.Invariant($"Replace `{site}` with `{spread.Expression}.Add({item})`")
         : FormattableString.Invariant($"Append to `{site}` through `Add`"), Edited(Append)),
-    new Fix(Descriptors.RedundantNarrowing, static (site, _) => FormattableString.Invariant($"Replace `{Narrowing(site)}` with `{Narrowed(Narrowing(site))}`"), Edited(Unnarrow)),
-    new Fix(Descriptors.LiftedContinuation, static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()}` without its lift"), Edited(Continue)),
-    new Fix(Descriptors.CatchPredicate, static (_, _) => "Apply failure predicate through @catch", Edited(Recover))) {
+    new Fix(Descriptors.s_redundantNarrowing, static (site, _) => FormattableString.Invariant($"Replace `{Narrowing(site)}` with `{Narrowed(Narrowing(site))}`"), Edited(Unnarrow)),
+    new Fix(Descriptors.s_liftedContinuation, static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()}` without its lift"), Edited(Continue)),
+    new Fix(Descriptors.s_catchPredicate, static (_, _) => "Apply failure predicate through @catch", Edited(Recover))) {
 
     // --- [CALLS]
 
-    private static ExpressionSyntax? Unlifted(SyntaxNode lift) =>
-        lift switch {
+    private static ExpressionSyntax? Unlifted(SyntaxNode lift)
+        => lift switch {
             InvocationExpressionSyntax { ArgumentList.Arguments: { Count: 1 } arguments } => arguments[0].Expression,
             BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: { Count: 1 } arguments, Initializer: null } => arguments[0].Expression,
             CastExpressionSyntax cast => cast.Expression,
             _ => null,
         };
 
-    private static SimpleNameSyntax Called(SyntaxNode site) =>
-        site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!.Expression switch {
+    private static SimpleNameSyntax Called(SyntaxNode site)
+        => site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!.Expression switch {
             MemberAccessExpressionSyntax access => access.Name,
             var expression => (SimpleNameSyntax)expression,
         };
 
-    private static ExpressionSyntax Receiver(InvocationExpressionSyntax call) =>
-        call.ArgumentList.Arguments.Count is 0 ? ((MemberAccessExpressionSyntax)call.Expression).Expression : call.ArgumentList.Arguments[0].Expression;
+    private static ExpressionSyntax Receiver(InvocationExpressionSyntax call)
+        => call.ArgumentList.Arguments.Count is 0 ? ((MemberAccessExpressionSyntax)call.Expression).Expression : call.ArgumentList.Arguments[0].Expression;
 
-    private static ExpressionSyntax Unwrapped(ExpressionSyntax expression) =>
-        expression.DescendantNodesAndSelf(static node => node is ParenthesizedExpressionSyntax).OfType<ExpressionSyntax>().First(static node => node is not ParenthesizedExpressionSyntax);
+    private static ExpressionSyntax Unwrapped(ExpressionSyntax expression)
+        => expression.DescendantNodesAndSelf(static node => node is ParenthesizedExpressionSyntax).OfType<ExpressionSyntax>().First(static node => node is not ParenthesizedExpressionSyntax);
 
     // --- [NARROWINGS]
 
-    private static ExpressionSyntax Narrowing(SyntaxNode site) =>
-        site.FirstAncestorOrSelf<ExpressionSyntax>(static node => node is InvocationExpressionSyntax or PrefixUnaryExpressionSyntax or BinaryExpressionSyntax)!;
+    private static ExpressionSyntax Narrowing(SyntaxNode site)
+        => site.FirstAncestorOrSelf<ExpressionSyntax>(static node => node is InvocationExpressionSyntax or PrefixUnaryExpressionSyntax or BinaryExpressionSyntax)!;
 
-    private static ExpressionSyntax Narrowed(ExpressionSyntax narrowing) =>
-        narrowing switch {
+    private static ExpressionSyntax Narrowed(ExpressionSyntax narrowing)
+        => narrowing switch {
             PrefixUnaryExpressionSyntax unary => unary.Operand,
             BinaryExpressionSyntax binary => binary.Left,
             _ => Receiver((InvocationExpressionSyntax)narrowing),
         };
 
-    private static void Unnarrow(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, Narrowing(site), static (current, _) =>
+    private static void Unnarrow(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation)
+        => Replaced(editor, Narrowing(site), static (current, _) =>
             current.CopyAnnotationsTo(Parenthesized(Extracted(current, Narrowed((ExpressionSyntax)current))))
                 .WithAdditionalAnnotations(Formatter.Annotation));
 
     // --- [LIFTS]
 
-    private static void Unlift(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site, static (current, _) =>
+    private static void Unlift(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation)
+        => Replaced(editor, site, static (current, _) =>
             current.CopyAnnotationsTo(Parenthesized(Extracted(current, Unlifted(current)!)))
                 .WithAdditionalAnnotations(Formatter.Annotation));
 
     // --- [CONTINUATIONS]
 
-    private static T Kept<T>(SyntaxNode owner, T value) where T : SyntaxNode =>
-        Extracted(owner, value).WithTrailingTrivia(owner.DescendantTrivia(TextSpan.FromBounds(value.Span.End, owner.Span.End)).Concat(owner.GetTrailingTrivia()));
+    private static T Kept<T>(SyntaxNode owner, T value) where T : SyntaxNode
+        => Extracted(owner, value).WithTrailingTrivia(owner.DescendantTrivia(TextSpan.FromBounds(value.Span.End, owner.Span.End)).Concat(owner.GetTrailingTrivia()));
 
-    private static ExpressionSyntax Lifted(InvocationExpressionSyntax step) =>
-        step.ArgumentList.Arguments[0].Expression is LambdaExpressionSyntax { ExpressionBody: { } body } ? body : step.ArgumentList.Arguments[0].Expression;
+    private static ExpressionSyntax Lifted(InvocationExpressionSyntax step)
+        => step.ArgumentList.Arguments[0].Expression is LambdaExpressionSyntax { ExpressionBody: { } body } ? body : step.ArgumentList.Arguments[0].Expression;
 
-    private static void Continue(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()! switch {
+    private static void Continue(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation)
+        => Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()! switch {
             { Parent: FromClauseSyntax clause } when diagnostic.Properties.ContainsKey(nameof(LetClauseSyntax)) => clause,
             var located => located,
         }, (current, generator) => current.CopyAnnotationsTo<SyntaxNode>(current switch {
@@ -105,15 +105,15 @@ public sealed class LanguageExtCodeFix() : RuleCodeFix(
 
     // --- [ROUND_TRIPS]
 
-    private static void Unwrap(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site, (current, _) => current.CopyAnnotationsTo(
+    private static void Unwrap(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation)
+        => Replaced(editor, site, (current, _) => current.CopyAnnotationsTo(
             Extracted(current, Unwrapped(Receiver((InvocationExpressionSyntax)current))) is var value && site.Parent is LambdaExpressionSyntax ? value : Parenthesized(value))
             .WithAdditionalAnnotations(Formatter.Annotation));
 
     // --- [SPREADS]
 
-    private static void Append(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site, static (current, generator) =>
+    private static void Append(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation)
+        => Replaced(editor, site, static (current, generator) =>
             current is CollectionExpressionSyntax { Elements: [SpreadElementSyntax spread, ExpressionElementSyntax { Expression: var item }] } collection
             && collection.Elements.GetSeparator(0) is var separator
             && Invoked(Access(Parenthesized(Extracted(spread, spread.Expression)), Identifier(generator, "Add")),
@@ -131,8 +131,8 @@ public sealed class LanguageExtCodeFix() : RuleCodeFix(
 
     // --- [RECOVERIES]
 
-    private static void Recover(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site, (rewritten, generator) =>
+    private static void Recover(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation)
+        => Replaced(editor, site, (rewritten, generator) =>
             (editor.SemanticModel.GetOperation(site, cancellation), DocumentationCommentId.GetFirstSymbolForDeclarationId(
                 "M:LanguageExt.Prelude.catch``2(System.Func{LanguageExt.Common.Error,System.Boolean},System.Func{LanguageExt.Common.Error,LanguageExt.Traits.K{``0,``1}})",
                 editor.SemanticModel.Compilation), rewritten) is (IInvocationOperation operation, IMethodSymbol method, InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } current)

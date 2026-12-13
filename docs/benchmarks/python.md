@@ -157,6 +157,8 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 
 Each pytest process passes `--benchmark-only --benchmark-warmup=on --benchmark-disable-gc --benchmark-precision=0.02 --benchmark-confidence=0.99 --benchmark-min-rounds=10 --benchmark-max-time=30 --benchmark-json <out>`, with `cache: false` and `parallelism: false`. Hosted runs start `rasm-blender-pytest` from `rasm-blender-host`, which installs the packed extension, runs pytest inside `blender --background` with the same flags, and writes `pytest.xml`, `benchmark.json`, and `session-exit.json`. Default runs take r rounds per side with `2 / C(2r, r) < alpha / m` for m sampled `extra_info` series, and one round where a project holds exact counts alone.
 
+`pytest-benchmark` opens its storage during startup, including smoke runs and collection. Direct pytest uses `benchmark_storage` from the root `pyproject.toml` when the plugin is loaded. Nx passes each project's output directory, and Blender passes its session artifact directory. An explicit `--benchmark-storage` overrides the pytest configuration.
+
 Export path into the gate:
 1. `Pytest.entries` reads `fullname`, `stats.data` seconds as `wall_ns` samples, finite `extra_info` values under their [04] names, and `digest`
 2. `Pytest.entries` decodes `machine_info` (`python_version`, `python_build`, `Py_GIL_DISABLED`, JIT state) into `host` and `<toolchain>`

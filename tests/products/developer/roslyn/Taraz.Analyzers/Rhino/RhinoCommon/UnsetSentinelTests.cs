@@ -34,12 +34,16 @@ public sealed class UnsetSentinelTests : CSharpAnalyzerVerifier<UnsetSentinelAna
 
             internal static bool RejectsInvalidPlane() => !HasFrame(Plane.Unset);
 
-            internal static bool IsMissing(int index) => index is {|#2:RhinoMath.UnsetIntIndex|};
+            internal static bool IsMissingIndex(int index) => index is RhinoMath.UnsetIntIndex;
+
+            internal static bool IsMissingLength(double length) => length is {|#2:RhinoMath.UnsetValue|};
+
+            internal static bool IsUnclassified(PointContainment state) => state is PointContainment.Unset;
 
             private static bool HasFrame(Plane plane) => plane.IsValid;
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("length != RhinoMath.UnsetValue", "RhinoMath.UnsetValue", "an equality test"),
         Diagnostic().WithLocation(1).WithArguments("Point3d.Unset", "Point3d.Unset", "a fallback"),
-        Diagnostic().WithLocation(2).WithArguments("index is RhinoMath.UnsetIntIndex", "RhinoMath.UnsetIntIndex", "an equality test"));
+        Diagnostic().WithLocation(2).WithArguments("length is RhinoMath.UnsetValue", "RhinoMath.UnsetValue", "an equality test"));
 }

@@ -41,9 +41,9 @@ const bench = executor(
             bench: {
                 gated: true,
                 files: 'python_files=bench_*.py',
-                args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile],
+                args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-json', outFile],
             },
-            smoke: { gated: false, files: 'python_files=bench_*.py', args: ['--benchmark-disable', '--benchmark-storage', outFolder] },
+            smoke: { gated: false, files: 'python_files=bench_*.py', args: ['--benchmark-disable'] },
             memory: { gated: false, files: 'python_files=bench_*.py test_mem_*.py', args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] },
         }[mode];
         const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: !gated, words, artifact: join(outFolder, `${suiteName}.suite.json`), ...gating });
@@ -57,6 +57,8 @@ const bench = executor(
                     ...(timeoutPlugin ? ['-p', 'timeout', '--timeout=0'] : ['-p', 'no:timeout']),
                     '-p',
                     'benchmark',
+                    '--benchmark-storage',
+                    outFolder,
                     ...(platform === 'win32' ? [] : ['-p', 'no:memray', '-p', 'pytest_memray.plugin']),
                     '-o',
                     files,

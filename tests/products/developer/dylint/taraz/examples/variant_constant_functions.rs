@@ -20,7 +20,6 @@ enum Level {
 }
 
 #[derive(Clone, Copy, Debug)]
-//~v variant_constant_functions
 enum Pace {
     Slow,
     Fast,

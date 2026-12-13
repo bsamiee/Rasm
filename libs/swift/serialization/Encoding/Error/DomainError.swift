@@ -69,7 +69,7 @@ extension ModuleError {
 // --- [ERRORS] --------------------------------------------------------------------------
 
 @attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) @attached(memberAttribute)
-@attached(extension, conformances: DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+@attached(extension, conformances: Error, DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
 
 @attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) public macro ErrorStorage() =
     #externalMacro(module: "EncodingMacros", type: "ErrorStorageMacro")

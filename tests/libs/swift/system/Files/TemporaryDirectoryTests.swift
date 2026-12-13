@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Encoding
 internal import Files
 internal import Foundation
@@ -21,7 +22,7 @@ internal import TestingSupport
         }
         switch failure.reason {
         case .invalidPath(let record):
-            #expect(record.lastPathComponent == "payload")
+            expectNoDifference(record.lastPathComponent, "payload")
             #expect(!FileManager.default.fileExists(atPath: record.path(percentEncoded: false)))
         default: Issue.record("Expected the body failure, got \(failure)")
         }

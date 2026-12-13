@@ -6,6 +6,8 @@ Reports trait constants that every impl sets to the same value.
 
 Values every impl restates belong to the trait as its default, which a new impl receives without writing it.
 
+Exported traits keep their default or require downstream impls to supply the constant.
+
 ## [02]-[REWRITE]
 
 ```rust

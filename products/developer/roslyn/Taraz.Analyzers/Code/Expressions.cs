@@ -15,15 +15,15 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TypeParameterTestAnalyzer() : RuleAnalyzer(Descriptors.TypeParameterTest) {
+public sealed class TypeParameterTestAnalyzer() : RuleAnalyzer(Descriptors.s_typeParameterTest) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         INamedTypeSymbol? type = WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("System.Type");
         ControlFlow flow = ControlFlow.For(compilation);
         ImmutableArray<IMethodSymbol> runtime = Members(compilation.GetSpecialType(SpecialType.System_Object), nameof(GetType));
         bool Concrete(ITypeSymbol? tested) => tested is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } && Same(tested.ContainingAssembly, compilation.Assembly);
         static bool External(ISymbol owner) => Overridden(owner).LastOrDefault() is { } origin && !Sourced(origin);
-        (IEnumerable<ControlFlow.Value> Next, IEnumerable<ITypeParameterSymbol?> Found) Visited(ControlFlow.Value current, CancellationToken token) =>
-            Stripped(current.Operation) switch {
+        (IEnumerable<ControlFlow.Value> Next, IEnumerable<ITypeParameterSymbol?> Found) Visited(ControlFlow.Value current, CancellationToken token)
+            => Stripped(current.Operation) switch {
                 ITypeOfOperation { TypeOperand: ITypeParameterSymbol input } => ([], [input]),
                 IInvocationOperation { Instance: { } instance } call when Among(call.TargetMethod, runtime) && Stripped(instance).Type is ITypeParameterSymbol input => ([], [input]),
                 (ILocalReferenceOperation or IParameterReferenceOperation or IFlowCaptureReferenceOperation) and var value
@@ -31,11 +31,11 @@ public sealed class TypeParameterTestAnalyzer() : RuleAnalyzer(Descriptors.TypeP
                     (definitions.Select(static definition => definition.Value), []),
                 _ => ([], [null]),
             };
-        ITypeParameterSymbol? Parameter(IOperation source, CancellationToken token) =>
-            ControlFlow.Trace(flow.Evaluations(source, token), current => Visited(current, token), depthFirst: false, token)
+        ITypeParameterSymbol? Parameter(IOperation source, CancellationToken token)
+            => ControlFlow.Trace(flow.Evaluations(source, token), current => Visited(current, token), depthFirst: false, token)
                 .Distinct<ITypeParameterSymbol?>(SymbolEqualityComparer.Default).Take(2).ToArray() is { Length: 1 } origins ? origins[0] : null;
-        static (IOperation Site, ITypeSymbol? Input, ITypeSymbol? Tested)? Test(IOperation operation) =>
-            operation switch {
+        static (IOperation Site, ITypeSymbol? Input, ITypeSymbol? Tested)? Test(IOperation operation)
+            => operation switch {
                 IDeclarationPatternOperation { MatchesNull: true } => null,
                 IPatternOperation { Parent: IIsPatternOperation test } pattern => (test, pattern.InputType, pattern.NarrowedType),
                 IPatternOperation pattern => (pattern, pattern.InputType, pattern.NarrowedType),
@@ -48,7 +48,7 @@ public sealed class TypeParameterTestAnalyzer() : RuleAnalyzer(Descriptors.TypeP
                 [OperationKind.DeclarationPattern, OperationKind.TypePattern, OperationKind.RecursivePattern, OperationKind.IsType, OperationKind.Conversion],
                 (operation, _) =>
                     Test(operation) is ( { } site, ITypeParameterSymbol input, var tested) && Concrete(tested)
-                        ? [Diagnostic.Create(Descriptors.TypeParameterTest, site.Syntax.GetLocation(), site.Syntax, input.Name, tested!.Name)]
+                        ? [Diagnostic.Create(Descriptors.s_typeParameterTest, site.Syntax.GetLocation(), site.Syntax, input.Name, tested!.Name)]
                         : []),
             new Rule.Operations<IBinaryOperation>([OperationKind.Binary], (binary, analysis) =>
             binary is { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } && Same(binary.LeftOperand.Type, type) && Same(binary.RightOperand.Type, type)
@@ -59,18 +59,18 @@ public sealed class TypeParameterTestAnalyzer() : RuleAnalyzer(Descriptors.TypeP
                 _ => default,
             } is { Other: { } compared, Typed: { } concrete }
             && Parameter(compared, analysis.CancellationToken) is { } parameter
-                ? [Diagnostic.Create(Descriptors.TypeParameterTest, binary.Syntax.GetLocation(), binary.Syntax, parameter.Name, concrete.Name)]
+                ? [Diagnostic.Create(Descriptors.s_typeParameterTest, binary.Syntax.GetLocation(), binary.Syntax, parameter.Name, concrete.Name)]
                 : []),
         ];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.EscapeCharacter) {
+public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.s_escapeCharacter) {
     private static readonly Regex s_escape = new(@"\\(?:u(?<code>[0-9A-Fa-f]{4})|U(?<code>[0-9A-Fa-f]{8})|x(?<code>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
 
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) =>
-        compilation is CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp13 }
+    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+        => compilation is CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp13 }
         && Declared(compilation, "M:System.Convert.ToChar(System.Int32)", "M:System.Char.ConvertFromUtf32(System.Int32)") is var spellings
             ? [
                 new Rule.Nodes(
@@ -82,7 +82,7 @@ public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.EscapeC
                     } is var token
                         ? s_escape.Matches(token.Text).Cast<Match>()
                             .Where(static escape => escape.Groups["code"] is { Success: true, Value: var code } && int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is 0x1B)
-                            .Select(escape => Diagnostic.Create(Descriptors.EscapeCharacter, Location.Create(node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length)), escape.Value))
+                            .Select(escape => Diagnostic.Create(Descriptors.s_escapeCharacter, Location.Create(node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length)), escape.Value))
                         : []),
                 new Rule.Operations<IOperation>([OperationKind.Conversion, OperationKind.Invocation], (operation, _) =>
                     operation switch {
@@ -90,16 +90,16 @@ public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.EscapeC
                         IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, spellings) => Stripped(arguments[0].Value),
                         _ => null,
                     } is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } }
-                        ? [Diagnostic.Create(Descriptors.EscapeCharacter, operation.Syntax.GetLocation(), operation.Syntax)]
+                        ? [Diagnostic.Create(Descriptors.s_escapeCharacter, operation.Syntax.GetLocation(), operation.Syntax)]
                         : []),
                 ]
             : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TrailingCommaAnalyzer() : RuleAnalyzer(Descriptors.TrailingComma) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) =>
-        [new Rule.Nodes(
+public sealed class TrailingCommaAnalyzer() : RuleAnalyzer(Descriptors.s_trailingComma) {
+    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+        => [new Rule.Nodes(
             [
                 SyntaxKind.ObjectInitializerExpression, SyntaxKind.CollectionInitializerExpression, SyntaxKind.ArrayInitializerExpression, SyntaxKind.WithInitializerExpression,
                 SyntaxKind.CollectionExpression, SyntaxKind.AnonymousObjectCreationExpression, SyntaxKind.SwitchExpression, SyntaxKind.PropertyPatternClause, SyntaxKind.EnumDeclaration,
@@ -117,18 +117,18 @@ public sealed class TrailingCommaAnalyzer() : RuleAnalyzer(Descriptors.TrailingC
                 && items.LastOrDefault() is { RawKind: not 0 } last && closing.SyntaxTree is { } tree && tree.GetText(analysis.CancellationToken).Lines is var lines
                 && (lines.GetLinePosition(opening.SpanStart).Line, lines.GetLinePosition(last.Span.End).Line, lines.GetLinePosition(closing.SpanStart).Line) is var (open, end, close)
                     ? (last.IsToken, open == close, end < close) switch {
-                        (true, true, _) => [Diagnostic.Create(Descriptors.TrailingComma, last.GetLocation(), closing, "single-line", "drop")],
-                        (false, false, true) => [Diagnostic.Create(Descriptors.TrailingComma, Location.Create(tree, new TextSpan(last.Span.End, 0)), closing, "multi-line", "add")],
+                        (true, true, _) => [Diagnostic.Create(Descriptors.s_trailingComma, last.GetLocation(), closing, "single-line", "drop")],
+                        (false, false, true) => [Diagnostic.Create(Descriptors.s_trailingComma, Location.Create(tree, new TextSpan(last.Span.End, 0)), closing, "multi-line", "add")],
                         _ => [],
                     }
                     : [])];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class QueryBindAnalyzer() : RuleAnalyzer(Descriptors.QueryBind) {
+public sealed class QueryBindAnalyzer() : RuleAnalyzer(Descriptors.s_queryBind) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         IAssemblySymbol? effects = LanguageExtTypes.For(compilation).Prelude?.ContainingAssembly;
-        INamedTypeSymbol? sequence = compilation.GetTypeByMetadataName(typeof(Enumerable).FullName!);
+        INamedTypeSymbol? sequence = compilation.GetTypeByMetadataName(typeof(Enumerable).FullName);
         return [new Rule.Nodes([SyntaxKind.QueryExpression], (node, analysis) =>
             node is QueryExpressionSyntax {
                 ContainsDirectives: false,
@@ -146,52 +146,64 @@ public sealed class QueryBindAnalyzer() : RuleAnalyzer(Descriptors.QueryBind) {
                     SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(first.Identifier.WithoutTrivia()), second.Expression.WithoutTrivia()))))) is var bound
             && model.GetSpeculativeSymbolInfo(node.SpanStart, bound, SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol target
             && Same(query.ContainingAssembly, target.ContainingAssembly) && SymbolEqualityComparer.Default.Equals(target.ReturnType, result)
-                ? [Diagnostic.Create(Descriptors.QueryBind, node.GetLocation(), ImmutableDictionary<string, string?>.Empty.Add(nameof(Descriptors.QueryBind), name),
+                ? [Diagnostic.Create(Descriptors.s_queryBind, node.GetLocation(), ImmutableDictionary<string, string?>.Empty.Add(nameof(Descriptors.s_queryBind), name),
                     second, selected, first.Expression, name, first.Identifier.ValueText, second.Expression)]
                 : [])];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class FoldedSumAnalyzer() : RuleAnalyzer(Descriptors.FoldedSum) {
+public sealed class FoldedSumAnalyzer() : RuleAnalyzer(Descriptors.s_foldedSum) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        ImmutableArray<IMethodSymbol> folds = [.. Members(compilation.GetTypeByMetadataName(typeof(Enumerable).FullName!), nameof(Enumerable.Aggregate)), .. LanguageExtTypes.For(compilation).Methods("Fold")];
-        static bool Enumerates(ITypeSymbol source, ITypeSymbol item) =>
-            source.AllInterfaces.OfType<ITypeSymbol>().Prepend(source).Any(face => face is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T, TypeArguments: [var element] }
-                && SymbolEqualityComparer.Default.Equals(element, item));
-        static string Shown(IOperation term, ITypeSymbol total) =>
-            SymbolEqualityComparer.Default.Equals(Stripped(term).Type, total)
-                ? Stripped(term).Syntax.ToString()
-                : FormattableString.Invariant($"({total.ToDisplayString(s_shown)})({Stripped(term).Syntax})");
-        return [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-            Among(call.TargetMethod, folds)
-            && call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }
+        INamedTypeSymbol? enumerable = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(Enumerable));
+        ImmutableArray<IMethodSymbol> folds = [.. Members(enumerable, nameof(Enumerable.Aggregate)).Concat(LanguageExtTypes.For(compilation).Methods("Fold"))
+            .Where(static method => method.Parameters.Length == (method.IsExtensionMethod ? 3 : 2))];
+        return [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
+            call.TargetMethod.Name is nameof(Enumerable.Aggregate) or "Fold"
+            && Among(call.TargetMethod, folds)
+            && call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access, ArgumentList: var arguments }
+            && arguments.DescendantTrivia().All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia))
             && Receiver(call) is { } receiver && receiver.Syntax == access.Expression
             && call.Arguments.FirstOrDefault(static argument => Lambda(argument.Value) is not null) is {
                 Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: [var left, var right], ReturnType: var state } },
             } stepped
             && Lambda(stepped.Value) is {
-                Symbol: { Parameters: [var head, var tail], ReturnType.SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal },
+                Symbol: { Parameters: [var head, var tail], ReturnType: { SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Double or SpecialType.System_Decimal } total },
+                Syntax: LambdaExpressionSyntax lambda,
             } step
             && (Same(left.Type, state), Same(right.Type, state)) switch {
                 (true, false) => (Total: head, Item: tail),
                 (false, true) => (Total: tail, Item: head),
                 _ => default,
             } is ({ } accumulator, { } item)
-            && Stripped(receiver).Type is { } source && Enumerates(source, item.Type)
-            && call.Arguments.Any(argument => argument != stepped && argument.Parameter is { } parameter && Same(parameter.OriginalDefinition.Type, state)
-                && Stripped(argument.Value).ConstantValue is { HasValue: true, Value: 0 or 0L or 0f or 0d or 0m })
+            && call.Arguments.Any(argument => argument != stepped && argument.Parameter is { } seedParameter && Same(seedParameter.OriginalDefinition.Type, state)
+                && argument.Value.ConstantValue is { HasValue: true, Value: var seed } && seed switch {
+                    0 or 0L => true,
+                    double floating => BitConverter.DoubleToInt64Bits(floating) is 0L,
+                    decimal exact => exact is 0m && decimal.GetBits(exact)[3] is 0,
+                    _ => false,
+                })
             && Sole(step.Body) is IBinaryOperation {
-                OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null or { ContainingType.SpecialType: SpecialType.System_Decimal }, LeftOperand: var augend, RightOperand: var addend,
-            }
-            && (Same(Variable(Stripped(augend)), accumulator), Same(Variable(Stripped(addend)), accumulator)) switch {
-                (true, false) => addend,
-                (false, true) => augend,
-                _ => null,
-            } is { } term
+                OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null or { ContainingType.SpecialType: SpecialType.System_Decimal },
+                LeftOperand: var augend, RightOperand: var term, IsChecked: var checkedAddition, Type: var sum,
+            } && Same(sum, total)
+            && (checkedAddition || total.SpecialType is SpecialType.System_Double or SpecialType.System_Decimal)
+            && Same(Variable(augend), accumulator)
             && !term.DescendantsAndSelf().Any(held => Same(Variable(held), accumulator))
-                ? [Diagnostic.Create(Descriptors.FoldedSum, Named(call), [Stripped(term).Syntax.GetLocation(), item.Locations[0]],
-                    access, access.Expression, item.Name, Shown(term, step.Symbol.ReturnType))]
+            && term.Syntax is ExpressionSyntax expression
+            && (!expression.Ancestors().TakeWhile(ancestor => ancestor != lambda).Any(static ancestor => ancestor is CheckedExpressionSyntax or CheckedStatementSyntax)
+                || !term.DescendantsAndSelf().Any(static part => part is IBinaryOperation or IUnaryOperation or IConversionOperation
+                    or ICompoundAssignmentOperation or IIncrementOrDecrementOperation))
+            && item.DeclaringSyntaxReferences is [var parameterSyntax] && parameterSyntax.GetSyntax(analysis.CancellationToken) is ParameterSyntax parameter
+            && call.SemanticModel is { } model && Same(model.GetTypeInfo(expression, analysis.CancellationToken).Type, total)
+            && SyntaxFactory.InvocationExpression(access.WithName(SyntaxFactory.IdentifierName(nameof(Enumerable.Sum))),
+                SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(
+                    SyntaxFactory.SimpleLambdaExpression(default, lambda.Modifiers, SyntaxFactory.Parameter(parameter.Identifier.WithoutTrivia()),
+                        SyntaxFactory.Token(SyntaxKind.EqualsGreaterThanToken), block: null, expression.WithoutTrivia()))))) is var invocation
+            && model.GetSpeculativeSymbolInfo(call.Syntax.SpanStart, invocation, SpeculativeBindingOption.BindAsExpression).Symbol is
+                IMethodSymbol { Parameters: [{ Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [{ Type: var element }] } }], ReturnType: var result } target
+            && Same(target.ContainingType, enumerable) && Same(result, total) && SymbolEqualityComparer.Default.Equals(element, item.Type)
+                ? [Diagnostic.Create(Descriptors.s_foldedSum, Named(call), [expression.GetLocation(), item.Locations[0]], access, access.Expression, item.Name, expression)]
                 : [])];
     }
 }

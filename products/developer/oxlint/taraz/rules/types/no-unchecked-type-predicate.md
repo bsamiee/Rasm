@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`<A>(value: unknown): value is A` lets every caller narrow to any type while the body tests nothing about `A`, so the predicate is an unchecked cast. The narrowed type derives from an argument the body tests.
+`<A>(value: unknown): value is A` promises a caller-selected type. A generic constraint limits the possible types while still allowing a caller to select a narrower one. Derive the narrowed type from a decoder, discriminant, or guard the body uses.
 
 ## [02]-[REFUSED]
 

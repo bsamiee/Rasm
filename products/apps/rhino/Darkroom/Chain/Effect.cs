@@ -22,9 +22,9 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
 
     public static IO<ChainFrame> Captured(RhinoDoc doc, ChainState state, PixelExtent extent, Option<Duration> time)
         => from scene in ChainScene.Sourced(doc, extent, time)
-        from guides in GuideRoles.Filled(doc, state.Needs)
-        from gamma in Lights.PostProcessGamma(doc).Bind(static exponent => IO.lift(exponent.Traverse(static held => Transfer.Gamma.Of(held)).As()))
-        select new ChainFrame(state, scene, guides, gamma);
+           from guides in GuideRoles.Filled(doc, state.Needs)
+           from gamma in Lights.PostProcessGamma(doc).Bind(static exponent => IO.lift(exponent.Traverse(static held => Transfer.Gamma.Of(held)).As()))
+           select new ChainFrame(state, scene, guides, gamma);
 
     // --- [BINDINGS]
 
@@ -35,13 +35,11 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
             .Finally(EffectList.Tune<DarkroomEffect, ChainState>(doc, State).OnUiThread().Uninterruptible()));
 
     internal IO<T> Scoped<T>(Func<Guid, IO<T>> body)
-        => (from key in use(IO.lift(() => {
+        => use(IO.lift(() => {
             Guid id = Guid.NewGuid();
             s_frames.Add(id, this);
             return id;
-        }), static id => IO.lift(() => s_frames.Remove(id)))
-         from value in body(key)
-         select value).Bracket();
+        }), static id => IO.lift(() => s_frames.Remove(id))).Bind(body).Bracket();
 
     public static IO<ChainFrame> Bound(ChainState state, PixelExtent extent)
         => state.Frame.Match(
@@ -50,15 +48,15 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
 
     private static IO<ChainFrame> Unbound(ChainState state, PixelExtent extent)
         => from documents in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()).Take(2).Strict())
-        from matched in documents is [var document]
-            ? ChainState.Read(document).Map(current => Conversions.Present(current == state, document))
-            : IO.pure(Option<RhinoDoc>.None)
-        from captured in matched.Match(
-            Some: doc => Captured(doc, state, extent, None),
-            None: () => IO.pure(Standalone(state)))
-        select captured;
+           from matched in documents is [var document]
+               ? ChainState.Read(document).Map(current => Conversions.Present(current == state, document))
+               : IO.pure(Option<RhinoDoc>.None)
+           from captured in matched.Match(
+               Some: doc => Captured(doc, state, extent, None),
+               None: () => IO.pure(Standalone(state)))
+           select captured;
 
-    private static ChainFrame Standalone(ChainState state) => new(state, ChainScene.Empty, state.Needs, None);
+    private static ChainFrame Standalone(ChainState state) => new(state, ChainScene.Default, state.Needs, None);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -75,15 +73,15 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
 
     private static IO<IMTLCommandBuffer> Encoded(ChainState state, EffectFrame frame)
         => from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
-        from captured in ChainFrame.Bound(state, extent)
-        from integration in DarkroomPlugIn.Integration
-        let guides = captured.Guides.Filter(role => frame.Guides.ContainsKey(RenderWindow.ChannelId(role.Channel)))
-        from graph in captured.State.Graph(new PixelPass.Frame(), captured.Scene.Context(extent, guides, Some(OutputDepth.UInt8), integration) with { Rendering = frame.Rendering })
-        let gamma = captured.Gamma.Filter(_ => graph.Context.Formed)
-        from encoder in PassEncoder.For(frame.Write.Device)
-        from buffer in encoder.Encode(
-            gamma.Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),
-            new FrameTextures(frame.Read, frame.Write, guides.ToFrozenDictionary(static role => role, role => frame.Guides[RenderWindow.ChannelId(role.Channel)])),
-            Some<IProgress<double>>(new Progress<double>(fraction => frame.Progress.Report((int)(fraction * frame.Extent.Height)))))
-        select (IMTLCommandBuffer)buffer;
+           from captured in ChainFrame.Bound(state, extent)
+           from integration in DarkroomPlugIn.Integration
+           let guides = captured.Guides.Filter(role => frame.Guides.ContainsKey(RenderWindow.ChannelId(role.Channel)))
+           from graph in captured.State.Graph(new PixelPass.Frame(), captured.Scene.Context(extent, guides, Some(OutputDepth.UInt8), integration) with { Rendering = frame.Rendering })
+           let gamma = captured.Gamma.Filter(_ => graph.Context.Formed)
+           from encoder in PassEncoder.For(frame.Write.Device)
+           from buffer in encoder.Encode(
+               gamma.Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),
+               new FrameTextures(frame.Read, frame.Write, guides.ToFrozenDictionary(static role => role, role => frame.Guides[RenderWindow.ChannelId(role.Channel)])),
+               Some<IProgress<double>>(new Progress<double>(fraction => frame.Progress.Report((int)(fraction * frame.Extent.Height)))))
+           select (IMTLCommandBuffer)buffer;
 }

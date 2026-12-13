@@ -4,23 +4,25 @@
 
 ## [01]-[REASON]
 
-`sql.unsafe<Row>(...)` states a row type no code checks against the query, so a changed column compiles and fails at run time. `SqlSchema.findAll`, `findOne`, `findOneOption`, and `findNonEmpty` decode each row through a schema.
+Effect SQL's named row type arguments assert column types without checking them. `SqlSchema.findAll`, `findOne`, `findOneOption`, and `findNonEmpty` decode each row through a schema.
 
 ## [02]-[REFUSED]
 
 ```ts
-sql.unsafe<{ readonly id: number }>('select id from items');
+import { SqlClient } from 'effect/sql';
+
+SqlClient.SqlClient.use((sql) => sql<{ readonly id: number }>`select id from items`);
 ```
 
 ## [03]-[ACCEPTED]
 
 ```ts
 import { Schema } from 'effect';
-import { SqlSchema } from 'effect/sql';
+import { SqlClient, SqlSchema } from 'effect/sql';
 
 const items = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ id: Schema.Number }),
-    execute: () => sql`select id from items`,
+    execute: () => SqlClient.SqlClient.use((sql) => sql`select id from items`),
 });
 ```

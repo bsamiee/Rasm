@@ -62,6 +62,8 @@ describe('one MSBuild run per batch', () => {
             ),
         );
 
+        const missingName: unknown = expect.stringMatching(/^Broken\.cs\(3,57\): error CS0103: /u);
+
         expect(
             Record.fromIterableWith(
                 ran,

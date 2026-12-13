@@ -64,14 +64,14 @@ Swift also pushes a stream the Node server keeps current: installed applications
 |  [10]   | `DarwinExports`            | Native C exports including Vision document recognition                               |
 |  [11]   | `Hosting/Launchd`          | Launchd property lists and `SMAppService` registration of bundled agents and daemons |
 |  [12]   | `WindowServer`             | Accessibility elements and attributes, window events, and capture                    |
-|  [13]   | `WindowServer/Privacy`     | System privacy grants including Accessibility, Screen Recording, and Post Event      |
-|  [14]   | `PrivateSPI`               | Private macOS declarations used by `WindowServer`                                    |
+|  [13]   | `Privacy`                  | System privacy grants including Accessibility, Screen Recording, and Post Event      |
+|  [14]   | `MacOSSPI`                 | Private macOS declarations used by `WindowServer`                                    |
 
 - `Automation/AutomationError.swift` defines each action's typed failure, and undelivered input keeps every attempted route and failure in order
 - `libs/swift/serialization/Encoding` owns `DomainError` and `ModuleError`, and `EncodedResult` wraps failures in `$error`
 - `EncodedError` can hoist an encodable cause (`SearchError` from `libs/swift/text/Search`)
 - `Encoding` supplies `@TaggedCodable` and `@TaggedEncodable`, which use `_tag` by default, and `JSONLines`, which frames newline-delimited JSON
-- `RPCServer` in `libs/swift/network/RPC` serves the framed requests through `RPCTransport` and returns single values or streamed chunks
+- `JSONRPC.Server` serves framed requests through a supplied transport and returns single values or streamed chunks
 - `Automation/Session/ApplicationSession.swift` tracks one instance's windows, dialogs, controls, status, and exit
 - `Automation/Session/SessionLifecycle.swift` quits instances
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
@@ -80,7 +80,6 @@ Swift also pushes a stream the Node server keeps current: installed applications
 - `Automation/Interface/InterfaceTree.swift` reads Accessibility containers, controls, and options into interface tree records
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send
 - `WindowServer/Session/ServerConnection.swift` streams window and responsiveness events used by the session registry
-- `Package.swift` defines `AutomationTests` (`tests/libs/swift/macos/Automation`, including `ProtocolTests.swift`), `EncodingTests`, and `RPCTests`
 
 ## [04]-[TYPESCRIPT_LIBRARIES]
 

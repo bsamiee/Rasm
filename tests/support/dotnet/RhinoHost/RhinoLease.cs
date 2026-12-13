@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace Rasm.Rhino.Host;
 
@@ -28,6 +29,18 @@ internal sealed class RhinoLease : IDisposable {
     }
 
     internal string Executable { get; }
+
+    internal static void SeedProfile(DirectoryInfo data, int major) {
+        string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string mcNeel = Path.Combine(owner, "McNeel");
+        string release = Path.Combine(mcNeel, "Rhinoceros", string.Create(CultureInfo.InvariantCulture, $"{major}.0"));
+        string[] seeds = [Path.Combine(mcNeel, "RegInfo.json"), Path.Combine(release, "License Manager"), Path.Combine(release, "keypairs")];
+        toSeq(seeds.SelectMany(static source => File.Exists(source) ? [source] : Directory.Exists(source) ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) : [])).Iter(file => {
+            FileInfo target = new(Path.Combine(data.FullName, Path.GetRelativePath(owner, file)));
+            target.Directory?.Create();
+            File.Copy(file, target.FullName);
+        });
+    }
 
     public void Dispose() => _lock.Dispose();
 

@@ -78,7 +78,7 @@ const plugin = Plugin({
                 Effect.forEach(
                     dirs.flatMap((dir) => matched(dir, Pyproject.file)),
                     (file) =>
-                        NxWorkspace.decodeFile(Pyproject, file, { root: workspaceRoot, ...Pyproject.decoding }).pipe(
+                        NxWorkspace.decodeFile(Pyproject.schema, file, { root: workspaceRoot }).pipe(
                             Effect.map(({ project }) => [posix.dirname(file), project?.name] as const),
                             Effect.orElseSucceed(() => [posix.dirname(file), undefined] as const),
                         ),

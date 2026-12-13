@@ -41,9 +41,20 @@ enum Visible {
     Hidden,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Published {
+    Public,
+    Private,
+}
+
+impl strum::VariantArray for Published {
+    const VARIANTS: &'static [Self] = &[Self::Public];
+}
+
 // --- [TABLES] --------------------------------------------------------------------------
 
 const ALL: [Mode; 2] = [Mode::Fast, Mode::Slow];
+const BOTH: &[Mode] = &[Mode::Fast, Mode::Slow]; //~ manual_variant_array
 const HOT: [Mode; 1] = [Mode::Fast];
 const PRIORITY: [Mode; 2] = [Mode::Slow, Mode::Fast];
 
@@ -56,4 +67,5 @@ fn main() {
     black_box([State::Open, State::Closed].contains(&State::Open));
     black_box([Resource::Open, Resource::Closed].into_iter().take(1).count());
     black_box([Visible::Shown, Visible::Hidden].contains(&Visible::Hidden)); //~ manual_variant_array
+    black_box((BOTH.len(), [Published::Public, Published::Private].contains(&Published::Private), <Published as strum::VariantArray>::VARIANTS.len()));
 }

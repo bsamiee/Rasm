@@ -41,15 +41,21 @@ const noAliasedBinding = Rule.make(import.meta.url, {
             const local = node.value.type === 'AssignmentPattern' ? node.value.left : node.value;
             const scope = sourceCode.getScope(node);
             const isRenamed = local.type === 'Identifier' && local.name !== name && isBindable(name) && (!VALUE.test(local.name) || VALUE.test(name));
-            const isOmitted = isRenamed && node.parent.properties.at(-1)?.type === 'RestElement' && scope.set.get(local.name)?.references.every((reference) => !reference.isRead()) === true;
-            return isRenamed && !isOmitted && !Scopes.binds(scope, name) && !scope.through.some(({ identifier }) => identifier.name === name) ? aliased(node, name, local.name) : [];
+            const variable = isRenamed ? Scopes.lookup(scope, local.name) : undefined;
+            const reads = Scopes.reads(variable);
+            const isOmitted = variable !== undefined && reads.length === 0 && node.parent.properties.at(-1)?.type === 'RestElement';
+            return isRenamed && !isOmitted && !Scopes.binds(scope, name) && !scope.through.some(({ identifier }) => identifier.name === name) && reads.every((reader) => !Scopes.binds(sourceCode.getScope(reader), name)) ? aliased(node, name, local.name) : [];
         },
         'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="Identifier"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.IdentifierReference }, { sourceCode }) => {
             const { id, init } = node;
             const variable = Scopes.resolve(sourceCode, init);
-            const isConstant = variable?.references.every((reference) => reference.init || !reference.isWrite()) ?? init.name !== 'undefined';
-            const isNarrowedImport = variable?.defs[0]?.type === 'ImportBinding' && Nodes.closest(node, (ancestor): ancestor is ESTree.IfStatement => ancestor.type === 'IfStatement' && Scopes.reads(variable).some((read) => Nodes.contains(ancestor.test, read))) !== undefined;
-            return id.type === 'Identifier' && (id.typeAnnotation ?? null) === null && isConstant && !isNarrowedImport ? aliased(node, init.name, id.name) : [];
+            const definition = Scopes.definition(variable);
+            const isStable = definition !== undefined && (definition.type !== 'ImportBinding' || definition.node.type === 'ImportNamespaceSpecifier') && variable?.references.every((reference) => reference.init || !reference.isWrite()) === true;
+            const isVisible = sourceCode
+                .getDeclaredVariables(node)
+                .flatMap(Scopes.reads)
+                .every((reader) => Scopes.lookup(sourceCode.getScope(reader), init.name) === variable);
+            return id.type === 'Identifier' && (id.typeAnnotation ?? null) === null && isStable && isVisible ? aliased(node, init.name, id.name) : [];
         },
         'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="MemberExpression"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.MemberExpression }, { sourceCode }) => {
             const { id, init } = node;

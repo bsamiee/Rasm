@@ -1,14 +1,17 @@
 """Searches that collect every result to read or test one: regex match lists, filesystem listings read for one entry, and collections built to test whether any item exists."""
 
 from collections.abc import Callable
-import glob
+from glob import glob, iglob
 from itertools import chain, filterfalse
+from pathlib import Path
+from re import findall, finditer, Pattern
 
 from mypy.nodes import (
     ArgKind,
     AssertStmt,
     AssignmentStmt,
     BreakStmt,
+    BytesExpr,
     CallExpr,
     ComparisonExpr,
     ConditionalExpr,
@@ -21,7 +24,6 @@ from mypy.nodes import (
     IntExpr,
     ListComprehension,
     ListExpr,
-    MatchStmt,
     MemberExpr,
     MypyFile,
     NameExpr,
@@ -51,11 +53,15 @@ _INDEXES = frozenset(map(fullname, (list, tuple, set, frozenset, dict, sorted)))
 _LAZY = frozenset(map(fullname, (filter, map, filterfalse)))
 _LENGTH = frozenset((fullname(len),))
 _TRUTH = frozenset((fullname(bool),))
-_SORTED_GLOB = fullname(glob.glob)
-_REGEX = frozenset(("re", "regex"))
-_LISTINGS = frozenset(("glob", "rglob", "iterdir", "scandir"))
-_PATTERNS = frozenset(("glob", "rglob"))
+_FINDALL = frozenset((fullname(findall), f"{fullname(Pattern)}.{Pattern.findall.__name__}", "regex.findall", "regex.Pattern.findall"))
+_FINDITER = frozenset((fullname(finditer), f"{fullname(Pattern)}.{Pattern.finditer.__name__}", "regex.finditer", "regex.Pattern.finditer"))
+_PATH_GLOB = fullname(Path.glob)
+_LITERAL_PATTERNS = frozenset((_PATH_GLOB, fullname(glob), fullname(iglob)))
+_LISTINGS = _LITERAL_PATTERNS | frozenset((fullname(Path.rglob), fullname(Path.iterdir), "os.listdir", "os.scandir"))
 _WILDCARDS = frozenset("*?[")
+_ZERO = frozenset((">", "!=", "==", "<="))
+_ONE = frozenset((">=", "<"))
+_REVERSE = {">": "<", "<": ">", ">=": "<=", "<=": ">="}
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -66,16 +72,16 @@ class ErrorCollectedSearch(RasmError):
     Bad:
 
     ```
-    first = re.findall(pattern, text)[0]
-    newest = sorted(folder.glob("*.log"))[-1]
+    present = bool(re.findall(pattern, text))
+    entry = next(folder.glob("*.log"))
     if [row for row in rows if row.failed]: ...
     ```
 
     Good:
 
     ```
-    first = re.search(pattern, text)
-    newest = folder / "current.log"
+    present = re.search(pattern, text) is not None
+    entry = folder / log_name
     if any(row.failed for row in rows): ...
     ```
     """
@@ -102,8 +108,9 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             GeneratorExpr,
             IfStmt,
             IndexExpr,
-            MatchStmt,
+            ListComprehension,
             NameExpr,
+            SetComprehension,
             UnaryExpr,
             WhileStmt,
         ),
@@ -126,33 +133,35 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                 return source(expression) if (part := calling(expression, _COPIES)) is None else source(part)
 
     def first(found: Node, source: Callable[[Expression], Expression | None]) -> Expression | None:
-        """The source a statement or expression takes the first item of: `next` over it or an iterator of a copy, `[0]` of a copy, or `first, *_ =` from a copy."""
         match found:
-            case CallExpr(callee=RefExpr(fullname="builtins.next" | "builtins.anext"), args=[part, *_]):
-                return source(part) if (iterated := calling(part, _ITERATORS)) is None else copied(iterated, source)
-            case IndexExpr(base=part, index=IntExpr(value=0)) | AssignmentStmt(lvalues=[TupleExpr(items=[NameExpr(), StarExpr()]) | ListExpr(items=[NameExpr(), StarExpr()])], rvalue=part):
-                return copied(part, source)
+            case CallExpr(callee=RefExpr(fullname="builtins.next"), args=[part, *_]):
+                return source(part) if (iterated := calling(part, _ITERATORS)) is None else source(iterated)
+            case IndexExpr(base=part, index=IntExpr(value=0)) | CallExpr(callee=MemberExpr(name="pop", expr=part), args=[IntExpr(value=0)]):
+                return source(part)
             case _:
                 return None
 
-    def matches(expression: Expression, *names: str) -> Expression | None:
-        """A call collecting every match: a regex module function or compiled pattern method of the names."""
-        resolved = called(expression.callee) if isinstance(expression, CallExpr) else ""
-        return expression if resolved.partition(".")[0] in _REGEX and resolved.rpartition(".")[2] in names else None
+    def match_call(expression: Expression, owners: frozenset[str]) -> Expression | None:
+        return expression if isinstance(expression, CallExpr) and called(expression.callee) in owners else None
 
-    def every(expression: Expression) -> Expression | None:
-        return matches(expression, "findall", "finditer")
-
-    def listed(expression: Expression) -> bool:
-        """Whether an expression is a regex match list: `findall`, or a copy of `finditer`."""
-        return matches(expression, "findall") is not None or ((part := calling(expression, _COPIES)) is not None and matches(part, "finditer") is not None)
+    def materialized(expression: Expression) -> Expression | None:
+        match expression:
+            case ListExpr(items=[StarExpr(expr=part)]) | TupleExpr(items=[StarExpr(expr=part)]):
+                return match_call(part, _FINDITER | _FINDALL)
+            case _:
+                return match_call(part, _FINDITER | _FINDALL) if (part := calling(expression, _COPIES)) is not None else match_call(expression, _FINDALL)
 
     def query(expression: Expression) -> Expression | None:
-        """A filesystem listing in filesystem order: `glob`, `rglob`, `iterdir`, or `scandir`, less the sorted `glob.glob` and a pattern without a wildcard."""
-        resolved = called(expression.callee) if isinstance(expression, CallExpr) else ""
-        method = resolved.rpartition(".")[2]
-        literal = next(iter(expression.args), None) if isinstance(expression, CallExpr) else None
-        return expression if method in _LISTINGS and resolved != _SORTED_GLOB and not (method in _PATTERNS and isinstance(literal, StrExpr) and not _WILDCARDS & set(literal.value)) else None
+        match expression:
+            case CallExpr(args=args, arg_names=names, callee=callee) if (owner := called(callee)) in _LISTINGS:
+                literal = next((arg for name, arg in zip(names, args) if name in {None, "pattern", "pathname"}), None)
+                singleton = (
+                    owner in _LITERAL_PATTERNS and isinstance(literal, StrExpr | BytesExpr) and _WILDCARDS.isdisjoint(literal.value)
+                    and (owner != _PATH_GLOB or all(isinstance(arg, NameExpr) and arg.fullname == "builtins.True" for name, arg in zip(names, args) if name == "case_sensitive"))
+                )
+                return None if singleton else expression
+            case _:
+                return None
 
     def searched(expression: Expression) -> Expression | None:
         """The listing a search reads: the listing, or the first one a generator or list comprehension iterates."""
@@ -176,6 +185,18 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             case _:
                 return (part := calling(expression, _LENGTH)) is not None and built(part)
 
+    def population(found: Node) -> Expression | None:
+        """A nonnegative count compared with zero or one to decide whether it is empty."""
+        match found:
+            case ComparisonExpr(operators=[operator], operands=[source, IntExpr(value=value)]) if value == 0 and operator in _ZERO or value == 1 and operator in _ONE:
+                return source
+            case ComparisonExpr(operators=[operator], operands=[IntExpr(value=value), source]) if (
+                value == 0 and _REVERSE.get(operator, operator) in _ZERO or value == 1 and _REVERSE.get(operator, operator) in _ONE
+            ):
+                return source
+            case _:
+                return None
+
     def rebuilt(expression: Expression) -> bool:
         """Whether a comprehension iterates one named source, the index `no-rebuilt-index-in-loop` reports inside a loop."""
         match expression:
@@ -195,10 +216,9 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     coerced = tuple(part for found in nodes if isinstance(found, CallExpr) and (part := calling(found, _TRUTH)) is not None)
     filtered = tuple(chain.from_iterable(chain.from_iterable(found.condlists) for found in generators))
     chosen = tuple(found.cond for found in nodes if isinstance(found, ConditionalExpr))
-    truths = spread((*tested, *negated, *filtered, *chosen, *coerced))
-    conditions = spread((*tested, *filtered, *chosen, *(found.expr for found in nodes if isinstance(found, AssertStmt))))
+    truths = spread((*tested, *negated, *filtered, *chosen, *coerced, *(found.expr for found in nodes if isinstance(found, AssertStmt))))
     zeroed = frozenset(found.base for found in nodes if isinstance(found, IndexExpr) and isinstance(found.index, IntExpr) and found.index.value == 0)
-    first_reads = zeroed | frozenset((*negated, *tested, *(target for found in nodes if isinstance(found, AssignmentStmt) for target in found.lvalues)))
+    writes = frozenset(target for found in nodes if isinstance(found, AssignmentStmt) for target in found.lvalues)
     looped = frozenset(
         chain.from_iterable(
             Collected(part, (ComparisonExpr,)).nodes
@@ -213,31 +233,27 @@ def check(node: MypyFile, errors: list[Error]) -> None:
         )
     )
 
-    def held(variable: Var) -> bool:
-        """Whether a variable is read only for its first item, emptiness, or truth, and at least once for its first item."""
-        reads = tuple(found for found in nodes if isinstance(found, NameExpr) and found.node is variable)
-        return all(read in first_reads for read in reads) and any(read in zeroed for read in reads)
+    def held(target: NameExpr, variable: Var) -> bool:
+        reads = tuple(found for found in nodes if isinstance(found, NameExpr) and found.node is variable and found is not target)
+        return any(read in zeroed for read in reads) and all(read not in writes and (read in zeroed or read in truths) for read in reads)
 
-    def regexes(found: Node) -> tuple[Node, ...]:
-        match found:
-            case MatchStmt(subject=subject) if listed(subject):
-                return (subject,)
-            case AssignmentStmt(lvalues=[NameExpr(node=Var() as variable)], rvalue=value) if listed(value) and held(variable):
-                return (value,)
-            case CallExpr(callee=RefExpr(fullname="builtins.any"), args=[part], arg_kinds=[ArgKind.ARG_POS]) if matches(part, "finditer") is not None:
-                return (found,)
-            case ComparisonExpr(operators=[operator], operands=[left, right]) if (
-                ((operator in {">", "!=", "==", "<="} and isinstance(right, IntExpr) and right.value == 0) or (operator in {">=", "<"} and isinstance(right, IntExpr) and right.value == 1))
-                and (part := calling(left, _LENGTH)) is not None
-                and listed(part)
-            ):
-                return (found,)
+    def regexes(found: Node) -> tuple[tuple[Node, str], ...]:
+        first_match = first(found, materialized)
+        match found, first_match:
+            case AssignmentStmt(lvalues=[NameExpr(node=Var() as variable) as target], rvalue=value), _ if (source := materialized(value)) is not None and held(target, variable):
+                return ((value, "groups" if match_call(source, _FINDALL) is not None else "match"),)
+            case _, Expression() as source:
+                return ((found, "groups" if match_call(source, _FINDALL) is not None else "match"),)
+            case _, _ if (count := population(found)) is not None and (part := calling(count, _LENGTH)) is not None and materialized(part) is not None:
+                return ((found, "presence"),)
+            case Expression(), _ if found in truths and materialized(found) is not None:
+                return ((found, "presence"),)
             case _:
-                return (found,) if first(found, every) is not None or (isinstance(found, Expression) and found in truths and listed(found)) else ()
+                return ()
 
     def listings(found: Node) -> tuple[tuple[Node, Expression], ...]:
         match found:
-            case IndexExpr(base=part, index=UnaryExpr(op="-", expr=IntExpr(value=1))) | CallExpr(callee=MemberExpr(name="pop", expr=part), args=[] | [_]) if (
+            case IndexExpr(base=part, index=IntExpr() | UnaryExpr(op="-", expr=IntExpr())) | CallExpr(callee=MemberExpr(name="pop", expr=part), args=[] | [_]) if (
                 search := copied(part, searched)
             ) is not None:
                 return ((found, search),)
@@ -246,26 +262,27 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             case ForStmt(expr=sequence, body=body, else_body=None) if (search := searched(sequence)) is not None and any(isinstance(step, ReturnStmt | BreakStmt) for step in body.body):
                 return ((found, search),)
             case _:
-                return () if (search := first(found, searched)) is None else ((found, search),)
+                return () if (search := first(found, lambda part: copied(part, searched))) is None else ((found, search),)
 
     def existence(found: Node) -> tuple[Node, ...]:
         match found:
             case ComparisonExpr(operators=["in" | "not in"], operands=[_, part]) if built(part) and not (found in looped and rebuilt(part)):
                 return (found,)
-            case ComparisonExpr(operators=[operator], operands=[left, right]) if (
-                (operator in {">", "!=", "==", "<="} and isinstance(right, IntExpr) and right.value == 0 and counted(left))
-                or (operator in {">=", "<"} and isinstance(right, IntExpr) and right.value == 1 and counted(left))
-                or (operator in {"<", "!=", "==", ">="} and isinstance(left, IntExpr) and left.value == 0 and counted(right))
-                or (operator in {"<=", ">"} and isinstance(left, IntExpr) and left.value == 1 and counted(right))
-            ) and not (calling(left, _LENGTH) is not None and operator != "<" and found in conditions):
+            case ComparisonExpr() if (count := population(found)) is not None and counted(count):
                 return (found,)
             case _:
-                return (found,) if isinstance(found, Expression) and (found in tested or found in negated or found in coerced) and built(found) else ()
+                return (found,) if isinstance(found, Expression) and found in truths and built(found) and materialized(found) is None else ()
+
+    regex_advice = {
+        "groups": "use `finditer` to stop at the first match and preserve the capture shape and no-match behavior",
+        "match": "use `search` for the first match and preserve the no-match behavior",
+        "presence": "test `search` against `None` for an existence check",
+    }
 
     errors.extend((
         *(
-            ErrorCollectedSearch.from_node(found, f"`{spelled(node, found)}` collects every match to read or test one, call `search`, `match`, or `fullmatch` for one `Match` or `None`")
-            for found in dict.fromkeys(chain.from_iterable(map(regexes, nodes)))
+            ErrorCollectedSearch.from_node(found, f"`{spelled(node, found)}` collects every regex match, {regex_advice[case]}")
+            for found, case in dict.fromkeys(chain.from_iterable(map(regexes, nodes)))
         ),
         *(
             ErrorCollectedSearch.from_node(found, f"Path taken from `{spelled(node, search)}` depends on filesystem order, build the known path directly or `match` listed results against `case [<path>]`")

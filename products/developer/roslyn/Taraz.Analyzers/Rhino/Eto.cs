@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Rhino;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class CachedInstanceAnalyzer() : RuleAnalyzer(Descriptors.CachedInstance) {
+public sealed class CachedInstanceAnalyzer() : RuleAnalyzer(Descriptors.s_cachedInstance) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<INamedTypeSymbol> caches = HostTypes.For(compilation).Caches;
         ImmutableArray<ISymbol> disposals = Declared(compilation, "M:System.IDisposable.Dispose");
@@ -37,6 +37,6 @@ public sealed class CachedInstanceAnalyzer() : RuleAnalyzer(Descriptors.CachedIn
         return caches.IsEmpty || disposals.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Using, OperationKind.UsingDeclaration], (operation, analysis) =>
             from disposed in Disposed(operation)
             from cached in Cached(disposed, analysis.CancellationToken).Take(1)
-            select Diagnostic.Create(Descriptors.CachedInstance, disposed.Syntax.GetLocation(), disposed.Syntax, Label(cached)))];
+            select Diagnostic.Create(Descriptors.s_cachedInstance, disposed.Syntax.GetLocation(), disposed.Syntax, Label(cached)))];
     }
 }

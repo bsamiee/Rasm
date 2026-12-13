@@ -43,7 +43,7 @@ public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAna
     // --- [TRZ1009]
 
     [Fact]
-    public Task ReportsOptionToNullableByMatchCaseCastConditionalIfNoneOrValueTypeValueUnsafe() => VerifyAnalyzerAsync(
+    public Task ReportsOptionToNullableByMatchCaseCastConditionalOrIfNone() => VerifyAnalyzerAsync(
         """
         using LanguageExt;
         using LanguageExt.UnsafeValueAccess;
@@ -55,10 +55,9 @@ public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAna
             internal static string? Negated(Option<string> value) => {|#3:value.IsNone ? null : (string)value|};
             internal static int? NegatedValue(Option<int> value) => {|#4:value.IsNone ? null : (int)value|};
             internal static string? Fallback(Option<string> value) => {|#5:value.IfNone({|CS8625:(string?)null|})|};
-            internal static int UnsafeValue(Option<int> value) => {|#6:value.ValueUnsafe()|};
-            internal static int? Lifted(Option<int> value) => {|#7:value.Match(Some: static held => (int?)held, None: static () => null)|};
-            internal static int? Cast(Option<int> value) => {|#8:(int?)value.Case|};
-            internal static string? Property(HeldOption source) => {|#9:source.Value.IsSome ? (string)source.Value : null|};
+            internal static int? Lifted(Option<int> value) => {|#6:value.Match(Some: static held => (int?)held, None: static () => null)|};
+            internal static int? Cast(Option<int> value) => {|#7:(int?)value.Case|};
+            internal static string? Property(HeldOption source) => {|#8:source.Value.IsSome ? (string)source.Value : null|};
         }
 
         internal sealed class HeldOption {
@@ -72,9 +71,8 @@ public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAna
         Diagnostic("TRZ1009").WithLocation(4).WithArguments("value", "value.ToNullable()"),
         Diagnostic("TRZ1009").WithLocation(5).WithArguments("value", "value.ValueUnsafe()"),
         Diagnostic("TRZ1009").WithLocation(6).WithArguments("value", "value.ToNullable()"),
-        Diagnostic("TRZ1009").WithLocation(7).WithArguments("value", "value.Map<int?>(static held => (int?)held).ValueUnsafe()"),
-        Diagnostic("TRZ1009").WithLocation(8).WithArguments("value", "value.ToNullable()"),
-        Diagnostic("TRZ1009").WithLocation(9).WithArguments("source.Value", "source.Value.ValueUnsafe()"));
+        Diagnostic("TRZ1009").WithLocation(7).WithArguments("value", "value.ToNullable()"),
+        Diagnostic("TRZ1009").WithLocation(8).WithArguments("source.Value", "source.Value.ValueUnsafe()"));
 
     [Fact]
     public Task IgnoresProperConversionsNonNullableResultsAndOptionPropertiesChangingPerRead() => VerifyAnalyzerAsync(
@@ -86,6 +84,11 @@ public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAna
             internal static string? SafeRef(Option<string> value) => value.ValueUnsafe();
             internal static int? SafeVal(Option<int> value) => value.ToNullable();
             internal static int? NullableElement(Option<int?> value) => value.ValueUnsafe();
+            internal static int ZeroForNone(Option<int> value) => value.ValueUnsafe();
+            internal static string? NullableProjection(Option<int> value) =>
+                value.Match<string?>(Some: static held => held > 0 ? "positive" : null, None: static () => null);
+            internal static int? NullableTransform(Option<int> value) =>
+                value.Match<int?>(Some: static held => held > 0 ? held : null, None: static () => null);
             internal static string Defaulted(Option<string> value) => value.IfNone("");
             internal static int Length(Option<string> value) => value.Match(Some: static held => held.Length, None: static () => 0);
             internal static int Required(Option<int> value) => {|CS8605:(int)value.Case|};

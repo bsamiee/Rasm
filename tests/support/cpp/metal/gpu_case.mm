@@ -59,7 +59,8 @@ auto digest_of(const Compute_harness& harness, const Gpu_case::Output& output) -
 auto registry_number(io_registry_entry_t entry, CFStringRef key) -> std::optional<long long> {
     const std::unique_ptr<const void, decltype([](CFTypeRef held) noexcept { CFRelease(held); })> value{IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0)};
     long long number{};
-    return value && CFGetTypeID(value.get()) == CFNumberGetTypeID() && CFNumberGetValue(static_cast<CFNumberRef>(value.get()), kCFNumberLongLongType, &number) != 0 ? std::optional{number} : std::nullopt;
+    return value && CFGetTypeID(value.get()) == CFNumberGetTypeID() && CFNumberGetValue(static_cast<CFNumberRef>(value.get()), kCFNumberLongLongType, &number) != 0 ? std::optional{number}
+                                                                                                                                                                    : std::nullopt;
 }
 
 }
@@ -71,16 +72,16 @@ auto Gpu_case::open(const Compute_harness& harness, std::span<const std::vector<
         .transform_error(described)
         .and_then([&](std::vector<std::vector<Command>> compiled) {
             const test::metal::Overloaded copied_source{
-                [](const Copy& copy, id<MTLBuffer> buffer) -> id<MTLBuffer> _Nullable { return buffer == copy.destination && copy.source.length == buffer.length ? copy.source : nil; },
-                [](const auto&, id<MTLBuffer>) -> id<MTLBuffer> _Nullable { return nil; },
-                [](const auto&, id<MTLTexture>) -> id<MTLBuffer> _Nullable { return nil; },
+                [](const Copy& copy, id<MTLBuffer> buffer) { return buffer == copy.destination && copy.source.length == buffer.length ? copy.source : static_cast<id<MTLBuffer>>(nil); },
+                [](const auto&, id<MTLBuffer>) { return static_cast<id<MTLBuffer>>(nil); },
+                [](const auto&, id<MTLTexture>) { return static_cast<id<MTLBuffer>>(nil); },
             };
             return test::metal::collected(compiled | std::views::transform([&](const std::vector<Command>& frame) {
                 const id<MTLBuffer> source = frame.size() == 1U ? std::visit(copied_source, frame.front(), output) : nil;
                 return source != nil ? digest_of(harness, Output{source})
-                           : harness.commit(frame).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); }).transform_error(described).and_then([&](Gpu_interval) {
-                                 return digest_of(harness, output);
-                             });
+                                     : harness.commit(frame).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); }).transform_error(described).and_then([&](Gpu_interval) {
+                                           return digest_of(harness, output);
+                                       });
             })).and_then([&](std::vector<std::uint64_t> expected) -> std::expected<Gpu_case, std::string> {
                 auto ordered = expected;
                 std::ranges::sort(ordered);
@@ -146,10 +147,11 @@ auto Gpu_case::measure(benchmark::State& state) -> void {
                                                                                            : std::expected<double, std::string>{std::unexpect, "GPU interval is shorter than one timestamp tick"};
                                            });
     if (!warmed) {
-        const auto failure = pending_ ? drain().transform_error([&warmed](const std::string& error) {
-            return std::format("{} (waiting for the pending GPU commit also failed with {})", warmed.error(), error);
-        }).error_or(warmed.error())
-                                      : warmed.error();
+        const auto failure =
+            pending_ ? drain()
+                           .transform_error([&warmed](const std::string& error) { return std::format("{} (waiting for the pending GPU commit also failed with {})", warmed.error(), error); })
+                           .error_or(warmed.error())
+                     : warmed.error();
         state.SkipWithError(failure);
         return;
     }

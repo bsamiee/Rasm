@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
@@ -9,7 +10,6 @@ internal import Foundation
 internal import Processes
 internal import System
 internal import Tagged
-internal import Applications
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,7 +23,7 @@ extension AXUIElement {
         drawingWindowID.map { number in
             let remote: (answering: pid_t, process: pid_t)? =
                 switch (actualProcess, process) {
-                case let (answering?, process?) where answering != process: (answering, process)
+                case (let answering?, let process?) where answering != process: (answering, process)
                 case (.some, .some), (nil, _), (_, nil): nil
                 }
             let twin: WindowRecord? = remote.flatMap { (remote: (answering: pid_t, process: pid_t)) -> WindowRecord? in
@@ -141,7 +141,7 @@ extension AXUIElement {
             let lines: [Int?] = try ends.map { (index: Int) throws(AutomationError) -> Int? in try parameterized(AXParameterizedAttribute<Int, Int>.lineForIndex, index) }
             let following =
                 switch (lines.first.flatMap(\.self), lines.last.flatMap(\.self)) {
-                case let (first?, last?) where last > first && last - first <= styled.length: (first + 1)..<(last + 1)
+                case (let first?, let last?) where last > first && last - first <= styled.length: (first + 1)..<(last + 1)
                 default: 0..<0
                 }
             let starts: [Int?] = try following.map { (line: Int) throws(AutomationError) -> Int? in try parameterized(AXParameterizedAttribute<Int, Range<Int>>.rangeForLine, line).map(\.lowerBound) }

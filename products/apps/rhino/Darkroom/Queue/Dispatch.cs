@@ -231,9 +231,8 @@ internal static partial class Dispatch {
             .Traverse(static text => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? Fin.Succ(id) : Fault.Of(DarkroomReason.ProcessId, text)).As())
         from started in IO.lift(Unit () => ignore(Session.StartOperationAsync($"{nameof(Dispatch)}.{nameof(Job)}", Launched(
             from exited in parent.Traverse(static id =>
-                (from process in use(Products.Of(() => Process.GetProcessById(id)))
-                 from waited in IO.liftAsync(environment => process.WaitForExitAsync(environment.Token).ToUnit())
-                 select waited).Bracket()
+                use(Products.Of(() => Process.GetProcessById(id)))
+                    .Bind(process => IO.liftAsync(environment => process.WaitForExitAsync(environment.Token).ToUnit())).Bracket()
                     | @catch(static error => error.HasException<ArgumentException>(), IO.pure(unit))).As()
             from context in QueueContext.Open
             from finished in QueueRuns.Run(context, IO.pure(loaded))

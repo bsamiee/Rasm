@@ -58,7 +58,8 @@ inline auto add_payload(data::handles::Pool<std::uint64_t>& pool, std::size_t in
 
 inline auto pool_of(std::size_t count) -> Pooled {
     auto pool = std::make_unique<data::handles::Pool<std::uint64_t>>(pool_serial);
-    auto handles = std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(data::handles::Handle{}); }) | std::ranges::to<std::vector>();
+    auto handles =
+        std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(data::handles::Handle{}); }) | std::ranges::to<std::vector>();
     return Pooled{.pool = std::move(pool), .handles = std::move(handles)};
 }
 
@@ -76,8 +77,14 @@ inline auto zipf_indices(std::size_t count, Deterministic_lcg& lcg) -> std::vect
 
 inline constexpr std::array<std::vector<std::size_t> (*)(std::size_t), 3> access_orders{
     [](std::size_t count) { return std::views::indices(count) | std::ranges::to<std::vector>(); },
-    [](std::size_t count) { auto lcg = lcg_of(count); return shuffled_indices(count, lcg); },
-    [](std::size_t count) { auto lcg = lcg_of(count); return zipf_indices(count, lcg); },
+    [](std::size_t count) {
+        auto lcg = lcg_of(count);
+        return shuffled_indices(count, lcg);
+    },
+    [](std::size_t count) {
+        auto lcg = lcg_of(count);
+        return zipf_indices(count, lcg);
+    },
 };
 
 inline auto handles_at(std::span<const data::handles::Handle> issued, std::span<const std::size_t> order) -> std::vector<data::handles::Handle> {

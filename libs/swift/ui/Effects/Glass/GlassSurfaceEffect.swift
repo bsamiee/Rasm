@@ -9,7 +9,13 @@ public import SwiftUI
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
-    public enum Material: UInt32, CaseIterable, Sendable { case bk7, crown, flint, diamond, water }
+    public enum Material: UInt32, CaseIterable, Sendable {
+        case bk7
+        case crown
+        case flint
+        case diamond
+        case water
+    }
 
     /// The material supplies the reference refractive index unless `refractiveIndex` overrides it.
     case clearGlass(
@@ -76,14 +82,12 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
     }
 
     public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
-        try RenderingError.require(source.device === destination.device && source.device === graph.commandQueue.device, .sameDevice)
-        _ = try [source, destination].map { texture throws(RenderingError) in
-            try RenderingError.require(texture.textureType == .type2D, .textureType(texture.textureType))
-            try RenderingError.require(texture.storageMode != .memoryless, .storageMode(texture.storageMode))
-            try RenderingError.require(!texture.isFramebufferOnly, .framebufferAccess)
+        try destination.validateField(inputs: [source], device: graph.commandQueue.device)
+        switch [source, destination].first(where: { $0.storageMode == .memoryless }) {
+        case let memoryless?: throw .init(.unmet(.storageMode(memoryless.storageMode)))
+        case nil: ()
         }
-        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
-        try RenderingError.require(!StorageIdentity.overlaps(source, destination), .disjointStorage)
+        try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
         let size = CGSize(width: destination.width, height: destination.height)
         switch self {
         case .clearGlass(_, _, _, _, _, _, _, _, _, _, _, _, _, let material):
@@ -93,14 +97,16 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
                 0: .uint32(material.rawValue), 1: .bool(uniforms.bend != 0 || uniforms.dispersion != 0), 2: .bool(uniforms.dispersion != 0), 3: .bool(uniforms.frost > 0),
                 4: .bool(uniforms.tintColor.w > 0), 5: .bool(uniforms.rimColor.w > 0 && uniforms.rimWidth > 0), 6: .bool(uniforms.specularStrength > 0)
             ]
-            try EffectLibrary.dispatchCompute(label: "Effects.ClearGlassSurface", uniforms: uniforms, steps: [("clear_glass_effect", backdrop, destination)], into: &graph, constants: constants)
+            let pass = EffectLibrary.pass("clear_glass_effect", textures: [destination, backdrop], buffers: [.value(uniforms)], constants: constants)
+            try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearGlassSurface")
         case .liquidLens(_, _, _, _, _, _, _, _, _, _, _, _, let material):
             let uniforms = makeLiquidLensUniforms(size: size, context: context, budget: budget, colorSpace: context.destination, samplesPerPoint: Float(1 / context.pixelLength))
             let constants: FunctionConstants = [
                 0: .uint32(material.rawValue), 1: .bool(uniforms.thickness > 0), 2: .bool(uniforms.dispersion > 0), 4: .bool(uniforms.tintColor.w > 0),
                 5: .bool(uniforms.rimColor.w > 0 && uniforms.fresnelStrength > 0), 6: .bool(uniforms.fresnelStrength > 0)
             ]
-            try EffectLibrary.dispatchCompute(label: "Effects.PhysicalLiquidLens", uniforms: uniforms, steps: [("liquid_lens_effect", source, destination)], into: &graph, constants: constants)
+            let pass = EffectLibrary.pass("liquid_lens_effect", textures: [destination, source], buffers: [.value(uniforms)], constants: constants)
+            try EffectLibrary.encode([pass], into: &graph, label: "Effects.PhysicalLiquidLens")
         case .enclosureBevel, .reliefSurface: throw .init(.unmet(.effectCase))
         }
     }
@@ -111,37 +117,12 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
         switch levelCount {
         case ...1: return source
         default:
-            let device = source.device
-            let label = "Effects.GlassFrost"
-            let (pyramid, views) = try ComputeEffectSession(device: device).pyramid(
+            let (pyramid, views) = try ComputeEffectSession(device: source.device).pyramid(
                 of: Self.self, width: source.width, height: source.height, pixelFormat: source.pixelFormat, levels: levelCount, in: &graph)
             let uniforms = BlurUniforms(direction: .zero, radius: 1, sigma: 0, tapCount: 0, flags: .noKaris)
-            let constants = try graph.scratch.allocate(uniforms)
-            let pipeline = try EffectLibrary.computePipeline("blur_kawase_downsample", device: device)
-            let base = views[0]
-            let copy = [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: base, access: .write(stages: .blit))]
-            let reductions = try views.adjacentPairs().map { input, output throws(RenderingError) in
-                let table = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset)], textures: [output, input])
-                let grid = MTLSize(width: output.width, height: output.height, depth: 1)
-                let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
-                let usages = [
-                    PassResourceUsage(resource: input, access: .read(stages: .dispatch)), PassResourceUsage(resource: output, access: .write(stages: .dispatch)),
-                    PassResourceUsage(resource: constants.buffer, access: .read(stages: .dispatch))
-                ]
-                return (table: table, grid: grid, group: group, usages: usages)
-            }
-            try graph.computePass(label: label, usages: copy + reductions.flatMap(\.usages)) { scope in
-                scope.encode(accessing: copy) { command in
-                    command.encoder.copy(sourceTexture: source, sourceSlice: 0, sourceLevel: 0, destinationTexture: base, destinationSlice: 0, destinationLevel: 0, sliceCount: 1, levelCount: 1)
-                }
-                scope.setComputePipelineState(pipeline)
-                reductions.forEach { reduction in
-                    scope.encode(accessing: reduction.usages) { command in
-                        command.setArgumentTable(reduction.table)
-                        command.dispatchThreads(reduction.grid, threadsPerThreadgroup: reduction.group)
-                    }
-                }
-            }
+            let copy = Pass.copy(from: source, to: views[0])
+            let reductions = views.adjacentPairs().map { input, output in EffectLibrary.pass("blur_kawase_downsample", textures: [output, input], buffers: [.value(uniforms)]) }
+            try EffectLibrary.encode([copy] + reductions, into: &graph, label: "Effects.GlassFrost")
             return pyramid
         }
     }

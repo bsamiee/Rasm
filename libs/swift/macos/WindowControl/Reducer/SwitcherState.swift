@@ -31,9 +31,20 @@ enum SwitcherInteraction: Hashable, Sendable {
 public struct SwitcherFilter: Hashable, Codable, Sendable {
     // --- [TYPES]
 
-    public enum Condition: String, Codable, Sendable, CaseIterable { case activeApp, activeSpace, activeDisplay, notMinimized, notHidden, notFullscreen }
+    public enum Condition: String, Codable, Sendable, CaseIterable {
+        case activeApp
+        case activeSpace
+        case activeDisplay
+        case notMinimized
+        case notHidden
+        case notFullscreen
+    }
 
-    public enum Grouping: String, Codable, Sendable, CaseIterable { case window, tab, app }
+    public enum Grouping: String, Codable, Sendable, CaseIterable {
+        case window
+        case tab
+        case app
+    }
 
     // --- [PROPERTIES]
 
@@ -50,7 +61,12 @@ public struct SwitcherFilter: Hashable, Codable, Sendable {
 public struct SwitcherProfile: Hashable, Codable, Sendable {
     // --- [TYPES]
 
-    public enum Order: String, Codable, Sendable, CaseIterable { case recentlyUsed, spaceOrder, alphabetical, creationOrder }
+    public enum Order: String, Codable, Sendable, CaseIterable {
+        case recentlyUsed
+        case spaceOrder
+        case alphabetical
+        case creationOrder
+    }
 
     // --- [PROPERTIES]
 
@@ -71,7 +87,10 @@ struct SwitcherApplication: Equatable, Sendable {
 }
 
 enum SwitcherCandidate: Identifiable, Equatable, Sendable {
-    enum ID: Hashable, Sendable { case window(WindowSnapshot.ID), application(pid_t) }
+    enum ID: Hashable, Sendable {
+        case window(WindowSnapshot.ID)
+        case application(pid_t)
+    }
 
     enum Target: Hashable, Sendable {
         case window(WindowSnapshot.ID, pid: pid_t, creationRank: Int)
@@ -137,7 +156,10 @@ struct SwitcherState: Equatable, Sendable {
     // --- [TYPES]
 
     struct Input: Equatable, Sendable {
-        enum Focus: Equatable, Sendable { case navigation(SwitcherHold), search }
+        enum Focus: Equatable, Sendable {
+            case navigation(SwitcherHold)
+            case search
+        }
 
         let session: UInt64
         let focus: Focus
@@ -165,7 +187,10 @@ struct SwitcherState: Equatable, Sendable {
         }
     }
 
-    private enum Choice: Equatable, Sendable { case initial, deliberate }
+    private enum Choice: Equatable, Sendable {
+        case initial
+        case deliberate
+    }
 
     // --- [PROPERTIES]
 

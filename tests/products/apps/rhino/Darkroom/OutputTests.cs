@@ -36,7 +36,7 @@ public sealed class OutputTests {
 
     [Fact]
     public void NamingDuplicateExtensionsUsesTheOriginalTargetOrdinalNotTheDuplicateCount() {
-        OutputCapture capture = OutputCapture.Empty with {
+        OutputCapture capture = OutputCapture.Default with {
             Targets = [
                 OutputTarget.Default.Retyped(TargetFile.Tiff),
                 OutputTarget.Default.Retyped(TargetFile.Png),

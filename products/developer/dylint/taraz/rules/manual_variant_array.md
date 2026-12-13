@@ -17,4 +17,5 @@ Mode::VARIANTS.contains(&mode)
 ```
 
 - Enums lacking the trait add `#[derive(strum::VariantArray)]`
+- A hand-written `VariantArray` implementation can choose its own variants or order. Its enum's arrays stay unreported
 - Diagnostics state the rewrite in their help, with no automatic fix

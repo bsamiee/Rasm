@@ -11,6 +11,7 @@ use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, HirId, LetStmt, Mutability, Node, Pat, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
+use rustc_middle::middle::region::{Scope, ScopeData};
 use rustc_middle::ty::{self, TyCtxt, UpvarCapture};
 
 use crate::{Access, access, emit, expanded_externally, impl_owner, item_path, paths};
@@ -79,15 +80,23 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let ExprKind::Call(_, operands) = expr.kind else { return };
-        let Some(called) = fn_def_id(cx, expr) else { return };
-        let (join, evaluated) = if self.joins.contains(&called)
-            && !expanded_externally(cx, expr.span)
-            && let Some((_, Node::Expr(awaited))) = cx.tcx.hir_parent_iter(expr.hir_id).nth(1)
-            && desugar_await(awaited).is_some_and(|future| future.hir_id == expr.hir_id)
+        let origin = |operand: &'tcx Expr<'tcx>| {
+            peel_hir_expr_while(operand, |part| match part.kind {
+                ExprKind::Block(block, None) => block.expr,
+                _ => {
+                    let init = expr_or_init(cx, part);
+                    (init.hir_id != part.hir_id).then_some(init)
+                }
+            })
+        };
+        let (join, operands, evaluated) = if let Some(future) = desugar_await(expr).map(origin)
+            && let ExprKind::Call(_, operands) = future.kind
+            && let Some(called) = fn_def_id(cx, future).filter(|called| self.joins.contains(called))
+            && !expanded_externally(cx, future.span)
         {
-            (item_path(cx, called), expr)
-        } else if self.maybe_done.contains(&called)
+            (item_path(cx, called), operands, expr)
+        } else if let ExprKind::Call(_, operands) = expr.kind
+            && fn_def_id(cx, expr).is_some_and(|called| self.maybe_done.contains(&called))
             && let Some(expansion) = macro_backtrace(expr.span).filter(|expansion| self.join_macros.contains(&expansion.def_id)).last()
             && !expanded_externally(cx, expansion.span)
         {
@@ -97,12 +106,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .filter_map(|(_, node)| if let Node::Expr(parent) = node { Some(parent) } else { None })
                 .take_while(|parent| parent.span.ctxt().outer_expn().is_descendant_of(expansion.expn))
                 .last();
-            (format!("{}!", cx.tcx.item_name(expansion.def_id)), expanded.unwrap_or(expr))
+            (format!("{}!", cx.tcx.item_name(expansion.def_id)), operands, expanded.unwrap_or(expr))
         } else {
             return;
         };
         let typeck = cx.typeck_results();
         let body_owner = cx.tcx.hir_enclosing_body_owner(expr.hir_id);
+        let scopes = cx.tcx.region_scope_tree(body_owner);
+        let evaluation = Scope { local_id: evaluated.hir_id.local_id, data: ScopeData::Node };
         let inherited = |binding| cx.tcx.closure_captures(body_owner).iter().any(|capture| capture.get_root_variable() == binding);
         let invalidates = |binding: HirId, part: &'tcx Expr<'tcx>| match part.kind {
             ExprKind::Closure(closure) => cx.tcx.closure_captures(closure.def_id).iter().any(|capture| {
@@ -129,7 +140,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ty::Adt(owner, args) => {
                 let held = if owner.is_box() || matches!(owner.opt_diag_name(cx), Some(sym::Arc | sym::Rc)) { args.type_at(0).opt_def_id() } else { Some(owner.did()) };
                 held.is_some_and(|sender| self.senders.contains(&sender))
-                    && (cx.tcx.hir_enclosing_body_owner(binding) == body_owner || inherited(binding))
+                    && (inherited(binding) || scopes.var_scope(binding.local_id).is_some_and(|declared| scopes.is_subscope_of(evaluation, declared)))
                     && stop(binding, cx.tcx.hir_body_owned_by(body_owner).value, Some(evaluated.hir_id)) == Some(evaluated.hir_id)
                     && stop(binding, evaluated, None).is_none()
             }

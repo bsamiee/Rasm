@@ -1,3 +1,5 @@
+#include "rhino/modeling/morphs.h"
+
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -15,7 +17,6 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "rhino/core/runtime.h"
-#include "rhino/modeling/morphs.h"
 
 namespace rasm::bench::modeling {
 
@@ -50,34 +51,52 @@ auto definition_of(Morph kind, const Morph_fixture& fixture) -> rasm_rhino_morph
         rasm_rhino_morph_definition{
             .kind = rasm_rhino_morph_kind_bend,
             .reserved = 0U,
-            .source = {.bend = {.spine = {.from = {.x = -half_extent, .y = 0.0, .z = 0.0}, .to = {.x = half_extent, .y = 0.0, .z = 0.0}},
-                           .through = {.x = half_extent, .y = 0.4 * half_extent, .z = 0.0},
-                           .angle_degrees = 90.0,
-                           .straight = false,
-                           .symmetric = false,
-                           .non_attenuated = false,
-                           .reserved = {},},},
+            .source =
+                {
+                    .bend =
+                        {
+                            .spine = {.from = {.x = -half_extent, .y = 0.0, .z = 0.0}, .to = {.x = half_extent, .y = 0.0, .z = 0.0}},
+                            .through = {.x = half_extent, .y = 0.4 * half_extent, .z = 0.0},
+                            .angle_degrees = 90.0,
+                            .straight = false,
+                            .symmetric = false,
+                            .non_attenuated = false,
+                            .reserved = {},
+                        },
+                },
         },
         rasm_rhino_morph_definition{
             .kind = rasm_rhino_morph_kind_flow,
             .reserved = 0U,
-            .source = {.flow = {.origin = static_cast<const ON_Geometry*>(&fixture.origin),
-                           .target = static_cast<const ON_Geometry*>(&fixture.target),
-                           .surface = nullptr,
-                           .radii = {.t0 = ON_UNSET_VALUE, .t1 = ON_UNSET_VALUE},
-                           .reverse_origin = false,
-                           .reverse_target = false,
-                           .prevent_stretching = false,
-                           .stairlike = false,
-                           .reserved = 0U,},},
+            .source =
+                {
+                    .flow =
+                        {
+                            .origin = static_cast<const ON_Geometry*>(&fixture.origin),
+                            .target = static_cast<const ON_Geometry*>(&fixture.target),
+                            .surface = nullptr,
+                            .radii = {.t0 = ON_UNSET_VALUE, .t1 = ON_UNSET_VALUE},
+                            .reverse_origin = false,
+                            .reverse_target = false,
+                            .prevent_stretching = false,
+                            .stairlike = false,
+                            .reserved = 0U,
+                        },
+                },
         },
         rasm_rhino_morph_definition{
             .kind = rasm_rhino_morph_kind_lattice,
             .reserved = 0U,
-            .source = {.lattice = {.world_to_unit = std::bit_cast<rasm_rhino_xform>(world_to_unit),
-                           .cv_count = {lattice_side, lattice_side, lattice_side},
-                           .count = static_cast<std::uint32_t>(fixture.lattice.size()),
-                           .points = fixture.lattice.data(),},},
+            .source =
+                {
+                    .lattice =
+                        {
+                            .world_to_unit = std::bit_cast<rasm_rhino_xform>(world_to_unit),
+                            .cv_count = {lattice_side, lattice_side, lattice_side},
+                            .count = static_cast<std::uint32_t>(fixture.lattice.size()),
+                            .points = fixture.lattice.data(),
+                        },
+                },
         },
     }[std::to_underlying(kind)];
 }
@@ -116,6 +135,5 @@ auto expected_digest_of(const ON_SpaceMorph& morph, const std::vector<rasm_rhino
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
     state.SetComplexityN(state.range(0));
 }
-
 
 }

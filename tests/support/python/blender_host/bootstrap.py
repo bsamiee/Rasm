@@ -246,7 +246,18 @@ def main() -> None:
         "-p",
         "rasm_blender_host",
         *(
-            ("-p", "benchmark", "-p", "rasm_bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "no:memray", "-p", "pytest_memray.plugin") if sys.platform != "win32" else ()))
+            (
+                "-p",
+                "benchmark",
+                f"--benchmark-storage={artifacts}",
+                "-p",
+                "rasm_bench",
+                "-p",
+                "no:randomly",
+                "-p",
+                "no:timeout",
+                *(("-p", "no:memray", "-p", "pytest_memray.plugin") if sys.platform != "win32" else ()),
+            )
             if measured
             else ()
         ),

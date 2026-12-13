@@ -44,21 +44,20 @@ constexpr rasm_rhino_transition animation_step{.seconds = 0.2, .x1 = 0.25, .y1 =
         return std::views::iota(0U, count) | std::views::transform([&lcg, base](std::uint32_t) { return base + lcg.next_unit(); }) | std::ranges::to<std::vector>();
     }) | std::ranges::to<std::vector>();
     const auto now = rhino::scene::Clock::time_point{} + std::chrono::seconds{1};
-    std::size_t frame = 0U;
-    if (!handle) {
-        state.SkipWithError("State::lists refused the display list fixture");
-        return;
-    }
-    const auto last = measure(state, [&] {
-        frame ^= 1U;
-        return rhino::scene::set_list_values(*scene, *handle, 0U, frames[frame], animation_step, now);
+    const auto matched = handle.transform([&](rasm_rhino_handle added) {
+        std::size_t frame = 0U;
+        const auto last = measure(state, [&] {
+            frame ^= 1U;
+            return rhino::scene::set_list_values(*scene, added, 0U, frames[frame], animation_step, now);
+        });
+        state.SetItemsProcessed(state.iterations() * count);
+        state.SetComplexityN(state.range(0));
+        return last.has_value()
+               && scene->lists.find(added)
+                      .transform([&](const auto& list) { return std::ranges::equal(list.get()->values | std::views::transform(&rhino::scene::Value::requested), frames[frame]); })
+                      .value_or(false);
     });
-    const bool requested = scene->lists.find(*handle)
-                               .transform([&](const auto& list) { return std::ranges::equal(list.get()->values | std::views::transform(&rhino::scene::Value::requested), frames[frame]); })
-                               .value_or(false);
-    verify_oracle(state, last.has_value() && requested, "set_list_values left requested values off their last frame");
-    state.SetItemsProcessed(state.iterations() * count);
-    state.SetComplexityN(state.range(0));
+    verify_oracle(state, matched.value_or(false), matched ? "set_list_values left requested values off their last frame" : "State::lists refused the display list fixture");
 }
 
 }

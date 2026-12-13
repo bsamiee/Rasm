@@ -15,15 +15,14 @@ struct Port {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn tried(port: &Port) -> Result<ContentBlock, serde_json::Error> { Ok(ContentBlock::text(serde_json::to_string(port)?)) } //~ manual_serialization
+fn tried(port: &Port) -> Result<ContentBlock, serde_json::Error> { Ok(ContentBlock::text(serde_json::to_string(port)?)) }
 
 fn bound(port: &Port) -> Result<ContentBlock, serde_json::Error> {
     let text = serde_json::to_string(port)?;
-    //~v manual_serialization
     Ok(ContentBlock::text(text))
 }
 
-fn defaulted(port: &Port) -> ContentBlock { ContentBlock::text(serde_json::to_string(port).unwrap_or_default()) } //~ manual_serialization
+fn defaulted(port: &Port) -> ContentBlock { ContentBlock::text(serde_json::to_string(port).unwrap_or_default()) }
 
 fn pretty(port: &Port) -> Result<ContentBlock, serde_json::Error> { Ok(ContentBlock::text(serde_json::to_string_pretty(port)?)) }
 
@@ -31,8 +30,16 @@ fn direct(port: &Port) -> Result<ContentBlock, ErrorData> { ContentBlock::json(p
 
 fn rendered(port: &Port) -> ContentBlock { ContentBlock::text(port.number.to_string()) }
 
+fn encoded(port: &Port) -> Result<Vec<u8>, serde_json::Error> { serde_json::to_string(port).map(String::into_bytes) } //~ manual_serialization to_vec
+
+fn indented(port: &Port) -> Result<Vec<u8>, serde_json::Error> { Ok(serde_json::to_string_pretty(port)?.into_bytes()) } //~ manual_serialization to_vec_pretty
+
+fn copied(port: &Port) -> Result<Vec<u8>, serde_json::Error> { Ok(String::into_bytes(serde_json::to_string(port)?)) } //~ manual_serialization to_vec
+
+fn amended(port: &Port) -> Result<Vec<u8>, serde_json::Error> { serde_json::to_string(port).map(|text| format!("{text}\n").into_bytes()) }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-fn main() { black_box(&(tried, bound, defaulted, pretty, direct, rendered, changed)); }
+fn main() { black_box(&(tried, bound, defaulted, pretty, direct, rendered, changed, encoded, indented, copied, amended)); }
 
 fn changed(port: &Port) -> ContentBlock { ContentBlock::text(serde_json::to_string(port).map(|_| String::from("other")).unwrap_or_default()) }

@@ -8,7 +8,7 @@ namespace Darkroom.Queue;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record FrameTiming(UInt128 Entry, SequenceNumber Frame, long Started, long Began, long Saved, long Written, long MaxResidentSetSize) {
+internal sealed record FrameTiming(SequenceNumber Frame, long Started, long Began, long Saved, long Written, long MaxResidentSetSize) {
     public Duration Time(TimeProvider clock) => clock.GetElapsedTime(Started, Written).ToDuration();
 }
 
@@ -35,7 +35,7 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(Duratio
             .IfNone(() => LocalText.Of("{0} of {1} frames rendered", Completed, Total).Local);
 
     private static QueueEstimate Of(RenderBatch batch, QueueProgress record, Instant now, Func<Seq<Duration>, Option<Duration>> rate) {
-        Seq<(Seq<Duration> Times, long Remaining)> rows = batch.Entries.Map(entry => record.Entries.Find(entry.Key).IfNone(EntryProgress.Empty) switch {
+        Seq<(Seq<Duration> Times, long Remaining)> rows = batch.Entries.Map(entry => record.Entries.Find(entry.Key).IfNone(EntryProgress.Unstarted) switch {
             var held => (held.Times, Remaining: held.Last.Match(Some: done => entry.Frames.Numbers.Count - 1L - (int)done, None: () => entry.Frames.Numbers.Count)),
         }).Strict();
         Option<Duration> mean = Mean(rows.Bind(static held => held.Times));

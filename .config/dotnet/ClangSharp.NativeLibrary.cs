@@ -8,8 +8,13 @@ namespace Rasm.ClangSharp;
 
 internal static class BundledNativeLibrary {
     public static void Register(Assembly assembly, string library) {
+        AssemblyLoadContext context = AssemblyLoadContext.GetLoadContext(assembly)
+            ?? throw new InvalidOperationException($"{assembly.FullName} has no load context");
         Lazy<nint> bundled = new(() => Load(assembly, library));
-        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? bundled.Value : 0);
+        Func<Assembly, string, nint> resolve = (requester, name) =>
+            ReferenceEquals(requester, assembly) && string.Equals(name, library, StringComparison.Ordinal) ? bundled.Value : 0;
+        context.ResolvingUnmanagedDll += resolve;
+        context.Unloading += loaded => loaded.ResolvingUnmanagedDll -= resolve;
     }
 
     private static nint Load(Assembly assembly, string library)

@@ -10,7 +10,10 @@ internal import simd
 
 public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
     public enum GaussianAxis: CaseIterable, Sendable {
-        case both, horizontal, vertical, diagonal
+        case both
+        case horizontal
+        case vertical
+        case diagonal
 
         internal var direction: SIMD2<Double> {
             switch self {
@@ -24,8 +27,17 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
         internal var spatialOrder: [Self] { self == .both ? [.horizontal, .vertical] : [self] }
     }
 
-    public enum DirectionalMode: UInt32, CaseIterable, Sendable { case directional, zoom, spin }
-    public enum SourceEdge: UInt8, Sendable { case transparent, clamp, normalize }
+    public enum DirectionalMode: UInt32, CaseIterable, Sendable {
+        case directional
+        case zoom
+        case spin
+    }
+
+    public enum SourceEdge: UInt8, Sendable {
+        case transparent
+        case clamp
+        case normalize
+    }
 
     case dualKawase(radius: CGFloat = 12, applyKarisFilter: Bool = true, passes: Int = 2, edge: SourceEdge = .transparent)
     case gaussian(radius: CGFloat = 8, sigma: CGFloat? = nil, axis: GaussianAxis = .both, edge: SourceEdge = .transparent)

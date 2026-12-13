@@ -100,6 +100,31 @@ async fn dropped_before() -> usize {
     seen
 }
 
+async fn held_join() -> usize {
+    let (sender, received) = broadcast::channel::<u32>(4);
+    let joined = future::join(BroadcastStream::new(received).count(), ready(())); //~ unending_join
+    let (seen, ()) = joined.await;
+    drop(sender);
+    seen
+}
+
+async fn closed_before_poll() -> usize {
+    let (sender, received) = broadcast::channel::<u32>(4);
+    let joined = future::join(BroadcastStream::new(received).count(), ready(()));
+    drop(sender);
+    joined.await.0
+}
+
+async fn scope_closed_before_poll() -> usize {
+    let joined = {
+        let (sender, received) = broadcast::channel::<u32>(4);
+        let joined = future::join(BroadcastStream::new(received).count(), ready(()));
+        black_box(sender.receiver_count());
+        joined
+    };
+    joined.await.0
+}
+
 async fn callback_after_drop() -> usize {
     let (sender, received) = broadcast::channel::<u32>(4);
     drop(sender);
@@ -265,6 +290,7 @@ async fn main() {
     let progress = Progress::default();
     black_box(&(progress.joined(ready(1_u8)).await, progress.relayed(Some(2), ready(3_u8)).await, progress.raced(ready(4_u8)).await, progress.sampled().await));
     black_box(&(tallied().await, handed(5).await));
+    black_box(&(held_join().await, closed_before_poll().await, scope_closed_before_poll().await));
     black_box(&progress.transformed().await);
     black_box(&(dropped_after().await, dropped_before().await, callback_after_drop().await, borrowed_sender().await, macro_handed(6).await, nested_sender().await, nested_handed(7).await));
     black_box(&(

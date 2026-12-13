@@ -8,6 +8,6 @@ namespace Taraz.Analyzers.CodeFixes.Code;
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(CatchAllArmCodeFix))]
 public sealed class CatchAllArmCodeFix() : RuleCodeFix(new Fix(
-    Descriptors.CoveredCatchAll,
+    Descriptors.s_coveredCatchAll,
     static (site, _) => FormattableString.Invariant($"Delete `{site.FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!}`"),
     Edited(static (editor, site, _, _) => editor.RemoveNode(site.FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!, SyntaxRemoveOptions.KeepExteriorTrivia | SyntaxRemoveOptions.KeepUnbalancedDirectives | SyntaxRemoveOptions.AddElasticMarker))));

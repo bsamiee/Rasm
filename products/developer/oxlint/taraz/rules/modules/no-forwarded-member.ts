@@ -72,7 +72,7 @@ const noForwardedMember = Rule.make(import.meta.url, {
                         });
                 const isProjection = key !== undefined && value.type === 'MemberExpression' && Nodes.key(value) === key && (isImported || isExportedOwner || isPublicReceiver);
                 const messageId = (key === undefined ? 'namespace' : undefined) ?? (isProjection ? 'forwarded' : undefined) ?? (value.type === 'Identifier' && isImported ? 'imported' : undefined) ?? (canInline || (node.type === 'PropertyDefinition' && isCallable && sameName) ? 'local' : undefined);
-                return (messageId === undefined ? [] : [messageId] as const).map((message) => {
+                return (messageId === undefined ? [] : ([messageId] as const)).map((message) => {
                     const data = { key: key ?? '', value: sourceCode.getText(value) };
                     return { node, messageId: message, data, suggest: canInline ? [{ messageId: 'inline', data, fix: Rule.inline(sourceCode, declarator, value) }] : [] };
                 });

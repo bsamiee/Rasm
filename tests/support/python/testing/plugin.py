@@ -24,6 +24,18 @@ _READY = {extra for extra, _ in _NEEDS} - {extra for extra, name in _NEEDS if no
 pytest_plugins = tuple(entry.name for entry in _DISTRIBUTION.entry_points.select(group="pytest11") if entry.module.rpartition(".")[2] in _READY)
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Registers the storage path for sessions that load pytest-benchmark."""
+    parser.addini("benchmark_storage", "pytest-benchmark storage path relative to the pytest configuration file")
+
+
+def pytest_load_initial_conftests(early_config: pytest.Config, args: list[str]) -> None:
+    """Supplies the configured storage before command-line overrides when the plugin is loaded."""
+    if (storage := early_config.getini("benchmark_storage")) and early_config.getoption("benchmark_storage", None) is not None:
+        directory = early_config.inipath.parent if early_config.inipath is not None else early_config.rootpath
+        args.insert(0, f"--benchmark-storage={directory / storage}")
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Keeps Hypothesis storage in the pytest cache folder."""
     set_hypothesis_home_dir(config.cache.mkdir("hypothesis"))

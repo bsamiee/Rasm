@@ -88,28 +88,26 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
     internal IO<ChainGraph> Graph(PixelPass input, PassContext context)
         => from runs in IO.lift(Running)
-        from files in IO.lift(runs.Traverse(run => run.Kind.Files(Values)).As())
-        from images in Cached(s_images, files.Bind(static held => held.Images).Distinct(), static path => ImageDecoding.Read(path))
-        from luts in Cached(s_luts, files.Bind(static held => held.Luts).Distinct(), LutFormat.Read)
-        from graph in IO.lift(runs.FoldM(new ChainGraph([], input, context with { Images = images, Luts = luts }), (graph, run) =>
-            run.Kind.Step(Values, run.Mix, graph.Root, graph.Context with { Depth = graph.Context.Formed ? context.Depth : None })
-                .Map(found => found.Map(step => new ChainGraph(graph.Steps.Add(step), step.Mixed, step.Context)).IfNone(graph))).As())
-        select graph;
+           from files in IO.lift(runs.Traverse(run => run.Kind.Files(Values)).As())
+           from images in Cached(s_images, files.Bind(static held => held.Images).Distinct(), static path => ImageDecoding.Read(path))
+           from luts in Cached(s_luts, files.Bind(static held => held.Luts).Distinct(), LutFormat.Read)
+           from graph in IO.lift(runs.FoldM(new ChainGraph([], input, context with { Images = images, Luts = luts }), (graph, run) =>
+               run.Kind.Step(Values, run.Mix, graph.Root, graph.Context with { Depth = graph.Context.Formed ? context.Depth : None })
+                   .Map(found => found.Map(step => new ChainGraph(graph.Steps.Add(step), step.Mixed, step.Context)).IfNone(graph))).As())
+           select graph;
 
     private static IO<HashMap<string, T>> Cached<T>(AtomHashMap<string, (DateTime Written, T Value)> cache, Seq<string> paths, Func<string, IO<T>> read) where T : notnull
         => from values in paths.TraverseM(path => Lookup(cache, path, read).Map(value => (path, value))).As()
-        from evicted in IO.lift(() => cache.FilterInPlace((path, _) => paths.Exists(requested => string.Equals(requested, path, StringComparison.Ordinal))))
-        select toHashMap(values);
+           from evicted in IO.lift(() => cache.FilterInPlace((path, _) => paths.Exists(requested => string.Equals(requested, path, StringComparison.Ordinal))))
+           select toHashMap(values);
 
     private static IO<T> Lookup<T>(AtomHashMap<string, (DateTime Written, T Value)> cache, string path, Func<string, IO<T>> read) where T : notnull
-        => from written in IO.lift(() => File.GetLastWriteTimeUtc(path))
-        from value in cache.Find(path).Filter(kept => kept.Written == written).Match(
+        => IO.lift(() => File.GetLastWriteTimeUtc(path)).Bind(written => cache.Find(path).Filter(kept => kept.Written == written).Match(
             Some: static kept => IO.pure(kept.Value),
             None: () => read(path).Map(fresh => {
                 _ = cache.AddOrUpdate(path, (written, fresh));
                 return fresh;
-            }))
-        select value;
+            })));
 
     // --- [DOCUMENTS]
 
@@ -118,9 +116,9 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
     internal IO<ChainState> Restored(RhinoDoc doc)
         => from prior in Read(doc)
-        from committed in when(this != prior, Commits.Commit(doc, nameof(Restored), new RedrawPolicy.AllViews(Deferred: true),
-            EffectList.Tune<DarkroomEffect, ChainState>(doc, this)).Map(static _ => unit)).As()
-        select this;
+           from committed in when(this != prior, Commits.Commit(doc, nameof(Restored), new RedrawPolicy.AllViews(Deferred: true),
+               EffectList.Tune<DarkroomEffect, ChainState>(doc, this)).Map(static _ => unit)).As()
+           select this;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

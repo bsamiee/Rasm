@@ -1,8 +1,8 @@
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
-internal import Keyboard
 internal import Interface
+internal import Keyboard
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ extension DesktopState {
 
     mutating func advanceRadial() -> [DesktopEffect] {
         switch (interactionMode[case: \.radial], resolveWindow(for: .focused)) {
-        case let (radial?, window?):
+        case (let radial?, let window?):
             radialCommand(radial).flatMap(Self.radialCycle).map { (id: String, steps: [WindowCommand]) -> [DesktopEffect] in
                 let key = CycleKey(windowID: window.id, cycleID: id)
                 let (stepped, next) =

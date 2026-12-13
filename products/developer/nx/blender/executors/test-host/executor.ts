@@ -62,7 +62,7 @@ const testHost = executor(
         yield* fs.glob(glob, { root: suiteDir }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(suiteDir, glob) }, subject)));
         const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === testSupport).pipe(Effect.fromOption, Effect.mapError(NxError.from({ _tag: 'Missing', expected: testSupport }, subject)));
         const support = path.join(runner.data.root, Pyproject.file);
-        const [script] = yield* NxWorkspace.decodeFile(Pyproject, support, { root, ...Pyproject.decoding }).pipe(
+        const [script] = yield* NxWorkspace.decodeFile(Pyproject.schema, support, { root }).pipe(
             Effect.map((table) => Record.keys(table.project?.scripts ?? {})),
             Effect.filterOrFail(Predicate.isTupleOf(1), (scripts) => NxError.of(Array.isReadonlyArrayNonEmpty(scripts) ? { _tag: 'Ambiguous', candidates: scripts } : { _tag: 'Missing', expected: '[project.scripts]' }, support)),
         );

@@ -535,12 +535,10 @@ internal static class ShaderCalls {
                     luminance = halftone.Encoding.Gamut.Luminance, cross_onset = halftone.CrossOnset, spot = halftone.Spot.Code, separation = halftone.Separation.Code,
                 }),
                 [halftone.Input, Table(halftone.Encoding, [.. halftone.Ink.Cons(halftone.Paper.ToSeq())])]),
-            glyphTiles: static (owner, tiles) => (((tiles.Atlas.Elements.Count - 1) / tiles.Atlas.Columns) + 1) switch {
-                var rows =>
-                    from atlasExtent in PixelExtent.Validated(int.CreateSaturating((long)tiles.Atlas.Columns * tiles.Atlas.Side), int.CreateSaturating((long)rows * tiles.Atlas.Side))
-                    let atlas = new PixelPass.Generated(atlasExtent, tiles.Atlas)
+            glyphTiles: static (owner, tiles) =>
                     from means in CellGrid.Fit(owner.Extent, tiles.Atlas.Cell, tiles.Atlas.Cell).Means(tiles.Input)
-                    from atlasMeans in new CellGrid(tiles.Atlas.Columns, rows).Means(atlas)
+                    let atlas = new PixelPass.Generated(tiles.Atlas.Extent, tiles.Atlas)
+                    from atlasMeans in new CellGrid(tiles.Atlas.Columns, tiles.Atlas.Extent.Height / tiles.Atlas.Side).Means(atlas)
                     from ranks in PixelExtent.Validated(tiles.Atlas.Elements.Count, 1)
                     select (Work)Kernel(
                         new PixelKernel<Glyph_tiles>(new Glyph_tiles {
@@ -551,7 +549,6 @@ internal static class ShaderCalls {
                             tiles.Input, atlas, means, new PixelPass.Kernel(new PixelKernel(typeof(KernelDispatch).Assembly, "glyph_ranks"), [atlasMeans], ranks),
                             Table(tiles.Encoding, tiles.Text, tiles.Background),
                         ]),
-            },
             depthMeters: static (_, depth) => Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = depth.Meters }), [depth.Distances]),
             unitNormals: static (_, normals) => new Work.Kernel(Parameters.NoArguments.Called(Named(normals)), [normals.Sums]),
             referenceScene: static (_, scene) => scene.Highlights switch {
@@ -611,7 +608,8 @@ internal static class ShaderCalls {
                 canvas: static (parameters, _) => Parameters.Of(parameters),
                 frosted: static (parameters, frosted) => Parameters.Of(new Surface_frosted_parameters { surface = parameters, octaves = frosted.Octaves.Parameters }),
                 tinyLens: static (parameters, _) => Parameters.Of(parameters)).Called(Named(surface, surface.Glass))),
-            glyphs: static (owner, glyphs) => new Work.Glyphs(glyphs, owner.Extent),
+            glyphs: static (owner, glyphs) => Fault.Unless(owner.Extent == glyphs.Extent, MetalReason.Mismatch, (owner.Extent, glyphs.Extent))
+                .Map<Work>(_ => new Work.Glyphs(glyphs)),
             noise: static (_, noise) => noise.Source.Parameters(noise.Time).Map<Work>(source => new Work.Kernel(
                 Parameters.Of(new rasm_metal_noise_parameters { source = source, frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise)))),
             stMap: static (_, stMap) => Mapped(Parameters.NoArguments, stMap.Map).Map<Work>(map =>

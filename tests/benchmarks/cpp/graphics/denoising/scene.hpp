@@ -18,8 +18,10 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "bench/oracle.hpp"
 #include "graphics/denoising/denoiser.h"
 #include "metal/compute.hpp"
 
@@ -98,24 +100,14 @@ auto fixture_of(const benchmark::State& state, rasm_metal_denoise_quality qualit
 auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_iteration) -> void;
 
 inline auto reported(benchmark::State& state, std::expected<void, std::string> outcome) -> std::expected<void, std::string> {
-    if (!outcome) {
-        state.SkipWithError(outcome.error());
-    }
+    verify_oracle(state, outcome.has_value(), outcome ? std::string_view{} : std::string_view{outcome.error()});
     return outcome;
 }
 
 auto run_fixture(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames, std::size_t per_iteration, std::invocable<Fixture&> auto body) -> void {
-    auto opened = fixture_of(state, quality, frames);
-    if (!opened) {
-        state.SkipWithError(opened.error());
-        return;
-    }
-    if (const auto result = body(*opened); !result && !state.skipped()) {
-        state.SkipWithError(result.error());
-    }
-    if (!state.skipped()) {
-        verify(state, *opened, per_iteration);
-    }
+    const auto measured =
+        fixture_of(state, quality, frames).and_then([&](Fixture&& fixture) { return body(fixture).transform([&] { state.skipped() ? void() : verify(state, fixture, per_iteration); }); });
+    verify_oracle(state, measured.has_value(), measured.error_or(""));
 }
 
 }

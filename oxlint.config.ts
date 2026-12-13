@@ -306,7 +306,7 @@ export default defineConfig({
 
     overrides: [
         {
-            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/{provider,browser-provider}.ts'],
+            files: ['**/*.config.ts', '**/server/main{,.worker}.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/{provider,browser-provider}.ts'],
             rules: { 'import/no-default-export': 'off' },
         },
         { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off', 'effecttsgo/prefer-effect-record': 'off' } },

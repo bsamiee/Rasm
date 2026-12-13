@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Aliases hide readers from searches and renames. Keep renames for reserved words, keys without valid binding names, keys dropped before a rest element, and imports with colliding names.
+Aliases hide readers from searches and renames. Keep renames for reserved words, keys without valid binding names, keys dropped before a rest element, and names shadowed at a reader. A local snapshot of an imported binding keeps the value it had when the snapshot was taken.
 
 Local copies of imported Effect members can use their module name where every reader can see that import.
 

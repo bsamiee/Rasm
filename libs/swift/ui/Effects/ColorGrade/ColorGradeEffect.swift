@@ -1,17 +1,29 @@
-internal import simd
-internal import Interface
 public import CoreGraphics
+internal import Interface
 public import ShadingLayout
 public import SwiftUI
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum ColorGradeEffect: InlineSurfaceEffect {
-    public enum ToneCurve: UInt32, CaseIterable, Sendable { case aces, pbrNeutral, reinhard, filmic, bt2390 }
+    public enum ToneCurve: UInt32, CaseIterable, Sendable {
+        case aces
+        case pbrNeutral
+        case reinhard
+        case filmic
+        case bt2390
+    }
 
-    public enum ThresholdMode: UInt32, CaseIterable, Sendable { case threshold, edgeContour }
+    public enum ThresholdMode: UInt32, CaseIterable, Sendable {
+        case threshold
+        case edgeContour
+    }
 
-    public enum Transfer: UInt32, CaseIterable, Sendable { case sRGB, linear }
+    public enum Transfer: UInt32, CaseIterable, Sendable {
+        case sRGB
+        case linear
+    }
 
     case wideGamut(gain: SIMD3<Float> = .one, gamma: CGFloat = 1, gamutCompress: CGFloat = 0.25)
     case cdlGrade(slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: CGFloat = 1)

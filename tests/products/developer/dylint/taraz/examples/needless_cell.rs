@@ -55,6 +55,12 @@ fn value_operations(start: u32) -> (u32, u32, u32) {
     (previous, taken, value.into_inner())
 }
 
+fn qualified(start: u32) -> u32 {
+    let value = Cell::new(start); //~ needless_cell
+    Cell::set(&value, start.strict_add(1));
+    Cell::into_inner(value)
+}
+
 fn nested_replacement(start: u32) -> (u32, u32) {
     let value = Cell::new(start);
     let replaced = value.replace(value.get().strict_add(1));
@@ -105,5 +111,5 @@ fn main() {
     added(&Cell::new(0), &items);
     returned(1);
     black_box((value_operations(1), nested_replacement(2), guarded(String::from("value")), borrow_result(), array_view([1, 2]), noncopy_value(String::from("owned"))));
-    black_box(shared_alias(&Cell::new(0)));
+    black_box((qualified(2), shared_alias(&Cell::new(0))));
 }

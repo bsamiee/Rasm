@@ -1,5 +1,5 @@
-internal import Rendering
 @unsafe @preconcurrency internal import Metal
+internal import Rendering
 internal import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,12 +22,14 @@ struct VisualShaderParameters {
         try RenderingError.require(output.device === graph.commandQueue.device && inputs.allSatisfy { input in input.device === output.device }, .sameDevice)
         try RenderingError.require(output.textureType == .type2D || output.textureType == .type2DArray, .textureType(output.textureType))
         try RenderingError.require(output.usage.isEmpty || output.usage.contains(.shaderWrite), .textureUsage(output.usage))
-        _ = try inputs.map { input throws(RenderingError) in try RenderingError.require(input.usage.isEmpty || input.usage.contains(.shaderRead), .textureUsage(input.usage)) }
+        switch inputs.first(where: { input in !input.usage.isEmpty && !input.usage.contains(.shaderRead) }) {
+        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+        case nil: ()
+        }
         try RenderingError.require(depth > 0 && depth <= output.arrayLength, .parameters)
-        let parameters = try graph.scratch.allocate(values.span).binding
-        let dispatch = ProceduralDispatch(
-            function, textures: [output] + inputs, buffers: [parameters], reads: inputs, writes: [output], grid: MTLSize(width: output.width, height: output.height, depth: depth))
-        try ProceduralDispatch.encode([dispatch], into: &graph)
+        let pass = EffectLibrary.pass(
+            function, textures: [output] + inputs, buffers: [.array(values)], grid: .threads(MTLSize(width: output.width, height: output.height, depth: depth)))
+        try EffectLibrary.encode([pass], into: &graph)
     }
 }
 

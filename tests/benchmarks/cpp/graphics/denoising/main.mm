@@ -39,9 +39,8 @@ auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto rasm::bench::register_benchmarks() -> void {
-    if (const auto device = test::metal::select_device(); device) {
-        record_gpu_context(*device);
-    }
+    const auto device = test::metal::select_device();
+    device ? record_gpu_context(*device) : void();
     const auto clock = std::ref(std::chrono::steady_clock::now);
     sized(*benchmark::RegisterBenchmark("denoising/execute/fast", denoising::execute, rasm_metal_denoise_quality_fast)->UseManualTime());
     sized(*benchmark::RegisterBenchmark("denoising/execute/balanced", denoising::execute, rasm_metal_denoise_quality_balanced)->UseManualTime());

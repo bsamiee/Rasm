@@ -1,12 +1,16 @@
-internal import simd
-internal import Interface
 public import CoreGraphics
+internal import Interface
 public import SwiftUI
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum MediaEffect: InlineSurfaceEffect {
-    public enum DitherMode: UInt32, CaseIterable, Sendable { case bayer4x4, interleavedGradientNoise, pcgWhiteNoise }
+    public enum DitherMode: UInt32, CaseIterable, Sendable {
+        case bayer4x4
+        case interleavedGradientNoise
+        case pcgWhiteNoise
+    }
 
     case grain(amount: CGFloat = 0.18, grainSize: CGFloat = 1.5, chromatic: CGFloat = 0.25, seed: UInt32 = 1, animated: Bool = true)
     case damage(gateWeave: CGFloat = 1.5, flicker: CGFloat = 0.1, scratches: CGFloat = 0.3, seed: UInt32 = 7)

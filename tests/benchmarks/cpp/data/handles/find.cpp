@@ -1,6 +1,6 @@
 #include <benchmark/state.h>
-#include <benchmark/utils.h>
 #include <benchmark/types.h>
+#include <benchmark/utils.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -50,7 +50,6 @@ auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>&
     state.SetComplexityN(state.range(0));
 }
 
-
 [[gnu::aligned(128)]] auto find_stale(benchmark::State& state) -> void {
     const auto percent = static_cast<std::size_t>(state.range(0));
     auto lcg = lcg_of(fixed_count ^ percent);
@@ -75,7 +74,8 @@ auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>&
     Cache_evictor evictor{};
     evictor.evict();
     const std::uint64_t last = measure_batch(
-        state, static_cast<benchmark::IterationCount>(batch),
+        state,
+        static_cast<benchmark::IterationCount>(batch),
         [&view] {
             benchmark::DoNotOptimize(view);
             return std::ranges::fold_left(view, std::uint64_t{0U}, [](std::uint64_t sum, const Pooled& cold) noexcept { return sum + sum_found(*cold.pool, cold.handles); });

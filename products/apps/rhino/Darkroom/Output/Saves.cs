@@ -3,6 +3,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance;
 using Darkroom.Catalog;
 using Darkroom.Chain;
 using Darkroom.Queue;
@@ -82,15 +83,15 @@ internal sealed partial class SavedChannel {
     // --- [IDENTITIES]
 
     public Fin<Seq<IdentitySource>> Identified(RhinoDoc doc, SaveSource source, PixelFrame ids)
-        => Sources.Traverse(sources => source.Placed(ids).Map(placed => Present(placed) switch {
-            var present => toSeq(sources(doc).Filter(owner => present.Contains(owner.Id)).Fold(Map<ushort, IdentitySource>(), static (held, owner) =>
+        => Sources.Traverse(sources => source.Cropped(ids).Map(crop => Present(crop.Pixels.Span) switch {
+            var present => toSeq(sources(doc).Filter(owner => present[owner.Id]).Fold(Map<ushort, IdentitySource>(), static (held, owner) =>
                 held.AddOrUpdate(owner.Id, same => same with { Name = Conversions.Present(string.Join(", ", same.Name.ToSeq() + owner.Name.ToSeq())) }, owner)).Values).Strict(),
         })).As().Map(static found => found.IfNone([]));
 
-    private static HashSet<ushort> Present(PixelFrame ids) {
-        HashSet<ushort> present = [];
-        foreach (Vector4 pixel in ids.View.Span)
-            present = present.TryAdd((ushort)pixel.X);
+    private static bool[] Present(ReadOnlySpan2D<Vector4> ids) {
+        bool[] present = new bool[ushort.MaxValue + 1];
+        foreach (ref readonly Vector4 pixel in ids)
+            present[(ushort)pixel.X] = true;
         return present;
     }
 }
@@ -100,21 +101,19 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
     // --- [FRAMES]
 
     public IO<PixelFrame> Linear
-        => from read in Read(RenderWindow.StandardChannels.RGBA)
-        from straight in PassEncoder.Rendered(new PixelPass.Positional(new PixelPass.Data(new ImageSource.Frame(read)), new PositionalOperation.Unpremultiply()), read.Size)
-        from placed in IO.lift(Placed(straight))
-        select placed;
+        => Read(RenderWindow.StandardChannels.RGBA).Bind(read => Rendered(new PixelPass.Positional(new PixelPass.Data(new ImageSource.Frame(read)), new PositionalOperation.Unpremultiply())));
 
     public IO<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Formed(OutputDepth depth)
         => depth.Levels.IsSome
             ? (from bitmap in use(Products.Of(Rendering.GetBitmap))
                from padded in IO.lift(Padded(bitmap.Width, bitmap.Height))
-               from extent in IO.lift(PixelExtent.Validated(Window.Width, Window.Height))
+               let window = Window
+               from extent in IO.lift(PixelExtent.Validated(window.Width, window.Height))
                from read in IO.lift(() => {
-                   using Bitmap pixels = bitmap.Clone(new Rectangle(Window.X + Frame.Pad.Width, Window.Y + Frame.Pad.Height, Window.Width, Window.Height), PixelFormat.Format32bppArgb);
+                   using Bitmap pixels = bitmap.Clone(new Rectangle(window.X + Frame.Pad.Width, window.Y + Frame.Pad.Height, window.Width, window.Height), PixelFormat.Format32bppArgb);
                    BitmapData data = pixels.LockBits(new(0, 0, pixels.Width, pixels.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                    try {
-                       return PixelFrame.From(data.Scan0, data.Stride, Window.Location, extent, Frame.Frame, PixelLayout.Bgra32);
+                       return PixelFrame.From(data.Scan0, data.Stride, window.Location, extent, Frame.Frame, PixelLayout.Bgra32);
                    } finally {
                        pixels.UnlockBits(data);
                    }
@@ -132,9 +131,8 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
         select frames;
 
     public IO<PixelFrame> Rendered(PixelPass pass)
-        => from frame in pass is PixelPass.Data { Source: ImageSource.Frame held } ? IO.pure(held.Data) : PassEncoder.Rendered(pass, Frame.Padded)
-        from placed in IO.lift(Placed(frame))
-        select placed;
+        => (pass is PixelPass.Data { Source: ImageSource.Frame held } ? IO.pure(held.Data) : PassEncoder.Rendered(pass, Frame.Padded))
+            .Bind(frame => IO.lift(Cropped(frame).Map(crop => new PixelFrame(crop.Origin, crop.Size, Frame.Frame, block => crop.Pixels.Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(block))))));
 
     // --- [SCENES]
 
@@ -161,10 +159,10 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
 
     private Rectangle Window => Region.Map(region => region.Pixels(Frame.Frame)).IfNone(Frame.DataWindow);
 
-    public Fin<PixelFrame> Placed(PixelFrame padded)
+    public Fin<(System.Drawing.Point Origin, PixelExtent Size, ReadOnlyMemory2D<Vector4> Pixels)> Cropped(PixelFrame padded)
         => Window switch {
-            var window => PixelExtent.Validated(window.Width, window.Height).Map(extent => new PixelFrame(window.Location, extent, Frame.Frame, block =>
-                padded.View.Slice(window.Y + Frame.Pad.Height, window.X + Frame.Pad.Width, extent.Height, extent.Width).Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))),
+            var window => PixelExtent.Validated(window.Width, window.Height).Map(extent =>
+                (window.Location, extent, padded.View.Slice(window.Y + Frame.Pad.Height, window.X + Frame.Pad.Width, extent.Height, extent.Width))),
         };
 
     private IO<PixelFrame> Read(RenderWindow.StandardChannels channel)

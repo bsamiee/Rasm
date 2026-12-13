@@ -1,10 +1,6 @@
 import { Nodes } from '#/ast/nodes';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const INVOKERS = new Set(['apply', 'call']);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noImmediatelyInvokedFunction = Rule.make(import.meta.url, {
@@ -12,10 +8,18 @@ const noImmediatelyInvokedFunction = Rule.make(import.meta.url, {
     description: 'Report a function called where it is written',
     messages: { invoked: 'The function runs where it is written, bind its steps in the enclosing body' },
     check: {
-        CallExpression: (node) => {
-            const callee = Nodes.unwrap(node.callee);
-            const invoked = callee.type === 'MemberExpression' && INVOKERS.has(Nodes.key(callee) ?? '') ? Nodes.unwrap(callee.object) : callee;
-            return Nodes.isCallable(invoked) && !invoked.generator ? [{ node, messageId: 'invoked' }] : [];
+        CallExpression: (node, { sourceCode }) => {
+            const called = Nodes.unwrap(node.callee);
+            const body = Nodes.isCallable(called) && !called.async && !called.generator ? called.body : undefined;
+            const scoped =
+                body !== undefined &&
+                Nodes.has(sourceCode, body, {
+                    matches: (local) =>
+                        (local.type === 'VariableDeclaration' && (local.kind === 'using' || local.kind === 'await using')) ||
+                        (called.type === 'FunctionExpression' && (local.type === 'ThisExpression' || (local.type === 'Identifier' && local.name === 'arguments') || (local.type === 'MetaProperty' && local.meta.name === 'new'))),
+                    enters: (child) => !Nodes.isCallable(child) || child.type === 'ArrowFunctionExpression',
+                });
+            return body !== undefined && !scoped ? [{ node, messageId: 'invoked' }] : [];
         },
     },
 });

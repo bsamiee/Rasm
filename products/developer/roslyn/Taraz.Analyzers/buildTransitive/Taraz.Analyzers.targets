@@ -7,6 +7,6 @@
 
     <ItemGroup Label="Banned Symbols">
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Library.txt" Condition="'$(OutputType)' == 'Library'" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Library.txt" Condition="'$(OutputType)' == 'Library' and ('$(TargetExt)' == '' or '$(TargetExt)' == '.dll')" />
     </ItemGroup>
 </Project>

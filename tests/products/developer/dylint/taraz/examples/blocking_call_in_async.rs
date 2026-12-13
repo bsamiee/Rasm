@@ -5,6 +5,7 @@ use core::hint::black_box;
 use core::time::Duration;
 use std::fs::File;
 use std::io::{self, BufRead as _, BufReader, Read as _};
+use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -72,6 +73,17 @@ async fn in_memory() -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+async fn copied_in_memory(mut reader: &[u8], mut writer: &mut [u8]) -> io::Result<(String, u64)> {
+    Ok((io::read_to_string(reader)?, io::copy(&mut reader, &mut writer)?))
+}
+
+async fn copied_to_file(mut reader: &[u8], writer: &mut File) -> io::Result<u64> { io::copy(&mut reader, writer) } //~ blocking_call_in_async
+
+async fn addresses(host: (&str, u16), fixed: std::net::SocketAddr) -> io::Result<usize> {
+    let remote = host.to_socket_addrs()?; //~ blocking_call_in_async
+    Ok(remote.count().strict_add(fixed.to_socket_addrs()?.count()))
+}
+
 fn size(path: &Path) -> io::Result<u64> { Ok(fs_err::metadata(path)?.len()) }
 
 async fn drained(received: std::sync::mpsc::Receiver<u8>) -> usize { received.iter().count() }
@@ -136,10 +148,12 @@ async fn main() {
     ));
     let (_, received) = std::sync::mpsc::channel::<u8>();
     let mut memory = Memory { bytes: io::Cursor::new(Vec::new()), marker: core::marker::PhantomData };
+    black_box(&copied_in_memory(b"ink", &mut [0; 3]).await);
     rayon_offloaded().await;
     parallel_callback().await;
     black_box(&(
         native_read(path).await,
+        addresses(("localhost", 80), std::net::SocketAddr::from(([127, 0, 0, 1], 80))).await,
         metadata_file(&mut memory).await,
         prepared(&received).await,
         timed_received(&received).await,
@@ -148,7 +162,7 @@ async fn main() {
         spawned_frame().await,
         async {
             let mut file = File::open(path)?;
-            Ok::<_, io::Error>((qualified_read(&mut file).await?, capabilities(&file).await, buffered_lines(BufReader::new(file)).await))
+            Ok::<_, io::Error>((qualified_read(&mut file).await?, capabilities(&file).await, copied_to_file(b"ink", &mut file).await, buffered_lines(BufReader::new(file)).await))
         }
         .await,
     ));

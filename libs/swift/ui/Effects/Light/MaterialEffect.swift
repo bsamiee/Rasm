@@ -22,11 +22,23 @@ public struct MaterialEffect: InlineSurfaceEffect {
         case patterned(courses: [Course])
     }
 
-    public enum Machining: UInt8, Equatable, Sendable { case linear, circular, crossed }
+    public enum Machining: UInt8, Equatable, Sendable {
+        case linear
+        case circular
+        case crossed
+    }
 
-    public enum Output: UInt8, Equatable, Sendable { case litColor, surfaceProperties, normal, baseColor }
+    public enum Output: UInt8, Equatable, Sendable {
+        case litColor
+        case surfaceProperties
+        case normal
+        case baseColor
+    }
 
-    public enum Geometry: Float, Equatable, Sendable { case height, normal }
+    public enum Geometry: Float, Equatable, Sendable {
+        case height
+        case normal
+    }
 
     public enum LiquidShape: Equatable, Sendable {
         case alphaMask

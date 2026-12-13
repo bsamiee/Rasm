@@ -13,6 +13,7 @@ using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Render.Settings;
 using Rhino;
+using Rhino.Render;
 
 namespace Darkroom.Output;
 
@@ -95,33 +96,21 @@ internal sealed partial class TargetFile {
     // --- [WRITES]
 
     private static Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, OutputWrite, IO<Unit>> Encoded(Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, IO<ImageFile>> still)
-        => (doc, source, target, metadata, output) =>
-            from file in still(doc, source, target, metadata)
-            from written in output.Encoded(stream => file.Write(metadata, stream))
-            select written;
+        => (doc, source, target, metadata, output) => still(doc, source, target, metadata).Bind(file => output.Encoded(stream => file.Write(metadata, stream)));
 
     private static IO<Unit> Windowed(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputWrite output)
         => output.Switch((source.Rendering, target.Alpha),
-            published: static (held, path) => PublishedWindow(held.Rendering, held.Alpha, path),
-            staged: static (held, path) =>
-                from free in IO.lift(() => Fault.Unless(!Path.Exists(path.Path), RhinoReason.Taken, (string)path.Path))
-                from saved in IO.lift(() => held.Rendering.SaveRenderImageAs(path.Path, held.Alpha))
-                select unit);
+            published: static (held, path) =>
+                IO.lift(() => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}{Path.GetExtension(path.Path)}")).Bind(scratch =>
+                    (SaveWindow(held.Rendering, held.Alpha, scratch) >> path.Encoded(stream =>
+                        use(() => File.OpenRead(scratch)).Bind(read => IO.liftAsync(env => read.CopyToAsync(stream, env.Token).ToUnit())).Bracket()))
+                    .Finally(IO.lift(() => File.Delete(scratch)))),
+            staged: static (held, path) => SaveWindow(held.Rendering, held.Alpha, path.Path));
 
-    private static IO<Unit> PublishedWindow(Rhino.Render.RenderWindow window, bool alpha, OutputWrite.Published output)
-        => from scratch in IO.lift(() => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}{Path.GetExtension(output.Path)}"))
-        from published in (from saved in IO.lift(() => window.SaveRenderImageAs(scratch, alpha))
-                           from written in output.Encoded(stream => CopyWindow(scratch, stream))
-                           select written).Finally(IO.lift(() => File.Delete(scratch)))
-        select published;
-
-    private static IO<Unit> CopyWindow(string scratch, FileStream target)
-        => IO.liftAsync(async environment => {
-            FileStream source = File.OpenRead(scratch);
-            await using (source.ConfigureAwait(false))
-                await source.CopyToAsync(target, environment.Token).ConfigureAwait(false);
-            return unit;
-        });
+    private static IO<Unit> SaveWindow(RenderWindow window, bool alpha, string path)
+        => IO.lift(() => Fault.Unless(!Path.Exists(path), RhinoReason.Taken, path))
+            >> IO.lift(() => window.SaveRenderImageAs(path, alpha))
+            >> IO.lift(() => Fault.Unless(new FileInfo(path) is { Exists: true, Length: > 0 }, RhinoReason.Unwritable, path));
 
     // --- [LAYERS]
 
@@ -141,10 +130,11 @@ internal sealed partial class TargetFile {
 
     private static Fin<Seq<ExrLayer<PixelPass>>> Layers(RhinoDoc doc, SaveSource source, LayerReader reader, SavedChannel channel, PixelFrame frame)
         => from identities in channel.Identified(doc, source, frame)
+        let plane = channel.Plane(frame)
         let named = Named(identities).Map(matte => (Name: $"{channel.Key}.{matte.Name}", matte.Colors))
         let mattes = named.IsEmpty ? named : (Name: channel.Key.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
-        from painted in mattes.Traverse(matte => ImageFile.Matte(channel.Plane(frame), matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba))).As()
-        select channel.Layers(channel.PartName, channel.Plane(frame), reader, source.Scene.Camera) + painted;
+        from painted in mattes.Traverse(matte => ImageFile.Matte(plane, matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba))).As()
+        select channel.Layers(channel.PartName, plane, reader, source.Scene.Camera) + painted;
 
     private static IO<ImageFile> Document(RhinoDoc doc, SaveSource source, OutputTarget target)
         => from beauty in source.Formed(target.ColorDepth)
@@ -160,8 +150,9 @@ internal sealed partial class TargetFile {
         => channel.Sources.IsNone
             ? source.Rendered(channel.Plane(frame)).Map(DocumentLayer (plane) => new DocumentLayer.Raster(channel.PartName, plane, BlendingMode.Normal, 1f, Visible: false))
             : from identities in IO.lift(channel.Identified(doc, source, frame))
+              let plane = channel.Plane(frame)
               from mattes in Named(identities).TraverseM(named =>
-                  from matte in IO.lift(ImageFile.Matte(channel.Plane(frame), named.Colors))
+                  from matte in IO.lift(ImageFile.Matte(plane, named.Colors))
                   from painted in source.Rendered(encoding.IsSome ? matte : new PixelPass.Point(matte, ChainScene.Working.To(ChainScene.Display.Encoding)))
                   select (DocumentLayer)new DocumentLayer.Raster(named.Name, painted, BlendingMode.Normal, 1f, Visible: true)).As()
               select (DocumentLayer)new DocumentLayer.Folder(channel.PartName, None, 1f, Visible: true, Open: false, mattes);
@@ -188,7 +179,7 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
 
     private static readonly DictionaryCodec<OutputCapture> s_codec = ArchivableDictionaries.Json<OutputCapture>(nameof(OutputCapture), 7);
 
-    public static OutputCapture Empty { get; } = new([OutputTarget.Default], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
+    public static OutputCapture Default { get; } = new([OutputTarget.Default], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
 
     // --- [NAMES]
 
@@ -205,7 +196,7 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
     // --- [ARCHIVES]
 
     public static IO<OutputCapture> Read(RhinoDoc doc)
-        => ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static stored => stored.IfNone(Empty));
+        => ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static stored => stored.IfNone(Default));
 
     public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSource.Dictionary(doc), s_codec, this);
 }

@@ -2,13 +2,17 @@ import type { ESTree, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
+import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ARMED = { Array: ['match'], Option: ['andThen', 'flatMap', 'map', 'match', 'tap'], UndefinedOr: ['map', 'match'] };
-const MATCHES = { Array: ['match'], Option: ['match'], UndefinedOr: ['match'] };
-const EMPTY = ['onNone', 'onUndefined', 'onEmpty'];
+const EMPTY = new Map([
+    ['Array', 'onEmpty'],
+    ['Option', 'onNone'],
+    ['UndefinedOr', 'onUndefined'],
+]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,16 +33,16 @@ const preferIfStatement = Rule.make(import.meta.url, {
         Program: (_, { sourceCode }) => [
             Members.uses(sourceCode, ARMED).flatMap((member) => {
                 const step = Pipes.applied(sourceCode, member);
-                const empty = EMPTY.values()
-                    .map((name) => Nodes.property(step?.rest[0], name))
-                    .find((arm) => arm !== undefined);
-                const isVoid = Members.is(sourceCode, empty, { Function: ['constVoid'] }) || (Nodes.isCallable(empty) && empty.body?.type === 'BlockStatement' && empty.body.body.length === 0);
-                const isUndefined = Members.is(sourceCode, empty, { Function: ['constUndefined'] }) || Nodes.isUndefined(Nodes.returned(empty));
-                return step !== undefined && (isVoid || (isDropped(sourceCode, step.node) && (isUndefined || !Members.is(sourceCode, member, MATCHES)))) ? [{ node: step.node, messageId: 'statement' }] : [];
+                const declared = Members.of(sourceCode, member);
+                const absent = declared?.name === 'match' ? EMPTY.get(declared.module) : undefined;
+                const empty = absent === undefined ? undefined : Scopes.property(sourceCode, step?.rest[0], absent);
+                const returned = Nodes.returned(empty);
+                const isEmpty = Members.is(sourceCode, empty, { Function: ['constUndefined', 'constVoid'] }) || (Nodes.isCallable(empty) && empty.body?.type === 'BlockStatement' && empty.body.body.length === 0) || (returned !== undefined && Scopes.isGlobal(sourceCode, returned, 'undefined'));
+                return step !== undefined && isDropped(sourceCode, step.node) && (isEmpty || absent === undefined) ? [{ node: step.node, messageId: 'statement' }] : [];
             }),
             Members.uses(sourceCode, { Function: ['constVoid'] }).flatMap(({ parent }) => {
                 const call = parent?.type === 'ConditionalExpression' ? Nodes.call(parent) : undefined;
-                return call === undefined ? [] : [{ node: call, messageId: 'statement' }];
+                return call !== undefined && isDropped(sourceCode, call) ? [{ node: call, messageId: 'statement' }] : [];
             }),
         ],
     },

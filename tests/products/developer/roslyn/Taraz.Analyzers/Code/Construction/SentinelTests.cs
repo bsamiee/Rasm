@@ -56,6 +56,7 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
                 internal static Entry Fallen(Option<Guid> key) => {|#8:new(key.IfNone(() => Guid.Empty))|};
                 internal static Entry Present(Guid key) => new(key);
                 internal static CountEntry Zero() => new(default);
+                internal static CountEntry EarliestYear() => new(DateTime.MinValue.Year);
                 internal static NumericEntry Ordinary() => new(Unsettled);
                 internal static ConvertedEntry Converted() => new(Guid.Empty);
                 internal static Entry Reassigned() {

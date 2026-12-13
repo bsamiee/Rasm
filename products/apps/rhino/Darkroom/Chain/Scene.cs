@@ -20,7 +20,7 @@ internal sealed record ChainScene {
 
     // --- [STATE]
 
-    public static ChainScene Empty { get; } = new();
+    public static ChainScene Default { get; } = new();
 
     public static ColorEncoding Working { get; } = new(Gamut.StandardRgb, new Transfer.Linear());
 
@@ -42,15 +42,15 @@ internal sealed record ChainScene {
 
     public static IO<ChainScene> Sourced(RhinoDoc doc, PixelExtent extent, Option<Duration> time)
         => (from source in use(() => new Rhino.Render.RenderSourceView(doc))
-         from view in use(Products.Of(source.GetViewInfo))
-         from meters in IO.lift(() => Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())
-         from viewport in use(() => new ViewportInfo(view.Viewport) { FrustumAspect = (double)extent.Width / extent.Height })
-         from sun in use(() => doc.Lights.Sun)
-         from scene in IO.lift((Viewed(view, viewport, meters, extent), Lit(doc, sun.Enabled ? Some(-sun.Vector) : None, meters)).Apply((camera, lights) => new ChainScene {
-             Camera = Some(camera), Lights = Some(lights), Meters = Some((float)meters), Time = time,
-             FocalLength = viewport.IsParallelProjection ? None : Some(Length.FromMillimeters(viewport.Camera35mmLensLength)),
-         }).As())
-         select scene).Bracket();
+            from view in use(Products.Of(source.GetViewInfo))
+            from meters in IO.lift(() => Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())
+            from viewport in use(() => new ViewportInfo(view.Viewport) { FrustumAspect = (double)extent.Width / extent.Height })
+            from sun in use(() => doc.Lights.Sun)
+            from scene in IO.lift((Viewed(view, viewport, meters, extent), Lit(doc, sun.Enabled ? Some(-sun.Vector) : None, meters)).Apply((camera, lights) => new ChainScene {
+                Camera = Some(camera), Lights = Some(lights), Meters = Some((float)meters), Time = time,
+                FocalLength = viewport.IsParallelProjection ? None : Some(Length.FromMillimeters(viewport.Camera35mmLensLength)),
+            }).As())
+            select scene).Bracket();
 
     private static Fin<Camera> Viewed(ViewInfo view, ViewportInfo viewport, double meters, PixelExtent extent)
         => (Pose(viewport.GetXform(CoordinateSystem.Camera, CoordinateSystem.World), meters), Window(viewport, meters))

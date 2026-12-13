@@ -35,7 +35,7 @@
             <Output TaskParameter="TargetOutputs" ItemName="_PlugInBody" />
         </MSBuild>
         <ItemGroup>
-            <Reference Include="@(_PlugInBody->'%(Filename)')" HintPath="%(_PlugInBody.FullPath)" ExternallyResolved="true" Private="true" />
+            <Reference Include="@(_PlugInBody->'%(Filename)')" HintPath="%(_PlugInBody.FullPath)" Private="true" />
         </ItemGroup>
     </Target>
 </Project>

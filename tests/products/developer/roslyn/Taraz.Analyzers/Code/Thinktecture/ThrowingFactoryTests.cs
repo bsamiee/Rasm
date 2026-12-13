@@ -127,7 +127,7 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
 
     [Fact]
     public Task IgnoresCreateOnCallerDataWithoutALanguageExtReference() => VerifyAsync(new() {
-        Thinktecture = true,
+        Generators = AdditionalMetadataReferences.Generators,
         PackageReferences = AdditionalMetadataReferences.Without("LanguageExt.Core.dll"),
         TestCode = """
             using Thinktecture;

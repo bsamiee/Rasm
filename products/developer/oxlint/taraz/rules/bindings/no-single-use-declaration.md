@@ -23,4 +23,4 @@ export const a = (size: { readonly width: number }) => size.width * 2 + 'x';
 
 ## [04]-[FIX]
 
-Editors offer a suggestion that moves a value declaration into its reader. Functions and types move by hand.
+Editors can move a plain literal into its reader. When moving a computed value, check its timing, scope, and contextual type.

@@ -2,16 +2,15 @@ use core::{iter, mem};
 
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
-use clippy_utils::{expr_or_init, fn_def_id, get_parent_expr, is_expr_temporary_value};
+use clippy_utils::{expr_or_init, fn_def_id, is_expr_temporary_value};
 use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, HirId, LetStmt, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
-use rustc_middle::ty::adjustment::{Adjust, Adjustment};
 use rustc_span::{Span, sym};
 
-use crate::{emit, expanded_externally, impl_owner, path, paths, resolve, signature};
+use crate::{Access, access, emit, expanded_externally, impl_owner, path, paths, resolve, signature};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -23,7 +22,6 @@ pub(crate) struct Pass {
     tracking: FxHashSet<DefId>,
     spawns: FxHashSet<DefId>,
     detach_all: FxHashSet<DefId>,
-    observations: FxHashSet<DefId>,
     unowned: FxIndexMap<HirId, (Span, (DefId, &'static str))>,
 }
 
@@ -44,7 +42,6 @@ impl Pass {
                 &["tokio::task::spawn", "tokio::task::spawn_local", "tokio::runtime::Runtime::spawn", "tokio::runtime::Handle::spawn", "tokio::task::LocalSet::spawn_local"],
             ),
             detach_all: paths(tcx, PathNS::Value, &["tokio::task::JoinSet::detach_all"]),
-            observations: paths(tcx, PathNS::Value, &["tokio::task::JoinHandle::id", "tokio::task::JoinHandle::is_finished", "std::thread::JoinHandle::is_finished"]),
             unowned: FxIndexMap::default(),
         }
     }
@@ -102,10 +99,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         if let Some(binding) = expr.res_local_id()
             && self.unowned.contains_key(&binding)
-            && !get_parent_expr(cx, expr)
-                .and_then(|parent| if matches!(parent.kind, ExprKind::AddrOf(..)) { get_parent_expr(cx, parent) } else { Some(parent) })
-                .and_then(|parent| fn_def_id(cx, parent))
-                .is_some_and(|method| self.observations.contains(&method))
+            && matches!(access(cx, expr), Access::Moved | Access::Mutated | Access::Assigned(_))
         {
             _ = self.unowned.swap_remove(&binding);
         }
@@ -118,12 +112,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         {
             Self::report(cx, handle, expr.hir_id, expr.span);
         }
-        if let ExprKind::MethodCall(_, receiver, ..) = expr.kind
-            && matches!(cx.typeck_results().expr_adjustments(receiver), [.., Adjustment { kind: Adjust::Borrow(_), .. }])
-            && let Some(handle) = self.detached(cx, receiver)
-            && is_expr_temporary_value(cx, receiver)
+        if matches!(expr.kind, ExprKind::Call(..) | ExprKind::MethodCall(..))
+            && let Some(handle) = self.detached(cx, expr)
+            && is_expr_temporary_value(cx, expr)
+            && matches!(access(cx, expr), Access::Borrowed)
         {
-            Self::report(cx, handle, receiver.hir_id, receiver.span.source_callsite());
+            Self::report(cx, handle, expr.hir_id, expr.span.source_callsite());
         }
         if let Some(set) = fn_def_id(cx, expr).filter(|called| self.detach_all.contains(called)).and_then(|called| impl_owner(cx.tcx, called).opt_def_id()) {
             let span = match expr.kind {

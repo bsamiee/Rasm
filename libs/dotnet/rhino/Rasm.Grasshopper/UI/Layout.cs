@@ -263,10 +263,10 @@ public static class Placements {
                 }))).Strict();
             AdjacencyGraph<Guid, SEquatableEdge<Guid>> linked = rules.Bind(static rule => toSeq(rule.Linked.Window(2, static pair => new SEquatableEdge<Guid>(pair[0], pair[1])))).ToAdjacencyGraph();
             linked.AddVertexRange(Rows.Map(static row => row.InstanceId));
-            IOrderedEnumerable<IDocumentObject> ordered = Rows.OrderBy(row => Axis.Coordinate(row.Attributes.Pivot));
+            HashMap<Guid, (float Coordinate, int Order)> ranks = toHashMap(Rows.Map((row, index) => (row.InstanceId, (Axis.Coordinate(row.Attributes.Pivot), index))));
             HashMap<Guid, double> strengths = toHashMap(
                 from component in toSeq(linked.CondensateWeaklyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>().Vertices)
-                let anchor = ordered.First(row => component.ContainsVertex(row.InstanceId)).InstanceId
+                let anchor = component.Vertices.MinBy(vertex => ranks[vertex])
                 from vertex in toSeq(component.Vertices)
                 select (vertex, vertex == anchor ? Strength.Medium : Strength.Weak / component.VertexCount));
             Solver solver = new();

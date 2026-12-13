@@ -15,7 +15,7 @@
 
 ## [02]-[REFUSES]
 
-`Option` converts to a nullable through `ValueUnsafe` for a reference element and `ToNullable` for a value element. `Match`, `Case` casts, and `IsSome` or `IsNone` conditionals restate the conversion, and `ValueUnsafe` on a value element returns `default` for `None`.
+`Option` converts to a nullable through `ValueUnsafe` for a reference element and `ToNullable` for a value element. An identity match, `Case` cast, or `IsSome` conditional can restate the conversion. A match that projects the value keeps its handler. Choose a fallback explicitly when `None` must yield a nonnullable value.
 
 ## [03]-[MESSAGE]
 

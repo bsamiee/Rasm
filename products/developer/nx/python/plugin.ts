@@ -521,7 +521,7 @@ const plugin = Plugin({
                                                         ...(environmentPath !== undefined && { cacheDir: posix.join(environmentPath, '.pytest_cache') }),
                                                         ...(timeoutPlugin && { timeoutPlugin }),
                                                         env: task.entry.env,
-                                                        outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks', member.name),
+                                                        outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join('.artifacts/pytest-benchmark', member.name),
                                                         ...committed,
                                                         suite: member.name,
                                                     },

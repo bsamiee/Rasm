@@ -303,7 +303,9 @@ TEST_CASE("Null error and denoiser handles can be released and null error has no
 
 TEST_CASE("Error containment translates exceptions and transfers only fresh UTF-8 messages", "[abi]") {
     const auto [operation, expected, message] = GENERATE(table<std::expected<void, graphics::denoising::Failure> (*)(), rasm_metal_status, std::string_view>({
-        {+[] [[noreturn]] () -> std::expected<void, graphics::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }, rasm_metal_status_out_of_memory, "out of memory"},
+        {+[] [[noreturn]] () -> std::expected<void, graphics::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); },
+            rasm_metal_status_out_of_memory,
+            "out of memory"},
         {+[] [[noreturn]] () -> std::expected<void, graphics::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"filter ∆ failed"})); },
             rasm_metal_status_failed,
             "filter ∆ failed"},

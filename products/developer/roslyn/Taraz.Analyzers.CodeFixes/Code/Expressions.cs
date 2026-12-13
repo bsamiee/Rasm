@@ -13,7 +13,7 @@ namespace Taraz.Analyzers.CodeFixes.Code;
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(ExpressionsCodeFix))]
 public sealed class ExpressionsCodeFix() : RuleCodeFix(
-    new Fix(Descriptors.EscapeCharacter, static (_, _) => @"Write `\e`", static async (document, diagnostics, cancellation) => {
+    new Fix(Descriptors.s_escapeCharacter, static (_, _) => @"Write `\e`", static async (document, diagnostics, cancellation) => {
         SourceText text = await document.GetTextAsync(cancellation).ConfigureAwait(false);
         SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
         SemanticModel model = (await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
@@ -22,11 +22,11 @@ public sealed class ExpressionsCodeFix() : RuleCodeFix(
             var value => new TextChange(value, model.GetTypeInfo(Site(root, diagnostic.Location), cancellation).Type?.SpecialType is SpecialType.System_String ? "\"\\e\"" : @"'\e'"),
         })));
     }),
-    new Fix(Descriptors.TrailingComma, static (_, _) => "Place the trailing comma the list's lines call for", static async (document, diagnostics, cancellation) =>
+    new Fix(Descriptors.s_trailingComma, static (_, _) => "Place the trailing comma the list's lines call for", static async (document, diagnostics, cancellation) =>
         document.WithText((await document.GetTextAsync(cancellation).ConfigureAwait(false))
             .WithChanges(diagnostics.Select(static diagnostic => new TextChange(diagnostic.Location.SourceSpan, diagnostic.Location.SourceSpan.IsEmpty ? "," : ""))))),
-    new Fix(Descriptors.QueryBind, static (site, _) => FormattableString.Invariant($"Write `{((QueryExpressionSyntax)site).FromClause.Expression}` with one continuation"), Edited(Bound)),
-    new Fix(Descriptors.FoldedSum, static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!.Expression}` as `Sum`"), Edited(Summed))) {
+    new Fix(Descriptors.s_queryBind, static (site, _) => FormattableString.Invariant($"Write `{((QueryExpressionSyntax)site).FromClause.Expression}` with one continuation"), Edited(Bound)),
+    new Fix(Descriptors.s_foldedSum, static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!.Expression}` as `Sum`"), Edited(Summed))) {
 
     // --- [QUERIES]
 
@@ -54,7 +54,7 @@ public sealed class ExpressionsCodeFix() : RuleCodeFix(
             SyntaxTriviaList Between(int start, int end) => Following(current.DescendantTrivia(TextSpan.FromBounds(start, end)));
             SyntaxTriviaList leading = Between(first.Expression.Span.End, next.SpanStart);
             ExpressionSyntax step = next.WithoutLeadingTrivia().WithTrailingTrivia(Between(next.Span.End, current.Span.End));
-            return Invoked(Access(Parenthesized(first.Expression.WithoutTrivia()), Identifier(generator, diagnostic.Properties[nameof(Descriptors.QueryBind)]!)),
+            return Invoked(Access(Parenthesized(first.Expression.WithoutTrivia()), Identifier(generator, diagnostic.Properties[nameof(Descriptors.s_queryBind)]!)),
                     [forwarded ? step.WithLeadingTrivia(leading) : SyntaxFactory.SimpleLambdaExpression(default, captures ? default : SyntaxFactory.TokenList(Punctuation(SyntaxKind.StaticKeyword)),
                         SyntaxFactory.Parameter(reads ? first.Identifier.WithoutTrivia() : SyntaxFactory.Identifier("_").WithoutTrivia()), Punctuation(SyntaxKind.EqualsGreaterThanToken).WithTrailingTrivia(leading), block: null, step)])
                 .WithLeadingTrivia(current.GetLeadingTrivia().Concat(Relocated(current.DescendantTrivia(TextSpan.FromBounds(current.SpanStart, first.Expression.SpanStart)))))
@@ -64,16 +64,13 @@ public sealed class ExpressionsCodeFix() : RuleCodeFix(
 
     // --- [FOLDS]
 
-    private static void Summed(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!, (current, generator) =>
+    private static void Summed(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken _)
+        => Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!, (current, generator) =>
             (current, editor.OriginalRoot.FindNode(diagnostic.AdditionalLocations[0].SourceSpan, getInnermostNodeForTie: true), editor.OriginalRoot.FindToken(diagnostic.AdditionalLocations[1].SourceSpan.Start)) is
                 (InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, ExpressionSyntax term, { Parent: ParameterSyntax { Parent.Parent: LambdaExpressionSyntax step } item })
-            && editor.SemanticModel.GetTypeInfo(term, cancellation) is var typed
                 ? Invoked(access.WithName(Identifier(generator, nameof(Enumerable.Sum))), [
-                        SyntaxFactory.SimpleLambdaExpression(default, step.Modifiers, SyntaxFactory.Parameter(item.Identifier.WithoutTrivia()), Punctuation(SyntaxKind.EqualsGreaterThanToken), block: null,
-                            SymbolEqualityComparer.Default.Equals(typed.Type, typed.ConvertedType) || typed.ConvertedType is null
-                                ? term.WithoutTrivia()
-                                : (ExpressionSyntax)generator.CastExpression(typed.ConvertedType, term.WithoutTrivia())),
+                        SyntaxFactory.SimpleLambdaExpression(default, step.Modifiers, SyntaxFactory.Parameter(item.Identifier.WithoutTrivia()),
+                            Punctuation(SyntaxKind.EqualsGreaterThanToken), block: null, term.WithoutTrivia()),
                     ])
                     .WithTriviaFrom(current).WithAdditionalAnnotations(Formatter.Annotation)
                 : current);

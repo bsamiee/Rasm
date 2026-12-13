@@ -19,4 +19,4 @@ fn scaled(value: u32, factor: u32) -> u32 { value.strict_mul(factor) }
 ```
 
 - Call the target directly, preserving the order in which arguments are evaluated
-- Fixed generic choices, input conversions, and safe interfaces over unsafe calls add behavior
+- Fixed generic choices, input conversions, caller locations, and safe interfaces over unsafe calls add behavior

@@ -92,8 +92,7 @@ extension BlurEffect {
                 }
             }
             graph.residency.retain(pyramid)
-            let passes = try Self.sourcePasses(source: source, crop: crop, encoding: encoding, levels: views, into: &graph)
-            try ProceduralDispatch.encode(passes, into: &graph)
+            try EffectLibrary.encode(Self.sourcePasses(source: source, crop: crop, encoding: encoding, levels: views), into: &graph)
         }
         _ = try await submission.completion()
         let workingSpace: PixelColorSpace = encoding == 1 || encoding == 2 ? .extendedLinearDisplayP3 : .extendedLinearSRGB
@@ -158,21 +157,23 @@ extension BlurEffect {
         let targetLevel = min(Int(ceil(log2(max(1, recipe.sourceSupport(sampleLength: sourceSampleLength))))), Self.levelCount(width: width, height: height) - 1)
         let workingEncoding: UInt32 = sourceEncoding == 1 || sourceEncoding == 2 ? 1 : 0
         let format = source.pixelFormat.blurIntermediate
-        let (working, preparation): (any MTLTexture, [ProceduralDispatch])
-        switch (recipe.passes, fullSource, sourceEncoding, targetLevel) {
-        case (.sample(.copy), _, _, _) where aligned: (working, preparation) = (source, [])
-        case (_, true, 0...1, _) where targetLevel <= availableLevel: (working, preparation) = (source, [])
-        default:
-            let pyramid = try session.pyramid(of: SurfaceBlurPasses.self, width: width, height: height, pixelFormat: format, levels: targetLevel + 1, in: &graph)
-            working = pyramid.texture
-            preparation = try Self.sourcePasses(source: source, crop: crop, encoding: sourceEncoding, levels: pyramid.levels, into: &graph)
-        }
+        let (working, preparation): (any MTLTexture, [Pass]) =
+            switch (recipe.passes, fullSource, sourceEncoding, targetLevel) {
+            case (.sample(.copy), _, _, _) where aligned: (source, [])
+            case (_, true, 0...1, _) where targetLevel <= availableLevel: (source, [])
+            default:
+                try { () throws(RenderingError) in
+                    let pyramid = try session.pyramid(of: SurfaceBlurPasses.self, width: width, height: height, pixelFormat: format, levels: targetLevel + 1, in: &graph)
+                    return (pyramid.texture, Self.sourcePasses(source: source, crop: crop, encoding: sourceEncoding, levels: pyramid.levels))
+                }()
+            }
 
         let (stages, intermediates) = try Self.filterStages(recipe, format: format, destination: destination, pixelLength: pixelLength, session: session, into: &graph)
-        let alignedCrop = try graph.scratch.allocate(aligned ? crop : .zero).binding
-        let sampledCrop = try graph.scratch.allocate(SIMD4<UInt32>.zero).binding
+        let alignedCrop: SIMD4<UInt32> = aligned ? crop : .zero
+        let sampledCrop = SIMD4<UInt32>.zero
+        let filterConstants: FunctionConstants = format == .rgba32Float && !device.supports32BitFloatFiltering ? [0: .bool(true)] : [:]
         let path = [working] + intermediates + [destination]
-        let filtering = try zip(stages, path.adjacentPairs()).enumerated().map { index, pair throws(RenderingError) in
+        let filtering = zip(stages, path.adjacentPairs()).enumerated().map { index, pair in
             let (stage, (input, output)) = pair
             let final = index == stages.count - 1
             let original = final ? (aligned ? source : working) : input
@@ -180,31 +181,19 @@ extension BlurEffect {
                 parameters: stage.parameters, geometry: recipe.geometry, coverage: recipe.coverage, tint: recipe.tint, radiusField: field, applicationMask: final ? mask : BlurImageField(),
                 pixelLength: sourceSampleLength, taps: Float(recipe.taps), edge: UInt32(recipe.edge.rawValue), mode: stage.mode, sourceEncoding: final && aligned ? sourceEncoding : workingEncoding,
                 destinationEncoding: final ? destinationEncoding : workingEncoding, maxLOD: Float(targetLevel), reserved: 0, extent: points)
-            let buffer = try graph.scratch.allocate(uniforms).binding
-            return ProceduralDispatch(
-                stage.kernel.rawValue, output: output, inputs: [input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, original],
-                buffers: [buffer, final ? alignedCrop : sampledCrop])
+            return EffectLibrary.pass(
+                stage.kernel.rawValue, textures: [output, input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, original],
+                buffers: [.value(uniforms), .value(final ? alignedCrop : sampledCrop)], constants: filterConstants)
         }
-        switch format {
-        case .rgba32Float where !device.supports32BitFloatFiltering:
-            switch preparation.first {
-            case .some: try ProceduralDispatch.encode(preparation, into: &graph, label: label)
-            case nil: break
-            }
-            try ProceduralDispatch.encode(filtering, into: &graph, label: label, constants: [0: .bool(true)])
-        default: try ProceduralDispatch.encode(preparation + filtering, into: &graph, label: label)
-        }
+        try EffectLibrary.encode(preparation + filtering, into: &graph, label: label)
     }
 
     private static func levelCount(width: Int, height: Int) -> Int { Int.bitWidth - max(width, height).leadingZeroBitCount }
 
-    private static func sourcePasses(
-        source: any MTLTexture, crop: SIMD4<UInt32>, encoding: UInt32, levels: [any MTLTexture], into graph: inout PassGraph
-    ) throws(RenderingError) -> [ProceduralDispatch] {
-        let transfer = try graph.scratch.allocate(SIMD4(crop.x, crop.y, encoding, 0)).binding
-        let prepare = ProceduralDispatch("blur_import_source", output: levels[0], inputs: [source], buffers: [transfer])
-        let reduce = try graph.scratch.allocate(PlatformImagePass.PyramidReduction.average.rawValue).binding
-        return [prepare] + levels.adjacentPairs().map { upper, lower in ProceduralDispatch("image_pyramid", output: lower, inputs: [upper], buffers: [reduce]) }
+    private static func sourcePasses(source: any MTLTexture, crop: SIMD4<UInt32>, encoding: UInt32, levels: [any MTLTexture]) -> [Pass] {
+        let prepare = EffectLibrary.pass("blur_import_source", textures: [levels[0], source], buffers: [.value(SIMD4(crop.x, crop.y, encoding, 0))])
+        let reduce = PlatformImagePass.PyramidReduction.average.rawValue
+        return [prepare] + levels.adjacentPairs().map { upper, lower in EffectLibrary.pass("image_pyramid", textures: [lower, upper], buffers: [.value(reduce)]) }
     }
 
     private static func filterStages(
@@ -242,12 +231,14 @@ extension BlurEffect {
         let scale = budget.sampleScale
         let taps = max(1, budget.maxBlurTaps)
         let active = budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency)
-        switch (self, active) {
-        case (_, false): return SurfaceBlurRecipe(passes: .sample(.copy))
-        case (.variableRadius, true): break
-        default: try RenderingError.require(raster == nil, .parameters)
-        }
-        switch self {
+        let isVariableRadius: Bool =
+            switch self {
+            case .variableRadius: true
+            default: false
+            }
+        try RenderingError.require(!active || isVariableRadius || raster == nil, .parameters)
+        switch active ? self : nil {
+        case nil: return SurfaceBlurRecipe(passes: .sample(.copy))
         case .variableRadius(let maxRadius, let field, let edge):
             let maximum = Float(max(0, maxRadius) * scale)
             let shape = field.layout

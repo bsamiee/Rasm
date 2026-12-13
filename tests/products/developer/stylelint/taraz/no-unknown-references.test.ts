@@ -50,6 +50,7 @@ testRule({
         { description: 'fallback-guarded var()', code: '.a { aspect-ratio: var(--ratio, 1); }' },
         { description: 'ignored runtime property', code: '.a { block-size: var(--viewport-height); inline-size: var(--ext-w); }' },
         { description: '@function parameter and local variable', code: '@function --double(--n <number>) returns <number> { --factor: 2; result: calc(var(--n) * var(--factor)); }' },
+        { description: 'nested function sees caller parameters and locals across multiple call frames', code: '@function --scale(--n) { --factor: 2; result: --forward(); } @function --forward() { result: --multiply(); } @function --multiply() { result: calc(var(--n) * var(--factor)); } .a { z-index: --scale(3); }' },
         { description: 'parameter default can read a later parameter and the body can read a conditional local', code: '@function --scale(--base: var(--step), --step: 2) { @media (width > 0px) { --local: var(--base); } result: var(--local); }' },
         { description: 'normalizes escapes in declarations, all registered names, and var() calls', code: String.raw`@property --first, --\73 econd { syntax: "<length>"; inherits: false; initial-value: 1px; } :root { --\74 hird: 1px; } .a { margin: v\61 r(\2d \2d second) var(--third); }` },
         { description: 'dashed custom-ident value on RHS of style() equality is not a custom property reference', code: ':root { --mode: --compact; } @container style(--mode: --compact) { .a { display: block; } }' },
@@ -271,6 +272,8 @@ testRule({
     accept: [
         { description: 'matches either arm of a declared CSS type', code: '@function --ink(--tone type(<color> | <percentage>)) returns <color> { result: currentColor; } .a { color: --ink(40%); }' },
         { description: 'a failed type match can use the parameter default', code: '@function --length(--offset <length>: 1px) { result: var(--offset); } .a { width: --length(red); }' },
+        { description: 'a failed type match can use a var() fallback in the result', code: '@function --length(--offset <length>) { result: var(--offset, 1px); } .a { width: --length(red); }' },
+        { description: 'an unused parameter cannot invalidate a concrete result', code: '@function --length(--offset <length>) { result: 1px; } .a { width: --length(red); }' },
         { description: 'uses a possible conditional definition with a different argument type', code: '@function --adapt(--arg <length>) { result: var(--arg); } @media (width > 0px) { @function --adapt(--arg <color>) { result: var(--arg); } } .a { width: --adapt(4px); color: --adapt(red); }' },
         {
             description: 'leaves runtime substitution and CSS-wide values unresolved',
@@ -289,7 +292,7 @@ testRule({
         },
         {
             description: 'rejects extra tokens after an otherwise valid argument',
-            code: ['@function --paint(--ink <color>) returns <color> { result: blue; }', '.a { color: --paint(red blue); }'].join('\n'),
+            code: ['@function --paint(--ink <color>) returns <color> { result: var(--ink); }', '.a { color: --paint(red blue); }'].join('\n'),
             message: `Argument "--ink" in "--paint()" does not match "<color>" (${RULE_NAME})`,
             line: 2,
             column: 21,

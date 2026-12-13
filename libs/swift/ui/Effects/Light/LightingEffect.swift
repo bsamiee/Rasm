@@ -32,7 +32,11 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         }
 
         public struct Stroke: Equatable, Sendable {
-            public enum Position: Equatable, Sendable { case inside, center, outside }
+            public enum Position: Equatable, Sendable {
+                case inside
+                case center
+                case outside
+            }
 
             public var width: CGFloat
             public var position: Position
@@ -57,7 +61,11 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
             }
         }
 
-        public enum InsetMode: Equatable, Sendable { case shadow, satin, shadowAndSatin }
+        public enum InsetMode: Equatable, Sendable {
+            case shadow
+            case satin
+            case shadowAndSatin
+        }
 
         public var shadow: Shadow?
         public var inset: Shadow?
@@ -218,30 +226,26 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         let (rowOverflow, columnOverflow) = (max(0, width - localSites) * height, max(0, height - localSites) * width)
         let overflowBytes = max(16, 2 * max(rowOverflow, columnOverflow) * siteBytes)
         let overflow = try session.makeBuffer(length: overflowBytes, options: .storageModePrivate, label: "\(label).Overflow")
-        let edtBinding = try graph.scratch.allocate(edtUniforms).binding
-        let layerBinding = try graph.scratch.allocate(uniforms).binding
         let rowPipeline = try EffectLibrary.computePipeline("edt_row_pass", device: device)
         let colPipeline = try EffectLibrary.computePipeline("edt_col_pass", device: device)
-        let composite = try EffectLibrary.computePipeline("layer_effects_composite", device: device)
-        let lineBuffers: [BufferBinding] = [edtBinding, .buffer(overflow)]
-        let rows = try graph.argumentTable(buffers: lineBuffers, textures: [horizontal, source])
-        let columns = try graph.argumentTable(buffers: lineBuffers, textures: [field, horizontal])
-        let finalTable = try graph.argumentTable(buffers: [layerBinding], textures: [destination, source, field])
-        let usages = [PassResourceUsage(resource: source, access: .read(stages: .dispatch)), PassResourceUsage(resource: destination, access: .write(stages: .dispatch))]
-        let threads = MTLSize(width: width, height: height, depth: 1)
-        let threadgroup = MTLSize(width: 8, height: 8, depth: 1)
-        try graph.computePass(label: label, usages: usages) { pass in
-            [(rowPipeline, rows, width, height), (colPipeline, columns, height, width)].forEach { pipeline, table, length, lines in
-                pass.setComputePipelineState(pipeline)
-                pass.setArgumentTable(table)
-                let memory = 2 * min(length, localSites) * siteBytes
-                pass.setThreadgroupMemoryLength((memory + 15) / 16 * 16, atIndex: 0)
-                pass.dispatchThreadgroups(MTLSize(width: lines, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1))
-                pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
-            }
-            pass.setComputePipelineState(composite)
-            pass.setArgumentTable(finalTable)
-            pass.dispatchThreads(threads, threadsPerThreadgroup: threadgroup)
-        }
+        let lineMemory: (Int) -> Int = { length in (2 * min(length, localSites) * siteBytes + 15) / 16 * 16 }
+        let rowPass = Pass(
+            pipeline: rowPipeline,
+            bindings: [
+                .buffer(0): .value(edtUniforms), .buffer(1): .buffer(overflow), .texture(0): .texture(horizontal), .texture(1): .texture(source),
+                .threadgroupMemory(0): .threadgroupMemory(lineMemory(width))
+            ],
+            grid: .threadgroups(MTLSize(width: height, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: rowPipeline.threadExecutionWidth, height: 1, depth: 1)))
+        let colPass = Pass(
+            pipeline: colPipeline,
+            bindings: [
+                .buffer(0): .value(edtUniforms), .buffer(1): .buffer(overflow), .texture(0): .texture(field), .texture(1): .texture(horizontal),
+                .threadgroupMemory(0): .threadgroupMemory(lineMemory(height))
+            ],
+            grid: .threadgroups(MTLSize(width: width, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: colPipeline.threadExecutionWidth, height: 1, depth: 1)))
+        let compositePass = EffectLibrary.pass(
+            "layer_effects_composite", textures: [destination, source, field], buffers: [.value(uniforms)],
+            grid: .threads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)))
+        try EffectLibrary.encode([rowPass, colPass, compositePass], into: &graph, label: label)
     }
 }

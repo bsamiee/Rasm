@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <thread>
@@ -53,6 +54,7 @@ public:
     static Ledger process;
 
     auto epoch() const noexcept -> std::uint64_t { return epoch_.load(std::memory_order_relaxed); }
+
     auto record(std::uint64_t epoch, std::uint64_t allocs, std::uint64_t allocated, std::uint64_t freed) noexcept -> void;
     auto begin() noexcept -> void;
     auto end() noexcept -> rasm_bench_allocation_counts;
@@ -95,9 +97,11 @@ auto Ledger::thread_slot(this Ledger& self [[clang::lifetimebound]]) noexcept ->
     Thread_slot& fallback = self.slots_.back();
 #ifdef __APPLE__
     auto* const held = self.key_ready_.load(std::memory_order_acquire) ? static_cast<Thread_slot*>(pthread_getspecific(self.slot_key_)) : &fallback;
-    return held != nullptr ? *held : *self.claim().transform([&](Thread_slot& slot [[clang::lifetimebound]]) noexcept {
-        return pthread_setspecific(self.slot_key_, &slot) == 0 ? &slot : (release(slot), &fallback);
-    }).value_or(&fallback);
+    return held != nullptr
+               ? std::ref(*held)
+               : self.claim()
+                     .transform([&](Thread_slot& slot [[clang::lifetimebound]]) noexcept { return std::ref(pthread_setspecific(self.slot_key_, &slot) == 0 ? slot : (release(slot), fallback)); })
+                     .value_or(std::ref(fallback));
 #else
     thread_local const std::unique_ptr<Thread_slot, decltype([](Thread_slot* slot) static noexcept { release(*slot); })> held{
         self.claim().transform([](Thread_slot& claimed) static noexcept { return &claimed; }).value_or(nullptr)};

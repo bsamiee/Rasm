@@ -34,10 +34,12 @@
         <PackageReference Include="Grasshopper2" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
         <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="Riok.Mapperly" AdditionalReference="true" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
         <PackageReference Include="SkiaSharp" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="System.Drawing.Common" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" PrivateAssets="all" ExcludeAssets="analyzers" GeneratePathProperty="true" />
+        <Reference Include="$(PkgRiok_Mapperly)/analyzers/roslyn5.0/dotnet/cs/Riok.Mapperly.dll" />
         <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" />
     </ItemGroup>
 

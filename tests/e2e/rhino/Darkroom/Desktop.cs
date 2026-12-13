@@ -64,17 +64,7 @@ internal sealed class Desktop : IDisposable {
     public static string Frames => Configured("FrameArtifacts");
 
     private static async Task<string[]> InstallAsync(string home, string support, Version hostBuild, CancellationToken cancellation) {
-        Directory.CreateDirectory(support);
-        string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string profile = Path.Combine("McNeel", "Rhinoceros", s_hostFamily);
-        string[] seeds = [Path.Combine("McNeel", "RegInfo.json"), Path.Combine(profile, "License Manager"), Path.Combine(profile, "keypairs")];
-        toSeq(seeds.Select(seed => Path.Combine(owner, seed))
-            .SelectMany(static source => File.Exists(source) ? [source] : Directory.Exists(source) ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) : [])).Iter(file => {
-                string target = Path.Combine(support, Path.GetRelativePath(owner, file));
-                Directory.CreateDirectory(Parent(target));
-                File.Copy(file, target);
-            });
-
+        RhinoLease.SeedProfile(Directory.CreateDirectory(support), s_sdkBuild.Major);
         string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
         string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
         return await s_plugIns.ToAsyncEnumerable().Select(async (name, token) => {
@@ -131,6 +121,7 @@ internal sealed class Desktop : IDisposable {
         ProcessStartInfo start = Isolated(lease.Executable, [
             "-batchmode", "-nosplash", "-runscript", $"_-ScriptEditor _Run \"{script}\"",
         ], home);
+        start.Environment["RHINOCODE_BLOCK_INTERNET"] = bool.TrueString;
         start.Environment["RASM_DARKROOM_TEST_ROOT"] = Root;
         start.Environment["RASM_DARKROOM_TEST_MODE"] = mode;
         start.Environment["RASM_DARKROOM_TEST_SDK_BUILD"] = s_sdkBuild.ToString();

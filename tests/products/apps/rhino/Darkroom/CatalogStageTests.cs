@@ -410,7 +410,7 @@ public sealed class CatalogStageTests {
 
     // --- [ARRANGEMENT]
 
-    private static PassContext Context() => ChainScene.Empty.Context(PixelExtent.Validated(320, 180).ThrowIfFail(), [], None, new GaussLegendreRule(-1d, 1d, 4));
+    private static PassContext Context() => ChainScene.Default.Context(PixelExtent.Validated(320, 180).ThrowIfFail(), [], None, new GaussLegendreRule(-1d, 1d, 4));
 
     private static PixelPass PassOf<T>(T state, PixelPass input, PassContext context) where T : IPixelStage<T>
         => T.Pass(state, input, context).ThrowIfFail().IfNone(static () => throw new InvalidOperationException($"Expected a pass from {typeof(T).Name}"));

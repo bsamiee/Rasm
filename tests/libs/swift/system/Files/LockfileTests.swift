@@ -82,16 +82,16 @@ private struct WorkError: Error, Equatable {}
             }, { 42 })
         try await holder
         expectNoDifference(result.outcome, .success(42))
-        #expect(result.released == nil)
+        _ = result.released.map { failure in Issue.record(failure) }
         #expect(!FileManager.default.fileExists(atPath: lock.path(percentEncoded: false)))
     }
 
     @Test func bodyFailureReturnsInOutcomeWhileReleasingLocks() async throws {
         let folder = try #require(TemporaryDirectory.current)
         let lock = folder.appending(component: "work.lock")
-        let result = try await Lockfile.withLocks([Lockfile(lock)], clock: ImmediateClock(), wallClock: { .testEpoch }, { () async throws(WorkError) -> Int in throw WorkError() })
+        let result = try await Lockfile.withLocks([Lockfile(lock)], clock: TestClock(), wallClock: { .testEpoch }, { () async throws(WorkError) -> Int in throw WorkError() })
         expectNoDifference(result.outcome, .failure(WorkError()))
-        #expect(result.released == nil)
+        _ = result.released.map { failure in Issue.record(failure) }
         #expect(!FileManager.default.fileExists(atPath: lock.path(percentEncoded: false)))
     }
 }

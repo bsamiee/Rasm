@@ -267,5 +267,5 @@ public sealed class ChainStateTests {
 
     private static EffectKind Kind(string name, PostEffectType stage = PostEffectType.Early) => Assert.Single(EffectKinds.Ordered.Filter(kind => string.Equals(kind.Name, name, StringComparison.Ordinal) && kind.Stage == stage));
 
-    private static PassContext Context(Option<OutputDepth> depth) => ChainScene.Empty.Context(PixelExtent.Validated(320, 180).ThrowIfFail(), [], depth, new GaussLegendreRule(-1d, 1d, 4));
+    private static PassContext Context(Option<OutputDepth> depth) => ChainScene.Default.Context(PixelExtent.Validated(320, 180).ThrowIfFail(), [], depth, new GaussLegendreRule(-1d, 1d, 4));
 }

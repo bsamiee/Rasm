@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "bench/oracle.hpp"
 #include "metal/compute.hpp"
 #include "metal/gpu_case.hpp"
 
@@ -105,9 +106,7 @@ auto run_case(benchmark::State& state, std::invocable<const test::metal::Compute
             });
         });
     });
-    if (!measured) {
-        state.SkipWithError(measured.error());
-    }
+    verify_oracle(state, measured.has_value(), measured.error_or(""));
 }
 
 }

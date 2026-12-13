@@ -39,12 +39,25 @@ public struct InterfaceQuery: Decodable, Sendable {
         case element(ref: ElementReference)
     }
 
-    public enum Relation: String, Decodable, Sendable { case root, children, descendants }
+    public enum Relation: String, Decodable, Sendable {
+        case root
+        case children
+        case descendants
+    }
 
-    public enum Order: String, Decodable, Sendable { case breadthFirst, depthFirst, native }
+    public enum Order: String, Decodable, Sendable {
+        case breadthFirst
+        case depthFirst
+        case native
+    }
 
     public struct Criteria: Decodable, Sendable {
-        private enum CodingKeys: CodingKey { case role, identifier, label, value }
+        private enum CodingKeys: CodingKey {
+            case role
+            case identifier
+            case label
+            case value
+        }
 
         public let role: NSAccessibility.Role?
         public let identifier: String?
@@ -74,7 +87,12 @@ public struct InterfaceQuery: Decodable, Sendable {
             case protected
         }
 
-        public enum Limit: String, Encodable, Hashable, Sendable { case nodes, depth, results, unavailable }
+        public enum Limit: String, Encodable, Hashable, Sendable {
+            case nodes
+            case depth
+            case results
+            case unavailable
+        }
 
         public struct Attribute: Encodable, Sendable {
             public let name: String
@@ -91,6 +109,8 @@ public struct InterfaceQuery: Decodable, Sendable {
         public let limits: [Limit]
     }
 
+    public static let defaultLimit = 32
+
     public let root: Root
     public let relation: Relation
     public let order: Order
@@ -102,7 +122,7 @@ public struct InterfaceQuery: Decodable, Sendable {
 
     public init(
         root: Root = .application, relation: Relation? = nil, order: Order = .breadthFirst, matching criteria: Criteria = Criteria(),
-        attributes: [NSAccessibility.Attribute] = [.role, .identifier, .title], offset: Int = 0, limit: Int = 32, depth: Int? = nil
+        attributes: [NSAccessibility.Attribute] = [.role, .identifier, .title], offset: Int = 0, limit: Int = defaultLimit, depth: Int? = nil
     ) {
         let defaultRelation: Relation =
             switch root {
@@ -113,7 +133,16 @@ public struct InterfaceQuery: Decodable, Sendable {
         (self.attributes, self.offset, self.limit, self.depth) = (attributes, offset, limit, depth)
     }
 
-    enum CodingKeys: CodingKey { case root, relation, order, matching, attributes, offset, limit, depth }
+    enum CodingKeys: CodingKey {
+        case root
+        case relation
+        case order
+        case matching
+        case attributes
+        case offset
+        case limit
+        case depth
+    }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
@@ -122,7 +151,8 @@ public struct InterfaceQuery: Decodable, Sendable {
                 root: fields.decodeIfPresent(Root.self, forKey: .root) ?? .application, relation: fields.decodeIfPresent(Relation.self, forKey: .relation),
                 order: fields.decodeIfPresent(Order.self, forKey: .order) ?? .breadthFirst, matching: fields.decodeIfPresent(Criteria.self, forKey: .matching) ?? Criteria(),
                 attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? [.role, .identifier, .title],
-                offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? 32, depth: fields.decodeIfPresent(Int.self, forKey: .depth))
+                offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? Self.defaultLimit,
+                depth: fields.decodeIfPresent(Int.self, forKey: .depth))
         }
     }
 }
@@ -133,10 +163,10 @@ struct ScopedQueryElement: Sendable {
     let receiver: ProcessInstance
 
     init?(_ element: AXUIElement, in scope: ProcessInstance) {
-        switch element.process.flatMap({ pid in try? ProcessInstance(of: pid) }) {
+        switch element.process.flatMap({ pid in Result { () throws(Errno) in try ProcessInstance(of: pid) }[case: \.success] }) {
         case let owner? where Self.owns(owner, in: scope):
             let pid = element.actualProcess ?? owner.pid
-            switch pid == owner.pid ? owner : (try? ProcessInstance(of: pid)) {
+            switch pid == owner.pid ? owner : Result(catching: { () throws(Errno) in try ProcessInstance(of: pid) })[case: \.success] {
             case let receiver?: (self.element, self.owner, self.receiver) = (element, owner, receiver)
             case nil: return nil
             }
@@ -144,15 +174,17 @@ struct ScopedQueryElement: Sendable {
         }
     }
 
+    private static func isLiving(_ process: ProcessInstance) -> Bool { Result { () throws(Errno) in try process.presence() }[case: \.success] == .living }
+
     private static func owns(_ owner: ProcessInstance, in scope: ProcessInstance) -> Bool {
         owner.pid == scope.pid
-            ? owner == scope && (try? scope.presence()) == .living
-            : (try? ProcessResponsibility.responsible(for: owner.pid)) == scope.pid && (try? owner.presence()) == .living && (try? scope.presence()) == .living
+            ? owner == scope && isLiving(scope)
+            : Result { () throws(Errno) in try ProcessResponsibility.responsible(for: owner.pid) }[case: \.success] == scope.pid && isLiving(owner) && isLiving(scope)
     }
 
     private func validate(in scope: ProcessInstance) throws(WindowServerError) {
         switch element.actualProcess ?? owner.pid {
-        case receiver.pid where Self.owns(owner, in: scope) && (receiver == owner || (try? receiver.presence()) == .living): return
+        case receiver.pid where Self.owns(owner, in: scope) && (receiver == owner || Self.isLiving(receiver)): return
         default: throw .init(.noSuchProcess)
         }
     }
@@ -166,7 +198,7 @@ struct ScopedQueryElement: Sendable {
             let value = try operation(worker.timed(element))
             try validate(in: scope)
             return value
-        }.value(for: receiver.pid)
+        }.get()
     }
 }
 
@@ -240,10 +272,11 @@ extension InterfaceQuery {
                         failure = rejected
                         return true
                     case .failure: limits.append(.unavailable)
-                    case .success(let (successors, projected)):
+                    case .success((let successors, let projected)):
                         visited += 1
                         expanded[node.element] = max(remaining, prior ?? -1)
-                        _ = successors.map { page in
+                        switch successors {
+                        case let page?:
                             let children = page.elements.filter { child in expanded[child].map { prior in prior < remaining - 1 } ?? true }.map { child in (child, node.depth + 1) }
                             pending.append(contentsOf: order == .depthFirst ? Array(children.reversed()) : children)
                             let excess = order == .depthFirst ? max(0, pending.count - capacity) : 0
@@ -251,13 +284,17 @@ extension InterfaceQuery {
                             let cut: Results.Limit? = page.truncated || excess > 0 ? remaining == 0 ? .depth : .nodes : nil
                             let unavailable: Results.Limit? = [.success, .noValue, .attributeUnsupported].contains(page.answer) ? nil : .unavailable
                             limits.formUnion([cut, unavailable].compactMap(\.self))
+                        case nil: ()
                         }
                         limits.formUnion(projected?.unavailable == true ? [.unavailable] : [])
                         let match: (ScopedQueryElement, [Results.Attribute])? = projected?.attributes.flatMap { values in
                             defer { hits += 1 }
                             return hits >= offset ? (target, values) : nil
                         }
-                        _ = match.map { accepted in matches.append(accepted) }
+                        switch match {
+                        case let accepted?: matches.append(accepted)
+                        case nil: ()
+                        }
                     }
                     return false
                 }
@@ -269,8 +306,9 @@ extension InterfaceQuery {
         }
     }
 
-    private func projection(of element: AXUIElement, asking asked: [NSAccessibility.Attribute], filtering filters: [NSAccessibility.Attribute]) -> (attributes: [Results.Attribute]?, unavailable: Bool)
-    {
+    private func projection(
+        of element: AXUIElement, asking asked: [NSAccessibility.Attribute], filtering filters: [NSAccessibility.Attribute]
+    ) -> (attributes: [Results.Attribute]?, unavailable: Bool) {
         let metadata: Set<NSAccessibility.Attribute> = [.role, .subrole, .identifier, .title, .description, .help, .enabled, .position, .size]
         let subrole: (answer: AXError, value: AttributeValue?)? = asked.allSatisfy(metadata.contains) ? nil : element.value(.subrole)
         let withheld: Results.Observation? =
@@ -371,11 +409,10 @@ extension ApplicationSession {
 
     public func query(_ request: InterfaceQuery) async throws(AutomationError) -> InterfaceQuery.Results {
         try requireOpen()
+        let attributeLimit = policy.maxProjectedAttributes
         switch (request.offset, request.limit, request.depth ?? 0, policy.walkBudget, policy.handleLimit, request.attributes.count) {
-        case (0..., 1..., 0..., 1..., 1..., ...64): break
-        default:
-            throw .init(
-                .invalidStep(field: .range, rules: ["offset and depth must be nonnegative, limit must be positive, and at most 64 attributes can be projected"]))
+        case (0..., 1..., 0..., 1..., 1..., ...attributeLimit): ()
+        default: throw .init(.invalidStep(field: .range, rules: [.invalidQueryBounds(maxProjectedAttributes: attributeLimit)]))
         }
         let root = try await queryRoot(request.root)
         let budget = min(policy.walkBudget, policy.handleLimit)
@@ -464,19 +501,24 @@ extension ApplicationSession {
         let fallback = !page.truncated && uniqueSignature
         let matches = await Array(
             candidatesInScope.async.prefix(while: { @Sendable _ in !Task.isCancelled }).compactMap { @Sendable candidate -> (target: ScopedQueryElement, direct: Bool)? in
-                try? await candidate.read(in: scope, via: workers) { element -> (target: ScopedQueryElement, direct: Bool)? in
-                    switch element.drawingWindowID {
-                    case let direct? where direct == number: (candidate, true)
-                    case nil where fallback: element.frame == row.bounds && element.attributes([.title]).values[.title]?.text == row.title ? (candidate, false) : nil
-                    case .some, nil: nil
+                switch await Result(catching: { () async throws(WindowServerError) in
+                    try await candidate.read(in: scope, via: workers) { element -> (target: ScopedQueryElement, direct: Bool)? in
+                        switch element.drawingWindowID {
+                        case let direct? where direct == number: (candidate, true)
+                        case nil where fallback: element.frame == row.bounds && element.attributes([.title]).values[.title]?.text == row.title ? (candidate, false) : nil
+                        case .some, nil: nil
+                        }
                     }
+                }) {
+                case .success(let matched): matched
+                case .failure: nil
                 }
             })
         try requireOpen()
         let direct = matches.filter(\.direct)
         let candidates = direct.isEmpty ? matches : direct
         return switch (candidates.count, connection.window(id: number)?.ownerPID) {
-        case (1, let owner?) where owner == row.ownerPID && (try? app.owner.presence()) == .living: candidates[0].target
+        case (1, let owner?) where owner == row.ownerPID && Result(catching: { () throws(Errno) in try app.owner.presence() })[case: \.success] == .living: candidates[0].target
         case (2..., _): throw .init(.unmatched(SearchError(subject: "accessibility window", reason: .ambiguous)))
         case (_, _): throw missing
         }

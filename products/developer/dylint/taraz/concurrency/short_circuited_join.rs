@@ -16,6 +16,7 @@ pub(crate) struct Pass {
     buffers: FxHashSet<DefId>,
     collects: FxHashSet<DefId>,
     join_all: FxHashSet<DefId>,
+    single_inputs: FxHashSet<DefId>,
     try_collects: FxHashSet<DefId>,
     process_results: FxHashSet<DefId>,
 }
@@ -28,6 +29,7 @@ impl Pass {
             buffers: paths(tcx, PathNS::Value, &["futures::stream::StreamExt::buffered", "futures::stream::StreamExt::buffer_unordered"]),
             collects: paths(tcx, PathNS::Value, &["futures::stream::StreamExt::collect", "tokio_stream::StreamExt::collect"]),
             join_all: paths(tcx, PathNS::Value, &["futures::future::join_all", "tokio::task::JoinSet::join_all"]),
+            single_inputs: paths(tcx, PathNS::Type, &["core::iter::Once", "core::iter::OnceWith", "core::iter::Empty", "core::option::IntoIter", "core::result::IntoIter"]),
             try_collects: paths(tcx, PathNS::Value, &["core::iter::Iterator::try_collect", "itertools::Itertools::try_collect"]),
             process_results: paths(tcx, PathNS::Value, &["itertools::process_results", "itertools::Itertools::process_results"]),
         }
@@ -65,13 +67,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             Some((stop, vector))
         });
         if !expanded_externally(cx, expr.span)
-            && result_parts(cx, cx.typeck_results().expr_ty(expr)).is_some_and(|(_, error)| !error.is_privately_uninhabited(cx.tcx, cx.typing_env()))
             && let Some((stop, vector)) = batch
+            && result_parts(cx, cx.typeck_results().expr_ty(expr)).is_some_and(|(_, error)| !error.is_privately_uninhabited(cx.tcx, cx.typing_env()))
             && cx.typeck_results().expr_ty(vector).is_diag_item(cx, sym::Vec)
             && let Some(completed) = desugar_await(vector)
             && let Some(producer) = fn_def_id(cx, completed)
-            && !matches!(completed.kind, ExprKind::Call(_, [inputs])
-                if matches!(cx.typeck_results().expr_ty(inputs).peel_refs().kind(), ty::Array(_, count) if count.try_to_target_usize(cx.tcx).is_some_and(|size| size <= 1)))
+            && !matches!(completed.kind, ExprKind::Call(_, [inputs]) if {
+                let held = cx.typeck_results().expr_ty(inputs).peel_refs();
+                held.opt_diag_name(cx).is_some_and(|name| name == sym::Option || name == sym::Result)
+                    || held.opt_def_id().is_some_and(|id| self.single_inputs.contains(&id))
+                    || matches!(held.kind(), ty::Array(_, count) if count.try_to_target_usize(cx.tcx).is_some_and(|size| size <= 1))
+            })
             && let Some(joined) = match (self.join_all.contains(&producer), self.collects.contains(&producer)) {
                 (true, _) => Some(producer),
                 (_, true) => input(completed).and_then(|buffered| fn_def_id(cx, buffered)).filter(|buffered| self.buffers.contains(buffered)),

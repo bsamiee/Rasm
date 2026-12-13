@@ -1,5 +1,7 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Predicate } from 'effect';
@@ -18,6 +20,36 @@ const tree = {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+describe.runIf(process.platform === 'darwin')('Objective-C++ diagnostics', () => {
+    it('reports an NSError out parameter read in an unordered sibling argument', ({ workspace }) => {
+        const source = `#import <Foundation/Foundation.h>
+struct Outcome { Outcome(NSData*, NSError*); };
+void use(Outcome);
+void use(NSError*, NSData*, NSData*);
+@interface Inspector : NSObject
+- (NSData*)inspect:(NSError* const*)input;
+@end
+void read(NSURL* url, NSError* other, Inspector* inspector) {
+    NSError* error = nil;
+    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:&error], error)); // diagnostic
+    use(error, [NSData dataWithContentsOfURL:url options:0 error:&other], [NSData dataWithContentsOfURL:url options:0 error:&error]); // diagnostic
+    use(Outcome{[NSData dataWithContentsOfURL:url options:0 error:&error], error});
+    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:&error], other));
+    use(Outcome([inspector inspect:&error], error));
+    const auto data = [NSData dataWithContentsOfURL:url options:0 error:&error];
+    use(Outcome(data, error));
+}
+`;
+        const sdk = execFileSync(...workspace.spawned('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' })).trim();
+        const config = fileURLToPath(new URL('../../../../../.clang-tidy', import.meta.url));
+        const result = spawnSync(...workspace.write({ 'out-error.mm': source }).spawned('clang-tidy', ['--experimental-custom-checks', `--config-file=${config}`, '--checks=-*,custom-objc-error-order', 'out-error.mm', '--', '-std=c++26', '-fobjc-arc', '-isysroot', sdk], { encoding: 'utf-8' }));
+        const expected = source.split('\n').flatMap((line, index) => (line.endsWith('// diagnostic') ? [String(index + 1)] : []));
+        const diagnostics = [...result.stdout.matchAll(/^.+?:(?<line>\d+):\d+: error: .+ \[custom-objc-error-order,-warnings-as-errors\]$/gmu)].map(({ groups }) => groups?.['line']);
+
+        expect([result.status, diagnostics]).toStrictEqual([1, expected]);
+    });
+});
 
 describe('clang-tidy targets', () => {
     it.for([

@@ -175,7 +175,7 @@ enum AnalyzerError: CustomNSError, LocalizedError {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CocoaError {
-    init(bridging error: any Error) { self = error as? CocoaError ?? CocoaError(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: error as NSError]) }
+    init(bridging error: any Error) { self = error as? CocoaError ?? .init(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: error as NSError]) }
 }
 
 extension DecodingError {

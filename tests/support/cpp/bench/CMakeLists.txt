@@ -29,8 +29,5 @@ endif()
 
 target_sources(
     rasm-bench
-    PUBLIC
-        FILE_SET HEADERS
-        BASE_DIRS ..
-        FILES allocation_tracker.hpp barriers.hpp deterministic_lcg.hpp host.hpp interposer.h oracle.hpp pmu_counters.hpp runner.hpp
+    PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES allocation_tracker.hpp barriers.hpp deterministic_lcg.hpp host.hpp interposer.h oracle.hpp pmu_counters.hpp runner.hpp
 )

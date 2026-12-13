@@ -8,7 +8,6 @@ utils:
         kind: value_argument
         nthChild: 1
         not: { has: { kind: value_argument_label } }
-        has: { field: value, not: { regex: '^(\[|"|(Array|ContiguousArray|Set|Dictionary|String)(?-u:\b))' } }
     seeded:
         kind: value_arguments
         all:
@@ -66,4 +65,4 @@ rule:
                         - has: { field: operator, regex: '^=$' }
                         - has: { field: target, has: { pattern: $ACC } }
                         - inside: { stopBy: { matches: swift-function-scope }, kind: 'for_statement, while_statement, repeat_while_statement' }
-message: 'Each pass copies `$ACC` whole to add elements, quadratic in input length, append in `reduce(into:)` or to a loop buffer (reversed once for a prepend), or derive the elements in one `map`, `flatMap`, or `compactMap`'
+message: 'Appending or prepending with `+` copies `$ACC` on every pass. Derive the elements with `map`, `flatMap`, or `compactMap`, or append to a buffer and reverse it once for prepends'

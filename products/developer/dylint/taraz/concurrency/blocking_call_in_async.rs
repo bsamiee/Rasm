@@ -1,20 +1,25 @@
+use core::iter;
+
 use clippy_utils::paths::{PathNS, find_crates};
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::{fn_def_id, sym};
+use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{CoroutineDesugaring, CoroutineKind, Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{Ty, TyCtxt};
+use rustc_middle::ty::{self, Ty, TyCtxt};
 use rustc_span::{Span, Symbol};
 
-use crate::{associated_trait, emit, item_path, paths, result_parts};
+use crate::{associated_trait, emit, item_path, path, paths, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
     calls: FxHashSet<DefId>,
     owners: FxHashSet<DefId>,
+    transfers: FxHashSet<DefId>,
+    lookup: Option<DefId>,
     streams: FxHashSet<DefId>,
     handles: FxHashSet<DefId>,
     forwarders: FxHashSet<DefId>,
@@ -70,14 +75,11 @@ impl Pass {
                     "fs_err::PathExt::fs_err_canonicalize",
                     "fs_err::PathExt::fs_err_read_link",
                     "fs_err::PathExt::fs_err_read_dir",
-                    "std::io::read_to_string",
-                    "std::io::copy",
                     "std::io::Stdin::read_line",
                     "std::io::Stdin::lines",
                     "std::io::Stdin::lock",
                     "std::io::Stdout::lock",
                     "std::io::Stderr::lock",
-                    "std::net::ToSocketAddrs::to_socket_addrs",
                     "std::net::TcpStream::connect",
                     "std::net::TcpStream::connect_timeout",
                     "std::net::TcpListener::accept",
@@ -106,6 +108,8 @@ impl Pass {
                 ],
             ),
             owners: find_crates(tcx, Symbol::intern("fs_err")).iter().copied().chain(tcx.get_diagnostic_item(sym::File).map(|file| tcx.parent(file))).collect(),
+            transfers: paths(tcx, PathNS::Value, &["std::io::read_to_string", "std::io::copy"]),
+            lookup: path(tcx, PathNS::Value, "std::net::ToSocketAddrs::to_socket_addrs"),
             streams: [sym::IoRead, sym::IoWrite, sym::IoBufRead, sym::IoSeek].into_iter().filter_map(|blocking| tcx.get_diagnostic_item(blocking)).collect(),
             handles: paths(
                 tcx,
@@ -149,24 +153,33 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         }
         let Some(callee) = fn_def_id(cx, expr) else { return };
         let parent = associated_trait(cx.tcx, callee).unwrap_or_else(|| cx.tcx.parent(callee));
-        let mut walked = match expr.kind {
-            _ if self.calls.contains(&callee) || self.owners.contains(&parent) => None,
-            ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand, ..]) if self.streams.contains(&parent) && result_parts(cx, cx.typeck_results().expr_ty(expr)).is_some() =>
-                Some(cx.typeck_results().expr_ty_adjusted(operand).walk()),
-            _ => return,
+        let typeck = cx.typeck_results();
+        let blocking_handle = |operand: &Expr<'_>| {
+            let mut types = typeck.expr_ty_adjusted(operand).walk();
+            iter::from_fn(|| {
+                let held = types.next()?.as_type();
+                let adt = held.and_then(Ty::ty_adt_def);
+                if !held.is_some_and(Ty::is_ref) && !adt.is_some_and(|adt| adt.is_box() || adt.is_diag_item(cx, sym::Arc) || self.forwarders.contains(&adt.did())) {
+                    types.skip_current_subtree();
+                }
+                Some(adt.is_some_and(|adt| self.handles.contains(&adt.did())))
+            })
+            .any(core::convert::identity)
         };
-        while let Some(walker) = walked.as_mut() {
-            let Some(argument) = walker.next() else { return };
-            let held = argument.as_type();
-            if held.and_then(Ty::opt_def_id).is_some_and(|handle| self.handles.contains(&handle)) {
-                break;
+        let blocking = match expr.kind {
+            _ if self.calls.contains(&callee) || self.owners.contains(&parent) => true,
+            ExprKind::Call(_, operands) if self.transfers.contains(&callee) => operands.iter().any(blocking_handle),
+            ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand]) if self.lookup == Some(callee) => {
+                let address = typeck.expr_ty_adjusted(operand).peel_refs();
+                address.is_str()
+                    || address.is_lang_item(cx, LangItem::String)
+                    || matches!(address.kind(), ty::Tuple(items) if matches!(items.as_slice(), [host, _] if host.peel_refs().is_str() || host.is_lang_item(cx, LangItem::String)))
             }
-            if !held.is_some_and(Ty::is_ref) && !held.and_then(Ty::ty_adt_def).is_some_and(|adt| adt.is_box() || adt.is_diag_item(cx, sym::Arc) || self.forwarders.contains(&adt.did())) {
-                walker.skip_current_subtree();
-            }
-        }
+            ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand, ..]) if self.streams.contains(&parent) && result_parts(cx, typeck.expr_ty(expr)).is_some() => blocking_handle(operand),
+            _ => false,
+        };
         let span = expr.span.source_callsite();
-        if !expr.span.from_expansion() || self.reported.insert(span) {
+        if blocking && (!expr.span.from_expansion() || self.reported.insert(span)) {
             emit(cx, BLOCKING_CALL_IN_ASYNC, expr.hir_id, span, format!("blocking call to `{}` in async body", item_path(cx, callee)), |_| ());
         }
     }

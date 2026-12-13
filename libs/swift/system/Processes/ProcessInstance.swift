@@ -165,16 +165,16 @@ extension ProcessInstance {
         case nil: ()
         }
         switch options.workingDirectory {
-        case let directory?: try checkPOSIX(unsafe directory.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir_np(&actions, path) })
+        case let directory?: try checkPOSIX(unsafe directory.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir(&actions, path) })
         case nil: ()
         }
 
         var childPID: pid_t = 0
-        try withCStringArray([executable.string] + arguments) { argv throws(Errno) in
+        try unsafe withCStringArray([executable.string] + arguments) { argv throws(Errno) in
             switch options.environment {
             case let custom?:
                 let pairs = custom.map { key, value in "\(key)=\(value)" }
-                try withCStringArray(pairs) { envp throws(Errno) in
+                try unsafe withCStringArray(pairs) { envp throws(Errno) in
                     try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, envp) })
                 }
             case nil: try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, environ) })
@@ -213,13 +213,13 @@ extension ProcessInstance {
     }
 
     private static func withCStringArray<Value>(_ strings: [String], _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Value) throws(Errno) -> Value {
-        var pointers: [UnsafeMutablePointer<CChar>?] = strings.map { string in unsafe strdup(string) }
-        defer { pointers.forEach { pointer in unsafe free(pointer) } }
-        let allocation: Result<Void, Errno> = pointers.contains { pointer in unsafe pointer == nil } ? .failure(.noMemory) : .success(())
+        var pointers: [UnsafeMutablePointer<CChar>?] = unsafe strings.map { string in unsafe strdup(string) }
+        defer { unsafe pointers.forEach { pointer in unsafe free(pointer) } }
+        let allocation: Result<Void, Errno> = unsafe pointers.contains { pointer in unsafe pointer == nil } ? .failure(.noMemory) : .success(())
         try allocation.get()
-        pointers.append(nil)
-        return try unsafe pointers.withUnsafeMutableBufferPointer { buffer throws(Errno) in
-            switch unsafe buffer.baseAddress {
+        unsafe pointers.append(nil)
+        return try pointers.withUnsafeMutableBufferPointer { buffer throws(Errno) in
+            switch buffer.baseAddress {
             case let base?: try unsafe body(base)
             case nil: throw .noMemory
             }

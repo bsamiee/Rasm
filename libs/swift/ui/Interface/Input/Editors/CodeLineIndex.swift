@@ -150,11 +150,11 @@ struct CodeLineIndex: Equatable, Sendable {
 
     private var rope: Rope<LineBlock>
 
-    var lineCount: Int { rope.summary.lineCount }
-    var utf16Length: Int { rope.summary.utf16Length }
+    var lineCount: Int { rope.count(in: LineCountMetric()) }
+    var utf16Length: Int { rope.count(in: UTF16Metric()) }
 
     init(text: String = "") {
-        rope = Rope([LineBlock(lengths: [0])])
+        rope = Rope(LineBlock(lengths: [0]))
         let source = text as NSString
         update(text: source, editedRange: NSRange(location: 0, length: source.length))
     }

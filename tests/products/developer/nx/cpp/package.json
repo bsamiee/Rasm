@@ -20,6 +20,10 @@
             "test": {
                 "inputs": [
                     "...",
+                    "{workspaceRoot}/.clang-tidy",
+                    {
+                        "runtime": "clang-tidy --version"
+                    },
                     {
                         "runtime": "cmake --version"
                     },

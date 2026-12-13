@@ -1,7 +1,7 @@
 use core::iter;
 
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
-use clippy_utils::{peel_blocks_with_stmt, peel_hir_expr_refs, sym};
+use clippy_utils::{fn_def_id_with_node_args, peel_blocks_with_stmt, peel_hir_expr_refs, sym};
 use rustc_attr_ir::find_attr;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::{Constness, Expr, ExprKind, Item, ItemKind};
@@ -57,9 +57,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 matches!(read.kind, ExprKind::Field(base, _) if base.res_local_id() == Some(receiver)) && accessed_field(typeck, read) == Some(inner.did)
             })
             && match value.kind {
-                ExprKind::MethodCall(_, receiver, [], _) if held != target && reads_field(receiver) =>
-                    typeck.type_dependent_def_id(value.hir_id).filter(|&called| associated_trait(tcx, called) == Some(implemented)).is_some_and(|called| {
-                        let selected = tcx.fn_sig(called).instantiate(tcx, typeck.node_args(value.hir_id)).skip_normalization().skip_binder();
+                ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) if held != target && reads_field(receiver) =>
+                    fn_def_id_with_node_args(cx, value).filter(|&(called, _)| associated_trait(tcx, called) == Some(implemented)).is_some_and(|(called, args)| {
+                        let selected = tcx.fn_sig(called).instantiate(tcx, args).skip_normalization().skip_binder();
                         if let ([input], ty::Ref(_, output, _)) = (selected.inputs(), selected.output().kind())
                             && let ty::Ref(_, owner, _) = input.kind()
                         {

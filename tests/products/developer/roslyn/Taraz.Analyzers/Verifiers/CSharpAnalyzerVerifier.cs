@@ -26,15 +26,15 @@ public sealed class CSharpAnalyzerTest<TAnalyzer> : AnalyzerTest<DefaultVerifier
         init => TestState.OutputKind = value;
     }
 
-    public bool Thinktecture {
+    public ImmutableArray<Type> Generators {
         get;
         init {
             field = value;
-            TestBehaviors = value
-                ? TestBehaviors | TestBehaviors.SkipGeneratedSourcesCheck
-                : TestBehaviors & ~TestBehaviors.SkipGeneratedSourcesCheck;
+            TestBehaviors = value.IsEmpty
+                ? TestBehaviors & ~TestBehaviors.SkipGeneratedSourcesCheck
+                : TestBehaviors | TestBehaviors.SkipGeneratedSourcesCheck;
         }
-    }
+    } = [];
 
     public ImmutableArray<MetadataReference> PackageReferences { get; init; } = AdditionalMetadataReferences.Packages;
 
@@ -58,7 +58,7 @@ public sealed class CSharpAnalyzerTest<TAnalyzer> : AnalyzerTest<DefaultVerifier
 
     protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [new TAnalyzer()];
 
-    protected override IEnumerable<Type> GetSourceGenerators() => Thinktecture ? AdditionalMetadataReferences.Generators : [];
+    protected override IEnumerable<Type> GetSourceGenerators() => Generators;
 }
 
 public abstract class CSharpAnalyzerVerifier<TAnalyzer> : AnalyzerVerifier<TAnalyzer, CSharpAnalyzerTest<TAnalyzer>, DefaultVerifier>
@@ -67,7 +67,7 @@ public abstract class CSharpAnalyzerVerifier<TAnalyzer> : AnalyzerVerifier<TAnal
         VerifyAsync(new() { TestCode = source }, expected);
 
     protected Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected) =>
-        VerifyAsync(new() { TestCode = source, Thinktecture = true }, expected);
+        VerifyAsync(new() { TestCode = source, Generators = AdditionalMetadataReferences.Generators }, expected);
 
     protected static Task VerifyAsync(CSharpAnalyzerTest<TAnalyzer> test, params DiagnosticResult[] expected) {
         test.ExpectedDiagnostics.AddRange(expected);

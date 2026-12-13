@@ -179,11 +179,10 @@ public struct FileEvent: Equatable, Sendable {
 
         func resolved(volumeMount: FilePath? = nil, root: FilePath = FilePath("/")) -> FileEvent? {
             let path: FilePath? =
-                flags.contains(.historyDone)
-                ? (volumeMount.map { mount in mount.appending(root.components) } ?? root)
-                : switch (volumeMount, self.path) {
-                case (let mount?, let nativePath?): mount.lexicallyResolving(nativePath)
-                case (nil, let nativePath?) where nativePath.isAbsolute: nativePath
+                switch (flags.contains(.historyDone), volumeMount, self.path) {
+                case (true, let mount, _): mount.map { $0.appending(root.components) } ?? root
+                case (false, let mount?, let nativePath?): mount.lexicallyResolving(nativePath)
+                case (false, nil, let nativePath?) where nativePath.isAbsolute: nativePath
                 default: nil
                 }
             return path.map { path in

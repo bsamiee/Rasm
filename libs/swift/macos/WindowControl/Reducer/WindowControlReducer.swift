@@ -148,11 +148,11 @@ extension DesktopState {
             let effects: [DesktopEffect]
             switch (interactionMode, gesture.kind, action) {
             case (.radial, _, _): effects = steerRadial(gesture)
-            case let (.idle, .swipe(direction, _), .stripViewport(fallback)):
+            case (.idle, .swipe(let direction, _), .stripViewport(let fallback)):
                 effects = beginStripSwipe(gesture, sign: -Double(direction.step.dx + direction.step.dy))
                 switch (interactionMode, fallback) {
                 case (.idle, nil): return []
-                default: break
+                default: ()
                 }
             case (.idle, _, .execute), (.idle, _, .stripViewport(.some)): effects = []
             default: return []

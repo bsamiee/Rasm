@@ -38,7 +38,8 @@ public static class PlugInRegistry {
         => IO.lift(Fin<Guid> () => Optional(PlugIn.GetPlugInInfo(PlugIn.IdFromPath(path))).Filter(static info => info.IsLoaded).Match(
             Some: static Fin<Guid> (info) => info.Id,
             None: () => PlugIn.LoadPlugIn(path, out Guid loaded) switch {
-                LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded => loaded,
+                LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded => Conversions.Present(loaded == Guid.Empty ? PlugIn.IdFromPath(path) : loaded)
+                    .ToFin(Fault.Of(RhinoReason.Missing, path)),
                 var result => Fault.Of(RhinoReason.Unreadable, (path, result)),
             }));
 

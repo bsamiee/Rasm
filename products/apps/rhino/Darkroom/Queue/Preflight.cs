@@ -36,7 +36,16 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
                  }).As()
                  .Map(custom => RenderWindow.StandardChannels.RGBA.Cons(custom + chain.Needs.Map(static role => role.Channel)).Bind(Channels.Components).Distinct().Strict())).Bracket())
         from run in target.RendersHere ? QueueProgress.Observed(context).Map(static observed => Some(observed.State)) : IO.pure(Option<RunState>.None)
-        from host in Host.Read
+        from rhinoRender in Cycles.PlugInId
+        from host in IO.lift(() => Utilities.DefaultRenderPlugInId switch {
+            var renderer => (
+                Renderer: renderer,
+                RhinoRender: rhinoRender,
+                Installed: PlugIn.PlugInExists(renderer, out _, out _),
+                SafeMode: RhinoApp.IsSafeModeEnabled,
+                AutoSaved: SupportOptions.AutoSaveRenderings(),
+                Untitled: Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone).Map(static open => open.RuntimeSerialNumber).Strict()),
+        })
         from disk in Measured(doc, plan, target)
         from textures in IO.lift(() => Textured(doc))
         from fonts in Annotations.MissingFonts(doc)
@@ -83,9 +92,10 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
 
     private static Preflight Judged(
         QueueTarget target, QueuePlan plan, RhinoDoc doc, Seq<NamedEntry> named, DocumentStatistics statistics, LinkClosure links, bool prompts,
-        Option<Seq<RenderWindow.StandardChannels>> channels, Option<RunState> run, Host host, Disk disk, Textures textures, MissingFontReading fonts)
+        Option<Seq<RenderWindow.StandardChannels>> channels, Option<RunState> run,
+        (Guid Renderer, Guid RhinoRender, bool Installed, bool SafeMode, bool AutoSaved, Seq<uint> Untitled) host, Disk disk, Textures textures, MissingFontReading fonts)
         => new(
-            (plan.Entries.IsEmpty ? Seq<Error>(Fault.Of(DarkroomReason.Empty, doc.Name)) : [])
+            (plan.Entries.IsEmpty ? Seq<Error>(Fault.Of(DarkroomReason.NoActiveEntries, doc.Name)) : [])
             + plan.Entries.Map((entry, index) => Entered(doc, named, entry, index)).Flatten()
             + disk.Output.Match(Succ: static held => held.ToSeq().Bind(static volume => volume.Refusals(None)), Fail: static error => Seq(error))
             + links.Broken.Choose(static broken => Stored(broken.Link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Unreadable, (broken.Link.Name, file), inner: broken.Error)))
@@ -100,7 +110,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
             links.Stale.Choose(static link => Stored(link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Stale, (link.Name, file))))
             + links.Graph.Condensed.Cycles.Map<Error>(static files => Fault.Of(DarkroomReason.Cyclic, files.Choose(Stored)))
             + links.Mismatched.Choose(static row => Stored(row.Link.Target).Map<Error>(file =>
-                Fault.Of(DarkroomReason.Units, (row.Link.Name, row.Link.UnitSystem, file, row.FileUnits))))
+                Fault.Of(DarkroomReason.UnitMismatch, (row.Link.Name, row.Link.UnitSystem, file, row.FileUnits))))
             + textures.Absent.Map<Error>(static path => Fault.Of(DarkroomReason.Texture, path))
             + fonts.RhinoCount.Filter(static count => count > 0u)
                 .Map<Error>(static count => new Fault<RhinoReason>($"Missing document fonts reported by Rhino ({count})", None)).ToSeq()
@@ -111,19 +121,6 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
             toMap(plan.Entries.Map((entry, index) => from frame in entry.Rendered.ToOption() from components in channels select (index, QueueEstimate.Memory(statistics, frame.Padded, components))).Somes()));
 
     private static Option<string> Stored(LinkedModel model) => model.Switch(opened: static _ => Option<string>.None, stored: static stored => Some(stored.Path));
-
-    private sealed record Host(Guid Renderer, Guid RhinoRender, bool Installed, bool SafeMode, bool AutoSaved, Seq<uint> Untitled) {
-        public static IO<Host> Read
-            => Cycles.PlugInId.Bind(static rhinoRender => IO.lift(() => Utilities.DefaultRenderPlugInId switch {
-                var renderer => new Host(
-                    renderer,
-                    rhinoRender,
-                    PlugIn.PlugInExists(renderer, out _, out _),
-                    RhinoApp.IsSafeModeEnabled,
-                    SupportOptions.AutoSaveRenderings(),
-                    Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone).Map(static open => open.RuntimeSerialNumber).Strict()),
-            }));
-    }
 
     private sealed record Disk(Fin<Option<Volume>> Output, Option<Fin<Volume>> Package);
 

@@ -85,6 +85,12 @@ public sealed class ValueFactoryOverloadTests : CSharpAnalyzerVerifier<ValueFact
 
             internal static int DifferentTypeOrdinal<T, U>(T seed, Func<T, int> read) => read(seed);
             internal static int DifferentTypeOrdinal<T, U>(Func<U> make, Func<U, int> read) => read(make());
+
+            internal static int DifferentPolicy<T>(T seed, Func<T, int> read) => read(seed);
+            internal static string DifferentPolicy<T>(Func<T> make, Func<T, string> format) => format(make());
+
+            internal static int ExtraOption<T>(T seed, Func<T, int> read) => read(seed);
+            internal static int ExtraOption<T>(Func<T> make, Func<T, int> read, int otherwise) => read(make()) + otherwise;
         }
         """,
         Diagnostic().WithLocation(0).WithLocation(1).WithArguments("IContract.Apply", "seed", "make"),

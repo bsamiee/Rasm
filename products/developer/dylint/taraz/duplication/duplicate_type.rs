@@ -275,10 +275,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
 
         fn unified_ty<'tcx>(unifier: &mut ShapeUnifier<'tcx>, pair: (Ty<'tcx>, Ty<'tcx>)) -> Option<bool> {
             let identity = |item: DefId| GenericArgs::identity_for_item(unifier.tcx, item);
-            let pending = RefCell::new(vec![(GenericArg::from(pair.0), GenericArg::from(pair.1))]);
+            let mut pending = vec![(GenericArg::from(pair.0), GenericArg::from(pair.1))];
             let mut shared = true;
-            iter::from_fn(|| pending.borrow_mut().pop())
-                .all(|(left, right)| match (left.kind(), right.kind()) {
+            iter::from_fn(|| {
+                let (left, right) = pending.pop()?;
+                Some(match (left.kind(), right.kind()) {
                     _ if left == right && !right.has_param() => true,
                     (GenericArgKind::Type(_), GenericArgKind::Type(right_ty)) if let ty::Param(param) = right_ty.kind() => *unifier.bound.entry(param.index).or_insert(left) == left,
                     (GenericArgKind::Lifetime(_), GenericArgKind::Lifetime(right_region)) if let ty::ReEarlyParam(param) = right_region.kind() =>
@@ -287,29 +288,29 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         *unifier.bound.entry(param.index).or_insert(left) == left,
                     (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty)) => match (left_ty.kind(), right_ty.kind()) {
                         (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) if left_adt == right_adt => {
-                            pending.borrow_mut().extend(iter::zip(*left_args, *right_args).rev());
+                            pending.extend(iter::zip(*left_args, *right_args).rev());
                             true
                         }
                         (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) if (left_adt.did(), right_adt.did()) == (unifier.pair.0.to_def_id(), unifier.pair.1) =>
                             *left_args == identity(left_adt.did()) && *right_args == identity(right_adt.did()),
                         (&ty::Ref(left_region, left_inner, left_mutability), &ty::Ref(right_region, right_inner, right_mutability)) if left_mutability == right_mutability => {
-                            pending.borrow_mut().extend([(left_inner.into(), right_inner.into()), (left_region.into(), right_region.into())]);
+                            pending.extend([(left_inner.into(), right_inner.into()), (left_region.into(), right_region.into())]);
                             true
                         }
                         (&ty::RawPtr(left_inner, left_mutability), &ty::RawPtr(right_inner, right_mutability)) if left_mutability == right_mutability => {
-                            pending.borrow_mut().push((left_inner.into(), right_inner.into()));
+                            pending.push((left_inner.into(), right_inner.into()));
                             true
                         }
                         (&ty::Slice(left_inner), &ty::Slice(right_inner)) => {
-                            pending.borrow_mut().push((left_inner.into(), right_inner.into()));
+                            pending.push((left_inner.into(), right_inner.into()));
                             true
                         }
                         (&ty::Array(left_inner, left_length), &ty::Array(right_inner, right_length)) => {
-                            pending.borrow_mut().extend([(left_inner.into(), right_inner.into()), (left_length.into(), right_length.into())]);
+                            pending.extend([(left_inner.into(), right_inner.into()), (left_length.into(), right_length.into())]);
                             true
                         }
                         (ty::Tuple(left_items), ty::Tuple(right_items)) if left_items.len() == right_items.len() => {
-                            pending.borrow_mut().extend(left_items.iter().map(GenericArg::from).zip(right_items.iter().map(GenericArg::from)).rev());
+                            pending.extend(left_items.iter().map(GenericArg::from).zip(right_items.iter().map(GenericArg::from)).rev());
                             true
                         }
                         _ => unifier.differences.as_mut().is_some_and(|(forward, backward)| {
@@ -319,6 +320,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     },
                     _ => left == right,
                 })
+            })
+                .all(core::convert::identity)
                 .then_some(shared)
         }
 
@@ -420,10 +423,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         Attribute::DeriveHelper(helper)
                             if helper.path.segments.last().is_some_and(|segment| segment.as_str() == "error")
                                 && let AttrArgs::Delimited(delimited) = &helper.args =>
-                            Some(delimited.tokens.iter().collect::<Vec<_>>()),
+                            delimited.tokens.iter().exactly_one().ok(),
                         Attribute::DeriveHelper(_) | Attribute::Tool { .. } | Attribute::Parsed(_) => None,
                     })
-                    .any(|tokens| matches!(&tokens, [TokenTree::Token(token, _)] if token.is_ident_named(transparent)))
+                    .any(|token| matches!(token, TokenTree::Token(token, _) if token.is_ident_named(transparent)))
             };
             let every = matches!(&shape.cases, [first, rest @ ..]
                 if !rest.is_empty() && (first.variant.ctor_kind() != Some(CtorKind::Fn) && !first.fields.is_empty() || first.fields.len() > 1) && rest.iter().all(|case| alike(case, first)));

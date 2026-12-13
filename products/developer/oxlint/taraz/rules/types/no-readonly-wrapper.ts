@@ -1,4 +1,5 @@
-import type { ESTree } from '@oxlint/plugins';
+import { Nodes } from '#/ast/nodes';
+import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -9,26 +10,24 @@ const noReadonlyWrapper = Rule.make(import.meta.url, {
     fixable: 'code',
     messages: { wrapped: 'Write `readonly` on each member in place of `Readonly<{ … }>`' },
     check: {
-        'TSTypeReference[typeName.name="Readonly"][typeArguments.params.length=1][typeArguments.params.0.type="TSTypeLiteral"]': (node: ESTree.TSTypeReference & { readonly typeArguments: { readonly params: readonly [ESTree.TSTypeLiteral] } }, { sourceCode }) => {
-            const [literal] = node.typeArguments.params;
-            const cuts = [literal.range[0], ...literal.members.filter((member) => (member.type === 'TSPropertySignature' || member.type === 'TSIndexSignature') && !member.readonly).map(({ range }) => range[0]), literal.range[1]];
-            const isFixable = literal.members.every(({ type }) => type !== 'TSMethodSignature');
-            return [
-                {
-                    node,
-                    messageId: 'wrapped',
-                    fix: isFixable
-                        ? Rule.replace(
-                              sourceCode,
-                              node,
-                              cuts
-                                  .slice(0, -1)
-                                  .map((start, position) => sourceCode.text.slice(start, cuts[position + 1]))
-                                  .join('readonly '),
-                          )
-                        : undefined,
-                },
-            ];
+        'TSTypeReference[typeName.name="Readonly"][typeArguments.params.length=1][typeArguments.params.0.type="TSTypeLiteral"]': (node, { sourceCode }) => {
+            const literal = node.type === 'TSTypeReference' ? node.typeArguments?.params[0] : undefined;
+            const members = literal?.type === 'TSTypeLiteral' ? literal.members.filter(Nodes.is('TSPropertySignature', 'TSIndexSignature')) : [];
+            return node.type === 'TSTypeReference' && literal?.type === 'TSTypeLiteral' && members.length === literal.members.length && Scopes.isGlobal(sourceCode, node.typeName, 'Readonly')
+                ? [
+                      {
+                          node,
+                          messageId: 'wrapped',
+                          fix: sourceCode.getCommentsInside(node).every((comment) => comment.range[0] >= literal.range[0] && comment.range[1] <= literal.range[1])
+                              ? (fixer) => [
+                                    fixer.removeRange([node.range[0], literal.range[0]]),
+                                    ...members.filter(({ readonly }) => !readonly).map((member) => fixer.insertTextBefore(member, 'readonly ')),
+                                    fixer.removeRange([literal.range[1], node.range[1]]),
+                                ]
+                              : undefined,
+                      },
+                  ]
+                : [];
         },
     },
 });

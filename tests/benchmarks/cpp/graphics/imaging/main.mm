@@ -34,9 +34,8 @@ auto sized(benchmark::Benchmark& registered) -> void {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto rasm::bench::register_benchmarks() -> void {
-    if (const auto device = test::metal::select_device(); device) {
-        record_gpu_context(*device);
-    }
+    const auto device = test::metal::select_device();
+    device ? record_gpu_context(*device) : void();
     std::ranges::for_each(std::array{false, true}, [](bool tiled) {
         std::ranges::for_each(std::array{3U, 5U, 9U},
             [tiled](std::uint32_t side) { sized(*benchmark::RegisterBenchmark(std::format("imaging/convolution{}/{}x{}", tiled ? "_tiled" : "", side, side), imaging::convolution, side, tiled)); });

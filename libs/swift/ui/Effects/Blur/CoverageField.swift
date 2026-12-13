@@ -6,10 +6,19 @@ public import SwiftUI
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct CoverageField: Equatable, Sendable {
-    public enum ImageFit: UInt8, Equatable, Sendable { case stretch, contain, cover }
+    public enum ImageFit: UInt8, Equatable, Sendable {
+        case stretch
+        case contain
+        case cover
+    }
 
     public struct Raster: Sendable {
-        public enum Channel: UInt32, Sendable { case red, green, blue, alpha }
+        public enum Channel: UInt32, Sendable {
+            case red
+            case green
+            case blue
+            case alpha
+        }
 
         public enum Values: Sendable {
             case coverage

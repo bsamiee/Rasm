@@ -343,7 +343,7 @@ public sealed class QueueTests {
             Guid session = Guid.NewGuid();
             FramePublication publication = reserved.Encoded(session, Duration.FromSeconds(2)).Run();
             QueueProgress.Write(progress, new QueueProgress(None, 123, Instant.FromUnixTimeSeconds(100), 0, Duration.Zero, None,
-                HashMap<UInt128, EntryProgress>().Add(entry, EntryProgress.Empty with { Pending = Some(publication) }))).Run();
+                HashMap<UInt128, EntryProgress>().Add(entry, EntryProgress.Unstarted with { Pending = Some(publication) }))).Run();
             File.Move(firstStage, destination);
             QueueProgress restored = QueueProgress.Read(progress).Run().IfNone(static () => throw new InvalidOperationException("missing checkpoint"));
             FramePublication stored = restored.Entries[entry].Pending.IfNone(static () => throw new InvalidOperationException("missing frame"));

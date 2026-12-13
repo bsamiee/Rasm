@@ -17,7 +17,7 @@ internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Address = new("not an absolute URI");
     public static readonly DarkroomReason ProcessId = new("not a process id");
     public static readonly DarkroomReason Unset = new("environment variable unset");
-    public static readonly DarkroomReason Empty = new("render queue has no entry turned on");
+    public static readonly DarkroomReason NoActiveEntries = new("render queue has no entry turned on");
     public static readonly DarkroomReason Unqueued = new("numbers no render queue entry");
     public static readonly DarkroomReason Unplanned = new("entry cannot be planned");
     public static readonly DarkroomReason Beyond = new("frame past the entry's frame count");
@@ -38,7 +38,7 @@ internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Unreadable = new("linked file cannot be read");
     public static readonly DarkroomReason Stale = new("linked file out of date");
     public static readonly DarkroomReason Cyclic = new("linked files link each other");
-    public static readonly DarkroomReason Units = new("linked file units differ from the block's");
+    public static readonly DarkroomReason UnitMismatch = new("linked file units differ from the block's");
     public static readonly DarkroomReason Uncopied = new("file outside the document copy");
     public static readonly DarkroomReason Reserve = new("free bytes under the reserve");
     public static readonly DarkroomReason Space = new("free bytes under the document copy size");

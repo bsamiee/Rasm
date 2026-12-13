@@ -51,10 +51,8 @@ internal sealed record QueuePlacement(RenderSettings.RenderingSources Source) {
 internal sealed record QueueState(Seq<QueuedEntry> Entries) {
     private static readonly DictionaryCodec<QueueState> s_codec = ArchivableDictionaries.Json<QueueState>(nameof(QueueState), 3);
 
-    public static QueueState Empty { get; } = new([]);
-
     public static IO<QueueState> Read(RhinoDoc doc)
-        => ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static held => held.IfNone(Empty));
+        => ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static held => held.IfNone(static () => new QueueState([])));
 
     public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSource.Dictionary(doc), s_codec, this);
 }
@@ -99,7 +97,7 @@ internal sealed record QueueEntry<TPath>(QueuedEntry Queued, RenderSettings Sett
 }
 
 internal sealed record RenderBatch(Seq<QueueEntry<OutputPath>> Entries) {
-    public long Frames => Entries.Fold(0L, static (sum, entry) => sum + entry.Frames.Numbers.Count);
+    public long Frames => Entries.Sum(static entry => (long)entry.Frames.Numbers.Count);
 
     public static IO<RenderBatch> Placed(RhinoDoc doc, Seq<QueueEntry<Unit>> entries, bool overwrite)
         => from groups in Products.Each(toSeq(entries.GroupBy(entry => (entry.Folder, entry.Stem, Overwrite: entry.Overwrite || overwrite))).Map(batch =>

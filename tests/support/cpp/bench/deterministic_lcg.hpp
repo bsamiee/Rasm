@@ -43,9 +43,7 @@ public:
                                                                  : static_cast<std::size_t>((std::uint64_t{next_u32()} * bound) >> static_cast<unsigned>(std::numeric_limits<std::uint32_t>::digits));
     }
 
-    auto next_perturbation(double amplitude) noexcept -> Perturbation_3d {
-        return {.dx = next_signed_unit() * amplitude, .dy = next_signed_unit() * amplitude, .dz = next_signed_unit() * amplitude};
-    }
+    auto next_perturbation(double amplitude) noexcept -> Perturbation_3d { return {.dx = next_signed_unit() * amplitude, .dy = next_signed_unit() * amplitude, .dz = next_signed_unit() * amplitude}; }
 
 private:
     std::linear_congruential_engine<std::uint32_t, 1'664'525U, 1'013'904'223U, 0U> engine_;
@@ -58,7 +56,8 @@ template <std::ranges::random_access_range Range>
 auto shuffle(Range& range, Deterministic_lcg& lcg) noexcept(std::is_nothrow_swappable_v<std::ranges::range_reference_t<Range>>) -> void {
     const auto begin = std::ranges::begin(range);
     const auto at = [begin](std::size_t index) { return std::ranges::next(begin, static_cast<std::ranges::range_difference_t<Range>>(index)); };
-    std::ranges::for_each(std::views::indices(std::ranges::size(range)) | std::views::drop(1) | std::views::reverse, [&](std::size_t upper) { std::ranges::iter_swap(at(upper), at(lcg.next_index(upper + 1U))); });
+    std::ranges::for_each(
+        std::views::indices(std::ranges::size(range)) | std::views::drop(1) | std::views::reverse, [&](std::size_t upper) { std::ranges::iter_swap(at(upper), at(lcg.next_index(upper + 1U))); });
 }
 
 inline auto shuffled_indices(std::size_t count, Deterministic_lcg& lcg) -> std::vector<std::size_t> {

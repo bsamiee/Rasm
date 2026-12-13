@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-An immediately invoked function wraps steps in a scope only to run them once, which hides their order from the enclosing body. Its steps bind in the enclosing body. Generator functions stay, as calling one creates an iterator.
+An immediately invoked function wraps steps in a scope only to run them once, which hides their order from the enclosing body. Its steps bind in the enclosing body. Async and generator functions establish a distinct execution boundary. A function may also own resource disposal, its receiver, or its arguments.
 
 ## [02]-[REFUSED]
 

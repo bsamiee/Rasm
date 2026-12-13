@@ -89,16 +89,15 @@ internal static class CoreImagePasses {
 
     // --- [GLYPHS]
 
-    internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination)
-        => (from extent in destination.Colored
-            let rows = (field.Elements.Count + field.Columns - 1) / field.Columns
-            from tiled in IO.lift(Fault.Unless(
-                (extent.Width, extent.Height) == (field.Columns * field.Side, rows * field.Side), MetalReason.Mismatch, (extent.Width, extent.Height, field.Columns, rows, field.Side)))
-            from font in Fitted(field.Font, field.Elements, field.Side)
-            from tiles in field.Elements.Map((element, at) => Tile(element, font, new Point(at % field.Columns, rows - 1 - (at / field.Columns)), field.Side)).TraverseM(identity).As()
-            from atlas in tiles.Fold(IO.pure(CIImage.ClearImage), static (prior, tile) => prior.Bind(atlas => use(() => tile.CreateByCompositingOverImage(atlas))))
-            from written in Render(scope, atlas, destination, flipped: true)
-            select written).Bracket();
+    internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination) {
+        int side = field.Side;
+        int rows = field.Extent.Height / side;
+        return (from font in Fitted(field.Font, field.Elements, side)
+                from tiles in toSeq(field.Elements.Index()).TraverseM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - (held.Index / field.Columns)), side)).As()
+                from atlas in tiles.Fold(IO.pure(CIImage.ClearImage), static (prior, tile) => prior.Bind(atlas => use(() => tile.CreateByCompositingOverImage(atlas))))
+                from written in Render(scope, atlas, destination, flipped: true)
+                select written).Bracket();
+    }
 
     private static IO<NSFont> Fitted(string font, Seq<string> elements, int side)
         => from nominal in IO.lift(Sized(font, side))

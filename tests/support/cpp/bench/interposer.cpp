@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <ranges>
 #include <span>
 #include <tuple>
 
@@ -28,11 +29,8 @@ struct Interposition {
 
 template <auto Record>
 auto record_blocks(std::span<void* const> blocks, std::uint64_t epoch) noexcept -> void {
-    std::ranges::for_each(epoch != 0U ? blocks : std::span<void* const>{}, [epoch](const void* const block) noexcept {
-        if (block != nullptr) {
-            Record(malloc_size(block), epoch);
-        }
-    });
+    const auto active = epoch != 0U ? blocks : std::span<void* const>{};
+    std::ranges::for_each(active | std::views::filter([](const void* const block) { return block != nullptr; }), [epoch](const void* const block) noexcept { Record(malloc_size(block), epoch); });
 }
 
 auto batch_of(void* const* const blocks, std::size_t count) noexcept -> std::span<void* const> {

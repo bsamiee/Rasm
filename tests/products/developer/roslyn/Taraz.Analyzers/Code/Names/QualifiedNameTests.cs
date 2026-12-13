@@ -77,4 +77,24 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameAna
         Diagnostic("TRZ3014").WithLocation(4).WithArguments("Single", "tuple"),
         Diagnostic("TRZ3014").WithLocation(5).WithArguments("GlobalPair", "tuple"),
         Diagnostic("TRZ3014").WithLocation(6).WithArguments("Pair", "tuple"));
+
+    [Fact]
+    public Task ReportsRedundantGlobalQualifiersAndSourceConflicts() => VerifyAnalyzerAsync(
+        """
+        namespace Open {
+            internal static class Clock {
+                internal static {|#0:global::System|}.DateTime Now => new();
+            }
+        }
+
+        namespace Closed {
+            internal sealed class System;
+
+            internal static class Clock {
+                internal static {|#1:global::System|}.DateTime Now => new();
+            }
+        }
+        """,
+        Diagnostic("TRZ3022").WithLocation(0).WithArguments("global::System"),
+        Diagnostic("TRZ3022").WithLocation(1).WithArguments("global::System"));
 }

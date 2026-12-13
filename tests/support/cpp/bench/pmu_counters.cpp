@@ -112,9 +112,8 @@ auto open_window() noexcept -> Pmu_window { return {.levels = perf_levels(), .st
 auto publish(benchmark::State& state, const Pmu_window& window) -> void {
     const auto& [performance, total] = window.total;
     const double pcore = ratio(performance.cycles, total.cycles);
-    std::ranges::for_each(window.footprint_max, [&state](std::uint64_t bytes) {
-        state.counters["footprint_bytes"] = benchmark::Counter{static_cast<double>(bytes), benchmark::Counter::kAvgThreads, benchmark::Counter::kIs1024};
-    });
+    std::ranges::for_each(window.footprint_max,
+        [&state](std::uint64_t bytes) { state.counters["footprint_bytes"] = benchmark::Counter{static_cast<double>(bytes), benchmark::Counter::kAvgThreads, benchmark::Counter::kIs1024}; });
     verify_oracle(state, !window.sample_failed, "thread_selfcounts refused the calling thread");
     if (total.cycles != 0U) {
         state.counters["instructions"] = benchmark::Counter{static_cast<double>(total.instructions), benchmark::Counter::kAvgIterations};
@@ -226,18 +225,18 @@ Pmu_scope::Pmu_scope(benchmark::State& state)
 auto Pmu_scope::pause() noexcept -> void {
 #ifdef __APPLE__
     const auto before = std::exchange(window_.start, std::nullopt);
-    if (before && !state_.skipped()) {
+    std::ranges::for_each(state_.skipped() ? std::nullopt : before, [this](const Cpi_levels& start) noexcept {
         const auto after = sample_thread(window_.levels);
         window_.sample_failed |= !after.has_value();
-        std::ranges::for_each(after, [this, &before](const Cpi_levels& current) noexcept {
+        std::ranges::for_each(after, [this, &start](const Cpi_levels& current) noexcept {
             window_.total = Cpi_levels{
-                .performance = plus(window_.total.performance, minus(current.performance, before->performance)),
-                .total = plus(window_.total.total, minus(current.total, before->total)),
+                .performance = plus(window_.total.performance, minus(current.performance, start.performance)),
+                .total = plus(window_.total.total, minus(current.total, start.total)),
             };
             window_.footprint_max = window_.footprint_max.and_then(
                 [](std::uint64_t peak) noexcept { return interval_footprint().transform([peak](std::uint64_t bytes) noexcept { return std::ranges::max(peak, bytes); }); });
         });
-    }
+    });
 #elifdef __linux__
     switch_group(window_, PERF_EVENT_IOC_DISABLE);
 #endif
@@ -262,16 +261,14 @@ auto Pmu_scope::resume() noexcept -> void {
 }
 
 auto Pmu_scope::finish() -> void {
-    const bool ran = !state_.skipped() && state_.iterations() > 0;
-    if (ran) {
-        pause();
-    }
+    const auto completed = !state_.skipped() && state_.iterations() > 0 ? std::optional<benchmark::State&>{state_} : std::nullopt;
+    std::ranges::for_each(completed, [this](benchmark::State&) { pause(); });
     std::ranges::for_each(allocations_, &Allocation_tracker::end_timed_window);
     allocations_.reset();
-    if (ran) {
-        publish(state_, window_);
-        verify_thermal(state_, thermal_);
-    }
+    std::ranges::for_each(completed, [this](benchmark::State& state) {
+        publish(state, window_);
+        verify_thermal(state, thermal_);
+    });
 }
 
 Pmu_scope::~Pmu_scope() noexcept {

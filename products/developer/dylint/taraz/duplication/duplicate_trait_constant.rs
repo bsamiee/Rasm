@@ -112,11 +112,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 && tcx.local_trait_impls(tcx.parent(declared.to_def_id())).len() == constants.len()
                 && constants.iter().copied().all(compatible)
                 && (if primitive {
-                    evaluated.as_ref().is_some_and(|value| constants.iter().all(|&constant| tcx.const_eval_poly(constant.to_def_id()).ok().as_ref() == Some(value)))
+                    evaluated.as_ref().is_some_and(|value| constants.iter().skip(1).all(|&constant| tcx.const_eval_poly(constant.to_def_id()).ok().as_ref() == Some(value)))
                 } else {
                     constants.array_windows().all(|&[earlier, later]| bodies.equal(cx, earlier, later, |_, _, _, _| false, |left_type, right_type| left_type == right_type).is_some())
                 })
-                && (!exported(cx, declared) || tcx.hir_maybe_body_owned_by(declared).is_none() || bodies.equal(cx, declared, first, |_, _, _, _| false, |earlier, later| earlier == later).is_some()))
+                && (!exported(cx, declared)
+                    || tcx.hir_maybe_body_owned_by(declared).is_some()
+                        && if primitive {
+                            evaluated.as_ref().is_some_and(|value| tcx.const_eval_poly(declared.to_def_id()).ok().as_ref() == Some(value))
+                        } else {
+                            bodies.equal(cx, declared, first, |_, _, _, _| false, |earlier, later| earlier == later).is_some()
+                        }))
             {
                 return None;
             }

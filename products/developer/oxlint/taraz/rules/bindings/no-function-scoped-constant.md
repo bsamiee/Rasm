@@ -6,6 +6,8 @@
 
 Bind reusable values at module scope or once during layer and service construction. Schema transformations read their input schema when applied. A transform stays inside its function when the input schema or a preceding pipeline step depends on local values.
 
+Static `RegExp` constructions used only by `test` and `exec` can be reused. Global and sticky patterns advance `lastIndex`, and a pattern passed elsewhere can be changed by its reader.
+
 ## [02]-[REFUSED]
 
 ```ts

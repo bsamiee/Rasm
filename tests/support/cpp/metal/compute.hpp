@@ -118,7 +118,7 @@ struct Compute_error {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <std::ranges::sized_range Outcomes, typename Outcome = std::ranges::range_value_t<Outcomes>>
-auto collected(Outcomes&& outcomes) -> std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type> {
+auto collected(Outcomes outcomes) -> std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type> {
     std::vector<typename Outcome::value_type> values;
     values.reserve(std::ranges::size(outcomes));
     std::optional<typename Outcome::error_type> error;

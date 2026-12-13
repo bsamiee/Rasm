@@ -1,3 +1,5 @@
+use clippy_utils::get_parent_expr;
+use clippy_utils::paths::PathNS;
 use clippy_utils::res::{MaybeDef as _, MaybeQPath as _};
 use clippy_utils::ty::is_copy;
 use rustc_hir::{Expr, ExprKind, Mutability};
@@ -6,7 +8,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, VariantDef};
 
 use super::fieldless_local_enum;
-use crate::{emit, expanded_externally, generated};
+use crate::{derived_impl, emit, expanded_externally, generated, paths};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -18,14 +20,20 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let ExprKind::Array(elements @ [first, ..]) = expr.kind else { return };
         let typeck = cx.typeck_results();
-        if matches!(typeck.expr_ty_adjusted(expr).kind(), ty::Ref(_, held, Mutability::Not) if held.is_slice())
-            && let Some(keyed) = fieldless_local_enum(typeck.expr_ty(first))
-            && is_copy(cx, typeck.expr_ty(first))
+        let held = typeck.expr_ty(first);
+        let slice = |source| matches!(typeck.expr_ty_adjusted(source).kind(), ty::Ref(_, target, Mutability::Not) if target.is_slice());
+        if (slice(expr)
+            || get_parent_expr(cx, expr).is_some_and(|parent| matches!(parent.kind, ExprKind::AddrOf(_, Mutability::Not, inner) if inner.hir_id == expr.hir_id) && slice(parent)))
+            && let Some(keyed) = fieldless_local_enum(held)
+            && is_copy(cx, held)
             && !expanded_externally(cx, expr.span)
             && elements.iter().map(|element| element.res(typeck).opt_def_id()).eq(keyed.variants().iter().map(VariantDef::ctor_def_id))
             && !generated(cx, expr.hir_id)
+            && paths(cx.tcx, PathNS::Type, &["strum::VariantArray"])
+                .into_iter()
+                .all(|array| cx.tcx.non_blanket_impls_for_ty(array, held).all(|implementation| derived_impl(cx.tcx, implementation)))
         {
-            let name = with_forced_trimmed_paths!(typeck.expr_ty(first).to_string());
+            let name = with_forced_trimmed_paths!(held.to_string());
             emit(cx, MANUAL_VARIANT_ARRAY, expr.hir_id, expr.span, format!("borrowed slice lists every variant of `{name}` in declaration order"), |diag| {
                 diag.help(format!("read `<{name} as strum::VariantArray>::VARIANTS`; add `#[derive(strum::VariantArray)]` where the trait is absent"));
             });

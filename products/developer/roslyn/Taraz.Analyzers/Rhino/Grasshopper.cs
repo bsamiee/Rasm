@@ -10,7 +10,7 @@ namespace Taraz.Analyzers.Rhino;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.UiThreadRead) {
+public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.s_uiThreadRead) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
@@ -91,7 +91,7 @@ public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.UiThreadRe
                                 current.Ui ? [] : Reads(current.Method)), depthFirst: false, token)
                         .GroupBy(static read => read.Operation.Syntax)
                         .Select(static group => group.First())
-                        .Select(static read => Diagnostic.Create(Descriptors.UiThreadRead, read.Operation.Syntax.GetLocation(), read.Member.Name, read.What)); })]
+                        .Select(static read => Diagnostic.Create(Descriptors.s_uiThreadRead, read.Operation.Syntax.GetLocation(), read.Member.Name, read.What)); })]
             : [];
     }
 }

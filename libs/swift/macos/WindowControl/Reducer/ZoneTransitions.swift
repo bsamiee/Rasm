@@ -1,9 +1,9 @@
 internal import Algorithms
 internal import CasePathsCore
 internal import CoreGraphics
+internal import Desktop
 internal import Foundation
 internal import Tagged
-internal import Desktop
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -67,7 +67,7 @@ extension DesktopState {
 
     mutating func switchZoneLayout(hotkey: Int, on displayID: DisplayFrame.ID?) -> [DesktopEffect] {
         switch (zones.layout(forQuickHotkey: hotkey), displayID.flatMap { id in display(id: id) } ?? activeDisplay) {
-        case let (layout?, display?): assignZoneLayout(layout, to: surfaceKey(for: display), announcing: String(localized: "Quick layout \(hotkey)"))
+        case (let layout?, let display?): assignZoneLayout(layout, to: surfaceKey(for: display), announcing: String(localized: "Quick layout \(hotkey)"))
         case (nil, _), (_, nil): []
         }
     }
@@ -82,7 +82,7 @@ extension DesktopState {
 
     mutating func selectTab(_ member: WindowSnapshot, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
         switch (windows[member.id], projection(for: key)) {
-        case let (live?, shown?) where isWorkspaceVisible(key) && live.isVisible && live.pid == member.pid && live.creationRank == member.creationRank:
+        case (let live?, let shown?) where isWorkspaceVisible(key) && live.isVisible && live.pid == member.pid && live.creationRank == member.creationRank:
             switch (shown.backgroundTabs[member.id], zoneTabs.first { slot, group in slot.surface == key.surface && group.windowIDs.contains(member.id) }?.key) {
             case (.some, _): return cancelStripSwipe() + selectLayoutMember(member.id)
             case (nil, let slot?) where shown.floatingFrames[member.id] != nil:
@@ -149,7 +149,7 @@ extension DesktopState {
     private mutating func relocate(_ window: WindowSnapshot, to display: DisplayFrame, after previous: [DisplayFrame.ID: DisplayFrame]) -> FrameWriteRequest? {
         let fitted: CGRect? =
             switch (zoneFrame(on: display, selecting: { _ in rememberedZones(for: window, on: surfaceKey(for: display)) }), previous[window.displayID]) {
-            case let (zoned?, _): zoned.frame
+            case (let zoned?, _): zoned.frame
             case (nil, let prior?) where prior.bounds != display.bounds || prior.usableBounds != display.usableBounds:
                 WindowPlacement.resolve(.proportional(from: prior.usableBounds, to: display.usableBounds), in: display.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize)?
                     .frame

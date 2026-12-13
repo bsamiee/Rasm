@@ -12,7 +12,6 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 #include "bench/allocation_tracker.hpp"
@@ -25,7 +24,7 @@ namespace {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Process {
-    inline static NSProcessInfo* __unsafe_unretained info{};
+    static inline NSProcessInfo* __unsafe_unretained info{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,10 +32,7 @@ struct Process {
 auto power_source() -> std::string_view {
     const std::unique_ptr<const void, decltype([](CFTypeRef held) static noexcept { CFRelease(held); })> snapshot{IOPSCopyPowerSourcesInfo()};
     const CFStringRef providing = snapshot ? IOPSGetProvidingPowerSourceType(snapshot.get()) : nullptr;
-    return providing == nullptr                               ? "unknown"
-           : CFEqual(providing, CFSTR(kIOPSACPowerValue)) != 0      ? "ac"
-           : CFEqual(providing, CFSTR(kIOPSBatteryPowerValue)) != 0 ? "battery"
-                                                              : "unknown";
+    return providing == nullptr ? "unknown" : CFEqual(providing, CFSTR(kIOPSACPowerValue)) != 0 ? "ac" : CFEqual(providing, CFSTR(kIOPSBatteryPowerValue)) != 0 ? "battery" : "unknown";
 }
 
 }
@@ -63,7 +59,7 @@ auto main(int argc, char** const argv) -> int {
         benchmark::Initialize(&argc, argv);
         const bool valid = !benchmark::ReportUnrecognizedArguments(argc, argv);
         if (valid) {
-            std::ignore = benchmark::RunSpecifiedBenchmarks();
+            benchmark::RunSpecifiedBenchmarks();
         }
         benchmark::Shutdown();
         return valid ? EXIT_SUCCESS : EXIT_FAILURE;

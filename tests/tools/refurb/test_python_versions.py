@@ -22,26 +22,42 @@ CASES = frozendict(
     flattened=dedent("""\
         from itertools import chain
 
-        def flat(rows: list[dict[str, int]]) -> tuple[object, ...]:
+        def flat(rows: tuple[dict[str, int], ...]) -> tuple[object, ...]:
             return (
-                chain.from_iterable(rows),  # expect: 3.15 RASM107 `[*row for row in rows]`
-                chain(*rows),  # expect: 3.13 RASM107 `chain.from_iterable(<rows>)`; 3.14 RASM107 `chain.from_iterable(<rows>)`; 3.15 RASM107 `[*row for row in rows]`
+                chain.from_iterable(rows),
+                chain(*rows),  # expect: RASM107 `chain.from_iterable(rows)`
+                list(chain.from_iterable(rows)),  # expect: 3.15 RASM107 `[*row for row in rows]`
                 [item for row in rows for item in row],  # expect: 3.15 RASM107 `[*row for row in rows]`
+                {item for row in rows for item in row},  # expect: 3.15 RASM107 `{*row for row in rows}`
+                (item for row in rows for item in row),  # expect: 3.15 RASM107 `(*row for row in rows)`
                 {key: value for row in rows for key, value in row.items()},  # expect: 3.15 RASM107 `{**row for row in rows}`
             )
     """),
     reshaped=dedent("""\
+        from collections.abc import Iterable
         from itertools import chain
 
         def reshaped(rows: list[dict[str, int]], other: list[int]) -> tuple[object, ...]:
             return (
                 chain(rows[0], rows[1]),
+                chain(*rows),
                 [item * 2 for row in rows for item in row],
                 [item for row in rows for item in row if item],
                 [item for row in rows for item in other],
+                {key: key for row in rows for key, key in row.items()},
                 [*row for row in rows],
                 {**row for row in rows},
             )
+
+        def unknown(rows: Iterable[Iterable[int]]) -> tuple[object, ...]:
+            return chain(*rows), list(chain.from_iterable(rows)), [item for row in rows for item in row]
+
+        class Pairs:
+            def items(self) -> list[tuple[str, int]]:
+                return [("a", 1)]
+
+        def pairs(rows: tuple[Pairs, ...]) -> dict[str, int]:
+            return {key: value for row in rows for key, value in row.items()}
     """),
     proxied=dedent("""\
         from types import MappingProxyType
@@ -76,11 +92,7 @@ CASES = frozendict(
 
 @pytest.mark.parametrize("case", ["flattened", "reshaped", "proxied", "subscripted"])
 def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
-    """A version-gated finding reports on its side of each gate alone.
-
-    `chain(*rows)` reports on every version, `chain.from_iterable`, two-level comprehensions, and literal mapping proxies once 3.15 parses comprehension unpacking and holds `frozendict`, subscripts of classes lacking `__class_getitem__` before 3.14.
-    A listed chain, a changed, filtered, or foreign item, an unpacking comprehension, a held mapping, `typing.Union`, or a lazy `type` alias never report.
-    """
+    """Each rewrite keeps the source expression's evaluation policy and uses only syntax its target interpreter supports."""
     assert unmatched[case] == ((), ())
 
 
@@ -89,7 +101,7 @@ def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched
 @example(rows=[{}, {"a": 0}])
 @example(rows=[{"a": 0, "b": 1}, {"a": 2}])
 def test_a_proposed_flattening_yields_what_the_expression_it_replaces_yields(findings: frozendict[str, tuple[Error, ...]], rows: list[dict[str, int]]) -> None:
-    """Over drawn rows whose keys overlap, each proposed rewrite builds a list equal to a flagged list, a dict equal in items and key order to a flagged dict, and the items a flagged lazy chain yields, a proposal for a lazy chain being eager."""
+    """Comprehensions retain their container, values, order, and duplicate handling."""
     expressions = {case: {(node.lineno, node.col_offset): ast.unparse(node) for node in reversed(tuple(ast.walk(ast.parse(source)))) if isinstance(node, ast.expr)} for case, source in CASES.items()}
     flagged = tuple((expressions[case][error.line, error.column], error.msg) for case, errors in findings.items() for error in errors if isinstance(error, ErrorChainFlattening))
     assert flagged, "no flattening reports to compare"
@@ -98,11 +110,29 @@ def test_a_proposed_flattening_yields_what_the_expression_it_replaces_yields(fin
         match before:
             case dict() | list():
                 return (type(after), after, [*after]) == (type(before), before, [*before])
+            case set():
+                return isinstance(after, set) and after == before
             case _:
-                return [*after] == [*before]
+                return iter(after) is after and [*after] == [*before]
 
     assert [
         f"{expression} against {message}"
         for expression, message in flagged
-        if not agreed(eval(expression, {"chain": chain, "rows": rows}), eval(message.split("`")[1].replace("<rows>", "rows"), {"chain": chain, "rows": rows}))
+        if not agreed(eval(expression, {"chain": chain, "rows": tuple(rows)}), eval(message.split("`")[1], {"chain": chain, "rows": tuple(rows)}))
     ] == []
+
+
+def test_generator_unpacking_keeps_late_source_failure(findings: frozendict[str, tuple[Error, ...]], version: str) -> None:
+    """Constructing the iterator and taking one item leaves the later failing row untouched."""
+    if version != "3.15":
+        pytest.skip("generator unpacking starts in Python 3.15")
+
+    def rows() -> Iterable[tuple[int, ...]]:
+        yield (7, 11)
+        raise LookupError("later row")
+
+    message = next(error.msg for error in findings["flattened"] if "(*row for row in rows)" in error.msg)
+    flattened = eval(message.split("`")[1], {"rows": rows()})
+    assert (next(flattened), next(flattened)) == (7, 11)
+    with pytest.raises(LookupError, match="later row"):
+        next(flattened)

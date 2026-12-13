@@ -33,7 +33,7 @@ Files of the .NET workspace and the change each owns:
 |  [23]   | `libs/dotnet/rhino/Rasm.Rhino/buildTransitive/`                | Plug-in layout, icons, Yak manifest, `Rasm.Rhino.globalconfig`        |
 |  [24]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`          | Grasshopper shell of plug-ins referencing it                          |
 |  [25]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`             | Metal library compile, embed, and `AnalyzeMetal`                      |
-|  [26]   | `libs/dotnet/rhino/Rasm.Rhino.Rui/buildTransitive/`            | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
+|  [26]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`        | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
 |  [27]   | `libs/dotnet/rhino/Rasm.Rhino.Shells/`                         | Plug-in shell generator `Rasm.Rhino` packs under `analyzers/`         |
 |  [28]   | `products/developer/roslyn/Taraz.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
 |  [29]   | `<project>/<Name>.csproj`                                      | `Version`, `Description`, references, settings of one project         |

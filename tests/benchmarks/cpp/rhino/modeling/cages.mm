@@ -1,3 +1,5 @@
+#include "rhino/modeling/cages.h"
+
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -16,7 +18,6 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "rhino/core/runtime.h"
-#include "rhino/modeling/cages.h"
 
 namespace rasm::bench::modeling {
 

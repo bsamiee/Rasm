@@ -6,11 +6,12 @@ use std::path::{self, Path, PathBuf};
 use std::sync::Arc;
 
 use cargo_metadata::MetadataCommand;
-use clippy_utils::res::MaybeResPath as _;
+use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::{desugar_await, get_async_fn_body, peel_blocks_with_stmt, peel_hir_expr_refs, tokenize_with_text};
 use itertools::{Either, Itertools as _};
 use rustc_ast::visit;
 use rustc_attr_ir::find_attr;
+use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap};
 use rustc_errors::emitter::SilentEmitter;
 use rustc_errors::{DiagCtxt, FatalError, catch_fatal_errors};
@@ -215,6 +216,7 @@ fn forwarded_call<'tcx>(cx: &LateContext<'tcx>, owner: LocalDefId, body: &'tcx B
         && arguments.map(position).sorted().eq((0..body.params.len()).map(Some))
         && unchanged(typeck.expr_ty(result)) == unchanged(awaited_output(tcx, owner.to_def_id()))
         && (!target.safety().is_unsafe() || contract.safety().is_unsafe())
+        && (!target.output().peel_refs().is_lang_item(cx, LangItem::PanicLocation) || !find_attr!(tcx, callee, TrackCaller(..)) || find_attr!(tcx, owner, TrackCaller(..)))
         && (!exported(cx, owner) || callee.as_local().is_none_or(|callee| exported(cx, callee)))
         && generics.iter().enumerate().all(|(index, argument)| {
             !selected(argument)

@@ -40,10 +40,40 @@ public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffA
                 using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
                 return SKImage.FromEncodedData(file);
             }
+
+            internal static SKImage? Selected(SKImage image, SKData file, System.Func<SKData?, SKData> select) =>
+                SKImage.FromEncodedData(select(image.Encode(SKEncodedImageFormat.Png, 100)));
+
+            internal static System.Drawing.Bitmap ReadThenWrite(System.Drawing.Bitmap bitmap, Stream stream) {
+                System.Drawing.Bitmap read = new(stream);
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                return read;
+            }
+
+            internal static System.Drawing.Bitmap ReadDifferentStream(System.Drawing.Bitmap bitmap, Stream stream, Stream replacement) {
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                stream = replacement;
+                return new System.Drawing.Bitmap(stream);
+            }
+
+            internal static System.Drawing.Bitmap ReadAlias(System.Drawing.Bitmap bitmap) {
+                using MemoryStream stream = new();
+                Stream alias = stream;
+                bitmap.Save(alias, System.Drawing.Imaging.ImageFormat.Png);
+                stream.Position = 0;
+                return {|#4:new System.Drawing.Bitmap(stream)|};
+            }
+
+            internal static SKImage? ReadArray(SKImage image) {
+                using SKData? data = image.Encode(SKEncodedImageFormat.Png, 100);
+                return {|#5:SKImage.FromEncodedData(data!.ToArray())|};
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"),
         Diagnostic().WithLocation(1).WithArguments("SKBitmap.Decode", "SKBitmap.Encode"),
         Diagnostic().WithLocation(2).WithArguments("new Bitmap", "Bitmap.ToByteArray"),
-        Diagnostic().WithLocation(3).WithArguments("new Bitmap", "Image.Save"));
+        Diagnostic().WithLocation(3).WithArguments("new Bitmap", "Image.Save"),
+        Diagnostic().WithLocation(4).WithArguments("new Bitmap", "Image.Save"),
+        Diagnostic().WithLocation(5).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"));
 }

@@ -19,7 +19,7 @@
 
 @interface RASMCapturingQueue ()
 @property (nonatomic, strong, readonly) id<MTLCommandQueue> upstream;
-@property (nonatomic, strong, readonly) NSMutableArray<id<MTLCommandBuffer>>* commands;
+@property (nonatomic, strong) NSMutableArray<id<MTLCommandBuffer>>* commands;
 @end
 
 @implementation RASMCapturingQueue
@@ -39,8 +39,8 @@
 }
 
 - (NSArray<id<MTLCommandBuffer>>*)drainCommands {
-    NSArray<id<MTLCommandBuffer>>* const drained = _commands;
-    _commands = [NSMutableArray new];
+    NSArray<id<MTLCommandBuffer>>* const drained = self.commands;
+    self.commands = [NSMutableArray new];
     return drained;
 }
 
@@ -244,14 +244,16 @@ auto timing_of(const Session& session) -> std::expected<Queue_timing, std::strin
         constexpr Gpu_interval empty{.start = std::numeric_limits<double>::infinity(), .end = 0.0};
         const auto widened = [](Gpu_interval held, double start, double end) { return Gpu_interval{.start = std::min(held.start, start), .end = std::max(held.end, end)}; };
         const auto commands = [session.queue drainCommands];
-        const auto submitted = std::views::indices(commands.count) | std::views::transform([commands](NSUInteger at) { return commands[at]; });
-        const bool complete = !submitted.empty() && std::ranges::all_of(submitted, [](id<MTLCommandBuffer> command) {
+        const auto submitted = std::views::indices(commands.count);
+        const bool complete = !submitted.empty() && std::ranges::all_of(submitted, [commands](NSUInteger index) {
+            const auto command = commands[index];
             return command.status == MTLCommandBufferStatusCompleted && command.GPUStartTime > 0.0 && command.GPUEndTime > command.GPUStartTime && std::isfinite(command.GPUEndTime)
                    && command.kernelStartTime > 0.0 && command.kernelEndTime > command.kernelStartTime && std::isfinite(command.kernelEndTime);
         });
         return complete ? std::expected<Queue_timing, std::string>{std::ranges::fold_left(submitted,
                               Queue_timing{.gpu = empty, .schedule = empty},
-                              [&](Queue_timing held, id<MTLCommandBuffer> command) {
+                              [&](Queue_timing held, NSUInteger index) {
+                                  const auto command = commands[index];
                                   return Queue_timing{
                                       .gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime), .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime)};
                               })}

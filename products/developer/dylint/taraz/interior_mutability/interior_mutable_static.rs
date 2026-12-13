@@ -2,7 +2,6 @@ use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::sym;
 use clippy_utils::ty::{InteriorMut, implements_trait};
-use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Item, ItemKind};
 use rustc_lint::{LateContext, LateLintPass};
@@ -44,8 +43,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 _ => None,
             }
             && let Some(chain) = self.interior.interior_mut_ty_chain(cx, held)
-            && let written = held.walk().filter_map(GenericArg::as_type).collect::<FxHashSet<_>>()
-            && let Some(link) = chain.iter().find(|link| written.contains(link))
+            && let Some(link) = chain.iter().find(|&link| held.walk().filter_map(GenericArg::as_type).any(|part| part == link))
         {
             emit(
                 cx,

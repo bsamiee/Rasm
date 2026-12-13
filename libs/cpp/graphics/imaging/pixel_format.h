@@ -8,6 +8,10 @@
 #import <Metal/MTLTexture.h>
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Pixel_block {
@@ -25,7 +29,11 @@ typedef struct Pixel_format_layout {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // Pixel_block.bytes of zero marks a format or plane without a linear transfer
-FOUNDATION_EXPORT Pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options);
-FOUNDATION_EXPORT Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);
-FOUNDATION_EXPORT size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, Pixel_block block);
+[[gnu::nothrow]] Pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options);
+[[gnu::nothrow]] Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);
+[[gnu::nothrow]] size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, Pixel_block block);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

@@ -43,6 +43,25 @@ struct Reply {
     refusal: Option<Closed>, //~ option_fields_as_result
 }
 
+#[derive(Debug, Default)]
+struct Pending {
+    value: Option<u32>,
+    refusal: Option<Closed>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct WireReply {
+    value: Option<u16>,
+    message: Option<String>,
+}
+
+#[derive(Debug)]
+#[repr(C)]
+struct ForeignReply {
+    value: Option<u16>,
+    refusal: Option<Closed>,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
@@ -80,6 +99,14 @@ fn parsed(text: &str) -> Parsed {
 
 fn reply(outcome: Result<u16, Closed>) -> Reply { Reply { value: outcome.ok(), refusal: outcome.err() } }
 
+fn pending(outcome: Result<u32, Closed>) -> Pending { Pending { value: outcome.ok(), refusal: outcome.err() } }
+
+fn wire(allowed: bool) -> WireReply {
+    if allowed { WireReply { value: Some(1), message: None } } else { WireReply { value: None, message: Some("closed".to_owned()) } }
+}
+
+fn foreign(outcome: Result<u16, Closed>) -> ForeignReply { ForeignReply { value: outcome.ok(), refusal: outcome.err() } }
+
 #[derive(Debug)]
 pub struct Exchange {
     pub value: Option<u32>,
@@ -102,6 +129,10 @@ fn main() {
     let ports = [port(&attempt("8080")), outcome(&Outcome { result: "8080".parse() }), job(&Job { id: 8080, last: None })];
     let parsed = parsed("8080");
     let replied = [reply(Ok(8080)), reply(Err(Closed))].map(|reply| reply.value.is_some() && reply.refusal.is_none());
+    let pending = pending(Ok(8080));
+    let wire = wire(false);
+    let foreign = foreign(Ok(8080));
+    black_box((pending.value, pending.refusal, wire.value, wire.message, foreign.value, foreign.refusal));
     black_box(&(exchange("1").value, exchange("x").error));
     black_box(&(
         ports,

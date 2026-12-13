@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers;
@@ -13,8 +14,8 @@ namespace Taraz.Analyzers;
 internal static class Known<T> where T : class {
     private static readonly ConditionalWeakTable<Compilation, T> s_compilations = new();
 
-    internal static T For(Compilation compilation, Func<WellKnownTypeProvider, T> make) =>
-        s_compilations.GetValue(compilation, held => make(WellKnownTypeProvider.GetOrCreate(held)));
+    internal static T For(Compilation compilation, Func<WellKnownTypeProvider, T> make)
+        => s_compilations.GetValue(compilation, held => make(WellKnownTypeProvider.GetOrCreate(held)));
 }
 
 internal sealed class LanguageExtTypes {
@@ -103,8 +104,8 @@ internal sealed class LanguageExtTypes {
 
     internal bool Effect(ITypeSymbol? type) => Among(type, _effects) || Among(Carrier(type), _effects);
 
-    internal bool Unwrap(IMethodSymbol method) =>
-        (method.ReducedFrom ?? method).OriginalDefinition is var definition
+    internal bool Unwrap(IMethodSymbol method)
+        => (method.ReducedFrom ?? method).OriginalDefinition is var definition
         && (definition switch {
             { IsExtensionMethod: true, Parameters: [var receiver, ..] } => receiver.Type,
             { IsStatic: false, ContainingType: { IsExtension: true, ExtensionParameter: { } receiver } } => receiver.Type,
@@ -115,8 +116,8 @@ internal sealed class LanguageExtTypes {
         && !(definition.Name is "Flatten" or "flatten" && Same(definition.ReturnType, carrier) && Same(definition.ContainingAssembly, Prelude?.ContainingAssembly))
         && definition.Parameters.Skip(definition.IsExtensionMethod ? 1 : 0).All(static parameter => parameter.IsOptional);
 
-    internal IOperation? Narrowed(IOperation operation) =>
-        operation switch {
+    internal IOperation? Narrowed(IOperation operation)
+        => operation switch {
             IInvocationOperation call when Parameterless(call) && Among(call.TargetMethod, _narrowings) => Receiver(call),
             IUnaryOperation { OperatorMethod: { } method } unary when Among(method, _narrowings) => unary.Operand,
             IBinaryOperation { OperatorMethod: { } method } binary when Among(method, _narrowings) => binary.LeftOperand,
@@ -161,16 +162,16 @@ internal sealed class Generated {
 
     internal bool RegularUnion(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, _regular);
 
-    internal ImmutableArray<ISymbol> Cases(INamedTypeSymbol owner) =>
-        Closed(owner) switch {
+    internal ImmutableArray<ISymbol> Cases(INamedTypeSymbol owner)
+        => Closed(owner) switch {
             null => [],
             { AttributeClass: { } union } mark when AdHoc is not null && Derives(union, AdHoc) => [.. union.TypeArguments, .. mark.ConstructorArguments.Select(static held => held.Value).OfType<ITypeSymbol>()],
             _ when SmartEnum(owner) => [.. owner.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && Same(item.Type, owner))],
             _ => [.. owner.UnionCaseTypes, .. owner.GetTypeMembers().Where(nested => !Same(nested, owner) && Derives(nested, owner))],
         };
 
-    internal bool KeyMember(ITypeSymbol owner, ISymbol member) =>
-        member is IPropertySymbol or IFieldSymbol && _keyed is not null && Closed(owner) is { AttributeClass: var attribute } mark && Same(attribute, _keyed)
+    internal bool KeyMember(ITypeSymbol owner, ISymbol member)
+        => member is IPropertySymbol or IFieldSymbol && _keyed is not null && Closed(owner) is { AttributeClass: var attribute } mark && Same(attribute, _keyed)
         && string.Equals(member.Name, (Argument(mark, "KeyMemberName").Value, Chosen(mark, "KeyMemberAccessModifier", _private) && Chosen(mark, "KeyMemberKind", _field)) switch {
             (string named, _) => named,
             (_, true) => "_key",
@@ -190,13 +191,18 @@ internal sealed class Mappers {
     ];
     private readonly INamedTypeSymbol? _mapper;
     private readonly INamedTypeSymbol? _user;
-    private readonly ImmutableArray<INamedTypeSymbol> _marks;
+    private readonly INamedTypeSymbol? _named;
+    private readonly INamedTypeSymbol? _factory;
+    private readonly bool? _automatic;
     private readonly ImmutableArray<INamedTypeSymbol> _uses;
+    private readonly ConcurrentDictionary<IMethodSymbol, (bool Discovered, bool ReplacesMember)> _mappings = new(SymbolEqualityComparer.Default);
 
     private Mappers(WellKnownTypeProvider types) {
         _mapper = types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.MapperAttribute");
         _user = types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.UserMappingAttribute");
-        _marks = [.. new[] { _user, types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.NamedMappingAttribute") }.OfType<INamedTypeSymbol>()];
+        _named = types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.NamedMappingAttribute");
+        _factory = types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.ObjectFactoryAttribute");
+        _automatic = Setting(Marked(types.Compilation.Assembly, types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.MapperDefaultsAttribute")), "AutoUserMappings");
         _uses = types.Present(s_uses);
     }
 
@@ -204,15 +210,31 @@ internal sealed class Mappers {
 
     internal static Mappers For(Compilation compilation) => Known<Mappers>.For(compilation, static types => new(types));
 
-    internal bool Mapping(IMethodSymbol method) =>
-        method is { MethodKind: MethodKind.Ordinary, ContainingType: { } owner } && Marked(owner, _mapper) is not null
-        && (method.GetAttributes().Any(data => Among(data.AttributeClass, _marks))
-            || method is { IsPartialDefinition: true }
-            || owner.GetMembers().Prepend(owner).SelectMany(static member => member.GetAttributes()).Any(data => Among(data.AttributeClass, _uses)
-                && data.NamedArguments.Any(named => named is { Key: "Use", Value.Value: string used } && string.Equals(used, method.Name, StringComparison.Ordinal))));
+    internal (bool Discovered, bool ReplacesMember) Mapping(IMethodSymbol method, AnalyzerConfigOptions options)
+        => method is { MethodKind: MethodKind.Ordinary, ContainingType: { } owner } && Marked(owner, _mapper) is { } mapper
+            ? _mappings.TryGetValue(method, out (bool Discovered, bool ReplacesMember) found)
+                ? found
+                : _mappings.GetOrAdd(method, held => Discover(held, owner, mapper, options))
+            : default;
 
-    internal bool Default(IMethodSymbol method) =>
-        Marked(method, _user) is { } mark && !mark.NamedArguments.Any(static named => named is { Key: "Default", Value.Value: false });
+    private (bool Discovered, bool ReplacesMember) Discover(IMethodSymbol method, INamedTypeSymbol owner, AttributeData mapper, AnalyzerConfigOptions options)
+        => (method, Marked(method, _user), Marked(method, _factory)) switch {
+            (_, _, not null) => default,
+            ({ IsPartialDefinition: true }, _, _) => (true, false),
+            (_, var mark, _) when Setting(mark, "Ignore") is not true
+                && (Setting(mapper, "AutoUserMappings") ?? _automatic ?? (!options.TryGetValue("build_property.MapperlyAutoUserMappings", out string? configured)
+                    || !bool.TryParse(configured, out bool automatic) || automatic)) is var auto
+                && (Marked(method, _named)?.ConstructorArguments is [{ Value: string named }] ? named : method.Name) is var name
+                && owner.GetMembers().OfType<IMethodSymbol>().Any(candidate => candidate.IsPartialDefinition
+                    && candidate.GetAttributes().Any(data => Among(data.AttributeClass, _uses)
+                        && data.NamedArguments.Any(argument => argument is { Key: "Use", Value.Value: string requested } && string.Equals(requested, name, StringComparison.Ordinal)))) is var used =>
+                (mark is not null || used || (auto && method is { ReturnsVoid: false, Parameters: [{ RefKind: RefKind.None }] }),
+                    used && (Setting(mark, "Default") is false || (!auto && mark is null))),
+            _ => default,
+        };
+
+    private static bool? Setting(AttributeData? mark, string name)
+        => mark?.NamedArguments.FirstOrDefault(argument => string.Equals(argument.Key, name, StringComparison.Ordinal)).Value.Value is bool value ? value : null;
 }
 
 internal sealed class Mutations {
@@ -270,8 +292,8 @@ internal sealed class Mutations {
 
     internal static Mutations For(Compilation compilation) => Known<Mutations>.For(compilation, static types => new(types));
 
-    internal bool Mutates(ISymbol member) =>
-        _mutates.GetOrAdd(member.OriginalDefinition, held => _mutators.Contains(held)
+    internal bool Mutates(ISymbol member)
+        => _mutates.GetOrAdd(member.OriginalDefinition, held => _mutators.Contains(held)
             || (held.ContainingType is { } owner && owner.AllInterfaces.SelectMany(static face => face.GetMembers())
                 .Any(contract => _mutators.Contains(contract.OriginalDefinition) && Same(owner.FindImplementationForInterfaceMember(contract), held))));
 
@@ -281,8 +303,8 @@ internal sealed class Mutations {
 
     internal bool Suspended(IInvocationOperation call) => Among(call.TargetMethod, _suspended);
 
-    internal ImmutableArray<IArgumentOperation> Factories(IOperation operation) =>
-        operation switch {
+    internal ImmutableArray<IArgumentOperation> Factories(IOperation operation)
+        => operation switch {
             IInvocationOperation { TargetMethod.OriginalDefinition: var method } call when Among(method, _factories) && method switch {
                 { IsStatic: false, ContainingType.TypeArguments: [.., var value] } => value,
                 { Parameters: [{ RefKind: RefKind.Ref, Type: INamedTypeSymbol { IsGenericType: true, TypeArguments: [.., var value] } }, ..] } => value,

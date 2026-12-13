@@ -44,7 +44,7 @@ const EXPORT_READERS: Partial<Record<ESTree.Statement['type'], (sourceCode: Sour
     ExportDefaultDeclaration: (sourceCode, statement) => {
         const expression = statement.type === 'ExportDefaultDeclaration' ? statement.declaration : undefined;
         const local = expression === undefined ? undefined : Scopes.definition(Scopes.resolve(sourceCode, expression));
-        return expression === undefined || expression.type === 'TSInterfaceDeclaration' || local?.type === 'ImportBinding' ? [] : [{ name: 'default', node: statement, declared: local?.node ?? expression }];
+        return expression === undefined || expression.type === 'TSInterfaceDeclaration' ? [] : [{ name: 'default', node: statement, declared: local?.node ?? expression }];
     },
     ExportNamedDeclaration: (sourceCode, statement) =>
         statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type' && statement.source === null
@@ -64,18 +64,17 @@ const EXPORT_READERS: Partial<Record<ESTree.Statement['type'], (sourceCode: Sour
 const members = (sourceCode: SourceCode, input: ESTree.Node | null | undefined): readonly Member[] => {
     const node = Scopes.origin(sourceCode, input, 'unescaped');
     const namespace = node?.type === 'TSModuleDeclaration' && !node.declare ? node.body?.body : undefined;
-    const candidates = node === undefined || Nodes.isClass(node) || namespace !== undefined ? [] : fields(sourceCode, node);
-    const own = (Nodes.isClass(node)
-        ? node.body.body.flatMap((element) => {
-              const value = (element.type === 'PropertyDefinition' && element.static ? element.value : undefined) ?? (element.type === 'MethodDefinition' && element.kind === 'get' ? Nodes.returned(element.value) : undefined);
-              const key = Nodes.key(element);
-              return value !== undefined && key !== undefined && isPublic(element) ? [{ key, node: element, value }] : [];
-          })
-        : undefined) ??
-        namespace?.flatMap((statement) => EXPORT_READERS[statement.type]?.(sourceCode, statement).flatMap(({ name, node: site, declared }) => (declared?.type === 'VariableDeclarator' && declared.init !== null ? [{ key: name, node: node?.parent ?? site, value: declared.init }] : [])) ?? []) ?? [
-            ...candidates.flatMap((member) => (member !== null && member.key === undefined ? [member] : [])),
-            ...new Map(candidates.slice(candidates.lastIndexOf(null) + 1).flatMap((member) => (member?.key === undefined ? [] : [[member.key, member] as const]))).values(),
-        ];
+    const candidates = node?.type === 'ObjectExpression' || node?.type === 'CallExpression' ? fields(sourceCode, node) : undefined;
+    const own =
+        (Nodes.isClass(node)
+            ? node.body.body.flatMap((element) => {
+                  const value = (element.type === 'PropertyDefinition' && element.static ? element.value : undefined) ?? (element.type === 'MethodDefinition' && element.kind === 'get' ? Nodes.returned(element.value) : undefined);
+                  const key = Nodes.key(element);
+                  return value !== undefined && key !== undefined && isPublic(element) ? [{ key, node: element, value }] : [];
+              })
+            : undefined) ??
+        namespace?.flatMap((statement) => EXPORT_READERS[statement.type]?.(sourceCode, statement).flatMap(({ name, node: site, declared }) => (declared?.type === 'VariableDeclarator' && declared.init !== null ? [{ key: name, node: node?.parent ?? site, value: declared.init }] : [])) ?? []) ??
+        (candidates === undefined ? [] : [...candidates.flatMap((member) => (member !== null && member.key === undefined ? [member] : [])), ...new Map(candidates.slice(candidates.lastIndexOf(null) + 1).flatMap((member) => (member?.key === undefined ? [] : [[member.key, member] as const]))).values()]);
     return node?.type === 'VariableDeclarator' ? members(sourceCode, node.init) : own.flatMap((member) => [member, ...(member.key === undefined ? [] : members(sourceCode, member.value))]);
 };
 

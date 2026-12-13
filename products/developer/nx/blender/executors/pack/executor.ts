@@ -86,7 +86,7 @@ const pack = executor(
         const declared = yield* NxWorkspace.decode(Manifest, manifest, Manifest.decoding)(text);
         const python = yield* Effect.flatMap(NxWorkspace.read(path.join(root, pyprojectFile)), (found) =>
             found.pipe(
-                Option.map((content) => Effect.all({ table: NxWorkspace.decode(Pyproject, pyprojectFile, Pyproject.decoding)(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) })),
+                Option.map((content) => Effect.all({ table: NxWorkspace.decode(Pyproject.schema, pyprojectFile)(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) })),
                 Effect.transposeOption,
             ),
         );
@@ -132,7 +132,7 @@ const pack = executor(
                     ),
                     Effect.fnUntraced(function* ({ name, local }) {
                         const memberFile = path.resolve(owner, local, Pyproject.file);
-                        const { project: localProject } = yield* NxWorkspace.decodeFile(Pyproject, memberFile, Pyproject.decoding);
+                        const { project: localProject } = yield* NxWorkspace.decodeFile(Pyproject.schema, memberFile);
                         const vendoredProject = yield* VendoredProject(localProject).pipe(
                             Effect.filterOrFail(({ name: distribution }) => distributionName(distribution) === name),
                             Effect.mapError(NxError.from({ _tag: 'Missing', expected: `name ${name}, version, and declared import names` }, memberFile)),

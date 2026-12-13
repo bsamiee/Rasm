@@ -13,7 +13,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
+public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.s_statement) {
 
     // --- [RULES]
 
@@ -271,7 +271,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                     (Head: local.Name, Kind: "reassigned local", Form: "one binding per value, or `with` for a changed copy"),
                 _ => default,
             }) is { Head: { } head, Kind: var kind, Form: var form } && !Hosted(analysis.ContainingSymbol)
-                ? [Diagnostic.Create(Descriptors.Statement, operation.Syntax.GetFirstToken().GetLocation(), head, kind, form)]
+                ? [Diagnostic.Create(Descriptors.s_statement, operation.Syntax.GetFirstToken().GetLocation(), head, kind, form)]
                 : [])];
     }
 

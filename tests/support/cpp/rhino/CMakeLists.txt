@@ -11,13 +11,5 @@ target_sources(rasm-rhino-bench INTERFACE $<TARGET_OBJECTS:rasm-rhino-objects>)
 target_compile_definitions(rasm-rhino-bench INTERFACE "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 target_link_libraries(
     rasm-rhino-bench
-    INTERFACE
-        rasm-rhino-objects
-        rasm-rhino-abi
-        rhino_sdk_cpp::RhMaterialEditor
-        rhino_sdk_cpp::RhCommon
-        rhino_sdk_cpp::OpenImageIO
-        magic_enum::magic_enum
-        unordered_dense::unordered_dense
-        Boost::scope
+    INTERFACE rasm-rhino-objects rasm-rhino-abi rhino_sdk_cpp::RhMaterialEditor rhino_sdk_cpp::RhCommon rhino_sdk_cpp::OpenImageIO magic_enum::magic_enum unordered_dense::unordered_dense Boost::scope
 )

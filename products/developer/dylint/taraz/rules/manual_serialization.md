@@ -1,20 +1,19 @@
 # [MANUAL_SERIALIZATION]
 
-Reports serialized text passed to a constructor with a counterpart that serializes the value itself.
+Reports compact and pretty JSON serialized to a `String` only to take its bytes.
 
 ## [01]-[REASON]
 
-Serializing a value to pass its text to a constructor restates a counterpart constructor that serializes the value itself.
+`serde_json::to_string` builds its text from `to_vec`. A caller taking the bytes can use the byte serializer directly. The pretty serializers follow the same pattern.
 
 ## [02]-[REWRITE]
 
 ```rust
-Content::text(serde_json::to_string(&port)?)
+serde_json::to_string(value).map(String::into_bytes)
 ```
 
 ```rust
-Content::json(&port)?
+serde_json::to_vec(value)
 ```
 
-- Notes name the counterpart and the result type it returns
-- Diagnostics state the rewrite in their help, with no automatic fix
+- Diagnostics name the byte serializer. The caller's existing `Result` handling stays in place

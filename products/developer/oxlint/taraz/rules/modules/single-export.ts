@@ -9,10 +9,15 @@ const singleExport = Rule.make(import.meta.url, {
     messages: { second: '`{{name}}` adds a second export beside `{{first}}`. Keep the implementation private and let the owner provide its behavior' },
     check: {
         Program: (_, { sourceCode }) => {
-            const [first, ...rest] = Map.groupBy(Exports.list(sourceCode), ({ name }) => name)
-                .entries()
-                .toArray();
-            return rest.flatMap(([name, [entry]]) => (entry === undefined ? [] : [{ node: entry.node, messageId: 'second', data: { name, first: first?.[0] ?? name } }]));
+            const declared = Exports.list(sourceCode);
+            const first = declared[0]?.name;
+            return first === undefined || declared.length === 1
+                ? []
+                : Map.groupBy(declared, ({ name }) => name)
+                      .entries()
+                      .drop(1)
+                      .flatMap(([name, [entry]]) => (entry === undefined ? [] : [{ node: entry.node, messageId: 'second' as const, data: { name, first } }]))
+                      .toArray();
         },
     },
 });

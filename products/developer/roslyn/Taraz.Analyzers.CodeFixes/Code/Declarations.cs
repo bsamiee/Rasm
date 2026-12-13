@@ -15,7 +15,7 @@ namespace Taraz.Analyzers.CodeFixes.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(SingleReaderCodeFix))]
-public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.SingleReader, static (site, generator) => $"Inline `{generator.GetName(site)}`", FoldedAsync)) {
+public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.s_singleReader, static (site, generator) => $"Inline `{generator.GetName(site)}`", FoldedAsync)) {
     private static async Task<Document> FoldedAsync(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
         SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
         SemanticModel model = (await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
@@ -57,14 +57,14 @@ public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.Sing
         SyntaxNode declaration = root.GetCurrentNode(original)!;
         SyntaxNode site = root.GetCurrentNode(read)!;
         SyntaxNode target = declaration is MethodDeclarationSyntax { Modifiers: var modifiers } && modifiers.Any(SyntaxKind.AsyncKeyword) && site.Parent is AwaitExpressionSyntax awaited ? awaited : site;
-        static ExpressionSyntax Placed(ExpressionSyntax expression, SyntaxNode site) =>
-            expression.WithLeadingTrivia(site.GetLeadingTrivia().Concat(expression.GetLeadingTrivia()))
+        static ExpressionSyntax Placed(ExpressionSyntax expression, SyntaxNode site)
+            => expression.WithLeadingTrivia(site.GetLeadingTrivia().Concat(expression.GetLeadingTrivia()))
                 .WithTrailingTrivia(expression.GetTrailingTrivia().Concat(site.GetTrailingTrivia()))
                 .WithAdditionalAnnotations(Formatter.Annotation);
-        ExpressionSyntax Grouped(ExpressionSyntax expression) =>
-            Placed(target.Parent is ExpressionStatementSyntax ? expression : Parenthesized(expression), target);
-        static ImmutableArray<ExpressionSyntax> Elements(ExpressionSyntax value) =>
-            value.DescendantNodesAndSelf(static node => node is InvocationExpressionSyntax or MemberAccessExpressionSyntax or ParenthesizedExpressionSyntax)
+        ExpressionSyntax Grouped(ExpressionSyntax expression)
+            => Placed(target.Parent is ExpressionStatementSyntax ? expression : Parenthesized(expression), target);
+        static ImmutableArray<ExpressionSyntax> Elements(ExpressionSyntax value)
+            => value.DescendantNodesAndSelf(static node => node is InvocationExpressionSyntax or MemberAccessExpressionSyntax or ParenthesizedExpressionSyntax)
                 .First(static node => node is not (InvocationExpressionSyntax or MemberAccessExpressionSyntax or ParenthesizedExpressionSyntax)) switch {
                     CollectionExpressionSyntax collection => [.. collection.Elements.OfType<ExpressionElementSyntax>().Select(static element => element.Expression)],
                     ArrayCreationExpressionSyntax { Initializer: { } initializer } => [.. initializer.Expressions],
@@ -72,8 +72,8 @@ public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.Sing
                     BaseObjectCreationExpressionSyntax { Initializer: { } initializer } => [.. initializer.Expressions],
                     _ => [],
                 };
-        static ExpressionSyntax Tested(ExpressionSyntax operand, PatternSyntax pattern, SyntaxNode replaced) =>
-            Parenthesized(SyntaxFactory.IsPatternExpression(Parenthesized(operand.WithoutTrivia()), Punctuation(SyntaxKind.IsKeyword), pattern))
+        static ExpressionSyntax Tested(ExpressionSyntax operand, PatternSyntax pattern, SyntaxNode replaced)
+            => Parenthesized(SyntaxFactory.IsPatternExpression(Parenthesized(operand.WithoutTrivia()), Punctuation(SyntaxKind.IsKeyword), pattern))
                 .WithTriviaFrom(replaced)
                 .WithAdditionalAnnotations(Simplifier.Annotation, Formatter.Annotation);
         (SyntaxNode Replaced, SyntaxNode Replacement) Matched(SyntaxNode site, ImmutableArray<ExpressionSyntax> elements) {
@@ -91,6 +91,7 @@ public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.Sing
                         : SyntaxFactory.ParenthesizedPattern(Punctuation(SyntaxKind.OpenParenToken), pattern, Punctuation(SyntaxKind.CloseParenToken))), negated))
                     : (call, Tested(operand, pattern, call));
         }
+
         ExpressionSyntax Substituted(ExpressionSyntax body) {
             ImmutableDictionary<SyntaxNode, ExpressionSyntax> bound = (from binding in bindings from use in root.GetCurrentNodes(binding.Key) select (Use: use, Value: root.GetCurrentNode(binding.Value)!))
                 .ToImmutableDictionary(static binding => binding.Use, static binding => binding.Value);
@@ -101,15 +102,16 @@ public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.Sing
                     ? type.WithTriviaFrom(original).WithAdditionalAnnotations(Simplifier.Annotation)
                     : Placed(Parenthesized(bound[original]), original)));
         }
-        static ExpressionSyntax Lambda(MethodDeclarationSyntax method, ExpressionSyntax body) =>
-            (method.Modifiers.Any(SyntaxKind.StaticKeyword) ? SyntaxFactory.TokenList(Punctuation(SyntaxKind.StaticKeyword)) : default) is var modifiers
+
+        static ExpressionSyntax Lambda(MethodDeclarationSyntax method, ExpressionSyntax body)
+            => (method.Modifiers.Any(SyntaxKind.StaticKeyword) ? SyntaxFactory.TokenList(Punctuation(SyntaxKind.StaticKeyword)) : default) is var modifiers
             && method.ParameterList.Parameters is { Count: 1 } single
                 ? SyntaxFactory.SimpleLambdaExpression(default, modifiers, SyntaxFactory.Parameter(single[0].Identifier.WithoutTrivia()), Punctuation(SyntaxKind.EqualsGreaterThanToken), block: null, body.WithoutTrivia())
                 : SyntaxFactory.ParenthesizedLambdaExpression(default, modifiers, returnType: null,
                     SyntaxFactory.ParameterList(Punctuation(SyntaxKind.OpenParenToken), Separated(method.ParameterList.Parameters.Select(static parameter => SyntaxFactory.Parameter(parameter.Identifier.WithoutTrivia()))), Punctuation(SyntaxKind.CloseParenToken)),
                     Punctuation(SyntaxKind.EqualsGreaterThanToken), block: null, body.WithoutTrivia());
-        static ExpressionSyntax Returned(BlockSyntax block) =>
-            block.Statements[0] switch {
+        static ExpressionSyntax Returned(BlockSyntax block)
+            => block.Statements[0] switch {
                 ReturnStatementSyntax { Expression: { } returned } => returned,
                 var statement => ((ExpressionStatementSyntax)statement).Expression,
             };

@@ -1,8 +1,8 @@
 internal import CasePaths
 internal import CasePathsCore
 internal import CoreGraphics
-internal import Tagged
 internal import Desktop
+internal import Tagged
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -139,7 +139,7 @@ struct DragSession: Equatable, Sendable {
         var observation = self
         switch (kind, frame) {
         case (.move, _) where id == windowID && cursor == originCursor && origins[id] == requested: observation.origins[id] = frame ?? previous ?? requested
-        case let (.resize, actual?) where split == nil && origins[id] != nil:
+        case (.resize, let actual?) where split == nil && origins[id] != nil:
             observation.resized.insert(id)
             let tolerance = FrameWritePolicy().readBackTolerance
             let limits = constraints[id]
@@ -157,7 +157,7 @@ struct DragSession: Equatable, Sendable {
                 }
             }
             observation.constraints[id, default: [:]].merge(learned) { _, current in current }
-        default: break
+        default: ()
         }
         return observation
     }
@@ -185,7 +185,10 @@ extension DesktopState {
         case (let split?, false): return released + cancelSplitResize(split)
         case (nil, _):
             session.resized.union([session.windowID]).sorted().forEach { id in
-                _ = windows[id].map { window in saveFrameHistory(window.frame, after: session.origins[id], for: window, on: session.sourceDisplay) }
+                switch windows[id] {
+                case let window?: saveFrameHistory(window.frame, after: session.origins[id], for: window, on: session.sourceDisplay)
+                case nil: ()
+                }
             }
             return released
         }
@@ -250,7 +253,7 @@ extension DesktopState {
         let releasing = session.release + revealStash(from: current.target?.stash, to: session.target?.stash)
         let observed: [DesktopEffect]
         switch (current.followsNativeResize, event.nativeResize, windows[session.windowID]) {
-        case let (true, native?, window?) where native.id == window.id.rawValue && native.ownerPID == window.pid && native.bounds.isFiniteNonEmpty && native.bounds != window.frame:
+        case (true, let native?, let window?) where native.id == window.id.rawValue && native.ownerPID == window.pid && native.bounds.isFiniteNonEmpty && native.bounds != window.frame:
             windows[window.id]?.frame = native.bounds
             observed = focusBorder(affecting: [window.id])
         default: observed = []
@@ -299,16 +302,16 @@ extension DesktopState {
         switch interactionMode {
         case .dragging(let session) where session.followsNativeResize && session.windowID == windowID:
             return session.split.map { resizeSplit($0, to: .native(proposedFrame)) } ?? follow(session, to: session.cursor, history: .skip, observed: proposedFrame)
-        default: break
+        default:
+            return locate(.window(id: windowID)).map { anchor, display in
+                let origins = cooperativeFrames(around: anchor)
+                let bounds = display.paddedBounds(using: policy.padding)
+                let frames = origins.resizingCooperatively(windowID, to: proposedFrame, in: bounds, tolerance: policy.cooperativeResizeTolerance, minSize: policy.minimumWindowSize)
+                return commitFrames(frames.filter { id, frame in origins[id] != frame }, on: display) { id, frame in
+                    origins[id].map { original in WindowPlacement(frame: frame, bounds: bounds, preservingEdgesOf: original) }
+                }
+            } ?? []
         }
-        return locate(.window(id: windowID)).map { anchor, display in
-            let origins = cooperativeFrames(around: anchor)
-            let bounds = display.paddedBounds(using: policy.padding)
-            let frames = origins.resizingCooperatively(windowID, to: proposedFrame, in: bounds, tolerance: policy.cooperativeResizeTolerance, minSize: policy.minimumWindowSize)
-            return commitFrames(frames.filter { id, frame in origins[id] != frame }, on: display) { id, frame in
-                origins[id].map { original in WindowPlacement(frame: frame, bounds: bounds, preservingEdgesOf: original) }
-            }
-        } ?? []
     }
 
     private func cooperativeFrames(around anchor: WindowSnapshot, origin: CGRect? = nil) -> [WindowSnapshot.ID: CGRect] {

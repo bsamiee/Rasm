@@ -29,18 +29,14 @@ internal static class GuideRoles {
         => Listed(doc).Map(listed => roles.Filter(role => !role.OnRequest || listed.Contains(RenderWindow.ChannelId(role.Channel))));
 
     public static IO<Unit> Requested(RhinoDoc doc, Seq<GuideRole> roles)
-        => from listed in Listed(doc)
-        let wanted = roles.Map(static role => RenderWindow.ChannelId(role.Channel))
-        from edited in when(
-            roles.Exists(static role => role.OnRequest) && wanted.Exists(id => !listed.Contains(id)),
-            RenderSettingsSource.Edit(doc, scope =>
-                (from channels in use(() => scope.Settings.RenderChannels)
-                 from written in IO.lift(() => {
-                     channels.CustomList = [.. listed.TryAdd(RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA)).TryAddRange(wanted)];
-                     channels.Mode = RenderChannels.Modes.Custom;
-                 })
-                 select written).Bracket())).As()
-        select edited;
+        => Listed(doc).Bind(listed => {
+            var wanted = roles.Map(static role => RenderWindow.ChannelId(role.Channel));
+            return when(roles.Exists(static role => role.OnRequest) && wanted.Exists(id => !listed.Contains(id)),
+                RenderSettingsSource.Edit(doc, scope => use(() => scope.Settings.RenderChannels).Bind(channels => IO.lift(() => {
+                    channels.CustomList = [.. listed.TryAdd(RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA)).TryAddRange(wanted)];
+                    channels.Mode = RenderChannels.Modes.Custom;
+                })).Bracket())).As();
+        });
 
     private static IO<HashSet<Guid>> Listed(RhinoDoc doc)
         => RenderSettingsSource.Read(doc, static scope =>

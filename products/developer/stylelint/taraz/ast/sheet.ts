@@ -23,7 +23,6 @@ class Registry extends Data.Class<{
     readonly customProperties: ReadonlySet<string>;
     readonly registered: ReadonlyMap<string, { readonly name: string; readonly syntax: Option.Option<string>; readonly initialValue: Option.Option<Declaration>; readonly typed: boolean }>;
     readonly customMedia: ReadonlySet<string>;
-    readonly functions: ReadonlyMap<string, readonly CustomFunction[]>;
     readonly layers: { readonly declared: HashSet.HashSet<readonly string[]>; readonly scopes: HashSet.HashSet<readonly string[]> };
     readonly scrollStateContainer: boolean;
     readonly directionProperties: ReadonlySet<string>;
@@ -65,13 +64,6 @@ class Registry extends Data.Class<{
                     ),
                 ),
             ),
-            functions: Map.groupBy(
-                atRules
-                    .values()
-                    .filter(Sheet.at('function'))
-                    .flatMap((atRule) => Option.toArray(Sheet.signature(atRule))),
-                (definition) => definition.getName(),
-            ),
             layers: { declared: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(1).map(({ segments }) => segments))), scopes: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(0, -1).map(({ segments }) => segments))) },
             scrollStateContainer: declarations.some((decl) => CONTAINER_PROP.test(decl.prop) && Value.idents(decl).has('scroll-state')),
             directionProperties: new Set(declarations.filter((decl) => decl.prop.startsWith('--') && decl.parent instanceof Rule && Option.isSome(Selector.direction(decl.parent))).map((decl) => decl.prop)),
@@ -84,7 +76,6 @@ class Registry extends Data.Class<{
             customProperties: new Set(each((entry) => entry.customProperties)),
             registered: new Map(each((entry) => entry.registered)),
             customMedia: new Set(each((entry) => entry.customMedia)),
-            functions: Map.groupBy(new Map(each((entry) => entry.functions.values()).flatMap((definitions) => definitions.map((definition) => [definition.toString(), definition] as const))).values(), (definition) => definition.getName()),
             layers: { declared: HashSet.fromIterable(each((entry) => entry.layers.declared)), scopes: HashSet.fromIterable(each((entry) => entry.layers.scopes)) },
             scrollStateContainer: registries.some((entry) => entry.scrollStateContainer),
             directionProperties: new Set(each((entry) => entry.directionProperties)),
@@ -263,10 +254,6 @@ class Sheet extends Data.Class<{
 
     static signature(atRule: AtRule): Option.Option<CustomFunction> {
         return Sheet.#signatures.getOrInsertComputed(Value.parsed(atRule), ({ nodes }) => parsed(parseFromTokens(nodes.flatMap((node) => node.tokens()))));
-    }
-
-    static functionScope(atRule: AtRule): ReadonlySet<string> {
-        return new Set([...Option.toArray(Sheet.signature(atRule)).flatMap((fn) => fn.parameters.map((param) => param.getName())), ...Sheet.#tree(atRule).flatMap((child) => (child instanceof Declaration && Option.contains(Sheet.enclosingFunction(child), atRule) ? Option.toArray(Sheet.customProperty(child)) : []))]);
     }
 
     static customProperty(decl: Declaration): Option.Option<string> {

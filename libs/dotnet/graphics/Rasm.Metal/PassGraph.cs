@@ -36,7 +36,7 @@ internal abstract partial record Work {
     public sealed record Spectrum(PixelPass.Generated Pass) : Work;
     public sealed record Sorted(PixelPass.Sorted Pass) : Work;
     public sealed record Palettized(PixelPass Input, QuantizationScheme.Palette Palette, Option<KernelDispatch> Dither) : Work;
-    public sealed record Glyphs(ProceduralField.Glyphs Field, PixelExtent Extent) : Work;
+    public sealed record Glyphs(ProceduralField.Glyphs Field) : Work;
     public sealed record Denoised(PixelPass.Denoised Pass) : Work;
     public sealed record Upscaled(PixelPass.Upscaled Pass) : Work;
 }

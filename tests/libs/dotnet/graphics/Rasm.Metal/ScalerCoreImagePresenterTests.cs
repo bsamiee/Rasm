@@ -107,10 +107,14 @@ public sealed class ScalerCoreImagePresenterTests {
         Assert.AreEqual(1f, iterativePalette.View.Span[4, 12].Z, 1e-2f);
 
         ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("AB", "Helvetica", 16d).ThrowIfFail();
-        PixelExtent atlasExtent = PixelExtent.Validated(glyphs.Columns * glyphs.Side, (glyphs.Elements.Count + glyphs.Columns - 1) / glyphs.Columns * glyphs.Side).ThrowIfFail();
-        PixelFrame atlas = await PassEncoder.Rendered(new PixelPass.Generated(atlasExtent, glyphs), atlasExtent).RunAsync(CancellationToken.None);
-        Assert.Contains(static p => p.X > 0.1f, MemoryMarshal.Cast<float, Vector4>(atlas.Block).ToArray());
-
+        PixelFrame atlas = await PassEncoder.Rendered(new PixelPass.Generated(glyphs.Extent, glyphs), glyphs.Extent).RunAsync(CancellationToken.None);
+        Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(atlas.Block).ToArray();
+        Vector4[] first = [.. pixels.Where((_, index) => index % glyphs.Extent.Width < glyphs.Side)];
+        Vector4[] second = [.. pixels.Where((_, index) => index % glyphs.Extent.Width >= glyphs.Side)];
+        Assert.Contains(static pixel => pixel.W > 0.1f, first);
+        Assert.Contains(static pixel => pixel.W > 0.1f, second);
+        Assert.IsFalse(first.SequenceEqual(second));
+        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One).Compiled(new PixelPass.Generated(extent, glyphs), [], static _ => None), MetalReason.Mismatch);
     }
 
     // --- [VIEWPORT_PRESENTER]

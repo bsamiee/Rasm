@@ -1,18 +1,24 @@
 internal import Algorithms
 internal import CasePaths
 public import CoreGraphics
+public import Desktop
 internal import Encoding
 public import Foundation
-internal import Processes
-public import Desktop
+public import Interface
 public import Keyboard
+internal import Processes
 public import Tagged
 internal import WindowServer
-public import Interface
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum LayoutMode: String, Hashable, Codable, Sendable, CaseIterable { case float, bsp, dwindle, containers, strip }
+public enum LayoutMode: String, Hashable, Codable, Sendable, CaseIterable {
+    case float
+    case bsp
+    case dwindle
+    case containers
+    case strip
+}
 
 public enum VirtualWorkspace: Sendable {}
 
@@ -227,6 +233,18 @@ public struct StashInteractionPolicy: Hashable, Codable, Sendable {
 }
 
 public struct DesktopPolicy: Hashable, Codable, Sendable {
+    // --- [DEFAULTS]
+
+    public struct Defaults: Hashable, Codable, Sendable {
+        public static let standard = Self()
+
+        public var minimumDragOpacity: Float = 0.1
+        public var minimumRuleOpacity = 0.05
+        public var directionalProjectionThreshold: CGFloat = 0.5
+
+        public init() {}
+    }
+
     // --- [SETTINGS]
 
     public static let standard = Self()
@@ -277,7 +295,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         switcherProfiles = switcherProfiles.isEmpty ? Self.standard.switcherProfiles : switcherProfiles
         switcherColumns = max(1, switcherColumns)
         maximumTileStack = max(1, maximumTileStack)
-        dragOpacity = min(max(dragOpacity, 0.1), 1)
+        dragOpacity = min(max(dragOpacity, Defaults.standard.minimumDragOpacity), 1)
         cooperativeResizeTolerance = max(0, cooperativeResizeTolerance)
         minimumWindowSize = CGSize(width: max(1, minimumWindowSize.width), height: max(1, minimumWindowSize.height))
         flashDuration = max(.zero, flashDuration)
@@ -324,7 +342,7 @@ struct DesktopState: Equatable, Sendable {
     var interactionMode = InteractionMode.idle {
         didSet {
             switch (oldValue, interactionMode) {
-            case (.idle, .idle), (.swiping, .swiping), (.radial, .radial): break
+            case (.idle, .idle), (.swiping, .swiping), (.radial, .radial): ()
             default: activeGesture = nil
             }
         }

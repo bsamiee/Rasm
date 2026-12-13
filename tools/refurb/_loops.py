@@ -6,8 +6,8 @@ from itertools import chain
 from types import NoneType
 from typing import override
 
-from expression import Nothing, Some
-from expression.collections import seq
+from expression import NOTHING, Some
+from expression.collections import Seq
 from mypy.nodes import Expression, Node, OpExpr, TemplateStrExpr, TypeFormExpr
 
 from refurb.error import Error
@@ -51,9 +51,7 @@ class Collected(RefurbVisitor, Traverser):
 
 def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Iterator[T]:
     """Yields the roots, then the children each level yields, level by level, at any depth without recursion."""
-    return (
-        node for level in seq.unfold(tuple(roots), lambda level: Some((level, tuple(chain.from_iterable(map(children, level))))) if level else Nothing) for node in level
-    )
+    return chain.from_iterable(Seq.unfold(lambda level: Some((level, tuple(chain.from_iterable(map(children, level))))) if level else NOTHING, tuple(roots)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

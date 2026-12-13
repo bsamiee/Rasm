@@ -82,9 +82,9 @@ auto expected_frame(const Frame& frame) -> bool {
         const double ramp = corners[0] + (column * (corners[1] - corners[0]) / (width - 1.0)) + (row * (corners[2] - corners[0]) / (height - 1.0));
         const std::uint32_t id = frame.ids[pixel];
         return std::isfinite(frame.depths[pixel])
-               && (inside(column + 0.5, row + 0.5, 1.0) ? id == marker_id
+               && (inside(column + 0.5, row + 0.5, 1.0)    ? id == marker_id
                    : inside(column + 0.5, row + 0.5, -1.0) ? id == marker_id || id == ramp_id
-                                                         : id == ramp_id && std::fabs(frame.depths[pixel] - ramp) <= tolerance);
+                                                           : id == ramp_id && std::fabs(frame.depths[pixel] - ramp) <= tolerance);
     });
 }
 

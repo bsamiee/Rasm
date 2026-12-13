@@ -647,7 +647,7 @@ internal sealed class CommandScope {
             palettized: static (state, palettized) => state.Scope.Transform(
                 state.Node, palettized.Input, (source, destination) => CoreImagePasses.Palettized(state.Scope, palettized.Palette, palettized.Dither, source, destination)),
             glyphs: static (state, glyphs) =>
-                from destination in state.Scope.Destination(state.Node, glyphs.Extent)
+                from destination in state.Scope.Destination(state.Node, glyphs.Field.Extent)
                 from _ in CoreImagePasses.Glyphs(state.Scope, glyphs.Field, destination)
                 select destination,
             denoised: static (state, denoised) => state.Scope.Transform(

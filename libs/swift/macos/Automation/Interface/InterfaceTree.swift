@@ -24,7 +24,11 @@ public struct InterfaceTree: Encodable, Sendable {
     }
 
     public struct CachedContainers: Decodable, Sendable {
-        private enum CodingKeys: CodingKey { case build, containers, labels }
+        private enum CodingKeys: CodingKey {
+            case build
+            case containers
+            case labels
+        }
 
         let build: String?
         let containers: Set<Locator>
@@ -37,7 +41,8 @@ public struct InterfaceTree: Encodable, Sendable {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
                 let keys = try fields.decode([String].self, forKey: .containers)
                 return try Self(
-                    build: fields.decodeIfPresent(String.self, forKey: .build), containers: Set(keys.compactMap { key in try? Locator(text: key) }),
+                    build: fields.decodeIfPresent(String.self, forKey: .build),
+                    containers: Set(keys.compactMap { key in Result { () throws(DecodingError) in try Locator(text: key) }[case: \.success] }),
                     labels: fields.decode(Set<String>.self, forKey: .labels))
             }
         }
@@ -87,7 +92,11 @@ public struct InterfaceTree: Encodable, Sendable {
         }
     }
 
-    private enum CodingKeys: CodingKey { case sequence, elements, pointer }
+    private enum CodingKeys: CodingKey {
+        case sequence
+        case elements
+        case pointer
+    }
 
     // --- [PROPERTIES]
 
@@ -116,7 +125,8 @@ public struct InterfaceTree: Encodable, Sendable {
 
 extension InterfaceTree {
     init(
-        _ snapshot: AccessibilitySnapshot, sequence: Int, under: [AccessibilityElement.ID: Locator] = [:], locale: Locale = .autoupdatingCurrent, pointer: Pointer? = nil, ref intern: (Locator) -> Int
+        _ snapshot: AccessibilitySnapshot, sequence: Int, under: [AccessibilityElement.ID: Locator] = [:], locale: Locale = .autoupdatingCurrent, pointer: Pointer? = nil,
+        windowFrameTolerance: CGFloat = 2, ref intern: (Locator) -> Int
     ) {
         let read: [AccessibilityElement.ID: AccessibilityElement] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
         let (_, hosts, uncovered) = snapshot.coverage
@@ -357,7 +367,7 @@ extension InterfaceTree {
                 let table = ancestry(cell.id).dropFirst().firstNonNil { scope in held[scope]?.values[.columns]?.elements }
                 let header: AccessibilityElement? =
                     switch (table, cell.values[.columnIndexRange]?.range) {
-                    case let (columns?, range?) where columns.indices.contains(range.location): held[columns[range.location]]?.values[.header]?.element.flatMap { header in held[header] }
+                    case (let columns?, let range?) where columns.indices.contains(range.location): held[columns[range.location]]?.values[.header]?.element.flatMap { header in held[header] }
                     case (.some, .some), (nil, _), (_, nil): nil
                     }
                 return header.flatMap(named)?.text ?? cell.text(.header)
@@ -396,7 +406,9 @@ extension InterfaceTree {
             let inner: [AccessibilityElement] = members[element.id] ?? []
             let frame: CGRect? = element.frame.flatMap { frame in frame.isEmpty ? nil : frame }
             let enclosing: InstanceState.Window? = frame.flatMap { rect in
-                snapshot.windows.filter { row in row.onScreen && row.layer >= popUpLevel && abs(row.frame.width - rect.width) <= 2 && abs(row.frame.height - rect.height) <= 2 }.min { first, second in
+                snapshot.windows.filter { row in
+                    row.onScreen && row.layer >= popUpLevel && abs(row.frame.width - rect.width) <= windowFrameTolerance && abs(row.frame.height - rect.height) <= windowFrameTolerance
+                }.min { first, second in
                     first.frame.width * first.frame.height < second.frame.width * second.frame.height
                 }
             }
@@ -423,7 +435,7 @@ extension InterfaceTree {
             drawn: Dictionary(
                 drawn.compactMap { entry -> (Int, (window: CGWindowID, frame: CGRect))? in
                     switch (held[entry.element]?.window, held[entry.element]?.frame) {
-                    case let (window?, frame?): (entry.ref, (window, frame))
+                    case (let window?, let frame?): (entry.ref, (window, frame))
                     case (nil, _), (_, nil): nil
                     }
                 }

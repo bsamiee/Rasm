@@ -105,7 +105,7 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
         let taken = slots[index].value.take()
         vacate(index: handle.index)
         activeCount -= 1
-        return switch taken {
+        return switch consume taken {
         case .some(let value): value
         case .none: throw ContainerError(.missingHandle(index: handle.index, generation: handle.generation))
         }

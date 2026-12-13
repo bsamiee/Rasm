@@ -15,12 +15,12 @@ Rhino unset sentinel read as absence or validity, test validity.
 
 ## [02]-[REFUSES]
 
-`RhinoMath.UnsetValue`, `UnsetSingle`, `UnsetIntIndex`, and the `Unset` members of RhinoCommon geometry types stand for no value inside RhinoCommon, so a parameter default, fallback, or equality test with one restates a validity test the type states.
+`RhinoMath.UnsetValue`, `UnsetSingle`, `UnsetIntIndex`, and the `Unset` members of RhinoCommon geometry types represent absence. Decode the result where Rhino returns it and keep the resulting option until lowering to Rhino. Use `RhinoMath.IsValidDouble`, `RhinoMath.IsValidSingle`, `IsValid` on geometry values, or `ComponentIndex.IsUnset()` where the SDK exposes a validity predicate. A raw integer index has no equivalent predicate, so compare with the documented sentinel at the API boundary. An argument passed to a validator is allowed.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{0}` reads `{1}` as {2}, test `RhinoMath.IsValidDouble`, `RhinoMath.IsValidSingle`, `<value>.IsValid`, or `<index>.IsUnset()`, and state absence through `Option`, `Some(<value>).Filter(<test>)`
+`{0}` reads `{1}` as {2}, decode Rhino absence at the boundary and carry it through `Option`
 ```

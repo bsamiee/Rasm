@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AppKit;
@@ -28,18 +27,7 @@ internal sealed partial class ScratchProfile : IDisposable {
     internal ScratchProfile(int major, string scratchPrefix, string hostKind) {
         _home = Directory.CreateTempSubdirectory(scratchPrefix);
         try {
-            string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            DirectoryInfo data = _home.CreateSubdirectory(Path.Combine("Library", "Application Support"));
-            string release = string.Create(CultureInfo.InvariantCulture, $"{major}.0");
-            string mcNeel = Path.Combine("McNeel", "Rhinoceros", release);
-            string[] seeds = [Path.Combine("McNeel", "RegInfo.json"), Path.Combine(mcNeel, "License Manager"), Path.Combine(mcNeel, "keypairs")];
-            toSeq(seeds.Select(seed => Path.Combine(owner, seed))
-                .SelectMany(static source => File.Exists(source) ? [source] : Directory.Exists(source) ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) : [])).Iter(file => {
-                    FileInfo target = new(Path.Combine(data.FullName, Path.GetRelativePath(owner, file)));
-                    target.Directory?.Create();
-                    File.Copy(file, target.FullName);
-                });
-
+            RhinoLease.SeedProfile(_home.CreateSubdirectory(Path.Combine("Library", "Application Support")), major);
             string preferences = Path.Combine(_home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
             SetVariables([_home.FullName, _home.FullName, _home.FullName, preferences, Path.Combine(_home.FullName, "alerts.log")], hostKind);
         } catch {

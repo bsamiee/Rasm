@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Schema.Union` decodes with the first member that accepts the input, so `Schema.Unknown` or `Schema.Any` before other members decodes everything and the later members never run.
+With default `anyOf` matching, `Schema.Unknown`, `Schema.Any`, and `Schema.Void` accept every present input and prevent later members from decoding it. `oneOf` requires exactly one match, so its member order does not have this effect.
 
 ## [02]-[REFUSED]
 

@@ -8,10 +8,10 @@
 
 auto rasm::bench::register_benchmarks() -> void {
     ON::Begin();
-            benchmark::RegisterBenchmark("viewport/depth_image_render", viewport::depth_image_render)
-                ->ArgNames({"width", "height"})
-                ->Args({512, 512})
-                ->Args({1920, 1080})
-                ->Args({3840, 2160})
+    benchmark::RegisterBenchmark("viewport/depth_image_render", viewport::depth_image_render)
+        ->ArgNames({"width", "height"})
+        ->Args({512, 512})
+        ->Args({1920, 1080})
+        ->Args({3840, 2160})
         ->Complexity(benchmark::oN);
 }

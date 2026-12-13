@@ -2,11 +2,11 @@ internal import AppKit
 internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
+internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 internal import Encoding
 internal import Foundation
-internal import Concurrency
 internal import Processes
 internal import System
 public import WindowServer
@@ -109,9 +109,9 @@ extension ApplicationSession {
         let reached: Void? = try await Task.withDeadline(clockStart.advanced(by: deadline), clock: clock) { () async throws(AutomationError) in
             try await Task.race { () async throws(AutomationError) in
                 let opening = await worker.access(source) { element in observing.addNotification(notice, for: element) }
-                let status = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try opening.value(for: process.pid) }
+                let status = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try opening.get() }
                 switch (try await read(), status) {
-                case (true, _): break
+                case (true, _): ()
                 case (false, .success), (false, .notificationAlreadyRegistered):
                     let first = await events.compactMap { _ async -> Result<Bool, AutomationError>? in
                         switch await Result(catching: read) {
@@ -128,7 +128,7 @@ extension ApplicationSession {
             }
         }
         switch reached {
-        case .some: break
+        case .some: ()
         case nil: throw .init(.unanswered)
         }
     }

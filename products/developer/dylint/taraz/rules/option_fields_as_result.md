@@ -1,6 +1,6 @@
 # [OPTION_FIELDS_AS_RESULT]
 
-Reports `Option` value and `Option` error field pairs that every construction sets exactly one of.
+Reports private `Option` value and `Option` error field pairs when every construction sets exactly one of them.
 
 ## [01]-[REASON]
 
@@ -21,4 +21,5 @@ struct Parsed {
 }
 ```
 
+- Records with a serialization contract, an explicit representation, or a `Default` implementation stay unreported
 - Diagnostics state the rewrite in their help, with no automatic fix

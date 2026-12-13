@@ -22,13 +22,14 @@ const single = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 
     const isTable = isEligible && Nodes.closest(read, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && TABLE_RUNNERS.has(Nodes.key(ancestor.callee) ?? '') && ancestor.arguments.some((argument) => Nodes.contains(argument, read))) !== undefined;
     const isQueried = isEligible && Nodes.closest(read, isQuery) !== undefined;
     const isHotPath = isEligible && isHot && (isQueried || Nodes.closest(read, Nodes.isCallable) !== undefined || Nodes.closest(read, isLoop) !== undefined);
+    const literal = node.type === 'VariableDeclarator' && (node.id.typeAnnotation ?? null) === null && (node.init?.type === 'Literal' || (node.init?.type === 'TemplateLiteral' && node.init.expressions.length === 0)) ? node : undefined;
     return isEligible && !isTable && !isHotPath
         ? [
               {
                   node: variable.identifiers[0] ?? node,
                   messageId: 'singleUse' as const,
                   data: { name: variable.name, kind },
-                  suggest: kind === 'value' && !isQueried && node.type === 'VariableDeclarator' ? [{ messageId: 'inline' as const, data: { name: variable.name, kind }, fix: Rule.inline(sourceCode, node, read) }] : [],
+                  suggest: kind === 'value' && !isQueried && literal !== undefined ? [{ messageId: 'inline' as const, data: { name: variable.name, kind }, fix: Rule.inline(sourceCode, literal, read) }] : [],
               },
           ]
         : [];
@@ -54,7 +55,7 @@ const noSingleUseDeclaration = Rule.make(import.meta.url, {
             const isConfig =
                 (node.id.typeAnnotation ?? null) === null &&
                 node.init?.type !== 'TSSatisfiesExpression' &&
-                (value?.type === 'ArrayExpression' || value?.type === 'ObjectExpression' || (value?.type === 'NewExpression' && value.callee.type === 'Identifier' && value.callee.name === 'Set') || (value?.type === 'CallExpression' && Members.is(sourceCode, value.callee, SIMPLE_SCHEMAS)));
+                (value?.type === 'ArrayExpression' || value?.type === 'ObjectExpression' || (value?.type === 'NewExpression' && Scopes.isGlobal(sourceCode, value.callee, 'Set')) || (value?.type === 'CallExpression' && Members.is(sourceCode, value.callee, SIMPLE_SCHEMAS)));
             return [...callable(sourceCode, node, node.init), ...(node.parent.parent?.type === 'Program' && (isPlain || isConfig) ? single(sourceCode, node, 'value', !isPlain) : [])];
         },
         'Program > TSTypeAliasDeclaration': (node: ESTree.TSTypeAliasDeclaration, { sourceCode }) => single(sourceCode, node, 'type'),

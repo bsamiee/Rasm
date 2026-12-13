@@ -120,7 +120,11 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
     }
 
     private enum Kind: UInt8 {
-        case foil, glitter, coat, sweep, glare
+        case foil
+        case glitter
+        case coat
+        case sweep
+        case glare
 
         var shader: EffectShaderID? {
             switch self {

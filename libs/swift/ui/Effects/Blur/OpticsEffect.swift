@@ -1,12 +1,15 @@
-internal import simd
 public import CoreGraphics
 internal import Interface
 public import SwiftUI
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum OpticsEffect: InlineSurfaceEffect {
-    public enum ChromaticMode: UInt32, CaseIterable, Sendable { case radial, directional }
+    public enum ChromaticMode: UInt32, CaseIterable, Sendable {
+        case radial
+        case directional
+    }
 
     public enum Velocity: Equatable, Sendable {
         case authored(CGVector)

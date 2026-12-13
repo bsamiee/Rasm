@@ -2,6 +2,7 @@
 
 use core::future::ready;
 use core::hint::black_box;
+use core::panic::Location;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -79,6 +80,11 @@ fn noted(value: u32) { black_box(value); }
 
 fn relayed(value: u32) { noted(value) } //~ forwarding_function
 
+fn defined_here() -> &'static Location<'static> { Location::caller() }
+
+#[track_caller]
+fn defined_by_caller() -> &'static Location<'static> { Location::caller() } //~ forwarding_function
+
 fn countdown(steps: u32) -> u32 { if steps == 0 { 0 } else { countdown(steps.strict_sub(1)) } }
 
 async fn fetched(value: u32) -> u32 { ready(value).await } //~ forwarding_function
@@ -101,6 +107,7 @@ async fn main() {
     black_box((forwarded(1, 2), swapped(1, 2), expanded(3), squared(4), borrowed(String::new()), trimmed(" "), widened(4), countdown(2), gauge.lifted(1), gauge.level()));
     discarded(5);
     relayed(6);
+    black_box((defined_here(), defined_by_caller()));
     black_box(awaited(7).await);
     black_box((parsed("42").ok(), signature_bytes(b"magic"), relayed_prefix::<1>(b"magic"), gauge_calibration(4), calibrated::<u8>(256)));
 }

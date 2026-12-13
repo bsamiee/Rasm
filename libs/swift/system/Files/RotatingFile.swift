@@ -46,7 +46,7 @@ public final class RotatingFile: Sendable {
         self.policy = policy
     }
 
-    public init(_ url: URL, size: UInt = 8 << 20, age: Duration = .seconds(86_400), backups: UInt = 7) { self.init(url, policy: Policy(size: size, age: age, backups: backups)) }
+    public convenience init(_ url: URL, size: UInt = 8 << 20, age: Duration = .seconds(86_400), backups: UInt = 7) { self.init(url, policy: Policy(size: size, age: age, backups: backups)) }
 
     // --- [OPERATIONS]
 
@@ -65,11 +65,11 @@ public final class RotatingFile: Sendable {
             let checkedOut = writer.withLock { held in held.take() }
             let returned = try append(data, to: checkedOut, path: path, before: expiry).intoRaw()
             let excess: OwnedFileDescriptor? = writer.withLock { held in
-                switch held {
-                case nil:
+                switch held == nil {
+                case true:
                     held = OwnedFileDescriptor(returned)
                     return nil
-                case .some: return OwnedFileDescriptor(returned)
+                case false: return OwnedFileDescriptor(returned)
                 }
             }
             _ = consume excess
@@ -129,7 +129,9 @@ public final class RotatingFile: Sendable {
                         case (.written, .opened): stride(from: backups, through: 1, by: -1)
                         case (.written, .cached): stride(from: 0, through: 1, by: -1)
                         }
-                    try aged.reduce(()) { _, index throws(FileError) in try ageBackup(index, shifting: outcome == .replaced, before: expiry) }
+                    try aged.reduce(Result<Void, FileError>.success(())) { result, index in
+                        result.flatMap { Result { () throws(FileError) in try ageBackup(index, shifting: outcome == .replaced, before: expiry) } }
+                    }.get()
                     return switch outcome {
                     case .written: try writeChunk(data, to: descriptor)
                     case .replaced: .replaced
