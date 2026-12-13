@@ -360,9 +360,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
             const observed = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeUnknownEffect(ObservedPg)), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('observed')));
             const resolved = compiled.diff(observed.tables);
             const populated = yield* resolved.populated;
-            if (resolved.matched.some((table) => table.owned && table.fields.some(({ owned, definition, found, recordedDigest }) => owned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest)))) {
-                yield* Effect.promise(() => loadModule());
-            }
+            yield* resolved.matched.some((table) => table.owned && table.fields.some(({ owned, definition, found, recordedDigest }) => owned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest))) ? Effect.promise(() => loadModule()) : Effect.void;
             const grantees = [...Option.toArray(runtime).map((grantee) => ({ grantee, privileges: privileges.runtime })), ...Option.toArray(catalog.reader).map((grantee) => ({ grantee, privileges: privileges.reader }))].filter(({ grantee }) => grantee !== environment.migrator);
             const drifted = new Set(environment.configurations.filter(({ drift }) => Array.isReadonlyArrayNonEmpty(drift)).map(Struct.get('name')));
             const accessControl = ({ table, policy, previousIdentifier }: Pick<MatchedPgTable, 'table' | 'policy' | 'previousIdentifier'>, held: Pick<PgTable, 'grants' | 'rls' | 'force' | 'policies'>, wanted: PgTable['policies']) => [
