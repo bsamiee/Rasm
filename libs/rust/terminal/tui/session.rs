@@ -13,8 +13,8 @@ use crossterm::cursor::Show;
 use crossterm::event::{DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event, KeyEvent};
 #[cfg(unix)]
 use crossterm::event::{KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+use crossterm::queue;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
-use crossterm::{execute, queue};
 use futures::future::Either;
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
@@ -83,6 +83,12 @@ where P: Program
     pub(crate) failures: Vec<P::Error>,
 }
 
+impl<P> Session<P>
+where P: Program
+{
+    fn failing(self, failures: impl IntoIterator<Item = P::Error>) -> Self { Self { failures: self.failures.into_iter().chain(failures).collect(), ..self } }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn entered(modes: &[Mode], held: &Held) -> io::Result<()> {
@@ -106,18 +112,30 @@ fn released(modes: &[Mode], held: &Held) -> Result<(), NEVec<io::Error>> {
     match held.lines.replace(None) {
         None => Ok(()),
         Some(backlog) => {
-            let escaped = try bikeshed io::Result<()> {
-                #[cfg(unix)]
-                queue!(out, PopKeyboardEnhancementFlags)?;
-                modes.iter().try_for_each(|mode| match mode {
+            #[cfg(unix)]
+            let popped = queue!(out, PopKeyboardEnhancementFlags);
+            let disabled = modes
+                .iter()
+                .map(|mode| match mode {
                     Mode::Mouse => queue!(out, DisableMouseCapture),
                     Mode::Focus => queue!(out, DisableFocusChange),
-                })?;
-                execute!(out, DisableBracketedPaste, Show, LeaveAlternateScreen)?
-            };
+                })
+                .collect::<Validated<(), _>>();
+            let restored = [queue!(out, DisableBracketedPaste), queue!(out, Show), queue!(out, LeaveAlternateScreen), out.flush()];
             let cooked = terminal::disable_raw_mode();
             let delivered = backlog.iter().try_for_each(|line| stderr.write_all(line));
-            Validated::from(cooked).map3(Validated::from(escaped), Validated::from(delivered), |(), (), ()| ()).ok()
+            iter::chain(
+                [
+                    Validated::from(cooked),
+                    #[cfg(unix)]
+                    Validated::from(popped),
+                    disabled,
+                ],
+                restored.map(Validated::from),
+            )
+            .chain([Validated::from(delivered)])
+            .collect::<Validated<(), _>>()
+            .ok()
         }
     }
 }
@@ -138,19 +156,13 @@ pub(crate) fn batched<P>(
 where
     P: Program,
 {
-    let ended = |mut session: Session<P>, operation: Operation, outcome: Result<(), NEVec<io::Error>>| match outcome {
+    let ended = |session: Session<P>, operation: Operation, outcome: Result<(), NEVec<io::Error>>| match outcome {
         Ok(()) => ControlFlow::Continue(session),
-        Err(sources) => {
-            session.failures.extend(sources.into_iter().map(failed(operation)).map(P::Error::from));
-            ControlFlow::Break(session)
-        }
+        Err(sources) => ControlFlow::Break(session.failing(sources.into_iter().map(failed(operation)).map(P::Error::from))),
     };
     let updated = |mut session: Session<P>, input: Input<P::Action, P::Item>| match session.program.update(input, &session.effects) {
         ControlFlow::Continue(()) => ControlFlow::Continue(session),
-        ControlFlow::Break(outcome) => {
-            session.failures.extend(outcome.err());
-            ControlFlow::Break(session)
-        }
+        ControlFlow::Break(outcome) => ControlFlow::Break(session.failing(outcome.err())),
     };
     #[cfg(unix)]
     let suspended = |mut current: Session<P>| {
@@ -192,14 +204,11 @@ where
             None => updated(session, Input::Event(event)),
         }
     };
-    let mut folded = inputs.into_iter().try_fold(initial, |mut session, input| match input {
+    let mut folded = inputs.into_iter().try_fold(initial, |session, input| match input {
         Ok(Input::Event(event)) => keyed(session, event),
         Ok(input @ (Input::Action(_) | Input::Item(_) | Input::Tick(_) | Input::End)) => updated(session, input),
         Err(Either::Left(source)) => ended(session, Operation::Read, Err(NEVec::new(source))),
-        Err(Either::Right(failure)) => {
-            session.failures.push(failure);
-            ControlFlow::Continue(session)
-        }
+        Err(Either::Right(failure)) => ControlFlow::Continue(session.failing([failure])),
     })?;
     tui_logger::move_events();
     let shown = folded
@@ -209,9 +218,7 @@ where
                 .map(|row| (keymap::active(&row.action, folded.pane), row))
                 .filter(|(active, _)| *active || folded.pane == Some(Pane::Keys))
                 .unique_by(|(active, row)| (KeyEvent::from(&**row), *active))
-                .map(|(active, row)| {
-                    (iter::chain((!row.modifiers.is_empty()).then_some(itertools::Either::Left(row.modifiers)), [itertools::Either::Right(row.code)]).join("+"), row.action.to_string(), active)
-                })
+                .map(|(active, row)| (if row.modifiers.is_empty() { row.code.to_string() } else { format!("{}+{}", row.modifiers, row.code) }, row.action.to_string(), active))
                 .collect::<Vec<_>>();
             let toned = |active: bool, style: &anstyle::Style| if active { *style } else { *styles.get_placeholder() };
             let bordered = |shown: Pane| Block::bordered().title(Line::styled(shown.to_string(), *styles.get_header()));
@@ -222,14 +229,9 @@ where
                 .filter(|(_, _, active)| *active)
                 .map(|(key, action, _)| Line::from_iter([Span::styled(key.as_str(), *styles.get_literal()), Span::raw(" "), Span::styled(action.as_str(), *styles.get_context())]))
                 .map(|line| (line.width(), line))
-                .coalesce(|(occupied, mut line), (next, hint)| {
-                    let joined = occupied.saturating_add(gap.width()).saturating_add(next);
-                    if joined <= width {
-                        line.extend(iter::once(gap.clone()).chain(hint));
-                        Ok((joined, line))
-                    } else {
-                        Err(((occupied, line), (next, hint)))
-                    }
+                .coalesce(|(occupied, line), (next, hint)| match occupied.saturating_add(gap.width()).saturating_add(next) {
+                    joined if joined <= width => Ok((joined, Line { spans: line.spans.into_iter().chain(iter::once(gap.clone())).chain(hint).collect(), ..line })),
+                    _ => Err(((occupied, line), (next, hint))),
                 })
                 .map(|(_, line)| line)
                 .collect::<Text<'_>>();
