@@ -13,8 +13,7 @@ dependencies = [
     # --- [ENTRIES]
 
     "concurrent-log-handler",             # Size and time rotation with retention under one lock file every appending process takes
-    "pydantic",                           # Field bounds and the level name form of the log settings
-    "pydantic-settings",                  # Log settings read from arguments and `LOG_*` variables, validated at construction
+    "msgspec",                            # `LOG_*` variables converted to each log setting's type, JSON objects for the logger filter
     "structlog",                          # Bound loggers over stdlib loggers, context-local fields, the formatter of stdlib handlers, and its call site, exception, and JSON processors
 
     # --- [TRACES]

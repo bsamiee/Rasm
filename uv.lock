@@ -7693,11 +7693,10 @@ version = "0.1.0"
 source = { editable = "libs/python/runtime/telemetry" }
 dependencies = [
     { name = "concurrent-log-handler" },
+    { name = "msgspec" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-instrumentation" },
     { name = "opentelemetry-semantic-conventions" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
     { name = "structlog" },
 ]
 

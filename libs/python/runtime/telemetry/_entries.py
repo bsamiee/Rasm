@@ -1,37 +1,28 @@
-"""Log entries: the settings of one program's log, the structlog chain handing each entry to stdlib handlers, handlers writing one JSON record per line to a rotated file or a stream, child process output relayed as records, and unhandled exceptions as entries."""
+"""Log entries: the structlog chain handing each entry to stdlib handlers, the formatter writing one JSON record per line, child process output relayed as records, and unhandled exceptions as entries."""
 
 from collections import UserDict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
-from datetime import timedelta
 from functools import partial
 import logging
-from pathlib import Path
 import re
 import sys
 import threading
 import time
 import traceback
 from types import MappingProxyType
-from typing import Annotated, Final, override, TextIO
+from typing import Final, override
 
-from concurrent_log_handler import ConcurrentTimedRotatingFileHandler
 from opentelemetry import trace
 from opentelemetry.instrumentation.log_utils import std_to_otel
 from opentelemetry.semconv.attributes.code_attributes import CODE_FILE_PATH, CODE_FUNCTION_NAME, CODE_LINE_NUMBER
 from opentelemetry.semconv.attributes.exception_attributes import EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE, EXCEPTION_TYPE
 from opentelemetry.semconv.attributes.otel_attributes import OTEL_EVENT_NAME
 from opentelemetry.semconv.attributes.service_attributes import SERVICE_NAME, SERVICE_VERSION
-from pydantic import Field, PositiveInt, StringConstraints
-from pydantic_settings import BaseSettings
 from structlog.contextvars import merge_contextvars
 from structlog.processors import CallsiteParameter, CallsiteParameterAdder, EventRenamer, ExceptionRenderer, JSONRenderer
-from structlog.stdlib import BoundLogger, ExtraAdder, filter_by_level, NAME_TO_LEVEL, ProcessorFormatter
+from structlog.stdlib import BoundLogger, ExtraAdder, filter_by_level, ProcessorFormatter
 from structlog.typing import EventDict, ExcInfo, Processor, WrappedLogger
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type _Level = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True)]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -40,77 +31,6 @@ _LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE
 _SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class LogSettings(BaseSettings, frozen=True, env_prefix="LOG_"):
-    """Settings of one program's log, each field read from its argument, else from the variable `LOG_<FIELD>`, else its default.
-
-    Level names are structlog's, read in any case with surrounding space ignored, and a name no stdlib level holds reads as `NOTSET`.
-    A size, age, or count outside its bounds, and any unknown field, raises `pydantic.ValidationError` at construction.
-    `_env_prefix` names another variable prefix for one record.
-    """
-
-    level: _Level = Field(default="info", description="Least severe entry the program's own loggers pass.")
-    filter: dict[str, _Level] = Field(default={}, description="Level of each named logger, over the program's level and the `warning` every other logger passes.")
-    size: PositiveInt = Field(default=8 << 20, description="Bytes the log file reaches before it rotates.")
-    age: timedelta = Field(default=timedelta(days=1), ge=timedelta(seconds=1), description="Age the log file reaches before it rotates, in whole seconds.")
-    files: PositiveInt = Field(default=7, description="Rotated files kept of the log file, and crash logs of exited processes holding a dump.")
-    gzip: bool = Field(default=False, description="Whether each rotated log file is compressed.")
-
-    @property
-    def severity(self) -> int:
-        """Stdlib level of `level`."""
-        return NAME_TO_LEVEL.get(self.level, logging.NOTSET)
-
-    @property
-    def overrides(self) -> dict[str, int]:
-        """Stdlib level of each logger `filter` names."""
-        return {scope: NAME_TO_LEVEL.get(name, logging.NOTSET) for scope, name in self.filter.items()}
-
-    @property
-    def unrecognized(self) -> tuple[tuple[str, str, str], ...]:
-        """Setting, value, and accepted values of each level name no stdlib level holds."""
-        named = (("level", self.level, self.level), *(("filter", f"{scope}={name}", name) for scope, name in self.filter.items()))
-        return tuple((setting, value, " ".join(NAME_TO_LEVEL)) for setting, value, name in named if name not in NAME_TO_LEVEL)
-
-    def handler(self, sink: Path | TextIO, /, *added: Processor, service: str, version: str) -> logging.Handler:
-        """Returns the stdlib handler writing each record it receives as one JSON line, a structlog entry and a `logging` record alike, appended to a path it rotates under the settings or written to a stream.
-
-        Lines hold, in order, `timestamp` in UTC, `severity_text`, `severity_number`, `body`, `event_name` of an entry holding `otel.event.name`, `scope` naming the logger, the current span's `trace_id`, `span_id`, and `trace_flags`, `attributes`, and `resource`.
-        Attributes hold each field of the entry or `extra` of the record, a field named like a credential redacted, and `code.file.path`, `code.line.number`, and `code.function.name` of the frame that logged it.
-        Failures add `exception.type`, `exception.message`, and `exception.stacktrace` with the whole cause chain.
-        Every process appending to a path rotates it under the lock file `.__<name>.lock` beside it, `<name>` the path's name without a `.log` suffix, each rotated file named by its UTC time and the newest `files` kept, and the path's folder is created, a refusal raising `OSError`.
-
-        Args:
-            sink: Log file, or the stream of a process whose standard error is its log.
-            added: Processors reading each entry after its timestamp, code location, and redaction, before its fields nest under `attributes`.
-            service: Service name of every line, the program or plug-in.
-            version: Service version of every line.
-        """
-        match sink:
-            case Path():
-                sink.parent.mkdir(parents=True, exist_ok=True)
-                handler: logging.Handler = ConcurrentTimedRotatingFileHandler(
-                    sink, when="S", interval=self.age // timedelta(seconds=1), backupCount=self.files, encoding="utf-8", utc=True, maxBytes=self.size, use_gzip=self.gzip
-                )
-            case _:
-                handler = logging.StreamHandler(sink)
-        handler.setFormatter(
-            ProcessorFormatter(
-                foreign_pre_chain=(ExtraAdder(), _CALLSITE),
-                processors=(
-                    _recorded,
-                    _redacted,
-                    *added,
-                    correlated,
-                    ExceptionRenderer(_failure),
-                    EventRenamer("body"),
-                    partial(_nested, service, version),
-                    JSONRenderer(ensure_ascii=False, separators=(",", ":")),
-                ),
-            )
-        )
-        return handler
 
 
 class _Entry(UserDict[str, object]):
@@ -127,6 +47,33 @@ class _Entry(UserDict[str, object]):
 # --- [PROCESSORS]
 
 _CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
+
+
+def formatter(*added: Processor, service: str, version: str) -> ProcessorFormatter:
+    """Returns the formatter rendering each record it receives as one JSON line, a structlog entry and a `logging` record alike.
+
+    Lines hold, in order, `timestamp` in UTC, `severity_text`, `severity_number`, `body`, `event_name` of an entry holding `otel.event.name`, `scope` naming the logger, the current span's `trace_id`, `span_id`, and `trace_flags`, `attributes`, and `resource`.
+    Attributes hold each field of the entry or `extra` of the record, a field named like a credential redacted, and `code.file.path`, `code.line.number`, and `code.function.name` of the frame that logged it.
+    Failures add `exception.type`, `exception.message`, and `exception.stacktrace` with the whole cause chain.
+
+    Args:
+        added: Processors reading each entry after its timestamp, code location, and redaction, before its fields nest under `attributes`.
+        service: Service name of every line, the program or plug-in.
+        version: Service version of every line.
+    """
+    return ProcessorFormatter(
+        foreign_pre_chain=(ExtraAdder(), _CALLSITE),
+        processors=(
+            _recorded,
+            _redacted,
+            *added,
+            correlated,
+            ExceptionRenderer(_failure),
+            EventRenamer("body"),
+            partial(_nested, service, version),
+            JSONRenderer(ensure_ascii=False, separators=(",", ":")),
+        ),
+    )
 
 
 def correlated(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
@@ -286,4 +233,4 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PROCESSORS", "LogSettings", "correlated", "logger", "relayed", "unhandled"]
+__all__ = ["PROCESSORS", "correlated", "formatter", "logger", "relayed", "unhandled"]

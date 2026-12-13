@@ -5,7 +5,7 @@ from typing import Annotated, NoReturn
 
 from cyclopts import App, config, Parameter
 
-from rasm.cli import DEFAULTS, exited, Settings
+from rasm.cli import DEFAULTS, Settings
 lazy from rasm.cli import invoked
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -19,7 +19,7 @@ app = App(
     name=_CONSOLE.name,
     help=_METADATA["Summary"],
     version=_METADATA["Version"],
-    result_action=(exited, "sys_exit"),
+    version_format="plaintext",
     default_parameter=Parameter(negative=()),
     error_formatter=str,
 )

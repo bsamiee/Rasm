@@ -1,5 +1,7 @@
 """Faults, their reasons, and result accumulation."""
 
+__lazy_modules__ = ("expression",)
+
 from collections.abc import Iterable
 from datetime import date
 from enum import StrEnum
@@ -14,7 +16,6 @@ from typing import Final, overload
 
 from expression import Error, Ok, option, Result, try_downcast
 import msgspec
-import numpy as np
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -34,11 +35,15 @@ class Reason(StrEnum):
     UNWRITABLE = "{subject} is unwritable"
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_BOUNDED: Final = reprlib.Repr(maxstring=sys.maxsize, maxother=sys.maxsize)
-
 # --- [MODELS] ---------------------------------------------------------------------------
+
+
+class _Bounded(reprlib.Repr):
+    """`reprlib` text with its container bounds and no cut of a name or reference, a NumPy array as its `str`, matched by type name so NumPy stays unloaded."""
+
+    def repr_ndarray(self, value: object, _level: int, /) -> str:
+        """Returns an array's text without its constructor."""
+        return str(value)
 
 
 class Fault(msgspec.Struct, frozen=True, kw_only=True):
@@ -66,6 +71,10 @@ class Fault(msgspec.Struct, frozen=True, kw_only=True):
         return (cls(reason=reason, subject=shown(subject), member=None if member is None else shown(member), cause=cause),)
 
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_BOUNDED: Final = _Bounded(maxstring=sys.maxsize, maxother=sys.maxsize)
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -79,7 +88,6 @@ shown.register(str, str.__str__)
 shown.register(os.PathLike, os.fsdecode)
 shown.register(type | FunctionType, lambda value: value.__qualname__)
 shown.register(date, str)
-shown.register(np.ndarray, str)
 
 
 def accumulated[T](results: Iterable[Outcome[T]]) -> Outcome[tuple[T, ...]]:
