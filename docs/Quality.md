@@ -27,20 +27,20 @@ One defect has one owner, and rows of every other checker reporting it are off.
 
 ## [02]-[LANGUAGES]
 
-Owners per language, each configuration file holding only values that differ from its tool's defaults:
+Owners per language:
 
-| [INDEX] | [LANGUAGE] | [COMPILER]               | [LINTER]                         | [CUSTOM_RULES]               | [FORMATTER]          |
-| :-----: | :--------- | :----------------------- | :------------------------------- | :--------------------------- | :------------------- |
-|  [01]   | TypeScript | `tsconfig.base.json`     | `.config/oxlint.config.ts`       | Oxlint JS plugin             | `.oxfmtrc.json`      |
-|  [02]   | CSS        | None                     | `.config/stylelint.config.ts`    | Stylelint plugin             | `.oxfmtrc.json`      |
-|  [03]   | Python     | `[tool.ty]`              | `[tool.ruff.lint]`               | `refurb` plugin, `ast-grep`  | `[tool.ruff]`        |
-|  [04]   | Rust       | `[workspace.lints.rust]` | `[workspace.lints.clippy]`       | Dylint library               | `rustfmt.toml`       |
-|  [05]   | C#         | `Directory.Build.props`  | `.editorconfig`, `.globalconfig` | Analyzer package, `ast-grep` | `.editorconfig`      |
-|  [06]   | Swift      | `swiftSettings`          | `.config/swiftlint.yml`          | `ast-grep`                   | `swift-format.json`  |
-|  [07]   | C++        | `CMakePresets.json`      | `.clang-tidy`                    | `CustomChecks` queries       | `.clang-format`      |
-|  [08]   | Java       | `javac` arguments        | `.config/pmd.xml`                | `ast-grep`                   | `google-java-format` |
-|  [09]   | Shell      | None                     | `shellcheck`                     | `ast-grep`                   | `.editorconfig`      |
-|  [10]   | YAML, TOML | None                     | `.config/ryl.toml`, `tombi`      | `ast-grep` for YAML          | `oxfmt`, `tombi`     |
+| [INDEX] | [LANGUAGE] | [COMPILER]               | [LINTER]                                 | [CUSTOM_RULES]         | [FORMATTER]                 |
+| :-----: | :--------- | :----------------------- | :--------------------------------------- | :--------------------- | :-------------------------- |
+|  [01]   | TypeScript | `tsconfig.base.json`     | `.config/oxlint.config.ts`               | Oxlint JS plugin       | `.oxfmtrc.json`             |
+|  [02]   | CSS        | None                     | `.config/stylelint.config.ts`            | Stylelint plugin       | `.oxfmtrc.json`             |
+|  [03]   | Python     | `[tool.ty]`              | `[tool.ruff.lint]`                       | `refurb`, `ast-grep`   | `[tool.ruff]`               |
+|  [04]   | Rust       | `[workspace.lints.rust]` | `[workspace.lints.clippy]`               | Dylint library         | `.config/rustfmt.toml`      |
+|  [05]   | C#         | `Directory.Build.props`  | `.editorconfig`, `.config/.globalconfig` | Analyzers, `ast-grep`  | `.editorconfig`             |
+|  [06]   | Swift      | `swiftSettings`          | `.config/swiftlint.yml`                  | `ast-grep`             | `.config/swift-format.json` |
+|  [07]   | C++        | `CMakePresets.json`      | `.clang-tidy`                            | `CustomChecks` queries | `.clang-format`             |
+|  [08]   | Java       | `javac` arguments        | `.config/pmd.xml`                        | `ast-grep`             | `google-java-format`        |
+|  [09]   | Shell      | None                     | `shellcheck`                             | `ast-grep`             | `.editorconfig`             |
+|  [10]   | YAML, TOML | None                     | `.config/ryl.toml`, `tombi`              | `ast-grep` for YAML    | `oxfmt`, `tombi`            |
 
 Settings with an owner outside their linter:
 - `.editorconfig` states charset, line ending, and indentation once, and `oxfmt`, `shfmt`, `dotnet format`, and editors read them
@@ -52,26 +52,23 @@ Settings with an owner outside their linter:
 
 `hk` and Nx run the same tools over different input:
 
-| [INDEX] | [FACT]    | [HK]                                                | [NX]                                                 |
-| :-----: | :-------- | :-------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | Unit      | Changed file                                        | Project target                                       |
-|  [02]   | Selection | Step `glob` over files Git reports                  | Declared inputs and project graph                    |
-|  [03]   | Order     | Step `depends`                                      | Target `dependsOn`, builds of dependencies first     |
-|  [04]   | Cache     | None                                                | Local and remote, by input hash                      |
-|  [05]   | Writes    | Fixes and formatting                                | Declared outputs                                     |
-|  [06]   | Finds     | Defects visible in one file and its type program    | Consumers a change breaks, unused code, bad packages |
-|  [07]   | Run       | `hk fix <paths>` while editing, hook at each commit | CI rows over affected projects                       |
+| [INDEX] | [FACT]    | [HK]                                                  | [NX]                                                 |
+| :-----: | :-------- | :---------------------------------------------------- | :--------------------------------------------------- |
+|  [01]   | Unit      | Changed file                                          | Project target                                       |
+|  [02]   | Selection | Step `glob` over files Git reports                    | Declared inputs and project graph                    |
+|  [03]   | Order     | Step `depends`                                        | Target `dependsOn`, builds of dependencies first     |
+|  [04]   | Cache     | None                                                  | Local and remote, by input hash                      |
+|  [05]   | Writes    | Fixes and formatting                                  | Declared outputs                                     |
+|  [06]   | Finds     | Defects visible in one file and its type program      | Consumers a change breaks, unused code, bad packages |
+|  [07]   | Run       | `hk fix <paths>` while editing, CI over changed files | CI rows over affected projects                       |
 
 Placement rules:
-- Formatters and checkers reading one file are `hk` steps alone, and CI runs each step over files changed since its base
+- Formatters and checkers reading one file are `hk` steps alone
 - Checkers reading a built dependency, a package archive, or the project graph are Nx targets alone
 - Linters reading types run in both: `hk` over changed files, Nx over every file of an affected project
-- Linter configuration and plugins decide results of unchanged files, so a `<tool>-config` step reruns the tool over every file when they change
-- `metal` step checks changed shaders and transitive users of edited headers once per compiler mode, reading live files
-- `metal` syntax checks reuse recorded compiler dependencies while sources, headers, search paths, options, toolchain, and SDK match
-- `metal.rsp` changes select their shader group, and dependency checks take deleted paths and rename sources within selected changes and ref ranges
-- Swift Nx plugin passes Nx-selected paths, `--stdin` included, to the same selector, and full CI plans and runs without a base check every shader
-- Each library owns its shaders, a separate target owns unbundled probes, and the Apple lane omits `metal` from `hk`
+- Steps whose configuration decides results of unchanged files list it in `recheck_on`, or a `<tool>-config` step reruns them over every file
+- `hk` step `metal` and Swift `check` targets share `products/developer/nx/swift/metal.ts`, which checks changed shaders and users of changed headers
+- Shaders join the check group of their SwiftPM target using `MetalShaderPlugin`, which lists extra inputs in `Metal/Inputs.xcfilelist`
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
 
 ## [04]-[RULES]
