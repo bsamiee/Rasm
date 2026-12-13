@@ -1,10 +1,10 @@
+use core::iter;
 use core::num::NonZero;
-use core::{iter, mem};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use acadrust::entities::{Entity as _, EntityType, Viewport, ViewportStatusFlags};
-use acadrust::objects::{Layout, ObjectType, PlotPaperUnits, PlotRotation};
+use acadrust::objects::{Dictionary, Layout, ObjectType, PlotPaperUnits, PlotRotation};
 use acadrust::sheet_set::{CUSTOM_SHEET_PROP, LayoutReference, SheetSetDatabase, custom_properties, set_custom_property};
 use acadrust::tables::normalize_name;
 use acadrust::{CadDocument, Handle, Vector3};
@@ -197,23 +197,34 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
         .map(|((key, size, unit, ..), existing)| -> Result<(), CadError> {
             let (factor, millimeters) = ((insertion / **unit).get::<ratio>(), (**unit).get::<millimeter>());
             let handle = existing.map_or_else(|| document.add_layout(key).map_err(|source| CadError::Drawing { operation: Operation::Layout(Arc::clone(key)), source }), Ok)?;
-            if let Some(ObjectType::Dictionary(layouts)) = document.objects.get_mut(&document.header.acad_layout_dict_handle)
-                && let Some((name, _)) = layouts.entries.iter_mut().find(|(_, entry)| *entry == handle)
-            {
-                key.as_ref().clone_into(name);
-            }
-            if let Some(ObjectType::Layout(layout)) = document.objects.get_mut(&handle) {
-                *layout = Layout {
-                    name: key.to_string(),
-                    paper_width: size.width * millimeters,
-                    paper_height: size.height * millimeters,
-                    max_limits: (size.width / factor, size.height / factor),
-                    plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
-                    plot_scale_numerator: insertion.get::<millimeter>(),
-                    plot_scale_denominator: 1.0,
-                    ..mem::replace(layout, Layout::new(""))
-                };
-            }
+            let renamed = [document.header.acad_layout_dict_handle, handle]
+                .into_iter()
+                .filter_map(|owner| document.objects.remove(&owner).map(|object| (owner, object)))
+                .map(|(owner, object)| match object {
+                    ObjectType::Dictionary(layouts) => (
+                        owner,
+                        ObjectType::Dictionary(Dictionary {
+                            entries: layouts.entries.into_iter().map(|(name, entry)| (if entry == handle { key.to_string() } else { name }, entry)).collect(),
+                            ..layouts
+                        }),
+                    ),
+                    ObjectType::Layout(layout) => (
+                        owner,
+                        ObjectType::Layout(Layout {
+                            name: key.to_string(),
+                            paper_width: size.width * millimeters,
+                            paper_height: size.height * millimeters,
+                            max_limits: (size.width / factor, size.height / factor),
+                            plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
+                            plot_scale_numerator: insertion.get::<millimeter>(),
+                            plot_scale_denominator: 1.0,
+                            ..layout
+                        }),
+                    ),
+                    other => (owner, other),
+                })
+                .collect::<Vec<_>>();
+            document.objects.extend(renamed);
             Ok(())
         })
         .collect::<Validated<(), _>>()
@@ -222,9 +233,17 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
     let handles = distinct
         .into_iter()
         .scan((taken, HashSet::new()), |(taken, seen), (layer, unit)| {
-            let renamed =
-                (!seen.insert(normalize_name(&layer.name))).then(|| (2..=usize::MAX).map(|repeat| Arc::from(format!("{} {repeat}", layer.name))).find(|name| taken.insert(normalize_name(name))));
-            Some((pages::Layer { name: renamed.flatten().unwrap_or(layer.name), ..layer }, unit))
+            Some((
+                pages::Layer {
+                    name: if seen.insert(normalize_name(&layer.name)) {
+                        layer.name
+                    } else {
+                        (2..=usize::MAX).map(|repeat| Arc::from(format!("{} {repeat}", layer.name))).find(|name| taken.insert(normalize_name(name))).unwrap_or(layer.name)
+                    },
+                    ..layer
+                },
+                unit,
+            ))
         })
         .chunk_by(|(_, unit)| *unit)
         .into_iter()
@@ -252,13 +271,13 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                 .ok()
                 .and_then(|layers| linework::written(&mut document, &key, layers, unit, authoring))
                 .map_or_else(Validated::Fail, Validated::Good);
+            let paper = Affine::scale(factor.recip()) * flip;
             let ports = viewports
                 .into_iter()
                 .enumerate()
                 .filter_map(|(index, (boundary, affine, shown))| {
                     let refused = |reason| CadError::Refused { subject: Subject::Viewport { layout: Arc::clone(&key), index }, reason };
                     let authored = |source| CadError::Drawing { operation: Operation::Layout(Arc::clone(&key)), source };
-                    let paper = Affine::scale(factor.recip()) * flip;
                     let mapped = paper * *affine * Affine::scale(factor);
                     let [across, up, sideways, upright, _, _] = mapped.as_coeffs();
                     let (scale, twist) = (Vec2::new(across, up).hypot(), up.atan2(across));
@@ -273,6 +292,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                     }
                     .map(|outlined| {
                         let (bounds, outline) = outlined?;
+                        let id = i16::try_from(index + 2).map_err(|source| refused(Refusal::from(source)))?;
                         let frame = paper.transform_rect_bbox(bounds);
                         let center = frame.center();
                         let clip = outline
@@ -281,16 +301,24 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                             .map(|[entity]| document.add_entity_to_layout(entity, &key).map_err(authored))
                             .transpose()?;
                         let view = Affine::rotate(twist) * mapped.inverse() * center;
-                        let viewport = Viewport {
-                            id: i16::try_from(index + 2).map_err(|source| refused(Refusal::from(source)))?,
-                            status: ViewportStatusFlags { non_rectangular_clipping: clip.is_some(), ..ViewportStatusFlags::default_on() },
-                            view_center: Vector3::new(view.x, view.y, 0.0),
-                            twist_angle: twist,
-                            frozen_layers: iter::zip(0.., &handles).filter(|(position, _)| !shown.contains(position)).map(|(_, &handle)| handle).collect(),
-                            clip_boundary_handle: clip.unwrap_or(Handle::NULL),
-                            ..Viewport::with_size(Vector3::new(center.x, center.y, 0.0), frame.width(), frame.height())
-                        };
-                        document.add_entity_to_layout(EntityType::Viewport(Box::new(viewport.with_scale(scale))), &key).map(|_| ()).map_err(authored)
+                        document
+                            .add_entity_to_layout(
+                                EntityType::Viewport(Box::new(
+                                    Viewport {
+                                        id,
+                                        status: ViewportStatusFlags { non_rectangular_clipping: clip.is_some(), ..ViewportStatusFlags::default_on() },
+                                        view_center: Vector3::new(view.x, view.y, 0.0),
+                                        twist_angle: twist,
+                                        frozen_layers: iter::zip(0.., &handles).filter(|(position, _)| !shown.contains(position)).map(|(_, &handle)| handle).collect(),
+                                        clip_boundary_handle: clip.unwrap_or(Handle::NULL),
+                                        ..Viewport::with_size(Vector3::new(center.x, center.y, 0.0), frame.width(), frame.height())
+                                    }
+                                    .with_scale(scale),
+                                )),
+                                &key,
+                            )
+                            .map(|_| ())
+                            .map_err(authored)
                     })
                 })
                 .collect::<Validated<(), _>>();
@@ -309,17 +337,24 @@ pub fn set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Arc<str>
         Some(ObjectType::Dictionary(layouts)) => Some(layouts),
         _ => None,
     };
-    for (key, page) in pages {
-        let [number, title, description] = [SheetField::Number, SheetField::Title, SheetField::Description].map(|field| page.fields.get(<&str>::from(field)).map_or_default(AsRef::as_ref));
-        let reference = LayoutReference { file_name: drawing.to_owned(), name: key.to_string(), handle: layouts.and_then(|layouts| layouts.get(key)).map_or_default(|handle| format!("{handle:X}")) };
-        if let Some(sheet) = database.add_sheet(&parent, number, title, description)
-            && database.set_layout_reference(&sheet, REFERENCE, &reference)
-            && let Some(element) = database.find_mut(&sheet)
-        {
-            for (field, value) in page.fields.iter().filter(|(field, _)| !SheetField::VARIANTS.contains(&&***field)) {
-                set_custom_property(element, field, value, CUSTOM_SHEET_PROP);
-            }
-        }
-    }
+    pages
+        .iter()
+        .map(|(key, page)| {
+            (
+                [SheetField::Number, SheetField::Title, SheetField::Description].map(|field| page.fields.get(<&str>::from(field)).map_or_default(AsRef::as_ref)),
+                LayoutReference { file_name: drawing.to_owned(), name: key.to_string(), handle: layouts.and_then(|layouts| layouts.get(key)).map_or_default(|handle| format!("{handle:X}")) },
+                page,
+            )
+        })
+        .for_each(|([number, title, description], reference, page)| {
+            database
+                .add_sheet(&parent, number, title, description)
+                .filter(|sheet| database.set_layout_reference(sheet, REFERENCE, &reference))
+                .and_then(|sheet| database.find_mut(&sheet))
+                .into_iter()
+                .for_each(|element| {
+                    page.fields.iter().filter(|(field, _)| !SheetField::VARIANTS.contains(&&***field)).for_each(|(field, value)| set_custom_property(element, field, value, CUSTOM_SHEET_PROP));
+                });
+        });
     database
 }
