@@ -4,8 +4,6 @@
 name              = "rasm-extension"
 version           = "0.1.0"
 description       = "Blender's bpy API behind one boundary: data, nodes, render, scene, settings, interface, and commands"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics :: 3D Modeling"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.blender"]
@@ -53,11 +51,6 @@ dependencies = [
 
 [project.optional-dependencies]
 host = ["bpy"] # Blender as a Python module, the host this package runs on outside a Blender installation
-
-[project.urls]
-Homepage = "https://github.com/bsamiee/Rasm/tree/main/libs/python/blender/extension"
-Source   = "https://github.com/bsamiee/Rasm"
-Issues   = "https://github.com/bsamiee/Rasm/issues"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

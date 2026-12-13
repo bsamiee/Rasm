@@ -47,8 +47,6 @@ Library `package.json` template:
     "version": "0.1.0",
     "private": true,
     "description": "<what package is for>",
-    "license": "MIT",
-    "repository": { "type": "git", "url": "git+https://github.com/<owner>/<repository>.git", "directory": "<folder>" },
     "files": ["dist/**/*.js", "dist/**/*.d.ts"],
     "type": "module",
     "sideEffects": false,
@@ -77,13 +75,15 @@ Manifest fields:
 |  [01]   | `version`       | Package release version           | Release tooling reads and writes it in each manifest |
 |  [02]   | `private`       | `true` where no upload is wanted  | Blocks `pnpm publish`                                |
 |  [03]   | `description`   | Non-empty summary                 | No trailing period, article opener, or banned word   |
-|  [04]   | `files`         | `dist` `.js` and `.d.ts` globs    | Tarball allowlist                                    |
-|  [05]   | `type`          | `"module"`                        | Node treats `.js` as CommonJS without it             |
-|  [06]   | `sideEffects`   | `false`, or files that register   | Bundlers drop unused modules                         |
-|  [07]   | `imports`       | `#/*` and explicit asset patterns | Package files reach each other through `#/`          |
-|  [08]   | `exports`       | Closed 1:1 entry per subpath      | Sorted alphabetically with `./package.json` last     |
-|  [09]   | `publishConfig` | `imports` and `exports` to `dist` | Replaces source entries at pack                      |
-|  [10]   | `nx`            | Facts no manifest row states      | Holds metadata and target options                    |
+|  [04]   | `license`       | `"MIT"` on published manifests    | Registry shows the SPDX license of the package       |
+|  [05]   | `repository`    | Git URL and folder, published     | Provenance verifies the source repository            |
+|  [06]   | `files`         | `dist` `.js` and `.d.ts` globs    | Tarball allowlist                                    |
+|  [07]   | `type`          | `"module"`                        | Node treats `.js` as CommonJS without it             |
+|  [08]   | `sideEffects`   | `false`, or files that register   | Bundlers drop unused modules                         |
+|  [09]   | `imports`       | `#/*` and explicit asset patterns | Package files reach each other through `#/`          |
+|  [10]   | `exports`       | Closed 1:1 entry per subpath      | Sorted alphabetically with `./package.json` last     |
+|  [11]   | `publishConfig` | `imports` and `exports` to `dist` | Replaces source entries at pack                      |
+|  [12]   | `nx`            | Facts no manifest row states      | Holds metadata and target options                    |
 
 Exports and internal `#/` imports:
 - `exports` point directly to `.ts` sources (`./a/b` -> `./a/b.ts` -> `./dist/a/b.js`) with zero remapped aliases

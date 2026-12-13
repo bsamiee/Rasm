@@ -4,8 +4,6 @@
 name              = "rasm-imaging"
 version           = "0.1.0"
 description       = "Image science: OCIO color, film formation, OIIO and EXR files, lenses and panoramas, sampling, and metering"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics", "Topic :: Scientific/Engineering :: Image Processing"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.imaging"]
@@ -35,11 +33,6 @@ dependencies = [
     "scikit-image<0.27.0rc1", # 0.27.0rc1 deprecates public SSIM before its skimage2 replacement ships
     "tifffile",               # Linear Raw DNG and TIFF containers for layered documents
 ]
-
-[project.urls]
-Homepage = "https://github.com/bsamiee/Rasm/tree/main/libs/python/blender/imaging"
-Source   = "https://github.com/bsamiee/Rasm"
-Issues   = "https://github.com/bsamiee/Rasm/issues"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

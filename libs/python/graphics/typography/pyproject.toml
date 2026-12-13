@@ -4,8 +4,6 @@
 name              = "rasm-typography"
 version           = "0.1.0"
 description       = "Font engineering over font bytes and design records: face import, Perso-Arabic rules as data, compilation, and requirement checks"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics", "Topic :: Text Processing :: Fonts"]
 requires-python   = ">=3.15"
 import-names      = ["rasm.typography"]
@@ -43,11 +41,6 @@ dependencies = [
 
     "ttfautohint-py>=0.6.1",   # TrueType hinting where a face's genre asks for it, `epoch` from 0.6.1
 ]
-
-[project.urls]
-Homepage = "https://github.com/bsamiee/Rasm/tree/main/libs/python/graphics/typography"
-Source   = "https://github.com/bsamiee/Rasm"
-Issues   = "https://github.com/bsamiee/Rasm/issues"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

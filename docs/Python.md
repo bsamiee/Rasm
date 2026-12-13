@@ -29,7 +29,6 @@ Library projects keep their source files beside `pyproject.toml`. Hatchling maps
 name = "rasm-<name>"
 version = "0.1.0"
 description = "<description>"
-license = "MIT"
 requires-python = ">=<python>"
 import-names = ["rasm.<name>"]
 import-namespaces = ["rasm"]
@@ -50,7 +49,7 @@ targets.wheel.sources = { "." = "rasm/<name>" }
 - Enable Git symlinks before checking out on Windows. `.gitattributes` marks the editable projections as directory links
 - Editable installs see new and deleted modules through the symlink. Run workspace setup again after moving the checkout
 - Entry points use installed names, for example `rasm = "rasm.refurb"`. Stub distributions map to the target name with suffix `-stubs`
-- Copy [LICENSE](../LICENSE) into each distribution as a regular file, which Hatchling adds to the source archive and wheel metadata
+- Root [LICENSE](../LICENSE) covers every member, so unpublished ones declare no `license`, `authors`, or `[project.urls]`
 
 Blender extension bundling:
 - Blender installs wheels of every enabled extension into `extensions/.local/lib/python<version>/site-packages`, ahead of bundled packages
@@ -143,7 +142,8 @@ Python benchmark suites sit under `tests/benchmarks/python/{libraries,imaging,bl
 ## [07]-[PUBLISHING]
 
 Build, versioning, and upload rules:
-- Every packaged member is a release project carrying `license = "MIT"`, and classifier `Private :: Do Not Upload` disables PyPI uploads
+- Every packaged member is a release project, and classifier `Private :: Do Not Upload` disables PyPI uploads
+- Members published to PyPI add `license = "MIT"` and drop the `Private` classifier
 - `nx build <project>` runs `uv build --no-sources`, building wheels from source distributions by default
 
 Archive contents:
@@ -152,10 +152,9 @@ Archive contents:
 | :-----: | :---------------------------- | :------ | :------ | :------------------------------------------ |
 |  [01]   | Import package modules        | Yes     | Yes     | Build backend maps declared package files   |
 |  [02]   | `py.typed`                    | Yes     | Yes     | Sits in module folder                       |
-|  [03]   | License notice                | Yes     | Yes     | `LICENSE` discovery                         |
-|  [04]   | Readme file                   | No      | If set  | `readme` supplies metadata long description |
-|  [05]   | `pyproject.toml`              | No      | Yes     | Defines the source distribution build       |
-|  [06]   | Tests, `uv.lock`, other files | No      | No      | Outside module folder                       |
+|  [03]   | Readme file                   | No      | If set  | `readme` supplies metadata long description |
+|  [04]   | `pyproject.toml`              | No      | Yes     | Defines the source distribution build       |
+|  [05]   | Tests, `uv.lock`, other files | No      | No      | Outside module folder                       |
 
 - `@rasm/nx-python` versions Python packages in `pyproject.toml`, and `@rasm/nx-blender` versions Darkroom in `blender_manifest.toml`
 - First PyPI releases need a pending trusted publisher registered under the project name

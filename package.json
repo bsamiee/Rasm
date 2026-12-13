@@ -2,12 +2,6 @@
     "name": "rasm",
     "private": true,
     "description": "Polyglot monorepo for macOS-first development with portable code and tooling for Linux and Windows",
-    "license": "MIT",
-    "author": "Bardia Samiee",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git"
-    },
     "type": "module",
     "scripts": {
         "prepare": "effect-tsgo patch --typescript --oxlint --tsrs"

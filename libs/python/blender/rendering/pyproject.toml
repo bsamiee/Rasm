@@ -4,8 +4,6 @@
 name              = "rasm-rendering"
 version           = "0.1.0"
 description       = "Render queues, background-render supervision, light rigs, sun positions, and output naming"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics :: 3D Rendering"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.rendering"]
@@ -44,11 +42,6 @@ dependencies = [
 
     "wakepy",                              # System sleep held off while a local queue renders
 ]
-
-[project.urls]
-Homepage = "https://github.com/bsamiee/Rasm/tree/main/libs/python/blender/rendering"
-Source   = "https://github.com/bsamiee/Rasm"
-Issues   = "https://github.com/bsamiee/Rasm/issues"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

@@ -4,8 +4,6 @@
 name              = "rasm-telemetry"
 version           = "0.1.0"
 description       = "Logging and telemetry of a process or threadless host: log settings, JSON entries in rotated files, child output and unhandled exceptions as entries, and OpenTelemetry instrumentation"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: System :: Logging", "Topic :: System :: Monitoring"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.telemetry"]
@@ -50,11 +48,6 @@ configuration = [
 metrics       = [
     "opentelemetry-instrumentation-system-metrics", # Process and CPython metrics over psutil, registered by the process scope
 ]
-
-[project.urls]
-Homepage = "https://github.com/bsamiee/Rasm/tree/main/libs/python/runtime/telemetry"
-Source   = "https://github.com/bsamiee/Rasm"
-Issues   = "https://github.com/bsamiee/Rasm/issues"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

@@ -4,18 +4,11 @@
 name            = "pyopencolorio-stubs"
 version         = "0.1.0"
 description     = "PyOpenColorIO stubs pybind11-stubgen generates at build time from the OpenColorIO release Blender bundles"
-license         = "MIT"
-authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers     = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics", "Typing :: Stubs Only"]
 requires-python = ">=3.13"
 
 [project.optional-dependencies]
 generator = ["hatchling", "pybind11-stubgen"]
-
-[project.urls]
-Homepage = "https://github.com/bsamiee/Rasm/tree/main/libs/python/blender/opencolorio-stubs"
-Source   = "https://github.com/bsamiee/Rasm"
-Issues   = "https://github.com/bsamiee/Rasm/issues"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
@@ -30,4 +23,4 @@ bypass-selection = true # The build hook supplies every file the wheel holds
 # --- [UV] -------------------------------------------------------------------------------
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }, { file = "LICENSE" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }]

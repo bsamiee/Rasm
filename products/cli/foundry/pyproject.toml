@@ -4,8 +4,6 @@
 name              = "rasm-foundry"
 version           = "0.1.0"
 description       = "Command-line release of Persian and Arabic font faces: builds a declared set from its originals with rasm-typography, then checks, approves, and publishes it"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Environment :: Console", "Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Text Processing :: Fonts"]
 requires-python   = ">=3.15"
 import-names      = ["rasm.foundry"]
@@ -35,11 +33,6 @@ dependencies = [
 
 [project.scripts]
 foundry = "rasm.foundry._cli:app.meta"
-
-[project.urls]
-Homepage = "https://github.com/bsamiee/Rasm/tree/main/products/cli/foundry"
-Source   = "https://github.com/bsamiee/Rasm"
-Issues   = "https://github.com/bsamiee/Rasm/issues"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
