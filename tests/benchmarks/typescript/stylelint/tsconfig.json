@@ -9,7 +9,7 @@
             "path": "../../../support/typescript"
         },
         {
-            "path": "../../../../products/developer/stylelint"
+            "path": "../../../../products/developer/stylelint/taraz"
         }
     ]
 }

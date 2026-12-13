@@ -4,13 +4,13 @@ import { findPackageJSON } from 'node:module';
 import { basename, dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
-import rasm from '@rasm/stylelint';
-import { themeReference } from '@rasm/stylelint/theme-loader';
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
 import { Array, Match, Option, Record, Result, Schema } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
+import taraz from 'stylelint-taraz';
+import { themeReference } from 'stylelint-taraz/theme-loader';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -97,7 +97,7 @@ const ownerThemes = (manifest: Option.Option<string>) =>
 // --- [STYLELINT] -----------------------------------------------------------------------
 
 const stylelintConfig: Config = {
-    extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', rasm],
+    extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', taraz],
     plugins: ['stylelint-use-nesting', 'stylelint-order', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-plugin-defensive-css', 'stylelint-high-performance-animation', 'stylelint-gamut', '@double-great/stylelint-a11y'],
     ignoreDisables: true,
     ignoreFiles: IGNORE_FILES,

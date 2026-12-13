@@ -52,7 +52,12 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                               const script = yield* reached.shell.read(reached.text, yield* environment);
                                               const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
                                               return {
-                                                  programs: Array.filterMap(invocations, (invocation) => Result.fromOption(Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.filterMap(invocation.arguments.operands, ({ word }) => Result.fromOption(word.text, Function.constVoid)), cwd: invocation.cwd })), Function.constVoid)),
+                                                  programs: Array.filterMap(invocations, (invocation) =>
+                                                      Result.fromOption(
+                                                          Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.filterMap(invocation.arguments.operands, ({ word }) => Result.fromOption(word.text, Function.constVoid)), cwd: invocation.cwd })),
+                                                          Function.constVoid,
+                                                      ),
+                                                  ),
                                                   changes: invocations.flatMap((invocation) => [
                                                       ...Array.filterMap(invocation.writes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((written) => ({ path: written, removed: false })),
                                                       ...Array.filterMap(invocation.deletes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((deleted) => ({ path: deleted, removed: true })),

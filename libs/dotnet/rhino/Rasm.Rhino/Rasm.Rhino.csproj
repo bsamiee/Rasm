@@ -10,6 +10,10 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
+    <PropertyGroup Label="Package Files">
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackPlugInShells</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
     <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-rhino</_NativeLibrary>
         <NativeMember>libs/cpp/rhino/session/</NativeMember>
@@ -105,6 +109,10 @@
         <ProjectReference Include="../../runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Plug-In Shells">
+        <ProjectReference Include="../Rasm.Rhino.Shells/Rasm.Rhino.Shells.csproj" ReferenceOutputAssembly="false" OutputItemType="PlugInShellGenerator" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
         <BindingHeader Include="$(RepositoryRoot)libs/cpp/rhino/*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(RepositoryRoot)libs/cpp" />
@@ -139,10 +147,6 @@
         <InternalsVisibleTo Include="Rasm.Rhino.Modeling" />
     </ItemGroup>
 
-    <ItemGroup Label="Toolbar File Access">
-        <InternalsVisibleTo Include="Rasm.Rhino.Rui" />
-    </ItemGroup>
-
     <ItemGroup Label="Test Access">
         <InternalsVisibleTo Include="Rasm.Rhino.Pure.Tests" />
     </ItemGroup>
@@ -150,4 +154,12 @@
     <ItemGroup Label="Benchmark Access">
         <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
     </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PackPlugInShells" DependsOnTargets="ResolveProjectReferences">
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="@(PlugInShellGenerator)" PackagePath="analyzers/dotnet/cs" />
+        </ItemGroup>
+    </Target>
 </Project>

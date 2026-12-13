@@ -1,0 +1,8 @@
+<Project>
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Banned Symbols">
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Library.txt" Condition="'$(OutputType)' == 'Library'" />
+    </ItemGroup>
+</Project>

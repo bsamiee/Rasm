@@ -63,7 +63,9 @@ describe('@rasm/web-ui', () => {
                         }),
                     validate: (steps) => {
                         assert.strictEqual(steps.length, count);
-                        assert.isTrue(steps.every(({ range, placed }, index) => range.beforeCount + (range.end - range.start) + range.afterCount === count && index >= range.start && index < range.end && placed.items.length === range.end - range.start && Array.window(placed.items, 2).every(([left, right]) => left.x < right.x)));
+                        assert.isTrue(
+                            steps.every(({ range, placed }, index) => range.beforeCount + (range.end - range.start) + range.afterCount === count && index >= range.start && index < range.end && placed.items.length === range.end - range.start && Array.window(placed.items, 2).every(([left, right]) => left.x < right.x)),
+                        );
                     },
                     fingerprint: (steps) => Array.map(steps, ({ placed }) => placed.heroX),
                 }),

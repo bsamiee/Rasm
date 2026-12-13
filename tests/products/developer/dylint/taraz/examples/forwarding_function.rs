@@ -1,0 +1,75 @@
+#![cfg_attr(dylint_lib = "taraz", allow(single_reader, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+
+use core::future::ready;
+use core::hint::black_box;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Gauge {
+    level: u32,
+}
+
+impl Gauge {
+    fn raised(&self, step: u32) -> u32 { self.level.strict_add(step) }
+
+    fn lifted(&self, step: u32) -> u32 { self.raised(step) } //~ forwarding_function
+
+    fn level(&self) -> u32 { self.level }
+}
+
+impl From<u32> for Gauge {
+    fn from(level: u32) -> Self { Self::with(level) }
+}
+
+impl Gauge {
+    const fn with(level: u32) -> Self { Self { level } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn scaled(value: u32, factor: u32) -> u32 { value.strict_mul(factor) } //~ forwarding_function
+
+fn forwarded(value: u32, factor: u32) -> u32 { scaled(value, factor) } //~ forwarding_function
+
+fn swapped(value: u32, factor: u32) -> u32 { scaled(factor, value) } //~ forwarding_function
+
+fn fixed(value: u32) -> u32 { scaled(value, 2) }
+
+fn squared(value: u32) -> u32 { scaled(value, value) }
+
+fn borrowed(text: String) -> usize { str::len(&text) } //~ forwarding_function
+
+fn trimmed(text: &str) -> &str { text.trim() } //~ forwarding_function
+
+fn discarded(value: u32) { scaled(value, value); }
+
+fn widened(value: u32) -> u64 { u64::from(scaled(value, 3)) }
+
+fn noted(value: u32) { black_box(value); }
+
+fn relayed(value: u32) { noted(value) } //~ forwarding_function
+
+fn countdown(steps: u32) -> u32 { if steps == 0 { 0 } else { countdown(steps.strict_sub(1)) } }
+
+async fn fetched(value: u32) -> u32 { ready(value).await } //~ forwarding_function
+
+async fn awaited(value: u32) -> u32 { fetched(value).await } //~ forwarding_function
+
+macro_rules! forwarder {
+    ($name:ident) => {
+        fn $name(value: u32) -> u32 { fixed(value) }
+    };
+}
+
+forwarder!(expanded);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+#[tokio::main]
+async fn main() {
+    let gauge = Gauge::from(1);
+    black_box((forwarded(1, 2), swapped(1, 2), expanded(3), squared(4), borrowed(String::new()), trimmed(" "), widened(4), countdown(2), gauge.lifted(1), gauge.level()));
+    discarded(5);
+    relayed(6);
+    black_box(awaited(7).await);
+}

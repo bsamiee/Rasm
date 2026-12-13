@@ -12,7 +12,7 @@ import { suites } from '#/suites';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MEASURED = { warmup: 1, iterations: 6, cycles: 25 };
-const PLANS = { default: MEASURED, update: MEASURED, smoke: { warmup: 0, iterations: 1, cycles: 3 } };
+const PLANS = { default: MEASURED, update: MEASURED, paired: MEASURED, smoke: { warmup: 0, iterations: 1, cycles: 3 } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ runMain(
         ecosystem: 'adobe',
         project: import.meta.dirname,
         suites: Struct.keys(suites),
-        modes: { default: 'gated', update: 'update', smoke: 'diagnostic' },
+        modes: { default: 'gated', update: 'update', paired: 'paired', smoke: 'diagnostic' },
         measure: ({ suite, mode }) => suites[suite].measure.pipe(Effect.scoped, Effect.provide(AtelierSession.layer(suites[suite].application, PLANS[mode]))),
     }).pipe(
         Effect.provide(

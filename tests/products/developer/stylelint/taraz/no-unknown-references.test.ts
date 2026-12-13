@@ -1,0 +1,208 @@
+import { harness } from '#/harness';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const RULE_NAME = 'taraz/no-unknown-references';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const testRule = harness.createTestRule({ ruleName: RULE_NAME });
+const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
+
+testRuleConfig({
+    description: 'validates options schema',
+    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { ignoreCustomProperties: ['--runtime', '/^--ext-/'] }] }, { config: [true, { ignoreCustomMedia: ['--legacy-mq', '/^--ext-/'] }] }, { config: [true, { ignoreFunctions: ['--external', '/^--theme-/'] }] }],
+    reject: [
+        { config: false },
+        { config: [true, 'bad'] },
+        { config: [true, { ignoreCustomProperties: [123] }] },
+        { config: [true, { ignoreCustomProperties: ['/[unclosed/'] }] },
+        { config: [true, { ignoreCustomMedia: [42] }] },
+        { config: [true, { ignoreCustomMedia: ['/[unclosed/'] }] },
+        { config: [true, { ignoreFunctions: [true] }] },
+        { config: [true, { ignoreFunctions: ['/[unclosed/'] }] },
+        { config: [true, { extra: true }] },
+    ],
+});
+
+testRule({
+    description: 'verifies var() and style() references against sheet, @property, @function scope, and ignoreCustomProperties',
+    config: [true, { ignoreCustomProperties: ['--viewport-height', '/^--ext-/'] }],
+    accept: [
+        { description: 'declared in sheet', code: ':root { --ink: black; } .a { color: var(--ink); }' },
+        { description: 'declared via @property', code: '@property --tier { syntax: "<integer>"; inherits: false; initial-value: 0; } .a { opacity: if(style(--tier > 0): 1; else: 0); }' },
+        { description: 'fallback-guarded var()', code: '.a { aspect-ratio: var(--ratio, 1); }' },
+        { description: 'ignored runtime property', code: '.a { block-size: var(--viewport-height); inline-size: var(--ext-w); }' },
+        { description: '@function parameter and local variable', code: '@function --double(--n <number>) returns <number> { --factor: 2; result: calc(var(--n) * var(--factor)); }' },
+        { description: 'dashed custom-ident value on RHS of style() equality is not a custom property reference', code: ':root { --mode: --compact; } @container style(--mode: --compact) { .a { display: block; } }' },
+        { description: '@container inside @function sees function scope parameters', code: '@function --adaptive(--mode) { @container style(--mode: compact) { result: 1; } result: 0; }' },
+    ],
+    reject: [
+        {
+            description: 'unknown var()',
+            code: '.a { color: var(--missing); }',
+            message: `Unexpected unknown custom property "--missing" (${RULE_NAME})`,
+            line: 1,
+            column: 17,
+            endLine: 1,
+            endColumn: 26,
+        },
+        {
+            description: 'unknown property inside var() fallback',
+            code: '.a { color: var(--opt, var(--missing)); }',
+            message: `Unexpected unknown custom property "--missing" (${RULE_NAME})`,
+            line: 1,
+            column: 28,
+            endLine: 1,
+            endColumn: 37,
+        },
+        {
+            description: 'unknown property in if(style(...))',
+            code: '.a { color: if(style(--unknown-flag: 1): red; else: blue); }',
+            message: `Unexpected unknown custom property "--unknown-flag" (${RULE_NAME})`,
+            line: 1,
+            column: 22,
+            endLine: 1,
+            endColumn: 36,
+        },
+        {
+            description: 'unknown property in @container style(...)',
+            code: '@container style(--unknown-mode: compact) { .a { display: block; } }',
+            message: `Unexpected unknown custom property "--unknown-mode" (${RULE_NAME})`,
+            line: 1,
+            column: 18,
+            endLine: 1,
+            endColumn: 32,
+        },
+        {
+            description: 'unknown var() inside math function in style() range query',
+            code: '.a { opacity: if(style(abs(var(--missing-a)) > var(--missing-b)): 1; else: 0); }',
+            warnings: [
+                {
+                    message: `Unexpected unknown custom property "--missing-a" (${RULE_NAME})`,
+                    line: 1,
+                    column: 32,
+                    endLine: 1,
+                    endColumn: 43,
+                },
+                {
+                    message: `Unexpected unknown custom property "--missing-b" (${RULE_NAME})`,
+                    line: 1,
+                    column: 52,
+                    endLine: 1,
+                    endColumn: 63,
+                },
+            ],
+        },
+        {
+            description: '@function local variable does not leak to sibling rules',
+            code: '@function --f(--n <number>) { --local: 1; result: var(--n); } .a { z-index: var(--local); }',
+            message: `Unexpected unknown custom property "--local" (${RULE_NAME})`,
+            line: 1,
+            column: 81,
+            endLine: 1,
+            endColumn: 88,
+        },
+    ],
+});
+
+testRule({
+    description: 'checks @media and inline Chrome 158 if(media(--x)) against @custom-media declarations',
+    config: [true, { ignoreCustomMedia: ['--external'] }],
+    accept: [
+        { description: 'declared @custom-media in @media', code: '@custom-media --wide (width >= 48rem); @media (--wide) { .a { display: grid; } }' },
+        { description: 'declared boolean @custom-media in if(media())', code: '@custom-media --flag true; .a { display: if(media(--flag): grid; else: block); }' },
+        { description: 'standard media features', code: '@media (prefers-reduced-motion: reduce) { .a { animation: none; } }' },
+        { description: 'ignored custom media', code: '@media (--external) { .a { display: block; } }' },
+    ],
+    reject: [
+        {
+            description: 'unknown @media custom query',
+            code: '@media (--missing-mq) { .a { display: grid; } }',
+            message: `Unexpected unknown custom media query "--missing-mq" (${RULE_NAME})`,
+            line: 1,
+            column: 9,
+            endLine: 1,
+            endColumn: 21,
+        },
+        {
+            description: 'unknown inline if(media(--x))',
+            code: '.a { display: if(media(--missing-inline): grid; else: block); }',
+            message: `Unexpected unknown custom media query "--missing-inline" (${RULE_NAME})`,
+            line: 1,
+            column: 24,
+            endLine: 1,
+            endColumn: 40,
+        },
+        {
+            description: 'unknown custom media inside compound query with negation',
+            code: '@media screen and (--missing-a) and (not (--missing-b)) { .a { display: grid; } }',
+            warnings: [
+                {
+                    message: `Unexpected unknown custom media query "--missing-a" (${RULE_NAME})`,
+                    line: 1,
+                    column: 20,
+                    endLine: 1,
+                    endColumn: 31,
+                },
+                {
+                    message: `Unexpected unknown custom media query "--missing-b" (${RULE_NAME})`,
+                    line: 1,
+                    column: 43,
+                    endLine: 1,
+                    endColumn: 54,
+                },
+            ],
+        },
+    ],
+});
+
+testRule({
+    description: 'validates dashed custom function existence and argument arity',
+    config: [true, { ignoreFunctions: ['--ignored'] }],
+    accept: [
+        { description: '0-argument function', code: '@function --flat() { result: 1; } .a { z-index: --flat(); }' },
+        { description: 'optional default parameter omitted or provided', code: '@function --pad(--a <length>, --b <length>: 0px) { result: calc(var(--a) + var(--b)); } .a { padding: --pad(4px); margin: --pad(4px, 8px); }' },
+        { description: 'curly-braced comma list counts as one argument', code: '@function --pick(--list) { result: var(--list); } .a { padding: --pick({ 1px, 2px }); }' },
+        { description: 'ignored function', code: '.a { padding: --ignored(1px); }' },
+        { description: 'regular var() is not mistaken for a dashed function call', code: ':root { --ink: black; } .a { color: var(--ink); }' },
+    ],
+    reject: [
+        {
+            description: 'unknown dashed function',
+            code: '.a { padding: --missing(4px); }',
+            message: `Unexpected unknown custom function "--missing()" (${RULE_NAME})`,
+            line: 1,
+            column: 15,
+            endLine: 1,
+            endColumn: 29,
+        },
+        {
+            description: 'missing required argument',
+            code: '@function --step(--n <number>) { result: var(--n); } .a { z-index: --step(); }',
+            message: `Custom function "--step()" expects 1 argument(s), received 0 (${RULE_NAME})`,
+            line: 1,
+            column: 68,
+            endLine: 1,
+            endColumn: 76,
+        },
+        {
+            description: 'too many arguments with default range',
+            code: '@function --pad(--a <length>, --b <length>: 0px) { result: var(--a); } .a { padding: --pad(1px, 2px, 3px); }',
+            message: `Custom function "--pad()" expects 1..2 argument(s), received 3 (${RULE_NAME})`,
+            line: 1,
+            column: 86,
+            endLine: 1,
+            endColumn: 106,
+        },
+        {
+            description: 'malformed arguments with mixed curly block',
+            code: '@function --step(--n) { result: var(--n); } .a { padding: --step(1px { 2px }); }',
+            message: `Custom function "--step()" has malformed arguments (${RULE_NAME})`,
+            line: 1,
+            column: 59,
+            endLine: 1,
+            endColumn: 78,
+        },
+    ],
+});

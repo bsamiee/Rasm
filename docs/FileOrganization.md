@@ -18,7 +18,7 @@ Guides name each level by their language's word, mapped to one shared term:
 - Products are packages under `products/` composing libraries into a program, plug-in, extension, or app
 - Product paths read `products/<category>/<family>/<product>`, a family folder grouping products of one host tool (`nx`, `oxlint`, `roslyn`)
 - Family folders hold no manifest or source, so a second product joins beside the first
-- Tool paths read `tools/<checker>/<product>` by the same rule, each product named for what it checks
+- Repository checks read `tools/<checker>`, and checker products an outside project could load read `products/developer/<host>/<product>`
 
 ## [02]-[CATEGORIES]
 
@@ -53,6 +53,7 @@ Packages hold one whole concern of their field as an SDK an outside project coul
 - Dependencies some consumers never load stay behind the package's own confinement mechanism where the language has one (feature, extra, subpath)
 - Languages confining dependencies by package alone split a second package, the concept's name staying on the part every consumer loads
 - Code sits by what it is: reusable capability in a library, a program in a product, a repository check in `tools/`, test support in `tests/support/`
+- Build-time tools a library's package ships (a generator, a file writer its build files run) sit beside that library
 
 | [INDEX] | [SMELL]                                                              | [REBUILD]                                                     |
 | :-----: | :------------------------------------------------------------------- | :------------------------------------------------------------ |

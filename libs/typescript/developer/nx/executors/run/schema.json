@@ -5,6 +5,8 @@
     "properties": {
         "commands": {
             "type": "array",
+            "description": "Commands and executor steps run in order up to the first failure, or concurrently to completion when parallel is true, supporting Nx array spread merging across plugins",
+            "default": [],
             "items": {
                 "anyOf": [
                     {
@@ -84,12 +86,16 @@
         },
         "directories": {
             "type": "array",
+            "description": "Directories created recursively before running commands, relative to the workspace root",
+            "default": [],
             "items": {
                 "type": "string"
             }
         },
         "cwd": {
-            "type": "string"
+            "type": "string",
+            "description": "Default working directory relative to the workspace root",
+            "default": "."
         },
         "env": {
             "type": "object",
@@ -99,7 +105,9 @@
             "description": "Default environment variables applied to every command"
         },
         "parallel": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Runs every entry concurrently and fails with each failure once all finish when true, or serially up to the first failure when false",
+            "default": false
         },
         "dryRun": {
             "type": "boolean",

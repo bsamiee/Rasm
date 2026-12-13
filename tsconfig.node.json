@@ -15,10 +15,10 @@
             "path": "./tests/support/typescript"
         },
         {
-            "path": "./products/developer/oxlint"
+            "path": "./products/developer/oxlint/taraz"
         },
         {
-            "path": "./products/developer/stylelint"
+            "path": "./products/developer/stylelint/taraz"
         }
     ]
 }

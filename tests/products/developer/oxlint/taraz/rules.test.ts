@@ -1,0 +1,510 @@
+import { isAbsolute } from 'node:path';
+import { Record } from 'effect';
+import plugin from 'oxlint-plugin-taraz';
+import config from 'oxlint-plugin-taraz/plugin.config';
+import { RuleTester } from 'oxlint/plugins-dev';
+import { describe, expect, it } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const CASES: Record.ReadonlyRecord<
+    string,
+    {
+        readonly valid: readonly string[];
+        readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number])[]; readonly output?: string }[];
+    }
+> = {
+    'no-aliased-binding': {
+        valid: [
+            `import { delete as remove } from 'x'; const { 'data-id': id } = node; export { remove, id };`,
+            `import { join } from 'a'; import { join as joinText } from 'b'; export { join, joinText };`,
+            `const { a: omitted, ...rest } = source; export { rest };`,
+            `const read = (a) => { const { a: own } = other; return a === own; };`,
+            `type Target = State; const Target = make(State); type Names = keyof typeof table; type Listed = Set<string>;`,
+            `import { port } from 'x'; if (port !== null) { const own = port; run(() => own.close()); }`,
+        ],
+        invalid: [
+            {
+                code: `import { a as b } from 'x';\nconst { left: first } = pair;\nconst c = b;\nexport { c as d };`,
+                errors: [
+                    ['aliased', 1],
+                    ['aliased', 2],
+                    ['aliased', 3],
+                    ['aliased', 4],
+                ],
+            },
+            { code: `type Requirements = Registry.Service;\ntype Own<A> = Registry.Entry;`, errors: [['aliased', 1]] },
+        ],
+    },
+    'no-packed-binding': {
+        valid: [`const [head, ...tail] = list;`, `const [a, b] = [...left, ...right];`, `const [a, b] = yield$(run);`],
+        invalid: [
+            { code: `const [a, b] = [1, two()] as const;`, errors: [['packed', 1]], output: `const a = 1;\nconst b = two();` },
+            { code: `const [name] = [reader.text(), reader.text()];`, errors: [['dropped', 1]] },
+        ],
+    },
+    'no-single-use-declaration': {
+        valid: [
+            `const LIMIT = 3; export const a = LIMIT; export const b = LIMIT;`,
+            `const pattern = /x/u; export const test = (text: string) => pattern.test(text);`,
+            `interface Tree { readonly next: Tree } export const a = 1;`,
+            `interface OfValue extends Lambda { readonly Out: this['In'] } export const a = f<OfValue>();`,
+            `function get(key: string): string; function get(key: unknown) { return key; } export const a = get('x');`,
+            `const LIMIT = 3; export const a = (n: number) => n > LIMIT;`,
+            `type Box<A> = { readonly value: A }; export const a = (x: Box<number>, y: Box<string>) => [x, y];`,
+            `type Tree<A> = { readonly value: A; readonly next: readonly Tree<A>[] }; export const a = (t: Tree<number>) => t;`,
+            `export type Box<A> = { readonly value: A }; export const a = (b: Box<number>) => b;`,
+            `const KEYS = ['a', 'b'] as const; export const has = (k: string) => KEYS.includes(k);`,
+            `const TAGS = new Set(['a', 'b']); export const has = (k: string) => TAGS.has(k);`,
+            `import { Schema } from 'effect'; const Mode = Schema.Literals(['a', 'b']); export const make = <A>(x: A) => Schema.Struct({ mode: Mode, x });`,
+            `import { Schema } from 'effect'; const Leaf = Schema.Struct({ x: Schema.Number }); export const Root = Schema.Struct({ leaf: Leaf });`,
+            `import { Schema } from 'effect'; const HUES = ['a', 'b'] as const satisfies readonly string[]; export const Hue = Schema.Literals(HUES);`,
+            `const KEYS = ['a', 'b'] as const; export type Key = (typeof KEYS)[number];`,
+            `const TABLE = [['a', 1], ['b', 2]] as const; it.each(TABLE)('%s', (k, v) => expect(k).toBeTruthy());`,
+            `const ROWS = [{ input: 'a' }] as const; test.for(ROWS)('case', ({ input }) => expect(input).toBe('a'));`,
+        ],
+        invalid: [
+            {
+                code: `const LABEL = 'x';\nconst twice = (n: number) => n * 2;\ntype Size = { readonly width: number };\nexport const a = (size: Size) => twice(size.width) + LABEL;`,
+                errors: [
+                    ['singleUse', 1],
+                    ['singleUse', 2],
+                    ['singleUse', 3],
+                ],
+            },
+            {
+                code: `type Box<A> = { readonly value: A };\nexport const a = (b: Box<number>) => b;`,
+                errors: [['singleUse', 1]],
+            },
+            { code: `const list = <A>(a: A) => [a]; export const b = list(1);`, errors: [['singleUse', 1]] },
+            { code: `import { Schema } from 'effect'; const KEYS = ['a', 'b'] as const; export const S = Schema.Literals(KEYS);`, errors: [['singleUse', 1]] },
+            {
+                code: `import { Schema } from 'effect';\nconst KEYS = ['a', 'b'] as const;\nconst FIELDS = { a: Schema.String };\nconst TAGS = new Set(['x', 'y']);\nconst Mode = Schema.Literals(['on', 'off']);\nexport const Config = { keys: Schema.Literals(KEYS), schema: Schema.Struct(FIELDS), size: TAGS.size, isMode: Schema.is(Mode) };`,
+                errors: [
+                    ['singleUse', 2],
+                    ['singleUse', 3],
+                    ['singleUse', 4],
+                    ['singleUse', 5],
+                ],
+            },
+            {
+                code: `interface CommentThis { /* this */ readonly a: string }\ninterface LiteralThis { readonly word: 'this' }\nexport const a = (x: CommentThis, y: LiteralThis) => [x, y];`,
+                errors: [
+                    ['singleUse', 1],
+                    ['singleUse', 2],
+                ],
+            },
+        ],
+    },
+    'no-dedupe-by-index-of': {
+        valid: [`list.filter((each) => other.indexOf(each) === -1);`, `list.filter((each, index) => index === 0);`],
+        invalid: [{ code: `list.filter((each, index) => list.indexOf(each) === index);`, errors: [['scan', 1]] }],
+    },
+    'no-two-pass-array': {
+        valid: [
+            `import { Array } from 'effect'; const a = Array.take(Array.sort(list, order), 2); const b = list.toSorted()[index];`,
+            `import { Array, pipe } from 'effect'; const a = Array.getSomes(xs); const b = pipe(xs, Array.filter(keep), Array.getSomes); const c = Array.filterMap(xs, read);`,
+            `import { Record } from 'effect'; const a = Record.getSomes(record);`,
+        ],
+        invalid: [
+            {
+                code: `import { Array, pipe } from 'effect';\nArray.head(Array.sort(list, order));\npipe(list, Array.sortBy(order), Array.last);\nlist.toSorted(order)[0];\nlist.toSorted(order).at(-1);`,
+                errors: [
+                    ['sorted', 2],
+                    ['sorted', 3],
+                    ['sorted', 4],
+                    ['sorted', 5],
+                ],
+            },
+            {
+                code: `import { Array, flow, pipe } from 'effect';\nArray.getSomes(xs.map(read));\nArray.getSomes(Array.map(xs, read));\npipe(xs, Array.map(read), Array.getSomes);\nxs.pipe(Array.map(read), Array.getSomes);\nflow(Array.map(read), Array.getSomes);`,
+                errors: [
+                    ['twoPass', 2],
+                    ['twoPass', 3],
+                    ['twoPass', 4],
+                    ['twoPass', 5],
+                    ['twoPass', 6],
+                ],
+            },
+        ],
+    },
+    'no-joined-key': {
+        valid: [`const id = \`\\0virtual:\${name}\`; const row = \`\${a}/\${b}\`; text.split('\\0');`],
+        invalid: [
+            {
+                code: `const key = \`\${a}\\0\${b}\`;\n[a, b].join('\\0');`,
+                errors: [
+                    ['joined', 1],
+                    ['joined', 2],
+                ],
+            },
+        ],
+    },
+    'no-range-by-last-index': {
+        valid: [`import { Array } from 'effect'; Array.range(1, n); Array.range(0, n);`],
+        invalid: [{ code: `import { Array } from 'effect'; Array.range(0, n - 1);`, errors: [['range', 1]] }],
+    },
+    'no-immediately-invoked-function': {
+        valid: [`const a = (function* () { yield 1; })();`, `run(() => 1);`],
+        invalid: [{ code: `const a = (() => 1)();`, errors: [['invoked', 1]] }],
+    },
+    'no-imperative': {
+        valid: [
+            `import { defineRule } from '@oxlint/plugins'; export const rule = defineRule({ create: (context) => ({ IfStatement: (node) => { if (node.alternate !== null) { context.report({ node }); } } }) });`,
+            `export class Scope extends Base { [Symbol.dispose]() { if (this.open) { this.close(); } } }`,
+            `element.addEventListener('keydown', ({ key }) => { if (key === 'Escape') { hide(); } });`,
+            `const onKeyUp = (event: KeyboardEvent): void => { if (event.key === 'Alt') { event.preventDefault(); } }; addEventListener('keyup', onKeyUp); removeEventListener('keyup', onKeyUp);`,
+            `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`,
+            `export const Api = {\nwrite: (key: string): void => {\nif (key !== '') { store(key); }\n},\n};`,
+        ],
+        invalid: [
+            {
+                code: `let a = 1;\nfor (const b of c) d(b);\nwhile (e) f();\nif (a) { b(); } else if (c) { d(); }`,
+                errors: [
+                    ['binding', 1],
+                    ['loop', 2],
+                    ['loop', 3],
+                    ['host', 4],
+                ],
+            },
+            {
+                code: `export const f = (x: number) => {\nif (x > 1) { return 1; }\nreturn 2;\n};\nelement.addEventListener('click', () => {\nif (busy) { return; }\nrun();\n});`,
+                errors: [
+                    ['value', 2],
+                    ['host', 6],
+                ],
+            },
+            {
+                code: `import { Effect } from 'effect';\nexport const f = Effect.fnUntraced(function* (dryRun: boolean) {\nif (dryRun) { return yield* Effect.log('dry'); }\nif (changed) { yield* write; }\n});\nexport const g = Effect.sync(() => {\nif (ready) { start(); }\n});`,
+                errors: [
+                    ['effect', 3],
+                    ['effect', 4],
+                ],
+            },
+            { code: `items.forEach((item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 2]] },
+        ],
+    },
+    'no-local-array-mutation': {
+        valid: [
+            `const register = (deps: string[]) => { deps.push('a'); }; config.configFileDependencies.push('b');`,
+            `const seq = makeHostSeq(); seq.push(1); const stack = new Stack(); stack.pop();`,
+            `import { Array } from 'effect'; const xs = [3, 1, 2]; const a = Array.sort(xs, order); const b = xs.toSorted(); const c = xs.toReversed();`,
+        ],
+        invalid: [
+            {
+                code: `const xs: number[] = [];\nxs.push(1);\nxs.pop();\nxs.shift();\nxs.unshift(0);\nxs.splice(0, 1);\nxs.sort();\nxs.reverse();\nxs.fill(0);\nxs.copyWithin(0, 1);\nconst ys = new Array<number>();\nys.push(2);\nconst fromArr = Array.from(src);\nfromArr.push(1);\nconst spreadArr = [...src];\nspreadArr.sort();\nconst slicedArr = src.slice();\nslicedArr.reverse();\nconst mappedArr = src.map((x) => x);\nmappedArr.push(1);`,
+                errors: [
+                    ['mutation', 2],
+                    ['mutation', 3],
+                    ['mutation', 4],
+                    ['mutation', 5],
+                    ['mutation', 6],
+                    ['mutation', 7],
+                    ['mutation', 8],
+                    ['mutation', 9],
+                    ['mutation', 10],
+                    ['mutation', 12],
+                    ['mutation', 14],
+                    ['mutation', 16],
+                    ['mutation', 18],
+                    ['mutation', 20],
+                ],
+            },
+        ],
+    },
+    'no-lifted-condition': {
+        valid: [`import { Effect, Option } from 'effect'; export const a = Effect.when(run, isReady); export const b = Option.liftPredicate(value, (each) => each > 1);`, `import { Result } from 'effect'; export const a = Result.flatMap(Result.liftPredicate(isReady, () => fallback));`],
+        invalid: [
+            {
+                code: `import { Effect } from 'effect';\nfunction* f() {\n    yield* Effect.when(fail, Effect.succeed(a > 1));\n    yield* fail.pipe(Effect.when(Effect.succeed(b)));\n}`,
+                errors: [
+                    ['when', 3],
+                    ['when', 4],
+                ],
+            },
+            { code: `import { Effect } from 'effect';\nconst a = Effect.succeed(value).pipe(Effect.filterOrFail(isValid, () => invalid));`, errors: [['filter', 2]] },
+            { code: `import { Option } from 'effect';\nconst a = Option.liftPredicate(value, () => ready);`, errors: [['ignored', 2]] },
+            { code: `import { Option } from 'effect';\nexport const a = option.pipe(Option.filter(() => ready));`, errors: [['ignored', 2]] },
+        ],
+    },
+    'prefer-if-statement': {
+        valid: [
+            `import { Array, Function, Option } from 'effect'; run(test ? act : Function.constVoid); const a = Option.map(x, act); Option.match(x, { onNone: () => skip(), onSome: act }); const run = () => Option.match(x, { onNone: () => undefined, onSome: read }); Array.match(xs, { onEmpty: () => 0, onNonEmpty: sum });`,
+        ],
+        invalid: [
+            {
+                code: `import { Array, Function, Option, UndefinedOr } from 'effect';\nOption.map(x, act);\nx.pipe(Option.filter(test), Option.tap(act));\nOption.match(x, { onNone: () => undefined, onSome: act });\nconst run = () => UndefinedOr.match(x, { onUndefined: Function.constVoid, onDefined: act });\nArray.match(xs, { onEmpty: () => {}, onNonEmpty: act });\n(test ? Function.constVoid : () => act())();`,
+                errors: [
+                    ['statement', 2],
+                    ['statement', 3],
+                    ['statement', 4],
+                    ['statement', 5],
+                    ['statement', 6],
+                    ['statement', 7],
+                ],
+            },
+        ],
+    },
+    'prefer-undefined-or': {
+        valid: [`import { Option } from 'effect'; export const a = Option.fromUndefinedOr(x).pipe(Option.filter(test), Option.match({ onNone, onSome }));`],
+        invalid: [{ code: `import { Option } from 'effect';\nconst a = Option.match(Option.fromUndefinedOr(x), { onNone, onSome });`, errors: [['wrapped', 2]] }],
+    },
+    'max-nested-callbacks': {
+        valid: [`describe('a', () => { it('b', () => { c(() => { d(() => { e(); }); }); }); });`],
+        invalid: [{ code: `a(() => { b(() => { c(() => {\n d(() => { e(); }); }); }); });`, errors: [['nested', 2]] }],
+    },
+    'max-params': {
+        valid: [`const f = (a: A, b: B, c: C) => a; host((a, b, c, d) => a); class X extends Y { override f(a: A, b: B, c: C, d: D) {} }`],
+        invalid: [{ code: `const f = (a: A, b: B, c: C, d: D) => a;`, errors: [['caller', 1]] }],
+    },
+    'single-export': {
+        valid: [`export type A = string; export const b = 1;`, `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {} export class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`],
+        invalid: [{ code: `const a = 1;\nexport const b = 2;\nexport { a };`, errors: [['second', 3]] }],
+    },
+    'no-reexport': {
+        valid: [`import { a } from 'x'; const b = a(); export { b };`],
+        invalid: [
+            {
+                code: `import { a } from 'x';\nexport { a };\nexport { b } from 'y';`,
+                errors: [
+                    ['reexport', 2],
+                    ['reexport', 3],
+                ],
+            },
+        ],
+    },
+    'no-forwarded-member': {
+        valid: [`const a = (n: number): number => (n > 0 ? a(n - 1) : 0); const X = { a, b: Owner.b } as const; export { X };`, `const a = 1; const X = { a, twice: a * 2 } as const; export { X };`, `const { A, B } = make(); const c: Set<number> = new Set(); const X = { A, B, c }; export { X };`],
+        invalid: [
+            {
+                code: `import { b, Owner } from 'x';\nconst a = () => 1;\nconst X = {\n    a,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
+                errors: [
+                    ['local', 4],
+                    ['imported', 5],
+                    ['forwarded', 6],
+                ],
+            },
+        ],
+    },
+    'no-dropped-tracer-logger': {
+        valid: [`import { Logger } from 'effect'; Logger.layer([Logger.consoleJson]);`, `import { Logger } from 'effect'; import { NodeSdk } from '@effect/opentelemetry'; NodeSdk.layer(f); Logger.layer([Logger.consoleJson, Logger.tracerLogger]); Logger.layer([a], { mergeWithExisting: true });`],
+        invalid: [{ code: `import { Logger } from 'effect';\nimport { NodeSdk } from '@effect/opentelemetry';\nNodeSdk.layer(f);\nLogger.layer([Logger.consoleJson]);`, errors: [['dropped', 4]] }],
+    },
+    'no-field-in-log-message': {
+        valid: [`import { Effect } from 'effect'; Effect.logInfo('started', cause);`],
+        invalid: [{ code: `import { Effect } from 'effect';\nEffect.logInfo('started', { port });`, errors: [['field', 2]] }],
+    },
+    'no-fold-over-run-collect': {
+        valid: [`import { Effect, Stream } from 'effect'; Effect.map(Stream.runCollect(s), (rows) => rows.map(read));`],
+        invalid: [
+            {
+                code: `import { Array, Effect, Stream } from 'effect';\nEffect.map(Stream.runCollect(s), (rows) => rows.length);\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));\nfunction* f() { return [...(yield* Stream.runCollect(s))]; }`,
+                errors: [
+                    ['folded', 2],
+                    ['folded', 3],
+                    ['copied', 4],
+                ],
+            },
+        ],
+    },
+    'no-ignored-exit-code': {
+        valid: [`import { ChildProcessSpawner } from 'effect/process'; function* f() { const spawner = yield* ChildProcessSpawner.ChildProcessSpawner; yield* spawner.exitCode(command); }`],
+        invalid: [
+            {
+                code: `import { ChildProcessSpawner } from 'effect/process';\nfunction* f() { const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;\nyield* spawner.string(command); }\nconst a = ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>\nspawner.lines(command));\nfunction* g() {\nconst { string } = yield* ChildProcessSpawner.ChildProcessSpawner; }`,
+                errors: [
+                    ['ignored', 3],
+                    ['ignored', 5],
+                    ['ignored', 7],
+                ],
+            },
+        ],
+    },
+    'no-joined-path': {
+        valid: ['const a = `${import.meta.dirname}/**/*.ts`; const b = join(import.meta.dirname, "x"); const c = `https://${host}/x`;'],
+        invalid: [
+            {
+                code: 'const a = `${import.meta.dirname}/x`;\nconst b = import.meta.dirname + "/x";\nconst root = import.meta.dirname;\nconst c = [root, "x"].join("/");\nconst d = `file://${path}`;',
+                errors: [
+                    ['path', 1],
+                    ['path', 2],
+                    ['path', 4],
+                    ['url', 5],
+                ],
+            },
+        ],
+    },
+    'no-nested-run': {
+        valid: [`import { Effect } from 'effect'; host.on('x', () => Effect.runFork(run)); Effect.runPromise(Effect.gen(function* () { yield* run; }));`],
+        invalid: [
+            {
+                code: `import { Effect, Stream } from 'effect';\nEffect.map(a, () => Effect.runSync(b));\nEffect.tryPromise({ try: () => Effect.runPromise(b), catch: f });\nStream.map(s, () => Effect.runFork(b));`,
+                errors: [
+                    ['nested', 2],
+                    ['nested', 3],
+                    ['nested', 4],
+                ],
+            },
+        ],
+    },
+    'no-piped-uninterruptible-fork': {
+        valid: [`import { Effect } from 'effect'; Effect.forkChild(run, { uninterruptible: true }); Effect.uninterruptible(run).pipe(Effect.map(f));`],
+        invalid: [
+            {
+                code: `import { Effect } from 'effect';\nEffect.forkChild(Effect.uninterruptible(run));\nrun.pipe(Effect.uninterruptible, Effect.forkDetach);`,
+                errors: [
+                    ['late', 2],
+                    ['late', 3],
+                ],
+            },
+        ],
+    },
+    'no-promise-in-callback': {
+        valid: [`import { Effect } from 'effect'; Effect.callback((resume) => { host.once('x', () => resume(Effect.void)); });`],
+        invalid: [{ code: `import { Effect } from 'effect';\nEffect.callback((resume) => {\nrun().then((n) => resume(Effect.succeed(n))); });`, errors: [['settled', 3]] }],
+    },
+    'no-run-outside-program': {
+        valid: [`import { NodeRuntime } from '@effect/platform-node'; NodeRuntime.runMain(program);`, `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`],
+        invalid: [
+            { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const start = () => NodeRuntime.runMain(program);`, errors: [['outside', 2]] },
+            { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const a = 1;\nNodeRuntime.runMain(a);`, errors: [['outside', 3]] },
+        ],
+    },
+    'no-untraced-trailing-step': {
+        valid: [`import { Effect } from 'effect'; Effect.fn('a')(function* () {}, Effect.scoped);`],
+        invalid: [{ code: `import { Effect, Stream } from 'effect';\nEffect.fn('a')(function* () {}, Stream.unwrap);`, errors: [['untraced', 2]] }],
+    },
+    'error-class-name': {
+        valid: [`import { Schema } from 'effect'; class ReadError extends Schema.TaggedError<ReadError>()('ReadError', {}) {}`],
+        invalid: [{ code: `import { Schema } from 'effect';\nclass Missing extends Schema.TaggedError<Missing>()('Missing', {}) {}`, errors: [['suffix', 2]] }],
+    },
+    'no-catch-all-before-union-member': {
+        valid: [`import { Schema } from 'effect'; Schema.Union([Schema.String, Schema.Unknown]);`],
+        invalid: [{ code: `import { Schema } from 'effect';\nSchema.Union([Schema.Unknown, Schema.String]);`, errors: [['shadowed', 2]] }],
+    },
+    'no-function-scoped-constant': {
+        valid: [`import { Schema } from 'effect'; const of = <A>(item: A) => Schema.Struct({ item }); const Tree = Schema.Struct({ next: Schema.suspend(() => Schema.Array(Tree)) }); const Derived = Tree.mapFields((fields) => ({ ...fields, at: Schema.Array(Schema.String) }));`],
+        invalid: [{ code: `import { Schema } from 'effect';\nconst read = (raw) => {\nconst Row = Schema.Struct({ rows: Schema.Array(Schema.String) });\nreturn Row; };`, errors: [['rebuilt', 3]] }],
+    },
+    'prefer-schema-opaque': {
+        valid: [`import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} const read = (row: Row) => row;`, `import { Schema } from 'effect'; const Port = Schema.Int.pipe(Schema.brand('Port')); type Port = typeof Port.Type;`],
+        invalid: [
+            {
+                code: `import { Schema } from 'effect';\nconst Row = Schema.Struct({}).annotate({});\ntype Row = typeof Row.Type;\nclass Owner { static readonly Item = Schema.Struct({}); }\nconst read = (item: typeof Owner.Item.Type) => item;`,
+                errors: [
+                    ['paired', 3],
+                    ['paired', 5],
+                ],
+            },
+        ],
+    },
+    'no-asserted-row-type': {
+        valid: [`sql.unsafe('select 1');`],
+        invalid: [{ code: `sql.unsafe<{ a: number }>('select 1');`, errors: [['asserted', 1]] }],
+    },
+    'no-readonly-wrapper': {
+        valid: [`type A = Readonly<Record<string, number>>;`],
+        invalid: [{ code: `type A = Readonly<{ a: string; readonly b: number }>;`, errors: [['wrapped', 1]], output: `type A = { readonly a: string; readonly b: number };` }],
+    },
+    'no-unchecked-type-predicate': {
+        valid: [`const is = <K extends keyof Table>(key: K, value: unknown): value is Table[K] => test(key, value);`],
+        invalid: [{ code: `const is = <A>(value: unknown): value is A => value !== null;`, errors: [['unchecked', 1]] }],
+    },
+    'no-eval-worker': {
+        valid: [`new Worker(new URL('./worker.ts', import.meta.url), { name: 'x' });`],
+        invalid: [{ code: `new Worker(source, { eval: true });`, errors: [['evaluated', 1]] }],
+    },
+    'no-render-intl-allocation': {
+        valid: [
+            `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); Html.component('a').make({ update: (m) => m, view: (h, m) => h.span(fmt.format(m)) });`,
+            `import { Html } from 'effect/ui/html'; const cache = new Map(); Html.component('a').make({ update: (m) => m, view: (h) => cache.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag)) });`,
+            `import { Function } from 'effect'; import { Html } from 'effect/ui/html'; Html.component('a').make({ update: (m) => m, view: (h) => Function.memoize((opts: Intl.NumberFormatOptions) => new Intl.NumberFormat('en', opts))(h.props.opts) });`,
+            `import { Html } from 'effect/ui/html'; Html.component('a').make({ init: () => new Intl.NumberFormat('en'), update: (m) => m, view: (h) => h.div() });`,
+        ],
+        invalid: [
+            {
+                code: `import { Component } from 'effect/ui';\nimport { Html } from 'effect/ui/html';\nHtml.component('a').make({\nupdate: ($, m) => new Intl.PluralRules('en').select(m),\nview: (h, m) => h.span(new Intl.NumberFormat('en').format(m)),\nparts: (p) => ({ label: new Intl.ListFormat('en').format(p.props.items) }) });\nComponent.define('b').logic({\nupdate: ($) => new globalThis.Intl.DateTimeFormat('en').format($.model) });`,
+                errors: [
+                    ['allocated', 4],
+                    ['allocated', 5],
+                    ['allocated', 6],
+                    ['allocated', 8],
+                ],
+            },
+            {
+                code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => {\nconst local = new Map();\nreturn local.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag));\n} });`,
+                errors: [['allocated', 5]],
+            },
+        ],
+    },
+    'no-undetached-listener': {
+        valid: [`const a = () => { process.on('exit', stop); return () => process.off('exit', stop); }; const b = (signal) => { window.addEventListener('x', run, { signal }); }; process.on('exit', stop);`],
+        invalid: [
+            {
+                code: `const a = () => {\nprocess.on('exit', stop); };\nemitter.off('x', () => stop());`,
+                errors: [
+                    ['attached', 2],
+                    ['unmatched', 3],
+                ],
+            },
+        ],
+    },
+    'pure-ui-callback': {
+        valid: [
+            `import { Html } from 'effect/ui'; Html.component('a').make({ update: (model) => model, view: (model) => h.div(model) }); document.title;`,
+            `import { Html } from 'effect/ui/html'; const Widget = { of: <A>(schema: A) => Html.component('a').make({ update: (m) => m, view: (h) => h.div() }) }; export { Widget };`,
+            `import { Html, HtmlKeyboard } from 'effect/ui/html'; const KEYS = HtmlKeyboard.shortcuts([{ key: 'Escape', message: Msg.Close() }]); Html.component('a').make({ view: (h) => h.div.on('keydown', KEYS) });`,
+            `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ view: (h, model) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: model.id }) }])) });`,
+            `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ parts: (p, model) => { const active = model.id; return { root: p.part((b) => b.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: active }) }]))) }; } });`,
+            `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ view: function (h) { return h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Escape', message: this.close() }])); } });`,
+        ],
+        invalid: [
+            {
+                code: `import { Effect } from 'effect';\nimport { Html, Mount } from 'effect/ui';\nHtml.component('a').make({\nupdate: () => Effect.runSync(run),\nview: () => document.title,\nhead: () => Mount.make(f),\nparts: () => window.innerWidth });`,
+                errors: [
+                    ['run', 4],
+                    ['global', 5],
+                    ['definition', 6],
+                    ['global', 7],
+                ],
+            },
+            {
+                code: `import { Component } from 'effect/ui';\nimport { Html } from 'effect/ui/html';\nconst makeWidget = (sink: unknown) => Html.component('a').make({ view: () => sink });\nfunction makePanel() { return Component.define('b').make({ view: () => null }); }`,
+                errors: [
+                    ['factory', 3],
+                    ['factory', 4],
+                ],
+            },
+            {
+                code: `import { Html, HtmlKeyboard } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Escape', message: Msg.Close() }])),\nparts: (p) => ({ root: p.part((b) => b.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Submit() }]))) }) });`,
+                errors: [
+                    ['shortcuts', 3],
+                    ['shortcuts', 4],
+                ],
+            },
+            {
+                code: `import { Html, HtmlKeyboard } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ /* this */ key: 'Escape', message: Msg.Note({ text: 'this' }) }])) });`,
+                errors: [['shortcuts', 3]],
+            },
+        ],
+    },
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+Object.assign(RuleTester, { describe, it });
+const tester = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } });
+Record.toEntries(
+    Record.intersection(plugin.rules, CASES, (rule, { valid, invalid }) => ({
+        rule,
+        valid: [...valid],
+        invalid: invalid.map(({ code, errors, output = null }) => ({ code, output, errors: errors.map(([messageId, line]) => ({ messageId, line })) })),
+    })),
+).forEach(([name, { rule, ...cases }]) => tester.run(name, rule, cases));
+
+describe('rule set', () => {
+    it('turns every rule of the plugin on as an error from one absolute plugin path', () => {
+        expect(Record.keys(plugin.rules).map((name) => config.rules[`${plugin.meta.name}/${name}`])).toStrictEqual(Record.keys(plugin.rules).map(() => 'error'));
+        expect(config.jsPlugins.map(isAbsolute)).toStrictEqual([true]);
+    });
+});

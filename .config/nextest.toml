@@ -22,7 +22,7 @@ filter = "package(derang-tests) and test(/dotnet/)"
 setup  = "derang-dotnet"                            # One build before both .NET cases, which then read its `TargetPath` and run in parallel
 
 [[profile.default.overrides]]
-filter       = "package(rasm-lints-tests)"
+filter       = "package(taraz-tests)"
 slow-timeout = { period = "120s", terminate-after = 4 } # UI cases compile fixture crates cold under dylint (b0a4ea4ed5)
 
 # --- [MUTANTS]

@@ -6,38 +6,39 @@ SDK, MSBuild, NuGet, and solution files of the C# projects Nx manages.
 
 Files of the .NET workspace and the change each owns:
 
-| [INDEX] | [PATH]                                                        | [OWNS]                                                                |
-| :-----: | :------------------------------------------------------------ | :-------------------------------------------------------------------- |
-|  [01]   | `global.json`                                                 | `dotnet test` runner mode alone, never an SDK                         |
-|  [02]   | `NuGet.config`                                                | Feeds, package source mapping, package folder, push destination       |
-|  [03]   | `Workspace.slnx`                                              | Solution membership, folders, configuration mapping of hosted suites  |
-|  [04]   | `Directory.Build.props`                                       | Properties every project reads, `RhinoSdkLine`, `DotNetRuntimeLine`   |
-|  [05]   | `Directory.Build.targets`                                     | Properties and items reading SDK results or project items, imports    |
-|  [06]   | `Directory.Packages.props`                                    | Central package switches and every package version                    |
-|  [07]   | `.config/dotnet/.globalconfig`                                | Analyzer severities of every C# file                                  |
-|  [08]   | `.editorconfig` `[*.cs]` and path sections                    | C# style options, naming, severities of one path                      |
-|  [09]   | `.editorconfig` `[*.{csproj,props,targets}]`                  | BuildCheck severities (`build_check.*`)                               |
-|  [10]   | `.config/dotnet/ClangSharp.targets`                           | C header bindings generated at build                                  |
-|  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`                  | Native library resolver of projects setting `NativeMember`            |
-|  [13]   | `.config/licenses/sixlabors.lic`                              | ImageSharp license `Rasm.Imaging` reads                               |
-|  [14]   | `libs/dotnet/Directory.Build.props`                           | Libraries packable, `PackageTags` from category folder                |
-|  [15]   | `libs/dotnet/rhino/Directory.Build.props`                     | `RhinoHost` on Rhino SDK libraries                                    |
-|  [16]   | `products/apps/rhino/Directory.Build.{props,targets}`         | Plug-ins: `.rhp`, publishable, shell and toolbar imports, Yak folder  |
-|  [17]   | `products/developer/roslyn/Directory.Build.props`             | Roslyn components: `netstandard2.0`, Roslyn references, no pinning    |
-|  [18]   | `tests/Directory.Build.{props,targets}`                       | Kind from name, runner packages and arguments, Verify, plug-in bodies |
-|  [19]   | `tests/benchmarks/dotnet/Directory.Build.props`               | BenchmarkDotNet references, portable PDBs, generated-project settings |
-|  [20]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}`    | Rhino host harness                                                    |
-|  [21]   | Hosted suite or benchmark folder `Directory.Build.props`      | Parent import, then harness import                                    |
-|  [22]   | Debugger fixture folder `Directory.Build.props`               | `Debug` configuration of debugger fixtures                            |
-|  [23]   | `libs/dotnet/rhino/Rasm.Rhino/buildTransitive/`               | Plug-in layout, icons, Yak manifest, `Rasm.Rhino.globalconfig`        |
-|  [24]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`         | Grasshopper shell of plug-ins referencing it                          |
-|  [25]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`            | Metal library compile, embed, and `AnalyzeMetal`                      |
-|  [26]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`    | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
-|  [27]   | `products/developer/roslyn/Rasm.Analyzers/buildTransitive/`   | Plug-in properties the shell generator reads                          |
-|  [28]   | `products/developer/roslyn/Rasm.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
-|  [29]   | `<project>/<Name>.csproj`                                     | `Version`, `Description`, references, settings of one project         |
-|  [30]   | `<project>/packages.lock.json`                                | Resolved package graph, written by restore alone                      |
-|  [31]   | `products/developer/nx/dotnet/`                               | `@rasm/nx-dotnet` plugin, executors, `MsbuildAnalyzer`                |
+| [INDEX] | [PATH]                                                         | [OWNS]                                                                |
+| :-----: | :------------------------------------------------------------- | :-------------------------------------------------------------------- |
+|  [01]   | `global.json`                                                  | `dotnet test` runner mode alone, never an SDK                         |
+|  [02]   | `NuGet.config`                                                 | Feeds, package source mapping, package folder, push destination       |
+|  [03]   | `Workspace.slnx`                                               | Solution membership, folders, configuration mapping of hosted suites  |
+|  [04]   | `Directory.Build.props`                                        | Properties every project reads, `RhinoSdkLine`, `DotNetRuntimeLine`   |
+|  [05]   | `Directory.Build.targets`                                      | Properties and items reading SDK results or project items, imports    |
+|  [06]   | `Directory.Packages.props`                                     | Central package switches and every package version                    |
+|  [07]   | `.config/dotnet/.globalconfig`                                 | Analyzer severities of every C# file                                  |
+|  [08]   | `.editorconfig` `[*.cs]` and path sections                     | C# style options, naming, severities of one path                      |
+|  [09]   | `.editorconfig` `[*.{csproj,props,targets}]`                   | BuildCheck severities (`build_check.*`)                               |
+|  [10]   | `.config/dotnet/ClangSharp.targets`                            | C header bindings generated at build                                  |
+|  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`                   | Native library resolver of projects setting `NativeMember`            |
+|  [12]   | `.config/dotnet/RoslynComponent.props`                         | Roslyn components: `netstandard2.0`, Roslyn references, no pinning    |
+|  [13]   | `.config/licenses/sixlabors.lic`                               | ImageSharp license `Rasm.Imaging` reads                               |
+|  [14]   | `libs/dotnet/Directory.Build.props`                            | Libraries packable, `PackageTags` from category folder                |
+|  [15]   | `libs/dotnet/rhino/Directory.Build.props`                      | `RhinoHost` on Rhino SDK libraries                                    |
+|  [16]   | `products/apps/rhino/Directory.Build.{props,targets}`          | Plug-ins: `.rhp`, publishable, shell and toolbar imports, Yak folder  |
+|  [17]   | `products/developer/roslyn/Directory.Build.{props,targets}`    | Roslyn component props import, rule-page help links and project URL   |
+|  [18]   | `tests/Directory.Build.{props,targets}`                        | Kind from name, runner packages and arguments, Verify, plug-in bodies |
+|  [19]   | `tests/benchmarks/dotnet/Directory.Build.props`                | BenchmarkDotNet references, portable PDBs, generated-project settings |
+|  [20]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}`     | Rhino host harness                                                    |
+|  [21]   | Hosted suite or benchmark folder `Directory.Build.props`       | Parent import, then harness import                                    |
+|  [22]   | Debugger fixture folder `Directory.Build.props`                | `Debug` configuration of debugger fixtures                            |
+|  [23]   | `libs/dotnet/rhino/Rasm.Rhino/buildTransitive/`                | Plug-in layout, icons, Yak manifest, `Rasm.Rhino.globalconfig`        |
+|  [24]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`          | Grasshopper shell of plug-ins referencing it                          |
+|  [25]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`             | Metal library compile, embed, and `AnalyzeMetal`                      |
+|  [26]   | `libs/dotnet/rhino/Rasm.Rhino.Rui/buildTransitive/`            | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
+|  [27]   | `libs/dotnet/rhino/Rasm.Rhino.Shells/`                         | Plug-in shell generator `Rasm.Rhino` packs under `analyzers/`         |
+|  [28]   | `products/developer/roslyn/Taraz.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
+|  [29]   | `<project>/<Name>.csproj`                                      | `Version`, `Description`, references, settings of one project         |
+|  [30]   | `<project>/packages.lock.json`                                 | Resolved package graph, written by restore alone                      |
+|  [31]   | `products/developer/nx/dotnet/`                                | `@rasm/nx-dotnet` plugin, executors, `MsbuildAnalyzer`                |
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
@@ -286,7 +287,7 @@ Other hosts and benchmarks:
 ## [07]-[PUBLISHING]
 
 Release projects state `Version` in their project file and are packable or publishable:
-- `libs/dotnet/` makes every library packable, `Rasm.Analyzers` packs itself, and `products/apps/rhino/` makes plug-ins publishable
+- `libs/dotnet/` makes every library packable, `Taraz.Analyzers` packs itself and its code fixes, `Rasm.Rhino` packs `Rasm.Rhino.Shells`, and `products/apps/rhino/` makes plug-ins publishable
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
@@ -299,10 +300,10 @@ Rhino plug-ins:
 - Plug-ins publish into a clean folder, `Rasm.Rhino.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 
-Rasm.Analyzers:
-- Workspace projects consume `Rasm.Analyzers` from nuget.org as a `GlobalPackageReference` at its released version
-- Catalog row condition `IsRoslynComponent` keeps the package off Roslyn components, and its suite removes the global row
-- Rule changes reach other projects after a release and a catalog move, and the GitHub release and tag of the pinned version stay
+Taraz.Analyzers:
+- Workspace projects load `Taraz.Analyzers` and its code fixes from source through root `Directory.Build.targets` until its first nuget.org release, then as a `GlobalPackageReference` (README Delivery)
+- Condition `IsRoslynComponent` keeps the analyzer off Roslyn components, and its suite, referencing it as a library, loads no copy into its compiler
+- Help links and the project URL name `rules/<rule>.md` at tag `Taraz.Analyzers@<version>`, so the GitHub release and tag of each consumed version stay
 
 ## [08]-[CHANGES]
 

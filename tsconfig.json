@@ -60,10 +60,10 @@
             "path": "./tools/conformance"
         },
         {
-            "path": "./products/developer/oxlint"
+            "path": "./products/developer/oxlint/taraz"
         },
         {
-            "path": "./products/developer/stylelint"
+            "path": "./products/developer/stylelint/taraz"
         },
         {
             "path": "./tests/libs/typescript/data/object-storage"
@@ -84,10 +84,10 @@
             "path": "./tests/tools/conformance"
         },
         {
-            "path": "./tests/products/developer/oxlint"
+            "path": "./tests/products/developer/oxlint/taraz"
         },
         {
-            "path": "./tests/products/developer/stylelint"
+            "path": "./tests/products/developer/stylelint/taraz"
         },
         {
             "path": "./tests/benchmarks/typescript/stylelint"
@@ -435,9 +435,6 @@
             "path": "./tests/libs/typescript/adobe/applications/acrobat"
         },
         {
-            "path": "./tests/benchmarks/typescript/libraries"
-        },
-        {
             "path": "./tests/benchmarks/shell/commands"
         },
         {
@@ -478,6 +475,51 @@
         },
         {
             "path": "./tests/libs/typescript/web/ui"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/observability"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/typography"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/documents"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/messaging"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/graphics"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/network"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/system"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/adobe"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/macos"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/data"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/web"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries/ai"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/typecheck"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/oxlint"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/varaq"
         }
     ]
 }

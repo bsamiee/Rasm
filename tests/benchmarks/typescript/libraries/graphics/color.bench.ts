@@ -198,10 +198,7 @@ describe('@rasm/color', () => {
     });
 
     it('ICC profile decode, buffer conversion, and print proof', { timeout: 900_000 }, async ({ bench, random }) => {
-        const profiles = Array.map(
-            Array.make({ file: 'DisplayP3-v4.icc', header: [4, 'mntr', 'RGB', 'XYZ'] }, { file: 'FOGRA39L_coated.icc', header: [2, 'prtr', 'CMYK', 'LAB'] }),
-            ({ file, header }) => ({ header, bytes: readFileSync(join(import.meta.dirname, 'fixtures', file)) }),
-        );
+        const profiles = Array.map(Array.make({ file: 'DisplayP3-v4.icc', header: [4, 'mntr', 'RGB', 'XYZ'] }, { file: 'FOGRA39L_coated.icc', header: [2, 'prtr', 'CMYK', 'LAB'] }), ({ file, header }) => ({ header, bytes: readFileSync(join(import.meta.dirname, 'fixtures', file)) }));
         const p3 = Result.getOrThrow(IccProfile.decode(Array.headNonEmpty(profiles).bytes));
         const cmyk = Result.getOrThrow(IccProfile.decode(Array.lastNonEmpty(profiles).bytes));
         using srgbToP3 = Result.getOrThrow(IccTransform.of([Result.getOrThrow(IccProfile.builtin('*sRGB')), p3], { buildLut: true }));
@@ -343,11 +340,7 @@ describe('@rasm/color', () => {
     it('ASE and ACO swatch codecs', async ({ bench, random }) => {
         const rows = Array.map(SIZES.swatches, (count) => {
             const draw = random.fork(`palette ${count}`);
-            const values = [
-                () => ({ _tag: 'Color' as const, color: Color.of(spaces.sRGB, [draw.next(), draw.next(), draw.next()]) }),
-                () => ({ _tag: 'Cmyk' as const, c: draw.next(), m: draw.next(), y: draw.next(), k: draw.next() }),
-                () => ({ _tag: 'Gray' as const, gray: draw.next() }),
-            ] as const;
+            const values = [() => ({ _tag: 'Color' as const, color: Color.of(spaces.sRGB, [draw.next(), draw.next(), draw.next()]) }), () => ({ _tag: 'Cmyk' as const, c: draw.next(), m: draw.next(), y: draw.next(), k: draw.next() }), () => ({ _tag: 'Gray' as const, gray: draw.next() })] as const;
             const source = Palette.make({
                 name: `Palette ${count}`,
                 groups: Array.chunksOf(

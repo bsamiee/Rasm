@@ -26,7 +26,7 @@ const SpecSheets = {
                 columns.forEach((line, column) => page.drawText(line, { x: 56 + column * 248, y, size: 10, color: rgb(0, 0, 0) }));
             });
         });
-        return { bytes: yield*Effect.promise(() => pdf.save()), text: sheets.map((rows) => rows.flat().join(' ')) };
+        return { bytes: yield* Effect.promise(() => pdf.save()), text: sheets.map((rows) => rows.flat().join(' ')) };
     }),
     digest: (lines: readonly string[]) => hash('sha256', lines.join(' ').trim().split(/\s+/u).toSorted().join(' ')),
 };

@@ -1,6 +1,6 @@
 # [STYLELINT_FIXTURES]
 
-Repository stylesheets pinned for the `@rasm/stylelint` benchmarks, one folder per owning package, copied from the commit that added them. A refresh copies the current sheets and starts a new series.
+Repository stylesheets pinned for the `stylelint-taraz` benchmarks, one folder per owning package, copied from the commit that added them. A refresh copies the current sheets and starts a new series.
 
 | [INDEX] | [FIXTURE] | [SOURCE] | [LICENSE] | [SHA-256] |
 | :-----: | :-------- | :------- | :-------- | :-------- |

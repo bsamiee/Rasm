@@ -68,6 +68,11 @@
         <InternalsVisibleTo Include="$(AssemblyName).Tests" Condition="!$(AssemblyName.EndsWith('.Tests'))" />
     </ItemGroup>
 
+    <ItemGroup Label="Workspace Analyzers" Condition="'$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers'))' != 'true'"> <!-- Taraz.Analyzers from source until its first NuGet release, which README Delivery switches to a GlobalPackageReference; its suite references it as a library -->
+        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj;$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
+        <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
         <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
@@ -197,5 +202,6 @@
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.props" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.targets" Condition="'$(RhinoHost)' == 'true'" />
+    <Import Project="products/developer/roslyn/Taraz.Analyzers/buildTransitive/Taraz.Analyzers.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
     <Import Project=".config/dotnet/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
 </Project>

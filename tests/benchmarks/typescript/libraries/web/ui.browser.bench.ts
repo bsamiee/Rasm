@@ -26,10 +26,7 @@ const container = Effect.acquireRelease(
     (node) => Effect.sync(() => node.remove()),
 );
 
-const painted = (node: HTMLElement) =>
-    Effect.promise(() => Promise.resolve()).pipe(
-        Effect.map(() => ({ rows: node.querySelectorAll('[role="option"]').length, first: node.querySelector('[role="option"]')?.textContent ?? '', height: node.scrollHeight })),
-    );
+const painted = (node: HTMLElement) => Effect.promise(() => Promise.resolve()).pipe(Effect.map(() => ({ rows: node.querySelectorAll('[role="option"]').length, first: node.querySelector('[role="option"]')?.textContent ?? '', height: node.scrollHeight })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -86,6 +83,5 @@ describe('@rasm/web-ui', () => {
                 ),
             );
             yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
+        }).pipe(Effect.scoped, Effect.runPromise));
 });

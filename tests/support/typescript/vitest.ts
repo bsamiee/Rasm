@@ -30,12 +30,7 @@ const vitestConfig = {
             },
             project,
         }) => {
-            Object.assign(
-                project.config,
-                project.config.pool === 'forks' && !project.config.benchmark.enabled && inspector.enabled !== true && !inspector.openInMainProcess
-                    ? { execArgv: [...project.config.execArgv, `--process-timeout=${10 * 60_000}ms`, '--process-timeout-worker-stacks'] }
-                    : {},
-            );
+            Object.assign(project.config, project.config.pool === 'forks' && !project.config.benchmark.enabled && inspector.enabled !== true && !inspector.openInMainProcess ? { execArgv: [...project.config.execArgv, `--process-timeout=${10 * 60_000}ms`, '--process-timeout-worker-stacks'] } : {});
         },
     } satisfies Plugin,
     long: {
@@ -114,8 +109,7 @@ const vitestConfig = {
                 },
             };
         }),
-    withWorkers: (root: string, workers: Plugin, parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> = {}): ViteUserConfig =>
-        vitestConfig.partition(root, () => ({ node: {}, workers: { plugins: [workers], test: { include: ['**/*.workers.test.ts'] } }, ...parts })),
+    withWorkers: (root: string, workers: Plugin, parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> = {}): ViteUserConfig => vitestConfig.partition(root, () => ({ node: {}, workers: { plugins: [workers], test: { include: ['**/*.workers.test.ts'] } }, ...parts })),
     withBrowser: (root: string, vite: Omit<TestProjectInlineConfiguration, 'test'>): ViteUserConfig =>
         vitestConfig.partition(root, ({ artifacts }) => ({
             node: {},

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using System.Xml;
+using System.Xml.Linq;
 using LanguageExt.ClassInstances;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
@@ -162,18 +163,15 @@ internal static partial class Catalog {
 
     private static string Edited(string text, FrozenDictionary<(int Line, string Name, bool Attribute), string> spelled) {
         int[] lines = [0, .. text.Index().Where(static at => at.Item is '\n').Select(static at => at.Index + 1)];
-        using XmlReader reader = XmlReader.Create(new StringReader(text));
-        IXmlLineInfo position = (IXmlLineInfo)reader;
-        int Offset() => lines[position.LineNumber - 1] + position.LinePosition - 1;
-        Stack<(int Start, int End, string Value)> edits = [];
-        while (reader.Read()) {
-            if (reader.NodeType is not XmlNodeType.Element) continue;
-            (int line, string name) = (position.LineNumber, reader.Name);
-            while (reader.MoveToNextAttribute())
-                if (spelled.TryGetValue((line, reader.Name, true), out string? value) && reader.ReadAttributeValue()) edits.Push((Offset(), text.IndexOf(reader.QuoteChar, Offset(), StringComparison.Ordinal), value));
-            reader.MoveToElement();
-            if (spelled.TryGetValue((line, name, false), out string? inner) && reader.Read() && reader.NodeType is XmlNodeType.Text) edits.Push((Offset(), text.IndexOf('<', Offset(), StringComparison.Ordinal), inner));
-        }
-        return edits.Aggregate(text, static (held, edit) => string.Concat(held.AsSpan(0, edit.Start), edit.Value, held.AsSpan(edit.End)));
+        int Offset(IXmlLineInfo at) => lines[at.LineNumber - 1] + at.LinePosition - 1;
+        return toSeq(XDocument.Parse(text, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Descendants())
+            .Bind(element => toSeq(element.Attributes())
+                .Map(attribute => (Key: (((IXmlLineInfo)element).LineNumber, attribute.Name.LocalName, true), Start: text.IndexOfAny(['"', '\''], Offset(attribute)) + 1))
+                .Map(value => (value.Key, value.Start, End: text.IndexOf(text[value.Start - 1], value.Start, StringComparison.Ordinal)))
+                + toSeq(element.Nodes().Take(1).OfType<XText>().Where(static inner => inner.NodeType is XmlNodeType.Text))
+                    .Map(inner => (Key: (((IXmlLineInfo)element).LineNumber, element.Name.LocalName, false), Start: Offset(inner), End: text.IndexOf('<', Offset(inner), StringComparison.Ordinal))))
+            .Choose(edit => Optional(spelled.GetValueOrDefault(edit.Key)).Map(value => (edit.Start, edit.End, Value: value)))
+            .OrderByDescending(static edit => edit.Start)
+            .Aggregate(text, static (held, edit) => string.Concat(held.AsSpan(0, edit.Start), edit.Value, held.AsSpan(edit.End)));
     }
 }

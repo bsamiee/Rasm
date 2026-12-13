@@ -1,0 +1,16 @@
+<Project>
+    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rule Pages">
+        <RulePages>$(RepositoryUrl)/blob/$([System.IO.Path]::GetFileName('$(RuleProject)'))@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(RuleProject)/rules/').Replace('\', '/'))</RulePages>
+        <PackageProjectUrl>$(RulePages)</PackageProjectUrl>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rule Pages">
+        <AssemblyMetadata Include="Help" Value="$(RulePages)" />
+    </ItemGroup>
+</Project>

@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Version>0.1.0</Version>
+        <Description>Build-time writer of Rhino toolbar files from the toolbars and menus a plug-in declares</Description>
+        <PackageTags>rhino;rhinocommon;toolbar;rui;msbuild</PackageTags>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Application">
+        <OutputType>Exe</OutputType>
+        <RollForward>Major</RollForward> <!-- SDK hosts lacking the runtime Rhino loads run the writer on their newer one -->
+        <UseAppHost>false</UseAppHost>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Package Files">
+        <IncludeBuildOutput>false</IncludeBuildOutput>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackToolbarWriter</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino SDK">
+        <PackageReference Include="RhinoCommon" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+    </ItemGroup>
+
+    <ItemGroup Label="Identifiers and Hashing">
+        <PackageReference Include="UUIDNext" PrivateAssets="all" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="SuperLinq" PrivateAssets="all" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../Rasm.Rhino/Rasm.Rhino.csproj" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PackToolbarWriter" DependsOnTargets="ResolveReferences">
+        <PropertyGroup>
+            <_FrameworkMarker>$(IntermediateOutputPath)_._</_FrameworkMarker>
+        </PropertyGroup>
+        <WriteLinesToFile File="$(_FrameworkMarker)" Overwrite="true" WriteOnlyWhenDifferent="true" /> <!-- Empty lib entry names the framework the Rasm.Rhino dependency flows to (NU5128) -->
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="$(TargetPath);$(ProjectRuntimeConfigFilePath);$(ProjectDepsFilePath)" PackagePath="tools/" />
+            <TfmSpecificPackageFile Include="@(ReferenceCopyLocalPaths)" PackagePath="tools/%(ReferenceCopyLocalPaths.DestinationSubDirectory)" />
+            <TfmSpecificPackageFile Include="$(_FrameworkMarker)" PackagePath="lib/$(TargetFramework)/" />
+            <FileWrites Include="$(_FrameworkMarker)" />
+        </ItemGroup>
+    </Target>
+</Project>

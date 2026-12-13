@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { Sample } from '@rasm/nx/benchmark/sample';
 import { NxError } from '@rasm/nx/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Effect, FileSystem, Formatter, Number, Record, Schema, String, UndefinedOr } from 'effect';
@@ -272,11 +271,13 @@ try {
                             }),
                         ),
                     ).pipe(
-                        Effect.map((cycles) => ({
-                            cycles,
-                            digests: Array.dedupe(Array.map(cycles, ({ sample }) => sample.digest)),
-                            slope: Sample.of(Array.flatMap(cycles, (earlier, start) => Array.map(cycles.slice(start + 1), (later, offset) => (later.footprint - earlier.footprint) / (offset + 1)))).median,
-                        })),
+                        Effect.map((cycles) => {
+                            const slopes = Array.sort(
+                                Array.flatMap(cycles, (earlier, start) => Array.map(cycles.slice(start + 1), (later, offset) => (later.footprint - earlier.footprint) / (offset + 1))),
+                                Number.Order,
+                            );
+                            return { cycles, digests: Array.dedupe(Array.map(cycles, ({ sample }) => sample.digest)), slope: ((slopes[Math.floor((slopes.length - 1) / 2)] ?? 0) + (slopes[Math.ceil((slopes.length - 1) / 2)] ?? 0)) / 2 };
+                        }),
                         Effect.filterOrFail(
                             ({ slope }) => slope <= MAX_FOOTPRINT_SLOPE_BYTES,
                             ({ slope }) => NxError.of({ _tag: 'Refused', detail: `imageData.dispose() grows the Photoshop footprint ${Math.round(slope)} bytes per cycle` }, 'photoshop'),

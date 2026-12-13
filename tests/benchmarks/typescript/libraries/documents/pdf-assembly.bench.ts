@@ -134,8 +134,7 @@ describe('@rasm/pdf', () => {
                 ]),
             );
             yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
+        }).pipe(Effect.scoped, Effect.runPromise));
 
     it('PDF/A-2b validation of converted documents', ({ bench, random }) =>
         Effect.gen(function* () {
@@ -154,6 +153,5 @@ describe('@rasm/pdf', () => {
                 ),
             ).pipe(Effect.provideContext(context));
             yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
+        }).pipe(Effect.scoped, Effect.runPromise));
 });

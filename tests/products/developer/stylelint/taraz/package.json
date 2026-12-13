@@ -1,0 +1,16 @@
+{
+    "name": "@rasm/test-stylelint-taraz",
+    "private": true,
+    "description": "stylelint-taraz rule, config, and theme reference loader suites",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@morev/stylelint-testing-library": "catalog:",
+        "@types/node": "catalog:",
+        "stylelint": "catalog:",
+        "stylelint-taraz": "workspace:*",
+        "vitest": "catalog:"
+    }
+}

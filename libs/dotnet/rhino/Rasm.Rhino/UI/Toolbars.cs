@@ -28,8 +28,8 @@ public sealed partial class RuiPlatforms {
     public static readonly RuiPlatforms Mac = new("Mac", "macos", "_mac");
     public static readonly RuiPlatforms Windows = new("Win", "windows", "_win");
 
-    internal string PlatformName { get; }
-    internal string ResourceSuffix { get; }
+    public string PlatformName { get; }
+    public string ResourceSuffix { get; }
 }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -41,7 +41,7 @@ public sealed partial class ToolbarSide {
     public static readonly ToolbarSide Right = new("Right", 59421u);
     public static readonly ToolbarSide Bottom = new("Bottom", 59422u);
 
-    internal uint Site { get; }
+    public uint Site { get; }
 }
 
 [SmartEnum]
@@ -88,7 +88,7 @@ public sealed record Macro(string Command, Seq<ScriptStep> Steps) {
 
     public MacroEntry Entry { get; init; } = MacroEntry.Cancelling;
     public bool Scripted { get; init; }
-    internal Option<PlugInCommand> Registered { get; private init; }
+    public Option<PlugInCommand> Registered { get; private init; }
 
     public string Text => string.Join(' ', Seq(Scripted ? $"{Entry.Prefix}_-{Command}" : $"{Entry.Prefix}_{Command}") + Steps.Map(static step => step.Text));
 
@@ -142,7 +142,7 @@ public sealed record RuiFile {
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-internal sealed partial class MenuMark {
+public sealed partial class MenuMark {
     public static readonly MenuMark Check = new("check", static (ui, held) => ui.Checked = held);
     public static readonly MenuMark Radio = new("radio", static (ui, held) => ui.RadioChecked = held);
 
@@ -150,7 +150,7 @@ internal sealed partial class MenuMark {
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-internal abstract partial record MenuEntry {
+public abstract partial record MenuEntry {
     private MenuEntry(Guid id) => Id = id;
 
     public Guid Id { get; }
@@ -174,19 +174,19 @@ public static class Toolbars {
 
     // --- [IDENTIFIERS]
 
-    internal static Guid GroupId(Guid file, ToolbarGroupRow group) => Uuid.NewNameBased(file, $"tool_bar_group/{group.Appearance.Name}");
+    public static Guid GroupId(Guid file, ToolbarGroupRow group) => Uuid.NewNameBased(file, $"tool_bar_group/{group.Appearance.Name}");
 
-    internal static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
+    public static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
 
-    internal static Guid MenuId(Guid file, Command<Macro>.Menu menu) => Uuid.NewNameBased(file, $"menu/{menu.Appearance.Name}");
+    public static Guid MenuId(Guid file, Command<Macro>.Menu menu) => Uuid.NewNameBased(file, $"menu/{menu.Appearance.Name}");
 
-    internal static Guid ItemId(Guid parent, string scope, int index) => Uuid.NewNameBased(parent, string.Create(CultureInfo.InvariantCulture, $"{scope}/{index}"));
+    public static Guid ItemId(Guid parent, string scope, int index) => Uuid.NewNameBased(parent, string.Create(CultureInfo.InvariantCulture, $"{scope}/{index}"));
 
     // --- [MENUS]
 
-    internal static Seq<MenuEntry> Entries(Guid file, MenuExtension extension) => Entries(ExtensionsId(file), extension.Groups, identity, extension.Text);
+    public static Seq<MenuEntry> Entries(Guid file, MenuExtension extension) => Entries(ExtensionsId(file), extension.Groups, identity, extension.Text);
 
-    internal static Seq<MenuEntry> Entries(Guid file, Command<Macro>.Menu menu) => Entries(MenuId(file, menu), menu.Groups, run => run.Within(menu.Enabled));
+    public static Seq<MenuEntry> Entries(Guid file, Command<Macro>.Menu menu) => Entries(MenuId(file, menu), menu.Groups, run => run.Within(menu.Enabled));
 
     private static Seq<MenuEntry> Entries(Guid menu, Seq<Seq<Command<Macro>>> groups, Func<Command<Macro>.Run, Command<Macro>.Run> within, string scope = "menu_item") =>
         groups.Map(group => group.Bind(command => command.Switch(

@@ -36,7 +36,7 @@ Names follow these rules in every language:
 |  [04]   | Swift       | Swift API Design Guidelines    | `swift-format lint`   | `AlwaysUseLowerCamelCase`                           |
 |  [05]   | Python      | PEP 8                          | `ruff check`          | `N`                                                 |
 |  [06]   | Rust        | RFC 430                        | `cargo check`         | `nonstandard_style`                                 |
-|  [07]   | TypeScript  | TypeScript coding guidelines   | `oxlint`              | `unicorn/filename-case`, `rasm/error-class-name`    |
+|  [07]   | TypeScript  | TypeScript coding guidelines   | `oxlint`              | `unicorn/filename-case`, `taraz/error-class-name`   |
 
 ## [02]-[CSHARP]
 
@@ -122,7 +122,7 @@ Rust takes these forms:
 
 ## [08]-[TYPESCRIPT]
 
-TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `rasm/error-class-name`, `rasm/single-export`) and `hk` step `typescript-paths`:
+TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `taraz/error-class-name`, `taraz/single-export`) and `hk` step `typescript-paths`:
 - `kebab-case` file names, one export per module, and `errors.ts` exporting `*Error` names
 - `PascalCase`: types, interfaces, classes, merged type/value `Schema` structs and `Context.Service` declarations (`RenderQueue`)
 - `camelCase`: functions, methods, properties, parameters, and locals (`sampleCount`)

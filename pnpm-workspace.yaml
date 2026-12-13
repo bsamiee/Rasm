@@ -548,7 +548,7 @@ catalog:
 
     # --- [LINTING]
 
-    '@babel/helper-validator-identifier': 8.1.5 # Identifier and reserved word tests of `@rasm/oxlint`
+    '@babel/helper-validator-identifier': 8.1.5 # Identifier and reserved word tests of `oxlint-plugin-taraz`
     '@csstools/cascade-layer-name-parser': 3.0.3 # Spec-compliant CSS Cascade 5 layer name parser for nested @layer chains
     '@csstools/css-calc': 3.4.4 # Spec-compliant CSS math function solver for calc() and its relatives in custom Stylelint rules
     '@csstools/css-color-parser': 4.2.8 # Spec-compliant CSS Color 4/5 parser for color literal and relative color analysis

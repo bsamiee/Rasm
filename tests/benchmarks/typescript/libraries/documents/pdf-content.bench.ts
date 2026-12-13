@@ -32,8 +32,7 @@ const extractAndInspect = (bytes: Uint8Array) =>
         Effect.scoped,
     );
 
-const element = (name: string, kids: readonly (typeof Structure.Node.Type)[]) =>
-    Structure.Element.make({ role: Option.none(), name, namespace: Option.none(), ...Struct.Record(['title', 'alt', 'actualText', 'expansion', 'language', 'id'], Option.none<string>()), attributes: [], kids });
+const element = (name: string, kids: readonly (typeof Structure.Node.Type)[]) => Structure.Element.make({ role: Option.none(), name, namespace: Option.none(), ...Struct.Record(['title', 'alt', 'actualText', 'expansion', 'language', 'id'], Option.none<string>()), attributes: [], kids });
 
 const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (string | number)[] =>
     forest.flatMap(

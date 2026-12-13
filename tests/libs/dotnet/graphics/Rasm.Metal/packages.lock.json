@@ -26,6 +26,12 @@
         "resolved": "3.0.346",
         "contentHash": "v2BdV5Q+uzjsBdtq6OP//4XvZvy4Wts7x1t4lPRbLUf/s9PKfm/ixjlWBSbu0oDA/cTJKNsDgNiKhYcpxTXzpg=="
       },
+      "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
+        "type": "Direct",
+        "requested": "[5.6.0, )",
+        "resolved": "5.6.0",
+        "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
+      },
       "Microsoft.Net.Compilers.Toolset": {
         "type": "Direct",
         "requested": "[5.15.0-1.26577.1, )",
@@ -95,12 +101,6 @@
         "dependencies": {
           "MSTest.Analyzers": "4.5.3"
         }
-      },
-      "Rasm.Analyzers": {
-        "type": "Direct",
-        "requested": "[0.1.1, )",
-        "resolved": "0.1.1",
-        "contentHash": "PN1D/qyujez+fEsWEivNotrkKodet9R6mx2v0UnlkZo6HLFXJKzOqJOAWSoCb0l5E2kwLMCr7tuTQpgV4g7dyA=="
       },
       "Roslynator.Analyzers": {
         "type": "Direct",

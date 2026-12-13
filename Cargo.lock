@@ -10640,6 +10640,7 @@ dependencies = [
  "data-encoding",
  "data-encoding-macro",
  "derive_more",
+ "either",
  "enum-map",
  "imagesize 0.15.0",
  "indexmap 2.14.2",
@@ -11064,12 +11065,14 @@ dependencies = [
  "enum-map",
  "fs-err",
  "futures",
+ "futures-core",
  "heck",
  "itertools 0.15.0",
  "nonempty-collections",
  "opentelemetry",
  "rasm-telemetry",
  "serde",
+ "serde_core",
  "serde_path_to_error",
  "strum 0.28.0",
  "sysexits",
@@ -11319,6 +11322,7 @@ dependencies = [
  "rasm-proximity",
  "rayon",
  "spade",
+ "stacksafe",
  "thiserror 2.0.21",
  "typed_floats",
  "uom",
@@ -11585,6 +11589,7 @@ dependencies = [
  "rasm-drawing",
  "reqwest",
  "serde",
+ "serde_core",
  "serde_json",
  "serde_path_to_error",
  "serde_with",
@@ -11660,62 +11665,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rasm-lints"
-version = "0.0.0"
-dependencies = [
- "cargo_metadata",
- "clippy_utils",
- "dunce",
- "dylint_linting",
- "fs-err",
- "itertools 0.15.0",
- "strum 0.28.0",
-]
-
-[[package]]
-name = "rasm-lints-auxiliary"
-version = "0.0.0"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rasm-lints-tests"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "cargo_metadata",
- "clap",
- "derive_more",
- "fs-err",
- "futures",
- "itertools 0.15.0",
- "nonempty-collections",
- "nuts-rs",
- "opentelemetry-otlp",
- "opentelemetry-semantic-conventions",
- "rasm-lints-auxiliary",
- "rayon",
- "rmcp",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "strum 0.28.0",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tracing",
- "uuid",
- "validated",
- "walkdir",
-]
-
-[[package]]
-name = "rasm-lints-tests-stable"
-version = "0.0.0"
-
-[[package]]
 name = "rasm-mcp"
 version = "0.1.0"
 dependencies = [
@@ -11726,6 +11675,7 @@ dependencies = [
  "derive_more",
  "form_urlencoded",
  "futures",
+ "futures-core",
  "itertools 0.15.0",
  "jiff 1.1.0",
  "jsonschema",
@@ -11738,6 +11688,7 @@ dependencies = [
  "rasm-telemetry",
  "rmcp",
  "serde",
+ "serde_core",
  "serde_json",
  "serde_path_to_error",
  "serde_urlencoded",
@@ -11910,6 +11861,7 @@ dependencies = [
  "bounded-integer",
  "clarabel",
  "derive_more",
+ "either",
  "good_lp",
  "itertools 0.15.0",
  "nalgebra",
@@ -11973,6 +11925,7 @@ dependencies = [
  "nonempty-collections",
  "pdf_oxide",
  "rand 0.10.4",
+ "rand_core 0.10.1",
  "rasm-drawing",
  "rasn",
  "rasn-cms",
@@ -11986,6 +11939,7 @@ dependencies = [
  "tiff",
  "typed_floats",
  "uom",
+ "url",
  "usvg",
  "validated",
  "vello_common 0.4.0",
@@ -12454,6 +12408,7 @@ dependencies = [
  "crossterm",
  "derive_more",
  "futures",
+ "futures-core",
  "itertools 0.15.0",
  "nonempty-collections",
  "opentelemetry-semantic-conventions",
@@ -12583,6 +12538,7 @@ dependencies = [
  "bounded-integer",
  "csv",
  "derive_more",
+ "either",
  "gauss-quad",
  "grib",
  "itertools 0.15.0",
@@ -14952,6 +14908,62 @@ dependencies = [
  "libc",
  "xattr",
 ]
+
+[[package]]
+name = "taraz"
+version = "0.1.0"
+dependencies = [
+ "cargo_metadata",
+ "clippy_utils",
+ "dunce",
+ "dylint_linting",
+ "fs-err",
+ "itertools 0.15.0",
+ "strum 0.28.0",
+]
+
+[[package]]
+name = "taraz-auxiliary"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "taraz-tests"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "cargo_metadata",
+ "clap",
+ "derive_more",
+ "fs-err",
+ "futures",
+ "itertools 0.15.0",
+ "nonempty-collections",
+ "nuts-rs",
+ "opentelemetry-otlp",
+ "opentelemetry-semantic-conventions",
+ "rayon",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "strum 0.28.0",
+ "taraz-auxiliary",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "validated",
+ "walkdir",
+]
+
+[[package]]
+name = "taraz-tests-stable"
+version = "0.0.0"
 
 [[package]]
 name = "target-features"

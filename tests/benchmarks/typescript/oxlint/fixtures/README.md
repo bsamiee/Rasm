@@ -1,6 +1,6 @@
 # [OXLINT_FIXTURES]
 
-Repository TypeScript sources pinned for the `@rasm/oxlint` benchmarks, one per library category, copied from the commit that added them. A refresh copies the current sources and starts a new series.
+Repository TypeScript sources pinned for the `oxlint-plugin-taraz` benchmarks, one per library category, copied from the commit that added them. A refresh copies the current sources and starts a new series.
 
 | [INDEX] | [FIXTURE] | [SOURCE] | [LICENSE] | [SHA-256] |
 | :-----: | :-------- | :------- | :-------- | :-------- |

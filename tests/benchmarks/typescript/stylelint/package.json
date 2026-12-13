@@ -1,15 +1,15 @@
 {
     "name": "@rasm/bench-stylelint",
     "private": true,
-    "description": "Cold import, preset, and per-rule latency benchmarks for @rasm/stylelint",
+    "description": "Cold import, preset, and per-rule latency benchmarks for stylelint-taraz",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@rasm/stylelint": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "stylelint": "catalog:",
+        "stylelint-taraz": "workspace:*",
         "vitest": "catalog:"
     }
 }

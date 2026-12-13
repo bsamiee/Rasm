@@ -20,8 +20,7 @@
         },
         "testSupport": {
             "type": "string",
-            "minLength": 1,
-            "description": "Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender"
+            "minLength": 1
         },
         "testDependencies": {
             "type": "boolean",
@@ -72,24 +71,19 @@
             "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
         },
         "updateBaseline": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",
+            "default": false
         },
         "forceBaselineReset": {
-            "type": "boolean"
-        },
-        "alpha": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
+            "type": "boolean",
+            "description": "Overrides ratchet validation during baseline updates",
+            "default": false
         },
         "minDeltaRatio": {
             "type": "number",
             "minimum": 0,
             "description": "Minimum relative median regression ratio for timing metrics"
-        },
-        "instructionMinDeltaRatio": {
-            "type": "number",
-            "minimum": 0
         },
         "noiseFloorNs": {
             "type": "number",
@@ -101,14 +95,29 @@
             "minimum": 0,
             "description": "Maximum tolerated P90 tail latency regression ratio"
         },
-        "allocTolerance": {
-            "type": "number",
-            "minimum": 0
-        },
         "allocToleranceBytes": {
             "type": "number",
             "minimum": 0,
             "description": "Absolute byte ceiling tolerance for allocation metrics"
+        },
+        "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Two-sided Mann-Whitney U-test significance level",
+            "default": 0.05
+        },
+        "instructionMinDeltaRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio",
+            "default": 0.01
+        },
+        "allocTolerance": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Relative ceiling tolerance for allocation metrics",
+            "default": 0.05
         },
         "__unparsed__": {
             "type": "array",

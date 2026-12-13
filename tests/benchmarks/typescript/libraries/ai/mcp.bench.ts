@@ -31,11 +31,13 @@ describe('@rasm/mcp', () => {
                 ),
                 { protocols: Server.protocols },
             );
-            const handles = yield* Effect.forEach(Array.makeBy(Array.lastNonEmpty(SIZES), () => layout), (held) =>
-                client.callTool({ name: 'place', arguments: held }).pipe(
-                    Effect.flatMap(({ structuredContent }) => Schema.decodeUnknownEffect(Schema.Struct({ handle: Schema.String }))(structuredContent)),
-                    Effect.map(Struct.get('handle')),
-                ),
+            const handles = yield* Effect.forEach(
+                Array.makeBy(Array.lastNonEmpty(SIZES), () => layout),
+                (held) =>
+                    client.callTool({ name: 'place', arguments: held }).pipe(
+                        Effect.flatMap(({ structuredContent }) => Schema.decodeUnknownEffect(Schema.Struct({ handle: Schema.String }))(structuredContent)),
+                        Effect.map(Struct.get('handle')),
+                    ),
             );
             const rows = Array.map(SIZES, (count) => {
                 const calls = Effect.forEach(handles.slice(0, count), (handle) => client.callTool({ name: 'place', arguments: { ...layout, handle } }), { concurrency: 'unbounded' });
@@ -54,6 +56,5 @@ describe('@rasm/mcp', () => {
                 ];
             });
             yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
+        }).pipe(Effect.scoped, Effect.runPromise));
 });

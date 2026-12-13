@@ -71,7 +71,12 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
     static format(reason: ReasonError['reason'], subject: string, describe = ReasonError.describe): string {
         const summary = `${subject}: ${String.noCase(reason._tag)}`;
-        const entries = Array.filterMap(Record.toEntries<string, unknown>(Struct.omit(reason, ['_tag'])), ([field, value]) => Result.fromOption(Option.map(renderValue(value, describe), (text) => [field, text] as const), Function.constVoid));
+        const entries = Array.filterMap(Record.toEntries<string, unknown>(Struct.omit(reason, ['_tag'])), ([field, value]) =>
+            Result.fromOption(
+                Option.map(renderValue(value, describe), (text) => [field, text] as const),
+                Function.constVoid,
+            ),
+        );
         return Array.matchLeft(entries, {
             onEmpty: () => summary,
             onNonEmpty: ([, first], rest) => (Array.isReadonlyArrayEmpty(rest) ? `${summary} (${first})` : `${summary} (${entries.map(([field, text]) => `${String.noCase(field)} ${text}`).join(', ')})`),

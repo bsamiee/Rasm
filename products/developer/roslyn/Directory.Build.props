@@ -1,37 +1,10 @@
 <Project>
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+    <Import Project="$(RepositoryRoot).config/dotnet/RoslynComponent.props" />
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Roslyn Components">
-        <TargetFramework>netstandard2.0</TargetFramework>
-        <IsRoslynComponent>true</IsRoslynComponent>
-        <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
-        <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
+    <PropertyGroup Label="Rule Pages">
+        <RuleProject>$(MSBuildProjectDirectory)</RuleProject>
     </PropertyGroup>
-
-    <PropertyGroup Label="Central Package Management">
-        <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled> <!-- Pinned transitive versions exceed the ones Roslyn hosts load -->
-    </PropertyGroup>
-
-    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
-
-    <ItemDefinitionGroup Label="Roslyn Components">
-        <PackageReference PrivateAssets="all" />
-    </ItemDefinitionGroup>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Analyzer Authoring">
-        <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" />
-        <PackageReference Include="Microsoft.CodeAnalysis.Common" />
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
-        <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" />
-        <PackageReference Include="System.Collections.Immutable" />
-        <PackageReference Include="PolySharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Help Links">
-        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)/blob/$(PackageId)@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'AnalyzerReleases.Shipped.md'))/').Replace('\', '/'))" />
-    </ItemGroup>
 </Project>

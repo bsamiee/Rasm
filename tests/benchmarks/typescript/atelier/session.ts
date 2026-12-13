@@ -5,14 +5,15 @@ import { McpClient, McpClientError, McpSchema } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Probe = { readonly metrics: { readonly [K in keyof typeof METRICS]?: number }; readonly digest: string };
+type Probe = { readonly metrics: Partial<Record<keyof typeof METRICS, number>>; readonly digest: string };
+type Benchmark = (typeof Suite.Encoded)['benchmarks'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const METRICS = {
-    wall_ms: { unit: 'ms', budget: 'latency' },
-    host_ms: { unit: 'ms', budget: 'latency' },
-    phys_footprint_slope_bytes: { unit: 'bytes', budget: 'ceiling' },
+    wall_ms: { part: '', name: 'wall_ns', scale: 1e6 },
+    host_ms: { part: ' > host', name: 'wall_ns', scale: 1e6 },
+    phys_footprint_slope_bytes: { part: '', name: 'footprint_growth_bytes', scale: 1 },
 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -74,22 +75,35 @@ class AtelierSession extends Context.Service<AtelierSession>()('@rasm/bench-atel
                         Effect.result,
                         Effect.map(
                             Result.match({
-                                onSuccess: (probes): (typeof Suite.Encoded)['benchmarks'][number] => {
+                                onSuccess: (probes): Array.NonEmptyReadonlyArray<Benchmark> => {
                                     const [digest, ...others] = Array.dedupe(Array.map(probes, Struct.get('digest')));
-                                    const metrics = Record.getSomes(Record.map(METRICS, (spec, key) => Option.map(Option.liftPredicate(Array.flatMap(probes, ({ metrics: measured }) => Array.fromNullishOr(measured[key])), Array.isArrayNonEmpty), (samples) => ({ ...spec, samples }))));
-                                    return Array.match(others, { onEmpty: () => ({ name, metrics, digest }), onNonEmpty: (rest) => ({ name, metrics, error: `iterations returned unequal digests ${[digest, ...rest].join(', ')}` }) });
+                                    const parts = Array.groupBy(
+                                        Record.toEntries(METRICS).flatMap(([key, { part, name: metric, scale }]) => Array.match(Array.flatMap(probes, ({ metrics: measured }) => Array.fromNullishOr(measured[key]).map((value) => value * scale)), { onEmpty: () => [], onNonEmpty: (samples) => [{ part, metric, samples }] })),
+                                        Struct.get('part'),
+                                    );
+                                    const entries = Record.toEntries(parts).map(([part, series]): Benchmark => ({ name: `${name}${part}`, metrics: Record.fromEntries(series.map(({ metric, samples }) => [metric, { samples }] as const)) }));
+                                    const main = { name, metrics: Array.findFirst(entries, (entry) => entry.name === name).pipe(Option.match({ onNone: () => ({}), onSome: Struct.get('metrics') })) };
+                                    return Array.match(others, {
+                                        onEmpty: () => Array.prepend(entries.filter((entry) => entry.name !== name).map((entry) => ({ ...entry, digest })), { ...main, digest }),
+                                        onNonEmpty: (rest) => [{ ...main, error: `iterations returned unequal digests ${[digest, ...rest].join(', ')}` }],
+                                    });
                                 },
-                                onFailure: (error) => ({ name, metrics: {}, error: Formatter.format(error) }),
+                                onFailure: (error): Array.NonEmptyReadonlyArray<Benchmark> => [{ name, metrics: {}, error: Formatter.format(error) }],
                             }),
                         ),
                     );
                 }).pipe(
-                    Effect.map((entries) => {
-                        const members = Array.filterMap(Array.zip(rows, entries), ([{ agrees }, { name, digest }]) => Result.fromOption(Option.map(Option.all({ group: Option.fromUndefinedOr(agrees), digest: Option.fromUndefinedOr(digest) }), (found) => ({ ...found, name })), Function.constVoid));
+                    Effect.map((grouped) => {
+                        const members = Array.filterMap(Array.zip(rows, grouped), ([{ agrees }, [{ name, digest }]]) =>
+                            Result.fromOption(
+                                Option.map(Option.all({ group: Option.fromUndefinedOr(agrees), digest: Option.fromUndefinedOr(digest) }), (found) => ({ ...found, name })),
+                                Function.constVoid,
+                            ),
+                        );
                         const split = Record.filter(Array.groupBy(members, Struct.get('group')), (group) => Array.dedupe(Array.map(group, Struct.get('digest'))).length > 1);
-                        return Array.map(entries, (measured) =>
+                        return grouped.flat().map((measured) =>
                             Option.match(
-                                Array.findFirst(Record.toEntries(split), ([, group]) => Array.some(group, ({ name }) => name === measured.name)),
+                                Array.findFirst(Record.toEntries(split), ([, group]) => Array.some(group, ({ name }) => measured.name.startsWith(name))),
                                 { onNone: () => measured, onSome: ([group]) => ({ ...measured, error: `digest disagrees across the ${group} workloads` }) },
                             ),
                         );

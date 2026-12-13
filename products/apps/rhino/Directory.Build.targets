@@ -4,7 +4,11 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Toolbars">
-        <ProjectReference Include="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RhinoToolbarWriter" ReferenceOutputAssembly="false" Private="false" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RhinoToolbarWriter" ReferenceOutputAssembly="false" Private="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Plug-In Shells">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Shells/Rasm.Rhino.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Rasm.Rhino packs the generator for package consumers, and project references carry no analyzer assets -->
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -25,5 +29,5 @@
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
     <Import Project="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/Rasm.Grasshopper.targets" />
-    <Import Project="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/Rasm.Rhino.Rui.targets" />
+    <Import Project="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Rui/buildTransitive/Rasm.Rhino.Rui.targets" />
 </Project>

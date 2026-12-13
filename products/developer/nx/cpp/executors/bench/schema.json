@@ -82,11 +82,15 @@
         "repetitions": {
             "type": "integer",
             "maximum": 9007199254740991,
-            "exclusiveMinimum": 0
+            "exclusiveMinimum": 0,
+            "description": "Number of interleaved Google Benchmark repetitions per run",
+            "default": 10
         },
         "minWarmupTime": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Minimum warmup duration in seconds passed via --benchmark_min_warmup_time",
+            "default": 0.25
         },
         "baselinesDir": {
             "type": "string",
@@ -99,31 +103,14 @@
             "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
         },
         "updateBaseline": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",
+            "default": false
         },
         "forceBaselineReset": {
-            "type": "boolean"
-        },
-        "alpha": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-        },
-        "minDeltaRatio": {
-            "type": "number",
-            "minimum": 0
-        },
-        "instructionMinDeltaRatio": {
-            "type": "number",
-            "minimum": 0
-        },
-        "noiseFloorNs": {
-            "type": "number",
-            "minimum": 0
-        },
-        "tailRatio": {
-            "type": "number",
-            "minimum": 0
+            "type": "boolean",
+            "description": "Overrides ratchet validation during baseline updates",
+            "default": false
         },
         "allocTolerance": {
             "type": "number",
@@ -135,8 +122,41 @@
             "minimum": 0,
             "description": "Absolute byte ceiling tolerance for allocation metrics"
         },
+        "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Two-sided Mann-Whitney U-test significance level",
+            "default": 0.05
+        },
+        "minDeltaRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for timing metrics",
+            "default": 0.05
+        },
+        "instructionMinDeltaRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio",
+            "default": 0.01
+        },
+        "noiseFloorNs": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Absolute nanosecond noise floor below which latency shifts are ignored",
+            "default": 50
+        },
+        "tailRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Maximum tolerated P90 tail latency regression ratio",
+            "default": 0.1
+        },
         "smoke": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Runs Google Benchmark dry-run verification without baseline gating or updates",
+            "default": false
         },
         "__unparsed__": {
             "type": "array",

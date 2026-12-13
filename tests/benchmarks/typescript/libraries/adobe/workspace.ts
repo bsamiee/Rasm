@@ -16,12 +16,7 @@ const Workspace = {
     write: Effect.fnUntraced(function* (documents: readonly { readonly path: string; readonly value: string | Uint8Array }[]) {
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: 'rasm-bench-adobe-' });
-        yield* Effect.forEach(
-            documents,
-            ({ path, value }) =>
-                fs.makeDirectory(dirname(join(root, path)), { recursive: true }).pipe(Effect.andThen(typeof value === 'string' ? fs.writeFileString(join(root, path), value) : fs.writeFile(join(root, path), value))),
-            { discard: true },
-        );
+        yield* Effect.forEach(documents, ({ path, value }) => fs.makeDirectory(dirname(join(root, path)), { recursive: true }).pipe(Effect.andThen(typeof value === 'string' ? fs.writeFileString(join(root, path), value) : fs.writeFile(join(root, path), value))), { discard: true });
         return root;
     }),
 };

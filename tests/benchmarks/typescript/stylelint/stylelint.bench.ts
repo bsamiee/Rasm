@@ -2,16 +2,16 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { layer } from '@effect/platform-node/NodeServices';
-import rasm from '@rasm/stylelint';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Array, Effect, FileSystem, Function, Order, PathFilter, Predicate, Record, Result, Schema, Struct } from 'effect';
 import stylelint, { type Config, type LinterResult } from 'stylelint';
+import taraz from 'stylelint-taraz';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
-const ENTRIES = ['@rasm/stylelint', '@rasm/stylelint/theme-loader'];
+const ENTRIES = ['stylelint-taraz', 'stylelint-taraz/theme-loader'];
 const STRESS = {
     file: join(import.meta.dirname, 'stress.css'),
     code: [
@@ -47,7 +47,7 @@ const linted = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/stylelint', () => {
+describe('stylelint-taraz', () => {
     it('cold import of each entry measured inside a fresh worker', ({ bench }) =>
         Effect.gen(function* () {
             const exported = yield* Effect.forEach(ENTRIES, (specifier) => Effect.promise(() => import(specifier).then((module: Record.ReadonlyRecord<string, unknown>) => Record.keys(module).join(','))));
@@ -83,18 +83,18 @@ describe('@rasm/stylelint', () => {
                     }),
                 ),
             );
-            const named = Array.filterMap(rasm.plugins, (plugin) => ('ruleName' in plugin ? Result.succeed(plugin) : Result.fromNullishOr(plugin.default, Function.constVoid)));
-            assert.strictEqual(named.length, rasm.plugins.length);
+            const named = Array.filterMap(taraz.plugins, (plugin) => ('ruleName' in plugin ? Result.succeed(plugin) : Result.fromNullishOr(plugin.default, Function.constVoid)));
+            assert.strictEqual(named.length, taraz.plugins.length);
             assert.deepStrictEqual(
-                Array.filter(named, ({ ruleName }) => Predicate.isNullish(rasm.rules[ruleName])),
+                Array.filter(named, ({ ruleName }) => Predicate.isNullish(taraz.rules[ruleName])),
                 [],
             );
             yield* Effect.promise(() =>
                 bench.compare(
-                    BenchmarkCase.async(bench, 'stylelint.lint preset over pinned sheets', { work: () => lint(sheets, () => rasm), ...linted }),
-                    BenchmarkCase.async(bench, 'stylelint.lint preset with package reference files over pinned sheets', { work: () => lint(sheets, ({ references }) => ({ ...rasm, ...references })), ...linted }),
-                    BenchmarkCase.async(bench, 'stylelint.lint preset over 500-rule sheet', { work: () => lint([STRESS], () => rasm), ...linted }),
-                    ...Array.map(named, (plugin) => BenchmarkCase.async(bench, `${plugin.ruleName} over pinned sheets`, { work: () => lint(sheets, () => ({ plugins: [plugin], rules: { [plugin.ruleName]: rasm.rules[plugin.ruleName] } })), ...linted })),
+                    BenchmarkCase.async(bench, 'stylelint.lint preset over pinned sheets', { work: () => lint(sheets, () => taraz), ...linted }),
+                    BenchmarkCase.async(bench, 'stylelint.lint preset with package reference files over pinned sheets', { work: () => lint(sheets, ({ references }) => ({ ...taraz, ...references })), ...linted }),
+                    BenchmarkCase.async(bench, 'stylelint.lint preset over 500-rule sheet', { work: () => lint([STRESS], () => taraz), ...linted }),
+                    ...Array.map(named, (plugin) => BenchmarkCase.async(bench, `${plugin.ruleName} over pinned sheets`, { work: () => lint(sheets, () => ({ plugins: [plugin], rules: { [plugin.ruleName]: taraz.rules[plugin.ruleName] } })), ...linted })),
                 ),
             );
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));

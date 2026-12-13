@@ -69,7 +69,12 @@ const inputPaths = (inputs: NonNullable<TargetConfiguration['inputs']>) =>
 
 const optionCwds = (options: unknown, field: string) => {
     const nested = ['commands', 'cacheCommands'].flatMap((key) => (Predicate.hasProperty(options, key) && globalThis.Array.isArray(options[key]) ? options[key].map((entry: unknown, index: number) => ({ field: `${field}.${key}.${index}`, entry })) : []));
-    return Array.filterMap([{ field, entry: options }, ...nested], (row) => Result.fromOption(Option.map(Schema.decodeUnknownOption(WorkingDirectory)(row.entry), ({ cwd: path }) => ({ field: `${row.field}.cwd`, path })), Function.constVoid));
+    return Array.filterMap([{ field, entry: options }, ...nested], (row) =>
+        Result.fromOption(
+            Option.map(Schema.decodeUnknownOption(WorkingDirectory)(row.entry), ({ cwd: path }) => ({ field: `${row.field}.cwd`, path })),
+            Function.constVoid,
+        ),
+    );
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

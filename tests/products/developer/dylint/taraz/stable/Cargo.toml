@@ -1,0 +1,18 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "taraz-tests-stable"
+edition.workspace = true
+rust-version      = "1.100"
+publish           = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[example]]
+name = "manual_default_field_values_stable"
+path = "examples/manual_default_field_values.rs"
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

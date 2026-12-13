@@ -4,7 +4,6 @@ using System.Text.Json;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Locator;
 using Microsoft.Build.Logging;
-using BuildScope = (int Project, int Target);
 
 namespace MsbuildAnalyzer;
 
@@ -16,6 +15,8 @@ internal sealed record BatchOutcome(ImmutableDictionary<string, Outcome> Project
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Program {
+    private readonly record struct BuildScope(int Project, int Target);
+
     private const string PropertyTracking = "MsBuildLogPropertyTracking";
     private const int EnvironmentVariableRead = 1 << 2;
     private const int UninitializedPropertyRead = 1 << 3;
@@ -103,7 +104,7 @@ internal static class Program {
              select (project.Key, Outcome: new Outcome(
                  !failed,
                  string.Join('\n', said.Select(static line => line.Text).Distinct(StringComparer.Ordinal)),
-                 new DateTimeOffset(project.Min(finished => started[finished.ProjectContextId].Timestamp)).ToUnixTimeMilliseconds(),
+                 new DateTimeOffset(project.Min(finished => started.GetValueOrDefault(finished.ProjectContextId)?.Timestamp ?? finished.Timestamp)).ToUnixTimeMilliseconds(),
                  new DateTimeOffset(project.Max(static finished => finished.Timestamp)).ToUnixTimeMilliseconds())))
             .ToImmutableDictionary(static project => project.Key, static project => project.Outcome, StringComparer.Ordinal),
             string.Join('\n', lines[None].Where(static line => line.Error).Select(static line => line.Text).Distinct(StringComparer.Ordinal)));
@@ -117,7 +118,7 @@ internal static class Program {
             .Where(requested.Contains)
             .Distinct()).Strict();
 
-    private static BuildScope Scope(BuildEventContext at) => (at.ProjectContextId, at.TargetId);
+    private static BuildScope Scope(BuildEventContext at) => new(at.ProjectContextId, at.TargetId);
 
-    private static BuildScope ProjectScope(int project) => (project, BuildEventContext.InvalidTargetId);
+    private static BuildScope ProjectScope(int project) => new(project, BuildEventContext.InvalidTargetId);
 }

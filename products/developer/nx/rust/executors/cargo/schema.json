@@ -93,9 +93,12 @@
             "type": "string",
             "description": "Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification"
         },
-        "moduleFilesEnvPrefix": {
-            "type": "string",
-            "description": "Environment variable prefix under which each project receives a SHA-256 digest of its sorted .rs files"
+        "moduleFilesEnvPrefixes": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files"
         },
         "warnings": {
             "type": "string",

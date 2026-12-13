@@ -68,12 +68,7 @@ describe('@rasm/format', () => {
                 const reference = expected.slice(0, count);
                 return BenchmarkCase.sync(bench, `format.bytes+duration+count+date ${locale} ${count} values`, {
                     work: () =>
-                        values.map((value, index) => [
-                            formatter.bytes(ByteSize.bytes(BigInt(Math.round(value * 1000)))),
-                            formatter.duration(Duration.millis(value)),
-                            formatter.count(index % 12, { one: 'sheet', other: 'sheets' }),
-                            formatter.date(BASE_INSTANT, DateTime.add(BASE_INSTANT, { days: (index % 14) + 1 })),
-                        ]),
+                        values.map((value, index) => [formatter.bytes(ByteSize.bytes(BigInt(Math.round(value * 1000)))), formatter.duration(Duration.millis(value)), formatter.count(index % 12, { one: 'sheet', other: 'sheets' }), formatter.date(BASE_INSTANT, DateTime.add(BASE_INSTANT, { days: (index % 14) + 1 }))]),
                     validate: (actual) => assert.deepStrictEqual(actual, reference),
                 });
             });

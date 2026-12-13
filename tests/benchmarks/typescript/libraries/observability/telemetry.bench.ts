@@ -30,9 +30,7 @@ describe('@rasm/telemetry', () => {
                         Layer.succeed(
                             HttpClient.HttpClient,
                             HttpClient.make((request) =>
-                                Ref.update(sent, Chunk.append(request.body._tag === 'Uint8Array' ? { contentType: request.body.contentType, bytes: request.body.body.length } : { contentType: undefined, bytes: 0 })).pipe(
-                                    Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }))),
-                                ),
+                                Ref.update(sent, Chunk.append(request.body._tag === 'Uint8Array' ? { contentType: request.body.contentType, bytes: request.body.body.length } : { contentType: undefined, bytes: 0 })).pipe(Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })))),
                             ),
                         ),
                     ),

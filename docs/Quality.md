@@ -63,7 +63,7 @@ Suppression comments are findings outside the scoped forms each language accepts
 | :-----: | :--------- | :----------------------------------------------------------------- | :----------------------------------- |
 |  [01]   | TypeScript | `no-warning-comments`, `respectEslintDisableDirectives`            | None                                 |
 |  [02]   | CSS        | `ignoreDisables`                                                   | None                                 |
-|  [03]   | C#         | `RASM3120` over `#pragma warning` and `SuppressMessage`            | None                                 |
+|  [03]   | C#         | `TRZ3120` over `#pragma warning` and `SuppressMessage`             | None                                 |
 |  [04]   | Rust       | Clippy `allow_attributes`, `allow_attributes_without_reason`       | `#[expect(<lint>, reason = "..")]`   |
 |  [05]   | Python     | Ruff `PGH003`, `PGH004`, `RUF100`, `respect-type-ignore-comments`  | `ty: ignore[<rule>]`, `noqa: <code>` |
 |  [06]   | Swift      | SwiftLint `blanket_disable_command`, `superfluous_disable_command` | `swiftlint:disable:next <rule>`      |
@@ -280,9 +280,11 @@ Placement:
 
 Checker products extend one host each (oxlint, Stylelint, Roslyn, Dylint, refurb) and meet the bar of any published plugin:
 - Products sit under `products/developer/<host>/<product>`, the host folder a category holding any number of products
-- Product names, rule namespaces, and diagnostic ID prefixes state the field a product checks, repository words staying in registry identities
+- Products share one family name (`taraz`), from which each registry ID, rule namespace, and diagnostic ID prefix derives (`oxlint-plugin-taraz`, `taraz/<rule>`, `TRZ####`)
+- Each rule has a page at `rules/<rule>.md` that its docs or help link names at the product's release tag, and products ship no README or CHANGELOG, as release notes go to GitHub releases
 - Releases publish to the registry their host resolves, and repository configs consume each by a root catalog version, as any third-party plugin
 - Rule changes reach repository code through a published release alone, and the change raising a pin deletes each row the release supersedes
+- Products the owner has yet to publish load from source, and README Delivery lists the catalog rows their first release sets
 
 ### [06.1]-[RULE_SET]
 

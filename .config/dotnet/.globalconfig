@@ -4,7 +4,7 @@ is_global = true
 
 dotnet_analyzer_diagnostic.severity = error
 dotnet_diagnostic.CS1591.severity = none # Code files hold no comments, so public members carry no XML documentation
-dotnet_diagnostic.CS8524.severity = none # `RASM3002` and `RASM3004` reject catch-all arms for unnamed enum values
+dotnet_diagnostic.CS8524.severity = none # `TRZ3002` and `TRZ3004` reject catch-all arms for unnamed enum values
 dotnet_diagnostic.CS9236.severity = error
 
 # --- [DOTNET_ANALYZERS] -----------------------------------------------------------------
@@ -51,7 +51,7 @@ dotnet_diagnostic.IDE0001.severity = error
 dotnet_diagnostic.IDE0002.severity = error
 dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` checks whitespace per file
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
-dotnet_diagnostic.IDE0072.severity = none # `RASM3002` rejects discard arms when every enum member has an arm
+dotnet_diagnostic.IDE0072.severity = none # `TRZ3002` rejects discard arms when every enum member has an arm
 
 # --- [ERRORPRONE_ANALYZERS] -------------------------------------------------------------
 
@@ -84,7 +84,7 @@ dotnet_diagnostic.RMG096.severity = error
 
 dotnet_diagnostic.MA0001.severity = none # `CA1307` and `CA1310` own the rule
 dotnet_diagnostic.MA0005.severity = none # `CA1825` owns the rule
-dotnet_diagnostic.MA0007.severity = none # Measures a `with` expression from its receiver, so a one-line initializer after a multi-line receiver takes a comma. `RASM3117` measures each list's own tokens
+dotnet_diagnostic.MA0007.severity = none # Measures a `with` expression from its receiver, so a one-line initializer after a multi-line receiver takes a comma. `TRZ3117` measures each list's own tokens
 dotnet_diagnostic.MA0008.severity = none # Reports each struct of more than one blittable field that lacks a layout attribute, though C# lays out every struct sequentially
 dotnet_diagnostic.MA0010.severity = none # `CA1018` owns the rule
 dotnet_diagnostic.MA0011.severity = none # `CA1304`, `CA1305`, and `CA1311` own the rule

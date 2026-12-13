@@ -105,35 +105,31 @@ describe('@rasm/typography', () => {
         await Oracle.scale(bench, rows);
     });
 
-    it.for([TYPOGRAPHY.breaking.schema.cases.FirstFit.make({}), TYPOGRAPHY.breaking.schema.cases.TotalFit.make({})])(
-        'builds and composes justified multilingual paragraphs with optical margins and kashida in $_tag',
-        { timeout: 900_000 },
-        async (breaking, { bench }) => {
-            const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
-            const stack = FontStack.of([fonts.serif], [fonts.naskh], [fonts.inter]);
-            const rows = await Effect.runPromise(
-                Effect.forEach(Array.make(10, 200), (count) =>
-                    Effect.map(buildDocument(stack, breaking, count), (paragraphs) => [
-                        BenchmarkCase.sync(bench, `paragraph.compose ${breaking._tag} ${count} paragraphs`, {
-                            work: () => paragraphs.flatMap((paragraph) => paragraph.compose(WIDTH)),
-                            validate: (lines) => {
-                                assertComposed(lines, count);
-                                assert.isTrue(lines.some(({ hang }) => hang.start > 0 || hang.end > 0));
-                                assert.isTrue(lines.some(({ addedWidths }) => addedWidths.kashida > 0));
-                            },
-                            fingerprint: layoutProof,
-                        }),
-                        BenchmarkCase.async(bench, `paragraph.of+compose ${breaking._tag} ${count} paragraphs`, {
-                            work: () => Effect.runPromise(Effect.map(buildDocument(stack, breaking, count), (built) => built.flatMap((paragraph) => paragraph.compose(WIDTH)))),
-                            validate: (lines) => assertComposed(lines, count),
-                            fingerprint: layoutProof,
-                        }),
-                    ]),
-                ),
-            );
-            await Oracle.scale(bench, rows, { iterations: 8, warmupIterations: 1, warmupTime: 0 });
-        },
-    );
+    it.for([TYPOGRAPHY.breaking.schema.cases.FirstFit.make({}), TYPOGRAPHY.breaking.schema.cases.TotalFit.make({})])('builds and composes justified multilingual paragraphs with optical margins and kashida in $_tag', { timeout: 900_000 }, async (breaking, { bench }) => {
+        const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
+        const stack = FontStack.of([fonts.serif], [fonts.naskh], [fonts.inter]);
+        const rows = await Effect.runPromise(
+            Effect.forEach(Array.make(10, 200), (count) =>
+                Effect.map(buildDocument(stack, breaking, count), (paragraphs) => [
+                    BenchmarkCase.sync(bench, `paragraph.compose ${breaking._tag} ${count} paragraphs`, {
+                        work: () => paragraphs.flatMap((paragraph) => paragraph.compose(WIDTH)),
+                        validate: (lines) => {
+                            assertComposed(lines, count);
+                            assert.isTrue(lines.some(({ hang }) => hang.start > 0 || hang.end > 0));
+                            assert.isTrue(lines.some(({ addedWidths }) => addedWidths.kashida > 0));
+                        },
+                        fingerprint: layoutProof,
+                    }),
+                    BenchmarkCase.async(bench, `paragraph.of+compose ${breaking._tag} ${count} paragraphs`, {
+                        work: () => Effect.runPromise(Effect.map(buildDocument(stack, breaking, count), (built) => built.flatMap((paragraph) => paragraph.compose(WIDTH)))),
+                        validate: (lines) => assertComposed(lines, count),
+                        fingerprint: layoutProof,
+                    }),
+                ]),
+            ),
+        );
+        await Oracle.scale(bench, rows, { iterations: 8, warmupIterations: 1, warmupTime: 0 });
+    });
 
     it('computes outline-derived optical kerning and multilingual fallback runs', async ({ bench }) => {
         const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
@@ -243,8 +239,7 @@ describe('@rasm/typography', () => {
             });
             yield* Effect.promise(() => Oracle.scale(bench, rows));
             assert.strictEqual(memory.buffer.byteLength, capacity);
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
+        }).pipe(Effect.scoped, Effect.runPromise));
 
     it('builds outlines for display text with the variable serif face', async ({ bench }) => {
         const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));

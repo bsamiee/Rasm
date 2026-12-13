@@ -1,13 +1,13 @@
 import premierepro from '@adobe/eslint-plugin-premierepro';
-import rasm from '@rasm/oxlint/plugin.config';
 import { defineConfig } from 'oxlint';
+import taraz from 'oxlint-plugin-taraz/plugin.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
     jsPlugins: ['@adobe/eslint-plugin-premierepro'],
-    extends: [rasm],
+    extends: [taraz],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
     options: { typeAware: true, denyWarnings: true, reportUnusedDisableDirectives: 'error', respectEslintDisableDirectives: false },
 
@@ -282,7 +282,7 @@ export default defineConfig({
 
     overrides: [
         {
-            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/plugin.ts', '**/stylelint/configs/*.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/{provider,browser-provider}.ts'],
+            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/{provider,browser-provider}.ts'],
             rules: { 'import/no-default-export': 'off' },
         },
         { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off', 'effecttsgo/prefer-effect-record': 'off' } },
@@ -309,10 +309,10 @@ export default defineConfig({
             },
         },
         { files: ['**/*.config.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
-        { files: ['**/oxlint/rule.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
-        { files: ['**/version-actions.ts'], rules: { 'rasm/single-export': 'off' } },
+        { files: ['**/oxlint/*/rule.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
+        { files: ['**/version-actions.ts'], rules: { 'taraz/single-export': 'off' } },
         { files: ['**/*.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
-        { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off', 'rasm/no-reexport': 'off' } },
+        { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off', 'taraz/no-reexport': 'off' } },
         { files: ['**/*.test-d.ts'], rules: { 'no-warning-comments': 'off' } },
         {
             files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'],
@@ -332,7 +332,7 @@ export default defineConfig({
         },
         {
             files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'],
-            rules: { 'effecttsgo/async-function': 'off', 'rasm/no-function-scoped-constant': 'off', 'rasm/no-ignored-exit-code': 'off' },
+            rules: { 'effecttsgo/async-function': 'off', 'taraz/no-function-scoped-constant': 'off', 'taraz/no-ignored-exit-code': 'off' },
         },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],

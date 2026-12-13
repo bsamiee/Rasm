@@ -13,6 +13,11 @@
         <RhinoIconPart Include="accent" Fill="#339af0" Stroke="#0e3a67" />
     </ItemGroup>
 
+    <ItemGroup Label="Plug-In Shells">
+        <CompilerVisibleProperty Include="PlugInBody" />
+        <CompilerVisibleProperty Include="PlugInShellTypes" />
+    </ItemGroup>
+
     <ItemGroup Label="Analyzer Options">
         <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.Rhino.globalconfig" />
     </ItemGroup>

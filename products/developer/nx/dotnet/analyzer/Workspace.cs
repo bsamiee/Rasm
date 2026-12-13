@@ -164,7 +164,7 @@ internal static partial class Workspace {
             ? Load(project, properties, context, projects)
             : new ProjectInstance(ProjectRootElement.Create(project, projects), properties, toolsVersion: null, projects);
         return from folder in Optional(Path.GetDirectoryName(path)).ToFin(Error.New($"{path} names no folder"))
-               from state in located[folder]
+               from state in located.GetValueOrDefault(folder) ?? Error.New($"{folder} holds no located settings")
                from solution in Try.lift(() => SolutionFile.Parse(path)).Run()
                from wrapper in Try.lift(() => SolutionImports(solution, path, folder, properties, context, collection)).Run()
                let members = SolutionProjects(solution).Map(project => Relative(root, project)).Strict()
@@ -226,7 +226,7 @@ internal static partial class Workspace {
 
     private static Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned)> Evaluate(string root, string file, FrozenDictionary<string, Fin<Location>> located, Probing probing, EvaluationContext context, ProjectCollection collection, Func<string, ProjectInstance> definition) {
         string path = Path.GetFullPath(Path.Combine(root, file));
-        if (Path.GetDirectoryName(path) is not { } folder) return Error.New($"{path} names no folder");
+        string folder = Path.GetDirectoryName(path.AsSpan()).ToString();
         ProjectInstance outer = Load(path, Defaults, context, collection);
         string defaultConfiguration = outer.GetPropertyValue("Configuration");
         Seq<string> frameworks = Listed(outer, "TargetFrameworks");
@@ -254,7 +254,7 @@ internal static partial class Workspace {
                 .Map(static instance => (
                     Instance: instance,
                     Directory: instance.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(OpenApiDocumentsDirectory)))"),
-                    Stem: FileName.Match(instance.GetPropertyValue("OpenApiGenerateDocumentsOptions")) is { Success: true } named ? named.Groups["name"].Value : instance.GetPropertyValue("MSBuildProjectName")))
+                    Stem: FileName.Match(instance.GetPropertyValue("OpenApiGenerateDocumentsOptions")).Groups.GetValueOrDefault("name") is { Success: true } stem ? stem.Value : instance.GetPropertyValue("MSBuildProjectName")))
                 .Filter(documents => !Under(documents.Directory, documents.Instance.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(OutputPath)))")) && !instances.Exists(instance => Under(documents.Directory, Extensions(instance))))
                 .Bind(static documents => Seq(Path.Combine(documents.Directory, $"{documents.Stem}.json"), Path.Combine(documents.Directory, $"{documents.Stem}_*.json")))
                 .Filter(documents => Under(documents, root))
@@ -295,7 +295,7 @@ internal static partial class Workspace {
         string? testHost = instances.Map(static instance => instance.GetPropertyValue("TestHost").Trim()).Find(static value => value.Length > 0).ValueUnsafe();
         string? benchHost = instances.Map(static instance => instance.GetPropertyValue("BenchHost").Trim()).Find(static value => value.Length > 0).ValueUnsafe();
         string assetsFile = primary.GetPropertyValue("ProjectAssetsFile") is { Length: > 0 } assets ? Relative(root, Path.GetFullPath(Path.Combine(primary.Directory, assets))) : "";
-        return located[folder].Map(held => (
+        return (located.GetValueOrDefault(folder) ?? Error.New($"{folder} holds no located settings")).Map(held => (
             new Node(
                 file.Replace('\\', '/'),
                 outer.GetPropertyValue(Flag(outer, "IsPackable") ? "PackageId" : "MSBuildProjectName"),
@@ -379,7 +379,7 @@ internal static partial class Workspace {
     private static string LockFile(ProjectInstance instance) => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName));
 
     private static Location Walk(string root, string folder, FrozenDictionary<string, Seq<string>> listed, ISettings settings) {
-        Seq<string> entries = Ancestors(root, folder).Bind(at => listed[at]);
+        Seq<string> entries = Ancestors(root, folder).Bind(at => listed.GetValueOrDefault(at));
         return new Location(
             entries.Find(static entry => Path.GetFileName(entry).Equals("global.json", StringComparison.OrdinalIgnoreCase)).Map(found => Relative(root, found)).ToSeq(),
             toSeq(settings.GetConfigFilePaths()).Choose(config => entries.Find(entry => entry.Equals(config, StringComparison.OrdinalIgnoreCase))).Map(found => Relative(root, found)));

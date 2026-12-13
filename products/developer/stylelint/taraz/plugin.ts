@@ -1,0 +1,35 @@
+import { Struct } from 'effect';
+import type { Config } from 'stylelint';
+import { blinkCompositorTraps } from '#/rules/blink-compositor-traps';
+import { gridMinmax } from '#/rules/grid-minmax';
+import { noLogicalPhysicalTranslate } from '#/rules/no-logical-physical-translate';
+import { noNestedCalc } from '#/rules/no-nested-calc';
+import { noRawTokenLiterals } from '#/rules/no-raw-token-literals';
+import { noRepeatedIfExpression } from '#/rules/no-repeated-if-expression';
+import { noUnknownReferences } from '#/rules/no-unknown-references';
+import { noVariantLadder } from '#/rules/no-variant-ladder';
+import { preferLightDark } from '#/rules/prefer-light-dark';
+import { preferStatePseudoClass } from '#/rules/prefer-state-pseudo-class';
+import { requireEllipsisContract } from '#/rules/require-ellipsis-contract';
+import { requireLayer } from '#/rules/require-layer';
+import { requireTypedProperty } from '#/rules/require-typed-property';
+import { shadowDomUnits } from '#/rules/shadow-dom-units';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const rules = [blinkCompositorTraps, gridMinmax, noLogicalPhysicalTranslate, noNestedCalc, noRawTokenLiterals, noRepeatedIfExpression, noUnknownReferences, noVariantLadder, preferLightDark, preferStatePseudoClass, requireEllipsisContract, requireLayer, requireTypedProperty, shadowDomUnits] as const;
+
+const taraz = {
+    plugins: [...rules],
+    rules: Struct.assign(Struct.Record(rules.map(({ ruleName }) => ruleName), true), {
+        'color-named': 'never',
+        'color-no-hex': true,
+        'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [String.raw`/--[a-z0-9_-]+\(/i`] } }],
+        'no-unknown-custom-media': null,
+        'no-unknown-custom-properties': null,
+    }),
+} satisfies Config;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export default taraz;

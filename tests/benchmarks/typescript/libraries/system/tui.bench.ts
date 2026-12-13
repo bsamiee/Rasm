@@ -33,10 +33,15 @@ describe('@rasm/tui', () => {
                                 return root.expect(shown).toExist();
                             }).pipe(Effect.andThen(Effect.sync(() => root.root.model()))),
                         );
-                    yield* Effect.forEach([filtered, placed, scrolled], ({ root }) => Effect.suspend(() => {
-                        root.root.send({ _tag: 'Resized', height: HEIGHT });
-                        return root.expect(Locator.tag('box')).toExist();
-                    }), { discard: true });
+                    yield* Effect.forEach(
+                        [filtered, placed, scrolled],
+                        ({ root }) =>
+                            Effect.suspend(() => {
+                                root.root.send({ _tag: 'Resized', height: HEIGHT });
+                                return root.expect(Locator.tag('box')).toExist();
+                            }),
+                        { discard: true },
+                    );
                     return [
                         BenchmarkCase.async(bench, `list.Queried ${count} items`, {
                             work: () => drive(filtered, { _tag: 'Queried', query: QUERY }, Locator.tag('box')),

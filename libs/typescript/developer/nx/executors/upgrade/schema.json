@@ -143,7 +143,9 @@
             }
         },
         "cwd": {
-            "type": "string"
+            "type": "string",
+            "description": "Folder the commands run in, relative to the workspace root",
+            "default": "."
         },
         "__unparsed__": {
             "type": "array",

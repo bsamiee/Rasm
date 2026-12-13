@@ -100,7 +100,12 @@ describe('@rasm/macos-automation', () => {
                                     Option.exists(
                                         Record.get(controls, locatorOf(index, regime)),
                                         ({ stats, retired, label }) =>
-                                            Option.contains(stats.since, INITIAL_BUILD) && Option.contains(stats.verified, build) && DateTime.toEpochMillis(stats.first) === START && stats.seen === (cold ? 1 : 2) && Option.isNone(retired) && Option.exists(label, ({ text }) => text === labelOf(index, regime, '<private>')),
+                                            Option.contains(stats.since, INITIAL_BUILD) &&
+                                            Option.contains(stats.verified, build) &&
+                                            DateTime.toEpochMillis(stats.first) === START &&
+                                            stats.seen === (cold ? 1 : 2) &&
+                                            Option.isNone(retired) &&
+                                            Option.exists(label, ({ text }) => text === labelOf(index, regime, '<private>')),
                                     ),
                                 ),
                                 appeared: counts.Appeared?.length ?? 0,

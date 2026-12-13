@@ -59,7 +59,7 @@ const runCargo = executor.batch(
             .annotate({ description: 'Folder of each selected package by name, relative to the Nx workspace root' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         batchGroup: Schema.optionalKey(Schema.String).annotate({ description: 'Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification' }),
-        moduleFilesEnvPrefix: Schema.optionalKey(Schema.String).annotate({ description: 'Environment variable prefix under which each project receives a SHA-256 digest of its sorted .rs files' }),
+        moduleFilesEnvPrefixes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({ description: 'Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files' }),
         warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])).annotate({ description: 'Cargo build.warnings policy in effect, where deny fails each crate a lint warning names' }),
         outputs: executor.outputs,
     }).annotate({
@@ -82,9 +82,9 @@ const runCargo = executor.batch(
                     tasks.map(({ id, project, options }) => ({ ...options, id, project: project.name, at: resolve(root, project.data.root), said: Array.empty<string>(), startTime: Number.POSITIVE_INFINITY })),
                     Effect.fnUntraced(function* (planned) {
                         const clock = yield* Clock.Clock;
-                        const { cwd, batchGroup, moduleFilesEnvPrefix, commands, __unparsed__ } = planned.reduce(Order.max(Order.mapInput(Order.Number, (task) => task.commands.length)), yield* Effect.fromOption(Array.head(planned)));
+                        const { cwd, batchGroup, moduleFilesEnvPrefixes, commands, __unparsed__ } = planned.reduce(Order.max(Order.mapInput(Order.Number, (task) => task.commands.length)), yield* Effect.fromOption(Array.head(planned)));
                         const command = Array.headNonEmpty(commands);
-                        const [group, others] = Array.partition(planned, (task) => (Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefix, task.commands[0], task.__unparsed__], [cwd, batchGroup, moduleFilesEnvPrefix, command, __unparsed__]) ? Result.succeed(task) : Result.fail(task)));
+                        const [group, others] = Array.partition(planned, (task) => (Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefixes, task.commands[0], task.__unparsed__], [cwd, batchGroup, moduleFilesEnvPrefixes, command, __unparsed__]) ? Result.succeed(task) : Result.fail(task)));
                         const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (folder) => resolve(root, folder));
                         const startTime = clock.currentTimeMillisUnsafe();
                         const handle = yield* ChildProcess.make(
@@ -92,7 +92,7 @@ const runCargo = executor.batch(
                             [...command.args, ...Record.collect(folders, (name, folder) => `--package=${pathToFileURL(folder).href}#${name}`), ...Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') }), ...__unparsed__],
                             {
                                 cwd: resolve(root, cwd),
-                                env: { ...(moduleFilesEnvPrefix === undefined ? {} : Record.mapEntries(yield* rustFiles, (files, project) => [`${moduleFilesEnvPrefix}${project}`, hash('sha256', files.join('\n'))])), ...command.env },
+                                env: { ...(moduleFilesEnvPrefixes === undefined ? {} : Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const))), ...command.env },
                                 extendEnv: true,
                                 detached: false,
                                 stdin: 'inherit',

@@ -46,11 +46,13 @@ const split = (pending: Pending, found: readonly Uint8Array[] = []): readonly [P
         pending.size < 4
             ? Number.POSITIVE_INFINITY
             : 4 +
-              Array.head(pending.parts).pipe(
-                  Option.filter((first) => first.length >= 4),
-                  Option.getOrElse(() => Bytes.concat(pending.parts)),
-                  reader,
-              ).u32();
+              Array.head(pending.parts)
+                  .pipe(
+                      Option.filter((first) => first.length >= 4),
+                      Option.getOrElse(() => Bytes.concat(pending.parts)),
+                      reader,
+                  )
+                  .u32();
     return pending.size < need ? [pending, found] : pipe(Bytes.concat(pending.parts), (whole) => split({ parts: [whole.subarray(need)], size: pending.size - need }, [...found, whole.subarray(4, need)]));
 };
 

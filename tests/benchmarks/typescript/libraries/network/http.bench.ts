@@ -43,7 +43,10 @@ describe('@rasm/http', () => {
                             work: () => run(scheme.sign([signing], request)),
                             validate: (signed) => {
                                 assert.isTrue(Option.isSome(Headers.get(signed.headers, 'signature')));
-                                assert.include(Option.getOrElse(Headers.get(signed.headers, 'signature-input'), () => ''), '"content-digest"');
+                                assert.include(
+                                    Option.getOrElse(Headers.get(signed.headers, 'signature-input'), () => ''),
+                                    '"content-digest"',
+                                );
                             },
                             fingerprint: (signed) => Option.getOrUndefined(Headers.get(signed.headers, 'content-digest')),
                         }),
@@ -70,7 +73,11 @@ describe('@rasm/http', () => {
             return [
                 BenchmarkCase.sync(bench, `eventSource.parse ${count} events`, {
                     work: () => Effect.runSync(Stream.runCollect(EventSource.parse(Stream.fromIterable(chunks)))),
-                    validate: (events) => assert.deepStrictEqual(events.flatMap((event) => (Sse.Retry.is(event) ? [] : [event.id])), Array.makeBy(count, String)),
+                    validate: (events) =>
+                        assert.deepStrictEqual(
+                            events.flatMap((event) => (Sse.Retry.is(event) ? [] : [event.id])),
+                            Array.makeBy(count, String),
+                        ),
                 }),
             ];
         });

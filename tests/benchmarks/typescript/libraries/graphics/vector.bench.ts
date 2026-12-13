@@ -64,10 +64,7 @@ const normalized = (hits: readonly (readonly number[])[]) => hits.map((ids) => i
 describe('@rasm/vector', () => {
     it('path curve walk and flattening', async ({ bench }) => {
         const rows = Array.map(
-            Array.make(
-                { size: '400 polygon edges', expected: [-100, -100, 200, 200], path: Path.fromPolygons([Array.makeBy(400, (index) => Point.polar((2 * Math.PI * index) / 400, 100))]) },
-                { size: '500 plan rooms', expected: [-2, 0, 698, 436], path: Schema.decodeSync(Path.Svg)(plan(500)) },
-            ),
+            Array.make({ size: '400 polygon edges', expected: [-100, -100, 200, 200], path: Path.fromPolygons([Array.makeBy(400, (index) => Point.polar((2 * Math.PI * index) / 400, 100))]) }, { size: '500 plan rooms', expected: [-2, 0, 698, 436], path: Schema.decodeSync(Path.Svg)(plan(500)) }),
             ({ size, expected, path }) => {
                 const length = PathMeasure.of(path).length;
                 return [

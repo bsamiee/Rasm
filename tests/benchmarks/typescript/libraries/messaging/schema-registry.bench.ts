@@ -60,7 +60,11 @@ describe('@rasm/schema-registry', () => {
                 }),
                 BenchmarkCase.sync(bench, `framing.decodeConfluent ${count} records`, {
                     work: () => frames.map((frame) => Result.getOrThrow(Framing.decodeConfluent(TOPIC, frame, { schemaType: PROTOBUF_TYPE }))),
-                    validate: (decoded) => assert.deepStrictEqual(Array.map(decoded, ({ schemaId: { id, messageIndexes }, payload }) => [id, messageIndexes, payload]), Array.map(payloads, (payload) => [4207, [1, 0], payload])),
+                    validate: (decoded) =>
+                        assert.deepStrictEqual(
+                            Array.map(decoded, ({ schemaId: { id, messageIndexes }, payload }) => [id, messageIndexes, payload]),
+                            Array.map(payloads, (payload) => [4207, [1, 0], payload]),
+                        ),
                     fingerprint: (decoded) => decoded.map(({ schemaId: { id, messageIndexes }, payload }) => [id, messageIndexes, payload]),
                 }),
             ];
@@ -70,11 +74,29 @@ describe('@rasm/schema-registry', () => {
 
     it('registry-bound Avro and Protobuf record codecs', ({ bench, random }) =>
         Effect.gen(function* () {
-            const context = yield* Layer.build(SchemaRegistry.layerMock.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(() => Effect.die('mock registry made an HTTP request'))))));
+            const context = yield* Layer.build(
+                SchemaRegistry.layerMock.pipe(
+                    Layer.provide(
+                        Layer.succeed(
+                            HttpClient.HttpClient,
+                            HttpClient.make(() => Effect.die('mock registry made an HTTP request')),
+                        ),
+                    ),
+                ),
+            );
             const run = Effect.runPromiseWith(context);
             const [avro, protobuf] = yield* Effect.all([
                 AvroFormat.codec(
-                    { type: 'record', name: 'Stock', namespace: 'bench.inventory', fields: [{ name: 'sku', type: 'string' }, { name: 'count', type: 'int' }, { name: 'warehouse', type: 'string' }] },
+                    {
+                        type: 'record',
+                        name: 'Stock',
+                        namespace: 'bench.inventory',
+                        fields: [
+                            { name: 'sku', type: 'string' },
+                            { name: 'count', type: 'int' },
+                            { name: 'warehouse', type: 'string' },
+                        ],
+                    },
                     { ...CODEC_OPTIONS, domainSchema: Stock },
                 ),
                 ProtobufFormat.codec(STOCK_MESSAGE, CODEC_OPTIONS),

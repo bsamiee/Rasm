@@ -25,11 +25,55 @@ const FEATURED_IDENTIFIERS = [
 ];
 
 const IDENTIFIER_LOOKUPS = [
-    { text: 'curtan wall CW-8427', ids: ['wall-a', 'wall-b', 'wall-c'], ranges: [[0, 6], [8, 12], [13, 15], [16, 20]] },
-    { text: 'curtian wall CW-8427', ids: ['wall-a', 'wall-b', 'wall-c'], ranges: [[0, 7], [8, 12], [13, 15], [16, 20]] },
-    { text: 'cafe themral TH-1973', ids: ['thermal'], ranges: [[0, 4], [5, 12], [13, 15], [16, 20]] },
-    { text: 'file elevation EL-3917', ids: ['file'], ranges: [[0, 3], [4, 13], [14, 16], [17, 21]] },
-    { text: 'كتاب صفحه ٤٢', ids: ['arabic'], ranges: [[0, 7], [8, 12], [13, 15]] },
+    {
+        text: 'curtan wall CW-8427',
+        ids: ['wall-a', 'wall-b', 'wall-c'],
+        ranges: [
+            [0, 6],
+            [8, 12],
+            [13, 15],
+            [16, 20],
+        ],
+    },
+    {
+        text: 'curtian wall CW-8427',
+        ids: ['wall-a', 'wall-b', 'wall-c'],
+        ranges: [
+            [0, 7],
+            [8, 12],
+            [13, 15],
+            [16, 20],
+        ],
+    },
+    {
+        text: 'cafe themral TH-1973',
+        ids: ['thermal'],
+        ranges: [
+            [0, 4],
+            [5, 12],
+            [13, 15],
+            [16, 20],
+        ],
+    },
+    {
+        text: 'file elevation EL-3917',
+        ids: ['file'],
+        ranges: [
+            [0, 3],
+            [4, 13],
+            [14, 16],
+            [17, 21],
+        ],
+    },
+    {
+        text: 'كتاب صفحه ٤٢',
+        ids: ['arabic'],
+        ranges: [
+            [0, 7],
+            [8, 12],
+            [13, 15],
+        ],
+    },
 ];
 
 const TAB_GRAMMAR = new Grammar({

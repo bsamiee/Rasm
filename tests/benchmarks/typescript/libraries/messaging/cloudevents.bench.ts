@@ -59,7 +59,11 @@ describe('@rasm/cloudevents', () => {
             return [
                 BenchmarkCase.async(bench, `jsonFormat.decodeStream ${count} events`, {
                     work: () => Effect.runPromise(Stream.runCollect(JsonFormat.decodeStream(Stream.fromIterable(chunks)))),
-                    validate: (decoded) => assert.deepStrictEqual(decoded.map(Struct.get('id')), Array.makeBy(count, (index) => `build-${index}`)),
+                    validate: (decoded) =>
+                        assert.deepStrictEqual(
+                            decoded.map(Struct.get('id')),
+                            Array.makeBy(count, (index) => `build-${index}`),
+                        ),
                     fingerprint: (decoded) => decoded.map(({ id, subject, data }) => [id, subject, data]),
                 }),
             ];

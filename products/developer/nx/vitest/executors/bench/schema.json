@@ -30,12 +30,16 @@
         },
         "ecosystem": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Ecosystem key under baselinesDir (typescript or metadata.host such as adobe)",
+            "default": "typescript"
         },
         "rounds": {
             "type": "integer",
             "maximum": 9007199254740991,
-            "exclusiveMinimum": 0
+            "exclusiveMinimum": 0,
+            "description": "Number of fresh-process Vitest rounds merged into the sample distribution",
+            "default": 3
         },
         "baselinesDir": {
             "type": "string",
@@ -48,59 +52,78 @@
             "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
         },
         "updateBaseline": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",
+            "default": false
         },
         "forceBaselineReset": {
-            "type": "boolean"
-        },
-        "alpha": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-        },
-        "minDeltaRatio": {
-            "type": "number",
-            "minimum": 0
+            "type": "boolean",
+            "description": "Overrides ratchet validation during baseline updates",
+            "default": false
         },
         "instructionMinDeltaRatio": {
             "type": "number",
             "minimum": 0,
             "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio"
         },
-        "noiseFloorNs": {
-            "type": "number",
-            "minimum": 0
-        },
-        "tailRatio": {
-            "type": "number",
-            "minimum": 0
-        },
-        "allocTolerance": {
-            "type": "number",
-            "minimum": 0
-        },
         "allocToleranceBytes": {
             "type": "number",
             "minimum": 0,
             "description": "Absolute byte ceiling tolerance for allocation metrics"
         },
+        "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Two-sided Mann-Whitney U-test significance level",
+            "default": 0.05
+        },
+        "minDeltaRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for timing metrics",
+            "default": 0.05
+        },
+        "noiseFloorNs": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Absolute nanosecond noise floor below which latency shifts are ignored",
+            "default": 500
+        },
+        "tailRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Maximum tolerated P90 tail latency regression ratio",
+            "default": 0.1
+        },
+        "allocTolerance": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Relative ceiling tolerance for allocation metrics",
+            "default": 0.05
+        },
         "smoke": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Runs a single smoke round with BENCH_SMOKE=1 without baseline gating or updates",
+            "default": false
         },
         "paired": {
             "type": "boolean",
-            "description": "Alternates merge-base and head rounds in ABBA order and compares the two sides, recording ledger rows and no baseline"
+            "description": "Alternates merge-base and head rounds in ABBA order and compares the two sides, recording ledger rows and no baseline",
+            "default": false
         },
         "pairs": {
             "type": "integer",
-            "maximum": 9007199254740991,
             "minimum": 5,
-            "description": "Round pairs of a paired run"
+            "maximum": 9007199254740991,
+            "description": "Round pairs of a paired run",
+            "default": 5
         },
         "baseRef": {
             "type": "string",
             "minLength": 1,
-            "description": "Ref whose merge base with HEAD a paired run measures as its base"
+            "description": "Ref whose merge base with HEAD a paired run measures as its base",
+            "default": "origin/main"
         },
         "__unparsed__": {
             "type": "array",

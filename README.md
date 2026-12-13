@@ -10,7 +10,7 @@ Folders name categories down to a project, the first folder holding a manifest, 
 Rasm/
 ├── products/
 │   ├── apps/                 # Projects based on other vendors' applications
-│   ├── developer/
+│   ├── developer/            # Nx plugins and taraz checkers, by host
 │   ├── ai/
 │   ├── macos/
 │   ├── cli/
@@ -32,7 +32,6 @@ Rasm/
 ├── tools/                    # Checks other checkers lack
 │   ├── ast-grep/             # Rules and outline catalogs per language
 │   ├── conformance/          # Nx project graph and workspace files
-│   ├── dylint/               # Rust
 │   └── refurb/               # Python
 ├── assets/                   # Repo submodule durable assets no product owns
 ├── infra/                    # Pulumi programs for cloud resources and local services
@@ -207,6 +206,14 @@ Use the [Release workflow](docs/Workflows.md#06-release) for tagged distribution
 - First publishes to crates.io, NuGet, npm, and dashboard-only stores run once by hand
 - `attach` uploads built files to GitHub Releases. `nx-release-publish` publishes tagged packages, extensions, and Sparkle updates
 - `doppler run --config release --command 'nx pack <app> -c release'` exports a Developer ID `.dmg` and notarizes it with `ASC_API_*` credentials
+
+### [07.1]-[CHECKERS]
+
+The `taraz` checkers release as independent projects tagged `<project>@<version>`, and the repository loads each from source until its first release, which the owner publishes by hand. That release switches the repository to the published version in one change, which also drops the product's `.config/hk.pkl` lint-input glob and `tsconfig.node.json` reference, as suites and benchmarks keep testing source:
+- `oxlint-plugin-taraz` -> `pnpm-workspace.yaml` `catalog` row `oxlint-plugin-taraz: <version>`, and root `package.json` `"oxlint-plugin-taraz": "catalog:"` in place of `workspace:*`
+- `stylelint-taraz` -> `catalog` row `stylelint-taraz: <version>`, and root `package.json` `"stylelint-taraz": "catalog:"` in place of `workspace:*`
+- `Taraz.Analyzers` -> `Directory.Packages.props` `Analyzers` row `<GlobalPackageReference Include="Taraz.Analyzers" Version="<version>" Condition="'$(IsRoslynComponent)' != 'true'" />`, deleting the `Workspace Analyzers` items and `Taraz.Analyzers.targets` import of root `Directory.Build.targets`
+- `taraz` -> `Cargo.toml` `[workspace.metadata.dylint]` row `libraries = [{ git = "https://github.com/bsamiee/Rasm", tag = "taraz@<version>", pattern = "products/developer/dylint/taraz" }]`
 
 ## [08]-[MACHINES]
 

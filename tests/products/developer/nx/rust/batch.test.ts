@@ -66,8 +66,10 @@ describe('cargo batch', () => {
         const graph = await workspace
             .write({
                 ...crates,
-                'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.metadata.dylint]\nlibraries = [{ path = "lints" }]\n`,
-                'crates/two/src/lib.rs': 'pub const MODULES: Option<&str> = option_env!("RASM_MODULE_FILES_two");\n\npub fn two() -> u32 {\n    2\n}\n',
+                'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n`,
+                'crates/lints/Cargo.toml': '[package]\nname = "lints"\nversion = "0.0.0"\nedition = "2024"\n',
+                'crates/lints/src/lib.rs': '',
+                'crates/two/src/lib.rs': 'pub const MODULES: Option<&str> = option_env!("LINTS_MODULE_FILES_two");\n\npub fn two() -> u32 {\n    2\n}\n',
             })
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));

@@ -141,7 +141,16 @@ class Paragraph extends Data.Class<{
         });
         const styled = Array.filterMap(placed, Filter.tagged('Text'));
         const languages = styled.map(({ span, style: { language } }) => ({ span, language }));
-        const bidi = BidiInfo.of(text, style.direction, Array.filterMap(styled, ({ span, style: { direction } }) => Result.fromOption(Option.map(direction, (overriding) => ({ span, direction: overriding })), Function.constVoid)));
+        const bidi = BidiInfo.of(
+            text,
+            style.direction,
+            Array.filterMap(styled, ({ span, style: { direction } }) =>
+                Result.fromOption(
+                    Option.map(direction, (overriding) => ({ span, direction: overriding })),
+                    Function.constVoid,
+                ),
+            ),
+        );
         const dictionaries = yield* Words.dictionaries(text);
         const words = Words.of(text, languages, dictionaries);
         const rows = yield* Array.match(styled.flatMap(Struct.get('faces')), {

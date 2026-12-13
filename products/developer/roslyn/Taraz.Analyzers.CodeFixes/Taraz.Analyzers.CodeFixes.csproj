@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Code fixes that rewrite each Taraz.Analyzers finding into the form its rule requires</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rules">
+        <RuleProject>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../Taraz.Analyzers'))</RuleProject>
+        <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RuleProject)/Taraz.Analyzers.csproj')), '&lt;Version&gt;([^&lt;]+)').Groups[1].Value)</Version> <!-- Taraz.Analyzers packs this assembly, so it takes that package's version -->
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rules">
+        <Compile Include="$(RuleProject)/Descriptors.cs" />
+        <AdditionalFiles Include="$(RuleProject)/AnalyzerReleases.Shipped.md;$(RuleProject)/AnalyzerReleases.Unshipped.md" />
+        <UpToDateCheckInput Include="$(RuleProject)/Taraz.Analyzers.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Analyzer Authoring">
+        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="QuikGraph" GeneratePathProperty="true" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="GetDependencyTargetPaths" BeforeTargets="GetTargetPath">
+        <ItemGroup>
+            <TargetPathWithTargetPlatformMoniker Include="$(PkgQuikGraph)/lib/$(TargetFramework)/QuikGraph.dll" IncludeRuntimeDependency="false" />
+        </ItemGroup>
+    </Target>
+</Project>

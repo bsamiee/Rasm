@@ -31,13 +31,7 @@ const socket = (incoming: Queue.Queue<Uint8Array | string, Cause.Done>, outgoing
 describe('@rasm/rpc', () => {
     it.for(Record.toEntries(SERIALIZATIONS))('%s duplex request round trip over a socket pair', ([format, serialization], { bench, random }) =>
         Effect.gen(function* () {
-            const context = yield* Layer.build(
-                Layer.mergeAll(
-                    serialization,
-                    Artifacts.toLayer({ stat: ({ path, revision }) => Effect.succeed({ path, size: revision * 4096, digest: `sha256-${revision.toString(16).padStart(8, '0')}` }) }),
-                    Builds.toLayer({ notify: () => Effect.void }),
-                ),
-            );
+            const context = yield* Layer.build(Layer.mergeAll(serialization, Artifacts.toLayer({ stat: ({ path, revision }) => Effect.succeed({ path, size: revision * 4096, digest: `sha256-${revision.toString(16).padStart(8, '0')}` }) }), Builds.toLayer({ notify: () => Effect.void })));
             const run = Effect.runPromiseWith(context);
             const [toServer, toClient] = yield* Effect.all([Queue.unbounded<Uint8Array | string, Cause.Done>(), Queue.unbounded<Uint8Array | string, Cause.Done>()]);
             const [{ client }] = yield* Effect.all([Duplex.connect(socket(toClient, toServer), { local: Builds, remote: Artifacts }), Duplex.connect(socket(toServer, toClient), { local: Artifacts, remote: Builds })]).pipe(Effect.provide(context));
@@ -47,7 +41,11 @@ describe('@rasm/rpc', () => {
                 return [
                     BenchmarkCase.async(bench, `duplex.client.stat ${count} concurrent calls`, {
                         work: () => run(Effect.forEach(requests, (request) => client.stat(request), { concurrency: 'unbounded' })),
-                        validate: (replies) => assert.deepStrictEqual(replies, requests.map(({ path, revision }) => ({ path, size: revision * 4096, digest: `sha256-${revision.toString(16).padStart(8, '0')}` }))),
+                        validate: (replies) =>
+                            assert.deepStrictEqual(
+                                replies,
+                                requests.map(({ path, revision }) => ({ path, size: revision * 4096, digest: `sha256-${revision.toString(16).padStart(8, '0')}` })),
+                            ),
                     }),
                 ];
             });

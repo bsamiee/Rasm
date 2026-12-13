@@ -1,0 +1,65 @@
+{
+    "name": "oxlint-plugin-taraz",
+    "version": "0.1.0",
+    "description": "Oxlint JS plugin and config for functional, Effect-based TypeScript: bindings, collections, control flow, effects, module shape, schemas, types, and web UI callbacks",
+    "keywords": [
+        "oxlint",
+        "oxlint-plugin",
+        "oxlint-config",
+        "lint",
+        "typescript",
+        "functional-programming",
+        "effect",
+        "effect-ts",
+        "estree"
+    ],
+    "homepage": "https://github.com/bsamiee/Rasm/tree/main/products/developer/oxlint/taraz",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "products/developer/oxlint/taraz"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "rules/**/*.md"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
+    },
+    "exports": {
+        ".": "./plugin.ts",
+        "./plugin.config": "./plugin.config.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js",
+            "#/*.json": "./*.json"
+        },
+        "exports": {
+            ".": "./dist/plugin.js",
+            "./plugin.config": "./dist/plugin.config.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@babel/helper-validator-identifier": "catalog:",
+        "@oxlint/plugins": "catalog:"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "oxlint": "catalog:"
+    },
+    "peerDependencies": {
+        "oxlint": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    }
+}

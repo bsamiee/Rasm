@@ -175,24 +175,24 @@ Names derive from path and concept, so each fact sits in one place, with identif
 
 ## [11]-[ENFORCEMENT]
 
-| [INDEX] | [CHECK]                         | [REFUSES]                                      | [SOURCE]                                          |
-| :-----: | :------------------------------ | :--------------------------------------------- | :------------------------------------------------ |
-|  [01]   | `mod_module_files`              | `mod.rs` files                                 | `[workspace.lints.clippy]`                        |
-|  [02]   | `inline_modules`                | Inline `mod` blocks                            | `[workspace.lints.clippy]`                        |
-|  [03]   | `multiple_inherent_impl`        | Second inherent `impl` block of a type         | `[workspace.lints.clippy]`                        |
-|  [04]   | `error_impl_error`              | Error types named `Error`                      | `[workspace.lints.clippy]`                        |
-|  [05]   | `redundant_feature_names`       | Feature names with `use-`, `with-`, `-support` | `[workspace.lints.clippy]` `cargo` group          |
-|  [06]   | `negative_feature_names`        | Feature names with `no-` or `not-`             | `[workspace.lints.clippy]` `cargo` group          |
-|  [07]   | `unreachable_pub`               | `pub` items no root `pub use` reaches          | `[workspace.lints.rust]`                          |
-|  [08]   | `unnameable_types`              | Public types consumers cannot name             | `[workspace.lints.rust]`                          |
-|  [09]   | `dead_code_pub_in_binary`       | `pub` items of binary crates nothing reads     | `[workspace.lints.rust]`                          |
-|  [10]   | `exported_private_dependencies` | Signatures naming a non-`public` dependency    | `.cargo/config.toml` `public-dependency`          |
-|  [11]   | `non_kebab_case_packages`       | Package names off kebab case                   | `[workspace.lints.cargo]`                         |
-|  [12]   | `non_kebab_case_features`       | Feature names off kebab case                   | `[workspace.lints.cargo]`                         |
-|  [13]   | `non_kebab_case_bins`           | Binary names off kebab case                    | `[workspace.lints.cargo]` `pedantic` group        |
-|  [14]   | `ORPHAN_MODULE`                 | Source files no module or target declares      | [modules.rs](../../tools/dylint/items/modules.rs) |
-|  [15]   | `SINGLE_READER`                 | Crate-private items outside their one reader   | [modules.rs](../../tools/dylint/items/modules.rs) |
-|  [16]   | `FORWARDING_FUNCTION`           | Functions forwarding parameters unchanged      | [modules.rs](../../tools/dylint/items/modules.rs) |
-|  [17]   | `REEXPORTED_DEPENDENCY`         | Dependency re-exports no signature names       | [imports.rs](../../tools/dylint/items/imports.rs) |
-|  [18]   | `NEEDLESS_IMPORT_RENAME`        | `use .. as` renames no name clash forces       | [imports.rs](../../tools/dylint/items/imports.rs) |
-|  [19]   | `tests-layout`                  | Benchmark manifests declaring a library        | `nx.json` `conformance.rules`                     |
+| [INDEX] | [CHECK]                         | [REFUSES]                                      | [SOURCE]                                                                                           |
+| :-----: | :------------------------------ | :--------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+|  [01]   | `mod_module_files`              | `mod.rs` files                                 | `[workspace.lints.clippy]`                                                                         |
+|  [02]   | `inline_modules`                | Inline `mod` blocks                            | `[workspace.lints.clippy]`                                                                         |
+|  [03]   | `multiple_inherent_impl`        | Second inherent `impl` block of a type         | `[workspace.lints.clippy]`                                                                         |
+|  [04]   | `error_impl_error`              | Error types named `Error`                      | `[workspace.lints.clippy]`                                                                         |
+|  [05]   | `redundant_feature_names`       | Feature names with `use-`, `with-`, `-support` | `[workspace.lints.clippy]` `cargo` group                                                           |
+|  [06]   | `negative_feature_names`        | Feature names with `no-` or `not-`             | `[workspace.lints.clippy]` `cargo` group                                                           |
+|  [07]   | `unreachable_pub`               | `pub` items no root `pub use` reaches          | `[workspace.lints.rust]`                                                                           |
+|  [08]   | `unnameable_types`              | Public types consumers cannot name             | `[workspace.lints.rust]`                                                                           |
+|  [09]   | `dead_code_pub_in_binary`       | `pub` items of binary crates nothing reads     | `[workspace.lints.rust]`                                                                           |
+|  [10]   | `exported_private_dependencies` | Signatures naming a non-`public` dependency    | `.cargo/config.toml` `public-dependency`                                                           |
+|  [11]   | `non_kebab_case_packages`       | Package names off kebab case                   | `[workspace.lints.cargo]`                                                                          |
+|  [12]   | `non_kebab_case_features`       | Feature names off kebab case                   | `[workspace.lints.cargo]`                                                                          |
+|  [13]   | `non_kebab_case_bins`           | Binary names off kebab case                    | `[workspace.lints.cargo]` `pedantic` group                                                         |
+|  [14]   | `ORPHAN_MODULE`                 | Source files no module or target declares      | [orphan_module.md](../../products/developer/dylint/taraz/rules/orphan_module.md)                   |
+|  [15]   | `SINGLE_READER`                 | Crate-private items outside their one reader   | [single_reader.md](../../products/developer/dylint/taraz/rules/single_reader.md)                   |
+|  [16]   | `FORWARDING_FUNCTION`           | Functions forwarding parameters unchanged      | [forwarding_function.md](../../products/developer/dylint/taraz/rules/forwarding_function.md)       |
+|  [17]   | `REEXPORTED_DEPENDENCY`         | Dependency re-exports no signature names       | [reexported_dependency.md](../../products/developer/dylint/taraz/rules/reexported_dependency.md)   |
+|  [18]   | `NEEDLESS_IMPORT_RENAME`        | `use .. as` renames no name clash forces       | [needless_import_rename.md](../../products/developer/dylint/taraz/rules/needless_import_rename.md) |
+|  [19]   | `tests-layout`                  | Benchmark manifests declaring a library        | `nx.json` `conformance.rules`                                                                      |
