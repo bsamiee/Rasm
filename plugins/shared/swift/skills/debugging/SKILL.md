@@ -104,7 +104,7 @@ Test bundles are no executables, so a debugger launches their runner:
 ```bash
 AGENT="${ xcode-select -p;}/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents/xctest"
 HELPER="${ xcode-select -p;}/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper"
-BUNDLE="${ swift build --show-bin-path;}/<Target>.xctest"
+BUNDLE="<scratch>/out/Products/Debug/<Target>.xctest"
 BINARY="$BUNDLE/Contents/MacOS/<Target>"
 PLATFORM="${ xcrun --show-sdk-platform-path;}/Developer"
 LIBRARIES="DYLD_FRAMEWORK_PATH=$PLATFORM/Library/Frameworks DYLD_LIBRARY_PATH=$PLATFORM/usr/lib"
@@ -112,6 +112,7 @@ xcrun lldb --no-lldbinit --batch -o "settings set target.env-vars $LIBRARIES" -o
     -- "$HELPER" --test-bundle-path "$BINARY" --filter <regex> "$BINARY" --testing-library swift-testing </dev/null
 ```
 
+- `<scratch>` is the build's `--scratch-path`, `.build` in the package folder when unset
 - `$HELPER` without those variables ends in `Fatal error: Failed to open test bundle`, naming the library it missed
 - Both runners hold `get-task-allow`, so `swift-inspect` reads a hung `swift test` under the pid of `pgrep -f swiftpm-testing-helper`
 - Whole bundles run XCTest cases first, then Swift Testing tests in parallel, and `-XCTest` runs no Swift Testing test

@@ -42,8 +42,11 @@ let benchmarks: @Sendable () -> Void = {
 ```
 
 ```sh
-swift package --allow-writing-to-package-directory benchmark thresholds update
+swift package --allow-writing-to-package-directory benchmark thresholds update --ignore-threshold-updates-within-tolerance
+swift package --allow-writing-to-package-directory benchmark thresholds update --relative --range --run-count 10
 swift package benchmark thresholds check
+swift package benchmark thresholds check <baseline> --skip-loading-benchmark-targets
+swift package benchmark --format histogramSamples --path <dir>
 ```
 
 - `setup:` runs outside the measurement and passes its value in, so a benchmark measures no input construction
@@ -51,10 +54,15 @@ swift package benchmark thresholds check
 - Sizes doubling across one set of benchmarks show growth: instructions doubling are linear, and quadrupling are quadratic
 - `.scaledIterations` repeats work shorter than the cost of one measurement, and reported values are per `scalingFactor` block
 - `thresholds update` stores each `.p90` value of each metric, and `check` applies the tolerance of the code's `thresholds:` to it
-- `check` exits 1 for a regression and for an improvement past its tolerance, so a faster change updates its thresholds in the same commit
+- `--ignore-threshold-updates-within-tolerance` keeps each stored value a new run falls within tolerance of, so small moves never drift it
+- `--relative --range` store `base` with `tolerancePercentage` and `min` with `max`, widened over `--run-count` runs, and replace code tolerances
+- `--skip-loading-benchmark-targets` checks a stored baseline against relative or range thresholds without building the targets
+- `check` exits 2 for a regression and 4 for improvements alone, so a faster change updates its thresholds in the same commit
 - `check` passes a benchmark without a stored file in silence beside others that have one, so adding a benchmark runs `update`
 - Names hold no space and no slash, as `update` writes each as `_` in a file name, where `check` then finds no file
 - Instruction counts differ between compilers and processors, so thresholds belong to one toolchain and one machine type
+- `histogramSamples` writes `<baseline>.<target>.<name>.<metric>.histogram.samples.tsv`, a `<metric> <unit>` header over one sample a line
+- Gates outside the plugin compare those samples with baselines committed per platform and architecture
 - `.mallocCountTotal` and retain counts hold across machines, and continuous integration on shared runners checks them alone
 - `BENCHMARK_DISABLE_MALLOC_INTERPOSER=1` builds a benchmark without its replaced allocator, for a sanitizer or a profile taken in Xcode
 

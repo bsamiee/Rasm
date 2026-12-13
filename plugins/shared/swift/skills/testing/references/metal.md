@@ -173,13 +173,9 @@ extension ShadeTests {
 
 ## [05]-[VALIDATION]
 
-Out-of-bounds stores leave commit feedback clean and every test green, so test plans and runners set the whole set of variables:
-
-```sh
-MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 swift test
-```
+Out-of-bounds stores leave commit feedback clean and every test green, so a test plan's `defaultOptions.environmentVariableEntries` set `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION`, `MTL_SHADER_VALIDATION_REPORT_TO_STDERR`, and `MTL_SHADER_VALIDATION_ABORT_ON_FAULT` to `1`, and every run of the plan carries them. `swift test` takes the same four from its shell.
 
 - `MTL_SHADER_VALIDATION=1` alone writes its finding to the unified log, and the test still passes
 - `REPORT_TO_STDERR` prints the kernel, source line, buffer, offset, and dispatch, and `ABORT_ON_FAULT` ends the test process
-- Variables are read before the first device is created, so a test cannot set them, and an `xcodebuild` run takes them from its test plan
+- Variables are read before the first device is created, so a test cannot set them
 - Instrumented kernels run slower, so timings and benchmarks come from a run without these variables

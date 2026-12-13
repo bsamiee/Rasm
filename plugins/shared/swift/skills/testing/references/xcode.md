@@ -4,10 +4,9 @@
 
 ## [01]-[SELECTION]
 
-Building once and testing from the product splits a slow build from many runs. Builds run in the folder of the workspace, and tests in any folder:
+Test products from `build-for-testing` run in any folder, so one build serves many selections. Use `swift:build` for test products:
 
 ```sh
-xcodebuild build-for-testing -scheme <scheme> -destination 'platform=macOS' -testPlan <plan> -testProductsPath <build>.xctestproducts
 xcodebuild test-without-building -testProductsPath <build>.xctestproducts -destination 'platform=macOS' -resultBundlePath <run>.xcresult \
   -only-testing:'<Target>/<Suite>/<test>()'
 ```
@@ -20,21 +19,27 @@ xcodebuild test-without-building -testProductsPath <build>.xctestproducts -desti
 
 ## [02]-[PLANS]
 
-Test plans hold the environment a run needs, as a shell variable reaches no test process:
+Test plans hold the environment a run needs (`SWIFT_BACKTRACE`, Metal validation), as a shell variable reaches no test process:
 
 ```json
 {
-  "configurations": [
-    { "id": "<uuid>", "name": "Plain", "options": {} },
-    { "id": "<uuid>", "name": "Validated", "options": { "environmentVariableEntries": [{ "key": "MTL_SHADER_VALIDATION", "value": "1" }] } }
-  ],
-  "defaultOptions": { "testTimeoutsEnabled": true },
+  "configurations": [{ "id": "<uuid>", "name": "<name>", "options": {} }],
+  "defaultOptions": {
+    "environmentVariableEntries": [{ "key": "MTL_SHADER_VALIDATION", "value": "1" }],
+    "parallelizationMode": "swiftTestingOnly",
+    "testInteropMode": "strict",
+    "testTimeoutsEnabled": true
+  },
   "testTargets": [{ "target": { "containerPath": "container:<project>", "identifier": "<Target>", "name": "<Target>" } }],
   "version": 1
 }
 ```
 
-- Configurations run every selected test once each, so sanitizers and validation are configurations of one plan
+- Each configuration reruns every selected test, so a plan holds one configuration with its environment in `defaultOptions`
+- Sanitizers are `xcodebuild` switches (`-enableAddressSanitizer YES`, `-enableThreadSanitizer YES`), as Address and Thread refuse one process
+- `testInteropMode` (`none`, `limited` by default, `complete`, `strict`) decides if XCTest API in a Swift Testing test warns, fails, or traps
+- `parallelizationMode: swiftTestingOnly` parallelizes Swift Testing in one process and clones no runner, and `-parallel-testing-enabled` overrides it
+- `testTimeoutsEnabled: true` caps each test at the execution allowance (10 minutes when unset), and `.timeLimit` tightens it per test
 - `TEST_RUNNER_<NAME>=<value>` before `xcodebuild` sets `<NAME>` in the test process for one run, without an edit to a plan
 - Tests needing a grant, a device, or a person stand in a plan that a machine holding them runs, as a skip elsewhere reads as green
 - Build caches keyed by source files replay a green result, so a test reading machine state (a GPU, a grant, an installed app) runs uncached

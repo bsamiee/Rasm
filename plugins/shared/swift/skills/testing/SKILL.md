@@ -5,7 +5,7 @@ description: "Use when writing, running, or reviewing Swift tests, covering whic
 
 # [SWIFT_TESTING]
 
-Swift 6.4 tests under Swift Testing, run by `swift test` or `xcodebuild`. Stated behavior holds in Swift 6 language mode with every upcoming feature, strict memory safety, and warnings as errors. Use `code:test` for oracle choice and test-first order. Use `swift:coding` for code rules that tests keep. Use `swift:debugging` for a failure with no cause in its output.
+Swift 6.4 tests under Swift Testing, run by `swift test` or `xcodebuild`. Stated behavior holds in Swift 6 language mode with every upcoming feature, strict memory safety, and warnings as errors. Use `code:test` for oracle choice and test-first order. Use `swift:coding` for code rules that tests keep. Use `swift:build` for manifests, workspaces, and test products. Use `swift:debugging` for a failure with no cause in its output.
 
 Tests use each module below before a hand-written equivalent:
 
@@ -56,7 +56,7 @@ Tests earn their place by turning red for a wrong decision. Checks of a fact tha
 - Refused inputs stand beside their nearest accepted neighbor, as code refusing everything passes a suite of refusals
 - `allCases` as `arguments:` fits a rule every case keeps, and a case added later joins it with no edit
 - Facts a type states (`Sendable`, an exhaustive `switch`, `throws(E)`, a consumed `~Copyable` value) fail to compile, so no test repeats them
-- `package` access opens one member to a package's tests, where `@testable` opens the module and fails under `swift build -c release --build-tests`
+- `package` access opens one member to a package's tests, where `@testable` opens the module and fails in release builds
 
 ## [02]-[SUITES]
 
@@ -96,7 +96,7 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 |  [06]   | Check before any test starts           | `Trait.prepare(for:)`                           | Once per item, a throw fails it     |
 
 - `isRecursive` defaults to `false`, so a folder trait without it hands every parallel case of its suite one folder
-- Fixtures shared by test targets stand in a `.target` importing `Testing`, which `swift build` compiles in debug and release
+- Shared fixtures split into a framework-free target release benchmarks link, and one importing `Testing` for traits and snapshot strategies
 - `performing` takes `@concurrent` under `NonisolatedNonsendingByDefault`, as a type without it satisfies no requirement
 - Task locals reach `async let`, groups, and `Task { }`, while `Task.detached` and dispatch callbacks read their default, so that default is `nil`
 - `.serialized` orders cases and suites inside its suite alone, and every other suite keeps running beside them
@@ -385,7 +385,7 @@ Exit tests run their body in a child process and judge how it ends, so a precond
 
 ## [10]-[RUNS]
 
-`swift test` builds every test target and runs each in its own process, and a filter narrows the run alone:
+Packages an Xcode workspace builds run their tests through `xcodebuild test -workspace <workspace> -scheme <Package>-Package` and the scheme's default test plan. Packages with no workspace run `swift test`, which builds every test target and runs each in its own process, and a filter narrows the run alone:
 
 ```sh
 export TASK_MEGA_YIELD_COUNT=0 SWIFT_BACKTRACE=enable=no

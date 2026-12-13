@@ -171,14 +171,14 @@ final class Frame {
 
 ## [08]-[ISOLATION_AXES_AND_TARGET_SETTINGS]
 
-Compiler isolation depends on target-level `swiftSettings`; verify build settings before diagnosing actor-crossing errors:
+Target `swiftSettings` decide the isolation rules each module compiles under, so every target takes the first three rows and app targets alone the fourth:
 
 | [INDEX] | [SETTING]                  | [SWIFTPM_DECLARATION]                                      | [RUNTIME_EFFECT]                             |
 | :-----: | :------------------------- | :--------------------------------------------------------- | :------------------------------------------- |
 |  [01]   | Nonisolated nonsending     | `.enableUpcomingFeature("NonisolatedNonsendingByDefault")` | Nonisolated `async` inherits caller actor    |
 |  [02]   | Infer isolated conformance | `.enableUpcomingFeature("InferIsolatedConformances")`      | Isolated types conform on their actor        |
 |  [03]   | Explicit Sendable error    | `.treatWarning("ExplicitSendable", as: .error)`            | Rejects missing `Sendable` on public types   |
-|  [04]   | Default MainActor          | `.defaultIsolation(MainActor.self)`                        | App targets only; libraries stay nonisolated |
+|  [04]   | Default MainActor          | `.defaultIsolation(MainActor.self)`                        | Unmarked declarations run on `MainActor`     |
 
 - `nonisolated struct Model: Codable` decodes off the main actor under `.defaultIsolation(MainActor.self)`, where a plain one conforms on `MainActor`
 - Nonisolated `async` functions read their caller's actor as `#isolation`, and a `withTaskGroup` body only by capturing an `isolated` parameter
