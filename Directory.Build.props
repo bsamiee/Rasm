@@ -32,6 +32,7 @@
 
     <PropertyGroup Label="Apple Deployment">
         <XcodeConfigFile>$(RepositoryRoot).config/xcode/xcode.xcconfig</XcodeConfigFile>
+        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
         <MetalIncludeRoot>$(RepositoryRoot)libs/cpp/</MetalIncludeRoot>
         <MetalConfigFile>$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
     </PropertyGroup>

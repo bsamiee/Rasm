@@ -22,7 +22,6 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true'">
-        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
         <SupportedOSPlatformVersion Condition="'$(EmbedMetalLibrary)' == 'true' or '$(TargetPlatformIdentifier)' == 'macOS'">$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
     </PropertyGroup>
 

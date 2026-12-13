@@ -11,7 +11,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <TargetFramework>$(RepoTargetFramework)-macos</TargetFramework>
+        <TargetFramework>$(RepoTargetFramework)-macos$(MacOSDeploymentTarget)</TargetFramework>
         <ApplicationId>com.rasm.metal.tests</ApplicationId>
         <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
         <SelfContained>true</SelfContained>
@@ -21,6 +21,7 @@
         <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
         <GenerateTestingPlatformApplicationHelper>true</GenerateTestingPlatformApplicationHelper>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <EnableDiagnostics>true</EnableDiagnostics>
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>
     </PropertyGroup>
