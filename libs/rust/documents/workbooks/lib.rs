@@ -1,9 +1,8 @@
-#![feature(cmp_minmax, iterator_try_collect)]
+#![feature(cmp_minmax, integer_casts, iterator_try_collect)]
 
-use core::iter;
 use core::num::TryFromIntError;
 
-use calamine::{CellErrorType, Data, DataType as _, Range};
+use calamine::{CellErrorType, Data, Range};
 use ironcalc::base::expressions::token::Error;
 use ironcalc::error::XlsxError;
 use jiff::tz::TimeZone;
@@ -105,22 +104,18 @@ fn excel(datetime: civil::DateTime) -> Result<ExcelDateTime, rust_xlsxwriter::Xl
     )
 }
 
-fn cells(block: &Range<Data>) -> impl Iterator<Item = ((u32, u32), (u32, u32), &Data)> {
-    block.start().zip(block.end()).into_iter().flat_map(|((top, left), (bottom, right))| {
-        iter::zip(block.rows(), top..=bottom).flat_map(move |(row_cells, row)| iter::zip(row_cells, left..=right).map(move |(cell, column)| ((row - top, column - left), (row, column), cell)))
-    })
-}
-
 fn values<R, C>(block: &Range<Data>, (row, column): (R, C)) -> impl Iterator<Item = Result<((R, C), Value<'_>), WorkbooksError>>
 where
     R: Into<u64> + TryFrom<u64, Error = TryFromIntError>,
     C: Into<u64> + TryFrom<u64, Error = TryFromIntError>,
 {
     let (top, left): (u64, u64) = (row.into(), column.into());
-    cells(block).filter(|&(_, _, cell)| !cell.is_empty()).map(move |((down, across), at, cell)| -> Result<_, WorkbooksError> {
+    let (source_row, source_column) = block.start().unwrap_or_default();
+    block.used_cells().map(move |(down, across, cell)| -> Result<_, WorkbooksError> {
+        let [down, across] = [down, across].map(usize::saturating_cast::<u32>);
         let target = (top + u64::from(down), left + u64::from(across));
         let placed = R::try_from(target.0).and_then(|placed_row| C::try_from(target.1).map(|placed_column| (placed_row, placed_column)));
-        Ok((placed.map_err(|source| WorkbooksError::Coordinate { cell: target, source })?, value(at, cell)?))
+        Ok((placed.map_err(|source| WorkbooksError::Coordinate { cell: target, source })?, value((source_row + down, source_column + across), cell)?))
     })
 }
 

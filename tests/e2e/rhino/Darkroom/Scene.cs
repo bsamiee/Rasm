@@ -268,36 +268,13 @@ public static partial class Scene {
                 }
 
                 Require(doc.SaveAs(scene), "Could not save the scratch scene");
-                RhinoDoc.EndOpenDocument += Opened;
-                RhinoDoc existing = RhinoDoc.Open(Canonical(scene), out bool alreadyOpen)
-                    ?? throw new InvalidOperationException($"Rhino refused to open {scene}.");
-                if (!alreadyOpen)
-                    return;
-                Queue(existing.RuntimeSerialNumber);
+                Require(File.Exists(scene) && !string.IsNullOrEmpty(doc.Path)
+                    && string.Equals(Canonical(doc.Path), Canonical(scene), StringComparison.Ordinal), $"Rhino retained {doc.Path} after saving {scene}.");
+                ImageFile.Saved += ReadUnformed;
+                string send = frozen ? "_Local" : "_JobFile _DarkroomQueue _Send=_Local";
+                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_DarkroomOutput _Add=_exr _Enter _DarkroomQueue _SunStudy _Send=" + send, echo: true), "Rhino refused the queue macro");
             } catch (Exception error) when (HostFailure(error)) {
                 Published(error.ToString());
-            }
-        }
-
-        void Opened(object? sender, DocumentOpenEventArgs args) {
-            if (args.Merge || args.Reference || !string.Equals(Path.GetFileName(args.FileName), Path.GetFileName(scene), StringComparison.Ordinal))
-                return;
-            Queue(args.DocumentSerialNumber);
-        }
-
-        void Queue(uint documentSerial) {
-            RhinoDoc.EndOpenDocument -= Opened;
-            RhinoApp.Idle += Send;
-
-            void Send(object? _, EventArgs __) {
-                RhinoApp.Idle -= Send;
-                try {
-                    ImageFile.Saved += ReadUnformed;
-                    string send = frozen ? "_Local" : "_JobFile _DarkroomQueue _Send=_Local";
-                    Require(RhinoApp.RunScript(documentSerial, "_DarkroomOutput _Add=_exr _Enter _DarkroomQueue _SunStudy _Send=" + send, echo: true), "Rhino refused the queue macro");
-                } catch (Exception error) when (HostFailure(error)) {
-                    Published(error.ToString());
-                }
             }
         }
 

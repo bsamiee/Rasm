@@ -191,7 +191,8 @@ public sealed class BezierTests {
     [InlineData(1.00025d)]
     public void HighDegreeVolumeReproducesAnAffineMap(double u) {
         const int Degree = 1100;
-        Seq<Vector3D<double>> controls = toSeq(from w in Enumerable.Range(0, 2)
+        Seq<Vector3D<double>> controls = toSeq(
+            from w in Enumerable.Range(0, 2)
             from v in Enumerable.Range(0, 2)
             from i in Enumerable.Range(0, Degree + 1)
             select new Vector3D<double>(i / (double)Degree, v + 2d, -w));
