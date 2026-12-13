@@ -88,15 +88,6 @@ fn mass(factors: impl IntoIterator<Item = (f64, isize)>) -> (f64, isize) {
     })
 }
 
-fn scaled<T>(values: DVector<T>, (mantissa, exponent): (f64, isize)) -> DVector<T>
-where T: DualNum<Primitive = f64> {
-    let (low, high) = (f64::MIN_EXP.strict_cast::<isize>(), (f64::MAX_EXP - 1).strict_cast::<isize>());
-    iter::successors(Some((mantissa, exponent)), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(values, |values, (mantissa, rest)| {
-        let factor = mantissa * convert::<isize, f64>(rest.clamp(low, high)).exp2();
-        values.apply_into(|value| *value *= factor)
-    })
-}
-
 fn half_width(start: f64, last: f64) -> (f64, (f64, isize)) {
     let half = last / 2.0 - start / 2.0;
     let (mantissa, exponent) = frexp(last - start);
@@ -128,11 +119,17 @@ fn summed<T>(
 where
     T: DualNum<Primitive = f64>,
 {
+    let (low, high) = (f64::MIN_EXP.strict_cast::<isize>(), (f64::MAX_EXP - 1).strict_cast::<isize>());
     let sum = nodes.into_iter().try_fold(DVector::<T>::zeros(outputs), |sum, (output, weight)| {
         (output.len() == outputs)
             .ok_or(AnalysisError::Shape { input: Input::Integrand, expected: outputs, found: output.len() })
             .and_then(|()| magnitude(&output, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() }))
-            .map(|()| sum + scaled(output, weight))
+            .map(|()| {
+                sum + iter::successors(Some(weight), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(output, |values, (mantissa, rest)| {
+                    let factor = mantissa * convert::<isize, f64>(rest.clamp(low, high)).exp2();
+                    values.apply_into(|value| *value *= factor)
+                })
+            })
     })?;
     magnitude(&sum, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() }).map(|()| sum)
 }
