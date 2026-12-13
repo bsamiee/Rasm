@@ -353,8 +353,7 @@ const CONTEXTS = {
             ],
             ({ spaces, beside }) => SEPARATORS.contains(GeneralCategory.forChar(beside.codePoint)) ? Option.none() : Option.fromUndefinedOr(spaces),
         ).pipe(
-            Option.filter(() => Option.exists(style.language, (tag) => new Intl.Locale(tag).language === 'fr')),
-            Option.flatMap((spaces) => Array.findFirst(spaces, (codePoint) => face.glyph(codePoint))),
+            Option.flatMap((spaces) => Option.exists(style.language, (tag) => new Intl.Locale(tag).language === 'fr') ? Array.findFirst(spaces, (codePoint) => face.glyph(codePoint)) : Option.none()),
             Option.map((glyph) => font.em(font.font.glyphHAdvance(glyph))),
         ),
 } as const satisfies Record<Spaced['contexts'][number], (item: Item, before: Unit, after: Unit) => Option.Option<number>>;

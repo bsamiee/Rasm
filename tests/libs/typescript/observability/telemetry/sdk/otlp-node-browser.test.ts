@@ -45,7 +45,7 @@ const capture = () => {
     return { emit, sinks: [Logger.make(emit)] };
 };
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('configured OTLP telemetry', () => {
     it.effect.each([

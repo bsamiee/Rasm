@@ -50,8 +50,10 @@ const ExtendScript = {
                         dot.type === tokTypes.dot && (member.type === tokTypes.name || member.type.keyword !== undefined) && isReserved(output.code.slice(member.start, member.end)) ? [{ at: dot.start, end: dot.end, text: '[', opens: true, span: dot.start - member.end }, ...pair(member, '"', '"]')] : [],
                     );
                     const walked = MutableRef.make(Chunk.empty<AnyNode>());
-                    full(tree, (node) => MutableRef.update(walked, Chunk.append(node)));
-                    const nested = Chunk.toReadonlyArray(MutableRef.get(walked)).flatMap((node) =>
+                    full(tree, (node) => {
+                        MutableRef.update(walked, Chunk.append(node));
+                    });
+                    const nested = walked.pipe(MutableRef.get, Chunk.toReadonlyArray).flatMap((node) =>
                         Match.value(node).pipe(
                             Match.when({ type: 'LogicalExpression', operator: '||', right: { type: 'LogicalExpression', operator: '&&' } }, ({ right }) => pair(right, '(', ')')),
                             Match.when({ type: 'ConditionalExpression' }, ({ consequent, alternate }) => [consequent, alternate].filter(({ type }) => type === 'ConditionalExpression').flatMap((branch) => pair(branch, '(', ')'))),

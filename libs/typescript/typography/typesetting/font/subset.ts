@@ -41,10 +41,6 @@ class Plan extends Schema.Opaque<Plan>()(
 
 class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font/subset') {
     static readonly Plan = Plan;
-    static readonly layer = Layer.effect(
-        this,
-        Effect.promise(() => Subsetter.instantiate(subsetModule)),
-    );
     static readonly file = Effect.fn('Subset.file')(function* (face: Face, plan: Plan) {
         const hb = yield* Subset;
         const subject = face.name();
@@ -166,6 +162,10 @@ const add = (set: SubsetSet, values: Iterable<number | string>, change: 'add' | 
     });
 };
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const subsetLayer = Layer.effect(Subset, Effect.promise(() => Subsetter.instantiate(subsetModule)));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Subset };
+export { Subset, subsetLayer };

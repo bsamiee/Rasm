@@ -27,6 +27,8 @@ const SigningNumbers = Schema.Struct({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+const decodeSigningNumbers = Schema.decodeEffect(SigningNumbers);
+
 class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
     make: Effect.gen(function* () {
         const [{ ffi, functions, symbols, checkErrno, checkMach }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
@@ -216,7 +218,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const called = call('signingInformation', functions.SecCodeCopySigningInformation, target);
                 const held = yield* code(target, 'signingInformation');
                 const signed = yield* cf.checkStatus(called, ({ result }) => functions.SecCodeCopySigningInformation(held, mask(SIGNING_INFO_FLAGS, kinds), result)).pipe(Effect.flatMap((information) => cf.readDictionary(information, sdk.strings.SecCodeCopySigningInformation, called)));
-                const numbers = yield* Schema.decodeEffect(SigningNumbers)(signed).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
+                const numbers = yield* decodeSigningNumbers(signed).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
                 const algorithm = (value: number) => Ffi.decodeEnum(sdk.enumerations.SecCSDigestAlgorithm, value, called);
                 return {
                     ...signed,
@@ -271,7 +273,7 @@ function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Nam
     ];
 }
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const processesLayer = Layer.effect(Processes, Processes.make).pipe(Layer.provide([coreFoundationLayer, ffiLayer]));
 

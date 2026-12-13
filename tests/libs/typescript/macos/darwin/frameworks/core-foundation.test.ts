@@ -27,7 +27,7 @@ const INTEGER_CASES = [
 
 const CALL = { module: 'CoreFoundationTest', method: 'readDictionary' };
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(coreFoundationLayer)('CoreFoundation property lists', (suite) => {
     suite.effect.each(INTEGER_CASES)(

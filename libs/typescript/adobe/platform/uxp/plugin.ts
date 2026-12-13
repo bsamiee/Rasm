@@ -22,10 +22,13 @@ const MANIFEST = `plugin:/${UxpManifest.file}`;
 const decodeEntrypoints = Schema.decodeUnknownEffect(Schema.Struct({ setup: HostObject.Callable }));
 const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) }));
 const decodeWebSocketUrl = Schema.decodeOption(Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'ws:' || protocol === 'wss:')));
+const decodeElement = Schema.decodeUnknownEffect(Schema.declare((value): value is HTMLElement => value instanceof HTMLElement));
+const decodeTheme = Schema.decodeUnknownEffect(UxpManifest.Theme);
+const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
+const encodePeer = Schema.encodeEffect(UxpPeer);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const decodeTheme = Schema.decodeUnknownEffect(UxpManifest.Theme);
 class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.Type>()('@rasm/uxp/plugin/UxpPlugin') {
     static readonly theme = Stream.unwrap(
         Effect.gen(function* () {
@@ -37,7 +40,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             }).pipe(Stream.map(Array.headNonEmpty));
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
-    ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));
+    ).pipe(Stream.mapEffect(decodeTheme));
     static readonly serve = <R = never, E = never, F = never>(
         options:
             | {
@@ -51,13 +54,11 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                   readonly panels?: Record.ReadonlyRecord<string, (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A, X, UxpHost | UxpPlugin | NoInfer<R>>) => void) => Effect.Effect<void, F, Scope.Scope | UxpHost | UxpPlugin | NoInfer<R>>>;
               },
     ): void => (options.layer === undefined ? servePlugin(Layer.empty, options.commands ?? {}, options.panels ?? {}) : servePlugin(options.layer, options.commands ?? {}, options.panels ?? {}));
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => effect.pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly<X>), Effect.logError));
-const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
 const servePlugin = <R, E, F>(
     layer: Layer.Layer<R, E, UxpHost | UxpPlugin | Path.Path | Socket.WebSocketConstructor>,
     commands: Record.ReadonlyRecord<string, Effect.Effect<void, F, UxpHost | UxpPlugin | R>>,
@@ -71,7 +72,6 @@ const servePlugin = <R, E, F>(
         ]);
         const rejections = Stream.runForEach(Stream.fromEventListener<PromiseRejectionEvent>(globalThis, 'unhandledrejection'), ({ reason }) => Effect.logError('unhandled rejection', Cause.die(reason))).pipe(Effect.forkScoped, Layer.effectDiscard);
         const runtime = layer.pipe(Layer.merge(rejections), Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(hostLayer), ManagedRuntime.make);
-        const decodeElement = Schema.decodeUnknownEffect(Schema.instanceOf(HTMLElement));
         const runPanel = <X>(effect: Effect.Effect<unknown, X, UxpHost | UxpPlugin | R>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
         const [commandHandlers, panelHandlers] = yield* Effect.all([
             Effect.map(FiberMap.make<string, unknown, F>(), (running) => Record.map(commands, (command, id) => ({ run: () => runtime.runPromise(FiberMap.run(running, id, logFailure(command)).pipe(Effect.flatMap(Fiber.join))), cancel: () => runtime.runPromise(FiberMap.remove(running, id)) }))),
@@ -107,7 +107,6 @@ const servePlugin = <R, E, F>(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const encodePeer = Schema.encodeEffect(UxpPeer);
 const dial = <Rpcs extends Rpc.Any, EA, RA, EH, RH, RD = never, EE extends Error = never, RE = never>({
     application,
     group,

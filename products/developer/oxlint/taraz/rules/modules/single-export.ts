@@ -15,11 +15,12 @@ type Output = 'service' | 'context' | 'layer' | 'effect' | 'effect-context' | 'e
 const SCHEMA_CLASSES = { Schema: ['Class', 'Opaque', 'TaggedClass'] };
 const LAYER_CONSTRUCTORS = new Set(['effect', 'mock', 'succeed', 'sync']);
 const LAYER_TRANSFORMS = new Set(['fresh', 'orDie', 'provide', 'provideMerge', 'tap', 'tapCause', 'tapError', 'updateService', 'withSpan']);
-const EFFECT_TRANSFORMS = new Set(['annotateLogs', 'mapError', 'onError', 'orDie', 'provide', 'provideService', 'tap', 'tapCause', 'tapError']);
+const EFFECT_TRANSFORMS = new Set(['annotateLogs', 'mapError', 'onError', 'orDie', 'provide', 'provideService', 'tap', 'tapCause', 'tapCauseIf', 'tapError']);
+const EFFECT_PRODUCERS = new Set(['fnUntraced', 'gen', 'succeed']);
 const EFFECT_VALUES: Partial<Record<Output, Output>> = { service: 'effect', context: 'effect-context', layer: 'effect-layer' };
-const LAYER_VALUES: Partial<Record<string, readonly Output[]>> = { effectContext: ['effect-context'], unwrap: ['effect-layer'], effectDiscard: ['effect', 'service'] };
+const LAYER_VALUES = new Map<string, readonly Output[]>([['effectContext', ['effect-context']], ['unwrap', ['effect-layer']], ['effectDiscard', ['effect', 'service']]]);
 const MCP_TRANSPORTS = new Set(['layerHttp', 'layerHttpRequestScoped', 'layerStdio']);
-const FAMILIES: Record<string, string | undefined> = { BrowserHost: 'effect/ui/html', McpServer: 'effect/ai', RpcMiddleware: 'effect/rpc' };
+const FAMILIES = new Map([['BrowserHost', 'effect/ui/html'], ['McpServer', 'effect/ai'], ['RpcMiddleware', 'effect/rpc']]);
 const isReturn = Nodes.is('ReturnStatement');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -27,7 +28,7 @@ const isReturn = Nodes.is('ReturnStatement');
 const imported = (sourceCode: SourceCode, node: ESTree.Node | null | undefined) => {
     const member = Members.of(sourceCode, node);
     const module = member?.module ?? '';
-    const family = (Object.hasOwn(FAMILIES, module) ? FAMILIES[module] : undefined) ?? 'effect';
+    const family = FAMILIES.get(module) ?? 'effect';
     return member !== undefined && (member.source === family || member.source === `${family}/${module}`) ? member : undefined;
 };
 
@@ -74,8 +75,8 @@ const outputOf = (held: ESTree.Node | null | undefined, scope: { readonly source
                 Context: () => ((name === 'make' && isKey(first)) || (name === 'add' && (isKey(input === undefined ? second : first) || before() === 'context')) ? 'context' : undefined),
                 Effect: () => {
                     const callback = input === undefined ? second : first;
-                    const subjects: Record<string, ESTree.Node | undefined> = { gen: first, fnUntraced: first, succeed: first, map: callback };
-                    const result = trace(Object.hasOwn(subjects, name) ? subjects[name] : undefined);
+                    const produced = EFFECT_PRODUCERS.has(name) ? first : undefined;
+                    const result = trace(name === 'map' ? callback : produced);
                     const wrapped = result === undefined ? undefined : EFFECT_VALUES[result];
                     const value = EFFECT_TRANSFORMS.has(name) ? before() : wrapped;
                     const generator = (name === 'gen' || name === 'fnUntraced') && Nodes.isCallable(first) && first.generator && first.body?.type === 'BlockStatement' ? first.body : undefined;
@@ -84,9 +85,14 @@ const outputOf = (held: ESTree.Node | null | undefined, scope: { readonly source
                             const expressions = statement.type === 'ExpressionStatement' ? [statement.expression] : [];
                             return statement.type === 'VariableDeclaration' ? statement.declarations.map(({ init }) => init) : expressions;
                         })
-                        .some((expression) => expression?.type === 'YieldExpression' && expression.delegate && trace(expression.argument) === 'effect-context');
+                        .some((expression) => {
+                            const origin = expression?.type === 'YieldExpression' && expression.delegate ? trace(expression.argument) : undefined;
+                            return origin === 'service' || origin === 'effect-context';
+                        });
                     const transport = name === 'map' && (result === 'transport' || isMcpTransport(sourceCode, callback)) && before() === 'effect';
-                    const work = (name === 'andThen' && before() === 'service') || acquired === true ? 'effect' : undefined;
+                    const continued = name === 'andThen' && before() === 'service';
+                    const forked = name === 'forkScoped' && before() === 'effect';
+                    const work = continued || forked || acquired === true ? 'effect' : undefined;
                     const trailing = name === 'fnUntraced' && call.type === 'CallExpression' ? call.arguments.slice(1) : [];
                     return trailing.reduce<Output | undefined>((output, step) => apply(step, { output }), transport ? 'effect-layer' : (value ?? work));
                 },
@@ -94,16 +100,22 @@ const outputOf = (held: ESTree.Node | null | undefined, scope: { readonly source
                     const merged = name === 'merge' || name === 'mergeAll' || name === 'provideMerge';
                     const inherited = (LAYER_TRANSFORMS.has(name) || merged) && before() === 'layer';
                     const peer = merged && call.type === 'CallExpression' && call.arguments.some((argument) => trace(argument) === 'layer');
-                    const output = LAYER_VALUES[name] === undefined ? undefined : before();
+                    const inputs = LAYER_VALUES.get(name);
+                    const output = inputs === undefined ? undefined : before();
                     const built = name === 'build' && before() === 'layer' ? 'effect-context' : undefined;
-                    const producesLayer = (LAYER_CONSTRUCTORS.has(name) && formed() === 'layer') || inherited || peer || (output !== undefined && LAYER_VALUES[name]?.includes(output) === true);
+                    const producesLayer = (LAYER_CONSTRUCTORS.has(name) && formed() === 'layer') || inherited || peer || (output !== undefined && inputs?.includes(output) === true);
                     return producesLayer ? 'layer' : built;
                 },
                 BrowserHost: () => (name === 'defineElement' && second?.type === 'MemberExpression' && isKey(second.object) ? 'layer' : undefined),
                 McpServer: () => (isMcpTransport(sourceCode, callee) ? 'transport' : undefined),
                 RpcMiddleware: () => (member?.name === 'layerClient' ? formed() : undefined),
             };
-            return member === undefined ? (call.type === 'CallExpression' && callee.type === 'Identifier' ? trace(declared(callee)) : undefined) : rules[member.module]?.();
+            const bound = member === undefined && callee.type === 'Identifier' ? declared(callee) : undefined;
+            const local = bound?.type === 'VariableDeclarator' && bound.parent.type === 'VariableDeclaration' && bound.parent.kind === 'const' ? bound.init : undefined;
+            const partial = input !== undefined && local?.type === 'CallExpression' ? imported(sourceCode, local.callee) : undefined;
+            const through = partial?.module === 'Effect' && EFFECT_TRANSFORMS.has(partial.name) && local !== null && local !== undefined ? apply(local, input) : undefined;
+            const result = member === undefined ? undefined : rules[member.module]?.();
+            return result ?? through ?? (call.type === 'CallExpression' ? trace(bound) : undefined);
         };
         const readers: Partial<Record<ESTree.Node['type'], () => Output | undefined>> = {
             VariableDeclarator: () => (node?.type === 'VariableDeclarator' && node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' ? trace(node.init) : undefined),

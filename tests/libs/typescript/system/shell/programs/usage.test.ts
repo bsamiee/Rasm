@@ -53,7 +53,7 @@ const parse = Effect.fnUntraced(function* (program: string, words: readonly stri
     return Option.getOrThrow(Array.findFirst(invocations, (invocation) => invocation.runs(program))).arguments;
 });
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('usage lookups', () => {
     it('rejects duplicate spellings across distinct flag declarations', () => {

@@ -8,8 +8,8 @@ const PS_TIMES = /^[ \t]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Rusage = Schema.Struct({ timebase: Schema.Uint8ArrayFromBase64, usage: Schema.Uint8ArrayFromBase64.pipe(Schema.NullOr, Schema.Array) }).pipe(Schema.fromJsonString);
-const LsofFile = Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' }));
+const decodeRusage = Schema.decodeEffect(Schema.Struct({ timebase: Schema.Uint8ArrayFromBase64, usage: Schema.Uint8ArrayFromBase64.pipe(Schema.NullOr, Schema.Array) }).pipe(Schema.fromJsonString));
+const decodeLsof = Schema.decodeUnknownOption(Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' })));
 
 class ProcessTree extends Data.Class<{
     readonly processes: readonly { readonly pid: number; readonly parent: number; readonly command: string }[];
@@ -59,7 +59,7 @@ class ProcessTree extends Data.Class<{
                     `ObjC.bindFunction('proc_pid_rusage', ['int', ['int', 'int', 'void *']]); ObjC.bindFunction('mach_timebase_info', ['int', ['void *']]); function run(pids) { const read = (size, fill) => { const data = $.NSMutableData.dataWithLength(size); return fill(data.mutableBytes) === 0 ? data.base64EncodedStringWithOptions(0).js : null; }; return JSON.stringify({ timebase: read(8, $.mach_timebase_info), usage: pids.map((pid) => read(96, (bytes) => $.proc_pid_rusage(Number(pid), 0, bytes))) }); }`,
                     ...pids,
                 ]).pipe(
-                    Effect.flatMap(({ stdout }) => Schema.decodeEffect(Rusage)(stdout)),
+                    Effect.flatMap(({ stdout }) => decodeRusage(stdout)),
                     Effect.map(({ timebase, usage }) => {
                         const scale = new DataView(timebase.buffer, timebase.byteOffset, timebase.byteLength);
                         return usage.filter(Predicate.isNotNull).map((bytes) => {
@@ -122,7 +122,7 @@ const readOpenWrites = flow(
             const [, written] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (owner, line) => {
                 const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
                 const held = Record.has(fields, 'p') ? fields : owner;
-                return [held, Schema.decodeUnknownOption(LsofFile)({ ...held, ...fields }).pipe(Option.map(Struct.omit(['a', 't'])))];
+                return [held, decodeLsof({ ...held, ...fields }).pipe(Option.map(Struct.omit(['a', 't'])))];
             });
             const entries = Array.dedupe(Array.getSomes(written));
             const skipped = Function.constant(Effect.succeed(Result.failVoid));

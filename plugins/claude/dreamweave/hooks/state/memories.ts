@@ -41,6 +41,7 @@ const IndexRow = Schema.TaggedUnion({
     Refusal: { message: Schema.String },
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Schema.fromJsonString(IndexRow)));
+const decodeMemoryDirectory = Schema.decodeUnknownOption(Schema.NonEmptyString);
 const lineOf = IndexRow.match({
     Finding: ({ severity, path, line, message }) => [`${severity}: ${path}:${line}: ${message}`],
     Refusal: ({ message }) => [message],
@@ -109,353 +110,356 @@ class Memories extends Context.Service<
             ', ',
         );
     static readonly reverted = ({ rows }: IndexOutcome): Option.Option<string> => Array.findFirst(rows, IndexRow.guards.Reverted).pipe(Option.map(Struct.get('commit')));
-    static readonly layer = Layer.effect(
-        this,
-        Effect.gen(function* () {
-            const [engine, store, fs, path, spawner] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-            const [lock, rootRef, snapshotRef, pythonRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, surfacedRef] = yield* Effect.all([
-                Semaphore.make(1),
-                Ref.make(Option.none<string>()),
-                Ref.make(Option.none<{ readonly folder: string; readonly entries: Record.ReadonlyRecord<string, string>; readonly head: Option.Option<string> }>()),
-                Ref.make(Option.none<string>()),
-                Ref.make(HashMap.empty<string, AgentRole>()),
-                Ref.make(HashSet.empty<AgentRole>()),
-                Ref.make(false),
-                Ref.make(false),
-                Ref.make(EMPTY_SURFACED),
-            ]);
-            const scriptPath = path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py');
-            const provideSpawner = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner);
-            const realPath = (target: string): Effect.Effect<string> =>
-                fs.realPath(target).pipe(
-                    Effect.catchReason('PlatformError', 'NotFound', () =>
-                        fs.realPath(path.dirname(target)).pipe(
-                            Effect.map((parent) => path.join(parent, path.basename(target))),
-                            Effect.orElseSucceed(() => path.resolve(target)),
-                        ),
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const memoriesLayer = Layer.effect(
+    Memories,
+    Effect.gen(function* () {
+        const [engine, store, fs, path, spawner] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
+        const [lock, rootRef, snapshotRef, pythonRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, surfacedRef] = yield* Effect.all([
+            Semaphore.make(1),
+            Ref.make(Option.none<string>()),
+            Ref.make(Option.none<{ readonly folder: string; readonly entries: Record.ReadonlyRecord<string, string>; readonly head: Option.Option<string> }>()),
+            Ref.make(Option.none<string>()),
+            Ref.make(HashMap.empty<string, AgentRole>()),
+            Ref.make(HashSet.empty<AgentRole>()),
+            Ref.make(false),
+            Ref.make(false),
+            Ref.make(EMPTY_SURFACED),
+        ]);
+        const scriptPath = path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py');
+        const provideSpawner = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner);
+        const realPath = (target: string): Effect.Effect<string> =>
+            fs.realPath(target).pipe(
+                Effect.catchReason('PlatformError', 'NotFound', () =>
+                    fs.realPath(path.dirname(target)).pipe(
+                        Effect.map((parent) => path.join(parent, path.basename(target))),
+                        Effect.orElseSucceed(() => path.resolve(target)),
                     ),
-                    Effect.orElseSucceed(() => path.resolve(target)),
-                );
-            const projectRootKey = Effect.all([engine.repo, engine.root]).pipe(Effect.map(([repo, fallback]) => `root:${Option.match(repo, { onSome: Struct.get('root'), onNone: () => fallback })}`));
-            const fallbackRoot = Effect.gen(function* () {
-                const configured = yield* engine.settings.key('autoMemoryDirectory').pipe(Effect.map(Option.flatMap(Schema.decodeUnknownOption(Schema.NonEmptyString))));
-                const derived = yield* Option.match(configured, {
-                    onSome: (dir) => realPath(dir).pipe(Effect.asSome),
-                    onNone: () =>
-                        engine.info.pipe(
-                            Effect.map(({ transcriptPath }) => (transcriptPath === '' ? Option.none<string>() : Option.some(path.join(path.dirname(transcriptPath), 'memory')))),
-                            Effect.flatMap((dir) => Option.map(dir, realPath).pipe(Effect.transposeOption)),
-                        ),
-                });
-                yield* Option.map(derived, (dir) => Ref.set(rootRef, Option.some(dir))).pipe(Effect.transposeOption);
-                return derived;
-            });
-            const resolveRoot = Effect.gen(function* () {
-                const cached = yield* Ref.get(rootRef);
-                return yield* Option.match(cached, {
-                    onSome: Effect.succeedSome,
-                    onNone: Effect.fnUntraced(function* () {
-                        const key = yield* projectRootKey;
-                        const stored = yield* store.get(key, Schema.NonEmptyString);
-                        const normalized = yield* Option.map(stored, realPath).pipe(Effect.transposeOption);
-                        yield* Option.map(normalized, (dir) => Ref.set(rootRef, Option.some(dir))).pipe(Effect.transposeOption);
-                        return yield* Option.match(normalized, { onSome: Effect.succeedSome, onNone: () => fallbackRoot });
-                    }),
-                });
-            }).pipe(
-                Effect.tapError((error) => Effect.logWarning('memory directory unresolved', error)),
-                Effect.orElseSucceed(Option.none),
-            );
-            const listSnapshot = (folder: string) =>
-                engine.files.list(folder).pipe(
-                    Effect.map((entries) => entries.filter(({ name, kind }) => !name.startsWith('.') && name.endsWith('.md') && kind !== 'dir')),
-                    Effect.flatMap((entries) =>
-                        Effect.filterMapEffect(
-                            entries,
-                            ({ name }) =>
-                                engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
-                                    Effect.map((stat) => Result.succeed([name, stampOf(stat)] as const)),
-                                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
-                                ),
-                            { concurrency: 'unbounded' },
-                        ),
-                    ),
-                    Effect.map(Record.fromEntries),
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())),
-                );
-            const listFiles = (folder: string) =>
-                engine.files.list(folder).pipe(
-                    Effect.map((entries) => entries.filter(({ name, kind, isLink }) => Memories.isTopicFile(name) && (isLink || kind === 'file'))),
-                    Effect.flatMap((entries) =>
-                        Effect.filterMapEffect(
-                            entries,
-                            ({ name, size, mtimeMs, isLink }) => {
-                                const fullPath = path.join(folder, name);
-                                const stem = name.slice(0, -3);
-                                return isLink
-                                    ? engine.files.stat(fullPath, { resolve: true }).pipe(
-                                          Effect.map((target) => (target.kind === 'file' ? Result.succeed<TopicFile>({ name, stem, fullPath, size: target.size, mtimeMs: target.mtimeMs }) : Result.failVoid)),
-                                          Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
-                                      )
-                                    : Effect.succeed(Result.succeed<TopicFile>({ name, stem, fullPath, size, mtimeMs }));
-                            },
-                            { concurrency: 'unbounded' },
-                        ),
-                    ),
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<TopicFile>())),
-                );
-            const clearSurfaced = Ref.set(surfacedRef, EMPTY_SURFACED);
-            const scriptStamp = engine.files.stat(scriptPath, { resolve: true }).pipe(Effect.map(stampOf));
-            const pythonKey = `python:${scriptPath}`;
-            const syncPython = Effect.gen(function* () {
-                yield* run(['uv', 'sync', '--locked', '--script', scriptPath], { within: Duration.minutes(2) }).pipe(provideSpawner);
-                const found = yield* run(['uv', 'python', 'find', '--script', scriptPath], { within: Duration.seconds(30) }).pipe(provideSpawner);
-                const resolved = found.stdout.trim();
-                yield* Ref.set(pythonRef, Option.some(resolved));
-                yield* store.set(pythonKey, Schema.NonEmptyString, resolved).pipe(Effect.ignore({ log: 'Warn', message: 'index interpreter not stored' }));
-                return resolved;
-            });
-            const getPython = pythonRef.pipe(
-                Ref.get,
-                Effect.flatMap(
-                    Option.match({
-                        onSome: Effect.succeed,
-                        onNone: () =>
-                            store.get(pythonKey, Schema.NonEmptyString).pipe(
-                                Effect.orElseSucceed(() => Option.none<string>()),
-                                Effect.flatMap(Option.match({ onSome: (stored) => Ref.set(pythonRef, Option.some(stored)).pipe(Effect.as(stored)), onNone: () => syncPython })),
-                            ),
-                    }),
                 ),
+                Effect.orElseSucceed(() => path.resolve(target)),
             );
-            const runAndRefresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
-                const [before, ran] = yield* Effect.all([
-                    listSnapshot(folder),
-                    Effect.gen(function* () {
-                        const [CLAUDE_CODE_SESSION_ID, python] = yield* Effect.all([engine.id, getPython]);
-                        const invoke = (interpreter: string) => run([interpreter, '-X', 'lazy_imports=all', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID }, within: Duration.minutes(2) }).pipe(provideSpawner);
-                        const exited = yield* invoke(python).pipe(
-                            Effect.catchIf(
-                                (error) => (error._tag === 'PlatformError' && error.reason._tag === 'NotFound') || (error._tag === 'ExitError' && error.stderr.includes('ModuleNotFoundError')),
-                                () => Ref.set(pythonRef, Option.none()).pipe(Effect.andThen(syncPython), Effect.flatMap(invoke)),
-                            ),
-                            Effect.map(({ stdout }) => ({ failed: false, stdout, stderr: '' })),
-                            Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed({ failed: true, stdout, stderr })),
-                        );
-                        return yield* decodeRows(exited.stdout.split('\n').filter(String.isNonEmpty)).pipe(
-                            Effect.map((rows) => Result.succeed<IndexOutcome>({ failed: exited.failed, rows })),
-                            Effect.orElseSucceed(() =>
-                                Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: ['index.py printed no rows', ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') })] }),
-                            ),
-                        );
-                    }).pipe(Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as(Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: `index.py did not run: ${error.message}` })] }))))),
-                ]).pipe(Semaphore.withPermit(lock));
-                const outcome = Result.merge(ran);
-                yield* Result.isSuccess(ran)
-                    ? Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]).pipe(
-                          Effect.flatMap(([after, held]) => {
-                              const entries = { ...Record.remove(before, Memories.indexName), ...Record.filter(after, (_, name) => name === Memories.indexName) };
-                              const head = Array.findFirst(outcome.rows, IndexRow.guards.Head).pipe(
-                                  Option.map(Struct.get('commit')),
-                                  Option.orElse(() =>
-                                      held.pipe(
-                                          Option.filter((snap) => snap.folder === folder),
-                                          Option.flatMap(Struct.get('head')),
-                                      ),
-                                  ),
-                              );
-                              return Effect.all(
-                                  [
-                                      Ref.set(snapshotRef, Option.some({ folder, entries, head })),
-                                      (outcome.failed ? store.remove(`index:${folder}`) : Effect.flatMap(scriptStamp, (script) => store.set(`index:${folder}`, IndexStamp, IndexStamp.make({ entries, script, ...Record.getSomes({ head }) })))).pipe(Effect.ignore({ log: 'Warn', message: 'index stamp not stored' })),
-                                  ],
-                                  { discard: true },
-                              );
-                          }),
-                      )
-                    : Effect.void;
-                yield* engine.invalidate('prompt.context');
-                return outcome;
+        const projectRootKey = Effect.all([engine.repo, engine.root]).pipe(Effect.map(([repo, fallback]) => `root:${Option.match(repo, { onSome: Struct.get('root'), onNone: () => fallback })}`));
+        const fallbackRoot = Effect.gen(function* () {
+            const configured = yield* engine.settings.key('autoMemoryDirectory').pipe(Effect.map(Option.flatMap(decodeMemoryDirectory)));
+            const derived = yield* Option.match(configured, {
+                onSome: (dir) => realPath(dir).pipe(Effect.asSome),
+                onNone: () =>
+                    engine.info.pipe(
+                        Effect.map(({ transcriptPath }) => (transcriptPath === '' ? Option.none<string>() : Option.some(path.join(path.dirname(transcriptPath), 'memory')))),
+                        Effect.flatMap((dir) => Option.map(dir, realPath).pipe(Effect.transposeOption)),
+                    ),
             });
-            const reindex = (folder: string, { source, since }: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) =>
-                runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
-                    Effect.tap((outcome) => (source === 'manual' ? Option.match(Memories.describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
-                );
-            const hostPid = Config.Int('CLAUDE_PID').pipe(Effect.orElseSucceed(() => 0));
-            return {
-                realPath,
-                resolveRoot,
-                setRoot: Effect.fnUntraced(function* (folder: string) {
-                    const resolved = yield* realPath(folder);
-                    yield* Ref.set(rootRef, Option.some(resolved));
-                    yield* projectRootKey.pipe(
-                        Effect.flatMap((key) => store.set(key, Schema.NonEmptyString, resolved)),
-                        Effect.ignore({ log: 'Warn', message: 'memory directory not stored' }),
-                    );
+            yield* Option.map(derived, (dir) => Ref.set(rootRef, Option.some(dir))).pipe(Effect.transposeOption);
+            return derived;
+        });
+        const resolveRoot = Effect.gen(function* () {
+            const cached = yield* Ref.get(rootRef);
+            return yield* Option.match(cached, {
+                onSome: Effect.succeedSome,
+                onNone: Effect.fnUntraced(function* () {
+                    const key = yield* projectRootKey;
+                    const stored = yield* store.get(key, Schema.NonEmptyString);
+                    const normalized = yield* Option.map(stored, realPath).pipe(Effect.transposeOption);
+                    yield* Option.map(normalized, (dir) => Ref.set(rootRef, Option.some(dir))).pipe(Effect.transposeOption);
+                    return yield* Option.match(normalized, { onSome: Effect.succeedSome, onNone: () => fallbackRoot });
                 }),
-                listFiles,
-                listSnapshot,
-                seedSnapshot: Effect.fnUntraced(function* (folder: string) {
-                    const held = yield* Ref.get(snapshotRef);
-                    yield* Option.exists(held, (snap) => snap.folder === folder) ? Effect.void : listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.none() }))));
-                }),
-                detectDirty: Effect.fnUntraced(function* (folder: string) {
-                    const [current, held] = yield* Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]);
-                    return held.pipe(
-                        Option.filter((snap) => snap.folder === folder),
-                        Option.match({
-                            onSome: ({ entries }) => !SAME_SNAPSHOT(current, entries),
-                            onNone: () => false,
-                        }),
-                    );
-                }),
-                reindex,
-                reindexChanged: Effect.fnUntraced(function* (folder: string) {
-                    const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none))], { concurrency: 'unbounded' });
-                    return yield* Option.match(
-                        Option.filter(stamp, (held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
-                        {
-                            onSome: ({ head }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: false, rows: [] })),
-                            onNone: () => reindex(folder, { source: 'manual' }),
-                        },
-                    );
-                }),
-                head: (folder) =>
-                    snapshotRef.pipe(
-                        Ref.get,
-                        Effect.map((held) =>
-                            held.pipe(
-                                Option.filter((snap) => snap.folder === folder),
-                                Option.flatMap(Struct.get('head')),
+            });
+        }).pipe(
+            Effect.tapError((error) => Effect.logWarning('memory directory unresolved', error)),
+            Effect.orElseSucceed(Option.none),
+        );
+        const listSnapshot = (folder: string) =>
+            engine.files.list(folder).pipe(
+                Effect.map((entries) => entries.filter(({ name, kind }) => !name.startsWith('.') && name.endsWith('.md') && kind !== 'dir')),
+                Effect.flatMap((entries) =>
+                    Effect.filterMapEffect(
+                        entries,
+                        ({ name }) =>
+                            engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
+                                Effect.map((stat) => Result.succeed([name, stampOf(stat)] as const)),
+                                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                             ),
+                        { concurrency: 'unbounded' },
+                    ),
+                ),
+                Effect.map(Record.fromEntries),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())),
+            );
+        const listFiles = (folder: string) =>
+            engine.files.list(folder).pipe(
+                Effect.map((entries) => entries.filter(({ name, kind, isLink }) => Memories.isTopicFile(name) && (isLink || kind === 'file'))),
+                Effect.flatMap((entries) =>
+                    Effect.filterMapEffect(
+                        entries,
+                        ({ name, size, mtimeMs, isLink }) => {
+                            const fullPath = path.join(folder, name);
+                            const stem = name.slice(0, -3);
+                            return isLink
+                                ? engine.files.stat(fullPath, { resolve: true }).pipe(
+                                      Effect.map((target) => (target.kind === 'file' ? Result.succeed<TopicFile>({ name, stem, fullPath, size: target.size, mtimeMs: target.mtimeMs }) : Result.failVoid)),
+                                      Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
+                                  )
+                                : Effect.succeed(Result.succeed<TopicFile>({ name, stem, fullPath, size, mtimeMs }));
+                        },
+                        { concurrency: 'unbounded' },
+                    ),
+                ),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<TopicFile>())),
+            );
+        const clearSurfaced = Ref.set(surfacedRef, EMPTY_SURFACED);
+        const scriptStamp = engine.files.stat(scriptPath, { resolve: true }).pipe(Effect.map(stampOf));
+        const pythonKey = `python:${scriptPath}`;
+        const syncPython = Effect.gen(function* () {
+            yield* run(['uv', 'sync', '--locked', '--script', scriptPath], { within: Duration.minutes(2) }).pipe(provideSpawner);
+            const found = yield* run(['uv', 'python', 'find', '--script', scriptPath], { within: Duration.seconds(30) }).pipe(provideSpawner);
+            const resolved = found.stdout.trim();
+            yield* Ref.set(pythonRef, Option.some(resolved));
+            yield* store.set(pythonKey, Schema.NonEmptyString, resolved).pipe(Effect.ignore({ log: 'Warn', message: 'index interpreter not stored' }));
+            return resolved;
+        });
+        const getPython = pythonRef.pipe(
+            Ref.get,
+            Effect.flatMap(
+                Option.match({
+                    onSome: Effect.succeed,
+                    onNone: () =>
+                        store.get(pythonKey, Schema.NonEmptyString).pipe(
+                            Effect.orElseSucceed(() => Option.none<string>()),
+                            Effect.flatMap(Option.match({ onSome: (stored) => Ref.set(pythonRef, Option.some(stored)).pipe(Effect.as(stored)), onNone: () => syncPython })),
                         ),
-                    ),
-                undoDream: (folder) => runAndRefresh(folder, ['--undo', folder]),
-                saveSkill: (name, text) =>
-                    (name !== '' && byteLength(text) <= SKILL_LIMITS.bytes
-                        ? store
-                              .update(SKILL_CACHE_KEY, SkillCache, (current) => {
-                                  const added = SkillEntry.make({ name, text });
-                                  const [, kept] = Array.mapAccum(
-                                      Array.prepend(
-                                          Option.getOrElse(current, Array.empty).filter((entry) => entry.name !== name),
-                                          added,
-                                      ),
-                                      { bytes: 0, count: 0 },
-                                      (used, entry) => {
-                                          const nextBytes = used.bytes + byteLength(entry.text);
-                                          const nextCount = used.count + 1;
-                                          return nextBytes <= SKILL_LIMITS.bytes && nextCount <= SKILL_LIMITS.count ? [{ bytes: nextBytes, count: nextCount }, Option.some(entry)] : [used, Option.none()];
-                                      },
-                                  );
-                                  return Option.some(Array.getSomes(kept));
-                              })
-                              .pipe(Effect.ignore({ log: 'Warn', message: 'skill cache not stored' }), Effect.annotateLogs({ skill: name }))
-                        : Effect.void
-                    ).pipe(Effect.asVoid),
-                getSkills: (names) =>
-                    store.get(SKILL_CACHE_KEY, SkillCache).pipe(
-                        Effect.tapError((error) => Effect.logWarning('skill cache unread', error)),
-                        Effect.orElseSucceed(Option.none),
-                        Effect.map((cached) => {
-                            const wanted = new Set(names);
-                            return Record.fromEntries(Option.getOrElse(cached, Array.empty).flatMap(({ name, text }) => (wanted.has(name) ? ([[name, text]] as const) : [])));
-                        }),
-                    ),
-                recordRecalls: Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
-                    const wanted = new Set(stems);
-                    const matched = (yield* listFiles(folder)).filter(({ stem }) => wanted.has(stem));
-                    yield* Array.isReadonlyArrayNonEmpty(matched)
-                        ? Effect.all(
+                }),
+            ),
+        );
+        const runAndRefresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
+            const [before, ran] = yield* Effect.all([
+                listSnapshot(folder),
+                Effect.gen(function* () {
+                    const [CLAUDE_CODE_SESSION_ID, python] = yield* Effect.all([engine.id, getPython]);
+                    const invoke = (interpreter: string) => run([interpreter, '-X', 'lazy_imports=all', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID }, within: Duration.minutes(2) }).pipe(provideSpawner);
+                    const exited = yield* invoke(python).pipe(
+                        Effect.catchIf(
+                            (error) => (error._tag === 'PlatformError' && error.reason._tag === 'NotFound') || (error._tag === 'ExitError' && error.stderr.includes('ModuleNotFoundError')),
+                            () => Ref.set(pythonRef, Option.none()).pipe(Effect.andThen(syncPython), Effect.flatMap(invoke)),
+                        ),
+                        Effect.map(({ stdout }) => ({ failed: false, stdout, stderr: '' })),
+                        Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed({ failed: true, stdout, stderr })),
+                    );
+                    return yield* decodeRows(exited.stdout.split('\n').filter(String.isNonEmpty)).pipe(
+                        Effect.map((rows) => Result.succeed<IndexOutcome>({ failed: exited.failed, rows })),
+                        Effect.orElseSucceed(() =>
+                            Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: ['index.py printed no rows', ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') })] }),
+                        ),
+                    );
+                }).pipe(Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as(Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: `index.py did not run: ${error.message}` })] }))))),
+            ]).pipe(Semaphore.withPermit(lock));
+            const outcome = Result.merge(ran);
+            yield* Result.isSuccess(ran)
+                ? Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]).pipe(
+                      Effect.flatMap(([after, held]) => {
+                          const entries = { ...Record.remove(before, Memories.indexName), ...Record.filter(after, (_, name) => name === Memories.indexName) };
+                          const head = Array.findFirst(outcome.rows, IndexRow.guards.Head).pipe(
+                              Option.map(Struct.get('commit')),
+                              Option.orElse(() =>
+                                  held.pipe(
+                                      Option.filter((snap) => snap.folder === folder),
+                                      Option.flatMap(Struct.get('head')),
+                                  ),
+                              ),
+                          );
+                          return Effect.all(
                               [
-                                  Ref.update(surfacedRef, (held) => ({ ...held, loaded: matched.reduce((acc, { stem, size, mtimeMs }) => HashMap.set(acc, stem, { size, mtimeMs }), held.loaded) })),
-                                  store
-                                      .update(`recall:${folder}`, RecallStats, (current) => {
-                                          const base = Option.getOrElse(current, () => RecallStats.make({ total: 0, counts: {} }));
-                                          const counts = matched.reduce<Record.ReadonlyRecord<string, number>>((acc, { stem }) => Record.set(acc, stem, (acc[stem] ?? 0) + 1), base.counts);
-                                          return Option.some(RecallStats.make({ total: base.total + 1, counts }));
-                                      })
-                                      .pipe(Effect.ignore({ log: 'Warn', message: 'memory recalls not counted' })),
+                                  Ref.set(snapshotRef, Option.some({ folder, entries, head })),
+                                  (outcome.failed ? store.remove(`index:${folder}`) : Effect.flatMap(scriptStamp, (script) => store.set(`index:${folder}`, IndexStamp, IndexStamp.make({ entries, script, ...Record.getSomes({ head }) })))).pipe(Effect.ignore({ log: 'Warn', message: 'index stamp not stored' })),
                               ],
                               { discard: true },
-                          )
-                        : Effect.void;
-                }),
-                recallStats: (folder) => store.get(`recall:${folder}`, RecallStats).pipe(Effect.map(Option.getOrElse(() => RecallStats.make({ total: 0, counts: {} })))),
-                markLoadedFile: (folder, name) =>
-                    engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
-                        Effect.flatMap((target) => (target.kind === 'file' ? surfacedRef.pipe(Ref.update((held) => ({ ...held, loaded: HashMap.set(held.loaded, name.slice(0, -3), { size: target.size, mtimeMs: target.mtimeMs }) }))) : Effect.void)),
-                        Effect.ignore({ log: 'Warn', message: 'loaded memory not marked' }),
-                    ),
-                canCue: surfacedRef.pipe(
+                          );
+                      }),
+                  )
+                : Effect.void;
+            yield* engine.invalidate('prompt.context');
+            return outcome;
+        });
+        const reindex = (folder: string, { source, since }: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) =>
+            runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
+                Effect.tap((outcome) => (source === 'manual' ? Option.match(Memories.describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
+            );
+        const hostPid = Config.Int('CLAUDE_PID').pipe(Effect.orElseSucceed(() => 0));
+        return {
+            realPath,
+            resolveRoot,
+            setRoot: Effect.fnUntraced(function* (folder: string) {
+                const resolved = yield* realPath(folder);
+                yield* Ref.set(rootRef, Option.some(resolved));
+                yield* projectRootKey.pipe(
+                    Effect.flatMap((key) => store.set(key, Schema.NonEmptyString, resolved)),
+                    Effect.ignore({ log: 'Warn', message: 'memory directory not stored' }),
+                );
+            }),
+            listFiles,
+            listSnapshot,
+            seedSnapshot: Effect.fnUntraced(function* (folder: string) {
+                const held = yield* Ref.get(snapshotRef);
+                yield* Option.exists(held, (snap) => snap.folder === folder) ? Effect.void : listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.none() }))));
+            }),
+            detectDirty: Effect.fnUntraced(function* (folder: string) {
+                const [current, held] = yield* Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]);
+                return held.pipe(
+                    Option.filter((snap) => snap.folder === folder),
+                    Option.match({
+                        onSome: ({ entries }) => !SAME_SNAPSHOT(current, entries),
+                        onNone: () => false,
+                    }),
+                );
+            }),
+            reindex,
+            reindexChanged: Effect.fnUntraced(function* (folder: string) {
+                const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none))], { concurrency: 'unbounded' });
+                return yield* Option.match(
+                    Option.filter(stamp, (held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
+                    {
+                        onSome: ({ head }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: false, rows: [] })),
+                        onNone: () => reindex(folder, { source: 'manual' }),
+                    },
+                );
+            }),
+            head: (folder) =>
+                snapshotRef.pipe(
                     Ref.get,
-                    Effect.map(
-                        ({ loaded, cued, turn }) =>
-                            ({ file, score }: RecallCue) =>
-                                !loaded.pipe(
-                                    HashMap.get(file.stem),
-                                    Option.exists((seen) => sameFingerprint(seen, file)),
-                                ) &&
-                                !cued.pipe(
-                                    HashMap.get(file.stem),
-                                    Option.exists((prev) => sameFingerprint(prev, file) && turn - prev.turn < CUE_REELIGIBLE.turns && score < prev.score * CUE_REELIGIBLE.scoreRatio),
-                                ),
-                    ),
-                ),
-                recordCues: (cues) => Ref.update(surfacedRef, (held) => ({ ...held, turn: held.turn + 1, cued: cues.reduce((acc, { file, score }) => HashMap.set(acc, file.stem, { size: file.size, mtimeMs: file.mtimeMs, turn: held.turn, score }), held.cued) })),
-                clearSurfaced,
-                registerAgent: (agentId, role) => Ref.update(activeAgents, HashMap.set(agentId, role)),
-                unregisterAgent: (agentId) => Ref.update(activeAgents, HashMap.remove(agentId)),
-                unregisterRole: (role) =>
-                    Ref.update(
-                        activeAgents,
-                        HashMap.filter((held) => held !== role),
-                    ),
-                agentRole: Effect.fnUntraced(function* (agentId: string) {
-                    const direct = HashMap.get(yield* Ref.get(activeAgents), agentId);
-                    return yield* Option.match(direct, {
-                        onSome: Effect.succeedSome,
-                        onNone: () =>
-                            inFlight.pipe(
-                                Ref.get,
-                                Effect.flatMap((running) =>
-                                    HashSet.size(running) === 0
-                                        ? Effect.succeedNone
-                                        : engine.agents.pipe(
-                                              Effect.map((listed) =>
-                                                  Option.flatMap(Record.get(listed, agentId), ({ type }) =>
-                                                      Match.value(type).pipe(
-                                                          Match.when(`${engine.plugin.name}:capture`, () => Option.some<AgentRole>('fork')),
-                                                          Match.when(`${engine.plugin.name}:dream`, () => Option.some<AgentRole>('dream')),
-                                                          Match.orElse(() => Option.none<AgentRole>()),
-                                                      ),
-                                                  ),
-                                              ),
-                                              Effect.tap((found) => Option.map(found, (role) => Ref.update(activeAgents, HashMap.set(agentId, role))).pipe(Effect.transposeOption)),
-                                          ),
-                                ),
-                            ),
-                    });
-                }),
-                withSingleFlight: <A, E, R>(role: AgentRole, effect: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E, R> =>
-                    Effect.uninterruptibleMask((restore) =>
-                        Ref.modify(inFlight, (held) => (HashSet.has(held, role) ? ([false, held] as const) : ([true, HashSet.add(held, role)] as const))).pipe(
-                            Effect.flatMap((acquired) => (acquired ? restore(effect).pipe(Effect.asSome, Effect.ensuring(Ref.update(inFlight, HashSet.remove(role)))) : Effect.succeedNone)),
+                    Effect.map((held) =>
+                        held.pipe(
+                            Option.filter((snap) => snap.folder === folder),
+                            Option.flatMap(Struct.get('head')),
                         ),
                     ),
-                isInFlight: (role) => inFlight.pipe(Ref.get, Effect.map(HashSet.has(role))),
-                markTouched: Ref.set(touchedRef, true),
-                wasTouchedThisTurn: Ref.get(touchedRef),
-                resetTurn: Ref.set(touchedRef, false),
-                recordPromptOrigin: (isOwner, isMidTurn) => (isMidTurn ? (isOwner ? ownerPromptedRef.pipe(Ref.set(true)) : Effect.void).pipe(Effect.asVoid) : Ref.set(ownerPromptedRef, isOwner)),
-                consumeOwnerPrompted: Ref.getAndSet(ownerPromptedRef, false),
-                resetSession: Effect.all([Ref.set(rootRef, Option.none()), Ref.set(snapshotRef, Option.none()), Ref.set(touchedRef, false), Ref.set(ownerPromptedRef, false), clearSurfaced], { discard: true }),
-                hostPid,
-            };
-        }),
-    );
-}
+                ),
+            undoDream: (folder) => runAndRefresh(folder, ['--undo', folder]),
+            saveSkill: (name, text) =>
+                (name !== '' && byteLength(text) <= SKILL_LIMITS.bytes
+                    ? store
+                          .update(SKILL_CACHE_KEY, SkillCache, (current) => {
+                              const added = SkillEntry.make({ name, text });
+                              const [, kept] = Array.mapAccum(
+                                  Array.prepend(
+                                      Option.getOrElse(current, Array.empty).filter((entry) => entry.name !== name),
+                                      added,
+                                  ),
+                                  { bytes: 0, count: 0 },
+                                  (used, entry) => {
+                                      const nextBytes = used.bytes + byteLength(entry.text);
+                                      const nextCount = used.count + 1;
+                                      return nextBytes <= SKILL_LIMITS.bytes && nextCount <= SKILL_LIMITS.count ? [{ bytes: nextBytes, count: nextCount }, Option.some(entry)] : [used, Option.none()];
+                                  },
+                              );
+                              return Option.some(Array.getSomes(kept));
+                          })
+                          .pipe(Effect.ignore({ log: 'Warn', message: 'skill cache not stored' }), Effect.annotateLogs({ skill: name }))
+                    : Effect.void
+                ).pipe(Effect.asVoid),
+            getSkills: (names) =>
+                store.get(SKILL_CACHE_KEY, SkillCache).pipe(
+                    Effect.tapError((error) => Effect.logWarning('skill cache unread', error)),
+                    Effect.orElseSucceed(Option.none),
+                    Effect.map((cached) => {
+                        const wanted = new Set(names);
+                        return Record.fromEntries(Option.getOrElse(cached, Array.empty).flatMap(({ name, text }) => (wanted.has(name) ? ([[name, text]] as const) : [])));
+                    }),
+                ),
+            recordRecalls: Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
+                const wanted = new Set(stems);
+                const matched = (yield* listFiles(folder)).filter(({ stem }) => wanted.has(stem));
+                yield* Array.isReadonlyArrayNonEmpty(matched)
+                    ? Effect.all(
+                          [
+                              Ref.update(surfacedRef, (held) => ({ ...held, loaded: matched.reduce((acc, { stem, size, mtimeMs }) => HashMap.set(acc, stem, { size, mtimeMs }), held.loaded) })),
+                              store
+                                  .update(`recall:${folder}`, RecallStats, (current) => {
+                                      const base = Option.getOrElse(current, () => RecallStats.make({ total: 0, counts: {} }));
+                                      const counts = matched.reduce<Record.ReadonlyRecord<string, number>>((acc, { stem }) => Record.set(acc, stem, (acc[stem] ?? 0) + 1), base.counts);
+                                      return Option.some(RecallStats.make({ total: base.total + 1, counts }));
+                                  })
+                                  .pipe(Effect.ignore({ log: 'Warn', message: 'memory recalls not counted' })),
+                          ],
+                          { discard: true },
+                      )
+                    : Effect.void;
+            }),
+            recallStats: (folder) => store.get(`recall:${folder}`, RecallStats).pipe(Effect.map(Option.getOrElse(() => RecallStats.make({ total: 0, counts: {} })))),
+            markLoadedFile: (folder, name) =>
+                engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
+                    Effect.flatMap((target) => (target.kind === 'file' ? surfacedRef.pipe(Ref.update((held) => ({ ...held, loaded: HashMap.set(held.loaded, name.slice(0, -3), { size: target.size, mtimeMs: target.mtimeMs }) }))) : Effect.void)),
+                    Effect.ignore({ log: 'Warn', message: 'loaded memory not marked' }),
+                ),
+            canCue: surfacedRef.pipe(
+                Ref.get,
+                Effect.map(
+                    ({ loaded, cued, turn }) =>
+                        ({ file, score }: RecallCue) =>
+                            !loaded.pipe(
+                                HashMap.get(file.stem),
+                                Option.exists((seen) => sameFingerprint(seen, file)),
+                            ) &&
+                            !cued.pipe(
+                                HashMap.get(file.stem),
+                                Option.exists((prev) => sameFingerprint(prev, file) && turn - prev.turn < CUE_REELIGIBLE.turns && score < prev.score * CUE_REELIGIBLE.scoreRatio),
+                            ),
+                ),
+            ),
+            recordCues: (cues) => Ref.update(surfacedRef, (held) => ({ ...held, turn: held.turn + 1, cued: cues.reduce((acc, { file, score }) => HashMap.set(acc, file.stem, { size: file.size, mtimeMs: file.mtimeMs, turn: held.turn, score }), held.cued) })),
+            clearSurfaced,
+            registerAgent: (agentId, role) => Ref.update(activeAgents, HashMap.set(agentId, role)),
+            unregisterAgent: (agentId) => Ref.update(activeAgents, HashMap.remove(agentId)),
+            unregisterRole: (role) =>
+                Ref.update(
+                    activeAgents,
+                    HashMap.filter((held) => held !== role),
+                ),
+            agentRole: Effect.fnUntraced(function* (agentId: string) {
+                const direct = HashMap.get(yield* Ref.get(activeAgents), agentId);
+                return yield* Option.match(direct, {
+                    onSome: Effect.succeedSome,
+                    onNone: () =>
+                        inFlight.pipe(
+                            Ref.get,
+                            Effect.flatMap((running) =>
+                                HashSet.size(running) === 0
+                                    ? Effect.succeedNone
+                                    : engine.agents.pipe(
+                                          Effect.map((listed) =>
+                                              Option.flatMap(Record.get(listed, agentId), ({ type }) =>
+                                                  Match.value(type).pipe(
+                                                      Match.when(`${engine.plugin.name}:capture`, () => Option.some<AgentRole>('fork')),
+                                                      Match.when(`${engine.plugin.name}:dream`, () => Option.some<AgentRole>('dream')),
+                                                      Match.orElse(() => Option.none<AgentRole>()),
+                                                  ),
+                                              ),
+                                          ),
+                                          Effect.tap((found) => Option.map(found, (role) => Ref.update(activeAgents, HashMap.set(agentId, role))).pipe(Effect.transposeOption)),
+                                      ),
+                            ),
+                        ),
+                });
+            }),
+            withSingleFlight: <A, E, R>(role: AgentRole, effect: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E, R> =>
+                Effect.uninterruptibleMask((restore) =>
+                    Ref.modify(inFlight, (held) => (HashSet.has(held, role) ? ([false, held] as const) : ([true, HashSet.add(held, role)] as const))).pipe(
+                        Effect.flatMap((acquired) => (acquired ? restore(effect).pipe(Effect.asSome, Effect.ensuring(Ref.update(inFlight, HashSet.remove(role)))) : Effect.succeedNone)),
+                    ),
+                ),
+            isInFlight: (role) => inFlight.pipe(Ref.get, Effect.map(HashSet.has(role))),
+            markTouched: Ref.set(touchedRef, true),
+            wasTouchedThisTurn: Ref.get(touchedRef),
+            resetTurn: Ref.set(touchedRef, false),
+            recordPromptOrigin: (isOwner, isMidTurn) => (isMidTurn ? (isOwner ? ownerPromptedRef.pipe(Ref.set(true)) : Effect.void).pipe(Effect.asVoid) : Ref.set(ownerPromptedRef, isOwner)),
+            consumeOwnerPrompted: Ref.getAndSet(ownerPromptedRef, false),
+            resetSession: Effect.all([Ref.set(rootRef, Option.none()), Ref.set(snapshotRef, Option.none()), Ref.set(touchedRef, false), Ref.set(ownerPromptedRef, false), clearSurfaced], { discard: true }),
+            hostPid,
+        };
+    }),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Memories };
+export { Memories, memoriesLayer };

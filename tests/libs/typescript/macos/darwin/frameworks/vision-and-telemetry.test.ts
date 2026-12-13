@@ -103,7 +103,7 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown
         }),
     ).pipe(Effect.map((context) => Context.get(context, Recognizer)));
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(visionLayer)('Vision native image boundary', (suite) => {
     suite.effect(

@@ -10,6 +10,7 @@ import { SshError } from '#/errors';
 const maxUint64 = 0xff_ff_ff_ff_ff_ff_ff_ffn;
 const publicKeyLine = /^[a-z][a-z0-9-]+(?:@[a-z0-9.-]+)? [A-Za-z0-9+/]+={0,2}(?: [^\p{Cc}\p{Cs}\u2028\u2029\s](?:[^\p{Cc}\p{Cs}\u2028\u2029]*[^\p{Cc}\p{Cs}\u2028\u2029\s])?)?$/u;
 const printableToken = /^[^\p{Cc}\p{Cs}\u2028\u2029]+$/u;
+const isPort = Schema.is(Schema.Port);
 const digestAlgorithms = {
     sha256: Digest.sha256,
     sha512: Digest.sha512,
@@ -183,7 +184,7 @@ const SshKey = {
         },
     ) {
         const target = yield* Host.hostFromString(host).pipe(Effect.fromResult, Effect.mapError(SshError.from({ _tag: 'Protocol', detail: 'invalid host' }, host)));
-        const port = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.port), (value) => (Schema.is(Schema.Port)(value) && value > 0 ? Result.succeed(value) : Result.fail(SshError.of({ _tag: 'Protocol', detail: 'invalid port' }, host)))).pipe(Effect.fromResult);
+        const port = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.port), (value) => (isPort(value) && value > 0 ? Result.succeed(value) : Result.fail(SshError.of({ _tag: 'Protocol', detail: 'invalid port' }, host)))).pipe(Effect.fromResult);
         const timeout = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.timeout), (input) => Duration.fromInput(input).pipe(Option.filter(Duration.isPositive), Result.fromOption(SshError.from({ _tag: 'Protocol', detail: 'invalid timeout' }, host)))).pipe(Effect.fromResult);
         const seconds = pipe(timeout, Option.filter(Duration.isFinite), Option.map(flow(Duration.toSeconds, Math.ceil, Order.clamp(Order.Number)({ minimum: 1, maximum: 2_147_483_647 }))));
         const types = options?.types === undefined ? [] : Array.dedupe(options.types);

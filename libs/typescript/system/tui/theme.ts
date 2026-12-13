@@ -41,6 +41,8 @@ const SYNTAX: { readonly roles: readonly { readonly scope: ThemeTokenStyle['scop
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const decodeTerminal = Schema.decodeEffect(Terminal);
+
 const Canvas = Schema.TaggedUnion({ Terminal: { color: Color }, Painted: { terminal: Color, color: Color } });
 
 class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly canvas: (typeof Canvas)['Type']; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly syntax: Option.Option<SyntaxStyle>; readonly widthMethod: Option.Option<WidthMethod> }> {
@@ -92,7 +94,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         );
         const colors = yield* Effect.promise(() => renderer.getPalette({ size: depth === 24 ? 1 : 2 ** depth }));
         const terminal = yield* Effect.when(
-            Schema.decodeEffect(Terminal)({ depth, reported: depth === 24 ? [] : colors.palette }),
+            decodeTerminal({ depth, reported: depth === 24 ? [] : colors.palette }),
             TerminalCapabilities.TerminalCapabilities.useSync(({ canColor }) => canColor),
         ).pipe(Effect.orDie);
         const aspect = UndefinedOr.map(renderer.resolution ?? undefined, ({ width, height }) => height / renderer.height / (width / renderer.width));

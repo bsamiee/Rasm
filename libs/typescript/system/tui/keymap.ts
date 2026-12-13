@@ -44,6 +44,7 @@ const Hints = Schema.Struct({
 });
 
 class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keys: Schema.optionalKey(Schema.String), enabled: Schema.Boolean })) {}
+const decodeCommand = Schema.decodeUnknownOption(Command);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -127,7 +128,7 @@ class KeyMap extends Context.Service<
         });
 }
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const keyMapLayer = <T extends object, E extends KeymapEvent>({ keymap, typing, actions = {} }: { readonly keymap: Keymap<T, E>; readonly typing: ReactiveMatcher; readonly actions?: Partial<Record<Action, Array.NonEmptyReadonlyArray<string>>> | undefined }) =>
     Layer.effect(
@@ -149,7 +150,7 @@ const keyMapLayer = <T extends object, E extends KeymapEvent>({ keymap, typing, 
                 registry.set(KeyMap.hints, {
                     active: keymap.getActiveKeys({ includeMetadata: true, includeBindings: true }).flatMap(({ display, continues, bindingAttrs, bindings = [] }) =>
                         Option.liftPredicate(
-                            (continues ? bindings.map(({ attrs }) => attrs) : [bindingAttrs]).flatMap((attrs) => Option.toArray(Option.liftPredicate(attrs?.['desc'], Schema.is(Schema.String)))),
+                            (continues ? bindings.map(({ attrs }) => attrs) : [bindingAttrs]).flatMap((attrs) => Option.toArray(Option.liftPredicate(attrs?.['desc'], Predicate.isString))),
                             Array.isReadonlyArrayNonEmpty,
                         ).pipe(Option.match({ onNone: () => [], onSome: (labels) => [{ keys: display, label: Array.dedupe(labels).join('/'), continues }] })),
                     ),
@@ -223,7 +224,7 @@ const keyMapLayer = <T extends object, E extends KeymapEvent>({ keymap, typing, 
                     return Array.dedupeWith(
                         keymap.getCommandEntries({ visibility: 'registered', filter: { scope: holds } }).flatMap(({ command, bindings }) =>
                             Option.toArray(
-                                Schema.decodeUnknownOption(Command)({
+                                decodeCommand({
                                     ...command,
                                     id: command.name,
                                     enabled: runnable.has(command.name),

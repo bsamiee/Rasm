@@ -23,6 +23,8 @@ const CompileCommands = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeCompileCommands = Schema.encodeEffect(CompileCommands);
+
 const exitFailure = (method: 'run' | 'capture', command: string, code: number) => PlatformError.systemError({ _tag: 'Unknown', module: 'codegen', method, syscall: command, description: `exited with code ${code}` });
 
 const run = (command: string, args: readonly string[]) =>
@@ -72,7 +74,7 @@ runMain(
         const stagedDylib = path.join(scratch, dylib);
         yield* fs.makeDirectory('include', { recursive: true });
         const stagedCompileCommands = path.join(scratch, 'compile_commands.json');
-        const compileDb = yield* Schema.encodeEffect(CompileCommands)([{ directory: path.resolve('.'), file: path.resolve('sdk.cpp'), arguments: [clangxx, ...compileArgs, 'sdk.cpp'] }]);
+        const compileDb = yield* encodeCompileCommands([{ directory: path.resolve('.'), file: path.resolve('sdk.cpp'), arguments: [clangxx, ...compileArgs, 'sdk.cpp'] }]);
         yield* Effect.all([capture(binary, []).pipe(Effect.flatMap((output) => fs.writeFileString(sdkTs, output))), fs.writeFileString(stagedCompileCommands, `${compileDb}\n`), fs.copyFile(path.join(products, dylib), stagedDylib)], { concurrency: 'unbounded', discard: true });
         yield* Effect.all(
             [

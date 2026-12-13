@@ -207,10 +207,9 @@ struct Connect {
 
 impl SourcePath {
     fn of(language: Language, given: &str) -> Result<Self, DerangError> {
-        match (given.as_bytes(), language) {
-            ([b'<', .., b'>'], Language::Python) => Ok(Self::Virtual(given.to_owned())),
-            ([b'<', .., b'>'], Language::Javascript | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript) =>
-                Err(Fault::SourceName { name: given.to_owned(), language }.into()),
+        match given.as_bytes() {
+            [b'<', .., b'>'] if language == Language::Python => Ok(Self::Virtual(given.to_owned())),
+            [b'<', .., b'>'] => Err(Fault::SourceName { name: given.to_owned(), language }.into()),
             _ => Ok(Self::File(given.into())),
         }
     }
@@ -385,9 +384,9 @@ impl Core {
     }
 
     pub(crate) fn listener(&self) -> Option<Row> {
-        match (&self.adapter.transport, &self.start.target) {
-            (Transport::Tcp(address), Target::Attach(AttachTarget::Pid(_))) => Some(Row::new(["listener"]).value(address)),
-            _ => None,
+        match &self.adapter.transport {
+            Transport::Tcp(address) => matches!(self.start.target, Target::Attach(AttachTarget::Pid(_))).then(|| Row::new(["listener"]).value(address)),
+            Transport::Stdio(_) | Transport::Server { .. } => None,
         }
     }
 
@@ -460,7 +459,8 @@ impl Core {
                         _ => {}
                     }),
                     Ok(Message::Request(asked)) => {
-                        let started = asked.arguments.as_ref().filter(|_| asked.command == requests::StartDebugging::COMMAND).map(serde_path_to_error::deserialize::<_, StartDebuggingRequestArguments>);
+                        let started =
+                            asked.arguments.as_ref().filter(|_| asked.command == requests::StartDebugging::COMMAND).map(serde_path_to_error::deserialize::<_, StartDebuggingRequestArguments>);
                         let (child_request, refusal) = match started {
                             Some(Ok(request)) => (Some(request), None),
                             Some(Err(undecoded)) => (None, Some(format!("undecodable: {}", Report::new(undecoded)))),
@@ -529,9 +529,9 @@ impl Core {
             let ended = time::timeout(GRACE, work?).await.inspect_err(|_elapsed| tracing::debug!(step, "teardown step timed out")).ok()?;
             ended.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), step, "teardown step failed")).ok()
         }
-        let ends = match (ending, &self.start.target) {
-            (Ending::Terminate, _) | (Ending::Detach, Target::Launch(_)) => true,
-            (Ending::Detach, Target::Attach(_)) => false,
+        let ends = match ending {
+            Ending::Terminate => true,
+            Ending::Detach => matches!(self.start.target, Target::Launch(_)),
         };
         let (phase, debuggees) = self.read(|held| (held.phase.clone(), held.debuggees.clone()));
         let live = self.shift(|held| (!held.phase.ended()).then_some(Phase::Detached));

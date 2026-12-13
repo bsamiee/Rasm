@@ -124,15 +124,14 @@ impl Breakpoint {
     }
 
     fn name(&self) -> impl fmt::Display {
-        fmt::from_fn(|formatter| match (&self.at, &self.spec) {
-            (Some(Position { place, line, column }), _) => write!(formatter, "{place}:{line}").and_then(|()| column.map_or(Ok(()), |column| write!(formatter, ":{column}"))),
-            (
-                None,
+        fmt::from_fn(|formatter| match &self.at {
+            Some(Position { place, line, column }) => write!(formatter, "{place}:{line}").and_then(|()| column.map_or(Ok(()), |column| write!(formatter, ":{column}"))),
+            None => formatter.write_str(match &self.spec {
                 BreakpointSpec::Number { source: BreakpointSource { file: name, .. }, .. }
                 | BreakpointSpec::Statement { source: BreakpointSource { file: name, .. }, .. }
                 | BreakpointSpec::Function { function: name, .. }
-                | BreakpointSpec::Data { watch: name, .. },
-            ) => formatter.write_str(name),
+                | BreakpointSpec::Data { watch: name, .. } => name,
+            }),
         })
     }
 

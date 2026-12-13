@@ -89,7 +89,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/frameworks/keyc
 
 const scalar = (held: Value | undefined) => Option.map(Option.liftPredicate(held, Predicate.or(Predicate.isString, Predicate.isNumber)), String);
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const keychainLayer = Layer.effect(Keychain, Keychain.make).pipe(Layer.provide([coreFoundationLayer, ffiLayer]));
 

@@ -128,7 +128,7 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
     static readonly charsets = { ascii: { LC_ALL: 'C' }, utf8: { LC_ALL: 'C.UTF-8' } } as const;
 }
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const oracleLayer = Oracle.make.pipe(Layer.effect(Oracle), Layer.provideMerge(layer));
 

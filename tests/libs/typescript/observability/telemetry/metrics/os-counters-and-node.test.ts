@@ -37,7 +37,7 @@ const meter = (selected: NonNullable<Parameters<typeof NodeTelemetry.layer>[0]['
     return { telemetry, collect };
 };
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('linuxCountersLayer', () => {
     it.effect('reads RX and TX columns independently and discards malformed interface rows', () =>

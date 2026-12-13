@@ -15,7 +15,7 @@ const RECORDS = Array.make(100, 1000);
 const FRAMES = Array.make({ width: 480, height: 270 }, { width: 1920, height: 1080 });
 const LANGUAGES = [new Intl.Locale('en-US')];
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/darwin', () => {
     it('unified log writes through darwin_unified_log_write', ({ bench }) =>

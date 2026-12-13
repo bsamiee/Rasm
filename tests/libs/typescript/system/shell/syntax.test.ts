@@ -11,7 +11,7 @@ import { Oracle } from '#/oracle';
 
 const Hosted = Schema.fromJsonString(Schema.Struct({ reached: Schema.Array(Schema.String), left: Schema.Array(Schema.String), syntax: Schema.Unknown }));
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(dialectsLayer, { excludeTestServices: true })('syntax', (suite) => {
     suite.effect.each([

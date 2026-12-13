@@ -63,7 +63,7 @@ class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/dialects', 
     });
 }
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const dialectsLayer = Dialects.make.pipe(Layer.effect(Dialects), Layer.provideMerge(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(oracleLayer))));
 

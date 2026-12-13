@@ -6,7 +6,7 @@ import type { TestProject } from 'vitest/node';
 import { Dialects } from '#/dialects';
 import { oracleLayer } from '#/oracle';
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const setup = async (project: TestProject) => {
     const scope = Scope.makeUnsafe();

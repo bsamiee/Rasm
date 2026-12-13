@@ -96,7 +96,8 @@ const Failure = Schema.Struct({
     }),
 });
 
-const Json = Schema.fromJsonString(Schema.Unknown);
+const decodeVisionReply = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const isFailure = Schema.is(Failure);
 
 const DocumentSuccess = Schema.Struct({ documents: Schema.Array(DocumentContainer) });
 const TextSuccess = Schema.Array(Line);
@@ -171,9 +172,9 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                         Match.when(darwin_vision_status_failed, () => Effect.fail(invalid('could not encode recognition result or error'))),
                         Match.orElse((value) => Effect.fail(invalid(`invalid recognition status ${value}`))),
                     );
-                    const parsed = yield* Schema.decodeEffect(Json)(text).pipe(Effect.mapError((cause) => invalid(cause.message, cause)));
+                    const parsed = yield* decodeVisionReply(text).pipe(Effect.mapError((cause) => invalid(cause.message, cause)));
                     return yield* Match.value(parsed).pipe(
-                        Match.when(Schema.is(Failure), ({ $error }) =>
+                        Match.when(isFailure, ({ $error }) =>
                             Effect.fail(
                                 Match.value($error.reason).pipe(
                                     Match.when('unsupported', () => PlatformError.badArgument({ module: MODULE, method, description: $error.message, cause: $error })),
@@ -200,7 +201,7 @@ class Vision extends Context.Service<Vision>()(MODULE, {
     }),
 }) {}
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const visionLayer = Layer.effect(Vision, Vision.make).pipe(Layer.provide([coreFoundationLayer, notificationsLayer, ffiLayer, SecureRandom.layerWebCrypto]));
 

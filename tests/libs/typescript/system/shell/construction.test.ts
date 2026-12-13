@@ -24,7 +24,7 @@ const heredocs = [
     { opening: "<<$'EOF'", closing: 'EOF', build: (script: Template, held: string) => script`rec <<$'EOF'\n<${held}>\nEOF\n` },
 ] as const;
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(dialectsLayer, { excludeTestServices: true })('construction', (suite) => {
     Struct.keys(Oracle.charsets).forEach((charset) => {

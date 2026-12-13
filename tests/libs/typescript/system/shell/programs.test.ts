@@ -28,7 +28,7 @@ const withCarapace = Effect.fnUntraced(function* (stand: Option.Option<string>) 
     return { shell, calls };
 });
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(dialectsLayer, { excludeTestServices: true })('programs', (suite) => {
     suite.effect.each([

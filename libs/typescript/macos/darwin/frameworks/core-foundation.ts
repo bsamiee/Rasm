@@ -224,7 +224,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
     }),
 }) {}
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const coreFoundationLayer = Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(ffiLayer));
 

@@ -411,11 +411,7 @@ impl Environment {
                     }
                     (None, Some(environment)) => {
                         let environment = Utf8PathBuf::try_from(Path::new(environment).to_owned()).map_err(FromPathBufError::into_io_error)?;
-                        let installation = if environment.is_relative() {
-                            Utf8PathBuf::from(Invocation::new("uv", ["workspace", "dir"]).run(self).await?).join(environment)
-                        } else {
-                            environment
-                        };
+                        let installation = if environment.is_relative() { Utf8PathBuf::from(Invocation::new("uv", ["workspace", "dir"]).run(self).await?).join(environment) } else { environment };
                         vec![Cow::Owned(installation.into_string())]
                     }
                     (None, None) => Vec::new(),

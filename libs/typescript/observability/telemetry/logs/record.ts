@@ -13,7 +13,7 @@ const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const SourceOrigin = Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int });
+const decodeOrigin = Schema.decodeUnknownOption(Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ const resolveStack = (stack: string) =>
         Option.map((lookup) =>
             stack.replaceAll(STACK_FRAME, (location, file: string, line: string, column: string) =>
                 Option.liftThrowable(() => lookup(file)?.findOrigin(Number(line), Number(column)))().pipe(
-                    Option.flatMap(Schema.decodeUnknownOption(SourceOrigin)),
+                    Option.flatMap(decodeOrigin),
                     Option.map(({ fileName, lineNumber, columnNumber }) => `${fileName}:${lineNumber}:${columnNumber}`),
                     Option.getOrElse(Function.constant(location)),
                 ),

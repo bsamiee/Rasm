@@ -34,8 +34,8 @@ const Command: Schema.Codec<Usage, unknown> = Schema.Struct({
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
-const Listing = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.Struct({ group: Schema.String }))));
-const Export = Schema.fromJsonString(Command);
+const decodeListing = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.Struct({ group: Schema.String })))));
+const decodeExport = Schema.decodeEffect(Schema.fromJsonString(Command));
 
 class Carapace extends Schema.Opaque<Carapace>()(
     Schema.Struct({
@@ -47,7 +47,7 @@ class Carapace extends Schema.Opaque<Carapace>()(
     static readonly #run = (...args: readonly string[]) => Effect.map(run(['carapace', ...args]), Struct.get('stdout'));
 
     static readonly release = Effect.gen(function* () {
-        const [version, completers] = yield* Effect.all([Carapace.#run('--version'), Effect.flatMap(Carapace.#run('--list'), Schema.decodeEffect(Listing))]);
+        const [version, completers] = yield* Effect.all([Carapace.#run('--version'), Effect.flatMap(Carapace.#run('--list'), decodeListing)]);
         return {
             version: version.trim(),
             groups: pipe(Record.values(completers).flatMap(Array.map(Struct.get('group'))), Array.dedupe, Array.sort(Order.String)),
@@ -60,7 +60,7 @@ class Carapace extends Schema.Opaque<Carapace>()(
     );
 
     static readonly describe = (program: string) =>
-        Carapace.#run(program, 'export').pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(Schema.decodeEffect(Export)), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']))));
+        Carapace.#run(program, 'export').pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

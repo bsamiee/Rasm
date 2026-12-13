@@ -5,7 +5,7 @@ import { Format } from '@rasm/format/format';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, On, SessionMessage, ToolCallResult } from 'claude-code';
-import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Filter, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ class Run extends Schema.Opaque<Run>()(
         limit: Schema.DurationFromString.annotate({ description: 'Time the run ends after, as "90 minutes"' }),
     }),
 ) {}
-const Prompt = Schema.fromJsonString(Run);
+const encodePrompt = Schema.encodeEffect(Schema.fromJsonString(Run));
 const Fields = Schema.Record(Schema.String, Schema.Json);
 const FieldsJson = Schema.fromJsonString(Fields);
 
@@ -49,8 +49,15 @@ class Started extends Schema.Class<Started, { readonly brand: unique symbol }>('
     command: Command,
     start: Schema.DateTimeUtcFromMillis,
 }) {
-    static readonly json = Schema.fromJsonString(Started);
 }
+
+const StartedJson = Schema.fromJsonString(Started);
+const decodeStarted = Schema.decodeEffect(StartedJson);
+const encodeStarted = Schema.encodeEffect(StartedJson);
+const decodeLaunched = Schema.decodeUnknownOption(Engine.Launched);
+const decodeFields = Schema.decodeEffect(FieldsJson);
+const readFields = Schema.decodeOption(FieldsJson);
+const isFields = Schema.is(Fields);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -62,32 +69,7 @@ class Runner extends Context.Service<
         readonly agent: string;
         readonly runner: (agent: Option.Option<string>) => Effect.Effect<Option.Option<string>>;
     }
->()('@rasm/delegate/hooks/register/Runner') {
-    static readonly layer = Layer.effect(
-        Runner,
-        Effect.gen(function* () {
-            const [engine, path, data] = yield* Effect.all([Engine, Path.Path, Config.String('CLAUDE_PLUGIN_DATA')]);
-            const { tool, agent } = yield* Option.all({ tool: Record.get(engine.plugin.tools, 'run'), agent: Record.get(engine.plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
-            const types = yield* Cache.makeWith((id: string) => engine.agents.pipe(Effect.orElseSucceed(Record.empty), Effect.map(Record.get(id))), {
-                capacity: Number.POSITIVE_INFINITY,
-                timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero),
-            });
-            return {
-                runs: path.join(data, 'runs'),
-                tool,
-                agent,
-                runner: (loop: Option.Option<string>) =>
-                    loop.pipe(
-                        Option.map((id) => Cache.get(types, id)),
-                        Effect.transposeOption,
-                        Effect.map(Option.flatten),
-                        Effect.map(Option.filter(({ type }) => type === agent)),
-                        Effect.map(Option.map(Struct.get('id'))),
-                    ),
-            };
-        }),
-    );
-}
+>()('@rasm/delegate/hooks/register/Runner') }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -108,8 +90,8 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
         { reason: 'program named at run time', holds: top.some(({ name }) => Option.isNone(name)) },
     ].flatMap(({ reason, holds }) => (holds ? [reason] : []));
     const files = Array.dedupe(top.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))].flatMap(({ text }) => text.pipe(Option.map(opened.path.resolve), Option.toArray))));
-    const invoked = Option.flatMap(Array.head(top), (invocation) => Option.map(invocation.name, (program) => Command.make({ program, words: Array.getSomes(Array.drop(invocation.words, 1).map(Struct.get('text'))) })));
-    return { script, exec: opened.exec, cwd, refused, files, command: Option.filter(invoked, () => Array.isReadonlyArrayEmpty(refused)) };
+    const invoked = Option.flatMap(Array.head(top), (invocation) => Option.map(invocation.name, (program) => Command.make({ program, words: Array.filterMap(Array.drop(invocation.words, 1), Filter.fromPredicateOption(Struct.get('text'))) })));
+    return { script, exec: opened.exec, cwd, refused, files, command: Array.isReadonlyArrayEmpty(refused) ? invoked : Option.none() };
 });
 const sample = Effect.fnUntraced(function* (pid: number) {
     const tree = yield* ProcessTree.read;
@@ -122,14 +104,37 @@ const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): 
         Match.value(value).pipe(
             Match.when(Match.string, (text) => [`${key} ${ANSWER.token.exec(text)?.groups?.['word'] ?? FORMAT.count(text.length, { one: 'char', other: 'chars' })}`]),
             Match.when(globalThis.Array.isArray, (items) => [`${key} ${FORMAT.count(items.length, { one: 'item', other: 'items' })}`]),
-            Match.when(Schema.is(Fields), (inner) => (outer ? describe(inner, false).map((field) => `${key}.${field}`) : [`${key} ${FORMAT.count(Record.size(inner), { one: 'key', other: 'keys' })}`])),
+            Match.when(isFields, (inner) => (outer ? describe(inner, false).map((field) => `${key}.${field}`) : [`${key} ${FORMAT.count(Record.size(inner), { one: 'key', other: 'keys' })}`])),
             Match.orElse((scalar) => [`${key} ${String(scalar)}`]),
         ),
     ).flat();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layer = Runner.layer.pipe(Layer.provideMerge(bashLayer));
+const layer = Layer.effect(
+    Runner,
+    Effect.gen(function* () {
+        const [engine, path, data] = yield* Effect.all([Engine, Path.Path, Config.String('CLAUDE_PLUGIN_DATA')]);
+        const { tool, agent } = yield* Option.all({ tool: Record.get(engine.plugin.tools, 'run'), agent: Record.get(engine.plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
+        const types = yield* Cache.makeWith((id: string) => engine.agents.pipe(Effect.orElseSucceed(Record.empty), Effect.map(Record.get(id))), {
+            capacity: Number.POSITIVE_INFINITY,
+            timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero),
+        });
+        return {
+            runs: path.join(data, 'runs'),
+            tool,
+            agent,
+            runner: (loop: Option.Option<string>) =>
+                loop.pipe(
+                    Option.map((id) => Cache.get(types, id)),
+                    Effect.transposeOption,
+                    Effect.map(Option.flatten),
+                    Effect.map(Option.filter(({ type }) => type === agent)),
+                    Effect.map(Option.map(Struct.get('id'))),
+                ),
+        };
+    }),
+).pipe(Layer.provideMerge(bashLayer));
 
 function register(on: On) {
     mount(on, {
@@ -146,7 +151,7 @@ function register(on: On) {
                                 const messages: readonly SessionMessage[] = yield* engine.messages({ agent });
                                 return next.reply(
                                     e.index === 0
-                                        ? { answer: '', toolUses: [{ name: tool, input: yield* Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')).pipe(Effect.flatMap(({ text }) => Schema.decodeEffect(FieldsJson)(text))) }] }
+                                        ? { answer: '', toolUses: [{ name: tool, input: yield* Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')).pipe(Effect.flatMap(({ text }) => decodeFields(text))) }] }
                                         : {
                                               answer: Array.findLast(messages.flatMap(Struct.get('toolUses')), (use) => use.tool === tool).pipe(
                                                   Option.flatMapNullishOr(Struct.get('text')),
@@ -165,12 +170,11 @@ function register(on: On) {
                         ? Effect.gen(function* () {
                               const [fs, path, now] = yield* Effect.all([FileSystem.FileSystem, Path.Path, DateTime.now]);
                               const record = path.join(runs, `${e.agentId}.json`);
-                              const held = yield* fs.readFileString(record).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Started.json)), Effect.option);
+                              const held = yield* fs.readFileString(record).pipe(Effect.flatMap(decodeStarted), Effect.option);
                               yield* fs.remove(record, { force: true });
-                              return yield* held.pipe(
-                                  Option.filter(() => e.status === 'stopped' && e.text === ''),
-                                  Option.match({ onNone: () => next(e), onSome: ({ command, pid, start }) => Effect.succeed<AgentReportResult>({ text: `${command.label} stopped after ${start.pipe(DateTime.distance(now), Duration.format)}, pid ${pid}` }) }),
-                              );
+                              return yield* e.status === 'stopped' && e.text === ''
+                                  ? Option.match(held, { onNone: () => next(e), onSome: ({ command, pid, start }) => Effect.succeed<AgentReportResult>({ text: `${command.label} stopped after ${start.pipe(DateTime.distance(now), Duration.format)}, pid ${pid}` }) })
+                                  : next(e);
                           })
                         : next(e),
                 ),
@@ -185,13 +189,13 @@ function register(on: On) {
                     const [engine, { runner, agent, runs }] = yield* Effect.all([Engine, Runner]);
                     return yield* Option.match(yield* runner(Option.fromUndefinedOr(e.agentId)), {
                         onNone: Effect.fnUntraced(function* () {
-                            const [{ command, refused }, prompt] = yield* Effect.all([read(input.command, Option.fromUndefinedOr(e.agentId)), Schema.encodeEffect(Prompt)(input)]);
+                            const [{ command, refused }, prompt] = yield* Effect.all([read(input.command, Option.fromUndefinedOr(e.agentId)), encodePrompt(input)]);
                             return yield* Option.match(command, {
                                 onNone: () => Effect.succeed<ToolCallResult>({ deny: `run refuses the command: ${FORMAT.list(refused)}` }),
                                 onSome: Effect.fnUntraced(function* ({ label }) {
                                     const [answer, limits, agents] = yield* Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: agent, prompt, description: input.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
                                     const running = `${FORMAT.number(Record.size(Record.filter(agents, ({ status }) => status === 'running')))} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
-                                    return Option.match(Schema.decodeUnknownOption(Engine.Launched)(answer), {
+                                    return Option.match(decodeLaunched(answer), {
                                         onNone: () => ({ deny: `run started no agent for ${label}: ${answer.deny ?? answer.text ?? 'the Agent tool answered no agent id'}, ${running}` }),
                                         onSome: ({ result }) => ({ result: `started ${label} as agent ${result.agentId}, ${running}` }),
                                     });
@@ -204,7 +208,7 @@ function register(on: On) {
                             const command = yield* Effect.fromOption(parsed.command);
                             const start = yield* DateTime.now;
                             const child = yield* parsed.exec(parsed.script);
-                            yield* Effect.flatMap(Schema.encodeEffect(Started.json)(Started.make({ pid: child.pid, command, start })), (text) => fs.writeFileString(path.join(runs, `${id}.json`), text));
+                            yield* Effect.flatMap(encodeStarted(Started.make({ pid: child.pid, command, start })), (text) => fs.writeFileString(path.join(runs, `${id}.json`), text));
                             yield* child.stdout.pipe(Stream.runDrain, Effect.forkScoped);
                             const tail = yield* child.stderr.pipe(
                                 Stream.decodeText,
@@ -244,7 +248,7 @@ function register(on: On) {
                                             const relative = path.relative(parsed.cwd, file);
                                             const facts = yield* ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes)
                                                 ? Effect.map(fs.readFileString(file), (text) =>
-                                                      Match.value({ held: Option.getOrUndefined(Schema.decodeOption(FieldsJson)(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
+                                                      Match.value({ held: Option.getOrUndefined(readFields(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
                                                           Match.when({ held: Match.defined }, ({ held }) => [describe(held, true)].filter(Array.isReadonlyArrayNonEmpty).map((fields) => `fields ${FORMAT.list(fields)}`)),
                                                           Match.when({ word: Match.string }, ({ word }) => [`text ${word}`]),
                                                           Match.orElse(() => [text.split('\n').filter((line) => line.trim() !== '')].filter(Array.isReadonlyArrayNonEmpty).map((counted) => FORMAT.count(counted.length, { one: 'line', other: 'lines' }))),

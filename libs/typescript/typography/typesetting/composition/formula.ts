@@ -276,14 +276,7 @@ const limits = (scope: Scope, base: Element, scripts: Record<keyof typeof SIDES,
     const target = Option.some<Stretch>({ axis: 'horizontal', size: largest(candidates.filter((laid) => !stretchable(laid, 'horizontal')).map(Struct.get('width'))) });
     const body = Option.isNone(scope.stretch) && stretchable(first, 'horizontal') ? nucleus(target) : first;
     const italic = Option.exists(body.operator, Struct.get('largeop')) ? body.italic : 0;
-    const kind = Option.flatMap(
-        body.operator,
-        Match.type<Operator>().pipe(
-            Match.when({ largeop: true }, () => 'largeop' as const),
-            Match.when({ stretchy: true, axis: 'horizontal' }, () => 'stretchy' as const),
-            Match.option,
-        ),
-    );
+    const kind = Option.flatMap(body.operator, limitKind);
     const placed = Array.prepend(
         Array.getSomes(
             Record.collect(loose, (key, script) =>
@@ -502,6 +495,12 @@ const lay = (element: Element, scope: Scope): Laid =>
             );
         },
     });
+
+const limitKind = Match.type<Operator>().pipe(
+    Match.when({ largeop: true }, () => 'largeop' as const),
+    Match.when({ stretchy: true, axis: 'horizontal' }, () => 'stretchy' as const),
+    Match.option,
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

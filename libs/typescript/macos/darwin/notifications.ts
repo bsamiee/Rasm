@@ -116,7 +116,7 @@ class Notifications extends Context.Service<Notifications>()('@rasm/darwin/notif
     }),
 }) {}
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const notificationsLayer = Layer.effect(Notifications, Notifications.make).pipe(Layer.provide(ffiLayer));
 

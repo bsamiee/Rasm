@@ -31,9 +31,11 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeTerminal = Schema.decodeEffect(Terminal);
+
 const themed = ({ theme, depth, colors }: Session) =>
     Option.fromUndefinedOr(depth).pipe(
-        Option.map((bits) => Schema.decodeEffect(Terminal)({ depth: bits })),
+        Option.map((bits) => decodeTerminal({ depth: bits })),
         Effect.transposeOption,
         Effect.flatMap((terminal) => Effect.fromResult(Theme.of({ ...theme, colors, terminal }))),
         Effect.orDie,
@@ -81,7 +83,7 @@ const stage = Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: 
     };
 });
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const TuiHarness = {
     mount: Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never>(

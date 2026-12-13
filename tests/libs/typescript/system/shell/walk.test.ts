@@ -35,7 +35,7 @@ const rec = Layer.effect(
     }),
 );
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(dialectsLayer, { excludeTestServices: true })('walk', (suite) => {
     suite.effect.each([

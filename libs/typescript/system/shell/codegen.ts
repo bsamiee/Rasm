@@ -8,7 +8,7 @@ import { Carapace } from '#/programs/carapace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Programs = Schema.fromJsonString(Carapace.fields.programs);
+const encodePrograms = Schema.encodeEffect(Schema.fromJsonString(Carapace.fields.programs));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const main = Effect.gen(function* () {
             return yield* Option.match(yield* Carapace.describe(name), {
                 onNone: () => Effect.succeed(Result.failVoid),
                 onSome: Effect.fnUntraced(function* (usage) {
-                    const text = yield* Effect.orDie(Schema.encodeEffect(Programs)({ [name]: usage }));
+                    const text = yield* Effect.orDie(encodePrograms({ [name]: usage }));
                     return Result.succeed({ name, usage, bytes: ByteSize.bytes(Buffer.byteLength(text)) });
                 }),
             });
@@ -39,7 +39,7 @@ const main = Effect.gen(function* () {
         return [next, { file: `chunk${next.chunk}`, name, usage }];
     });
     const chunks = yield* Effect.forEach(Record.toEntries(Array.groupBy(placed, Struct.get('file'))), ([file, held]) =>
-        Effect.orDie(Schema.encodeEffect(Programs)(Record.fromIterableWith(held, ({ name, usage }) => [name, usage]))).pipe(Effect.map((text) => ({ file, text }))),
+        Effect.orDie(encodePrograms(Record.fromIterableWith(held, ({ name, usage }) => [name, usage]))).pipe(Effect.map((text) => ({ file, text }))),
     );
     const manifest = [
         ...chunks.map(({ file }) => `import ${file} from ${Codegen.literal(`#/programs/catalog/${file}.json`)} with { type: 'json' };`),

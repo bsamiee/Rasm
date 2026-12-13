@@ -34,6 +34,8 @@ class ApplicationCatalog extends Context.Service<ApplicationCatalog, Effect.Succ
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeLocation = Schema.decodeOption(Location);
+
 const hrefOf = (row: Pick<Installation, 'url'>) => row.url.href;
 const indexByBundle = Function.memoize((rows: readonly Application[]) => Record.fromIterableBy(rows, hrefOf));
 const sameBundle = Equivalence.mapInput(Equivalence.String, hrefOf);
@@ -111,7 +113,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
         const [snapshot, installed, instances] = yield* Effect.all([SubscriptionRef.get(state), installations, SubscriptionRef.get(server.running)]);
         const rows = currentEntries(snapshot);
         const listed = indexByBundle(rows);
-        return yield* Schema.decodeOption(Location)(given).pipe(
+        return yield* decodeLocation(given).pipe(
             Option.filter(({ protocol }) => protocol === 'file:'),
             Option.match({
                 onNone: Effect.fnUntraced(function* () {
@@ -155,7 +157,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
     };
 });
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const applicationCatalogLayer = <E extends Error, R>(lister: Lister<E, R>) => Layer.effect(ApplicationCatalog, make(lister));
 

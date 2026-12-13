@@ -7,7 +7,7 @@ import { Ffi, ffiLayer } from '#/ffi';
 import { Processes, processesLayer } from '#/processes';
 import { sdk } from '#/sdk';
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const KernelStatistics = Effect.gen(function* () {
     const [{ ffi, functions, symbols, checkErrno, checkMach }, processes] = yield* Effect.all([Ffi, Processes]);

@@ -25,11 +25,11 @@ const CANVAS = Array.append(TOOLBAR, ['region' satisfies Control['kind'], 'canva
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const LocatorPath = Schema.Struct({ key: Schema.Struct({ identifier: Schema.Struct({ value: Schema.String }) }), role: Schema.String }).pipe(
+const encodePath = Schema.encodeSync(Schema.Struct({ key: Schema.Struct({ identifier: Schema.Struct({ value: Schema.String }) }), role: Schema.String }).pipe(
     Schema.decodeTo(Schema.Tuple([Schema.String, Schema.String]), SchemaTransformation.transform({ decode: ({ role, key }) => [role, key.identifier.value] as const, encode: ([role, value]) => ({ key: { identifier: { value } }, role }) })),
     Schema.NonEmptyArray,
     Schema.fromJsonString,
-);
+));
 class Control extends Schema.Opaque<Control>()(
     Element.cases.control.mapFields((fields) => ({
         ...Struct.omit(fields, ['_tag', 'ref', 'positional', 'alternate', 'disclosedBy', 'children']),
@@ -40,6 +40,7 @@ class Control extends Schema.Opaque<Control>()(
 ) {}
 class Container extends Schema.Opaque<Container>()(Element.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: LocatorPath, parent: Schema.optionalKey(LocatorPath), controls: Schema.Array(Control) }))) {}
 class Pointer extends Schema.Opaque<Pointer>()(Element.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']))) {}
+const encodePointer = Schema.encodeSync(Pointer);
 const Operation = Schema.TaggedUnion({
     pointer: { locator: LocatorPath, input: Action.PointerInput.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
     press: { locator: LocatorPath, to: Schema.optionalKey(Element.Value) },
@@ -72,7 +73,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     );
     static readonly serve = <E = never, R = never, EP extends Error = never, RP = never>({ describe, operate, pointer = Stream.empty }: Omit<Source<E, R, EP, RP>, 'roots'>) => ({
         handlers: InterfaceDescription.Rpcs.toLayer({ describe: flow(describe, Effect.mapError(AutomationError.normalize)), operate: flow(operate, Effect.mapError(AutomationError.normalize)) }),
-        pointer: Stream.map(pointer, (held) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(Schema.encodeSync(Pointer)(held)) })),
+        pointer: Stream.map(pointer, (held) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(encodePointer(held)) })),
     });
 
     // --- [SOURCES]
@@ -246,7 +247,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         });
     static readonly compose = Effect.fnUntraced(function* <E, R>(tree: typeof Element.InterfaceTree.Type, { containers, pointer }: InterfaceDescription, intern: (locators: readonly (typeof Element.Locator.Type)[]) => Effect.Effect<readonly (typeof Element.Ref.Type)[], E, R>) {
         const paths = Array.dedupe([...locators(containers), ...Array.flatMapNullishOr(containers, Struct.get('parent')), ...Array.flatMapNullishOr(Array.flatMap(containers, Struct.get('controls')), Struct.get('opens'))]);
-        const texts = Array.map(paths, (path) => Schema.encodeSync(LocatorPath)(path));
+        const texts = Array.map(paths, encodePath);
         const refs = yield* intern(texts).pipe(
             Effect.filterOrFail(
                 (held) => held.length >= paths.length,

@@ -17,7 +17,7 @@ type Options = Pick<OpenTuiHost.MakeHostOptions, 'renderables' | 'clipboard'> & 
 
 type RunOptions<V extends View.Elements, RF, Events> = OpenTuiHost.MountOptions<V, RF, Events> & Pick<Options, 'actions'> & { readonly theme?: NonNullable<Parameters<typeof Theme.detect>[1]> | undefined };
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const TuiHost = {
     layer: <E, R>(renderer: CliRenderer, theme: Effect.Effect<Theme, E, R>, { actions, ...options }: Options = {}) =>

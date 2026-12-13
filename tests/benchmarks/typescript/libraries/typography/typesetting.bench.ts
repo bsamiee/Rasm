@@ -4,7 +4,7 @@ import { Line } from '@rasm/typography/composition/line';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Face } from '@rasm/typography/font/face';
 import { FontStack } from '@rasm/typography/font/stack';
-import { Subset } from '@rasm/typography/font/subset';
+import { Subset, subsetLayer } from '@rasm/typography/font/subset';
 import { Variations } from '@rasm/typography/font/variations';
 import { OpticalKerning } from '@rasm/typography/kerning/optical';
 import { Outline } from '@rasm/typography/shaping/outline';
@@ -178,7 +178,7 @@ describe('@rasm/typography', () => {
         Effect.gen(function* () {
             const data = yield* TypographyCorpus.read();
             const fonts = yield* TypographyCorpus.open(data);
-            const context = yield* Layer.build(Subset.layer);
+            const context = yield* Layer.build(subsetLayer);
             const runSync = Effect.runSyncWith(context);
             const style = CharacterStyle.make({ size: 12, weight: 600 });
             const faces = MutableRef.make(yield* freshFaces);

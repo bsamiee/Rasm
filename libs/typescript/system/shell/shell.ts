@@ -14,13 +14,17 @@ import { Editor } from '#/syntax/editor';
 import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
 
+// --- [MODELS] ---------------------------------------------------------------------------
+
+const decodeUsage = Schema.decodeUnknownEffect(Usage);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
     make: Effect.fnUntraced(function* (facts: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[] }) {
         const [fs, spawner] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
         const named = pipe(
-            (yield* Effect.forEach([...signatures, ...(facts.programs ?? [])], (row) => Schema.decodeEffect(Usage)(row))).flatMap((row) => Array.cartesian([row.name, ...row.aliases], [row])),
+            (yield* Effect.forEach([...signatures, ...(facts.programs ?? [])], decodeUsage)).flatMap((row) => Array.cartesian([row.name, ...row.aliases], [row])),
             Array.groupBy(Tuple.get(0)),
             Record.map(flow(Array.map(Tuple.get(1)), (group) => group.reduce(merging.combine))),
         );
@@ -33,7 +37,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                         onNone: () =>
                             Record.get(manifest.programs, program).pipe(
                                 Option.flatMap((chunk) => Record.get(manifest.chunks[chunk], program)),
-                                Option.map(Schema.decodeUnknownEffect(Usage)),
+                                Option.map(decodeUsage),
                                 Effect.transposeOption,
                                 Effect.orDie,
                             ),

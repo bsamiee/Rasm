@@ -45,7 +45,7 @@ const CONFIG_DIAG_LEVELS: Record.ReadonlyRecord<string, DiagLogLevel> = { trace:
 const Token = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
 const LogTarget = Token.pipe(Schema.decodeTo(Schema.Literals(['file', 'stderr'])));
 const Level = Token.pipe(Schema.decodeTo(Schema.Literals(['all', 'trace', 'debug', 'info', 'notice', 'warn', 'warning', 'error', 'fatal', 'critical', 'none']).transform(['All', 'Trace', 'Debug', 'Info', 'Info', 'Warn', 'Warn', 'Error', 'Fatal', 'Fatal', 'None'])));
-const ConfigAttributeValue = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.String.pipe(Schema.Array, Schema.mutable), Schema.Finite.pipe(Schema.Array, Schema.mutable), Schema.Boolean.pipe(Schema.Array, Schema.mutable)]);
+const decodeAttribute = Schema.decodeResult(Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.String.pipe(Schema.Array, Schema.mutable), Schema.Finite.pipe(Schema.Array, Schema.mutable), Schema.Boolean.pipe(Schema.Array, Schema.mutable)]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -322,7 +322,7 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
                                             const existing = new Set((mergeResourceAttributesConfig(model.resource?.attributes ?? undefined, model.resource?.attributes_list) ?? []).filter(({ value }) => value !== null).map(Struct.get('name')));
                                             const additions = Record.collect(
                                                 Record.filterMap(Resource.configToAttributes(options.resource), (raw, name) =>
-                                                    existing.has(name) ? Result.failVoid : Result.mapError(Schema.decodeResult(ConfigAttributeValue)(globalThis.Array.isArray(raw) ? raw.filter(Predicate.isNotNullish) : raw), Function.constVoid),
+                                                    existing.has(name) ? Result.failVoid : Result.mapError(decodeAttribute(globalThis.Array.isArray(raw) ? raw.filter(Predicate.isNotNullish) : raw), Function.constVoid),
                                                 ),
                                                 (name, value) => ({ name, value }),
                                             );

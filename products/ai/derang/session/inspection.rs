@@ -365,10 +365,7 @@ pub(super) fn locals(scopes: &[Scope]) -> Vec<&Scope> {
 
 pub(super) fn variable(label: &str, position: usize, value: &Variable, whole: Option<&Evaluate>) -> Row {
     const WIDTH: usize = 400;
-    let name = match value.name.as_str() {
-        "" => Either::Left(format!("<{position}>")),
-        named => Either::Right(named),
-    };
+    let name = if value.name.is_empty() { Either::Left(format!("<{position}>")) } else { Either::Right(value.name.as_str()) };
     let length = value.value.chars().count();
     let cut = (length > WIDTH).then(|| format!("cut at {WIDTH} of {length} characters"));
     let call = cut.as_ref().and(whole).zip(value.evaluate_name.as_deref()).map(|(whole, expression)| whole.call(expression));

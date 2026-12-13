@@ -30,7 +30,7 @@ import { makeScriptRunner } from '#/script-runner';
 
 const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 Effect.gen(function* () {
     const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Launchd;

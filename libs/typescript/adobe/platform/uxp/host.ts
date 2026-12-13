@@ -70,7 +70,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
             Effect.sync(() =>
                 Reflect.set(Error, 'prepareStackTrace', (error: Error, frames: readonly (NodeJS.CallSite & { readonly toString: () => string })[]) => {
                     lines.set(error, frames.find((frame) => frame.getScriptNameOrSourceURL() === url)?.getLineNumber() ?? undefined);
-                    return Schema.is(HostObject.Callable)(previous) ? previous(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
+                    return Predicate.isFunction(previous) ? previous(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
                 }),
             ),
             Function.constant(Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', previous))),

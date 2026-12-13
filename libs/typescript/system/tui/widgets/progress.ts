@@ -30,6 +30,8 @@ const Message = UiSchema.TaggedEnum({ Sampled: { sample: Sample }, Ended: { exit
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeSample = Schema.decodeEffect(Sample);
+
 const phase = ({ sample, exit }: { readonly sample: Option.Option<(typeof Sample)['Type']>; readonly exit: Option.Option<(typeof Outcome)['Type']> }) => {
     const ratio = Option.flatMap(sample, Sample.match({ Determinate: ({ value, max }) => Option.some(Number.clamp(value / max, { minimum: 0, maximum: 1 })), Indeterminate: () => Option.none() }));
     const valueText = Option.flatMap(sample, ({ valueText: text }) => Option.fromUndefinedOr(text));
@@ -54,7 +56,7 @@ const phase = ({ sample, exit }: { readonly sample: Option.Option<(typeof Sample
     });
 };
 
-const host = (node: BoxRenderable) => Option.filter(Option.some<unknown>(node.ctx), Schema.is(Schema.instanceOf(CliRenderer)));
+const host = (node: BoxRenderable) => Option.filter(Option.some<unknown>(node.ctx), (context) => context instanceof CliRenderer);
 
 const Report = Mount.make('@rasm/tui/Progress/Record', { args: { record: ProgramRecord, label: Schema.optional(Schema.String), sample: Schema.Option(Sample), exit: Schema.Option(Outcome) } }, (node: BoxRenderable, { record }, changes) =>
     Option.match(host(node), {
@@ -102,7 +104,7 @@ const component = OpenTui.component({
         Subscription.make(
             '@rasm/tui/Progress',
             props.samples.pipe(
-                Stream.mapEffect((sample) => Schema.decodeEffect(Sample)(sample)),
+                Stream.mapEffect(decodeSample),
                 Stream.map((sample) => Message.Sampled({ sample })),
                 Stream.concat(Stream.succeed(Message.Ended({ exit: Exit.void }))),
                 Stream.catchCause((cause) => Stream.succeed(Message.Ended({ exit: Exit.failCause(cause) }))),

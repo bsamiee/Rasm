@@ -1,4 +1,5 @@
 use core::future::ready;
+use core::iter;
 #[cfg(target_os = "macos")]
 use core::mem::DropGuard;
 use core::net::{Ipv4Addr, SocketAddr};
@@ -7,7 +8,6 @@ use core::num::NonZero;
 use core::ops::ControlFlow;
 use core::pin::pin;
 use core::time::Duration;
-use core::iter;
 use std::error::Report;
 use std::io;
 use std::path::PathBuf;
@@ -192,7 +192,11 @@ impl Connecting {
     fn heard(self, frame: Option<Frame>, wanted: &[String], boot: Boot) -> ControlFlow<Result<u64, Vec<String>>, Self> {
         match frame {
             Some(Frame::DidAddRuntimeClient { id, app }) if wanted.contains(&app.app_id) =>
-                if self.confirmed { ControlFlow::Break(Ok(id)) } else { ControlFlow::Continue(Self { selected: self.selected.or(Some(id)), ..self }) },
+                if self.confirmed {
+                    ControlFlow::Break(Ok(id))
+                } else {
+                    ControlFlow::Continue(Self { selected: self.selected.or(Some(id)), ..self })
+                },
             Some(Frame::DidAddRuntimeClient { app, .. }) => ControlFlow::Continue(Self { connected: iter::chain(self.connected, [app.app_id]).collect(), ..self }),
             Some(Frame::DidCompleteConnection) => match (self.selected, boot) {
                 (Some(id), Boot::Running | Boot::Started) => ControlFlow::Break(Ok(id)),

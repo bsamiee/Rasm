@@ -5,14 +5,14 @@ import { dreamPass } from '#/hooks/dream/pass';
 import { indexGuard } from '#/hooks/index-guard';
 import { memoryFork } from '#/hooks/memory-fork';
 import { promptRecall } from '#/hooks/prompt-recall';
-import { Activity } from '#/hooks/state/activity';
-import { Memories } from '#/hooks/state/memories';
-import { RecallIndex } from '#/hooks/state/recall-index';
-import { Settings } from '#/hooks/state/settings';
+import { Activity, activityLayer } from '#/hooks/state/activity';
+import { Memories, memoriesLayer } from '#/hooks/state/memories';
+import { recallIndexLayer } from '#/hooks/state/recall-index';
+import { Settings, settingsLayer } from '#/hooks/state/settings';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layer = Memories.layer.pipe(Layer.provideMerge(Activity.layer), Layer.provideMerge(Settings.layer), Layer.merge(RecallIndex.layer));
+const layer = memoriesLayer.pipe(Layer.provideMerge(activityLayer), Layer.provideMerge(settingsLayer), Layer.merge(recallIndexLayer));
 
 function register(on: On, options?: PluginOptions) {
     mount(

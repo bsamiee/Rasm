@@ -139,7 +139,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     };
 }
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ffiLayer = Layer.effect(Ffi, Ffi.make);
 

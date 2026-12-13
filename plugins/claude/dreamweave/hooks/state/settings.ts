@@ -32,8 +32,10 @@ class Values extends Schema.Opaque<Values>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeValues = Schema.decodeEffect(Values);
+
 const applyEntry = (prefix: string, current: Values, entry: { readonly key: string; readonly value: unknown }) =>
-    Option.liftPredicate(entry.key.slice(prefix.length), (field) => entry.key.startsWith(prefix) && field in Values.fields).pipe(Option.match({ onNone: () => Effect.succeed(current), onSome: (field) => Schema.decodeEffect(Values)({ ...current, [field]: entry.value }) }));
+    Option.liftPredicate(entry.key.slice(prefix.length), (field) => entry.key.startsWith(prefix) && field in Values.fields).pipe(Option.match({ onNone: () => Effect.succeed(current), onSome: (field) => decodeValues({ ...current, [field]: entry.value }) }));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -61,10 +63,12 @@ class Settings extends Context.Service<Settings>()('@rasm/dreamweave/hooks/state
             resolveModel: (configured: string) => (configured === 'session' ? engine.model : Effect.succeed(configured)),
         };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make);
-}
+}) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const settingsLayer = Layer.effect(Settings, Settings.make);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Settings };
+export { Settings, settingsLayer };

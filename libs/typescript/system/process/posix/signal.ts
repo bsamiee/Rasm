@@ -44,8 +44,10 @@ const Signal = Object.assign(
         'SIGXCPU',
         'SIGXFSZ',
     ]),
-    { parse: (raw: string): Option.Option<ChildProcess.Signal> => pipe(raw, String.trim, String.toUpperCase, String.replace(/^(?!SIG)/u, 'SIG'), Schema.decodeUnknownOption(Signal)) },
+    { parse: (raw: string): Option.Option<ChildProcess.Signal> => pipe(raw, String.trim, String.toUpperCase, String.replace(/^(?!SIG)/u, 'SIG'), decodeSignal) },
 );
+
+const decodeSignal = Schema.decodeUnknownOption(Signal);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

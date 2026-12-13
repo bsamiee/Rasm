@@ -106,7 +106,7 @@ const collector = <K extends string, Sample>({
         );
     });
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const NodeMetrics = {
     layer: ({ collect = SCOPES, meterProvider, monitoringPrecision }: { readonly collect?: readonly (typeof SCOPES)[number][] | undefined; readonly meterProvider?: MeterProvider | undefined; readonly monitoringPrecision?: number | undefined } = {}): Layer.Layer<never> =>

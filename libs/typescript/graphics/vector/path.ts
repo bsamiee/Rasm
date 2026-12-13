@@ -281,21 +281,18 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
 const outline = (array: false | PathArray): Path => (array === false ? Path.empty : fromPathArray([...array, ['Z']]));
 
-const fromPathArray = (pathArray: PathArray): Path =>
-    Path.fromCommands(
-        normalizePath(pathArray).map(
-            Match.type<NormalSegment>().pipe(
-                Match.discriminatorsExhaustive('0')({
-                    M: ([, x, y]) => Command.Move({ to: Point.of(x, y) }),
-                    L: ([, x, y]) => Command.Line({ to: Point.of(x, y) }),
-                    Q: ([, cx, cy, x, y]) => Command.Quad({ control: Point.of(cx, cy), to: Point.of(x, y) }),
-                    C: ([, c1x, c1y, c2x, c2y, x, y]) => Command.Cubic({ control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) }),
-                    A: ([, rx, ry, rotation, largeArc, sweep, x, y]) => Command.Arc({ rx, ry, rotation: rotation * DEGREE, largeArc: largeArc !== 0, sweep: sweep !== 0, to: Point.of(x, y) }),
-                    Z: () => Command.Close(),
-                }),
-            ),
-        ),
+const fromPathSegment = Match.type<NormalSegment>().pipe(
+        Match.discriminatorsExhaustive('0')({
+            M: ([, x, y]) => Command.Move({ to: Point.of(x, y) }),
+            L: ([, x, y]) => Command.Line({ to: Point.of(x, y) }),
+            Q: ([, cx, cy, x, y]) => Command.Quad({ control: Point.of(cx, cy), to: Point.of(x, y) }),
+            C: ([, c1x, c1y, c2x, c2y, x, y]) => Command.Cubic({ control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) }),
+            A: ([, rx, ry, rotation, largeArc, sweep, x, y]) => Command.Arc({ rx, ry, rotation: rotation * DEGREE, largeArc: largeArc !== 0, sweep: sweep !== 0, to: Point.of(x, y) }),
+            Z: () => Command.Close(),
+        }),
     );
+
+const fromPathArray = (pathArray: PathArray): Path => Path.fromCommands(normalizePath(pathArray).map(fromPathSegment));
 
 const decodePath = Schema.decodeResult(Path);
 

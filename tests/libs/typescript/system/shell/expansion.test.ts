@@ -114,7 +114,7 @@ const observed = Effect.fnUntraced(function* ({ shell, word, ...at }: Omit<Row, 
     return { expansion: located(script, 4), dialect: script.dialect, records };
 });
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(dialectsLayer, { excludeTestServices: true })('expansion', (suite) => {
     suite.effect.each<Row>([

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { assert, describe, it, onTestFinished, vi } from '@effect/vitest';
 import { TypographyError } from '@rasm/typography/errors';
 import { Face } from '@rasm/typography/font/face';
-import { Subset } from '@rasm/typography/font/subset';
+import { Subset, subsetLayer } from '@rasm/typography/font/subset';
 import { Array, Effect, Layer, Option, Order, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Font, Glyph, Path, parse } from 'opentype.js';
@@ -13,7 +13,7 @@ import { woff2Encode } from 'woff-lib/encode';
 
 const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
 const SOURCE_SERIF_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2')));
-const SERVICES = Layer.merge(Face.layer(16).pipe(Layer.provide(Digest.layerWebCrypto)), Subset.layer);
+const SERVICES = Layer.merge(Face.layer(16).pipe(Layer.provide(Digest.layerWebCrypto)), subsetLayer);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

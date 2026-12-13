@@ -48,6 +48,8 @@ class Agent extends Schema.Opaque<Agent>()(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+const decodeAgent = Schema.decodeUnknownEffect(Agent);
+
 class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
     make: Effect.gen(function* () {
         const [{ ffi, functions, failPosix }, cf, files] = yield* Effect.all([Ffi, CoreFoundation, FileSystem.FileSystem]);
@@ -91,7 +93,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                     Effect.fnUntraced(function* (plist: string) {
                         const agent = yield* files.readFile(plist).pipe(
                             Effect.flatMap(cf.decodePropertyList),
-                            Effect.flatMap(Schema.decodeUnknownEffect(Agent)),
+                            Effect.flatMap(decodeAgent),
                             Effect.mapError((cause) => (PlatformError.isPlatformError(cause) ? cause : failInvalid({ method: 'make', pathOrDescriptor: plist, description: cause.message, cause }))),
                         );
                         const candidates = yield* Option.firstSomeOf([
@@ -190,7 +192,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
     }),
 }) {}
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const launchdLayer = Layer.effect(Launchd, Launchd.make).pipe(Layer.provide([coreFoundationLayer, ffiLayer]));
 

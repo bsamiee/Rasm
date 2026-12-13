@@ -21,7 +21,7 @@ const field = Effect.fnUntraced(function* (word: string) {
 const known = (value: string) => field(`'${value}'`);
 const symbolic = (prefix: string, suffix: string) => field(`"${prefix}$$${suffix}"`);
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(dialectsLayer)('field transformations', (suite) => {
     suite.effect.each([

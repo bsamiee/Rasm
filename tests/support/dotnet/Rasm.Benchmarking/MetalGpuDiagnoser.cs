@@ -67,7 +67,7 @@ internal sealed class CommandBuffers : IDisposable {
     private long _completed;
     private long _failures;
     private Seq<Completion> _completions = [];
-    private Option<(long Target, TaskCompletionSource Reached)> _waiter;
+    private (long Target, TaskCompletionSource Reached)? _waiter;
 
     internal static CommandBuffers Shared { get; } = new();
 
@@ -86,8 +86,8 @@ internal sealed class CommandBuffers : IDisposable {
         long target = Expected;
         TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate) {
-            _waiter = _completed < target ? Some((target, reached)) : None;
-            _ = _waiter.IsNone && reached.TrySetResult();
+            _waiter = _completed < target ? (target, reached) : null;
+            _ = _waiter is null && reached.TrySetResult();
         }
         try {
             await reached.Task.WaitAsync(s_drainTimeout, cancellationToken).ConfigureAwait(false);
@@ -95,7 +95,7 @@ internal sealed class CommandBuffers : IDisposable {
             throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Metal completions stopped at {Completed} of {target} expected command buffers."), error);
         } finally {
             lock (_gate)
-                _waiter = _waiter.Filter(waiter => waiter.Reached != reached);
+                _waiter = _waiter is { Reached: var pending } && pending == reached ? null : _waiter;
         }
         _ = (exact, Completed) switch {
             (true, var completed) when completed != target => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
@@ -161,7 +161,7 @@ internal sealed class CommandBuffers : IDisposable {
     private Unit Recorded(Completion completion) {
         lock (_gate) {
             (_completions, _completed) = (_completions.Add(completion), _completed + 1L);
-            _waiter = _waiter.Bind(waiter => _completed >= waiter.Target && waiter.Reached.TrySetResult() ? None : Some(waiter));
+            _waiter = _waiter is { } pending && _completed >= pending.Target && pending.Reached.TrySetResult() ? null : _waiter;
         }
         return unit;
     }

@@ -501,16 +501,13 @@ class Sftp {
                     const handle = yield* this.open(remotePath, flag, { mode }).pipe(mapFsError('open', remotePath));
                     const cursor = SynchronizedRef.makeUnsafe(0n);
                     const readRange = (size: number, position: bigint | undefined, method: 'read' | 'readAlloc'): Effect.Effect<Option.Option<Uint8Array>, PlatformError.PlatformError> =>
-                        Match.value(position).pipe(
+                        Match.value({ position, size }).pipe(
                             Match.when(
-                                (at) => at !== undefined && at < 0n,
-                                (at) => PlatformError.badArgument({ module: 'FileSystem', method, description: `negative position: ${at}` }),
+                                { position: (at): at is bigint => at !== undefined && at < 0n },
+                                ({ position: at }) => PlatformError.badArgument({ module: 'FileSystem', method, description: `negative position: ${at}` }),
                             ),
-                            Match.when(
-                                () => size === 0,
-                                () => Effect.succeedNone,
-                            ),
-                            Match.when(Predicate.isBigInt, (at) => handle.read(at, size).pipe(mapFsError(method, remotePath))),
+                            Match.when({ size: 0 }, () => Effect.succeedNone),
+                            Match.when({ position: Predicate.isBigInt }, ({ position: at }) => handle.read(at, size).pipe(mapFsError(method, remotePath))),
                             Match.orElse(() =>
                                 SynchronizedRef.modifyEffect(cursor, (at) =>
                                     handle.read(at, size).pipe(
@@ -912,14 +909,12 @@ const transferTree = Effect.fnUntraced(function* <E>(
         Option.map((refuse) => refuse(to)),
         Effect.transposeOption,
     );
-    const key = yield* Option.fromUndefinedOr(ops.source.directoryKey).pipe(
-        Option.filter(() => info.type === 'Directory'),
+    const key = yield* Option.fromUndefinedOr(info.type === 'Directory' ? ops.source.directoryKey : undefined).pipe(
         Option.map((directoryKey) => directoryKey(from, info)),
         Effect.transposeOption,
         Effect.map(Option.flatten),
     );
-    yield* Option.fromUndefinedOr(ops.onCycle).pipe(
-        Option.filter(() => Option.exists(key, (value) => HashSet.has(ancestors, value))),
+    yield* Option.fromUndefinedOr(Option.exists(key, (value) => HashSet.has(ancestors, value)) ? ops.onCycle : undefined).pipe(
         Option.map((refuse) => refuse(from)),
         Effect.transposeOption,
     );
@@ -958,8 +953,7 @@ const transferTree = Effect.fnUntraced(function* <E>(
         ),
         Match.orElse((type) => ops.onUnsupported(from, type)),
     );
-    yield* Option.fromUndefinedOr(ops.afterNode).pipe(
-        Option.filter(() => info.type === 'Directory' || info.type === 'File'),
+    yield* Option.fromUndefinedOr(info.type === 'Directory' || info.type === 'File' ? ops.afterNode : undefined).pipe(
         Option.map((after) => after(to, info)),
         Effect.transposeOption,
     );

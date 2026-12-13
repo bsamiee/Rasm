@@ -53,7 +53,8 @@ class Identity extends Data.Class<{ readonly digest: string; readonly selection:
         return Hash.structureKeys(this, IDENTITY);
     }
 }
-const unencoded = <S extends Schema.Top>(schema: S) => schema.pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() }));
+const Omitted = Schema.optionalKey(Schema.Never);
+const omitFontData = <S extends Schema.Top>(schema: S) => Omitted.pipe(Schema.decodeTo(schema, { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() }));
 class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')({
     ...Record.map(Struct.omit(Names.ids, ['prefix']), () => Schema.OptionFromOptionalKey(Schema.String)),
     ...Struct.Record(['unitsPerEm', 'glyphCount'], Schema.Int),
@@ -69,8 +70,8 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     stat: Schema.Struct({ values: Schema.Array(Tables.AxisValue.mapFields((fields) => ({ ...Struct.omit(fields, ['nameId']), name: Schema.String }))), fallback: Schema.OptionFromOptionalKey(Schema.String) }),
     axes: Schema.Array(Schema.Struct({ tag: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'default', 'max', 'value'], Schema.Finite), hidden: Schema.Boolean })),
     namedInstances: Schema.Array(Schema.Struct({ ...Struct.Record(['style', 'postscriptName'], Schema.OptionFromOptionalKey(Schema.String)), variations: Schema.Record(Schema.String, Schema.Finite) })),
-    sfnt: unencoded(Schema.Struct({ data: Schema.Uint8Array, index: Schema.Int })),
-    font: unencoded(Schema.instanceOf(Font)),
+    sfnt: omitFontData(Schema.Struct({ data: Schema.Uint8Array, index: Schema.Int })),
+    font: omitFontData(Schema.instanceOf(Font)),
 }) {
     static readonly Source = Source;
     static readonly Instance = Instance;

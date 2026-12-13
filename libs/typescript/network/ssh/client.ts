@@ -161,12 +161,9 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                     exitStatus,
                     isRunning: Effect.sync(() => Option.fromUndefinedOr(exitFiber.pollUnsafe())).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.succeed(true), onSome: Effect.as(false) }))),
                     kill,
-                    stdin: Match.value(stdin.stream).pipe(
-                        Match.when('ignore', () => Sink.drain),
-                        Match.when(
-                            () => endOnDone,
-                            () => Sink.mapError(session.stdin, mapHandleError('stdin')),
-                        ),
+                    stdin: Match.value({ stream: stdin.stream, endOnDone }).pipe(
+                        Match.when({ stream: 'ignore' }, () => Sink.drain),
+                        Match.when({ endOnDone: true }, () => Sink.mapError(session.stdin, mapHandleError('stdin'))),
                         Match.orElse(() => Sink.mapError(Sink.forEach(session.write), mapHandleError('stdin'))),
                     ),
                     ...output,
@@ -204,7 +201,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                                     yield* upstream.exitStatus.pipe(Effect.catchCause(fail), Effect.asVoid, Effect.forkScoped);
                                     const feeder = yield* from === 'all' ? Effect.succeedNone : Effect.asSome(upstream[other].pipe(Stream.runDrain, tracked ? Effect.catchCause(fail) : Effect.ignore, Effect.asVoid, Effect.forkScoped));
                                     const handle = yield* standard(ChildProcess.make(next.command, next.args, { ...next.options, stdin: { ...(isStdinConfig(next.options.stdin) ? next.options.stdin : {}), stream: upstream[from] } }));
-                                    return { handles: Array.append(state.handles, handle), feeders: [...state.feeders, ...feeder.pipe(Option.filter(Function.constant(tracked)), Option.toArray)] };
+                                    return { handles: Array.append(state.handles, handle), feeders: tracked ? [...state.feeders, ...Option.toArray(feeder)] : state.feeders };
                                 }),
                             );
                             const last = Array.lastNonEmpty(handles);

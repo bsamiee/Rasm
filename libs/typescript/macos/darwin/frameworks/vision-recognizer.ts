@@ -23,6 +23,8 @@ const READING = Order.combine(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeRecognition = Schema.decodeEffect(Recognition);
+
 const imageLines = (lines: readonly Effect.Success<ReturnType<Vision['Service']['recognizeText']>>[number][]): readonly Line[] =>
     lines.flatMap(({ text, words, quad, confidence }) =>
         Option.fromUndefinedOr(confidence).pipe(
@@ -97,7 +99,7 @@ const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<Retu
     return [...structured, ...plain].toSorted(READING);
 };
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type): Layer.Layer<Recognizer, PdfError> =>
     Layer.effect(
@@ -116,7 +118,7 @@ const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type): Layer.
                         (_, error) => Effect.fail(PdfError.of(ENGINE, 'page recognition', error)),
                     ),
                 );
-                return yield* Schema.decodeEffect(Recognition)({ width: bitmap.width, height: bitmap.height, rotation: 0, blocks }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
+                return yield* decodeRecognition({ width: bitmap.width, height: bitmap.height, rotation: 0, blocks }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
             }),
         })),
     ).pipe(

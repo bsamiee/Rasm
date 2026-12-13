@@ -7,7 +7,7 @@ import { sdk } from '#/sdk';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Advisory = Schema.Record(Schema.String, Schema.Int);
+const decodeAdvisory = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Int));
 class Pressure extends Schema.Opaque<Pressure>()(
     Schema.Struct({
         memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural }),
@@ -45,7 +45,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
             advisory: Effect.gen(function* () {
                 const called = call('advisory', functions.IOCopySystemLoadAdvisoryDetailed);
                 const detailed = yield* cf.adoptOrFail(yield* Ffi.scopedStack, functions.IOCopySystemLoadAdvisoryDetailed(), called);
-                const levels = yield* Schema.decodeUnknownEffect(Advisory)(cf.readValue(detailed).pipe(Option.getOrUndefined)).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
+                const levels = yield* decodeAdvisory(cf.readValue(detailed).pipe(Option.getOrUndefined)).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
                 return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, call('advisory', functions.IOCopySystemLoadAdvisoryDetailed, factor))));
             }).pipe(Effect.scoped),
             lowPowerMode: Effect.sync(() => functions.darwin_low_power_mode_read() !== 0),
@@ -124,7 +124,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     static readonly Pressure = Pressure;
 }
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const hostLayer = Layer.effect(Host, Host.make).pipe(Layer.provide([coreFoundationLayer, notificationsLayer, ffiLayer]));
 

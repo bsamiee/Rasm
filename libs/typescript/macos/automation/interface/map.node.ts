@@ -73,6 +73,7 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
         ),
     });
 class Entry extends Schema.Opaque<Entry>()(Element.Condition.pipe(Schema.Array, entry)) {}
+const sameEntry = Schema.toEquivalence(Entry);
 class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural })) {}
 class ApplicationState extends Schema.Opaque<ApplicationState>()(
     Schema.Struct({
@@ -457,11 +458,10 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
     static readonly open = Effect.fn('InterfaceMap.open')(function* (bundle: string, language: string) {
         const [loaded, user, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), Effect.sync(() => userInfo()), SqlClient.SqlClient, Effect.context<Storage>()]);
         const state = yield* SynchronizedRef.make(loaded);
-        const isSameEntry = Schema.toEquivalence(Entry);
         const change = <A>(step: (map: InterfaceMap) => readonly [A, InterfaceMap]) =>
             SynchronizedRef.modifyEffect(state, (map) => {
                 const [value, next] = step(map);
-                const rows = Array.filterMap(Record.toEntries(next.containers), ([locator, body]) => (Option.exists(Record.get(map.containers, locator), (held) => isSameEntry(held, body)) ? Result.failVoid : Result.succeed({ bundle, language, locator, body })));
+                const rows = Array.filterMap(Record.toEntries(next.containers), ([locator, body]) => (Option.exists(Record.get(map.containers, locator), (held) => sameEntry(held, body)) ? Result.failVoid : Result.succeed({ bundle, language, locator, body })));
                 const writes = [...(next.application === map.application ? [] : [Table.upsert(applications, [{ bundle, language, body: next.application }])]), ...Array.match(rows, { onEmpty: () => [], onNonEmpty: (changed) => [Table.upsert(containers, changed)] })];
                 return (Array.isReadonlyArrayNonEmpty(writes) ? sql.withTransaction(Effect.all(writes)) : Effect.void).pipe(Effect.as([value, next] as const), Effect.provideContext(services));
             });

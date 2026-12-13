@@ -14,7 +14,7 @@ import { Duration, Effect, Layer, Option } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import manifest from '#/package.json' with { type: 'json' };
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 Effect.gen(function* () {
     const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Launchd;

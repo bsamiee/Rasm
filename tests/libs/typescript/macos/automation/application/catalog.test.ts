@@ -49,7 +49,7 @@ const warning = (log: Logger.Options<unknown>) => ({
     subject: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('subject'))),
 });
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('ApplicationCatalog.Location', () => {
     it('decodes an absolute path as a file URL', () => {

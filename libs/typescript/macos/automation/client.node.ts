@@ -44,6 +44,7 @@ const Diagnostics = Rpc.make('diagnostics', {
     error: AutomationError.Thrown,
 });
 const Pushed = Schema.toCodecJson(Event);
+const decodePushed = Schema.decodeEffect(Pushed);
 const ApplicationRpcs = RpcGroup.make(
     Rpc.make('subscribe', { success: Schema.Json, stream: true }),
     Rpc.make('installations', { payload: { name: Schema.String }, success: Installation.Listing, error: AutomationError.Thrown }),
@@ -124,6 +125,8 @@ class AutomationClient extends Context.Service<AutomationClient, Effect.Success<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isSocketOpenError = Schema.is(Socket.SocketOpenError);
+
 const firstRef = Effect.fnUntraced(function* <A>() {
     const ready = yield* Deferred.make<SubscriptionRef.SubscriptionRef<A>>();
     return {
@@ -161,10 +164,10 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpc
         observed: (report) => observations.pipe(PubSub.publish(report), Effect.asVoid),
         session: onResult('session', (value) => SubscriptionRef.set(sessionRef, Option.some(value))),
     });
-    const subscription = client.subscribe().pipe(Stream.catchIf(Predicate.mapInput(Predicate.not(Schema.is(Socket.SocketOpenError)), Struct.get('reason')), (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error))));
+    const subscription = client.subscribe().pipe(Stream.catchIf(Predicate.mapInput(Predicate.not(isSocketOpenError), Struct.get('reason')), (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error))));
     const pushing = yield* connected.pipe(
         Stream.switchMap(Function.constant(subscription)),
-        Stream.runForEach((pushed) => Schema.decodeEffect(Pushed)(pushed).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (error) => Effect.logError('server push decode failed', error), onSuccess: routed })))),
+        Stream.runForEach((pushed) => decodePushed(pushed).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (error) => Effect.logError('server push decode failed', error), onSuccess: routed })))),
         Effect.forkScoped,
     );
     const ended = pushing.pipe(Fiber.join, Effect.andThen(Effect.never));

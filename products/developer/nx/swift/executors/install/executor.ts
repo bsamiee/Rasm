@@ -29,7 +29,7 @@ const decodeSettings = Schema.decodeEffect(Settings);
 const decodeAgent = Schema.decodeUnknownEffect(Agent);
 const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()));
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const install = executor(
     Schema.Struct({

@@ -1,5 +1,5 @@
 import { stopwords } from '@orama/stopwords/english';
-import { Array, Context, Effect, FileSystem, HashMap, HashSet, Layer, Number, Option, Order, type Record, Ref, Result, Schema, Semaphore, Struct } from 'effect';
+import { Array, Context, Effect, FileSystem, Function, HashMap, HashSet, Layer, Number, Option, Order, type Record, Ref, Result, Schema, Semaphore, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { stem } from 'porter2';
 import type { Memories } from '#/hooks/state/memories';
@@ -59,6 +59,8 @@ class Frontmatter extends Schema.Opaque<Frontmatter>()(
         description: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
     }),
 ) {}
+
+const decodeFrontmatter = Schema.decodeUnknownOption(Frontmatter);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -127,25 +129,23 @@ class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (fold
             .map(([group]) => {
                 const raw = group.split(CONNECTOR);
                 const standalone = raw.length === 1;
-                return Array.getSomes(
-                    raw.map((segment): Option.Option<Segment> => {
-                        const rawLower = segment.toLowerCase();
-                        const clean = rawLower.replaceAll("'", '');
-                        const whole = !(standalone && HashSet.has(STOPWORDS, rawLower)) && clean.length >= 2 && SIGNIFICANT.test(clean) ? normalizeTerm(clean) : '';
-                        const split = whole.length >= 2 ? segment.replaceAll("'", '').split(CAMEL) : Array.empty<string>();
-                        const parts =
-                            split.length <= 1
-                                ? Array.empty<string>()
-                                : Array.dedupe(
-                                      split
-                                          .map((part) => part.toLowerCase())
-                                          .filter((part) => part.length >= 2 && SIGNIFICANT.test(part) && !HashSet.has(STOPWORDS, part))
-                                          .map(normalizeTerm)
-                                          .filter((part) => part.length >= 2 && part !== whole),
-                                  );
-                        return whole.length >= 2 ? Option.some({ whole, parts }) : Option.none();
-                    }),
-                );
+                return Array.filterMap(raw, (segment) => {
+                    const rawLower = segment.toLowerCase();
+                    const clean = rawLower.replaceAll("'", '');
+                    const whole = !(standalone && HashSet.has(STOPWORDS, rawLower)) && clean.length >= 2 && SIGNIFICANT.test(clean) ? normalizeTerm(clean) : '';
+                    const split = whole.length >= 2 ? segment.replaceAll("'", '').split(CAMEL) : Array.empty<string>();
+                    const parts =
+                        split.length <= 1
+                            ? Array.empty<string>()
+                            : Array.dedupe(
+                                  split
+                                      .map((part) => part.toLowerCase())
+                                      .filter((part) => part.length >= 2 && SIGNIFICANT.test(part) && !HashSet.has(STOPWORDS, part))
+                                      .map(normalizeTerm)
+                                      .filter((part) => part.length >= 2 && part !== whole),
+                              );
+                    return whole.length >= 2 ? Result.succeed({ whole, parts }) : Result.failVoid;
+                });
             })
             .filter(Array.isReadonlyArrayNonEmpty);
 
@@ -169,9 +169,8 @@ class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (fold
             },
             { once: HashSet.empty<string>(), twice: HashSet.empty<string>() },
         );
-        const docs = Array.getSomes([...candidates.twice].map((candidate) => HashMap.get(context.corpus.files, candidate)));
-        return Array.getSomes(
-            docs.map((doc) => {
+        return Array.filterMap(candidates.twice, (candidate) =>
+            Result.fromOption(HashMap.get(context.corpus.files, candidate), Function.constVoid).pipe(Result.flatMap((doc) => {
                 const scored = unique.reduce(
                     (tally, group) => {
                         const segs = group.map(({ whole, parts }) => {
@@ -188,8 +187,8 @@ class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (fold
                     },
                     { score: 0, curated: 0 },
                 );
-                return scored.curated >= context.minCurated && scored.score >= floor ? Option.some({ file: doc.file, description: doc.description, score: scored.score }) : Option.none();
-            }),
+                return scored.curated >= context.minCurated && scored.score >= floor ? Result.succeed({ file: doc.file, description: doc.description, score: scored.score }) : Result.failVoid;
+            })),
         );
     };
 
@@ -243,76 +242,79 @@ class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (fold
         );
     };
 
-    static readonly layer = Layer.effect(
-        this,
-        Effect.gen(function* () {
-            const [fs, held, lock] = yield* Effect.all([FileSystem.FileSystem, Ref.make(Option.none<Corpus>()), Semaphore.make(1)]);
-            return {
-                refresh: Effect.fnUntraced(function* (folder: string, files: readonly TopicFile[]) {
-                    const current = yield* Ref.get(held);
-                    const matched = Option.filter(current, (corpus) => corpus.folder === folder);
-                    const base = Option.getOrElse(matched, () => buildCorpus(folder, HashMap.empty()));
-                    const sized = files.filter(({ size }) => size <= LIMITS.bytes);
-                    const eligible = sized.length <= LIMITS.files ? sized : Array.take(Array.sort(sized, Order.Struct({ mtimeMs: Order.flip(Order.Number), name: Order.String })), LIMITS.files);
-                    const listed = HashMap.fromIterable(eligible.map((file) => [file.stem, file] as const));
-                    const unchanged = HashMap.filter(base.files, ({ file }) =>
-                        listed.pipe(
-                            HashMap.get(file.stem),
-                            Option.exists((next) => next.size === file.size && next.mtimeMs === file.mtimeMs),
-                        ),
-                    );
-                    const changed = eligible.filter((file) => !HashMap.has(unchanged, file.stem));
-                    const dirty = Option.isNone(matched) || HashMap.size(unchanged) !== HashMap.size(base.files) || Array.isReadonlyArrayNonEmpty(changed);
-                    return yield* dirty
-                        ? Effect.forEach(
-                              changed,
-                              (file) =>
-                                  fs.readFileString(file.fullPath).pipe(
-                                      Effect.tapError((error) => Effect.logWarning('memory file unread', error)),
-                                      Effect.option,
-                                      Effect.map((raw): IndexedFile => {
-                                          const text = raw.pipe(
-                                              Option.filter((value) => !value.includes('\0')),
-                                              Option.map((value) => value.slice(0, LIMITS.chars)),
-                                              Option.getOrElse(() => ''),
-                                          );
-                                          const match = FRONTMATTER.exec(text);
-                                          const body = match === null ? text : text.slice(match[0].length);
-                                          const description = Option.fromUndefinedOr(match?.groups?.['yaml']).pipe(
-                                              Option.flatMap((yaml) => Result.getSuccess(Yaml.parse(yaml))),
-                                              Option.flatMap(Schema.decodeUnknownOption(Frontmatter)),
-                                              Option.map(Struct.get('description')),
-                                              Option.flatMap(Option.fromNullOr),
-                                              Option.flatMap(nonBlank),
-                                              Option.orElse(() => Option.fromUndefinedOr(HEADING.exec(body)?.groups?.['heading']).pipe(Option.flatMap(nonBlank))),
-                                              Option.map((value) => value.replaceAll(/\s+/gu, ' ').slice(0, LIMITS.description).trimEnd()),
-                                              Option.getOrElse(() => ''),
-                                          );
-                                          const stemCounts = countField(RecallIndex.terms(file.stem));
-                                          const descCounts = countField(RecallIndex.terms(description));
-                                          const bodyCounts = countField(RecallIndex.terms(body));
-                                          const terms = Array.dedupe([...HashMap.keys(stemCounts.map), ...HashMap.keys(descCounts.map), ...HashMap.keys(bodyCounts.map)]);
-                                          const frequencies = HashMap.fromIterable(terms.map((term) => [term, { stem: countOf(stemCounts.map, term), description: countOf(descCounts.map, term), body: countOf(bodyCounts.map, term) }] as const));
-                                          return { file, description, frequencies, lengths: { stem: stemCounts.length, description: descCounts.length, body: bodyCounts.length } };
-                                      }),
-                                  ),
-                              { concurrency: 'unbounded' },
-                          ).pipe(
-                              Effect.map((parsed) =>
-                                  buildCorpus(
-                                      folder,
-                                      parsed.reduce((acc, doc) => HashMap.set(acc, doc.file.stem, doc), unchanged),
-                                  ),
-                              ),
-                              Effect.tap((next) => Ref.set(held, Option.some(next))),
-                          )
-                        : Effect.succeed(base);
-                }, Semaphore.withPermit(lock)),
-            };
-        }),
-    );
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const recallIndexLayer = Layer.effect(
+    RecallIndex,
+    Effect.gen(function* () {
+        const [fs, held, lock] = yield* Effect.all([FileSystem.FileSystem, Ref.make(Option.none<Corpus>()), Semaphore.make(1)]);
+        return {
+            refresh: Effect.fnUntraced(function* (folder: string, files: readonly TopicFile[]) {
+                const current = yield* Ref.get(held);
+                const matched = Option.filter(current, (corpus) => corpus.folder === folder);
+                const base = Option.getOrElse(matched, () => buildCorpus(folder, HashMap.empty()));
+                const sized = files.filter(({ size }) => size <= LIMITS.bytes);
+                const eligible = sized.length <= LIMITS.files ? sized : Array.take(Array.sort(sized, Order.Struct({ mtimeMs: Order.flip(Order.Number), name: Order.String })), LIMITS.files);
+                const listed = HashMap.fromIterable(eligible.map((file) => [file.stem, file] as const));
+                const unchanged = HashMap.filter(base.files, ({ file }) =>
+                    listed.pipe(
+                        HashMap.get(file.stem),
+                        Option.exists((next) => next.size === file.size && next.mtimeMs === file.mtimeMs),
+                    ),
+                );
+                const changed = eligible.filter((file) => !HashMap.has(unchanged, file.stem));
+                const dirty = Option.isNone(matched) || HashMap.size(unchanged) !== HashMap.size(base.files) || Array.isReadonlyArrayNonEmpty(changed);
+                return yield* dirty
+                    ? Effect.forEach(
+                          changed,
+                          (file) =>
+                              fs.readFileString(file.fullPath).pipe(
+                                  Effect.tapError((error) => Effect.logWarning('memory file unread', error)),
+                                  Effect.option,
+                                  Effect.map((raw): IndexedFile => {
+                                      const text = raw.pipe(
+                                          Option.filter((value) => !value.includes('\0')),
+                                          Option.map((value) => value.slice(0, LIMITS.chars)),
+                                          Option.getOrElse(() => ''),
+                                      );
+                                      const match = FRONTMATTER.exec(text);
+                                      const body = match === null ? text : text.slice(match[0].length);
+                                      const description = Option.fromUndefinedOr(match?.groups?.['yaml']).pipe(
+                                          Option.flatMap((yaml) => Result.getSuccess(Yaml.parse(yaml))),
+                                          Option.flatMap(decodeFrontmatter),
+                                          Option.map(Struct.get('description')),
+                                          Option.flatMap(Option.fromNullOr),
+                                          Option.flatMap(nonBlank),
+                                          Option.orElse(() => Option.fromUndefinedOr(HEADING.exec(body)?.groups?.['heading']).pipe(Option.flatMap(nonBlank))),
+                                          Option.map((value) => value.replaceAll(/\s+/gu, ' ').slice(0, LIMITS.description).trimEnd()),
+                                          Option.getOrElse(() => ''),
+                                      );
+                                      const stemCounts = countField(RecallIndex.terms(file.stem));
+                                      const descCounts = countField(RecallIndex.terms(description));
+                                      const bodyCounts = countField(RecallIndex.terms(body));
+                                      const terms = Array.dedupe([...HashMap.keys(stemCounts.map), ...HashMap.keys(descCounts.map), ...HashMap.keys(bodyCounts.map)]);
+                                      const frequencies = HashMap.fromIterable(terms.map((term) => [term, { stem: countOf(stemCounts.map, term), description: countOf(descCounts.map, term), body: countOf(bodyCounts.map, term) }] as const));
+                                      return { file, description, frequencies, lengths: { stem: stemCounts.length, description: descCounts.length, body: bodyCounts.length } };
+                                  }),
+                              ),
+                          { concurrency: 'unbounded' },
+                      ).pipe(
+                          Effect.map((parsed) =>
+                              buildCorpus(
+                                  folder,
+                                  parsed.reduce((acc, doc) => HashMap.set(acc, doc.file.stem, doc), unchanged),
+                              ),
+                          ),
+                          Effect.tap((next) => Ref.set(held, Option.some(next))),
+                      )
+                    : Effect.succeed(base);
+            }, Semaphore.withPermit(lock)),
+        };
+    }),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { RecallIndex };
+export { RecallIndex, recallIndexLayer };

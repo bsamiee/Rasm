@@ -24,6 +24,7 @@ const RECALLED_FILE = /\b(?<stem>[a-z0-9]+(?:-[a-z0-9]+)*)\.md\b/gu;
 // --- [MODELS] --------------------------------------------------------------------------
 
 class FilePathInput extends Schema.Opaque<FilePathInput>()(Schema.Struct({ file_path: Schema.NonEmptyString })) {}
+const decodeFilePathInput = Schema.decodeUnknownOption(FilePathInput);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -189,7 +190,7 @@ const indexGuard = {
                 return yield* Option.match(role, {
                     onNone: () => next(e),
                     onSome: Effect.fnUntraced(function* () {
-                        const filePath = Schema.decodeUnknownOption(FilePathInput)(e.input).pipe(Option.map(Struct.get('file_path')));
+                        const filePath = decodeFilePathInput(e.input).pipe(Option.map(Struct.get('file_path')));
                         const [folder, target] = yield* Effect.all([memories.resolveRoot, Option.map(filePath, memories.realPath).pipe(Effect.transposeOption)]);
                         const allowed = Option.exists(Option.all([folder, target]), ([held, resolved]) => isDirectTopicFile(path, held, resolved));
                         return allowed ? yield* next(e) : { decision: 'deny' as const, reason: `dreamweave: memory agents may only write direct topic .md files inside the memory directory (never ${Memories.indexName})` };

@@ -115,15 +115,13 @@ const ExtendScriptHost = {
         if (refused.length > 0) {
             throw { _tag: 'IllegalArgument', message: `${tagOf(target)} refused ${refused.concat(restore()).join(', ')}` };
         }
-        const run = (): A => {
-            try {
-                return body();
-            } catch (error) {
-                restore();
-                throw error;
-            }
-        };
-        const result = run();
+        let result: A;
+        try {
+            result = body();
+        } catch (error) {
+            restore();
+            throw error;
+        }
         const failed = restore();
         if (failed.length > 0) {
             throw new Error(`${tagOf(target)} refused ${failed.join(', ')}`);

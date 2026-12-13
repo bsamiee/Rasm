@@ -31,7 +31,7 @@ const degradeContent = ({ capabilities, limits, platform }: ChatAdapter.Descript
             Button: ({ label }) => ({ capability: 'buttons', notes: [`- ${label}`] }) as const,
             Select: ({ placeholder = 'Options', options }) => ({ capability: 'selects', notes: [`- ${placeholder}: ${options.map(({ label }) => label).join(', ')}`] }) as const,
         });
-        const placement = Result.liftPredicate(action, Function.constant(left > 0 && capabilities.has(refusal.capability)), Function.constant(refusal));
+        const placement = left > 0 && capabilities.has(refusal.capability) ? Result.succeed(action) : Result.fail(refusal);
         return [Result.match(placement, { onSuccess: () => left - 1, onFailure: () => left }), placement];
     });
     const refused = Array.getFailures([reply, attached, ...placed]);
@@ -108,13 +108,10 @@ const Agent = {
             onUndefined: () => () => Effect.succeed<[never[], never[]]>([[], []]),
             onDefined: ({ maxBytes, accept = Function.constTrue }) =>
                 Effect.partition((attachment: ChatMessage.Attachment) =>
-                    Match.value(attachment).pipe(
-                        Match.when(
-                            () => !capabilities.has('download'),
-                            () => Effect.fail({ _tag: 'Unsupported' as const }),
-                        ),
-                        Match.when(Predicate.not(accept), () => Effect.fail({ _tag: 'Filtered' as const })),
-                        Match.when({ size: Number.isGreaterThan(maxBytes) }, () => Effect.fail({ _tag: 'TooLarge' as const })),
+                    Match.value({ attachment, supported: capabilities.has('download') }).pipe(
+                        Match.when({ supported: false }, () => Effect.fail({ _tag: 'Unsupported' as const })),
+                        Match.when({ attachment: Predicate.not(accept) }, () => Effect.fail({ _tag: 'Filtered' as const })),
+                        Match.when({ attachment: { size: Number.isGreaterThan(maxBytes) } }, () => Effect.fail({ _tag: 'TooLarge' as const })),
                         Match.orElse(() => Ref.getAndUpdate(budget, Number.decrement).pipe(Effect.filterOrFail(Number.isGreaterThan(0), () => ({ _tag: 'OverLimit' as const })))),
                         Effect.andThen(() => Stream.mkUint8Array(chat.download(thread, attachment, { maxBytes })).pipe(Effect.mapError((error) => ({ _tag: 'Failed' as const, error })))),
                         Effect.mapBoth({

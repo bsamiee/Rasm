@@ -34,6 +34,8 @@ const jumpPattern = /^(?:(?<user>[^\r\n\0]+)@)?(?:\[(?<bracketed>[^@[\]\r\n\0]+)
 const ConfigToken = Schema.NonEmptyString.check(Schema.isPattern(/^(?![#=~])[^\0\n\r"'\\%$\p{Cs}]+$/u));
 const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
 const Seconds = Schema.DurationFromMillis.check(Schema.makeFilter(flow(Duration.toSeconds, Number.isInteger), { expected: 'whole seconds' }), Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.seconds(1), maximum: Duration.seconds(maxInt32) }));
+const isPositivePort = Schema.is(PositivePort);
+const isSeconds = Schema.is(Seconds);
 const address = { host: Schema.Union([Schema.IpAddressFromString, Schema.DomainNameFromString]), port: Schema.OptionFromOptionalKey(PositivePort) };
 const endpoint = {
     name: Schema.DomainNameFromString,
@@ -256,7 +258,7 @@ const resolveEndpoint = Effect.fnUntraced(function* (lookup: Lookup, query: { re
     });
     const directive = (keyword: string) => (computed[keyword] ?? []).filter((value) => value.toLowerCase() !== 'none');
     const user = query.user ?? computed['user']?.[0] ?? lookup.localUser;
-    const port = query.port ?? positiveInt(computed['port']?.[0]).pipe(Option.filter(Schema.is(PositivePort)), Option.getOrUndefined);
+    const port = query.port ?? positiveInt(computed['port']?.[0]).pipe(Option.filter(isPositivePort), Option.getOrUndefined);
     const tokens = (host: string) => ({ '%': '%', d: lookup.home, u: lookup.localUser, r: user, h: host, n: query.alias, p: `${port ?? 22}` });
     const host = expandTokens(computed['hostname']?.[0] ?? query.alias, tokens(query.alias));
     const expand = (value: string) => expandTokens(value, tokens(host));
@@ -275,7 +277,7 @@ const resolveEndpoint = Effect.fnUntraced(function* (lookup: Lookup, query: { re
                 Option.fromUndefinedOr(computed[keyword]?.[0]?.trim()),
                 Option.filter((text) => /^(?:\d+[smhdw])*\d+[smhdw]?$/iu.test(text)),
                 Option.map((text) => text.matchAll(/(?<amount>\d+)(?<unit>[smhdw])?/giu).reduce((total, [, amount, unit = 's']) => Duration.sum(total, (durationUnits[unit.toLowerCase()] ?? Duration.seconds)(Number(amount))), Duration.zero)),
-                Option.filter(Schema.is(Seconds)),
+                Option.filter(isSeconds),
                 Option.map(Duration.toMillis),
                 Option.getOrUndefined,
             ),
@@ -310,14 +312,13 @@ const resolveHops = (lookup: Lookup, jumps: string, seen: HashSet.HashSet<string
             const groups = yield* Effect.fromOption(Option.fromNullishOr(jumpPattern.exec(spec.trim().replace(/^ssh:\/\//iu, ''))?.groups), invalid);
             const alias = yield* Effect.fromOption(Option.fromUndefinedOr(groups['bracketed'] ?? groups['host'] ?? groups['ipv6']), invalid);
             const port = yield* Option.fromUndefinedOr(groups['bracketPort'] ?? groups['port']).pipe(
-                Option.map((raw) => positiveInt(raw).pipe(Option.filter(Schema.is(PositivePort)), Effect.fromOption)),
+                Option.map((raw) => positiveInt(raw).pipe(Option.filter(isPositivePort), Effect.fromOption)),
                 Effect.transposeOption,
                 Effect.mapError(SshError.from({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${spec}` }, spec)),
             );
             const visited = yield* state.seen.pipe(HashSet.add(alias.toLowerCase()), Result.liftPredicate(Predicate.not(Equal.equals(state.seen)), SshError.from({ _tag: 'Protocol', detail: `ProxyJump cycle at ${alias}` }, alias)), Effect.fromResult);
             const hop = yield* resolveEndpoint(lookup, { alias, user: groups['user'], port: Option.getOrUndefined(port) });
-            const nested = yield* Array.head(hop.directive('proxyjump')).pipe(
-                Option.filter(() => index === 0),
+            const nested = yield* (index === 0 ? Array.head(hop.directive('proxyjump')) : Option.none()).pipe(
                 Option.match({
                     onNone: () => Effect.succeed({ hops: [], seen: visited }),
                     onSome: (inner) => resolveHops(lookup, inner, visited),

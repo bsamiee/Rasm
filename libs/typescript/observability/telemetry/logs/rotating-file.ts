@@ -1,4 +1,4 @@
-import { Array, ByteSize, Bytes, Console, DateTime, Duration, Effect, Equal, FileSystem, Formatter, Logger, Option, Path, Ref, Schema, SchemaTransformation, ScopedRef, Stream } from 'effect';
+import { Array, ByteSize, Console, DateTime, Duration, Effect, Equal, FileSystem, Formatter, Logger, Option, Path, Ref, Schema, SchemaTransformation, ScopedRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,6 +12,7 @@ const PositiveByteSize = Schema.ByteSize.check(Schema.makeIsGreaterThan({ order:
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
 
 class Policy extends Schema.Opaque<Policy>()(Schema.Struct({ size: PositiveByteSize, age: PositiveDuration, backups: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
+const decodePolicy = Schema.decodeEffect(Policy);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,9 +35,10 @@ const RotatingFile = {
             readonly batchWindow?: Duration.Input | undefined;
         },
     ) {
-        const [policy, files, path] = yield* Effect.all([Schema.decodeEffect(Policy)({ size: options?.size ?? DEFAULTS.size, age: options?.age ?? DEFAULTS.age, backups: options?.backups ?? DEFAULTS.backups }).pipe(Effect.orDie), FileSystem.FileSystem, Path.Path]);
+        const [policy, files, path] = yield* Effect.all([decodePolicy({ size: options?.size ?? DEFAULTS.size, age: options?.age ?? DEFAULTS.age, backups: options?.backups ?? DEFAULTS.backups }).pipe(Effect.orDie), FileSystem.FileSystem, Path.Path]);
         const handle = yield* ScopedRef.make(Option.none<{ readonly writer: FileSystem.File; readonly info: FileSystem.File.Info }>);
         const failed = Ref.makeUnsafe(false);
+        const encoder = new TextEncoder();
         const lock = `${file}.lock`;
         const slot = (index: number) => (index === 0 ? file : `${file}.${index}`);
         const stat = (target: string) =>
@@ -69,7 +71,7 @@ const RotatingFile = {
             window: options?.batchWindow ?? DEFAULTS.batchWindow,
             flush: Effect.fnUntraced(
                 function* (lines: readonly string[]) {
-                    const payload = yield* Stream.make(`${lines.join('\n')}\n`).pipe(Stream.encodeText, Stream.runCollect, Effect.map(Bytes.concat));
+                    const payload = encoder.encode(`${lines.join('\n')}\n`);
                     const expired = yield* olderThan(policy.age);
                     const due = (info: FileSystem.File.Info) =>
                         ByteSize.isGreaterThan(info.size, ByteSize.zero) && (ByteSize.isGreaterThan(ByteSize.sum(info.size, ByteSize.bytes(payload.byteLength)), policy.size) || Option.exists(Option.firstSomeOf([Option.filter(info.birthtime, (date) => date.getTime() > 0), info.mtime]), expired));

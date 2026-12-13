@@ -315,7 +315,7 @@ class Overlay extends Context.Service<
 
 class Settle extends Command.Service<Settle>()('@rasm/tui/Overlay/Settle', { args: { outcome: Outcome } }) {}
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const overlayLayer = ({ size, focused }: { readonly size: (typeof Size)['Type']; readonly focused: () => Renderable | null }) =>
     Settle.toLayer(

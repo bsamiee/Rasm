@@ -111,7 +111,7 @@ const acquireSdk = <Provider>(signal: keyof typeof CLAIMS, start: () => { readon
         Struct.get('stop'),
     ).pipe(Effect.map(Struct.get('provider')));
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const browserTelemetryLayer = (
     options: Pick<RootConfig, 'setGlobals' | 'logLevel' | 'batchProcessorConfig' | 'resourceDetectors'> &
