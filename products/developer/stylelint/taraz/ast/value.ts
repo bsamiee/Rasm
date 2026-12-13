@@ -254,11 +254,11 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     // --- [FIXES]
 
-    #shifts?: Map<number, number>;
+    static readonly #shifts = new WeakMap<Value, Map<number, number>>();
 
     fix(...edits: readonly (ReturnType<typeof Value.span> & { readonly text: string })[]): () => void {
         return () => {
-            const shifts = this.#shifts ?? new Map<number, number>();
+            const shifts = Value.#shifts.getOrInsertComputed(this, () => new Map());
             const next = edits.reduceRight((source, { start, end, text }) => {
                 const shift = shifts.entries().reduce((total, [offset, length]) => (offset <= start ? total + length : total), 0);
                 return `${source.slice(0, start + shift)}${text}${source.slice(end + shift)}`;
@@ -266,7 +266,6 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
             edits.forEach(({ start, end, text }) => {
                 shifts.set(end, text.length - (end - start));
             });
-            this.#shifts = shifts;
             this.node.assign(this.node instanceof Declaration ? { value: next } : { params: next });
         };
     }

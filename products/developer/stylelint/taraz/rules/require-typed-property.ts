@@ -22,7 +22,6 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
     options: { registeredProperties: LintRule.Patterns },
     check: ({ result, sheet, resolved, options }) => {
         const lexer = Value.lexer(result);
-        const isTyped = (name: string): boolean => options.registeredProperties(name) || resolved.typedProperties.has(name);
         return [
             ...sheet.atRules
                 .values()
@@ -67,7 +66,13 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
                 ),
             ...sheet.containers
                 .flatMap((container) => Sheet.transitions(Sheet.declarations(container)))
-                .flatMap(({ node, tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(({ name, span }) => (isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, node.prop] as const, span: Value.at(node, span) }])))),
+                .flatMap(({ node, tokens, mayAllowDiscrete }) =>
+                    mayAllowDiscrete
+                        ? []
+                        : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(({ name, span }) =>
+                              options.registeredProperties(name) || resolved.typedProperties.has(name) ? [] : [{ node, message: 'untyped' as const, args: [name, node.prop] as const, span: Value.at(node, span) }],
+                          ),
+                ),
         ];
     },
 });

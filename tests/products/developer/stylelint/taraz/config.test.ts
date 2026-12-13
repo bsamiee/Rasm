@@ -159,6 +159,13 @@ describe('workspace Stylelint configuration', () => {
             .theme .title { display: block; }
             .title { opacity: 1; }
         }`],
+        ['a dotted layer declared with nested blocks', `@layer widgets.parts;
+
+        @layer widgets {
+            @layer parts {
+                .panel { display: block; }
+            }
+        }`],
     ])('accepts %s', async (_, code) => {
         const result = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG });
 
@@ -193,9 +200,36 @@ describe('workspace Stylelint configuration', () => {
         ]);
     });
 
-    it('keeps rejecting genuinely unused registered properties', async () => {
+    it('sorts each declaration run without moving the conditional rule across declarations', async () => {
+        const code = `@layer components {
+            .panel {
+                display: grid;
+
+                @media (width > 40rem) { opacity: 0.5; }
+
+                opacity: 1;
+                position: relative;
+            }
+        }`;
+        const result = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG, fix: true });
+
+        expect(result.results[0]?.warnings).toStrictEqual([]);
+        expect(result.code).toBe(code.replace('opacity: 1;\n                position: relative;', 'position: relative;\n                opacity: 1;'));
+    });
+
+    it.each([
+        '@property --unused <number>: 0;',
+        `@property --used, --unused {
+            initial-value: 0;
+            syntax: '<number>';
+        }
+
+        @layer components {
+            .progress { opacity: var(--used); }
+        }`,
+    ])('reports the unused registered name in %s', async (code) => {
         const result = await stylelint.lint({
-            code: '@property --unused <number>: 0;',
+            code,
             configFile: WORKSPACE_CONFIG,
         });
 

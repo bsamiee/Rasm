@@ -784,7 +784,8 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
         }.onChange(of: allowed, initial: true) { refreshHover() }.onChange(of: dwell) { refreshHover() }.onChange(of: coordinateSpace.coordinateSpace) { refreshHover() }.task(id: pending) {
             switch pending {
             case let current?:
-                switch await Result({ () async throws(CancellationError) in try await ContinuousClock.continuous.sleep(for: current.delay) }) {
+                let delay = await Result(catching: { () async throws(any Error) in try await Task.sleep(for: current.delay) })
+                switch delay {
                 case .success where !Task.isCancelled && pending == current: apply(tracker.machine.next(on: .dwellCompleted(target: current.target), dwell: dwell))
                 case .success, .failure: break
                 }

@@ -116,7 +116,7 @@ fn bodies(output: &Output) -> io::Result<Vec<String>> {
         .lines()
         .filter(|line| line.starts_with('{'))
         .map(|line| {
-            let value: Value = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(line)).map_err(io::Error::other)?;
+            let value: Value = serde_json::from_str(line).map_err(io::Error::other)?;
             let body = value["body"].as_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing log body"))?;
             Ok(match value["attributes"]["history"].as_u64() {
                 Some(index) => format!("{body}-{index:03}"),

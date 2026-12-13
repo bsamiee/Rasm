@@ -21,7 +21,7 @@ fn shard_merge_and_serialization_preserve_exact_moments_and_counts(#[strategy = 
     let reverse = shards.iter().rev().cloned().collect::<Summary>();
     let parallel = shards.par_iter().cloned().collect::<Summary>();
     let encoded = serde_json::to_string(&forward)?;
-    let restored: Summary = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(&encoded))?;
+    let restored: Summary = serde_json::from_str(&encoded)?;
     [forward, reverse, parallel, restored].into_iter().try_for_each(|merged| {
         let moments: &Variance = merged.as_ref();
         proptest::prop_assert_eq!(moments.len(), values.len().strict_cast::<u64>());
