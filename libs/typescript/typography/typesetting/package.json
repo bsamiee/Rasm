@@ -127,46 +127,32 @@
             "@rasm/icu"
         ],
         "targets": {
-            "codegen--hyphenation": {
-                "command": "node codegen/hyphenation.ts",
+            "codegen": {
+                "executor": "@rasm/nx:run",
                 "options": {
-                    "cwd": "{projectRoot}"
+                    "cwd": "{projectRoot}",
+                    "parallel": true,
+                    "commands": [
+                        [
+                            "node",
+                            "codegen/hyphenation.ts"
+                        ],
+                        [
+                            "node",
+                            "codegen/unicode.ts"
+                        ]
+                    ]
                 },
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen/hyphenation.ts",
+                    "{projectRoot}/codegen/unicode.ts",
                     {
                         "input": "default",
                         "projects": [
                             "@rasm/process"
                         ]
                     },
-                    {
-                        "externalDependencies": [
-                            "@effect/platform-node",
-                            "effect"
-                        ]
-                    },
-                    {
-                        "runtime": "node --version"
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/hyphenation/languages.ts",
-                    "{projectRoot}/hyphenation/tables"
-                ],
-                "metadata": {
-                    "description": "Checks out tex-hyphen's plain-text patterns, headers and code mappings at the pinned revision, and writes one justif pattern JSON table per canonical language tag with the index of their loaders"
-                }
-            },
-            "codegen--unicode": {
-                "command": "node codegen/unicode.ts",
-                "options": {
-                    "cwd": "{projectRoot}"
-                },
-                "cache": true,
-                "inputs": [
-                    "{projectRoot}/codegen/unicode.ts",
                     {
                         "runtime": "node --version"
                     },
@@ -179,12 +165,14 @@
                     }
                 ],
                 "outputs": [
+                    "{projectRoot}/hyphenation/languages.ts",
+                    "{projectRoot}/hyphenation/tables",
                     "{projectRoot}/composition/operator-dictionary.ts",
                     "{projectRoot}/text/italic-mappings.ts",
                     "{projectRoot}/font/mac-encodings.ts"
                 ],
                 "metadata": {
-                    "description": "Reads MathML Core's operator dictionary, its Default category, the inline stretch-axis operators and the math-auto italic mappings from the w3c/mathml-core tables at the pinned revision, and the Mac OS script mapping tables in unicode.org's Apple vendor folder, and writes the OperatorDictionary module Formula reads, the ItalicMappings module TextTransform reads and the MacEncodings module Names decodes Macintosh-platform names through"
+                    "description": "Writes the generated hyphenation tables from tex-hyphen patterns at the pinned revision, and the MathML Core operator dictionary, math-auto italic mappings, and Mac OS script encodings from the w3c and unicode.org tables at their pinned revisions"
                 }
             }
         }
