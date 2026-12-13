@@ -79,7 +79,7 @@ index 165d2a2..f3bd319 100644
  	return names;
  }
  // src/rules/no-unused-custom-properties/index.ts
-@@ -62,17 +83,25 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
+@@ -62,17 +83,24 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
  		function collect_var_usages(decl) {
  			for (const name of get_var_names(decl.value)) tracker.use(name);
  		}
