@@ -4,7 +4,6 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreGraphics/CGEventTypes.h>
 #include <IOKit/IOTypes.h>
-#include <assert.h>
 #include <ptrcheck.h>
 #include <stdbool.h>
 #include <stddef.h>

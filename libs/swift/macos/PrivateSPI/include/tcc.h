@@ -59,16 +59,12 @@ typedef enum [[clang::enum_extensibility(open)]] CF_SWIFT_NAME(TCCServiceIdentif
 #define TCC_SERVICE_NAME(identifier, symbol, swift) \
     case tcc_service_identifier_##identifier: { \
         [[clang::weak_import]] extern const CFStringRef kTCCService##symbol; \
-        return &kTCCService##symbol != NULL ? kTCCService##symbol : NULL; \
+        return &kTCCService##symbol != nullptr ? kTCCService##symbol : nullptr; \
     }
     switch (service) {
         TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME, )
     default:
-#ifdef __cplusplus
         return nullptr;
-#else
-        return NULL;
-#endif
     }
 #undef TCC_SERVICE_NAME
 }

@@ -4,11 +4,12 @@ import PackageDescription
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+let cLanguageStandard = CLanguageStandard.c2x
 let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"), .enableUpcomingFeature("InternalImportsByDefault"),
     .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .strictMemorySafety(),
-    .unsafeFlags(["-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]), .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error),
-    .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
+    .unsafeFlags(["-Xcc", "-std=\(cLanguageStandard.rawValue)", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]), .treatAllWarnings(as: .error),
+    .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
 ]
 let checkedSettings = swiftSettings + [.unsafeFlags(["-warn-soft-deprecated"])]
 let linkChecks: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
@@ -22,15 +23,15 @@ let nativeLibraries: [Target] = [
     .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"), .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector")
 ]
 let privateSPI = Target.target(
-        name: "PrivateSPI", path: "libs/swift/macos/PrivateSPI", cxxSettings: [.unsafeFlags(["-std=c++26"])],
-        linkerSettings: [
-            .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
-            .linkedFramework("CoreGraphics"),
-            .unsafeFlags([
-                "-Xlinker", "-F/System/Library/PrivateFrameworks", "-Xlinker", "-weak_framework", "-Xlinker", "SkyLight", "-Xlinker", "-weak_framework", "-Xlinker", "TCC", "-Xlinker",
-                "-weak_framework", "-Xlinker", "MultitouchSupport", "-Xlinker", "-weak_framework", "-Xlinker", "WindowManagement"
-            ])
+    name: "PrivateSPI", path: "libs/swift/macos/PrivateSPI", cxxSettings: [.unsafeFlags(["-std=c++26"])],
+    linkerSettings: [
+        .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
+        .linkedFramework("CoreGraphics"),
+        .unsafeFlags([
+            "-Xlinker", "-F/System/Library/PrivateFrameworks", "-Xlinker", "-weak_framework", "-Xlinker", "SkyLight", "-Xlinker", "-weak_framework", "-Xlinker", "TCC", "-Xlinker", "-weak_framework",
+            "-Xlinker", "MultitouchSupport", "-Xlinker", "-weak_framework", "-Xlinker", "WindowManagement"
         ])
+    ])
 let metalCompiler = Target.executableTarget(
     name: "MetalCompiler", dependencies: ["Concurrency", .product(name: "Subprocess", package: "swift-subprocess")], path: "libs/swift/developer/MetalShaderPlugin/Driver",
     swiftSettings: checkedSettings, linkerSettings: linkChecks)
@@ -151,8 +152,11 @@ let libraries: [Target] = [
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Tagged", package: "swift-tagged")
         ], path: "libs/swift/ui/Interface", resources: [.process("Localizable.xcstrings")], swiftSettings: swiftSettings),
     .target(
-        name: "Effects", dependencies: ["Encoding", "Interface", "Rendering", "ShaderLayout", "ShadingLayout", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "ConcurrencyExtras", package: "swift-concurrency-extras")],
-        path: "libs/swift/ui/Effects", exclude: ["Metal"], swiftSettings: swiftSettings, plugins: ["MetalShaderPlugin"]),
+        name: "Effects",
+        dependencies: [
+            "Encoding", "Interface", "Rendering", "ShaderLayout", "ShadingLayout", .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "ConcurrencyExtras", package: "swift-concurrency-extras")
+        ], path: "libs/swift/ui/Effects", exclude: ["Metal"], swiftSettings: swiftSettings, plugins: ["MetalShaderPlugin"]),
     .target(
         name: "Canvas",
         dependencies: [
@@ -355,4 +359,5 @@ let package = Package(
         .package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.1.1"), .package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"),
         .package(url: "https://github.com/pointfreeco/swift-issue-reporting", from: "2.1.2"), .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.7"),
         .package(url: "https://github.com/x-sheep/swift-property-based", from: "2.1.0")
-    ], targets: nativeLibraries + macros + [privateSPI, metalCompiler] + plugins + libraries + sharedLibraries + applications + supportTargets + unexportedSupportTargets + tests, cLanguageStandard: .c2x)
+    ], targets: nativeLibraries + macros + [privateSPI, metalCompiler] + plugins + libraries + sharedLibraries + applications + supportTargets + unexportedSupportTargets + tests,
+    cLanguageStandard: cLanguageStandard)
