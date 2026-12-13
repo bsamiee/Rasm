@@ -1,68 +1,40 @@
+import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, Option, Predicate, Schema } from 'effect';
-import { applyEdits, modify } from 'jsonc-parser';
+import { Array, Effect, Option, Predicate, Schema } from 'effect';
 import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ marketplace: Marketplace.Location });
-const Archive = Schema.Struct({ source: Schema.Literal('archive') });
+const isArchive = Schema.is(Schema.Struct({ source: Schema.Literal('archive') }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ClaudeCodeVersionActions = versionActions({
-    options: Options,
+    options: Schema.Struct({ marketplace: Marketplace.Location }),
     manifests: [Manifest.file],
-    decode: ({ text, file }) => Schema.decodeEffect(Manifest.Versioned)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no name and version`))),
+    decode: ({ text, file }) => NxWorkspace.decode(Manifest.Json, file)(text),
 })({
-    readVersion: ({ manifest }) => Effect.succeed(manifest.version),
-    updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate, confirm, read }, newVersion) {
-        const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(Manifest.file));
-        const marketplace = NxWorkspace.normalizeRoot(options.marketplace);
-        const edits = yield* Effect.forEach(
-            manifestsToUpdate,
-            Effect.fnUntraced(function* (file) {
-                const {
-                    text,
-                    manifest: { name },
-                } = yield* read(file);
-                const { text: updated } = yield* confirm({ text: applyEdits(text, modify(text, ['version'], version, {})), file }, version);
-                return { file, name, updated };
-            }),
-        );
-        const listed = yield* Effect.gen(function* () {
-            const [text, { name }] = yield* Effect.all([Effect.fromNullishOr(tree.read(marketplace, 'utf-8')), Effect.fromNullishOr(edits[0])]);
-            const { plugins } = yield* Schema.decodeEffect(Marketplace.Json)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${marketplace} does not decode`)));
-            const index = yield* Effect.fromOption(Array.findFirstIndex(plugins, (row) => row.name === name && Schema.is(Archive)(row.source)));
-            const [{ ReleaseVersion }, { GithubRemoteReleaseClient }] = yield* Effect.all(
-                [
-                    Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/shared'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx ReleaseVersion') }),
-                    Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/remote-release-clients/github'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx GitHub release client') }),
-                ],
-                { concurrency: 'unbounded' },
-            );
+    readVersion: ({ manifest, file }) => Effect.fromNullishOr(manifest.version).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'version' }, file))),
+    writeVersion: ({ text, file }, next) => Effect.map(versionActions.requireStableSemver(next, file), (version) => NxWorkspace.editJson(text, [[['version'], version]])),
+    updateVersion: ({ actions: { projectGraphNode, releaseGroup }, tree, options: { marketplace }, read }, version) =>
+        Effect.gen(function* () {
+            const [text, { manifest: { name } }] = yield* Effect.all([versionActions.readText(tree, marketplace), read()]);
+            const index = yield* Effect.flatMap(NxWorkspace.decode(Marketplace.Json, marketplace)(text), ({ plugins }) => Effect.fromOption(Array.findFirstIndex(plugins, (row) => row.name === name && isArchive(row.source))));
+            const [{ ReleaseVersion }, { GithubRemoteReleaseClient }] = yield* Effect.promise(() => Promise.all([import('nx/src/command-line/release/utils/shared'), import('nx/src/command-line/release/utils/remote-release-clients/github')]));
             const { hostname, slug } = yield* Effect.fromNullishOr(GithubRemoteReleaseClient.resolveRepoData(releaseGroup.changelog !== false && Predicate.isObject(releaseGroup.changelog.createRelease) ? releaseGroup.changelog.createRelease : false)).pipe(
-                Effect.mapError((cause) => new Cause.UnknownError(cause, `${marketplace}: origin names no GitHub repository`)),
+                Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'GitHub repository of the origin remote' }, marketplace)),
             );
             const { gitTag } = new ReleaseVersion({ version, releaseTagPattern: releaseGroup.releaseTag.pattern, projectName: projectGraphNode.name, releaseGroupName: releaseGroup.name });
-            return {
-                file: marketplace,
-                updated: (
-                    [
-                        [['source', 'url'], `https://${hostname}/${slug}/releases/download/${gitTag.split('/').map(encodeURIComponent).join('/')}/${encodeURIComponent(`${name}.zip`)}`],
-                        [['source', 'sha256'], undefined],
-                        [['version'], undefined],
-                    ] as const
-                ).reduce<string>((edited, [path, value]) => applyEdits(edited, modify(edited, ['plugins', index, ...path], value, {})), text),
-            };
-        }).pipe(Effect.catchNoSuchElement);
-        return [...edits, ...Option.toArray(listed)].map(({ file, updated }) => {
-            tree.write(file, updated);
-            return `wrote: ${file}`;
-        });
-    }),
+            const url = `https://${hostname}/${slug}/releases/download/${gitTag.split('/').map(encodeURIComponent).join('/')}/${encodeURIComponent(`${name}.zip`)}`;
+            const edits = [
+                [['plugins', index, 'source', 'url'], url],
+                [['plugins', index, 'source', 'sha256'], undefined],
+                [['plugins', index, 'version'], undefined],
+            ] as const;
+            return [{ file: marketplace, text: NxWorkspace.editJson(text, edits) }];
+        }).pipe(Effect.catchNoSuchElement, Effect.map(Option.getOrElse(Array.empty))),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

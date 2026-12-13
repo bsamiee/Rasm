@@ -1,4 +1,4 @@
-import { NxError } from '@rasm/nx/errors';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Order, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -14,12 +14,11 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
 }) {
     static readonly file = 'manifest.json';
     static readonly order = Order.mapInput(Array.makeOrder(Order.Number), (version: string) => Array.pad(version.split('.').map(Number), 4, 0));
-    static readonly #decode = Schema.decodeEffect(Schema.fromJsonString(Manifest));
-    static readonly decode = (text: string, file: string) => Manifest.#decode(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
+    static readonly Json = Schema.fromJsonString(Manifest);
     static readonly read = (archive: string) =>
         Effect.promise(() => import('@rasm/nx/delivery/zip-archive')).pipe(
             Effect.flatMap(({ ZipArchive }) => ZipArchive.read(archive, Manifest.file)),
-            Effect.flatMap((bytes) => Manifest.decode(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`)),
+            Effect.flatMap((bytes) => NxWorkspace.decode(Manifest.Json, `${archive}/${Manifest.file}`)(new TextDecoder().decode(bytes))),
         );
     get display() {
         return this.version_name ?? this.version;

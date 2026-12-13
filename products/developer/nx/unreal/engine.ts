@@ -91,7 +91,7 @@ class Engine extends Data.Class<{
         const chain = NxWorkspace.ancestors(project);
         const registry = Effect.all(
             [
-                fs.readFileString(launcher).pipe(Effect.flatMap(Schema.decodeEffect(Launcher)), Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),
+                NxWorkspace.decodeFile(Launcher, launcher).pipe(Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),
                 fs.readFileString(ini).pipe(Effect.map(Ini.parse), Effect.flatMap(Schema.decodeUnknownEffect(Registry)), Effect.map(Struct.get('Installations')), Effect.orElseSucceed(Record.empty<string, string>)),
             ],
             { concurrency: 'unbounded' },
@@ -127,8 +127,7 @@ class Engine extends Data.Class<{
         );
 
     static readonly find = Effect.fnUntraced(function* (project: string) {
-        const fs = yield* FileSystem.FileSystem;
-        const { EngineAssociation } = yield* Effect.flatMap(fs.readFileString(project), (text) => Manifest.read(text, project));
+        const { EngineAssociation } = yield* NxWorkspace.decodeFile(Manifest.Json, project);
         return yield* Engine.#locate(project, EngineAssociation);
     });
 }

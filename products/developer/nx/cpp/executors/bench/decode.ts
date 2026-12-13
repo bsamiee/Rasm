@@ -1,6 +1,7 @@
 import { arch, platform } from 'node:process';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Record, Result, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -37,6 +38,8 @@ const CONDITIONS: Record.ReadonlyRecord<'thermal_state' | 'power_source' | 'low_
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const finite = Schema.is(Schema.Finite);
 
 const GoogleBenchmarkJson = Schema.fromJsonString(
     Schema.Struct({
@@ -89,8 +92,7 @@ const seriesOf = (metric: string) => {
 };
 
 const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string): Effect.Effect<Suite, NxError> =>
-    Schema.decodeEffect(GoogleBenchmarkJson)(text).pipe(
-        Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)),
+    NxWorkspace.decode(GoogleBenchmarkJson, subject)(text).pipe(
         Effect.flatMap((decoded) =>
             Array.match(refusedConditions(decoded.context), {
                 onEmpty: () => Effect.succeed(decoded),
@@ -111,7 +113,7 @@ const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string)
                         onNone: () => {
                             const reported = Array.groupBy(
                                 rows.flatMap(({ time_unit: unit = 'ns', memory_iterations: memoryIterations = 1, ...row }) =>
-                                    Record.toEntries(Record.filterMap(row, (value, key) => (Schema.is(Schema.Finite)(value) && !RUN_FIELDS.has(key) ? Result.succeed((SCALES[key] ?? unscaled)(value, { unit, memoryIterations })) : Result.failVoid))),
+                                    Record.toEntries(Record.filterMap(row, (value, key) => (finite(value) && !RUN_FIELDS.has(key) ? Result.succeed((SCALES[key] ?? unscaled)(value, { unit, memoryIterations })) : Result.failVoid))),
                                 ),
                                 ([metric]) => metric,
                             );
@@ -129,7 +131,7 @@ const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string)
                 benchmarks: entries,
             };
         }),
-        Effect.flatMap((decoded) => Schema.decodeEffect(Suite)(decoded).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)))),
+        Effect.flatMap(NxWorkspace.decode(Suite, subject)),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

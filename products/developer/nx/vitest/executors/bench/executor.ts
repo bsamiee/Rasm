@@ -3,10 +3,9 @@ import { BenchGate } from '@rasm/nx/benchmark/gate';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Array, Effect, FileSystem, Option, Result, Schema, Struct } from 'effect';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { Array, Effect, FileSystem, Option, Schema, Struct } from 'effect';
 import { Artifacts } from '#/executors/bench/artifacts';
-import { mergeRounds } from '#/executors/bench/rounds';
-import { mergeBaseWorktree } from '#/executors/bench/worktree';
 import { Request } from '#/executors/run/request';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -27,7 +26,7 @@ const bench = executor(
         description: 'Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, paired merge-base comparison, and @rasm/nx/benchmark statistical gating',
     }),
     function* ({ config, projects, attachmentsDir, outputDir, suiteArtifactsDir, ecosystem, rounds, smoke, paired, pairs, baseRef, __unparsed__: words, ...gating }, { root, project, targetName = 'bench' }) {
-        const suiteName = project.name.replace(/^@/u, '').replaceAll('/', '-');
+        const suiteName = NxWorkspace.slug(project.name);
         const gate = yield* BenchGate.open({ root, ecosystem, suite: suiteName, diagnostic: smoke, words, ...(outputDir !== undefined && { artifact: join(root, outputDir, `${suiteName}.json`) }), ...gating });
         const artifactDirectory = Option.fromUndefinedOr(suiteArtifactsDir).pipe(Option.map((dir) => join(root, dir)));
         yield* Effect.gen(function* () {
@@ -53,24 +52,16 @@ const bench = executor(
                         onNone: () => Effect.succeed({ benchmarks, ...(host !== undefined && { host }) }),
                         onSome: (dir) => Artifacts.capture(dir, { ecosystem, suite: suiteName, measured: benchmarks }),
                     });
-                    return yield* Schema.decodeEffect(Suite)({ ecosystem, suite: suiteName, ...captured }).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [config] }, suiteName)));
+                    return yield* NxWorkspace.decode(Suite, config)({ ecosystem, suite: suiteName, ...captured });
                 });
             return yield* paired
                 ? Effect.gen(function* () {
-                      const base = yield* mergeBaseWorktree(root, baseRef);
-                      const measured = yield* Effect.forEach(
-                          Array.makeBy(pairs, (pair) => (pair % 2 === 0 ? [base, root] : [root, base])).flat(),
-                          (at) => Effect.map(round(at), (suite) => ({ at, suite })),
-                      );
-                      const [baseRounds, headRounds] = Array.partition(measured, ({ at, suite }) => (at === root ? Result.succeed(suite) : Result.fail(suite)));
-                      const [baseline, candidate] = yield* Effect.all([mergeRounds(baseRounds, ecosystem, suiteName), mergeRounds(headRounds, ecosystem, suiteName)]);
+                      const { tree } = yield* BenchGate.base({ root, ref: baseRef, install: ['pnpm', 'install', '--frozen-lockfile', '--offline'] });
+                      const measured = yield* Effect.all(Array.makeBy(pairs, (pair) => (pair % 2 === 0 ? Effect.all([round(tree), round(root)]) : Effect.map(Effect.all([round(root), round(tree)]), ([head, base]) => [base, head] as const))));
+                      const [baseline, candidate] = yield* Effect.all([Suite.merge(Array.map(measured, ([base]) => base)), Suite.merge(Array.map(measured, ([, head]) => head))]);
                       yield* gate.compare(baseline, candidate);
                   })
-                : round(root).pipe(
-                      Effect.replicateEffect(smoke ? 1 : rounds),
-                      Effect.flatMap((measured) => mergeRounds(measured, ecosystem, suiteName)),
-                      Effect.flatMap(gate.check),
-                  );
+                : Effect.all(Array.makeBy(smoke ? 1 : rounds, () => round(root))).pipe(Effect.flatMap(Suite.merge), Effect.flatMap(gate.check));
         }).pipe(Effect.scoped);
     },
 );

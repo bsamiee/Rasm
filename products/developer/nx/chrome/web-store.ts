@@ -1,4 +1,5 @@
 import { NxError } from '@rasm/nx/errors';
+import { executor } from '@rasm/nx/executor';
 import { Array, Config, Data, Effect, Function, Option, Predicate, Schedule, Schema, Struct } from 'effect';
 import { HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
@@ -33,8 +34,11 @@ class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('St
 
 class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<HttpClientError.HttpClientError | NxError>; readonly publisher: string }> {
     static readonly dashboard = 'https://chrome.google.com/webstore/devconsole';
-    static readonly environment = { credential: 'CHROME_WEB_STORE_TOKEN', publisher: 'CHROME_WEB_STORE_PUBLISHER' } as const;
-    static readonly connect = Effect.fnUntraced(function* (names: { readonly credential: string; readonly publisher: string }) {
+    static readonly Names = Schema.Struct({
+        credential: executor.defaulted(Schema.String, 'CHROME_WEB_STORE_TOKEN', 'Environment variable holding the Chrome Web Store OAuth access token'),
+        publisher: executor.defaulted(Schema.String, 'CHROME_WEB_STORE_PUBLISHER', 'Environment variable holding the Chrome Web Store publisher ID'),
+    });
+    static readonly connect = Effect.fnUntraced(function* (names: typeof WebStore.Names.Type) {
         const [stated, client] = yield* Effect.all([Config.option(Config.all({ token: Config.NonEmptyString(names.credential), publisher: Config.NonEmptyString(names.publisher) })), HttpClient.HttpClient]);
         return Option.map(
             stated,

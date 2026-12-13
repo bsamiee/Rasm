@@ -28,8 +28,6 @@ const runBench = executor(
         description: 'Builds and runs Release Google Benchmark executables with Mann-Whitney U-test and direction-aware floor-guard regression gating',
     }),
     function* ({ tree, presets, executables, outputDir, repetitions, minWarmupTime, smoke, __unparsed__: words, ...gating }, { root, project }) {
-        const cwd = join(root, tree);
-        const stdio = { stdout: 'inherit', stderr: 'inherit' } as const;
         yield* Array.match(
             GPU_DIAGNOSTICS.filter((name) => !smoke && !['', '0', undefined].includes(env[name])),
             {
@@ -42,8 +40,8 @@ const runBench = executor(
             Effect.forEach(
                 presets,
                 Effect.fnUntraced(function* ({ configure, build }) {
-                    const { targets } = yield* source.configure(project.data.root, configure, []);
-                    yield* Effect.forEach(Array.fromNullishOr(build), (held) => Effect.flatMap(targets, (names) => run(['cmake', '--build', ...held, '--target', ...names], { cwd, ...stdio })));
+                    const configured = yield* source.configure(project.data.root, configure, []);
+                    yield* Effect.forEach(Array.fromNullishOr(build), (held) => configured.build(held, []));
                 }),
                 { discard: true },
             ),
@@ -58,7 +56,7 @@ const runBench = executor(
                 const outFile = join(outFolder, `${suite}.json`);
                 const benchFlags = smoke ? ['--benchmark_dry_run=true'] : ['--benchmark_dry_run=false', `--benchmark_repetitions=${repetitions}`, '--benchmark_enable_random_interleaving=true', `--benchmark_min_warmup_time=${minWarmupTime}`];
                 yield* fs.remove(outFile, { force: true });
-                yield* run([join(root, executable), ...words, ...benchFlags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: root, ...stdio });
+                yield* run([join(root, executable), ...words, ...benchFlags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: root, stdout: 'inherit', stderr: 'inherit' });
                 const measured = yield* decodeGoogleBenchmark(yield* fs.readFileString(outFile), suite, outFile);
                 const gate = yield* BenchGate.open({ root, ecosystem: 'cpp', suite, gpu: measured.host?.gpu, diagnostic: smoke, words, ...gating });
                 yield* gate.check(measured);

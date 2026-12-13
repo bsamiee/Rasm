@@ -74,12 +74,35 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
 
     // --- [CODECS]
 
-    static readonly decode = (text: string, subject: string): Effect.Effect<Suite, NxError> => Schema.decodeEffect(SuiteJson)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)));
+    static readonly Json = Schema.fromJsonString(Suite);
 
-    static readonly read = Effect.fnUntraced(function* (filePath: string) {
-        const text = yield* NxWorkspace.read(filePath);
-        return yield* Option.map(text, (content) => Suite.decode(content, filePath)).pipe(Effect.transposeOption);
-    });
+    static readonly read = (file: string) => NxWorkspace.decodeOptionalFile(Suite.Json, file);
+
+    // --- [ROUNDS]
+
+    static readonly merge = (rounds: Array.NonEmptyReadonlyArray<Suite>): Effect.Effect<Suite, NxError> => {
+        const first = Array.headNonEmpty(rounds);
+        const grouped = Array.groupBy(rounds.flatMap(Struct.get('benchmarks')), Struct.get('name'));
+        return Array.match(Record.keys(Record.filter(grouped, (entries) => entries.length !== rounds.length || !entries.every((entry) => sameShape(Array.headNonEmpty(entries), entry)))), {
+            onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'benchmark coverage, digest, or metric metadata changed between rounds', findings }, first.suite)),
+            onEmpty: () =>
+                Effect.succeed(
+                    new Suite({
+                        ...first,
+                        benchmarks: Record.values(grouped).map((entries) => {
+                            const head = Array.headNonEmpty(entries);
+                            return {
+                                ...head,
+                                metrics: Record.map(head.metrics, (series, metric) => {
+                                    const pooled = Array.map(entries, ({ metrics }) => metrics[metric]?.samples ?? series.samples);
+                                    return { ...series, samples: Array.flatten(pooled), rounds: pooled };
+                                }),
+                            };
+                        }),
+                    }),
+                ),
+        });
+    };
 
     // --- [OPERATIONS]
 
@@ -138,9 +161,12 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     }
 }
 
-const SuiteJson = Schema.fromJsonString(Suite);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const sameShape = (left: Suite['benchmarks'][number], right: Suite['benchmarks'][number]): boolean =>
+    left.digest === right.digest &&
+    Record.keys(left.metrics).length === Record.keys(right.metrics).length &&
+    Record.toEntries(left.metrics).every(([metric, { unit, budget, polarity }]) => Option.exists(Record.get(right.metrics, metric), (held) => held.unit === unit && held.budget === budget && held.polarity === polarity));
 
 const isErrored = ({ error, skipped, skipReason, metrics }: Suite['benchmarks'][number]): boolean => error !== undefined || skipped === true || skipReason !== undefined || Record.isEmptyReadonlyRecord(metrics);
 

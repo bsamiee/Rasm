@@ -190,13 +190,13 @@ Raw samples reach the gate through one path:
 - Provider writes `{ host, benchmarks: { <name>: { digest, metrics } } }` into `test.meta`, and Vitest returns tinybench results with samples
 - `decodeBenchmarks` reads each `TestCase`, converts tinybench latency from milliseconds to `wall_ns`, and merges provider metrics by name
 - `decodeBenchmarks` declares heap and type-check counts exact and `instructions` sampled, and moves throughput to run context
-- `mergeRounds` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
+- `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
 - `BenchGate` writes the `Suite` (`ecosystem: typescript`, `suite: <project>`) to `outputDir` and calls the gate
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as stored baselines hold counts alone
 - Harnesses outside Vitest decode hyperfine exports through `Hyperfine` into the same `Suite` and call `BenchGate.open(...).check`
 
 Paired configuration:
-- Executor writes `git archive <base>` into `.artifacts/bench/paired/<sha>/` and runs `pnpm install --frozen-lockfile --offline` there
+- `BenchGate.base` writes `git archive <base>` into the gate's cached tree and runs `pnpm install --frozen-lockfile --offline` there
 - Linking head `node_modules` into the base tree is refused, as pnpm's relative workspace links resolve back into head sources
 - One round is one fresh Vitest process per side over the project's cases, each case's value the median of its tinybench samples
 - Rounds run in ABBA order, and pairs with differing case lists, iteration counts, or batch size `k` are refused

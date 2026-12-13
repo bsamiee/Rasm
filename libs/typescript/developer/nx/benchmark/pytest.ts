@@ -1,6 +1,6 @@
 import { Array, Effect, Predicate, Record, Result, Schema } from 'effect';
 import { Suite } from '#/benchmark/suite';
-import { NxError } from '#/errors';
+import { NxWorkspace } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,9 +21,9 @@ const PytestBenchmarkJson = Schema.fromJsonString(
 
 const Pytest = {
     entries: (text: string, subject: string) =>
-        Schema.decodeEffect(PytestBenchmarkJson)(text).pipe(
+        NxWorkspace.decode(PytestBenchmarkJson, subject)(text).pipe(
             Effect.flatMap(({ benchmarks }) =>
-                Schema.decodeEffect(Suite.fields.benchmarks)(
+                NxWorkspace.decode(Suite.fields.benchmarks, subject)(
                     benchmarks.map(({ name, fullname, stats: { data }, extra_info = {} }) => ({
                         name: fullname ?? name,
                         metrics: {
@@ -36,7 +36,6 @@ const Pytest = {
                     })),
                 ),
             ),
-            Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)),
         ),
     decode: (text: string, suite: string, subject: string) => Pytest.entries(text, subject).pipe(Effect.map((benchmarks) => new Suite({ ecosystem: 'python', suite, benchmarks }))),
 };

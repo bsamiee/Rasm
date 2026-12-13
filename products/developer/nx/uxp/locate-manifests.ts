@@ -3,11 +3,11 @@ import { type ExecutorContext, normalizePath, type ProjectGraphProjectNode } fro
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, type Cause, Effect, FileSystem, flow, Option, Path, Schema } from 'effect';
+import { Array, type Cause, Effect, FileSystem, Option, Path } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decode = (file: string) => flow(Schema.decodeEffect(UxpManifest.Package), Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
+const decode = (file: string) => NxWorkspace.decode(UxpManifest.Package, file);
 
 const locate = Effect.fnUntraced(function* ({ root, project, ...context }: Pick<ExecutorContext, 'root'> & { readonly project: ProjectGraphProjectNode; readonly sources: Effect.Effect<readonly string[], Cause.NoSuchElementError> }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);

@@ -19,7 +19,7 @@ const packageArchive = executor(
     }),
     function* ({ source, outputPath, name, exclude, dryRun }, { project, root, sources }) {
         const fs = yield* FileSystem.FileSystem;
-        const base = name ?? project.name.replace(/^@/u, '').replaceAll('/', '-');
+        const base = name ?? NxWorkspace.slug(project.name);
         const destination = name === undefined && extname(outputPath) !== '' ? resolve(root, outputPath) : join(resolve(root, outputPath), extname(base) === '' ? `${base}.zip` : base);
         const archiveExt = extname(destination);
         yield* dryRun ? Cause.done(`would write archive: ${destination}`) : Effect.void;
@@ -34,9 +34,8 @@ const packageArchive = executor(
             onUndefined: Effect.fnUntraced(function* () {
                 const chosen = yield* sources;
                 const ancestry = chosen.map(NxWorkspace.ancestors);
-                const shared = ancestry.map((held) => new Set(held)).reduce((held, next) => held.intersection(next), new Set(ancestry[0]));
                 const common = Option.getOrElse(
-                    Array.findFirst(ancestry[0] ?? [], (dir) => shared.has(dir)),
+                    Array.findFirst(ancestry[0] ?? [], (dir) => ancestry.every((held) => held.includes(dir))),
                     () => '.',
                 );
                 return chosen.map((file) => [normalizePath(posix.relative(common, file)), resolve(root, file)] as const);

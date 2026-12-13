@@ -35,7 +35,7 @@ describe('workspace root checks', () => {
     });
 
     it('refuses the graph when the jscpd configuration file is malformed, naming it', async ({ workspace }) => {
-        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(refused(/\.jscpd\.json does not parse as a jscpd configuration/u));
+        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(refused(/^\.jscpd\.json: undecodable/u));
     });
 
     it('hashes the sources, manifests, configurations, and lockfile knip reads for check--typescript, leaving out documents, stylesheets, and manifests no knip plugin reads', async ({ workspace }) => {

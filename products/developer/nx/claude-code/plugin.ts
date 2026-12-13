@@ -1,8 +1,8 @@
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Cause, Effect, FileSystem, Option, Schema } from 'effect';
+import { Effect, FileSystem, Schema } from 'effect';
 import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
 
@@ -12,44 +12,40 @@ const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${Manifest.file}`,
     options: Schema.Struct({
-        outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
+        outputPath: Plugin.outputPath,
         marketplace: Marketplace.Location,
     }),
     technology: 'claude-code',
     versionActions: true,
-    nodes: (_missed, { options, workspaceRoot, isProject, targetName, readJson, readProjectName, resolveOutput, pack, install }) =>
+    nodes: (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, targetName, readProjectName, unregistered, pack, install }) =>
         Effect.fnUntraced(function* (file) {
             const fs = yield* FileSystem.FileSystem;
-            const root = posix.dirname(posix.dirname(file));
-            const packageFile = posix.join(root, 'package.json');
-            const marketplace = NxWorkspace.normalizeRoot(options.marketplace);
-            const [{ name, version }, listed] = yield* Effect.all([
-                fs.readFileString(join(workspaceRoot, file)).pipe(
-                    Effect.flatMap(Schema.decodeEffect(Manifest.Json)),
-                    Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
-                ),
-                fs.exists(join(workspaceRoot, marketplace)),
-            ]);
+            const root = Manifest.root(file);
+            const [{ name, version }, packaged, listed] = yield* Effect.all(
+                [NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot }), fs.exists(join(workspaceRoot, root, 'package.json')), fs.exists(join(workspaceRoot, marketplace))],
+                { concurrency: 'unbounded' },
+            );
             const projectName = readProjectName(root, name);
             const archive = `${name}.zip`;
+            const built = [targetName('build')];
             return {
                 projects: {
-                    ...((version !== undefined || Option.isSome(readJson(packageFile, Schema.Unknown))) && {
+                    ...((version !== undefined || packaged) && {
                         [root]: {
                             ...(!isProject(root) && { name: projectName }),
                             ...(version !== undefined && { release: { version: { versionActionsOptions: { marketplace } } } }),
                             targets: [
-                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath: resolveOutput(options.outputPath, root, projectName), dependsOn: [targetName('build')], metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
+                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath, projectName, dependsOn: built, metadata: { description: `Packs ${name} into ${archive}`, help: Plugin.help('claude plugin validate --help') } })]),
                                 install({
-                                    dependsOn: [targetName('build')],
+                                    dependsOn: built,
                                     ...(listed && { options: { marketplace } }),
-                                    metadata: { description: `Installs the build of ${name} into Claude Code`, help: { command: 'claude plugin install --help', example: { args: ['--scope', 'project'] } } },
+                                    metadata: { description: `Installs the build of ${name} into Claude Code`, help: Plugin.help('claude plugin install --help', '--scope', 'project') },
                                 }),
                             ],
                         },
                     }),
                 },
-                sources: [file, packageFile, posix.join(root, 'project.json'), marketplace].map(escapeGlob),
+                ...unregistered(root, [file, marketplace].map(escapeGlob)),
             };
         }),
 });

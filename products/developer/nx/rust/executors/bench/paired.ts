@@ -30,16 +30,7 @@ const entry = (name: string, samples: Array.NonEmptyReadonlyArray<number>): Suit
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Paired = {
-    capture: Effect.fnUntraced(function* (command: readonly [string, ...string[]], cwd: string, destination: string) {
-        const fs = yield* FileSystem.FileSystem;
-        yield* run(['git', 'status', '--porcelain'], { cwd }).pipe(
-            Effect.filterOrFail(
-                ({ stdout }) => String.isEmpty(stdout.trim()),
-                () => NxError.of({ _tag: 'Refused', detail: 'paired baseline must be compiled from a clean committed workspace' }, cwd),
-            ),
-        );
-        yield* fs.copyFile(yield* build(command, cwd), destination);
-    }),
+    build,
     run: Effect.fnUntraced(function* ({ command, cwd, folder, baseline }: { readonly command: readonly [string, ...string[]]; readonly cwd: string; readonly folder: string; readonly baseline: string }) {
         const fs = yield* FileSystem.FileSystem;
         const candidate = yield* build(command, cwd);

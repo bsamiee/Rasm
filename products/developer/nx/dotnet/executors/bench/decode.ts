@@ -1,6 +1,7 @@
 import { arch, platform } from 'node:process';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,8 +30,7 @@ const Report = Schema.fromJsonString(
 
 const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly text: string; readonly framework?: string }[], options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean }): Effect.Effect<Suite, NxError> =>
     Effect.forEach(reports, ({ file, text, framework }) =>
-        Schema.decodeEffect(Report)(text).pipe(
-            Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)),
+        NxWorkspace.decode(Report, file)(text).pipe(
             Effect.filterOrFail(
                 ({ HostEnvironmentInfo: { HasAttachedDebugger, Configuration } }) => !HasAttachedDebugger && Configuration === 'RELEASE',
                 () => NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet requires an optimized assembly run without an attached debugger' }, file),
@@ -39,7 +39,7 @@ const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly t
                 host,
                 benchmarks: Benchmarks.map(({ FullName, DisplayInfo, Statistics, Measurements, Memory, Metrics }) => {
                     const samples = Array.filterMap(Measurements, ({ IterationMode, IterationStage, Operations, Nanoseconds }) =>
-                        IterationStage === 'Actual' && IterationMode === 'Workload' && Operations > 0 && Nanoseconds >= 0 && globalThis.Number.isFinite(Nanoseconds / Operations) ? Result.succeed(Nanoseconds / Operations) : Result.failVoid,
+                        IterationStage === 'Actual' && IterationMode === 'Workload' && Operations > 0 && Nanoseconds >= 0 ? Result.succeed(Nanoseconds / Operations) : Result.failVoid,
                     );
                     const name = [framework, options.includeJob === true ? DisplayInfo : FullName].filter((part) => part !== undefined).join(' :: ');
                     const memory = Option.map(Option.fromUndefinedOr(Memory), ({ BytesAllocatedPerOperation, TotalOperations, ...collections }) => ({
@@ -55,9 +55,7 @@ const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly t
         Effect.flatMap((decoded) => {
             const host = decoded[0]?.host;
             const benchmarks = decoded.flatMap(Struct.get('benchmarks'));
-            return Schema.decodeEffect(Suite)({ ecosystem: options.ecosystem, suite: options.suiteName, host: { platform, arch, ...(host?.ProcessorName !== undefined && { cpuModel: host.ProcessorName }), ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }) }, benchmarks }).pipe(
-                Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [options.suiteName] }, options.suiteName)),
-            );
+            return NxWorkspace.decode(Suite, options.suiteName)({ ecosystem: options.ecosystem, suite: options.suiteName, host: { platform, arch, ...(host?.ProcessorName !== undefined && { cpuModel: host.ProcessorName }), ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }) }, benchmarks });
         }),
     );
 

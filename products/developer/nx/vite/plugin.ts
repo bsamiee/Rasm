@@ -1,4 +1,3 @@
-import { findPackageJSON } from 'node:module';
 import { join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
@@ -78,7 +77,7 @@ const plugin = Plugin({
                                         cache: true,
                                         inputs: [...sharedInputs, ...resolved.inputs],
                                         outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
-                                        metadata: { help: { command: `${exec()} vite build --help`, example: { args: ['--mode', 'production'] } } },
+                                        metadata: { help: Plugin.help(`${exec()} vite build --help`, '--mode', 'production') },
                                     } satisfies TargetConfiguration,
                                 },
                                 ...(resolved.served
@@ -98,7 +97,7 @@ const plugin = Plugin({
                                                       inputs: sharedInputs,
                                                       continuous: true,
                                                       readyWhen: resolved.signals ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (host) => ({ host: `{options.host ?? ${host}}` })) },
-                                                      metadata: { help: { command: `${exec()} ${words.join(' ')} --help`, example: { args: ['--port', '<port>'] } } },
+                                                      metadata: { help: Plugin.help(`${exec()} ${words.join(' ')} --help`, '--port', '<port>') },
                                                   } satisfies TargetConfiguration,
                                               };
                                           },
@@ -106,7 +105,7 @@ const plugin = Plugin({
                                     : []),
                             ]
                           : [];
-                      const [outsideOwner, insideOwner] = Array.partition(Array.fromNullishOr(findPackageJSON(pathToFileURL(join(workspaceRoot, file)))), (at) => Result.fromOption(contained(at), () => at));
+                      const [outsideOwner, insideOwner] = Array.partition(Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)))), (at) => Result.fromOption(contained(at), () => at));
                       return {
                           projects: {
                               [root]: {

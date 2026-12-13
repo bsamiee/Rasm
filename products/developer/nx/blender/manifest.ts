@@ -1,9 +1,9 @@
 import { arch, platform } from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
-import { Array, Effect, Path, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { Array, Effect, Path, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -32,15 +32,6 @@ const Target = Schema.TemplateLiteralParser([
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
-const Lock = Schema.Struct({
-    'required-markers': Target.pipe(Schema.Array, Schema.optionalKey),
-    options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
-    manifest: Schema.optionalKey(
-        Schema.Struct({
-            constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.String.check(Schema.isPattern(/^==[^\s;=*,]+$/u, { expected: 'exact version of a Blender-provided distribution' })) }).pipe(Schema.Array, Schema.optionalKey),
-        }),
-    ),
-});
 
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     id: Schema.NonEmptyString,
@@ -65,32 +56,35 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     static readonly #builder = "shutil.which('blender_ext.py', os.F_OK)";
     static readonly builder = [...Manifest.#python, `import os, runpy, shutil, sys; sys.argv[0] = ${Manifest.#builder}; runpy.run_path(sys.argv[0], run_name='__main__')`];
     static readonly runtime = `uv ${Manifest.#python.join(' ')} ${quoteShellArg(`import hashlib, os, shutil; print(hashlib.file_digest(open(${Manifest.#builder}, 'rb'), 'sha256').hexdigest())`)}`;
-    static readonly vendorScript = fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'));
 
     // --- [DECODING]
 
-    static readonly parse = (text: string, file: string) =>
-        Effect.fromResult(Toml.parse(text)).pipe(
-            Effect.flatMap((document) => Schema.decodeUnknownEffect(Manifest)({ ...document, document })),
-            Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)),
-        );
-    static readonly extract = (archive: string) => ZipArchive.read(archive, Manifest.file).pipe(Effect.flatMap((bytes) => Manifest.parse(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`)));
-    static readonly lock = (text: string, file: string) => Effect.fromResult(Toml.parse(text)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Lock)), Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
+    static readonly Lock = Schema.Struct({
+        'required-markers': Target.pipe(Schema.Array, Schema.optionalKey),
+        options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
+        manifest: Schema.optionalKey(
+            Schema.Struct({
+                constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.String.check(Schema.isPattern(/^==[^\s;=*,]+$/u, { expected: 'exact version of a Blender-provided distribution' })) }).pipe(Schema.Array, Schema.optionalKey),
+            }),
+        ),
+    });
+    static readonly decoding = { parse: (text: string) => Result.map(Toml.parse(text), (document) => ({ ...document, document })) };
+    static readonly extract = (archive: string) => ZipArchive.read(archive, Manifest.file).pipe(Effect.flatMap((bytes) => NxWorkspace.decode(Manifest, `${archive}/${Manifest.file}`, Manifest.decoding)(new TextDecoder().decode(bytes))));
 
     // --- [PLATFORMS]
 
     static readonly targets = Array.dedupeWith(Array.cartesianWith(Record.values(SYSTEMS), Record.values(MACHINES), target), (left, right) => left.platform === right.platform);
     static readonly hosts = (platforms: readonly string[]) => Struct.keys(SYSTEMS).filter((system) => platforms.some((entry) => entry.startsWith(`${SYSTEMS[system].blender}-`)));
 
-    get supported() {
+    supported() {
         return this.build?.generated?.platforms ?? this.platforms;
     }
 
-    get foreign() {
-        return this.supported !== undefined && !this.supported.includes(`${isSystem(platform) ? SYSTEMS[platform].blender : platform}-${arch}`);
+    foreign() {
+        return this.supported()?.includes(`${isSystem(platform) ? SYSTEMS[platform].blender : platform}-${arch}`) === false;
     }
 
-    locked(lock: typeof Lock.Type | undefined) {
+    locked(lock: typeof Manifest.Lock.Type | undefined) {
         return lock?.['required-markers']?.map(Struct.get('platform')) ?? this.platforms;
     }
 
@@ -100,7 +94,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
         return Effect.flatMap(Path.Path, (path) =>
             Effect.filter(
                 files.filter(ZipArchive.isFinished).map((file) => path.resolve(root, file)),
-                (archive) => Effect.map(Manifest.extract(archive), (found) => found.id === this.id && found.version === this.version && !found.foreign),
+                (archive) => Effect.map(Manifest.extract(archive), (found) => found.id === this.id && found.version === this.version && !found.foreign()),
                 { concurrency: 'unbounded' },
             ),
         ).pipe(Effect.filterOrFail(Array.isArrayNonEmpty<string>, () => NxError.of({ _tag: 'Missing', expected: 'built platform archive' }, subject)));

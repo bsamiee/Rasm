@@ -84,7 +84,6 @@ describe('benchmark inference and execution', () => {
                         'update-alloc': { profile: 'alloc', updateBaseline: true },
                         counters: { profile: 'counters' },
                         paired: { profile: 'paired' },
-                        'paired-baseline': { profile: 'paired-baseline' },
                     },
                 },
             },
@@ -145,18 +144,16 @@ describe('benchmark inference and execution', () => {
         });
     });
 
-    test('captures the committed Tango binary, compares raw CSV samples, and refuses a dirty capture', { timeout: 120_000 }, async ({ workspace }) => {
+    test('builds the merge-base Tango binary and compares raw CSV samples against the head build', { timeout: 240_000 }, async ({ workspace }) => {
         const graph = await workspace.write(sources).graph(rust, { ledgerPath: 'ledger/decision.tsv' });
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         workspace.committed();
-        const task = { graph, project: 'bench_fixture', target: 'bench' };
-        const captured = await workspace.execute(bench, { ...task, configuration: 'paired-baseline' });
-        const steady = await workspace.execute(bench, { ...task, configuration: 'paired' });
+        const task = { graph, project: 'bench_fixture', target: 'bench', configuration: 'paired' };
+        const steady = await workspace.execute(bench, task, { baseRef: 'main' });
         vi.stubEnv('FIXTURE_PAIRED', '1500');
-        const regressed = await workspace.execute(bench, { ...task, configuration: 'paired' }).catch((error: unknown) => error);
-        const dirty = await workspace.execute(bench, { ...task, configuration: 'paired-baseline' }).catch((error: unknown) => error);
+        const regressed = await workspace.execute(bench, task, { baseRef: 'main' }).catch((error: unknown) => error);
 
-        expect({ captured: captured.success, steady: steady.success, regressed: refused(/regression/u)(regressed), dirty: refused(/clean committed/u)(dirty) }).toStrictEqual({ captured: true, steady: true, regressed: true, dirty: true });
+        expect({ steady: steady.success, regressed: refused(/regression/u)(regressed) }).toStrictEqual({ steady: true, regressed: true });
     });
 
     test('keeps ordinary unmanaged Cargo bench targets on the Cargo runner', async ({ workspace }) => {

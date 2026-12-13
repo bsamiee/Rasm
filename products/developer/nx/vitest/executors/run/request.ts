@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { dirname, resolve } from 'node:path';
+import { extname, resolve } from 'node:path';
 import process, { env } from 'node:process';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/nx/benchmark/suite';
@@ -47,10 +47,8 @@ class Request extends Schema.Opaque<Request>()(
 
     static readonly fork = Effect.fnUntraced(function* (request: Request, environment?: Record.ReadonlyRecord<string, string>) {
         const encoded = yield* Schema.encodeEffect(Request)(request);
-        const runner = resolve(import.meta.dirname, import.meta.filename.endsWith('.ts') ? 'runner.ts' : 'runner.js');
-        return yield* ChildProcess.make(process.execPath, [runner], {
-            cwd: dirname(resolve(request.root, request.group[0].options.config)),
-            env: { ...env, NODE_ENV: env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true', ...environment },
+        return yield* ChildProcess.make(process.execPath, [resolve(import.meta.dirname, `runner${extname(import.meta.filename)}`)], {
+            env: { ...env, ...environment },
             detached: false,
             stdin: Stream.succeed(serialize(encoded)),
             stdout: 'inherit',

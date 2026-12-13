@@ -1,5 +1,6 @@
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Predicate, Schema, String } from 'effect';
 import type { ChildProcess } from 'effect/process';
@@ -43,7 +44,7 @@ const install = executor(
     function* ({ blenderBin, __unparsed__ }, { files, project, root, targetName = 'install' }) {
         const [fs, path, environment] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_BIN'))]);
         const manifest = path.join(project.data.root, Manifest.file);
-        const declared = yield* Manifest.parse(yield* fs.readFileString(path.resolve(root, manifest)), manifest);
+        const declared = yield* NxWorkspace.decodeFile(Manifest, manifest, { root, ...Manifest.decoding });
         const binary = blenderBin ?? Option.getOrElse(environment, () => 'blender');
         const installed = Schema.is(Schema.TemplateLiteral(['STATUS ', Status, ' "', declared.id, '"']));
         const subject = `${project.name}:${targetName}`;

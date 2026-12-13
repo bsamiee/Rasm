@@ -4,7 +4,9 @@
     "type": "object",
     "properties": {
         "cwd": {
-            "type": "string"
+            "type": "string",
+            "description": "Working directory relative to the workspace root",
+            "default": "."
         },
         "uvArgs": {
             "type": "array",
@@ -42,7 +44,9 @@
             "description": "Pytest cache directory relative to the workspace root"
         },
         "timeoutPlugin": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Keep registered pytest-timeout ini options and set the native timeout to zero when the project config declares a deadline",
+            "default": false
         },
         "dryRun": {
             "type": "boolean",
@@ -67,7 +71,9 @@
         },
         "mode": {
             "type": "string",
-            "enum": ["bench", "smoke", "memory"]
+            "enum": ["bench", "smoke", "memory"],
+            "description": "Execution mode: canonical timed bench, smoke dry-run, or pytest-memray memory gate",
+            "default": "bench"
         },
         "baselinesDir": {
             "type": "string",
@@ -80,10 +86,14 @@
             "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
         },
         "updateBaseline": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",
+            "default": false
         },
         "forceBaselineReset": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Overrides ratchet validation during baseline updates",
+            "default": false
         },
         "instructionMinDeltaRatio": {
             "type": "number",
@@ -98,23 +108,33 @@
         "alpha": {
             "type": "number",
             "minimum": 0,
-            "maximum": 1
+            "maximum": 1,
+            "description": "Two-sided Mann-Whitney U-test significance level",
+            "default": 0.002
         },
         "minDeltaRatio": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for timing metrics",
+            "default": 0.05
         },
         "noiseFloorNs": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Absolute nanosecond noise floor below which latency shifts are ignored",
+            "default": 500
         },
         "tailRatio": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Maximum tolerated P90 tail latency regression ratio",
+            "default": 0.1
         },
         "allocTolerance": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Relative ceiling tolerance for allocation metrics",
+            "default": 0.05
         },
         "__unparsed__": {
             "type": "array",

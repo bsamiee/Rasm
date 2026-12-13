@@ -37,12 +37,12 @@ const bench = executor(
         const suiteName = suite ?? project.name;
         const outFolder = resolve(root, outputDir);
         const outFile = join(outFolder, `${suiteName}.json`);
-        const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: mode !== 'bench', words, ...gating });
-        const { files, args } = {
-            bench: { files: 'python_files=bench_*.py', args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile] },
-            smoke: { files: 'python_files=bench_*.py', args: ['--benchmark-disable', '--benchmark-storage', outFolder] },
-            memory: { files: 'python_files=bench_*.py test_mem_*.py', args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] },
+        const { gated, files, args } = {
+            bench: { gated: true, files: 'python_files=bench_*.py', args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile] },
+            smoke: { gated: false, files: 'python_files=bench_*.py', args: ['--benchmark-disable', '--benchmark-storage', outFolder] },
+            memory: { gated: false, files: 'python_files=bench_*.py test_mem_*.py', args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] },
         }[mode];
+        const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: !gated, words, ...gating });
         const pytest = executor.Command.run(
             {
                 command: [
@@ -64,18 +64,14 @@ const bench = executor(
             },
             { root, cwd, dryRun, __unparsed__: words, env: { ...env, ...BENCHMARK_ENVIRONMENT } },
         );
-        yield* dryRun
+        yield* dryRun || !gated
             ? pytest
-            : {
-                  bench: fs.remove(outFile, { force: true }).pipe(
-                      Effect.andThen(pytest),
-                      Effect.andThen(fs.readFileString(outFile).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))))),
-                      Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
-                      Effect.flatMap(gate.check),
-                  ),
-                  smoke: pytest,
-                  memory: pytest,
-              }[mode];
+            : fs.remove(outFile, { force: true }).pipe(
+                  Effect.andThen(pytest),
+                  Effect.andThen(fs.readFileString(outFile).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))))),
+                  Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
+                  Effect.flatMap(gate.check),
+              );
     },
 );
 

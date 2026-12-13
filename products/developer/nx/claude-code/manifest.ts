@@ -6,8 +6,7 @@ import { Schema } from 'effect';
 class Manifest extends Schema.Opaque<Manifest>()(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.NonEmptyString) })) {
     static readonly file = posix.join('.claude-plugin', 'plugin.json');
     static readonly Json = Schema.fromJsonString(Manifest);
-    static readonly Named = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
-    static readonly Versioned = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString }));
+    static readonly root = (file: string) => posix.dirname(posix.dirname(file));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

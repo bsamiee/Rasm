@@ -33,7 +33,9 @@
             "items": {
                 "type": "string",
                 "minLength": 1
-            }
+            },
+            "description": "BenchmarkDotNet arguments the configuration states through MSBuild NxBenchArguments",
+            "default": []
         },
         "suite": {
             "type": "string",
@@ -52,10 +54,14 @@
         },
         "profile": {
             "type": "string",
-            "enum": ["default", "smoke", "proxy", "analysis", "simd"]
+            "enum": ["default", "smoke", "proxy", "analysis", "simd"],
+            "description": "BenchmarkDotNet execution profile",
+            "default": "default"
         },
         "noBuild": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Skips MSBuild before running benchmark projects",
+            "default": false
         },
         "baselinesDir": {
             "type": "string",
@@ -68,40 +74,56 @@
             "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
         },
         "updateBaseline": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",
+            "default": false
         },
         "forceBaselineReset": {
-            "type": "boolean"
-        },
-        "alpha": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-        },
-        "minDeltaRatio": {
-            "type": "number",
-            "minimum": 0
+            "type": "boolean",
+            "description": "Overrides ratchet validation during baseline updates",
+            "default": false
         },
         "instructionMinDeltaRatio": {
             "type": "number",
             "minimum": 0,
             "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio"
         },
+        "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Two-sided Mann-Whitney U-test significance level",
+            "default": 0.05
+        },
+        "minDeltaRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for timing metrics",
+            "default": 0.05
+        },
         "noiseFloorNs": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Absolute nanosecond noise floor below which latency shifts are ignored",
+            "default": 50
         },
         "tailRatio": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Maximum tolerated P90 tail latency regression ratio",
+            "default": 0.1
         },
         "allocTolerance": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Relative ceiling tolerance for allocation metrics",
+            "default": 0.01
         },
         "allocToleranceBytes": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Absolute byte ceiling tolerance for allocation metrics",
+            "default": 64
         },
         "__unparsed__": {
             "type": "array",

@@ -1,10 +1,9 @@
 import { join, posix, resolve } from 'node:path';
-import { env } from 'node:process';
-import { detectPackageManager, escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { detectPackageManager, escapeGlob } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
-import { Plugin } from '@rasm/nx/plugin';
+import { Plugin, type TargetRow } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Match, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, Match, Option, Record, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,24 +24,10 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readEnv = (name: string) => Option.fromNullishOr(env[name]).pipe(Option.filter(String.isNonEmpty));
-
-const engineTarget = ({
-    verb,
-    command,
-    description,
-    help,
-    dependsOn,
-}: {
-    readonly verb: 'serve' | 'upgrade';
-    readonly command: readonly string[];
-    readonly description: string;
-    readonly help: NonNullable<NonNullable<TargetConfiguration['metadata']>['help']>;
-    readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>;
-}) => ({
+const engineTarget = ({ verb, command, description, example = [], dependsOn }: { readonly verb: string; readonly command: readonly string[]; readonly description: string; readonly example?: readonly string[]; readonly dependsOn?: readonly string[] }): TargetRow => ({
     verb,
     technology: 'docker',
-    target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(dependsOn && { dependsOn }), metadata: { description, help } } satisfies TargetConfiguration,
+    target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(dependsOn !== undefined && { dependsOn: [...dependsOn] }), metadata: { description, help: Plugin.help(`${command.join(' ')} --help`, ...example) } },
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -57,50 +42,40 @@ const plugin = Plugin({
     nodes: (_missed, context) => {
         const lockfile = getLockFileName(detectPackageManager(context.workspaceRoot));
         const dockerfilesByRoot = Array.groupBy(context.configFiles.filter((file) => /^Dockerfile(?:\.|$)/u.test(posix.basename(file))).toSorted(), posix.dirname);
-        const base = { name: 'docker', metadata: { technologies: ['docker'] } };
-        const colimaProject = {
-            ...base,
-            targets: [
-                engineTarget({
-                    verb: 'serve',
-                    command: ['colima', 'start'],
-                    description: 'Starts the workspace Colima VM from its template, or leaves the running VM in place',
-                    help: { command: 'colima start --help', example: { args: ['--verbose'] } },
-                }),
-                engineTarget({
-                    verb: 'upgrade',
-                    command: ['colima', 'update'],
-                    dependsOn: [context.targetName('serve')],
-                    description: 'Updates the container runtime in the workspace Colima VM',
-                    help: { command: 'colima update --help', example: { args: [] } },
-                }),
-            ],
-            clean: {
-                commands: [{ command: ['docker', 'system', 'prune', '--all', '--force'], when: ['colima', 'status'] }],
-                configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'], ...Option.toArray(readEnv('COLIMA_CACHE_HOME')).map(() => ['colima', 'prune', '--force'])] } },
-                metadata: {
-                    description: 'Prunes unused images, build cache, stopped containers, and networks of a running workspace VM, leaving a stopped VM untouched, or under the cache configuration deletes the workspace VM with its data and prunes the downloads COLIMA_CACHE_HOME names',
-                    help: { command: 'colima delete --help', example: { args: [] } },
+        const engine = Array.findFirst(
+            [
+                {
+                    at: context.env('COLIMA_HOME'),
+                    project: {
+                        targets: [
+                            engineTarget({ verb: 'serve', command: ['colima', 'start'], example: ['--verbose'], description: 'Starts the workspace Colima VM from its template, or leaves the running VM in place' }),
+                            engineTarget({ verb: 'upgrade', command: ['colima', 'update'], dependsOn: [context.targetName('serve')], description: 'Updates the container runtime in the workspace Colima VM' }),
+                        ],
+                        clean: {
+                            commands: [{ command: ['docker', 'system', 'prune', '--all', '--force'], when: ['colima', 'status'] }],
+                            configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'], ...Option.toArray(context.env('COLIMA_CACHE_HOME')).map(() => ['colima', 'prune', '--force'])] } },
+                            metadata: {
+                                description: 'Prunes unused images, build cache, stopped containers, and networks of a running workspace VM, leaving a stopped VM untouched, or under the cache configuration deletes the workspace VM with its data and prunes the downloads COLIMA_CACHE_HOME names',
+                                help: Plugin.help('colima delete --help'),
+                            },
+                        },
+                    },
                 },
-            },
-        };
-        const serviceProject = {
-            ...base,
-            targets: [
-                engineTarget({
-                    verb: 'serve',
-                    command: ['docker', 'version'],
-                    description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version',
-                    help: { command: 'docker version --help', example: { args: [] } },
-                }),
+                {
+                    at: Option.map(context.env('CACHE_DIR'), (at) => join(at, 'docker')),
+                    project: { targets: [engineTarget({ verb: 'serve', command: ['docker', 'version'], description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version' })] },
+                },
             ],
-        };
-        const engine = [...Option.toArray(readEnv('COLIMA_HOME')).map((at) => [at, colimaProject] as const), ...Option.toArray(readEnv('CACHE_DIR')).map((at) => [join(at, 'docker'), serviceProject] as const)]
-            .map(([at, project]) => [context.relativize(resolve(context.workspaceRoot, at)), project] as const)
-            .find(([root]) => NxWorkspace.isContained(root) && root !== '.');
+            ({ at, project }) =>
+                at.pipe(
+                    Option.map((held) => context.relativize(resolve(context.workspaceRoot, held))),
+                    Option.filter((root) => NxWorkspace.isContained(root) && root !== '.'),
+                    Option.map((root) => ({ [root]: { name: 'docker', metadata: { technologies: ['docker'] }, ...project } })),
+                ),
+        );
         return (file) =>
             Match.value(file).pipe(
-                Match.when('nx.json', () => ({ ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }), sources: ['nx.json'], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] })),
+                Match.when('nx.json', () => ({ projects: Option.getOrElse(engine, Record.empty), sources: ['nx.json'], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] })),
                 Match.when(
                     (at) => !context.isProject(posix.dirname(at)),
                     (at) => context.unregistered(posix.dirname(at), [escapeGlob(at)]),
@@ -110,10 +85,9 @@ const plugin = Plugin({
                     const manifest = posix.join(root, 'package.json');
                     const parsed = at === manifest ? context.readJson(at, PackageManifest) : Option.none();
                     const names = Option.match(parsed, { onNone: Array.empty, onSome: (stated) => NxWorkspace.Dependencies.names(stated, ['dependencies', 'devDependencies']) });
-                    const directTagged = Array.intersection(context.options.clients, names).length > 0;
-                    const resolved = !directTagged && names.length > 0 ? names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)]))) : [];
-                    const matched = resolved.filter(({ packageJson }) => Array.intersection(context.options.clients, Record.keys(packageJson.dependencies ?? {})).length > 0);
-                    const tagged = engine !== undefined && (directTagged || matched.length > 0);
+                    const direct = Array.intersection(context.options.clients, names).length > 0;
+                    const matched = direct ? [] : names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)]))).filter(({ packageJson }) => Array.intersection(context.options.clients, Record.keys(packageJson.dependencies ?? {})).length > 0);
+                    const tagged = Option.isSome(engine) && (direct || matched.length > 0);
                     const dockerfiles = dockerfilesByRoot[root] ?? [];
                     const images = Option.exists(parsed, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
                     const upgraded = (images || dockerfiles.length > 0) && at === (context.configFiles.includes(manifest) ? manifest : dockerfiles[0]);

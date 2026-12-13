@@ -29,20 +29,20 @@ const Agent = Schema.Struct({ Label: Schema.NonEmptyString, BundleProgram: Schem
 
 const install = executor(
     Schema.Struct({
-        runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array)
-            .annotate({ description: 'xcodebuild archive and build invocations without their -archivePath', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        runs: executor.defaulted(Schema.String.pipe(Schema.NonEmptyArray, Schema.Array), [], 'xcodebuild archive and build invocations without their -archivePath'),
         symbols: Schema.optionalKey(Schema.String).annotate({ description: 'Folder each archived dSYM of an installed application is copied into, replacing the one there' }),
-        products: Schema.Array(
-            Schema.Struct({
-                run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'swift build invocation writing the product' }),
-                sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'codesign invocation without its --sign <identity> and file' }),
-                product: Schema.String.annotate({ description: 'Executable product to install' }),
-                executable: Schema.String.annotate({ description: 'Built executable path relative to the workspace root' }),
-            }),
-        )
-            .annotate({ description: 'SwiftPM executable products built, signed under Apple Development, and atomically installed into ~/.local/bin/<product>', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        products: executor.defaulted(
+            Schema.Array(
+                Schema.Struct({
+                    run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'swift build invocation writing the product' }),
+                    sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'codesign invocation without its --sign <identity> and file' }),
+                    product: Schema.String.annotate({ description: 'Executable product to install' }),
+                    executable: Schema.String.annotate({ description: 'Built executable path relative to the workspace root' }),
+                }),
+            ),
+            [],
+            'SwiftPM executable products built, signed under Apple Development, and atomically installed into ~/.local/bin/<product>',
+        ),
         dryRun: executor.dryRun,
     }).annotate({ description: 'Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch' }),
     function* ({ runs, symbols, products, dryRun, __unparsed__: words }, { root }) {

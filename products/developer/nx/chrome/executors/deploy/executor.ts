@@ -1,10 +1,10 @@
 import { join, parse } from 'node:path';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, Effect, Equal, FileSystem, Formatter, Function, Match, Option, Pull, Record, Schema, String } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
-import { applyEdits, modify } from 'jsonc-parser';
 import { DevTools } from '#/devtools';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
@@ -54,7 +54,7 @@ const deploy = executor(
             Effect.fnUntraced(
                 function* ({ archive, manifest }) {
                     const declared = yield* fs.readFileString(storeFile);
-                    const listing = yield* Listing.decode(declared, storeFile);
+                    const listing = yield* NxWorkspace.decode(Listing.Json, storeFile, Listing.decoding)(declared);
                     const mark = yield* Effect.fromOption(Record.get(manifest.icons, '128'), () => new Cause.NoSuchElementError(`${archive} names no 128 icon, the store icon`));
                     const [{ repository, homepage, privacy }, stage] = yield* Effect.all(
                         [
@@ -78,7 +78,7 @@ const deploy = executor(
                             Effect.andThen(page.named('button', 'Select file')),
                             Effect.flatMap(({ id }) => Effect.exit(page.act({ _tag: 'Item', value: DevTools.pattern.pathname }, DevTools.invoke('upload_file', `${page.id}`, id, archive)))),
                             Effect.flatMap((uploaded) => Effect.catch(page.item, (error) => Effect.andThen(uploaded, Effect.fail(error)))),
-                            Effect.tap((created) => fs.writeFileString(storeFile, applyEdits(declared, modify(declared, ['item'], created, { getInsertionIndex: () => 0 })))),
+                            Effect.tap((created) => fs.writeFileString(storeFile, NxWorkspace.editJson(declared, [[['item'], created]], { getInsertionIndex: () => 0 }))),
                             Effect.tap((created) => Console.log(`created item ${created} from ${archive}, its ID written to ${storeFile}`)),
                         ));
                     const fields: Record.ReadonlyRecord<string, string> = {

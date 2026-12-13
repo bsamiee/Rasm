@@ -1,7 +1,7 @@
 import { arch, platform } from 'node:process';
 import { Pytest } from '@rasm/nx/benchmark/pytest';
 import { Suite } from '@rasm/nx/benchmark/suite';
-import { NxError } from '@rasm/nx/errors';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Predicate, Record, Result, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,17 +48,16 @@ const metricSeries = <S extends object>(rows: readonly Record.ReadonlyRecord<str
     );
 
 const decodeBlenderBenchmark = Effect.fnUntraced(function* ({ benchmarkText, verdictText, metricsText, suiteName, subject, gpu }: { readonly benchmarkText: string; readonly verdictText: string; readonly metricsText?: string; readonly suiteName: string; readonly subject: string; readonly gpu?: string }) {
-    const undecodable = NxError.from({ _tag: 'Undecodable', files: [subject] }, subject);
     const [entries, verdict, metrics] = yield* Effect.all([
         Pytest.entries(benchmarkText, subject),
-        Schema.decodeEffect(SessionVerdictJson)(verdictText).pipe(Effect.mapError(undecodable)),
-        Option.fromUndefinedOr(metricsText).pipe(Option.map(Schema.decodeEffect(MetricsJson)), Effect.transposeOption, Effect.mapError(undecodable)),
+        NxWorkspace.decode(SessionVerdictJson, subject)(verdictText),
+        Option.fromUndefinedOr(metricsText).pipe(Option.map(NxWorkspace.decode(MetricsJson, subject)), Effect.transposeOption),
     ]);
     const sessionMetrics = {
         ...metricSeries([verdict], SESSION_METRICS),
         ...Record.mapEntries(metricSeries(Option.match(metrics, { onNone: Array.empty, onSome: (value) => value.cycles_log }), CYCLES_METRICS), (series, key) => [`cycles_${key}`, series]),
     };
-    return yield* Schema.decodeEffect(Suite)({
+    return yield* NxWorkspace.decode(Suite, subject)({
         ecosystem: 'blender',
         suite: suiteName,
         host: {
@@ -69,7 +68,7 @@ const decodeBlenderBenchmark = Effect.fnUntraced(function* ({ benchmarkText, ver
             runtimeFlags: [`blender_version=${verdict.blender_version}`, `blender_build_hash=${verdict.blender_build_hash}`],
         },
         benchmarks: [...entries, ...(Record.isEmptyRecord(sessionMetrics) ? [] : [{ name: '__session__', metrics: sessionMetrics }])],
-    }).pipe(Effect.mapError(undecodable));
+    });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import { dirname, join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Console, Effect, FileSystem, Schema } from 'effect';
 import { DevTools } from '#/devtools';
 import { Manifest } from '#/manifest';
@@ -17,8 +18,7 @@ const install = executor(
             onNonEmpty: (written) => ({ candidates: written.filter((file) => posix.basename(file) === Manifest.file).map((file) => join(root, file)), source: 'its builds wrote' }),
         });
         const folders = yield* Effect.filterMapEffect(candidates, (file) =>
-            fs.readFileString(file).pipe(
-                Effect.flatMap((text) => Manifest.decode(text, file)),
+            NxWorkspace.decodeFile(Manifest.Json, file).pipe(
                 Effect.as(dirname(file)),
                 Effect.result,
             ),

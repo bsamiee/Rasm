@@ -60,6 +60,19 @@ const BenchGate = {
         ),
         ...Record.map(defaults, (fallback, name) => executor.defaulted(Policy.thresholds[name].schema, fallback, Policy.thresholds[name].description)),
     }),
+    base: Effect.fnUntraced(function* ({ root, ref, install }: { readonly root: string; readonly ref: string; readonly install?: readonly [string, ...string[]] }) {
+        const fs = yield* FileSystem.FileSystem;
+        const sha = (yield* run(['git', 'merge-base', 'HEAD', ref], { cwd: root })).stdout.trim();
+        const tree = NxWorkspace.dataDirectory(root, 'bench', sha);
+        const archive = `${tree}.tar`;
+        yield* (yield* fs.exists(tree))
+            ? Effect.void
+            : Effect.all([fs.makeDirectory(tree, { recursive: true }), run(['git', 'archive', '--format=tar', '--output', archive, sha], { cwd: root }), run(['tar', '-xf', archive, '-C', tree]), ...Array.fromNullishOr(install).map((argv) => run(argv, { cwd: tree }))], { discard: true }).pipe(
+                  Effect.ensuring(Effect.ignore(fs.remove(archive, { force: true }))),
+                  Effect.onError(() => Effect.ignore(fs.remove(tree, { recursive: true, force: true }))),
+              );
+        return { sha, tree };
+    }),
     open: Effect.fnUntraced(function* ({
         root,
         ecosystem,

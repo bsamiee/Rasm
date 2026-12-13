@@ -18,9 +18,7 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
 
 const runSanitized = Object.assign(
     Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
-        const sanitized = yield* sanitizedEnv(options?.env);
-        const { subject, stdout, stderr } = yield* run(argv, { ...options, env: sanitized });
-        return { subject, stdout, stderr };
+        return yield* run(argv, { ...options, env: yield* sanitizedEnv(options?.env) });
     }),
     { env: sanitizedEnv },
 );

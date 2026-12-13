@@ -23,8 +23,7 @@
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@typescript/native": "catalog:",
-        "effect": "catalog:",
-        "jsonc-parser": "catalog:"
+        "effect": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",

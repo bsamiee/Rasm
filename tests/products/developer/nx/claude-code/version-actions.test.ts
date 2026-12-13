@@ -68,7 +68,7 @@ describe('@rasm/nx-claude-code version actions', () => {
 
         const logs = await actions.updateProjectVersion(tree, '0.2.0');
 
-        expect(logs).toStrictEqual([`wrote: ${MANIFEST_FILE}`, 'wrote: custom/marketplace.json']);
+        expect(logs).toStrictEqual([`Updated ${MANIFEST_FILE}`, 'Updated custom/marketplace.json']);
         expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(manifestText('0.2.0'));
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '0.2.0', manifestPath: MANIFEST_FILE });
         expect(tree.read('custom/marketplace.json', 'utf-8')).toBe(`{
@@ -108,7 +108,7 @@ describe('@rasm/nx-claude-code version actions', () => {
     it('does not partially write plugin.json when marketplace.json fails to decode', async ({ workspace }) => {
         const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, { [MANIFEST_FILE]: manifestText('1.0.0'), '.claude-plugin/marketplace.json': '{ invalid' }, 'delegate'));
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow('.claude-plugin/marketplace.json does not decode');
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow('.claude-plugin/marketplace.json: undecodable');
         expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(manifestText('1.0.0'));
     });
 });

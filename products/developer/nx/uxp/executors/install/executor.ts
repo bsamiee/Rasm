@@ -13,12 +13,7 @@ const install = executor(
         yield* Effect.forEach(
             yield* locateManifests(context),
             Effect.fnUntraced(function* ({ manifest, folder, entries }) {
-                const [{ target, registries, earlier }, staged] = yield* Effect.all([UxpPackage.planInstall(manifest), fs.makeTempDirectoryScoped()]);
-                const packageName = path.basename(target);
-                const payload = path.join(staged, packageName);
-                const copies = entries.map(([relative, source]) => [source, path.join(payload, relative)] as const);
-                yield* Effect.forEach(new Set([payload, ...copies.map(([, file]) => path.dirname(file))]), (parent) => fs.makeDirectory(parent, { recursive: true }), { concurrency: 'unbounded', discard: true });
-                yield* Effect.forEach(copies, ([source, file]) => fs.copyFile(source, file), { concurrency: 'unbounded', discard: true });
+                const [{ target, registries, earlier }, payload, staged] = yield* Effect.all([UxpPackage.planInstall(manifest), delivery.install.stage(entries), fs.makeTempDirectoryScoped()]);
                 const written = yield* Effect.forEach(
                     registries,
                     ({ file, text }) => {

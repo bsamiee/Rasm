@@ -158,7 +158,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
     writeVersion: ({ text, manifest: { document } }, newVersion) => Effect.map(toPep440(newVersion), (version) => patch(text, { ...document, project: { ...document.project, version } })),
     updateDependencies: ({ actions, tree, manifestsToUpdate, read }, { projectGraph, dependenciesToUpdate }) =>
         Record.isEmptyReadonlyRecord(dependenciesToUpdate)
-            ? Effect.sync(Array.empty<string>)
+            ? Effect.succeed([])
             : Effect.forEach(Record.toEntries(dependenciesToUpdate), ([dependencyName, nextVersion]) => Effect.all([Effect.flatMap(Effect.fromNullishOr(projectGraph.nodes[dependencyName]), ({ data }) => read(joinPathFragments(data.root, MANIFEST))), toPep440(nextVersion)], { concurrency: 'unbounded' }), {
                   concurrency: 'unbounded',
               }).pipe(
@@ -169,8 +169,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
                           manifestsToUpdate,
                           Effect.fnUntraced(function* (file) {
                               const text = yield* versionActions.readText(tree, file);
-                              const patched = patch(text, yield* decodeManifest(text, { file, preserved, floors }));
-                              return yield* patched === text ? Effect.succeed(`No dependency updates needed in ${file}`) : Effect.sync(() => tree.write(file, patched)).pipe(Effect.as(`Updated ${floors.size} dependencies in ${file}`));
+                              return { file, text: patch(text, yield* decodeManifest(text, { file, preserved, floors })) };
                           }),
                       );
                   }),

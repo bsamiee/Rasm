@@ -74,7 +74,7 @@ const isStep = Schema.is(Step);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'], description?: string) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback))).annotate(description === undefined ? { default: fallback } : { description, default: fallback });
+const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)));
 
 const decodeOptions = <S extends ExecutorOptions>(options: S) =>
     Effect.fnUntraced(function* (raw: unknown) {

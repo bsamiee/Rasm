@@ -1,51 +1,51 @@
 import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
-import detectIndent from 'detect-indent';
-import { detectNewlineGraceful } from 'detect-newline';
-import { Cause, Effect, Option, Predicate, Pull, Record, Schema, SemVer, String, Struct } from 'effect';
-import { applyEdits, modify } from 'jsonc-parser';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { Cause, Effect, Option, Pull, Schema, SemVer, Struct } from 'effect';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
 import { WebStore } from '#/web-store';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const decodeReleased = Schema.decodeUnknownOption(Schema.Struct({ file: Schema.NonEmptyString }));
+const isVersionCore = Schema.is(Manifest.fields.version);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ChromeVersionActions: versionActions['Class'] = versionActions({
     manifests: [Manifest.file],
-    options: Schema.Struct(Struct.Record(['credential', 'publisher'], Schema.optionalKey(Schema.NonEmptyString))),
-    decode: ({ text, file }) => Manifest.decode(text, file),
+    options: WebStore.Names,
+    decode: ({ text, file }) => NxWorkspace.decode(Manifest.Json, file)(text),
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.display),
-    writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, next, { confirm }) {
+    writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, next) {
         const semver = yield* Effect.fromResult(SemVer.parse(next)).pipe(
-            Effect.filterOrFail((parsed) => !SemVer.hasBuild(parsed) && Schema.is(Manifest.fields.version)(`${parsed.major}.${parsed.minor}.${parsed.patch}`)),
+            Effect.filterOrFail((parsed) => !SemVer.hasBuild(parsed) && isVersionCore(`${parsed.major}.${parsed.minor}.${parsed.patch}`)),
             Effect.mapError(() => new Cause.IllegalArgumentError(`${file} takes a SemVer version with no build metadata and a Chrome version core, not ${next}`)),
         );
         const stable = `${semver.major}.${semver.minor}.${semver.patch}`;
         const [major = 0, minor = 0, patch = 0, build = 0] = manifest.version.split('.').map(Number);
         const version = SemVer.isPrerelease(semver) || (build > 0 && Manifest.order(stable, manifest.version) <= 0) ? `${major}.${minor}.${patch}.${build + 1}` : stable;
-        const { type, amount } = detectIndent(text);
-        const written = Record.reduce({ version, version_name: version === next ? undefined : next }, text, (edited, value, key) => applyEdits(edited, modify(edited, [key], value, { formattingOptions: { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) } })));
-        return yield* Effect.map(confirm({ text: written, file }, next), Struct.get('text'));
+        return NxWorkspace.editJson(text, [
+            [['version'], version],
+            [['version_name'], version === next ? undefined : next],
+        ]);
     }),
     readRegistry: Effect.fnUntraced(
-        function* ({ tree, root, options: { credential = WebStore.environment.credential, publisher = WebStore.environment.publisher }, manifestPath, read }, metadata) {
+        function* ({ tree, root, options, read }, metadata) {
             const storePath = joinPathFragments(root, Listing.file);
-            const listing = yield* Effect.fromOption(Option.fromNullishOr(tree.read(storePath, 'utf-8')), () => Cause.Done(`${storePath} does not exist`)).pipe(Effect.flatMap((text) => Listing.decode(text, storePath)));
+            const listing = yield* Effect.fromOption(Option.fromNullishOr(tree.read(storePath, 'utf-8')), () => Cause.Done(`${storePath} does not exist`)).pipe(Effect.flatMap(NxWorkspace.decode(Listing.Json, storePath, Listing.decoding)));
             const item = yield* Effect.fromOption(Option.fromNullishOr(listing.item), () => Cause.Done(`${storePath} states no item`));
             const store = yield* Effect.flatMap(
-                WebStore.connect({ credential, publisher }),
-                Effect.fromOption(() => Cause.Done(`${credential} or ${publisher} not set`)),
+                WebStore.connect(options),
+                Effect.fromOption(() => Cause.Done(`${options.credential} or ${options.publisher} not set`)),
             );
-            const archive = metadata['file'];
-            const local =
-                Predicate.isString(archive) && String.isNonEmpty(archive)
-                    ? Option.some(yield* Manifest.read(resolve(tree.root, archive)))
-                    : yield* read(manifestPath(Manifest.file)).pipe(
-                          Effect.map(({ manifest }) => manifest),
-                          Effect.option,
-                      );
+            const local = yield* Option.match(decodeReleased(metadata), {
+                onSome: ({ file }) => Effect.asSome(Manifest.read(resolve(tree.root, file))),
+                onNone: () => read().pipe(Effect.map(Struct.get('manifest')), Effect.option),
+            });
             const status = yield* store.status(item);
             return {
                 currentVersion: local.pipe(

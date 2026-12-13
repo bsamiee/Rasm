@@ -98,7 +98,7 @@ describe(SwiftVersionActions, () => {
         tree.write(`packages/my-lib/${manifest}`, input);
         const actions = await createVersionActions(tree, { manifest });
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`Cannot update packages/my-lib/${manifest}`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`Cannot read the version of packages/my-lib/${manifest}`);
         expect(tree.read(`packages/my-lib/${manifest}`, 'utf-8')).toBe(input);
     });
 
@@ -155,6 +155,6 @@ describe(SwiftVersionActions, () => {
         const tree = createTreeWithEmptyWorkspace();
         const actions = await createVersionActions(tree, { manifest: 'Info.plist' });
 
-        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow('Cannot read the version of packages/my-lib/Info.plist: file not found');
+        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow('packages/my-lib/Info.plist does not exist');
     });
 });

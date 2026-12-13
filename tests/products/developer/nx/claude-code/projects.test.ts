@@ -65,7 +65,7 @@ describe('@rasm/nx-claude-code inference', () => {
     it('refuses a malformed plugin manifest, naming the file', async ({ workspace }) => {
         const pending = workspace.write({ 'plugins/claude/broken/.claude-plugin/plugin.json': '{ invalid' }).graph(plugin);
 
-        await expect(pending).rejects.toSatisfy(refused(/^plugins\/claude\/broken\/\.claude-plugin\/plugin\.json does not decode/u));
+        await expect(pending).rejects.toSatisfy(refused(/^plugins\/claude\/broken\/\.claude-plugin\/plugin\.json: undecodable/u));
     });
 
     it('tolerates null nx fields in package.json and prioritizes project.json name when resolving outputPath', async ({ workspace }) => {

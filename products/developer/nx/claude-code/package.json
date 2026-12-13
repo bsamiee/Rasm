@@ -27,8 +27,7 @@
     "dependencies": {
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "effect": "catalog:",
-        "jsonc-parser": "catalog:"
+        "effect": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",

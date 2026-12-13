@@ -42,7 +42,7 @@ describe('project(VERSION) in CMakeLists.txt', () => {
 
     it.for([
         { case: 'project() call stating no VERSION', text: 'project(my_lib LANGUAGES CXX)\n', version: '1.1.0', refusal: `${MANIFEST}: no VERSION in a project() call` },
-        { case: 'prerelease version project(VERSION) cannot state', text: 'project(my_lib VERSION 1.0.0 LANGUAGES CXX)\n', version: '1.1.0-rc.1', refusal: `${MANIFEST}: project(VERSION) takes major.minor.patch only, not 1.1.0-rc.1` },
+        { case: 'prerelease version project(VERSION) cannot state', text: 'project(my_lib VERSION 1.0.0 LANGUAGES CXX)\n', version: '1.1.0-rc.1', refusal: `${MANIFEST}: mismatch (field version, expected major.minor.patch, actual 1.1.0-rc.1)` },
     ])('refuses $case, leaving manifest unchanged', async ({ text, version, refusal }) => {
         const { tree, actions } = await manifested(text);
 

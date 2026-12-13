@@ -63,7 +63,7 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
                 : run(['git', 'show', `HEAD:${relative(root, filePath).replaceAll('\\', '/')}`], { cwd: root }).pipe(
                       Effect.matchEffect({
                           onFailure: () => Suite.read(filePath),
-                          onSuccess: ({ stdout }) => Suite.decode(stdout, `HEAD:${filePath}`).pipe(Effect.asSome),
+                          onSuccess: ({ stdout }) => NxWorkspace.decode(Suite.Json, `HEAD:${filePath}`)(stdout).pipe(Effect.asSome),
                       }),
                   );
             const reconciliation = Option.match(prior, {

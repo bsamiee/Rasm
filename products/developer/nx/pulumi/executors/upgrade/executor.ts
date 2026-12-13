@@ -1,10 +1,10 @@
 import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { Release } from '@rasm/nx/release';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
-import { applyEdits, modify } from 'jsonc-parser';
 import { PulumiProject } from '#/project';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -15,18 +15,7 @@ const Options = Schema.Struct({
     description: `Moves ${PulumiProject.file} package versions and nx.metadata.pulumi asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release`,
 });
 
-const ManifestAssets = Schema.fromJsonString(
-    Schema.Struct({
-        nx: Schema.Struct({
-            metadata: Schema.Struct({
-                pulumi: Schema.Struct({
-                    assets: Schema.Record(Schema.String, Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-                }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-            }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    }),
-);
-
+const Manifest = Schema.fromJsonString(PulumiProject.Package);
 const Provider = Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.String]);
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
 class Asset extends Schema.Opaque<Asset>()(Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String })) {}
@@ -47,14 +36,8 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
     const [{ packages }, { nx }] = yield* Effect.all([
-        fs.readFileString(join(root, files.project)).pipe(
-            Effect.flatMap(Schema.decodeEffect(PulumiProject.Document)),
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${files.project} does not decode`)),
-        ),
-        fs.readFileString(join(root, files.manifest)).pipe(
-            Effect.flatMap(Schema.decodeEffect(ManifestAssets)),
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${files.manifest} does not decode`)),
-        ),
+        NxWorkspace.decodeFile(PulumiProject.Document, files.project, { root }),
+        NxWorkspace.decodeFile(Manifest, files.manifest, { root }),
     ]);
     const query = '{ versions: map(select(.draft | not) | { version: (.tag_name | ltrimstr("v")), discovered: .published_at, assets: [.assets[] | select(.digest) | { name, digest, url: .browser_download_url }] }) }';
     const github = [
@@ -101,14 +84,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
         : Effect.forEach(
               Record.toEntries(Array.groupBy(moves, Struct.get('file'))),
               ([file, changes]) =>
-                  fs.readFileString(join(root, file)).pipe(
-                      Effect.flatMap((text) =>
-                          fs.writeFileString(
-                              join(root, file),
-                              changes.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, [...path, key], value, {})), written), text),
-                          ),
-                      ),
-                  ),
+                  fs.readFileString(join(root, file)).pipe(Effect.flatMap((text) => fs.writeFileString(join(root, file), NxWorkspace.editJson(text, changes.flatMap(({ path, edits }) => edits.map(([key, value]) => [[...path, key], value] as const)))))),
               { discard: true },
           );
     yield* Record.isEmptyRecord(failures) ? Effect.void : Effect.fail(Record.values(failures));

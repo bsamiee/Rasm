@@ -117,16 +117,9 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({
                   ),
               );
     },
-    updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases }, manifestsToUpdate, confirm, read }, newVersion) {
+    writeVersion: ({ manifest: [before, , after] }, version) => Effect.succeed(`${before}${version}${after}`),
+    updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases } }, newVersion) {
         const version = yield* Effect.fromResult(SemVer.parse(newVersion));
-        const written = yield* Effect.forEach(
-            manifestsToUpdate,
-            Effect.fnUntraced(function* (file) {
-                const [before, , after] = (yield* read(file)).manifest;
-                const { text } = yield* confirm({ text: `${before}${newVersion}${after}`, file }, newVersion);
-                return [file, text] as const;
-            }),
-        );
         const moved = yield* Effect.forEach(
             SemVer.isPrerelease(version) ? [] : releases,
             Effect.fnUntraced(function* ({ shipped, unshipped }) {
@@ -136,15 +129,12 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({
                     Result.liftPredicate((row: string) => !row.trimStart().startsWith(';'), Function.identity),
                 );
                 return Option.toArray(Option.liftPredicate(rules.join('\n').trim(), String.isNonEmpty)).flatMap((body) => [
-                    [shipped, [released.trimEnd(), `## Release ${SemVer.format(version)}\n\n${body}\n`].filter(String.isNonEmpty).join('\n\n')] as const,
-                    [unshipped, comments.map((comment) => `${comment}\n`).join('')] as const,
+                    { file: shipped, text: [released.trimEnd(), `## Release ${SemVer.format(version)}\n\n${body}\n`].filter(String.isNonEmpty).join('\n\n') },
+                    { file: unshipped, text: comments.map((comment) => `${comment}\n`).join('') },
                 ]);
             }),
         );
-        return [...written, ...moved.flat()].map(([file, content]) => {
-            tree.write(file, content);
-            return `Updated ${file}`;
-        });
+        return moved.flat();
     }),
 });
 

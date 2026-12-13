@@ -1,4 +1,3 @@
-import { NxError } from '@rasm/nx/errors';
 import { Effect, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,8 +16,7 @@ class Manifest extends Schema.Opaque<Manifest>()(
         nx: Schema.Struct({ packages: Schema.Record(Schema.String, Schema.Struct({ project: Schema.String, target: Schema.optionalKey(Schema.String), configuration: Schema.optionalKey(Schema.String) })) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({ packages: {} }))),
     }),
 ) {
-    static readonly #decode = Schema.decodeEffect(Schema.fromJsonString(Manifest));
-    static readonly read = (text: string, file: string) => Manifest.#decode(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
+    static readonly Json = Schema.fromJsonString(Manifest);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

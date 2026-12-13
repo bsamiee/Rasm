@@ -78,6 +78,7 @@ const fingerprint = (values: readonly (string | undefined)[]) => hash('sha256', 
 
 const Metal = {
     file: import.meta.filename,
+    host: 'metal',
     scope: { env: 'NX_METAL_INPUTS' },
     files: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.fromJsonString),
     version: { runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' },

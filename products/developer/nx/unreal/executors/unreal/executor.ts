@@ -9,9 +9,8 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, PathFilter, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
-import { applyEdits, modify } from 'jsonc-parser';
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
 
@@ -26,16 +25,16 @@ const Strings = Schema.Array(Schema.String);
 const unreal = executor(
     Schema.Struct({
         descriptor: Schema.String.annotate({ description: '.uproject or .uplugin, relative to the workspace root as each other path' }),
-        hosts: Strings.annotate({ description: '.uproject files loading the descriptor, their engine associations naming its engines', default: [] }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        dependencies: Strings.annotate({ description: 'Plug-ins passed to BuildPlugin as -Dependencies', default: [] }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        arguments: Strings.annotate({ description: 'Build configuration, then UnrealBuildTool arguments, for the editor target of each host, none building no editor', default: [] }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        databases: Strings.annotate({ description: 'Plug-in folders relative to the .uproject, those outside it receiving a copy of its compile_commands.json, none writing no database', default: [] }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        hosts: executor.defaulted(Strings, [], '.uproject files loading the descriptor, their engine associations naming its engines'),
+        dependencies: executor.defaulted(Strings, [], 'Plug-ins passed to BuildPlugin as -Dependencies'),
+        arguments: executor.defaulted(Strings, [], 'Build configuration, then UnrealBuildTool arguments, for the editor target of each host, none building no editor'),
+        databases: executor.defaulted(Strings, [], 'Plug-in folders relative to the .uproject, those outside it receiving a copy of its compile_commands.json, none writing no database'),
         package: Schema.optionalKey(Schema.String).annotate({ description: 'Folder BuildPlugin writes a package per engine release into, after each nx.packages project installs via CMake with UNREAL_ENGINE_ROOT set, absent packaging nothing' }),
         report: Schema.optionalKey(Schema.String).annotate({ description: 'Folder receiving the automation report and editor log of each host, absent running no tests' }),
         checkFab: Schema.optionalKey(Schema.Literal(true)).annotate({ description: 'Validates Fab store packaging rules without writing archives' }),
         archive: Schema.optionalKey(Schema.String).annotate({ description: 'Folder emptied, then receiving a Fab-validated source archive per engine, absent archiving nothing' }),
-        builds: Schema.String.annotate({ description: 'Folder of BuildPlugin packages that checks, archives, and installs read', default: '.' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('.'))),
-        users: Strings.annotate({ description: '.uproject files enabling a plug-in from elsewhere, each receiving the package of its engine', default: [] }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        builds: executor.defaulted(Schema.String, '.', 'Folder of BuildPlugin packages that checks, archives, and installs read'),
+        users: executor.defaulted(Strings, [], '.uproject files enabling a plug-in from elsewhere, each receiving the package of its engine'),
         engineIdentity: Schema.optionalKey(Schema.String).annotate({ description: 'Graph-stamped digest of engine Build.version and compiler identity for cache keying' }),
     }).annotate({ description: 'Runs Unreal Engine builds, clang database generation, static analysis, Fab checks, automation tests, packaging, and installation across each host engine' }),
     function* ({ descriptor, hosts, dependencies, databases, report, checkFab, archive, builds, users, __unparsed__, ...options }, { root, projectGraph }) {
@@ -44,7 +43,7 @@ const unreal = executor(
         const { dir, base, name } = parse(plugin);
         const shell = { cwd: root, stdout: 'inherit', stderr: 'inherit' } as const;
         const text = yield* fs.readFileString(plugin);
-        const manifest = yield* Manifest.read(text, descriptor);
+        const manifest = yield* NxWorkspace.decode(Manifest.Json, descriptor)(text);
         const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(Engine.find(resolve(root, at)), (error) => ({ at, project: resolve(root, at), error })));
         yield* Effect.forEach(skips, ({ at, error }) => (editors.length === 0 ? Effect.fail(error) : Console.log(`skipped ${at}: ${error.message}`)), { discard: true });
         const engines = Array.dedupeWith(editors, (one, other) => one.root === other.root);
@@ -97,7 +96,7 @@ const unreal = executor(
                 yield* fs.remove(reports, { recursive: true, force: true });
                 const before = yield* crashes;
                 const execution = yield* Effect.result(run([join(editor.binaries, 'UnrealEditor-Cmd'), editor.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reports}`, `-abslog=${log}`, ...__unparsed__], shell));
-                const index = yield* fs.readFileString(join(reports, 'index.json')).pipe(Effect.flatMap(Schema.decodeEffect(Report)), Effect.result);
+                const index = yield* NxWorkspace.decodeFile(Report, join(reports, 'index.json')).pipe(Effect.result);
                 const failing = Result.match(index, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success').map(({ fullTestPath, state }) => `${fullTestPath} ${state}`) });
                 const after = yield* crashes;
                 yield* Array.isReadonlyArrayNonEmpty(failing) || Result.isFailure(execution) || Result.isFailure(index)
@@ -131,8 +130,8 @@ const unreal = executor(
                       Effect.fnUntraced(function* ({ version, host }) {
                           const written = join(yield* fs.makeTempDirectoryScoped(), base);
                           const packaging = resolve(root, builds, version, name);
-                          yield* fs.writeFileString(written, applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
-                          const libraries = yield* Effect.forEach(folders, (within) => Effect.map(fs.glob(PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true }), { root: join(packaging, within) }), place(packaging, within)), {
+                          yield* fs.writeFileString(written, NxWorkspace.editJson(text, [[['EngineVersion'], `${version}.0`]]));
+                          const libraries = yield* Effect.forEach(folders, (within) => Effect.map(install.files(join(packaging, within)), place(packaging, within)), {
                               concurrency: 'unbounded',
                           });
                           const ignored = new Set(folders.map((within) => posix.join(name, within, host, '.gitignore')));

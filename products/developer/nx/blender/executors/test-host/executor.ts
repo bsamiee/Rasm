@@ -13,12 +13,7 @@ import { Pyproject } from '#/pyproject';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MODES = {
-    headless: { glob: 'test_*.py', group: 'test', benchmark: false },
-    ui: { glob: 'test_*.py', group: 'test', benchmark: false },
-    bench: { glob: 'bench_*.py', group: 'bench', benchmark: true },
-    viewport: { glob: 'bench_*.py', group: 'bench', benchmark: true },
-} as const;
+const MODES = { headless: 'test', ui: 'test', bench: 'bench', viewport: 'bench' } as const;
 const GPU_AUTO: Record.ReadonlyRecord<string, 'metal' | 'vulkan'> = { darwin: 'metal', linux: 'vulkan' };
 const TIMED = ['-m', 'not (limit_memory or limit_leaks or limit_leaked_objects)', '--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
 
@@ -28,7 +23,7 @@ const Totals = Schema.Struct({ tests: Schema.FiniteFromString, skipped: Schema.F
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flagged = (flag: string, value: string | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [flag, entry] });
+const flagged = (flag: string, value: string | number | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [flag, `${entry}`] });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,7 +32,7 @@ const testHost = executor(
         manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension under test' }),
         workspace: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root of the pytest harness' }),
         mode: Schema.Literals(Record.keys(MODES)).annotate({ description: 'Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks' }),
-        testSupport: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender' }),
+        testSupport: NxWorkspace.Root.annotate({ description: 'Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender' }),
         testDependencies: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Expose harness dependencies before enabling a test probe extension' })),
         suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
@@ -53,32 +48,33 @@ const testHost = executor(
     function* ({ manifest, workspace, mode, testSupport, testDependencies, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, smoke, __unparsed__: words, ...gating }, { files, project, projectGraph, root, targetName = 'test-host' }) {
         const [fs, path, environment] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS'))]);
         const subject = `${project.name}:${targetName}`;
-        const spec = MODES[mode];
+        const group = MODES[mode];
+        const glob = `${group}_*.py`;
+        const benchmark = group === 'bench';
         const resolvedGpu = yield* gpuBackend === 'auto' ? Effect.fromNullishOr(GPU_AUTO[platform]).pipe(Effect.mapError(NxError.from({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject))) : Effect.succeed(gpuBackend);
-        const timed = spec.benchmark && smoke !== true;
+        const timed = benchmark && smoke !== true;
         const gpu = resolvedGpu ?? 'cpu';
         const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
         const floors = resolvedGpu !== undefined || mode === 'viewport' ? { minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } : { minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15 };
         const gate = yield* BenchGate.open({ root, ecosystem: 'blender', suite: suiteName, gpu, diagnostic: !timed, words, ...floors, ...gating });
-        const declaredPath = path.resolve(root, manifest);
         const suiteDir = path.resolve(root, project.data.root);
-        const declared = yield* Manifest.parse(yield* fs.readFileString(declaredPath), manifest);
+        const declared = yield* NxWorkspace.decodeFile(Manifest, manifest, { root, ...Manifest.decoding });
         const [archive] = yield* declared.archives(root, yield* files, subject).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (archives) => NxError.of({ _tag: 'Ambiguous', candidates: Array.isReadonlyArrayNonEmpty(archives) ? archives : [subject] }, subject)));
-        yield* fs.glob(spec.glob, { root: suiteDir }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(suiteDir, spec.glob) }, subject)));
-        const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === NxWorkspace.normalizeRoot(testSupport)).pipe(Effect.fromOption, Effect.mapError(NxError.from({ _tag: 'Missing', expected: testSupport }, subject)));
+        yield* fs.glob(glob, { root: suiteDir }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(suiteDir, glob) }, subject)));
+        const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === testSupport).pipe(Effect.fromOption, Effect.mapError(NxError.from({ _tag: 'Missing', expected: testSupport }, subject)));
         const support = path.join(runner.data.root, Pyproject.file);
-        const [script] = yield* Pyproject.parse(yield* fs.readFileString(path.join(root, support)), support).pipe(
+        const [script] = yield* NxWorkspace.decodeFile(Pyproject, support, { root, ...Pyproject.decoding }).pipe(
             Effect.map((table) => Record.keys(table.project?.scripts ?? {})),
             Effect.filterOrFail(Predicate.isTupleOf(1), (scripts) => NxError.of(Array.isReadonlyArrayNonEmpty(scripts) ? { _tag: 'Ambiguous', candidates: scripts } : { _tag: 'Missing', expected: '[project.scripts]' }, support)),
         );
-        const directory = path.resolve(root, artifactsPath ?? Option.getOrElse(environment, () => (spec.benchmark ? '.artifacts/bench/blender' : path.join(tmpdir(), 'blender-tests'))), project.name, mode);
+        const directory = path.resolve(root, artifactsPath ?? Option.getOrElse(environment, () => (benchmark ? '.artifacts/bench/blender' : path.join(tmpdir(), 'blender-tests'))), project.name, mode);
         yield* fs.makeDirectory(directory, { recursive: true });
         const artifacts = yield* fs.makeTempDirectory({ directory });
         yield* Console.log(`Blender test artifacts: ${artifacts}`);
         const report = path.join(artifacts, 'pytest.xml');
         const verdict = path.join(artifacts, 'session-exit.json');
         const benchmarkJson = path.join(artifacts, 'benchmark.json');
-        const benchmarkArgs = spec.benchmark ? ['-o', 'python_files=bench_*.py', '--benchmark-json', benchmarkJson, ...(timed ? TIMED : ['--benchmark-disable'])] : [];
+        const benchmarkArgs = benchmark ? ['-o', `python_files=${glob}`, '--benchmark-json', benchmarkJson, ...(timed ? TIMED : ['--benchmark-disable'])] : [];
         yield* run(
             [
                 'uv',
@@ -92,7 +88,7 @@ const testHost = executor(
                 suitePackage ?? runner.name,
                 '--no-default-groups',
                 '--group',
-                spec.group,
+                group,
                 script,
                 '--archive',
                 archive,
@@ -103,7 +99,7 @@ const testHost = executor(
                 mode,
                 ...flagged('--gpu-backend', resolvedGpu),
                 ...flagged('--blender-bin', blenderBin),
-                ...flagged('--timeout', UndefinedOr.match(timeout, { onUndefined: () => undefined, onDefined: (seconds) => `${seconds}` })),
+                ...flagged('--timeout', timeout),
                 ...(debugCycles === true ? ['--debug-cycles'] : []),
                 '--',
                 suiteDir,

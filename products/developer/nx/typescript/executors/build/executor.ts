@@ -9,9 +9,7 @@ import { npmRunPathEnv } from 'npm-run-path';
 const build = executor(
     Schema.Struct({
         commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray).annotate({ description: 'TypeScript compiler commands run serially from cwd' }),
-        stale: Schema.Array(Schema.String)
-            .annotate({ description: 'Relative output globs removed inside cwd before compiling so deleted sources leave no stale artifacts', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        stale: executor.defaulted(Schema.Array(Schema.String), [], 'Relative output globs removed inside cwd before compiling so deleted sources leave no stale artifacts'),
         cwd: executor.cwd,
     }).annotate({
         description: 'Removes declared stale TypeScript emit globs, then compiles one or more TypeScript programs',

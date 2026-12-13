@@ -10,7 +10,9 @@
         },
         "mode": {
             "type": "string",
-            "enum": ["bench", "smoke", "stacks", "executable"]
+            "enum": ["bench", "smoke", "stacks", "executable"],
+            "description": "Gated instructions, counted, and timed runs, a smoke run of one iteration each, an allocation stack run, or a companion executable run",
+            "default": "bench"
         },
         "target": {
             "type": "string",
@@ -30,7 +32,9 @@
         "rounds": {
             "type": "integer",
             "maximum": 9007199254740991,
-            "exclusiveMinimum": 0
+            "exclusiveMinimum": 0,
+            "description": "Timed runs, each a separate tool run starting every benchmark in a new process",
+            "default": 5
         },
         "dryRun": {
             "type": "boolean",
@@ -47,10 +51,14 @@
             "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
         },
         "updateBaseline": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",
+            "default": false
         },
         "forceBaselineReset": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Overrides ratchet validation during baseline updates",
+            "default": false
         },
         "allocToleranceBytes": {
             "type": "number",
@@ -60,27 +68,39 @@
         "alpha": {
             "type": "number",
             "minimum": 0,
-            "maximum": 1
+            "maximum": 1,
+            "description": "Two-sided Mann-Whitney U-test significance level",
+            "default": 0.01
         },
         "minDeltaRatio": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for timing metrics",
+            "default": 0.05
         },
         "instructionMinDeltaRatio": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio",
+            "default": 0.01
         },
         "noiseFloorNs": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Absolute nanosecond noise floor below which latency shifts are ignored",
+            "default": 50
         },
         "tailRatio": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Maximum tolerated P90 tail latency regression ratio",
+            "default": 0.1
         },
         "allocTolerance": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Relative ceiling tolerance for allocation metrics",
+            "default": 0.01
         },
         "__unparsed__": {
             "type": "array",

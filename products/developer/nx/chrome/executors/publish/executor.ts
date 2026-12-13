@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
 import { Release } from '@rasm/nx/release';
-import { Cause, Console, Effect, FileSystem, Option, Pull, Schema } from 'effect';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { Cause, Console, Effect, Option, Pull, Schema } from 'effect';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
 import { WebStore } from '#/web-store';
@@ -12,26 +13,22 @@ import { WebStore } from '#/web-store';
 const publish = executor(
     Schema.Struct({
         dryRun: executor.dryRun,
-        credential: Schema.String.annotate({ description: 'Environment variable holding the Chrome Web Store OAuth access token', default: WebStore.environment.credential }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(WebStore.environment.credential))),
-        publisher: Schema.String.annotate({ description: 'Environment variable holding the Chrome Web Store publisher ID', default: WebStore.environment.publisher }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(WebStore.environment.publisher))),
-        deployTarget: Schema.String.annotate({ description: 'Target that creates store.json and its item ID when absent', default: 'deploy' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('deploy'))),
+        ...WebStore.Names.fields,
+        deployTarget: executor.defaulted(Schema.String, 'deploy', 'Target that creates store.json and its item ID when absent'),
     }).annotate({
         description: 'Uploads packed Chrome extension archives to the Chrome Web Store API after gating on HEAD tag and credentials, then submits them for review',
     }),
     function* ({ dryRun, credential, publisher, deployTarget }, context) {
-        const fs = yield* FileSystem.FileSystem;
         const [released, store] = yield* Effect.all([Release.tag(context), WebStore.connect({ credential, publisher })], { concurrency: 'unbounded' });
         const stop = (reason: string) => (dryRun ? Console.log(`dry-run ${context.project.name}: ${reason}`) : Cause.done(`skipped ${context.project.name}: ${reason}`));
         yield* Option.isNone(released) ? stop('no tag at HEAD') : Effect.void;
         yield* Option.isNone(store) ? stop(`${credential} or ${publisher} not set`) : Effect.void;
         const storeFile = join(context.root, context.project.data.root, Listing.file);
+        const stated = yield* NxWorkspace.decodeOptionalFile(Listing.Json, storeFile, Listing.decoding);
         yield* Effect.forEach(
             (yield* context.files).filter(ZipArchive.isFinished).map((file) => join(context.root, file)),
             Effect.fnUntraced(function* (archive) {
-                const listing = yield* fs.readFileString(storeFile).pipe(
-                    Effect.catchReason('PlatformError', 'NotFound', () => Cause.done(`skipped ${archive} for ${WebStore.dashboard}: ${storeFile} does not exist, which ${deployTarget} requires`)),
-                    Effect.flatMap((text) => Listing.decode(text, storeFile)),
-                );
+                const listing = yield* Effect.fromOption(stated, () => Cause.Done(`skipped ${archive} for ${WebStore.dashboard}: ${storeFile} does not exist, which ${deployTarget} requires`));
                 const item = yield* Effect.fromOption(Option.fromNullishOr(listing.item), () => Cause.Done(`skipped ${archive} for ${WebStore.dashboard}: ${storeFile} states no item, which ${deployTarget} creates`));
                 const { version } = yield* Manifest.read(archive);
                 const held = yield* Effect.fromOption(store, () => Cause.Done(`would publish ${archive} to ${WebStore.dashboard}`));

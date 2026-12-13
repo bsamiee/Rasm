@@ -17,6 +17,7 @@
     },
     "exports": {
         "./benchmark/gate": "./benchmark/gate.ts",
+        "./benchmark/hyperfine": "./benchmark/hyperfine.ts",
         "./benchmark/policy": "./benchmark/policy.ts",
         "./benchmark/pytest": "./benchmark/pytest.ts",
         "./benchmark/ratchet": "./benchmark/ratchet.ts",
@@ -32,6 +33,7 @@
         "./generators.json": "./generators.json",
         "./generators/*/generator": "./generators/*/generator.ts",
         "./plugin": "./plugin.ts",
+        "./reach": "./reach.ts",
         "./ready-signal": "./ready-signal.ts",
         "./release": "./release.ts",
         "./runtime": "./runtime.ts",
@@ -44,7 +46,10 @@
         "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
         "@stdlib/stats-padjust": "catalog:",
+        "detect-indent": "catalog:",
+        "detect-newline": "catalog:",
         "effect": "catalog:",
+        "jsonc-parser": "catalog:",
         "simple-statistics": "catalog:",
         "which": "catalog:"
     },

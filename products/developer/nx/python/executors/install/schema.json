@@ -4,7 +4,9 @@
     "type": "object",
     "properties": {
         "cwd": {
-            "type": "string"
+            "type": "string",
+            "description": "Working directory relative to the workspace root",
+            "default": "."
         },
         "distribution": {
             "type": "string",

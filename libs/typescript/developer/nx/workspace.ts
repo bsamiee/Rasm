@@ -5,7 +5,10 @@ import { env } from 'node:process';
 import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, type PackageJson, PluginCache } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Boolean, Combiner, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import detectIndent from 'detect-indent';
+import { detectNewlineGraceful } from 'detect-newline';
+import { Array, Boolean, Combiner, Effect, FileSystem, Function, flow, Option, Predicate, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
 import { isOnDaemon } from 'nx/src/daemon/is-on-daemon';
 import { findImports } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -73,6 +76,28 @@ const isWorkspacePath = (relativePath: string): boolean => isContained(relativeP
 const relativize = (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.';
 
 const fileset = (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs);
+
+const rootTsconfig = (workspaceRoot: string): string | undefined => ['tsconfig.base.json', 'tsconfig.json'].find((tsconfig) => existsSync(join(workspaceRoot, tsconfig)));
+
+const read = (at: string) =>
+    FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
+        Effect.asSome,
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
+    );
+
+const decode =
+    <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) =>
+    (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> =>
+        Effect.fromResult(parse(input)).pipe(
+            Effect.flatMap((parsed) => Schema.decodeUnknownEffect(schema)(parsed, options)),
+            Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)),
+        );
+
+const editJson = (text: string, edits: readonly (readonly [path: JSONPath, value: unknown])[], options: Omit<ModificationOptions, 'formattingOptions'> = {}): string => {
+    const { type, amount } = detectIndent(text);
+    const formattingOptions = { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) };
+    return Array.reduce(edits, text, (edited, [path, value]) => applyEdits(edited, modify(edited, [...path], value, { ...options, formattingOptions })));
+};
 
 const dataDirectory = (workspaceRoot: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(workspaceRoot), ...segments);
 
@@ -142,7 +167,10 @@ const NxWorkspace = {
     relativize,
     fileset,
     hasConfig: (folder: string, tool: string): boolean => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].some((extension) => existsSync(join(folder, `${tool}.config.${extension}`))),
+    rootTsconfig,
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
+    slug: (name: string): string => name.replace(/^@/u, '').replaceAll('/', '-'),
+    Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
     readPackageManifest,
     benchmarkPaths: (
         { root, name }: { readonly root: string; readonly name?: string | undefined },
@@ -158,11 +186,13 @@ const NxWorkspace = {
 
     // --- [FILES]
 
-    read: (at: string) =>
-        FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
-            Effect.asSome,
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
-        ),
+    read,
+    editJson,
+    decode,
+    decodeFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) =>
+        FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode<S, string>(schema, file, decoding))),
+    decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) =>
+        read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),
     list: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
     freshOnDisk,
     memory: <K, V>(store: Map<K, V>): Map<K, V> => (freshOnDisk() ? new Map<K, V>() : store),
@@ -259,7 +289,7 @@ const NxWorkspace = {
             inputs: [
                 `^${input}`,
                 ...loaded.filter(outside).map((at) => fileset(at)),
-                ...Array.difference(Array.dedupe(extended), Array.fromNullishOr(['tsconfig.base.json', 'tsconfig.json'].find((tsconfig) => existsSync(join(workspaceRoot, tsconfig)))))
+                ...Array.difference(Array.dedupe(extended), Array.fromNullishOr(rootTsconfig(workspaceRoot)))
                     .filter(outside)
                     .map((at) => ({ json: fileset(at), fields: ['compilerOptions'] })),
                 ...(codegen === undefined ? [] : [{ dependentTasksOutputFiles: '**/*', transitive: true }]),

@@ -37,7 +37,6 @@ interface Manifest<A> extends Source {
 
 interface ActionsContext<Options, A, Failure> extends SourceContext<Options> {
     readonly read: (file?: string) => Effect.Effect<Manifest<A>, Failure | Cause.NoSuchElementError, Runtime['Services']>;
-    readonly confirm: (written: Source, version: string) => ActionEffect<Manifest<A>>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -51,6 +50,14 @@ const StableVersion = Schema.SemVerFromString.check(Schema.makeFilter((version) 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readText = (tree: Tree, file: string) => Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} does not exist`));
+
+const commit = (tree: Tree, edits: readonly Source[]) =>
+    edits
+        .filter(({ file, text }) => tree.read(file, 'utf-8') !== text)
+        .map(({ file, text }) => {
+            tree.write(file, text);
+            return `Updated ${file}`;
+        });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -76,11 +83,11 @@ const versionActions = Object.assign(
             readonly readSource?: (context: ActionsContext<Options, Decoded, Failure>) => ActionEffect<{ readonly currentVersion: string; readonly manifestPath: string } | null>;
             readonly readVersion?: (manifest: Manifest<Decoded>, context: ActionsContext<Options, Decoded, Failure>) => ActionEffect<string>;
             readonly readRegistry?: (context: ActionsContext<Options, Decoded, Failure>, metadata: Record.ReadonlyRecord<string, unknown>) => ActionEffect<{ readonly currentVersion: string | null; readonly logText: string } | null>;
-            readonly updateVersion?: (context: ActionsContext<Options, Decoded, Failure>, newVersion: string) => ActionEffect<readonly string[]>;
+            readonly updateVersion?: (context: ActionsContext<Options, Decoded, Failure>, newVersion: string) => ActionEffect<readonly Source[]>;
             readonly writeVersion?: (manifest: Manifest<Decoded>, version: string, context: ActionsContext<Options, Decoded, Failure>) => ActionEffect<string>;
             readonly readDependencies?: (context: ActionsContext<Options, Decoded, Failure>, projectGraph: ProjectGraph) => ActionEffect<readonly ProjectGraphDependency[]>;
             readonly readDependency?: (context: ActionsContext<Options, Decoded, Failure>, projectGraph: ProjectGraph, dependencyProjectName: string) => ActionEffect<{ readonly currentVersion: string | null; readonly dependencyCollection: string | null }>;
-            readonly updateDependencies?: (context: ActionsContext<Options, Decoded, Failure>, update: { readonly projectGraph: ProjectGraph; readonly dependenciesToUpdate: Record.ReadonlyRecord<string, string>; readonly resolveVersion: ResolveVersionForDependency | undefined }) => ActionEffect<readonly string[]>;
+            readonly updateDependencies?: (context: ActionsContext<Options, Decoded, Failure>, update: { readonly projectGraph: ProjectGraph; readonly dependenciesToUpdate: Record.ReadonlyRecord<string, string>; readonly resolveVersion: ResolveVersionForDependency | undefined }) => ActionEffect<readonly Source[]>;
         }): VersionActionsConstructor => {
             const { validate, readSource, readVersion, readRegistry, updateVersion, writeVersion, readDependencies, readDependency, updateDependencies } = members;
 
@@ -99,17 +106,7 @@ const versionActions = Object.assign(
                                 const discovered = existing === undefined ? candidates : [existing];
                                 const manifestsToUpdate = this.#initialized ? this.manifestsToUpdate.map(Struct.get('manifestPath')) : discovered;
                                 const source: SourceContext<Options> = { actions: this, tree, options: stated, root, manifestPath: (fallback) => this.manifestsToUpdate[0]?.manifestPath ?? existing ?? (fallback === undefined ? (candidates[0] ?? '') : joinPathFragments(root, fallback)), manifestsToUpdate };
-                                const context: ActionsContext<Options, Decoded, Failure> = {
-                                    ...source,
-                                    read: (file = source.manifestPath()) => readText(tree, file).pipe(Effect.flatMap((text) => Effect.map(decode({ text, file }, source), (manifest) => ({ text, file, manifest })))),
-                                    confirm: Effect.fnUntraced(function* (written, version) {
-                                        const manifest = { ...written, manifest: yield* decode(written, source) };
-                                        const reader = yield* Effect.fromNullishOr(readVersion);
-                                        const actual = yield* reader(manifest, context);
-                                        return actual === version ? manifest : yield* NxError.of({ _tag: 'Mismatch', field: 'version', expected: version, actual }, written.file);
-                                    }),
-                                };
-                                return operate(context);
+                                return operate({ ...source, read: (file = source.manifestPath()) => readText(tree, file).pipe(Effect.flatMap((text) => Effect.map(decode({ text, file }, source), (manifest) => ({ text, file, manifest })))) });
                             }),
                         ),
                     );
@@ -162,34 +159,35 @@ const versionActions = Object.assign(
                 }
 
                 override updateProjectVersion(tree: Tree, newVersion: string) {
-                    return updateVersion === undefined
-                        ? UndefinedOr.match(writeVersion, {
-                              onUndefined: () => Promise.resolve([]),
-                              onDefined: (writer) =>
-                                  this.#run(
-                                      tree,
-                                      Effect.fnUntraced(function* (ctx) {
-                                          const edits = yield* Effect.forEach(
-                                              ctx.manifestsToUpdate,
-                                              Effect.fnUntraced(function* (file) {
-                                                  const manifest = yield* ctx.read(file);
-                                                  return { file, text: manifest.text, updated: yield* writer(manifest, newVersion, ctx) };
-                                              }),
-                                          );
-                                          return edits
-                                              .filter(({ text, updated }) => updated !== text)
-                                              .map(({ file, updated }) => {
-                                                  tree.write(file, updated);
-                                                  return `Updated ${file}`;
-                                              });
-                                      }),
-                                  ),
-                          })
-                        : this.#run(tree, (ctx) => Effect.map(updateVersion(ctx, newVersion), (logs) => [...logs]));
+                    return this.#run(
+                        tree,
+                        Effect.fnUntraced(function* (ctx) {
+                            const written = yield* UndefinedOr.match(writeVersion, {
+                                onUndefined: () => Effect.succeed(Array.empty<Source>()),
+                                onDefined: (writer) =>
+                                    Effect.forEach(ctx.manifestsToUpdate, (file) =>
+                                        ctx.read(file).pipe(
+                                            Effect.flatMap((manifest) => writer(manifest, newVersion, ctx)),
+                                            Effect.tap((text) =>
+                                                Effect.fromNullishOr(readVersion).pipe(
+                                                    Effect.flatMap((reader) => Effect.flatMap(decode({ text, file }, ctx), (manifest) => reader({ text, file, manifest }, ctx))),
+                                                    Effect.filterOrFail(
+                                                        (actual) => actual === newVersion,
+                                                        (actual) => NxError.of({ _tag: 'Mismatch', field: 'version', expected: newVersion, actual }, file),
+                                                    ),
+                                                ),
+                                            ),
+                                            Effect.map((text) => ({ file, text })),
+                                        ),
+                                    ),
+                            });
+                            return commit(tree, [...written, ...(updateVersion === undefined ? [] : yield* updateVersion(ctx, newVersion))]);
+                        }),
+                    );
                 }
 
                 override updateProjectDependencies(tree: Tree, projectGraph: ProjectGraph, dependenciesToUpdate: Record<string, string>, resolveVersion?: ResolveVersionForDependency) {
-                    return updateDependencies === undefined ? Promise.resolve([]) : this.#run(tree, (ctx) => Effect.map(updateDependencies(ctx, { projectGraph, dependenciesToUpdate, resolveVersion }), (logs) => [...logs]));
+                    return updateDependencies === undefined ? Promise.resolve([]) : this.#run(tree, (ctx) => Effect.map(updateDependencies(ctx, { projectGraph, dependenciesToUpdate, resolveVersion }), (edits) => commit(tree, edits)));
                 }
 
                 override calculateNewVersion(currentVersion: string | null, newVersionInput: string, newVersionInputReason: string, newVersionInputReasonData: Record<string, unknown>, preid: string) {

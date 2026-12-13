@@ -16,6 +16,8 @@ const PackageDirectory = Schema.NonEmptyString.check(
 
 const Packages = Schema.Record(PackageDirectory, Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.String.pipe(Schema.Array, Schema.optionalKey) }));
 
+const ReleaseAsset = Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PulumiProject = {
@@ -24,6 +26,16 @@ const PulumiProject = {
     language: 'nodejs',
     Packages,
     Document: Schema.fromJsonString(Schema.Struct({ packages: Packages.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) })),
+    Package: Schema.Struct({
+        nx: Schema.Struct({
+            metadata: Schema.Struct({
+                pulumi: Schema.Struct({
+                    hosts: Schema.optionalKey(Schema.NonEmptyString),
+                    assets: Schema.Record(Schema.String, ReleaseAsset).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+                }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+            }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

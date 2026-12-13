@@ -31,15 +31,9 @@ class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(
 const upgrade = executor(
     Schema.Struct({
         dryRun: executor.dryRun,
-        packages: Schema.Array(Schema.String)
-            .annotate({ description: 'Package folders, each passed as --package-path', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        requirements: Schema.Array(Requirement)
-            .annotate({ description: 'Remote requirements with a range up to the next major or minor', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        containers: Schema.Array(ContainerUpgrade)
-            .annotate({ description: 'Xcode containers whose Package.resolved files are relinked and resolved after SwiftPM updates', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        packages: executor.defaulted(Schema.Array(Schema.String), [], 'Package folders, each passed as --package-path'),
+        requirements: executor.defaulted(Schema.Array(Requirement), [], 'Remote requirements with a range up to the next major or minor'),
+        containers: executor.defaulted(Schema.Array(ContainerUpgrade), [], 'Xcode containers whose Package.resolved files are relinked and resolved after SwiftPM updates'),
     }).annotate({
         description: 'Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
     }),

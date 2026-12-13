@@ -28,7 +28,7 @@ type Row = {
 const KEPT = /^(?:PATH|HOME|USER|LANG|LC_ALL|UV_[A-Z_]+|CARGO_HOME|RUSTUP_HOME)$/u;
 const METRICS = {
     darwin: ['time_wall_clock', 'time_cpu', 'memory_peak_resident', 'instructions', 'cpu_cycles'],
-    linux: ['time_wall_clock', 'time_cpu', 'memory_peak_resident', 'instructions', 'cpu_cycles', 'cache_references', 'cache_misses', 'branch_misses'],
+    linux: ['time_wall_clock', 'time_cpu', 'memory_peak_resident', 'instructions', 'cpu_cycles', 'cache_misses', 'branch_misses'],
 } as const;
 const PLANS = {
     default: { rounds: 3, warmup: 3, timed: true },

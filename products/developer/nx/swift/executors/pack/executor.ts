@@ -1,13 +1,9 @@
 import { basename, extname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Console, Effect, FileSystem, Function, Match, Option, Schema } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Function, Option, Record, Schema, String } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NOTARY_CREDENTIALS = ['ASC_API_KEY_P8', 'ASC_API_KEY_ID', 'ASC_API_ISSUER_ID'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,33 +24,13 @@ class ProductEntry extends Schema.Opaque<ProductEntry>()(
     }),
 ) {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const readNotaryCredentials = Effect.gen(function* () {
-    const [secret, id, issuer] = yield* Effect.all([Config.option(Config.NonEmptyString(NOTARY_CREDENTIALS[0])), Config.option(Config.NonEmptyString(NOTARY_CREDENTIALS[1])), Config.option(Config.NonEmptyString(NOTARY_CREDENTIALS[2]))]);
-    return Option.match(Option.all([secret, id, issuer]), {
-        onSome: ([key, keyId, issuerId]) => ({ _tag: 'Ready' as const, secret: key, id: keyId, issuer: issuerId }),
-        onNone: () => ({
-            _tag: 'Missing' as const,
-            missing: Iterator.zip([NOTARY_CREDENTIALS, [secret, id, issuer]])
-                .filter(([, value]) => Option.isNone(value))
-                .map(([name]) => name)
-                .toArray(),
-        }),
-    });
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const pack = executor(
     Schema.Struct({
-        exports: Schema.Array(ExportEntry)
-            .annotate({ description: 'App archives packaged with ditto as .zip by default or exported and packaged as .dmg under release', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        products: Schema.Array(ProductEntry)
-            .annotate({ description: 'SwiftPM executables signed and packaged with ditto as .zip', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        release: Schema.Boolean.annotate({ description: 'Exports Xcode apps with Developer ID ExportOptions into a .dmg and notarizes when ASC_API_* credentials are set', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+        exports: executor.defaulted(Schema.Array(ExportEntry), [], 'App archives packaged with ditto as .zip by default or exported and packaged as .dmg under release'),
+        products: executor.defaulted(Schema.Array(ProductEntry), [], 'SwiftPM executables signed and packaged with ditto as .zip'),
+        release: executor.defaulted(Schema.Boolean, false, 'Exports Xcode apps with Developer ID ExportOptions into a .dmg and notarizes when ASC_API_* credentials are set'),
         exportOptions: Schema.String.annotate({ description: 'Path to ExportOptions.plist relative to the workspace root, Developer ID export options written when absent' }).pipe(Schema.optionalKey),
         outputs: executor.outputs,
         dryRun: executor.dryRun,
@@ -63,23 +39,23 @@ const pack = executor(
     }),
     function* ({ exports, products, release, exportOptions, dryRun, __unparsed__: words }, { root }) {
         const fs = yield* FileSystem.FileSystem;
-        const notary = yield* release ? readNotaryCredentials : Effect.succeed({ _tag: 'Skipped' as const });
+        const credentials = yield* Config.all({ ASC_API_KEY_P8: Config.option(Config.NonEmptyString('ASC_API_KEY_P8')), ASC_API_KEY_ID: Config.option(Config.NonEmptyString('ASC_API_KEY_ID')), ASC_API_ISSUER_ID: Config.option(Config.NonEmptyString('ASC_API_ISSUER_ID')) });
+        const missingNotary = release ? Record.keys(Record.filter(credentials, Option.isNone)).join(', ') : '';
         yield* dryRun
             ? Effect.forEach(exports, ({ archive, outputDir, run: archiveRun }) => Console.log(`would package app (${release ? 'dmg' : 'zip'}) into ${outputDir}${archive === undefined ? '' : ` from ${archive}`}${archiveRun === undefined ? '' : ` via ${CommandLine.display(archiveRun)}`}`), { discard: true }).pipe(
                   Effect.andThen(Effect.forEach(products, ({ executable, folder }) => Console.log(`would package executable ${executable} into ${folder}`), { discard: true })),
-                  Effect.andThen(
-                      Match.value(notary).pipe(
-                          Match.tag('Missing', ({ missing }) => Console.log(`dry-run notarization: ${missing.join(', ')} not set`)),
-                          Match.orElse(() => Effect.void),
-                      ),
-                  ),
+                  Effect.andThen(String.isNonEmpty(missingNotary) ? Console.log(`dry-run notarization: ${missingNotary} not set`) : Effect.void),
               )
             : Effect.gen(function* () {
                   const staging = yield* fs.makeTempDirectoryScoped();
                   const keyPath = join(staging, 'AuthKey.p8');
                   const generated = join(staging, 'ExportOptions.plist');
-                  const submitArgs = yield* notary._tag === 'Ready' ? Effect.as(fs.writeFileString(keyPath, notary.secret, { mode: 0o600 }), Option.some(['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', notary.id, '--issuer', notary.issuer] as const)) : Effect.succeedNone;
-                  const missingNotary = notary._tag === 'Missing' ? notary.missing.join(', ') : '';
+                  const submitArgs = yield* Effect.transposeOption(
+                      Option.map(
+                          Option.filter(Option.all(credentials), () => release),
+                          ({ ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID }) => Effect.as(fs.writeFileString(keyPath, ASC_API_KEY_P8, { mode: 0o600 }), ['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', ASC_API_KEY_ID, '--issuer', ASC_API_ISSUER_ID] as const),
+                      ),
+                  );
                   const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
                   const exportPlist = yield* release && exports.length > 0
                       ? Effect.asSome(exportOptions === undefined ? Effect.as(fs.writeFileString(generated, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>'), generated) : Effect.succeed(resolve(root, exportOptions)))

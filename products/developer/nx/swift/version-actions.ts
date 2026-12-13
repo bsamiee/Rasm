@@ -44,12 +44,11 @@ const SwiftVersionActions = versionActions({
               )
         ).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: ${describeCause(cause)}`))),
 })({
-    readSource: Effect.fnUntraced(function* ({ manifestPath, read }) {
-        const rawPath = manifestPath();
-        const file = yield* String.isNonEmpty(rawPath) ? Effect.succeed(rawPath) : Effect.fail(new Cause.NoSuchElementError('No manifest configured'));
-        const { manifest } = yield* read(file).pipe(Effect.catchTag('NoSuchElementError', (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: file not found`)));
-        return { currentVersion: manifest, manifestPath: file };
-    }),
+    readVersion: ({ manifest }) => Effect.succeed(manifest),
+    writeVersion: ({ text, file }, version) =>
+        (extname(file) === '.plist' ? runWithInput(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text) : Effect.map(invokeVersion(text, ['--marketing-version', version]), Struct.get('project'))).pipe(
+            Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot update ${file}: ${describeCause(cause)}`)),
+        ),
     readRegistry: Effect.fnUntraced(function* ({ options }, metadata) {
         const feed = Schema.decodeUnknownOption(FeedMetadata)(metadata).pipe(
             Option.map(Struct.get('feed')),
@@ -98,21 +97,6 @@ const SwiftVersionActions = versionActions({
             Option.map((found) => ({ currentVersion: found.currentVersion, logText: `Sparkle appcast at ${found.feed}` })),
             Option.getOrNull,
         );
-    }),
-    updateVersion: Effect.fnUntraced(function* ({ tree, manifestsToUpdate }, newVersion) {
-        const edits = yield* Effect.forEach(
-            manifestsToUpdate,
-            Effect.fnUntraced(function* (file) {
-                const text = yield* versionActions.readText(tree, file).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot update ${file}: file not found`)));
-                const updated = yield* (extname(file) === '.plist' ? runWithInput(['plutil', '-replace', SHORT_VERSION, '-string', newVersion, '-o', '-', '-'], text) : Effect.map(invokeVersion(text, ['--marketing-version', newVersion]), Struct.get('project'))).pipe(
-                    Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot update ${file}: ${describeCause(cause)}`)),
-                );
-                return { file, text, updated };
-            }),
-            { concurrency: 'unbounded' },
-        );
-        edits.filter(({ text, updated }) => updated !== text).forEach(({ file, updated }) => tree.write(file, updated));
-        return edits.map(({ file }) => `Updated ${file}`);
     }),
 });
 

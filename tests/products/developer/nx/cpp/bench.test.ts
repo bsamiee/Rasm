@@ -143,7 +143,7 @@ describe('bench inference', () => {
                 ].join('\n'),
                 'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }),
             }),
-            { hostPackages: ['rhino_sdk_cpp'] },
+            { hostPackages: { rhino_sdk_cpp: 'rhino' } },
         );
 
         expect(graph.nodes['kernel_bench']?.data.tags).toStrictEqual(['bench:host']);

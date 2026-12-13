@@ -25,13 +25,13 @@ Class rules:
 ## [02]-[PAIRED_SESSIONS]
 
 Configuration `paired` measures the merge-base build and the head build on one machine in one session:
-1. Executor writes `git archive <base>` into `.artifacts/bench/paired/<sha>/` and builds it with the head's toolchain and preset, cached per commit
+1. `BenchGate.base` writes `git archive <base>` into `bench/<sha>/` of the Nx workspace data folder, and the executor builds it with the head's toolchain and preset, cached per commit
 2. Dependencies install offline from the base tree's lock file (`pnpm install --frozen-lockfile --offline`, `uv sync --locked --offline`)
 3. Base and head run in pairs, alternating which side runs first (ABBA), each side a fresh process per round
 4. Pairs compare the cases both sides hold, a case the head dropped refuses the run, and a case new in the head waits for a base holding it
 5. Round values are per-operation medians, so per-process iteration calibration (Criterion, pytest-benchmark, BenchmarkDotNet) needs no pinning
 6. Harnesses whose batch size changes what one sample measures (tinybench batch `k`) reuse the first head round's batch size on both sides
-7. Executor merges rounds into one `Suite` per side and calls the gate's paired comparison, which writes ledger rows and no baseline
+7. `Suite.merge` joins each side's rounds into one `Suite`, and the gate's paired comparison writes ledger rows and no baseline
 
 Pair forms:
 - Alternating rounds: one fresh process per side per pair, a unit every harness of [07]-[METRIC_NAMES] supports

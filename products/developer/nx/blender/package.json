@@ -48,13 +48,11 @@
         "@decimalturn/toml-patch": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "effect": "catalog:",
-        "which": "catalog:"
+        "effect": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:",
-        "@types/which": "catalog:"
+        "@types/node": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers"

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
+import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -10,6 +12,10 @@ import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const VENDORED = fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -75,24 +81,24 @@ const pack = executor(
         const pyprojectFile = path.join(project.data.root, Pyproject.file);
         const lockFile = path.join(owner, 'uv.lock');
         const text = yield* fs.readFileString(path.join(root, manifest));
-        const declared = yield* Manifest.parse(text, manifest);
+        const declared = yield* NxWorkspace.decode(Manifest, manifest, Manifest.decoding)(text);
         const python = yield* Effect.flatMap(NxWorkspace.read(path.join(root, pyprojectFile)), (found) =>
-            Effect.transposeOption(Option.map(found, (content) => Effect.all({ table: Pyproject.parse(content, pyprojectFile), lock: Effect.flatMap(fs.readFileString(lockFile), (locked) => Manifest.lock(locked, lockFile)) }))),
+            Effect.transposeOption(Option.map(found, (content) => Effect.all({ table: NxWorkspace.decode(Pyproject, pyprojectFile, Pyproject.decoding)(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) }))),
         );
         const derived = declared.locked(Option.getOrUndefined(python)?.lock);
         const platforms =
             platform === undefined
                 ? derived
-                : yield* Effect.succeed([platform]).pipe(Effect.filterOrFail(() => derived?.includes(platform) === true, () => NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: platform }, manifest)));
+                : derived?.includes(platform) === true
+                  ? [platform]
+                  : yield* NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: platform }, manifest);
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });
-        const [delivery, stage] = yield* Effect.all([fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }), fs.makeTempDirectoryScoped()]);
         const owned = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));
-        yield* Effect.forEach(
-            (owned[project.name] ?? []).map(({ file }) => ({ file, staged: path.relative(project.data.root, file) })).filter(({ staged }) => staged !== Pyproject.file && staged !== 'uv.lock'),
-            ({ file, staged }) => Effect.flatMap(fs.realPath(path.join(root, file)), (from) => fs.copy(from, path.join(stage, staged))),
-            { concurrency: 'unbounded', discard: true },
-        );
+        const [delivery, stage] = yield* Effect.all([
+            fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }),
+            install.stage((owned[project.name] ?? []).map(({ file }) => [path.relative(project.data.root, file), path.join(root, file)] as const).filter(([staged]) => staged !== Pyproject.file && staged !== 'uv.lock')),
+        ]);
         const bundled = yield* Option.match(python, {
             onNone: () => Effect.succeed({ wheels: Array.empty<string>(), interpreter: Option.none<string>() }),
             onSome: Effect.fnUntraced(function* ({ table, lock }) {
@@ -123,7 +129,7 @@ const pack = executor(
                     ),
                     Effect.fnUntraced(function* ({ name, local }) {
                         const memberFile = path.resolve(owner, local, Pyproject.file);
-                        const { project: localProject } = yield* Effect.flatMap(fs.readFileString(memberFile), (content) => Pyproject.parse(content, memberFile));
+                        const { project: localProject } = yield* NxWorkspace.decodeFile(Pyproject, memberFile, Pyproject.decoding);
                         const vendoredProject = yield* VendoredProject(localProject).pipe(
                             Effect.filterOrFail(({ name: distribution }) => distributionName(distribution) === name),
                             Effect.mapError(NxError.from({ _tag: 'Missing', expected: `name ${name}, version, and declared import names` }, memberFile)),
@@ -152,7 +158,7 @@ const pack = executor(
                     ? Effect.all(
                           [
                               Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)),
-                              Effect.flatMap(VendoredWheels(vendored), (payload) => run(['uv', '--color', 'never', 'run', '--locked', '--script', Manifest.vendorScript, stage], { cwd: owner, stdin: Stream.make(payload).pipe(Stream.encodeText) })),
+                              Effect.flatMap(VendoredWheels(vendored), (payload) => run(['uv', '--color', 'never', 'run', '--locked', '--script', VENDORED, stage], { cwd: owner, stdin: Stream.make(payload).pipe(Stream.encodeText) })),
                           ],
                           { discard: true },
                       )

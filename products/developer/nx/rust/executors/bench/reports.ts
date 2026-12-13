@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import type { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Option, Record, Result, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -51,8 +52,6 @@ const NativeRows = Record.map(NativeMetrics, (metrics) =>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeFile = <S extends Schema.Decoder<unknown, never>>(schema: S, file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(Effect.flatMap((content) => Schema.decodeEffect(schema)(content).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)))));
-
 const glob = (pattern: string, directory: string) =>
     FileSystem.FileSystem.use((fs) => fs.glob(pattern, { root: directory })).pipe(
         Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: pattern }, directory)),
@@ -70,14 +69,9 @@ const Reports = {
         glob('**/new/sample.json', directory).pipe(
             Effect.flatMap((files) =>
                 Effect.forEach(files, (file) =>
-                    Effect.all([decodeFile(CriterionSample, file), decodeFile(CriterionId, join(dirname(file), 'benchmark.json'))]).pipe(
+                    Effect.all([NxWorkspace.decodeFile(CriterionSample, file), NxWorkspace.decodeFile(CriterionId, join(dirname(file), 'benchmark.json'))]).pipe(
                         Effect.flatMap(([{ iters, times }, { full_id }]) =>
-                            Schema.decodeEffect(Samples)(Array.zipWith(times, iters, (time, iterations) => time / iterations)).pipe(
-                                Effect.mapBoth({
-                                    onFailure: NxError.from({ _tag: 'Undecodable', files: [file] }, directory),
-                                    onSuccess: (samples): Suite['benchmarks'][number] => ({ name: full_id, metrics: { time: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } }),
-                                }),
-                            ),
+                            NxWorkspace.decode(Samples, file)(Array.zipWith(times, iters, (time, iterations) => time / iterations)).pipe(Effect.map((samples): Suite['benchmarks'][number] => ({ name: full_id, metrics: { time: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } }))),
                         ),
                     ),
                 ),
@@ -87,7 +81,7 @@ const Reports = {
         glob('**/summary.json', directory).pipe(
             Effect.flatMap((files) =>
                 Effect.forEach(files, (file) =>
-                    decodeFile(CallgrindSummary, file).pipe(
+                    NxWorkspace.decodeFile(CallgrindSummary, file).pipe(
                         Effect.flatMap(({ id, profiles }) =>
                             Effect.all([
                                 Effect.fromOption(Array.get(ids, globalThis.Number(CALLGRIND_CASE.exec(id)?.groups?.['index'])), () => NxError.of({ _tag: 'Missing', expected: `timing case at ${id}` }, file)),
@@ -100,7 +94,7 @@ const Reports = {
             ),
         ),
     native: (mode: keyof typeof NativeMetrics, file: string) =>
-        decodeFile(NativeRows[mode], file).pipe(
+        NxWorkspace.decodeFile(NativeRows[mode], file).pipe(
             Effect.map(Array.map(({ name, digest, threads, ...values }) => {
                 const series = (key: string) => Record.get<string, typeof Samples.Type>(values, key);
                 return { name, digest, threads, series, ratio: Option.zipWith(series('cycles'), series('p_cycles'), coreRatio) };

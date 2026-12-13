@@ -92,18 +92,17 @@ const upgrade = executor(
         supported: Schema.Struct({ package: Schema.NonEmptyString, file: Schema.NonEmptyString, path: Schema.Array(Schema.String) })
             .pipe(Schema.optionalKey)
             .annotate({ description: 'JSON file of an installed package, or of its optional dependency, whose object at path keys registry names to objects keyed by the versions each name is limited to' }),
-        unscripted: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Flags each lock command takes to install without lifecycle scripts', default: [] }),
-        pending: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array, Schema.optionalKey).annotate({ description: 'Commands run in order from the workspace root after the lock commands to build what an install without lifecycle scripts skipped', default: [] }),
+        unscripted: executor.defaulted(Schema.String.pipe(Schema.Array), [], 'Flags each lock command takes to install without lifecycle scripts'),
+        pending: executor.defaulted(Schema.String.pipe(Schema.NonEmptyArray, Schema.Array), [], 'Commands run in order from the workspace root after the lock commands to build what an install without lifecycle scripts skipped'),
     }).annotate({
         description:
             'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, and exact pins of tracked npm lockfile projects outside the workspace, installs without scripts once the package holding supported versions moves, moves supported-limited names against the installed package, then runs the lock commands, refreshes the outside npm lockfiles, and runs the commands building what the unscripted install skipped',
     }),
-    function* ({ dryRun, lock, supported, unscripted = [], pending = [] }, { root, projectsConfigurations }) {
+    function* ({ dryRun, lock, supported, unscripted, pending }, { root, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
         const listing = Option.match(Option.fromUndefinedOr(supported), {
             onNone: () => Effect.succeed(Record.empty<string, readonly (readonly [string, string])[]>()),
             onSome: (support) =>
-                // Node caches resolved paths per process, so the package folder is read through its real path to see the version an install just placed.
                 fs.realPath(join(root, 'node_modules', support.package)).pipe(
                     Effect.flatMap((folder) =>
                         Effect.try({

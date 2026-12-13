@@ -30,7 +30,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
 
         const tested = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
         const before = workspace.files('node_modules', 'tmp');
-        const packed = await workspace.run({ graph, project: 'e2e', target: 'pack' });
+        const packed = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'pack' });
         const written = workspace.files('node_modules', 'tmp').difference(before);
 
         expect({
@@ -60,7 +60,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const tested = new Map([...workspace.cached({ graph, project: 'e2e', target: 'test' })].map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]));
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.run({ graph, project: 'e2e', target: 'pack' });
+        const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'pack' });
 
         const packed = workspace.cached({ graph, project: 'e2e', target: 'pack' });
 
@@ -98,7 +98,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const before = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
         const phases = () => readFileSync(join(workspace.root, log), 'utf-8');
         const afterTest = phases();
-        const after = await workspace.run({ graph, project: 'e2e', target: 'pack' });
+        const after = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'pack' });
 
         const artifacts = [...workspace.cached({ graph, project: 'e2e', target: 'pack' })]
             .filter((file) => file.endsWith('.png'))
@@ -119,7 +119,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const targets = graph.nodes['e2e']?.data.targets ?? {};
 
         expect(targets).toHaveProperty(['test', 'options', 'commands', 0, 'command'], expect.arrayContaining(['--project=suite']));
-        expect(targets).toHaveProperty(['pack', 'options', 'command'], expect.not.stringContaining('--project=suite'));
+        expect(targets).toHaveProperty(['pack', 'options', 'commands', 0], expect.not.arrayContaining(['--project=suite']));
     });
 
     it('infers no pack where no file matches the testMatch of the project under outputPath, and runs test', async ({ workspace }) => {
@@ -147,7 +147,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
     it('infers no test where every project of config writes under outputPath, and draws images with pack only', async ({ workspace }) => {
         const graph = await workspace.remove('apps/e2e/smoke.spec.js').write({ 'apps/e2e/playwright.config.js': "module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n" }).graph(plugin, routed);
 
-        const { success } = await workspace.run({ graph, project: 'e2e', target: 'pack' });
+        const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'pack' });
 
         expect({
             targets: Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:test|pack)$/u.test(name)),

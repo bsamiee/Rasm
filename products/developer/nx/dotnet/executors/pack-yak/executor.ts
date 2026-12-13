@@ -19,9 +19,7 @@ const packYak = executor(
     Schema.Struct({
         source: Schema.NonEmptyString.annotate({ description: 'Published project directory containing manifest.yml and plug-in outputs, relative to the workspace root' }),
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative directory receiving the new Yak archives in place of earlier ones' }),
-        platform: Schema.Literals(['mac', 'win', 'any'])
-            .annotate({ description: 'Yak --platform target derived from MSBuild SupportedPlatform', default: 'any' })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed('any' as const))),
+        platform: executor.defaulted(Schema.Literals(['mac', 'win', 'any']), 'any', 'Yak --platform target derived from MSBuild SupportedPlatform'),
         outputs: executor.outputs,
     }).annotate({
         description: "Builds a Rhino Yak archive from the project's publish directory for its supported MSBuild platforms",

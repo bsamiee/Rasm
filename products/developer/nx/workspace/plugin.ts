@@ -3,7 +3,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Config, Console, Effect, Predicate, Record, Schema } from 'effect';
+import { Array, Config, Console, Effect, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,86 +21,72 @@ sd -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" ${HOOKS}`;
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: '**/{package,project}.json',
+    glob: '{package,project}.json',
     options: Schema.Struct({}),
-    nodes: Effect.fnUntraced(function* (missed, { configFiles, exec, glob, isProject, nxJsonConfiguration, readProjectName, unregistered, upgrade }) {
-        const manifests = new Set(configFiles);
-        const rootManifest = manifests.has('project.json') ? 'project.json' : 'package.json';
-        const scanRoot = missed.includes(rootManifest);
-        const workflows = scanRoot ? (yield* glob(ACTIONS)).flat() : [];
-        const [flake = false, hooks = false] = scanRoot ? (yield* glob([FLAKE, HOOKS])).map(Array.isReadonlyArrayNonEmpty) : [];
-        const rules = scanRoot ? (nxJsonConfiguration.conformance?.rules ?? []) : [];
-        const ruleFolders = rules
-            .map(({ rule }) => NxWorkspace.normalizeRoot(rule))
-            .filter(NxWorkspace.isContained)
-            .map((path) => NxWorkspace.ancestorsOrSelf(posix.dirname(path)).filter((folder) => folder !== '.'));
-        const ruleProjects = Array.dedupe(ruleFolders.flatMap((folders) => Array.fromNullishOr(folders.find(isProject)).map((folder) => readProjectName(folder))));
-        const rootSources = ['nx.json', ...Array.dedupe(ruleFolders.flat()).flatMap((folder) => unregistered(folder).sources ?? [])];
-        const rootTargets = [
-            { verb: 'clean', target: { inputs: [] } },
-            ...(rules.length > 0
-                ? [
-                      {
-                          verb: 'check',
-                          tool: 'conformance',
-                          target: {
-                              command: `${exec()} nx conformance:check`,
-                              inputs: ['{workspaceRoot}/nx.json', '{workspaceRoot}/**/{package,project,tsconfig*,executors,generators}.json', '{workspaceRoot}/**/{executors,generators}/**/schema.json', '{workspaceRoot}/**/.gitignore', ...ruleProjects.map((owner) => ({ input: 'default', projects: [owner] }))],
-                              metadata: { description: 'Checks workspace conformance rules against the project graph', help: { command: 'nx conformance:check --help', example: {} } },
-                          },
-                      },
-                  ]
-                : []),
-            ...Array.match(
-                [
-                    ...(workflows.length > 0 ? [{ apply: Array.make('jactionlint', 'update', '--apply'), preview: Array.make('jactionlint', 'update', '--diff') }] : []),
-                    ...(flake
-                        ? [
-                              { apply: Array.make('nix', 'flake', 'update'), preview: Array.make('nix', 'flake', 'update', '--output-lock-file', '/dev/stdout') },
-                              ...(workflows.length > 0 ? [{ apply: Array.make('bash', '-c', PIN_ACTIONS, 'pin', ...workflows) }] : []),
-                              ...(hooks ? [{ apply: Array.make('bash', '-c', PIN_HOOKS) }] : []),
-                          ]
-                        : []),
-                ],
-                {
-                    onEmpty: () => [],
-                    onNonEmpty: (commands) => [
-                        upgrade({
-                            technology: flake ? 'nix' : 'github-actions',
-                            options: { commands },
-                            inputs: [...(workflows.length > 0 ? ['{workspaceRoot}/.github/jactionlint.yaml', ...ACTIONS.map((pattern) => `{workspaceRoot}/${pattern}`)] : []), ...(flake ? [`{workspaceRoot}/${FLAKE}`, '{workspaceRoot}/flake.lock', ...(hooks ? [`{workspaceRoot}/${HOOKS}`] : [])] : [])],
-                            description: 'Updates external actions and reusable workflows under the repository release policy, then every flake input to its newest revision, pinning the actions of GitHub inputs to their locked revisions and the hk configuration packages to the hk release of the flake',
-                            help: 'nix flake update --help',
-                        }),
-                    ],
-                },
-            ),
-        ];
-        return (file: string) => {
-            const root = posix.dirname(file);
-            const project = posix.join(root, 'project.json');
-            const sources = unregistered(root, root === '.' ? rootSources : []);
-            return (file !== project && manifests.has(project)) || (root !== '.' && !isProject(root))
-                ? sources
-                : {
-                      ...sources,
-                      ...(root === '.' && {
+    nodes: (_, { configFiles, exec, glob, isProject, nxJsonConfiguration, readProjectName, unregistered, upgrade }) =>
+        (file: string) =>
+            file === (configFiles.includes('project.json') ? 'project.json' : 'package.json')
+                ? Effect.gen(function* () {
+                      const [workflows, [flake = false, hooks = false]] = yield* Effect.all(
+                          [Effect.map(glob(ACTIONS), (found) => found.flat()), Effect.map(glob([FLAKE, HOOKS]), (found) => found.map(Array.isReadonlyArrayNonEmpty))],
+                          { concurrency: 'unbounded' },
+                      );
+                      const rules = nxJsonConfiguration.conformance?.rules ?? [];
+                      const ruleFolders = rules
+                          .map(({ rule }) => NxWorkspace.normalizeRoot(rule))
+                          .filter(NxWorkspace.isContained)
+                          .map((path) => NxWorkspace.ancestorsOrSelf(posix.dirname(path)).filter((folder) => folder !== '.'));
+                      const ruleProjects = Array.dedupe(ruleFolders.flatMap((folders) => Array.fromNullishOr(folders.find(isProject)).map((folder) => readProjectName(folder))));
+                      const steps = [
+                          { held: workflows.length > 0, commands: [{ apply: Array.make('jactionlint', 'update', '--apply'), preview: Array.make('jactionlint', 'update', '--diff') }], inputs: ['.github/jactionlint.yaml', ...ACTIONS] },
+                          { held: flake, commands: [{ apply: Array.make('nix', 'flake', 'update'), preview: Array.make('nix', 'flake', 'update', '--output-lock-file', '/dev/stdout') }], inputs: [FLAKE, 'flake.lock'] },
+                          { held: flake && workflows.length > 0, commands: [{ apply: Array.make('bash', '-c', PIN_ACTIONS, 'pin', ...workflows) }], inputs: [] },
+                          { held: flake && hooks, commands: [{ apply: Array.make('bash', '-c', PIN_HOOKS) }], inputs: [HOOKS] },
+                      ].filter(Struct.get('held'));
+                      return {
+                          ...unregistered('.', ['nx.json', ...Array.dedupe(ruleFolders.flat()).flatMap((folder) => unregistered(folder).sources ?? [])]),
                           listings: ACTIONS,
                           projects: {
-                              [root]: {
+                              '.': {
                                   clean: {
                                       folders: [{ variable: 'ARTIFACTS_DIR' }],
                                       cacheFolders: [{ variable: 'CACHE_DIR' }],
                                       parallelism: false,
                                       metadata: { description: 'Clears workspace outputs and artifacts. The cache configuration also clears unowned entries in CACHE_DIR and resets Nx.', help: { command: 'nx reset --help', example: { options: { dryRun: true } } } },
                                   },
-                                  targets: rootTargets,
+                                  targets: [
+                                      { verb: 'clean', target: { inputs: [] } },
+                                      ...(rules.length > 0
+                                          ? [
+                                                {
+                                                    verb: 'check',
+                                                    tool: 'conformance',
+                                                    target: {
+                                                        command: `${exec()} nx conformance:check`,
+                                                        inputs: ['{workspaceRoot}/nx.json', '{workspaceRoot}/**/{package,project,tsconfig*,executors,generators}.json', '{workspaceRoot}/**/{executors,generators}/**/schema.json', '{workspaceRoot}/**/.gitignore', ...ruleProjects.map((owner) => ({ input: 'default', projects: [owner] }))],
+                                                        metadata: { description: 'Checks workspace conformance rules against the project graph', help: Plugin.help('nx conformance:check --help') },
+                                                    },
+                                                },
+                                            ]
+                                          : []),
+                                      ...Array.match(steps.flatMap(Struct.get('commands')), {
+                                          onEmpty: () => [],
+                                          onNonEmpty: (commands) => [
+                                              upgrade({
+                                                  technology: flake ? 'nix' : 'github-actions',
+                                                  options: { commands },
+                                                  inputs: steps.flatMap(Struct.get('inputs')).map((input) => `{workspaceRoot}/${input}`),
+                                                  description: 'Updates external actions and reusable workflows under the repository release policy, then every flake input to its newest revision, pinning the actions of GitHub inputs to their locked revisions and the hk configuration packages to the hk release of the flake',
+                                                  help: 'nix flake update --help',
+                                              }),
+                                          ],
+                                      }),
+                                  ],
                               },
                           },
-                      }),
-                  };
-        };
-    }),
+                      };
+                  })
+                : unregistered('.'),
     hooks: {
         postTasksExecution: Effect.fnUntraced(function* (_, { taskResults, workspaceRoot, targetName }) {
             const results = Record.values(taskResults);

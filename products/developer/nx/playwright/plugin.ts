@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { escapeGlob } from '@nx/devkit';
 import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -77,13 +77,12 @@ const plugin = Plugin({
                       const outputFolders = Array.fromNullishOr(resolvedOutput).flatMap((at) => ['test-results', ...resolved.routes].map((leaf) => posix.join(at, leaf)));
                       const apart = (at: string): boolean => !outputFolders.some((folder) => isUnder(at, folder));
                       const packed = suites.filter(({ files, outputDir }) => files.length > 0 && resolvedOutput !== undefined && isUnder(outputDir, resolvedOutput) && apart(outputDir));
-                      const reached = new Set(packed.flatMap(Struct.get('closure')));
+                      const reach = (chosen: typeof suites) => {
+                          const names = new Set(chosen.flatMap(Struct.get('closure')));
+                          return suites.filter(({ name }) => names.has(name));
+                      };
+                      const reached = new Set(reach(packed).map(Struct.get('name')));
                       const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, files }) => selectable && files.length > 0 && !reached.has(name)) : suites;
-                      const testedClosure = new Set(tested.flatMap(Struct.get('closure')));
-                      const reachedSuites = suites.filter(({ name }) => reached.has(name));
-                      const packedFiles = new Set(reachedSuites.flatMap(Struct.get('files')));
-                      const testedFiles = new Set(suites.filter(({ name }) => testedClosure.has(name)).flatMap(Struct.get('files')));
-                      const command = (chosen: readonly Suite[], ...flags: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags];
                       const configInput = NxWorkspace.configInputs({
                           workspaceRoot,
                           root: home,
@@ -93,59 +92,56 @@ const plugin = Plugin({
                           codegen: targetName('codegen'),
                           declared: readDeclaredTargets(home),
                       });
-                      const sharedDependsOn: NonNullable<TargetConfiguration['dependsOn']> = [
+                      const dependsOn = [
                           ...configInput.dependsOn,
                           `^${targetName('build')}`,
-                          ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, rows) => ({ projects: Array.dedupe(rows.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const })),
+                          ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const })),
                       ];
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map((name) => ({ env: name }));
-                      const sharedInputs: NonNullable<TargetConfiguration['inputs']> = ['default', ...outsideTestDirs, ...configInput.inputs, ...envInputs];
-                      const help = { command: `${exec()} playwright test --help`, example: { args: ['--project', '<name>'] } };
-                      const targets = [
-                          ...(tested.length > 0
-                              ? [
-                                    {
-                                        verb: 'test',
-                                        merge: true,
-                                        target: {
-                                            executor: nxExecutor('run'),
-                                            options: {
-                                                commands: [[...execWords(), ...command(tested, ...(resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`]))]],
-                                                cwd: home,
-                                                ...(resolved.routes.length > 0 && { env: Record.fromIterableWith(resolved.routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }),
-                                            },
-                                            dependsOn: sharedDependsOn,
-                                            cache: true,
-                                            inputs: [...sharedInputs, ...[...packedFiles.difference(testedFiles)].map((at) => `!${NxWorkspace.fileset(at)}`)],
-                                            outputs: Array.dedupe([...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')).filter(NxWorkspace.isContained).map(escapeGlob) : []), ...reported.filter(apart).map(escapeGlob)]).map((at) => posix.join('{workspaceRoot}', at)),
-                                            metadata: {
-                                                description: `Runs every Playwright project a run without --project selects and ${targetName('pack')} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
-                                                help,
-                                            },
-                                        } satisfies TargetConfiguration,
-                                    },
-                                ]
-                              : []),
-                          ...(packed.length > 0
-                              ? [
-                                    {
-                                        verb: 'pack',
-                                        target: {
-                                            executor: 'nx:run-commands',
-                                            options: { command: command(packed, '--reporter=list'), cwd: home },
-                                            dependsOn: sharedDependsOn,
-                                            cache: true,
-                                            inputs: [...sharedInputs, platformInput, ...[...testedFiles.difference(packedFiles)].map((at) => `!${NxWorkspace.fileset(at)}`)],
-                                            outputs: Array.dedupe(reachedSuites.map(Struct.get('outputDir')).filter(NxWorkspace.isContained)).map((outputDir) => NxWorkspace.fileset(outputDir)),
-                                            metadata: {
-                                                description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown`,
-                                                help,
-                                            },
-                                        } satisfies TargetConfiguration,
-                                    },
-                                ]
-                              : []),
-                      ];
+                      const rows = [
+                          {
+                              verb: 'test',
+                              merge: true,
+                              chosen: tested,
+                              flags: resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`],
+                              options: Array.match(resolved.routes, { onEmpty: () => ({}), onNonEmpty: (routes) => ({ env: Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }) }),
+                              inputs: [],
+                              outputs: [...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')) : []), ...reported.filter(apart)],
+                              description: `Runs every Playwright project a run without --project selects and ${targetName('pack')} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
+                          },
+                          {
+                              verb: 'pack',
+                              merge: false,
+                              chosen: packed,
+                              flags: ['--reporter=list'],
+                              options: {},
+                              inputs: [platformInput],
+                              outputs: reach(packed).map(Struct.get('outputDir')),
+                              description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown`,
+                          },
+                      ]
+                          .filter(({ chosen }) => chosen.length > 0)
+                          .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }));
+                      const targets = rows.map(({ verb, merge, chosen, flags, options, inputs, outputs, description, files }) => ({
+                          verb,
+                          merge,
+                          target: {
+                              executor: nxExecutor('run'),
+                              options: { commands: [[...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...options },
+                              dependsOn,
+                              cache: true,
+                              inputs: [
+                                  'default',
+                                  ...outsideTestDirs,
+                                  ...configInput.inputs,
+                                  ...envInputs,
+                                  ...inputs,
+                                  ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => `!${NxWorkspace.fileset(at)}`),
+                              ],
+                              outputs: Array.dedupe(outputs.filter(NxWorkspace.isContained)).map((at) => NxWorkspace.fileset(at)),
+                              metadata: { description, help: Plugin.help(`${exec()} playwright test --help`, '--project', '<name>') },
+                          },
+                      }));
                       return {
                           projects: {
                               [home]: {
@@ -155,7 +151,7 @@ const plugin = Plugin({
                                           cacheCommands: [{ command: Array.make('playwright', 'clear-cache'), cwd: home }],
                                           metadata: {
                                               description: 'Under configuration cache, empties the Playwright transform cache every config shares',
-                                              help: { command: `${exec()} playwright clear-cache --help`, example: { args: ['--config', '<file>'] } },
+                                              help: Plugin.help(`${exec()} playwright clear-cache --help`, '--config', '<file>'),
                                           },
                                       },
                                   }),

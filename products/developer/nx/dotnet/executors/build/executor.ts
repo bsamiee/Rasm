@@ -1,7 +1,8 @@
 import { dirname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
+import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, Equal, FileSystem, Function, Graph, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, Equal, FileSystem, Function, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { Analyzer } from '#/analyzer';
 
@@ -29,12 +30,11 @@ const build = executor.batch(
         description: 'Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log',
     }),
     (tasks, { root, taskGraph }) => {
-        const positions = new Map(tasks.map(({ id }, index) => [id, index] as const));
-        const ordered = Graph.fromSnapshot({
-            type: 'directed',
-            nodes: tasks.map((data, index) => ({ index, data })),
-            edges: tasks.flatMap(({ id }, target) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(positions.get(dependency.id))).map((source) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
-        }).pipe(Graph.topo(), Graph.values);
+        const byId = new Map(tasks.map((task) => [task.id, task] as const));
+        const ordered = Reach(
+            tasks,
+            tasks.flatMap((task) => (taskGraph?.dependencies[task.id] ?? []).flatMap((dependency) => Array.fromNullishOr(byId.get(dependency.id)).map((source) => [source, task] as const))),
+        ).topo();
         const batches = Array.reduce(ordered, Array.empty<Array.NonEmptyArray<(typeof tasks)[number]>>(), (grouped, task) => {
             const required = Array.map(taskGraph?.dependencies[task.id] ?? [], Struct.get('id'));
             const after = grouped.findLastIndex((group) => Array.intersection(required, Array.map(group, Struct.get('id'))).length > 0);

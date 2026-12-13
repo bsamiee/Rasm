@@ -4,6 +4,7 @@ import { arch, platform } from 'node:process';
 import swiftPlugin from '@rasm/nx-swift';
 import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { Suite } from '@rasm/nx/benchmark/suite';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Predicate, Record } from 'effect';
@@ -220,7 +221,7 @@ describe('@rasm/nx-swift:bench executor', () => {
         const companion = await workspace.execute(bench, task(undefined, 'SmoothnessHost'));
         vi.unstubAllEnvs();
 
-        const stored = await Effect.runPromise(Suite.decode(recorded, baselinePath));
+        const stored = await Effect.runPromise(NxWorkspace.decode(Suite.Json, baselinePath)(recorded));
         const ledger = readFileSync(join(workspace.root, 'tests/benchmarks/ledger/decision.tsv'), 'utf-8');
 
         expect({

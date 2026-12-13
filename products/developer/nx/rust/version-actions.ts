@@ -2,6 +2,7 @@ import { join, posix } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type Tree } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Option, Predicate, Record, Result, Schema, SemVer, SemVerRange, Struct, flow } from 'effect';
 import { Toml } from 'effect/encoding';
 import { readReleases } from '#/read-releases';
@@ -77,18 +78,14 @@ const setField = (value: Record.ReadonlyRecord<string, unknown>, path: readonly 
         }),
     });
 
-const writePatched = (tree: Tree, edits: readonly { readonly file: string; readonly field: readonly string[]; readonly value: string }[]) =>
+const patched = (tree: Tree, edits: readonly { readonly file: string; readonly field: readonly string[]; readonly value: string }[]) =>
     Effect.forEach(
         Record.toEntries(Array.groupBy(edits, Struct.get('file'))),
         Effect.fnUntraced(function* ([file, group]) {
             const text = yield* versionActions.readText(tree, file);
-            const content = patch(
-                text,
-                group.reduce((held, { field, value }) => setField(held, field, value), yield* Effect.fromResult(Toml.parse(text))),
-            );
-            return yield* content === text ? Effect.succeedNone : Effect.asSome(Effect.sync(() => tree.write(file, content)).pipe(Effect.as(`Updated ${file}`)));
+            return { file, text: patch(text, group.reduce((held, { field, value }) => setField(held, field, value), yield* Effect.fromResult(Toml.parse(text)))) };
         }),
-    ).pipe(Effect.map(Array.getSomes));
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -96,7 +93,7 @@ const RustVersionActions: versionActions['Class'] = versionActions({
     manifests: ['Cargo.toml'],
     options: Schema.Struct({ workspace: Schema.optionalKey(Schema.NonEmptyString), registry: Schema.optionalKey(Schema.NonEmptyString) }),
     decode: Effect.fnUntraced(function* ({ text, file }, { tree, options: { workspace = file } }) {
-        const { own, shared } = yield* Effect.all(Record.map({ own: Effect.succeed(text), shared: versionActions.readText(tree, workspace) }, (held) => held.pipe(Effect.flatMap(flow(Toml.parse, Effect.fromResult)), Effect.flatMap(Schema.decodeEffect(Manifest)))));
+        const [own, shared] = yield* Effect.all([NxWorkspace.decode(Manifest, file, { parse: Toml.parse })(text), Effect.flatMap(versionActions.readText(tree, workspace), NxWorkspace.decode(Manifest, workspace, { parse: Toml.parse }))]);
         const catalog = rows(workspace, ['workspace'], shared.workspace ?? {});
         const version = own.package?.version ?? '0.0.0';
         return {
@@ -133,7 +130,7 @@ const RustVersionActions: versionActions['Class'] = versionActions({
             const stated = required.find((row) => row.current !== undefined && row.root === projectGraph.nodes[dependencyProjectName]?.data.root);
             return { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null };
         }),
-    updateVersion: ({ tree, read }, newVersion) => Effect.flatMap(read(), ({ manifest: { version } }) => writePatched(tree, [{ ...version, value: newVersion }])),
+    updateVersion: ({ tree, read }, newVersion) => Effect.flatMap(read(), ({ manifest: { version } }) => patched(tree, [{ ...version, value: newVersion }])),
     updateDependencies: Effect.fnUntraced(function* ({ actions, tree, read }, { projectGraph, dependenciesToUpdate }) {
         const { manifest } = yield* read();
         const preserve = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
@@ -161,7 +158,7 @@ const RustVersionActions: versionActions['Class'] = versionActions({
                 }),
             ),
         );
-        return yield* writePatched(tree, edits);
+        return yield* patched(tree, edits);
     }),
 });
 

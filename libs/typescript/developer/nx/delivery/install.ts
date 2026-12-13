@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { platform } from 'node:process';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/process/posix/errno';
-import { Array, Boolean, Effect, Exit, FileSystem, Option, PlatformError, Predicate, Ref, Schedule, UndefinedOr } from 'effect';
+import { Array, Boolean, Effect, Exit, FileSystem, Option, PathFilter, PlatformError, Predicate, Ref, Schedule, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,6 +18,7 @@ const RENAME_EXCHANGE = 2;
 const LOCK_EX = 2;
 const LOCK_NB = 4;
 const LOCK_RETRY = Schedule.spaced('20 millis');
+const FILES = PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,7 +63,16 @@ const native = Effect.fnUntraced(function* () {
     };
 });
 
-const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
+const files = (root: string) => FileSystem.FileSystem.use((fs) => fs.glob(FILES, { root })).pipe(Effect.map((found) => found.toSorted()));
+
+const stage = Effect.fnUntraced(function* (entries: Iterable<readonly [entry: string, source: string]>) {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.makeTempDirectoryScoped();
+    yield* Effect.forEach(entries, ([at, source]) => Effect.andThen(fs.makeDirectory(dirname(join(folder, at)), { recursive: true }), fs.copyFile(source, join(folder, at))), { concurrency: 'unbounded', discard: true });
+    return folder;
+});
+
+const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
     const fs = yield* FileSystem.FileSystem;
     const invalid = (description: string) => PlatformError.badArgument({ module: 'FileSystem', method: 'install', description });
     yield* Effect.forEach(
@@ -153,6 +163,10 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     yield* Effect.forEach(Array.dedupe(targets.map(({ directory }) => directory)).toSorted(), (directory) => operations?.lock(directory) ?? Effect.void, { discard: true });
     yield* Effect.all(commits, { discard: true });
 }, Effect.scoped);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const install = Object.assign(replace, { files, stage });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

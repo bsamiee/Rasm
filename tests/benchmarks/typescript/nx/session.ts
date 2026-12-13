@@ -105,9 +105,11 @@ const NxSession = {
                         (spans) => ({ unit: 'ns', budget: 'latency' as const, samples: spans.map(({ durationMs }) => durationMs * 1e6) }),
                     ),
                 };
+                const failures = processed.flatMap(({ error }) => Array.fromNullishOr(error));
                 const benchmark: (typeof Suite.Encoded)['benchmarks'][number] = {
                     name,
                     metrics: Record.getSomes(Record.map(series, ({ samples, ...meta }) => Option.map(Option.liftPredicate(samples, Array.isReadonlyArrayNonEmpty<number>), (held) => ({ ...meta, samples: held })))),
+                    ...(failures.length > 0 && { error: failures.join('; ') }),
                 };
                 return { benchmark, reports, server: Option.map(server, Struct.get('processId')), output: yield* fs.readFileString(output) };
             }),

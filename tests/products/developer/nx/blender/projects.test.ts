@@ -179,10 +179,10 @@ describe('@rasm/nx-blender project inference', () => {
             dependsOn: ['pack'],
             options: { mode: 'bench', baselinesDir: 'tests/benchmarks/baselines' },
             configurations: {
-                update: { mode: 'bench', updateBaseline: true },
-                gpu: { mode: 'bench', gpuBackend: 'auto', debugCycles: true },
+                update: { updateBaseline: true },
+                gpu: { gpuBackend: 'auto', debugCycles: true },
                 viewport: { mode: 'viewport', gpuBackend: 'auto' },
-                smoke: { mode: 'bench', smoke: true },
+                smoke: { smoke: true },
             },
         });
     });

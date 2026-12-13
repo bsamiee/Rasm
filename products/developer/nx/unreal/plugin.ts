@@ -1,15 +1,16 @@
 import { join, posix } from 'node:path';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
+import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Data, Effect, FileSystem, Graph, Option, Order, Record, Schema, String, Struct } from 'effect';
+import { Array, Data, Effect, Option, Order, Record, Schema, String, Struct } from 'effect';
 import type { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Descriptor = Data.TaggedEnum<{
-    Project: { readonly file: string; readonly root: string; readonly name: string; readonly manifest: Manifest };
+    Project: { readonly file: string; readonly root: string; readonly name: string; readonly manifest: Manifest; readonly probe: Effect.Success<ReturnType<typeof Engine.probe>> };
     Plugin: { readonly file: string; readonly root: string; readonly name: string; readonly manifest: Manifest };
 }>;
 
@@ -36,34 +37,33 @@ const plugin = Plugin({
     technology: 'unreal',
     versionActions: true,
     dependencies: true,
-    nodes: Effect.fnUntraced(function* (missed, { workspaceRoot, configFiles, options, executor, targetName, input, resolveOutput, platformInput }) {
+    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, options, executor, targetName, input, resolveOutput, platformInput }) {
         const { Engine } = yield* Effect.promise(() => import('#/engine'));
-        const read = yield* Effect.forEach(
-            Array.sort(configFiles, Order.String),
-            Effect.fnUntraced(function* (file) {
-                const manifest = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file))).pipe(Effect.flatMap((text) => Manifest.read(text, file)));
-                const located = { file, root: posix.dirname(file), name: posix.parse(file).name, manifest };
-                return posix.extname(file) === '.uproject' ? Descriptor.Project(located) : Descriptor.Plugin(located);
-            }),
-            { concurrency: 'unbounded' },
+        const descriptors = Array.getSomes(
+            yield* Effect.forEach(
+                Array.sort(configFiles, Order.String),
+                Effect.fnUntraced(function* (file) {
+                    const manifest = yield* NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot });
+                    const located = { file, root: posix.dirname(file), name: posix.parse(file).name, manifest };
+                    return manifest.Installed
+                        ? Option.none<Descriptor>()
+                        : Option.some(posix.extname(file) === '.uproject' ? Descriptor.Project({ ...located, probe: yield* Engine.probe(join(workspaceRoot, file), manifest.EngineAssociation) }) : Descriptor.Plugin(located));
+                }),
+                { concurrency: 'unbounded' },
+            ),
         );
-        const descriptors = read.filter(({ manifest }) => !manifest.Installed);
         const uses = Array.cartesianWith(descriptors.filter(Descriptor.$is('Plugin')), descriptors, (used, user) => ({
             used,
             user,
             contained: Descriptor.$is('Project')(user) && folders(user.manifest).some((folder) => NxWorkspace.isContained(posix.relative(posix.join(user.root, folder), used.root))) && !user.manifest.Plugins.some(({ name, enabled }) => !enabled && name === used.name),
             referenced: used !== user && user.manifest.Plugins.some(({ name, enabled }) => enabled && name === used.name),
         })).filter(({ contained, referenced }) => contained || referenced);
-        const graph = Graph.fromSnapshot({ type: 'directed', nodes: descriptors.map((data, index) => ({ index, data })), edges: uses.map(({ used, user }, index) => ({ index, source: descriptors.indexOf(used), target: descriptors.indexOf(user), data: undefined })) });
-        const missedSet = new Set(missed);
-        const missedIndices = descriptors.flatMap((descriptor, index) => (missedSet.has(descriptor.file) ? [index] : []));
-        const reachableProjects = graph.pipe(Graph.dfs({ start: missedIndices }), Graph.values, Array.fromIterable, Array.filter(Descriptor.$is('Project')), Array.dedupe);
-        const probed = new Map(yield* Effect.forEach(reachableProjects, (project) => Effect.map(Engine.probe(join(workspaceRoot, project.file), project.manifest.EngineAssociation), (result) => [project.file, result] as const), { concurrency: 'unbounded' }));
+        const graph = Reach(descriptors, uses.map(({ used, user }) => [used, user] as const));
         return (file: string) =>
-            Array.findFirstWithIndex(descriptors, (descriptor) => descriptor.file === file).pipe(
+            Array.findFirst(descriptors, (descriptor) => descriptor.file === file).pipe(
                 Option.match({
                     onNone: () => ({ projects: {}, sources: [escapeGlob(file)] }),
-                    onSome: ([descriptor, index]) => {
+                    onSome: (descriptor) => {
                         const { root, name, manifest } = descriptor;
                         const base = posix.basename(file);
                         const unreal = executor('unreal');
@@ -71,14 +71,13 @@ const plugin = Plugin({
                         const install = targetName('install');
                         const supported = Struct.keys(Engine.hosts);
                         const dependencies = uses.filter(({ user }) => user === descriptor);
-                        const loaders = Array.sortWith(graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable).filter(Descriptor.$is('Project')), Struct.get('file'), Order.String);
+                        const loaders = Array.sortWith(graph.reach([descriptor]).filter(Descriptor.$is('Project')), Struct.get('file'), Order.String);
                         const hosts = Descriptor.$match(descriptor, { Project: (project) => [project], Plugin: () => uses.filter(({ used, contained }) => used === descriptor && contained).map(Struct.get('user')) });
                         const users = loaders.filter((loader) => !hosts.includes(loader));
                         const installs = Array.dedupe(dependencies.filter(({ contained }) => !contained).map(({ used }) => used.name)).toSorted();
                         const builds = [Array.dedupe(hosts.map(Struct.get('name'))).toSorted()].filter(Array.isArrayNonEmpty).map((projects) => ({ projects, target: build }));
-                        const probeOf = (loader: { readonly file: string }) => probed.get(loader.file) ?? { engine: Option.none<Engine>(), stampFiles: Array.empty<string>() };
-                        const digests = Array.dedupe(loaders.flatMap((loader) => probeOf(loader).engine.pipe(Option.map(Struct.get('digest')), Option.toArray))).toSorted();
-                        const engines = Array.dedupe([...loaders.flatMap((loader) => Option.match(probeOf(loader).engine, { onSome: ({ version }) => [version], onNone: () => majorMinor(loader.manifest.EngineAssociation) })), ...majorMinor(manifest.EngineVersion)]).toSorted();
+                        const digests = Array.dedupe(loaders.flatMap(({ probe }) => probe.engine.pipe(Option.map(Struct.get('digest')), Option.toArray))).toSorted();
+                        const engines = Array.dedupe([...loaders.flatMap((loader) => Option.match(loader.probe.engine, { onSome: ({ version }) => [version], onNone: () => majorMinor(loader.manifest.EngineAssociation) })), ...majorMinor(manifest.EngineVersion)]).toSorted();
                         const resolved = resolveOutput(options.outputPath, root, name);
                         const output = resolved === '.' ? posix.join(root, 'Saved') : resolved;
                         const sourceInput = input(root);
@@ -180,7 +179,7 @@ const plugin = Plugin({
                                 },
                             },
                             sources: [DESCRIPTOR_GLOB],
-                            installed: Array.dedupe(loaders.flatMap((loader) => probeOf(loader).stampFiles)).toSorted(),
+                            installed: Array.dedupe(loaders.flatMap(({ probe }) => probe.stampFiles)).toSorted(),
                             environment: Engine.environment,
                             edges: facts.edges,
                         };

@@ -144,6 +144,18 @@
             "additionalProperties": true,
             "description": "Stylelint command checking the project stylesheets, its cwd relative to the workspace root"
         },
+        "jscpd": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "type": "string",
+                    "description": "Workspace-relative jscpd configuration file"
+                }
+            },
+            "required": ["config"],
+            "additionalProperties": true,
+            "description": "Workspace-wide duplicated code check via jscpd"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -157,5 +169,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, Stylelint stylesheet checks, and knip workspace checks"
+    "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, Stylelint stylesheet checks, knip workspace checks, and jscpd duplicated code checks"
 }

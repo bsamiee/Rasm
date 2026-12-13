@@ -1,12 +1,12 @@
 import { writeFile } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
-import process from 'node:process';
+import { dirname, resolve } from 'node:path';
+import process, { env } from 'node:process';
 import { buffer } from 'node:stream/consumers';
 import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/nx/benchmark/suite';
-import { Array, Cause, Effect, Function, Logger, Number, Option, Predicate, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Function, Logger, Number, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { CliOptions, parseCLI, TestRunResult, TestsNotFoundError, Vitest } from 'vitest/node';
 import { decodeBenchmarks } from '#/executors/bench/decode';
 import { Request } from '#/executors/run/request';
@@ -22,6 +22,25 @@ const runGroup = Effect.fnUntraced(
         const { config, attachmentsDir, benchmark = false } = Array.headNonEmpty(group).options;
         const { mode, kind, variants, overrides } = benchmark ? { mode: 'bench', kind: 'benchmark', variants: ['', ' (bench)'], overrides: { benchmarkOnly: true, coverage: { enabled: false } } } : { mode: 'run', kind: 'test', variants: [''], overrides: {} };
         const entry = resolve(root, config);
+        yield* Effect.acquireRelease(
+            Effect.sync(() => {
+                const stated = { NODE_ENV: env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' };
+                const saved = { cwd: process.cwd(), exitCode: process.exitCode, env: Record.map(stated, (_, key) => env[key]) };
+                process.chdir(dirname(entry));
+                Object.assign(env, stated);
+                process.exitCode = undefined;
+                return saved;
+            }),
+            (saved) =>
+                Effect.sync(() => {
+                    process.chdir(saved.cwd);
+                    process.exitCode = saved.exitCode;
+                    Struct.keys(saved.env).forEach((key) => {
+                        Reflect.deleteProperty(env, key);
+                    });
+                    Object.assign(env, Record.filter(saved.env, Predicate.isNotUndefined));
+                }),
+        );
         const require: (specifier: 'vitest/node') => {
             readonly createVitest: (options: CliOptions & { readonly benchmarkOnly?: boolean }) => Promise<Vitest>;
             readonly parseCLI: typeof parseCLI;
@@ -111,6 +130,7 @@ const runGroup = Effect.fnUntraced(
             };
         });
     },
+    Effect.scoped,
     Effect.matchCause({ onFailure: (cause) => ({ ok: false as const, error: Cause.pretty(cause) }), onSuccess: (results) => ({ ok: true as const, results }) }),
 );
 

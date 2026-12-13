@@ -1,37 +1,29 @@
 import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
-import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Cause, Effect, FileSystem, Schema } from 'effect';
+import { Effect, FileSystem, Schema } from 'effect';
+import { locateManifests } from '#/locate-manifests';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Json = Schema.fromJsonString(Schema.Unknown);
-const isMarker = Schema.is(Schema.Struct({ manifestVersion: Schema.Unknown, host: Schema.Unknown }));
+const Marker = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ manifestVersion: Schema.Unknown, host: Schema.Unknown })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${UxpManifest.file}`,
-    options: Schema.Struct({ outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))) }),
+    options: Schema.Struct({ outputPath: Plugin.outputPath }),
     technology: 'uxp',
     versionActions: true,
-    nodes: (_missed, context) => (file) =>
-        Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const [text, { UxpPackage }] = yield* Effect.all([fs.readFileString(join(context.workspaceRoot, file)), Effect.promise(() => import('@rasm/uxp/package.node'))]);
-            const { id } = yield* Schema.decodeEffect(Json)(text).pipe(
-                Effect.filterOrFail(isMarker, () => new Cause.NoSuchElementError(`${file} lacks manifestVersion or host`)),
-                Effect.flatMap(Schema.decodeUnknownEffect(UxpManifest.Package.to)),
-                Effect.catchTag('SchemaError', (error) => Effect.fail(NxError.of({ _tag: 'Undecodable', files: [file] }, file, error))),
-            );
+    nodes: (_missed, { workspaceRoot, options, readProjectName, targetName, executor, pack, install, unregistered }) =>
+        Effect.fnUntraced(function* (file) {
+            const [text, { UxpPackage }] = yield* Effect.all([FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file))), Effect.promise(() => import('@rasm/uxp/package.node'))]);
             const root = posix.dirname(file);
-            const name = context.readProjectName(root, id);
-            const outputPath = context.resolveOutput(context.options.outputPath, root, name);
-            const build = context.targetName('build');
-            const built = [build, `^${build}`];
+            const built = [targetName('build'), `^${targetName('build')}`];
+            const { id } = yield* Effect.andThen(Effect.fromOption(Marker(text)), locateManifests.decode(file)(text));
+            const name = readProjectName(root, id);
             return {
                 projects: {
                     [root]: {
@@ -39,12 +31,12 @@ const plugin = Plugin({
                         metadata: { host: 'adobe' },
                         release: { version: {} },
                         targets: [
-                            context.pack(root, { name: `${id}${UxpPackage.archive}`, outputPath, dependsOn: built, metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
-                            context.install({ dependsOn: built, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }),
+                            pack(root, { name: `${id}${UxpPackage.archive}`, outputPath: options.outputPath, projectName: name, dependsOn: built, metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
+                            install({ dependsOn: built, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }),
                             {
                                 verb: 'serve',
                                 target: {
-                                    executor: context.executor('serve'),
+                                    executor: executor('serve'),
                                     continuous: true,
                                     dependsOn: built,
                                     inputs: [{ dependentTasksOutputFiles: '**/*' }],
@@ -54,9 +46,9 @@ const plugin = Plugin({
                         ],
                     },
                 },
-                ...context.unregistered(root, [escapeGlob(file)]),
+                ...unregistered(root, [escapeGlob(file)]),
             };
-        }).pipe(Effect.catchTag('NoSuchElementError', () => Effect.succeed({ sources: [escapeGlob(file)] }))),
+        }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
