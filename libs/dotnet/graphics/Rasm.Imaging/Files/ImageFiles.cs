@@ -199,7 +199,7 @@ public abstract partial record ImageFile {
                    .TraverseM(at =>
                        from live in guard(!token.IsCancellationRequested, Errors.Cancelled).ToFin()
                        from filled in Fault.Unless(block.Read(at.Index, bytes) >= 0, ImagingReason.Refused, path, at.Index)
-                       select lanes.Filter(lane => lane.Sample / interleaved == at.Plane).Iter(lane => Range(0, at.Rows).Iter(row => Tensor.ConvertTruncating<T, float>(
+                       select lanes.Filter(lane => lane.Sample / interleaved == at.Plane).Iter(lane => Range(0, at.Rows).Iter(row => Tensor.ConvertTruncating(
                            new ReadOnlyTensorSpan<T>(MemoryMarshal.Cast<byte, T>(bytes.AsSpan()), [block.Down, block.Across, interleaved])
                                .Slice(row..(row + 1), ..at.Count, (lane.Sample % interleaved)..((lane.Sample % interleaved) + 1)),
                            new TensorSpan<float>(MemoryMarshal.Cast<RgbaVector, float>(image.DangerousGetPixelRowMemory(at.Top + row).Span), [1, width, 4])
