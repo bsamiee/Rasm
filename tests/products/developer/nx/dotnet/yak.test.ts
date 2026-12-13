@@ -242,19 +242,18 @@ describe('yak-pack and yak-install executors', () => {
 describe('DotnetVersionActions for Yak', () => {
     test('reads published Yak distributions and max SemVer from the Yak HTTP API, returning null on 404 or missing file', async ({ workspace, report }) => {
         host.platform = 'darwin';
+        const routes = new Map([
+            [
+                '/versions/Arches',
+                Formatter.formatJson([
+                    { version: '0.1.0', distributions: [{ filename: 'arches-0.1.0-rh9_0-mac.yak' }] },
+                    { version: '0.2.0-alpha.2', distributions: [{ filename: 'arches-0.2.0-alpha.2-rh9_0-mac.yak' }] },
+                ]),
+            ],
+        ]);
         const server = createServer((request, response) => {
-            if (request.url === '/versions/Arches') {
-                response.writeHead(200, { 'content-type': 'application/json' });
-                response.end(
-                    Formatter.formatJson([
-                        { version: '0.1.0', distributions: [{ filename: 'arches-0.1.0-rh9_0-mac.yak' }] },
-                        { version: '0.2.0-alpha.2', distributions: [{ filename: 'arches-0.2.0-alpha.2-rh9_0-mac.yak' }] },
-                    ]),
-                );
-                return;
-            }
-            response.writeHead(404);
-            response.end();
+            const body = routes.get(request.url ?? '');
+            response.writeHead(body === undefined ? 404 : 200, { 'content-type': 'application/json' }).end(body);
         }).listen(0, '127.0.0.1');
         onTestFinished(() => {
             const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();

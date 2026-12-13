@@ -124,9 +124,7 @@ cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
         const first = join(fixture.path, 'first.trx');
         const second = join(fixture.path, 'second.trx');
         writeFileSync(first, trx());
-        if (report !== undefined) {
-            writeFileSync(second, report);
-        }
+        [report].filter((written) => written !== undefined).forEach((written) => writeFileSync(second, written));
         Workspace.prependPath(fixture.path, {
             dotnet: `
 [ "$1" = test ] || exit 0
