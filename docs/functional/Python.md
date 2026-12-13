@@ -65,14 +65,14 @@ def stepped(order: Order, command: Add | Place, /) -> Order:
 - Tokens decode once into a member holding its behavior through `msgspec.convert`, which calls `_missing_`, as mypy checks `Unit(x)` against `__new__`
 - `Some(x).filter(test).map(f)` and `Ok(x).filter_with(test, fault)` take functions of `x`, other tests are conditionals (`(x,) if test else ()`)
 - `min(max(x, low), high)` clamps, and an absent bound or partner holds a comparable value (`-math.inf`, `zip_longest(a, b, fillvalue=0.0)`)
-- Independent tests are `(refused, message)` rows one comprehension filters, ordered ones `a if p else b if q else c`, and a tested effect an `if`
+- Independent tests are `(refused, message)` rows one comprehension filters, ordered ones `a if p else b if q else c`
 - Truth tests (`pipe or BytesIO()`, `filter(find, names)`) read one type with no falsy value, and an optional number or text tests `is None`
 - `dict.get`, `next`, `max`, and `or_else` evaluate a default on every call, `default_with` takes a function, and cheap tests precede costly reads
 - `IntEnum` floors ascending from zero compare as `int`, so `TIERS[bisect(TIERS, total) - 1]` over `TIERS = tuple(Tier)` replaces a threshold chain
 
 ## [04]-[ITERATION]
 
-Loops become the combinator naming their shape, and one generic recursive class serves every fold over its structure:
+Traversals take the combinator naming their shape, and one generic recursive class serves every fold over its structure:
 
 ```python
 class Tree[T](msgspec.Struct, frozen=True):
@@ -91,8 +91,7 @@ Algebras receive a node's value and its children's results: `tree.fold(lambda _,
 - `islice(hits, 1)` or `nlargest(1, hits, key=f)` yields one hit or none, and a tuple key (`(at > now, abs(at - now))`) merges ordered searches
 - `dict.fromkeys(map(shaped, languages))` keeps distinct results in first-seen order, `dict(sorted(rows, reverse=True))` each key's least row
 - Arrays fill from one flat comprehension and `reshape`, row pairs compare by broadcasting (`starts[:, None] - ends`), and `math.inf` marks absence
-- State growing with its input stays a local `dict` returned as a `frozendict`, as a union per step copies every entry
-- Graph walks call a package's reachability function or visit unseen nodes in `for node in iter(pending.pop, None)` over `pending = [None, *seeds]`
+- Graph walks call a package's reachability function (`networkx.descendants(graph, seed)`)
 - Fixed points compare whole states, `next(a for a, b in pairwise(iterate(step, seed)) if a == b)`, and `iter(read, b"")` calls `read` to its sentinel
 - `groupby` groups rows in key order, `more_itertools.map_reduce` any rows by first-seen key, its `partition` puts failing items first, `Block`'s last
 
@@ -114,8 +113,8 @@ def validated[T, E](results: Collection[Result[T, E]], /) -> Result[tuple[T, ...
 - `@effect.result[T, E]()` binds steps of differing types through `yield from` in a generator, `await outcome.abind(step)` an async step
 - `T | None` with `match` holds absence that never nests, and `Option` holds absence that nests (`Option[Option[T]]`) or chains
 - Decoders in msgspec stop at the first refused field, and `pydantic.TypeAdapter(T).validate_json` over a model or `TypedDict` reports every one
-- Shells sort defects through `except*` or `ExceptionGroup.split`, as tasks return expected failures and a raised defect alone cancels siblings
-- `catch(f, exception=E)` wraps a sync return in `Ok`, passes a `Result` through, and unites error types, where a raising await takes `try`
+- `ExceptionGroup.split` sorts defects a task group raises, as tasks return expected failures and a raised defect alone cancels siblings
+- `catch(f, exception=E)` wraps a sync return in `Ok`, passes a `Result` through, and unites error types
 - `catch(tuple[T, ...], exception=E)(rows)` converts a raise from any row a generator yields, and the generator's first iterable evaluates outside it
 
 ## [06]-[EFFECTS]
@@ -128,13 +127,8 @@ def planned[K, V: Hashable](wanted: Mapping[K, V], live: Mapping[K, V], /) -> fr
 
 
 @catch(exception=OSError)
-def applied(path: Path, data: bytes | None, /) -> Path:
-    match data:
-        case None:
-            path.unlink()
-        case bytes():
-            path.write_bytes(data)
-    return path
+def applied(path: Path, data: bytes | None, /) -> int | None:
+    return path.unlink() if data is None else path.write_bytes(data)
 ```
 
 `await anyio.gather(*(to_thread.run_sync(applied, *entry) for entry in plan.items()))` commits the plan a dry run prints, in plan order:
@@ -166,7 +160,7 @@ class Unit(StrEnum):
 ```
 
 `msgspec.convert("kg", Unit)` and `msgspec.json.decode(raw, type=Unit)` read a symbol, and `partial(Unit.POUND, Unit.GRAM)` converts pounds to grams:
-- Member data has no expression form: `__new__` assigns `_value_` and each field, as a `_value_` assigned in `__init__` keys lookup by the whole row
+- `_value_` set in `__new__` keys lookup by symbol, and one set in `__init__` keys it by the whole row
 - Tables derive from `msgspec.inspect.type_info(Config)` (wire names, defaults, constraints) and `get_args(State.__value__)` (a union's cases)
 - Text a record renders comes from a changed record (`copy.replace(name, suffixes=()).text`) in place of string surgery on its output
 - `t"..."` literals iterate as `str` and `Interpolation` parts, so one renderer escapes each value by its target's rule in place of a helper per query

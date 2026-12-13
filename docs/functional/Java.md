@@ -1,6 +1,6 @@
 # [JAVA]
 
-Shapes, signatures, control flow, failure, effects, and derivation in Java 27 with preview features over Vavr and higher-kinded-j.
+Functional, expression-oriented Java 27 with preview features over Vavr and higher-kinded-j: shapes, signatures, branching, iteration, failure, effects, and derivation.
 
 ## [01]-[SHAPES]
 
@@ -61,9 +61,8 @@ Branches are exhaustive `switch` expressions over a sealed sum, a `Pair` of sums
 - `Fault.within` refines inside `Either`, so `Pay` takes one arm in place of a guard and its negation
 - `case 200, 204 -> OK; case int code when code >= 500 -> RETRY; case int _ -> FAIL;` mixes constants with a primitive pattern
 - `switch (express) { case true -> AIR; case false -> GROUND; }` replaces a ternary, and `count instanceof int exact` binds a lossless narrowing
-- Ranked tests of unlike lookups chain `Option.when(a, x).orElse(() -> Option.when(b, y))`, as guards on the selector's own type form an `if` chain
-- `Either.cond`, `Validation.cond`, and `Option.when` build carriers from a test, and `Option.when(test, x).forEach(effect)` replaces a lone `if`
-- Two-way choices without preview keep `?:`, and one effect without Vavr, around a checked exception, or longer as `Option.when` keeps a lone `if`
+- Ranked tests of unlike lookups chain `Option.when(a, x).orElse(() -> Option.when(b, y))`
+- `Either.cond`, `Validation.cond`, and `Option.when` build carriers from a test, and `Option.when(test, x).forEach(effect)` gates an effect
 - Range chains read `floorEntry` on a `NavigableMap` of `values()`, and prefix chains take the first constant matching, an empty prefix declared last
 
 ```java
@@ -79,15 +78,15 @@ static Either<Fault, Cart> step(Cart cart, Command command) {
 
 ## [04]-[ITERATION]
 
-Core loops become Gatherer stages holding the state a loop kept in locals, Vavr sequence operations, or one fold method on a recursive sum:
+Traversals are Gatherer stages holding running state, Vavr sequence operations, or one fold method on a recursive sum:
 - `bundle.fold(Item::cents, Monoid.of(0L, Math::addExact)::combineAll)` totals a `Tree<Item>`, and the monoid's identity covers an empty node
 - One `groupBy(key)` replaces a scan per key, and `Iterable<T> all = () -> xs.stream().flatMap(f).iterator()` restarts shared stages per pipeline
-- `collect(supplier, add, combine)` fills a mutable target (`BitSet::new, BitSet::set, BitSet::or`), and `Map::putAll` as both merges maps last-wins
+- `collect(supplier, add, combine)` fills a container (`BitSet::new, BitSet::set, BitSet::or`), and `Map::putAll` as both merges maps last-wins
 - `windowSliding(2)` pairs neighbors, `windowFixed(n)` chunks, `scan` emits each running state, `fold` the last, and `andThen` fuses stages
-- `Gatherer.ofSequential` replaces recursion over `subList` and `Stream.concat`, its state an `AtomicReference` or an `ArrayDeque` the finisher drains
+- `Gatherer.ofSequential(initializer, integrator, finisher)` replaces recursion over `subList` and `Stream.concat`
 - `Stream.iterate(seed, hasNext, next)` and `List.unfoldRight(seed, next)` unfold, `iterate(x, f).gather(windowSliding(2))` meets a fixed point
-- `For(xs, ys).yield(f)` replaces nested loops, `zipWithIndex` and `zip(Stream.iterate(base, next))` replace counters, and `slideBy(key)` groups runs
-- Graph walks iterate levels through `filter(seen::add)` before costlier tests, and higher-kinded-j `Trampoline.defer` makes deep recursion stack-safe
+- `For(xs, ys).yield(f)` pairs combinations, `zipWithIndex` and `zip(Stream.iterate(base, next))` attach positions, and `slideBy(key)` groups runs
+- Graph walks unfold levels by `Stream.iterate` over the visited set before costlier tests, and `Trampoline.defer` makes recursion stack-safe
 
 ```java
 sealed interface Tree<A> {
@@ -135,14 +134,13 @@ sealed interface Fault {
 
 ## [06]-[EFFECTS]
 
-Cores return values, and shells alone run I/O, bind context, open each fork scope in `try`-with-resources, and run effect loops as statements:
+Cores return values, and shells run I/O and bind context under structured concurrency:
 - `decide(State, Command)` returns `Either<Fault, Seq<Event>>`, `evolve(State, Event)` returns `State`, and shells rebuild state by `foldLeft`
 - `StructuredTaskScope<T, R, R_X>` types `join`: `allSuccessfulOrThrow` returns a `List<T>` in fork order, `anySuccessfulOrThrow` the first success
 - `CompletionException::new` sets the unchecked exception `join` throws, and forks return `Either`, so a defect alone cancels siblings
 - `ScopedValue.where(ACCOUNT, account).call(op)` binds for `op` and every fork inside it, and rethrows the checked type of `op`
 - `Gatherers.mapConcurrent(n, f)` runs at most `n` virtual threads in encounter order, and its threads inherit no `ScopedValue` binding
 - Preview `LazyConstant.of(f)`, `List.ofLazy(size, f)`, and `Map.ofLazy(keys, f)` compute once on first read, and the JIT can fold `static final` ones
-- Without `--enable-preview`, one `whenComplete` or `handle` stage reads each `CompletableFuture` outcome in place of a `StructuredTaskScope`
 - Bytes decode once in their writer's charset, and a reader on `charset.newDecoder()` reports malformed input that a `Charset` argument replaces
 
 ```java
