@@ -1,7 +1,8 @@
 diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/affected/affected.js
+index 500fd87839c55379a7b61c1f77be1b36cbf7cee0..c0ffab1e784ff9665daf7302d60f08a7d5377971 100644
 --- a/dist/src/command-line/affected/affected.js
 +++ b/dist/src/command-line/affected/affected.js
-@@ -39,6 +39,7 @@
+@@ -39,6 +39,7 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
          ].filter((requirement) => !!requirement)));
      }
      // Outside the try so errors reach handleErrors, as they did from inside runCommand.
@@ -9,7 +10,7 @@ diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/
      let projectGraph;
      let taskSelection;
      let projects = [];
-@@ -47,7 +48,7 @@
+@@ -47,7 +48,7 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
          ({ projectGraph, taskSelection, explanation } = await (0, affected_tasks_1.computeAffectedTasks)({
              nxJson,
              targets,
@@ -18,7 +19,7 @@ diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/
              fileChangeArgs: {
                  base: nxArgs.base,
                  head: nxArgs.head,
-@@ -76,7 +77,7 @@
+@@ -76,7 +77,7 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
      }
      else {
          projectGraph = await (0, project_graph_1.createProjectGraphAsync)({ exitOnError: true });
@@ -27,7 +28,7 @@ diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/
          if (command === 'affected' && !nxArgs.graph) {
              taskSelection = (0, run_command_1.selectTasksForProjects)(projectGraph, projectsWithTarget(projects, nxArgs), nxArgs, overrides, extraTargetDependencies, extraOptions.excludeTaskDependencies);
              taskSelection.ultracacheSkippedTaskIds = [];
-@@ -108,7 +109,7 @@
+@@ -108,7 +109,7 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
                      if (!taskSelection) {
                          throw new Error('No tasks were selected to run.');
                      }
@@ -36,7 +37,7 @@ diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/
                      await output_1.output.drain();
                      process.exit(status);
                  }
-@@ -122,10 +123,10 @@
+@@ -122,10 +123,10 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
          process.exit(1);
      }
  }
@@ -49,41 +50,11 @@ diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/
      if (nxArgs.exclude) {
          const excludedProjects = new Set((0, find_matching_projects_1.findMatchingProjects)(nxArgs.exclude, affectedGraph.nodes));
          return Object.entries(affectedGraph.nodes)
-diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
---- a/dist/src/tasks-runner/run-command.js
-+++ b/dist/src/tasks-runner/run-command.js
-@@ -352,13 +352,14 @@
-     }
-     return taskGraph;
- }
--async function runCommand(taskSelection, currentProjectGraph, { nxJson }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
-+async function runCommand(taskSelection, currentProjectGraph, { nxJson, affectedFiles }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
-     const status = await (0, handle_errors_1.handleErrors)(process.env.NX_VERBOSE_LOGGING === 'true', async () => {
-         const id = (0, native_1.hashArray)([...process.argv, Date.now().toString()]);
-         await (0, tasks_execution_hooks_1.runPreTasksExecution)({
-             id,
-             workspaceRoot: workspace_root_1.workspaceRoot,
-             nxJsonConfiguration: nxJson,
-+            affectedFiles,
-             argv: process.argv,
-         });
-         const startTime = Date.now();
-diff --git a/dist/src/project-graph/plugins/public-api.d.ts b/dist/src/project-graph/plugins/public-api.d.ts
---- a/dist/src/project-graph/plugins/public-api.d.ts
-+++ b/dist/src/project-graph/plugins/public-api.d.ts
-@@ -119,6 +119,8 @@
-     readonly workspaceRoot: string;
-     readonly nxJsonConfiguration: NxJsonConfiguration;
-     readonly argv: string[];
-+    /** The file set used for affected selection, including piped paths. */
-+    readonly affectedFiles?: readonly string[];
- };
- export type PostTasksExecutionContext = {
-     readonly id: string;
 diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/src/plugins/js/project-graph/affected/npm-packages.js
+index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..4af1a013b3a0bd5f904683010ec153dbb95efaf8 100644
 --- a/dist/src/plugins/js/project-graph/affected/npm-packages.js
 +++ b/dist/src/plugins/js/project-graph/affected/npm-packages.js
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,7 @@ const json_diff_1 = require("../../../../utils/json-diff");
  const logger_1 = require("../../../../utils/logger");
  const get_package_name_from_import_path_1 = require("../../../../utils/get-package-name-from-import-path");
  const project_graph_pruning_1 = require("../../lock-file/project-graph-pruning");
@@ -91,7 +62,7 @@ diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/s
  const getTouchedNpmPackages = (touchedFiles, _nodes, nxJson, _packageJson, projectGraph) => touchedNpmPackages(touchedFiles, nxJson, projectGraph) ??
      Object.keys(projectGraph.nodes);
  exports.getTouchedNpmPackages = getTouchedNpmPackages;
-@@ -34,9 +35,10 @@
+@@ -34,9 +35,10 @@ const PNPM_WORKSPACE_FILES = ['pnpm-workspace.yaml', 'pnpm-workspace.yml'];
   *
   * Also reads `overrides` from `pnpm-workspace.yaml` (pnpm 10+): the field
   * moves there when the root `package.json` has no `pnpm` block, and pnpm 12
@@ -105,7 +76,7 @@ diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/s
   */
  function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
      const packageJsonChange = touchedFiles.find((f) => f.file === 'package.json');
-@@ -49,38 +51,20 @@
+@@ -49,38 +51,20 @@ function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
          ? [...packageJsonChange.getChanges()]
          : [];
      if (workspaceYamlChange) {
@@ -158,7 +129,7 @@ diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/s
      }
      const npmPackages = Object.values((0, project_graph_pruning_1.getExternalNodes)(projectGraph));
      let packagesByName;
-@@ -130,13 +114,13 @@
+@@ -130,13 +114,13 @@ function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
              const packageSelector = getPackageSelector(c);
              if (!packageSelector)
                  continue;
@@ -174,7 +145,7 @@ diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/s
                  return null;
              }
              touched.push(...matchingNpmPackages.map((pkg) => pkg.name));
-@@ -161,39 +145,117 @@
+@@ -161,39 +145,117 @@ function getPackageSelector(change) {
      const selector = change.path[selectorIndex];
      return selector === '.' ? change.path[selectorIndex - 1] : selector;
  }
@@ -315,3 +286,79 @@ diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/s
 +function isMap(value) {
 +    return value !== null && typeof value === 'object' && !Array.isArray(value);
  }
+diff --git a/dist/src/project-graph/plugins/public-api.d.ts b/dist/src/project-graph/plugins/public-api.d.ts
+index 9014799cfb98f624d9d2b04891c3c9d876c64916..ac9b205b75d18ee5c47da2d6c9460a0a84a21242 100644
+--- a/dist/src/project-graph/plugins/public-api.d.ts
++++ b/dist/src/project-graph/plugins/public-api.d.ts
+@@ -119,6 +119,8 @@ export type PreTasksExecutionContext = {
+     readonly workspaceRoot: string;
+     readonly nxJsonConfiguration: NxJsonConfiguration;
+     readonly argv: string[];
++    /** The file set used for affected selection, including piped paths. */
++    readonly affectedFiles?: readonly string[];
+ };
+ export type PostTasksExecutionContext = {
+     readonly id: string;
+diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
+index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366557ab45b 100644
+--- a/dist/src/tasks-runner/run-command.js
++++ b/dist/src/tasks-runner/run-command.js
+@@ -63,15 +63,13 @@ const originalStdoutWrite = process.stdout.write.bind(process.stdout);
+ const originalStderrWrite = process.stderr.write.bind(process.stderr);
+ const originalConsoleLog = console.log.bind(console);
+ const originalConsoleError = console.error.bind(console);
+-// Only used in the non-TTY error path. In non-TTY the function `process.exit(1)`s
+-// before the `applyChanges` branch can auto-sync, so the auto-sync bullet keeps
+-// the "interactive environments" qualifier to avoid suggesting a config change
+-// that won't help in CI/agent contexts.
++// Only used in the non-TTY error path, which `sync.applyChanges: true` skips to
++// auto-sync unless a sync generator failed, as continuing past a failure takes a prompt.
+ const SYNC_FIX_MESSAGE_LINES = [
+     'To sync the workspace:',
+     '- Run `nx sync` (no flags) to sync now.',
+     '- Run `nx sync:check` to preview the changes without modifying any files.',
+-    '- Set `sync.applyChanges` to `true` in your `nx.json` to sync automatically when running tasks in interactive environments.',
++    '- Set `sync.applyChanges` to `true` in your `nx.json` to sync automatically before each task run.',
+     '',
+     'For more information, refer to the docs: https://nx.dev/concepts/sync-generators',
+ ];
+@@ -352,13 +350,14 @@ function runValidations(projectGraph, taskGraph, nxArgs) {
+     }
+     return taskGraph;
+ }
+-async function runCommand(taskSelection, currentProjectGraph, { nxJson }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
++async function runCommand(taskSelection, currentProjectGraph, { nxJson, affectedFiles }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
+     const status = await (0, handle_errors_1.handleErrors)(process.env.NX_VERBOSE_LOGGING === 'true', async () => {
+         const id = (0, native_1.hashArray)([...process.argv, Date.now().toString()]);
+         await (0, tasks_execution_hooks_1.runPreTasksExecution)({
+             id,
+             workspaceRoot: workspace_root_1.workspaceRoot,
+             nxJsonConfiguration: nxJson,
++            affectedFiles,
+             argv: process.argv,
+         });
+         const startTime = Date.now();
+@@ -482,9 +481,10 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
+     const failedSyncGeneratorsFixMessageLines = (0, sync_generators_1.getFailedSyncGeneratorsFixMessageLines)(results, nxArgs.verbose ?? false);
+     const outOfSyncTitle = 'The workspace is out of sync';
+     const resultBodyLines = (0, sync_generators_1.getSyncGeneratorSuccessResultsMessageLines)(results);
+-    if (!process.stdout.isTTY) {
+-        // If the user is running a non-TTY environment we
+-        // throw an error to stop the execution of the tasks.
++    if (!process.stdout.isTTY &&
++        (nxJson.sync?.applyChanges !== true || anySyncGeneratorsFailed)) {
++        // If the user is running a non-TTY environment and the sync needs a
++        // prompt, we throw an error to stop the execution of the tasks.
+         if (areAllResultsFailures) {
+             output_1.output.error({
+                 title: `The workspace is probably out of sync because ${failedGeneratorsCount === 1
+@@ -662,6 +662,9 @@ async function confirmRunningTasksWithSyncFailures() {
+                 { value: 'no', label: `No, don't run the tasks` },
+             ],
+             onCancel: () => process.exit(1),
++            // Non-TTY runs reach here only when flushing fails; they don't run the tasks.
++            skip: !process.stdout.isTTY,
++            skippedValue: 'no',
+         });
+         if (runTasks !== 'yes') {
+             process.exit(1);
