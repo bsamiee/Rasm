@@ -3,10 +3,12 @@
 extern crate rustc_abi;
 extern crate rustc_ast;
 extern crate rustc_attr_ir;
+extern crate rustc_attr_parsing;
 extern crate rustc_crate_store;
 extern crate rustc_data_structures;
 extern crate rustc_errors;
 extern crate rustc_expand;
+extern crate rustc_feature;
 extern crate rustc_hir;
 extern crate rustc_hir_typeck;
 extern crate rustc_infer;
@@ -35,18 +37,22 @@ use clippy_utils::{fn_def_id, get_expr_use_site, get_parent_expr, is_entrypoint_
 use itertools::{Either, Itertools as _};
 use rustc_abi::FieldIdx;
 use rustc_ast::{Crate, FormatArgs};
+use rustc_attr_ir::{RustcVersion, StableSince};
 use rustc_attr_ir::lang_items::LangItem;
+use rustc_attr_parsing::parse_version;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_data_structures::sync::Lock;
 use rustc_errors::{Applicability, Diag, DiagMessage, MultiSpan};
+use rustc_feature::{ACCEPTED_LANG_FEATURES, UNSTABLE_LANG_FEATURES};
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::def_id::{CRATE_DEF_ID, DefId, LocalDefId, LocalDefIdMap};
 use rustc_hir::pat_util::EnumerateAndAdjustIterator as _;
 use rustc_hir::{Body, BodyId, Expr, ExprKind, HirId, HirIdMap, HirIdSet, Mutability, Node, Pat, PatExpr, PatKind, UnOp};
 use rustc_lint::{EarlyContext, EarlyLintPass, LateContext, Lint, LintPass, LintVec};
+use rustc_middle::middle::stability::EvalResult;
 use rustc_middle::ty::adjustment::{Adjust, AutoBorrow, DerefAdjustKind};
 use rustc_middle::ty::{self, CallerBoundsIterator as _, FieldDef, FnSig, PolyTraitClause, Ty, TyCtxt, TypeckResults, TypingEnv, Unnormalized, VariantDef};
-use rustc_span::{ExpnKind, FileName, MacroKind, RemapPathScopeComponents, Span, Symbol};
+use rustc_span::{DUMMY_SP, ExpnKind, FileName, MacroKind, RemapPathScopeComponents, Span, Symbol};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -58,17 +64,39 @@ enum Gate {
 }
 
 impl Gate {
-    const fn new(stable: bool, missing: Option<Symbol>) -> Self {
-        match (missing, stable) {
-            (None, _) => Self::Open,
-            (Some(_), true) => Self::Closed,
-            (Some(feature), false) => Self::Feature(feature),
+    fn released(msrv: Option<RustcVersion>, since: StableSince) -> Self {
+        match since {
+            StableSince::Version(release) if msrv.is_none_or(|minimum| minimum >= release) => Self::Open,
+            StableSince::Current if msrv.is_none_or(|minimum| minimum >= RustcVersion::CURRENT) => Self::Open,
+            _ => Self::Closed,
         }
     }
 
-    fn item(tcx: TyCtxt<'_>, stable: bool, item: Option<DefId>) -> Self {
-        item.map_or(Self::Closed, |item| {
-            Self::new(stable, tcx.lookup_stability(item).filter(|stability| stability.is_unstable() && !tcx.features().enabled(stability.feature)).map(|stability| stability.feature))
+    fn unstable(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>, feature: Symbol) -> Self {
+        if msrv.is_none()
+            && tcx.sess.unstable_features.is_nightly_build()
+            && tcx.sess.opts.unstable_opts.allow_features.as_ref().is_none_or(|allowed| allowed.iter().any(|name| name == feature.as_str()))
+        {
+            Self::Feature(feature)
+        } else {
+            Self::Closed
+        }
+    }
+
+    fn language(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>, feature: Symbol) -> Self {
+        match ACCEPTED_LANG_FEATURES.iter().find(|known| known.name == feature) {
+            Some(known) => parse_version(Symbol::intern(known.since)).map_or(Self::Closed, |since| Self::released(msrv, StableSince::Version(since))),
+            None if tcx.features().enabled(feature) => Self::Open,
+            None if UNSTABLE_LANG_FEATURES.iter().any(|known| known.name == feature) => Self::unstable(tcx, msrv, feature),
+            None => Self::Closed,
+        }
+    }
+
+    fn item(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>, item: Option<DefId>) -> Self {
+        item.map_or(Self::Closed, |item| match tcx.eval_stability(item, None, DUMMY_SP, None) {
+            EvalResult::Allow => tcx.lookup_stability(item).and_then(|stability| stability.stable_since()).map_or(Self::Open, |since| Self::released(msrv, since)),
+            EvalResult::Deny { feature, .. } => Self::unstable(tcx, msrv, feature),
+            EvalResult::Unmarked => Self::Closed,
         })
     }
 
@@ -560,13 +588,9 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
         Err(VarError::NotPresent) => (),
         Ok((Err(VarError::NotUnicode(value)), _)) | Err(VarError::NotUnicode(value)) => _ = session.dcx().err(format!("`{}` is not UTF-8, so Cargo cannot track it", value.display())),
     }
-    let stable = match version {
-        Ok(stated) => {
-            _ = session.env_depinfo.lock().insert((Symbol::intern("CARGO_PKG_RUST_VERSION"), Some(Symbol::intern(&stated))));
-            !stated.is_empty()
-        }
-        Err(VarError::NotPresent | VarError::NotUnicode(_)) => false,
-    };
+    let written_version = version.as_ref().ok().map(|stated| Symbol::intern(stated));
+    _ = session.env_depinfo.lock().insert((Symbol::intern("CARGO_PKG_RUST_VERSION"), written_version));
+    let msrv = written_version.and_then(parse_version);
     let (format_args, renderings) = (FormatArgsStorage::default(), Renderings::default());
     store.register_early_lint_pass(Box::new({
         let format_args = format_args.clone();
