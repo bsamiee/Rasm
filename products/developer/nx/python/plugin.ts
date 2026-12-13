@@ -53,7 +53,7 @@ class ProjectManifest extends Schema.Opaque<ProjectManifest>()(
 ) {}
 
 class Indexes extends Schema.Opaque<Indexes>()(Schema.Struct({ name: Schema.String, 'publish-url': Schema.String }).mapFields(Struct.map(Schema.optionalKey)).pipe(Schema.Array)) {}
-const Patterns = Schema.Struct({ python_files: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) });
+const Patterns = Schema.Struct({ python_files: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), timeout: Schema.optionalKey(Schema.Unknown) });
 const Settings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const DevModeDirs = Schema.Array(Schema.NonEmptyString);
 const Links = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.optionalKey);
@@ -263,8 +263,6 @@ const plugin = Plugin({
                             .flatMap((specifier) => Array.fromNullishOr(minSatisfying(bounds, specifier)))
                             .flatMap((lowest) => ['--python-version', `${major(lowest)}.${minor(lowest)}`]);
                         const cache = (tool: string) => UndefinedOr.map(environmentPath, (at) => posix.relative(base, posix.join(at, `.${tool}_cache`)));
-                        // Refurb's embedded mypy builds with its own cache-affecting options, so it never shares the mypy cache
-                        const refurbCache = cache('refurb') ?? posix.relative(base, '.cache/refurb');
                         const configuration = (tool: string) =>
                             UndefinedOr.map(
                                 ancestors.map((at) => posix.join(at, MANIFEST)).find((file) => read(file, ['tool', tool]) !== undefined),
@@ -310,6 +308,7 @@ const plugin = Plugin({
                                 inputGlobs = TYPED_SOURCES,
                                 configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'],
                                 variables = ['MYPYPATH'],
+                                assignments = Record.empty<string, string>(),
                                 resolves = true,
                                 locked = false,
                                 scoped = false,
@@ -321,7 +320,7 @@ const plugin = Plugin({
                                 yield* Result.liftPredicate(folders, Array.isReadonlyArrayNonEmpty, Function.constVoid);
                                 const { group, selection, importInputs, plugins } = yield* select(matches);
                                 const venv = UndefinedOr.map(environmentPath, (at) => posix.relative(root, posix.join(at, hashArray([root, ...selection, ...pythonEnvironment]), group ?? '.venv')));
-                                const entryEnv = { ...(scoped && { UV_LOCKED: 'true' }), ...UndefinedOr.match(venv, { onUndefined: () => ({ VIRTUAL_ENV: '' }), onDefined: (at) => ({ UV_PROJECT_ENVIRONMENT: at }) }) };
+                                const entryEnv = { ...assignments, ...(scoped && { UV_LOCKED: 'true' }), ...UndefinedOr.match(venv, { onUndefined: () => ({ VIRTUAL_ENV: '' }), onDefined: (at) => ({ UV_PROJECT_ENVIRONMENT: at }) }) };
                                 const globs = Array.cartesianWith(folders, matches, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 const ignored = Array.cartesianWith(folders, ignore, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 return {
@@ -404,8 +403,10 @@ const plugin = Plugin({
                                 scoped: true,
                             }),
                             check(['mypy'], { list: (folders) => [...folders, ...python, ...option('--cache-dir', cache('mypy'))] }),
+                            // Refurb's embedded mypy builds with its own cache-affecting options, so it never shares the mypy cache. The variable leaves `[tool.refurb] mypy_args` in force, which any `--` arguments replace
                             check(['refurb'], {
-                                list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, '--', '--cache-dir', refurbCache],
+                                list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders],
+                                assignments: { MYPY_CACHE_DIR: cache('refurb') ?? posix.relative(base, '.cache/refurb') },
                             }),
                             check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                         ]);
@@ -455,6 +456,7 @@ const plugin = Plugin({
                                     .filter((at) => at !== member.root && everyone.some((other) => other.root === at))
                                     .map(NxWorkspace.projectAt);
                                 const committed = NxWorkspace.benchmarkPaths(member, context);
+                                const timeoutPlugin = Option.exists(pytestSettings, (settings) => (settings.timeout ?? settings.ini_options?.timeout ?? settings.pytest?.timeout) !== undefined);
                                 return {
                                     ...(member.named && { name: member.name }),
                                     ...('bench' in planned && { tags: ['bench:headless'] }),
@@ -531,6 +533,7 @@ const plugin = Plugin({
                                                               uvArgs: Array.takeWhile(task.entry.command, (arg) => arg !== 'pytest'),
                                                               targets: leaves.map((at) => NxWorkspace.relativize(task.entry.cwd, at)),
                                                               ...(environmentPath !== undefined && { cacheDir: posix.join(environmentPath, '.pytest_cache') }),
+                                                              ...(timeoutPlugin && { timeoutPlugin }),
                                                               env: task.entry.env,
                                                               outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks', member.name),
                                                               ...committed,

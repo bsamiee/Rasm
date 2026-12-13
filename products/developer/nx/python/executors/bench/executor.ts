@@ -24,6 +24,7 @@ const bench = executor(
         uvArgs: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Locked uv run prefix arguments up to pytest' }),
         targets: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Target directories relative to cwd holding benchmark suites' }),
         cacheDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Pytest cache directory relative to the workspace root' }),
+        timeoutPlugin: executor.defaulted(Schema.Boolean, false, 'Keep registered pytest-timeout ini options and set the native timeout to zero when the project config declares a deadline'),
         dryRun: executor.dryRun,
         env: executor.env,
         outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where pytest-benchmark JSON output is written' }),
@@ -31,7 +32,7 @@ const bench = executor(
         mode: executor.defaulted(Schema.Literals(['bench', 'smoke', 'memory']), 'bench', 'Execution mode: canonical timed bench, smoke dry-run, or pytest-memray memory gate'),
         ...BenchGate.options({ alpha: 0.002, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs pytest-benchmark with raw sample export, deterministic thread pinning, memory and smoke modes, and statistical floor-guard gating' }),
-    function* ({ cwd, uvArgs, targets, cacheDir, env, outputDir, suite, mode, __unparsed__: words, dryRun, ...gating }, { root, project }) {
+    function* ({ cwd, uvArgs, targets, cacheDir, timeoutPlugin, env, outputDir, suite, mode, __unparsed__: words, dryRun, ...gating }, { root, project }) {
         const fs = yield* FileSystem.FileSystem;
         const suiteName = suite ?? project.name;
         const outFolder = resolve(root, outputDir);
@@ -49,7 +50,7 @@ const bench = executor(
                     'pytest',
                     '-p',
                     'no:randomly',
-                    '--timeout=0',
+                    ...(timeoutPlugin ? ['-p', 'timeout', '--timeout=0'] : ['-p', 'no:timeout']),
                     '-p',
                     'benchmark',
                     ...(platform === 'win32' ? [] : ['-p', 'memray']),

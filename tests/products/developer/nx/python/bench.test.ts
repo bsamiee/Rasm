@@ -51,7 +51,7 @@ describe('pytest-benchmark decoder', () => {
 });
 
 describe('@rasm/nx-python:bench executor', () => {
-    test('passes -p no:randomly and --timeout=0, pins threads, records the first gated run as baseline, gates with git ratchet, supports memory and smoke modes, and refuses partial runs', { timeout: 120_000 }, async ({ workspace }) => {
+    test('passes -p no:randomly and -p no:timeout without a configured deadline, pins threads, records the first gated run as baseline, gates with git ratchet, supports memory and smoke modes, and refuses partial runs', { timeout: 120_000 }, async ({ workspace }) => {
         const files = uv.workspace([], [], ['pytest>=9']);
         uv.lock(workspace, {
             ...Record.mapKeys({ ...uv.library, ...uv.tested }, (file) => file.replace('proj/', 'tests/benchmarks/python/')),
@@ -125,7 +125,7 @@ describe('@rasm/nx-python:bench executor', () => {
             leakCheck: refused(/zero-tolerance/u)(leakCheck),
             filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
             baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
-            disabledRandomly: loggedArgs.includes('-p no:randomly --timeout=0'),
+            disabledRandomly: loggedArgs.includes('-p no:randomly -p no:timeout'),
             savedData: loggedArgs.includes('--benchmark-save-data'),
             memrayFlag: loggedArgs.includes('-p memray'),
             memorySelection: loggedArgs.includes('python_files=bench_*.py test_mem_*.py') && loggedArgs.includes('-m limit_memory or limit_leaks'),
