@@ -85,9 +85,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
             const named = Array.dedupeWith(surahs, sameNumber);
             const numbers = named.map(Struct.get('number'));
             const orphans = Array.difference(ayahsBySurah.keys(), numbers);
-            if (Array.isReadonlyArrayNonEmpty(orphans)) {
-                return yield* SearchError.of({ subject: 'surah', query: Option.some(orphans.join(', ')), candidates: numbers.map(String) });
-            }
+            yield* Array.isReadonlyArrayNonEmpty(orphans) ? Effect.fail(SearchError.of({ subject: 'surah', query: Option.some(orphans.join(', ')), candidates: numbers.map(String) })) : Effect.void;
             return yield* Schema.decodeEffect(Corpus)({
                 ...Record.getSomes({ riwayah: csv.riwayah }),
                 surahs: Array.sortWith(named, Struct.get('number'), Order.Number).map(({ number, name }) => ({
@@ -182,10 +180,12 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
     tajweed(reference: SurahAyah): Effect.Effect<readonly { readonly start: number; readonly end: number; readonly rule: string }[], SearchError | QuranError, Digest.Digest> {
         return Effect.gen({ self: this }, function* () {
             const { text } = yield* this.ayah(reference);
-            const [annotations, edition] = yield* Effect.all([Corpus.#annotations, this.#edition]);
-            if (edition !== annotations.edition.sha256) {
-                return yield* QuranError.of({ _tag: 'Mismatched', expected: annotations.edition.sha256, actual: edition }, 'tajweed edition sha256');
-            }
+            const [annotations] = yield* Effect.all([Corpus.#annotations, this.#edition]).pipe(
+                Effect.filterOrFail(
+                    ([held, edition]) => edition === held.edition.sha256,
+                    ([held, edition]) => QuranError.of({ _tag: 'Mismatched', expected: held.edition.sha256, actual: edition }, 'tajweed edition sha256'),
+                ),
+            );
             const [end, starts] = Array.mapAccum(Array.fromIterable(text), 0, (offset, point) => [offset + point.length, offset] as const);
             const offsets = Array.append(starts, end);
             return yield* Effect.forEach(Record.get(annotations.spans, formatSurahAyah(reference)).pipe(Option.getOrElse(Array.empty)), ([start, finish, rule]) =>
