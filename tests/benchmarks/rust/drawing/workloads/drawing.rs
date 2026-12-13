@@ -1,6 +1,5 @@
 use core::f64::consts::FRAC_PI_4;
-use core::{iter, mem};
-use std::rc::Rc;
+use core::iter;
 
 use itertools::{Itertools as _, iproduct};
 use kurbo::{Affine, BezPath, Cap, Join, Line, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Point, Rect, Shape as _, Vec2};
@@ -10,14 +9,17 @@ use nonempty_collections::nev;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
-use rasm_drawing::{Descriptor, Element, Family, MiterLimit, Path, Pattern, Pen, Placement, Region, Side, Target, cleanup, hatches, regions, strokes, transform};
+use rasm_drawing::{
+    Alignment, Dashes, Deflection, Descriptor, Element, Family, Linetype, MiterLimit, Path, Pattern, Pen, Placement, Region, Side, Target, cleanup, hatches, regions, strokes, transform,
+};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
-use typed_floats::tf64::PositiveFinite;
+use typed_floats::tf64::{NonNaNFinite, PositiveFinite};
 use uom::ConstZero as _;
+use uom::si::angle::degree;
 use uom::si::f64::Angle;
 
-use super::{INK, TOLERANCE, joined, key};
+use super::{INK, TOLERANCE, key};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,6 +72,29 @@ impl Corner {
     }
 }
 
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Phase {
+    Start,
+    Corners,
+}
+
+impl Phase {
+    fn alignment(self) -> Alignment {
+        match self {
+            Self::Start => Alignment::Start { dash_offset: as_const!(NonNaNFinite, 1.0) },
+            Self::Corners => Alignment::Corners { angle: must(Deflection::try_new(Angle::new::<degree>(45.0))) },
+        }
+    }
+
+    const fn dashes(self, segments: u32) -> u32 {
+        match self {
+            Self::Start => segments / 2 * 5 + 1,
+            Self::Corners => 3 * segments + 1,
+        }
+    }
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SEED: u64 = 0x00FA_CADE;
@@ -79,6 +104,8 @@ const ROW: u32 = 128;
 const CHORDS: u32 = 16;
 const GROUP: u32 = 8;
 const STEP: f64 = 10.0;
+const DASH: f64 = 2.5;
+const GAP: f64 = 1.5;
 const STROKE: PositiveFinite = as_const!(PositiveFinite, 1.0);
 const OFFSET: PositiveFinite = as_const!(PositiveFinite, 0.5);
 const PEN: Pen = Pen { width: as_const!(PositiveFinite, 0.25), color: INK, .. };
@@ -86,10 +113,9 @@ const NOTCH: [(f64, f64); 8] = [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (6.0, 8.0), 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Clone)]
 struct Duplicates {
     elements: Vec<Element>,
-    originals: Rc<[[u64; 4]]>,
+    originals: Vec<[u64; 4]>,
 }
 
 impl Duplicates {
@@ -110,15 +136,16 @@ impl Duplicates {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [2_000, 50_000];
+        const SIZES: [u32; 2] = [1_000, 100_000];
         iproduct!(Accuracy::VARIANTS, SIZES).map(|(&accuracy, count)| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("coincident", accuracy.into(), Size::new(u64::from(count), "segments")),
                 Throughput::Elements(u64::from(count)),
                 move || Self::new(accuracy, count),
-                |duplicates| cleanup::coincident(mem::take(&mut duplicates.elements), |_| (), TOLERANCE),
+                |duplicates| duplicates.elements.clone(),
+                |_, elements| cleanup::coincident(elements, |_| (), TOLERANCE),
                 |duplicates, kept| {
-                    let segments = lines(kept.as_ref().map_err(joined).or_refuse("coincident refused the strokes")?);
+                    let segments = lines(kept.as_ref().map_err(|errors| Refused::joined("coincident refused the strokes", errors))?);
                     let keys = segments.iter().map(|segment| key([segment.start(), segment.end()])).collect::<Option<Vec<_>>>().or_refuse("kept span off the fixture grid")?;
                     Refused::unless(segments.iter().all(|segment| (segment.end().distance(segment.start()) - 8.0).abs() < TOLERANCE.get()), "cleanup keeps each full span")?;
                     Refused::unless(keys.into_iter().sorted_unstable().eq(duplicates.originals.iter().copied()), "one stroke remains per near-coincident pair")?;
@@ -159,7 +186,7 @@ impl Rings {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [2_000, 50_000];
+        const SIZES: [u32; 2] = [1_000, 100_000];
         iproduct!(Accuracy::VARIANTS, SIZES).map(|(&accuracy, count)| {
             Case::new(
                 Id::new("chain", accuracy.into(), Size::new(u64::from(count), "segments")),
@@ -173,6 +200,7 @@ impl Rings {
                     Ok(digest([paths.len().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
@@ -196,7 +224,7 @@ impl Islands {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [9, 144];
+        const SIZES: [u32; 2] = [9, 900];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("region-build", "islands", Size::new(u64::from(count), "islands")),
@@ -209,16 +237,19 @@ impl Islands {
                     let depth = |index: usize| iter::successors(Some(index), |&at| contours.get(at)?.parent.as_ref().map(|ContourIdx(parent)| *parent)).count();
                     let nesting = contours.iter().enumerate().map(|(index, contour)| (depth(index), contour.outer)).counts();
                     let each = islands.islands.strict_cast::<usize>();
-                    Refused::unless(nesting.len() == 3 && [(1, true), (2, false), (3, true)].iter().all(|nest| nesting.get(nest) == Some(&each)), "each island nests an outline, a hole, and an inner island")?;
+                    Refused::unless(
+                        nesting.len() == 3 && [(1, true), (2, false), (3, true)].iter().all(|nest| nesting.get(nest) == Some(&each)),
+                        "each island nests an outline, a hole, and an inner island",
+                    )?;
                     Refused::near(region.area().abs(), 68.0 * f64::from(islands.islands), 1.0e-6, "region area subtracts each hole")?;
                     Ok(digest([contours.len().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
 
-#[derive(Clone)]
 struct Notched {
     elements: Vec<Element>,
     region: Region,
@@ -244,15 +275,16 @@ impl Notched {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [1_000, 50_000];
+        const SIZES: [u32; 2] = [800, 80_000];
         SIZES.into_iter().map(|count| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("clip", "concave", Size::new(u64::from(count), "strokes")),
                 Throughput::Elements(u64::from(count)),
                 move || Self::new(count),
-                |notched| cleanup::clip(mem::take(&mut notched.elements), &notched.region, Side::Inside, TOLERANCE),
+                |notched| notched.elements.clone(),
+                |notched, elements| cleanup::clip(elements, &notched.region, Side::Inside, TOLERANCE),
                 |notched, clipped| {
-                    let kept = clipped.as_ref().map_err(joined).or_refuse("clip refused the strokes")?;
+                    let kept = clipped.as_ref().map_err(|errors| Refused::joined("clip refused the strokes", errors))?;
                     let pieces = kept
                         .iter()
                         .filter_map(|element| match element {
@@ -283,7 +315,10 @@ impl Hatched {
         let origins = (0..count).map(tile).collect::<Vec<_>>();
         Self {
             region: must(Region::new(origins.iter().flat_map(|&origin| outline(origin, &NOTCH)).collect::<BezPath>(), FillRule::NonZero, TOLERANCE)),
-            pattern: Pattern { families: nev![must(Family::try_new(Descriptor { angle: Angle::ZERO, origin: Point::new(0.0, 0.25), delta: Vec2::new(0.0, 0.5), dashes: None }))], target: Target::Model },
+            pattern: Pattern {
+                families: nev![must(Family::try_new(Descriptor { angle: Angle::ZERO, origin: Point::new(0.0, 0.25), delta: Vec2::new(0.0, 0.5), dashes: None }))],
+                target: Target::Model,
+            },
             expected: origins
                 .iter()
                 .flat_map(|&origin| {
@@ -304,7 +339,7 @@ impl Hatched {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [50, 1_250];
+        const SIZES: [u32; 2] = [50, 5_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("hatch", "concave", Size::new(u64::from(count), "rooms")),
@@ -312,9 +347,10 @@ impl Hatched {
                 move || Self::new(count),
                 |hatched| hatches::expand(&hatched.region, &hatched.pattern, Placement::default(), TOLERANCE),
                 |hatched, expanded| {
-                    let rows = expanded.as_ref().map_err(joined).or_refuse("hatch expansion refused the rooms")?;
+                    let rows = expanded.as_ref().map_err(|errors| Refused::joined("hatch expansion refused the rooms", errors))?;
                     let keys = rows.segments().map(|segment| key([segment.start(), segment.end()])).collect::<Option<Vec<_>>>().or_refuse("hatch span off the fixture grid")?;
-                    Refused::near(rows.perimeter(TOLERANCE.get()), 96.0 * f64::from(hatched.rooms), 0.01, "hatch spans sum to the clipped row length")?;
+                    let expected = 96.0 * f64::from(hatched.rooms);
+                    Refused::near(rows.perimeter(TOLERANCE.get()), expected, 1.0e-6 * expected, "hatch spans sum to the clipped row length")?;
                     Refused::unless(keys.into_iter().sorted_unstable().eq(hatched.expected.iter().copied()), "the concavity splits each upper row in two")?;
                     Ok(digest(hatched.expected.iter().flatten().map(|word| word.to_le_bytes())))
                 },
@@ -334,7 +370,7 @@ impl Overlaps {
     fn new(count: u32) -> Self { Self { target: rooms(count, Vec2::ZERO), tools: rooms(count, Vec2::new(3.0, 2.0)), rooms: count } }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [50, 1_250];
+        const SIZES: [u32; 2] = [50, 5_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("region-boolean", "rooms", Size::new(u64::from(count), "rooms")),
@@ -349,6 +385,7 @@ impl Overlaps {
                     Ok(digest([region.contours.len().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
@@ -362,7 +399,7 @@ impl Footprints {
     fn new(count: u32) -> Self { Self { region: rooms(count, Vec2::ZERO), rooms: count } }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [50, 1_250];
+        const SIZES: [u32; 2] = [50, 5_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("region-offset", "rooms", Size::new(u64::from(count), "rooms")),
@@ -378,6 +415,7 @@ impl Footprints {
                     Ok(digest([region.contours.len().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
@@ -389,17 +427,10 @@ struct Staircase {
 }
 
 impl Staircase {
-    fn new(corner: Corner, count: u32) -> Self {
-        let point = |step: u32| Point::new(STEP * f64::from(step.div_ceil(2)), STEP * f64::from(step / 2));
-        Self {
-            path: iter::once(PathEl::MoveTo(point(0))).chain((1..=count).map(|step| PathEl::LineTo(point(step)))).collect(),
-            pen: Pen { width: STROKE, color: INK, cap: Cap::Butt, join: corner.join(), .. },
-            area: corner.area(count),
-        }
-    }
+    fn new(corner: Corner, count: u32) -> Self { Self { path: steps(count), pen: Pen { width: STROKE, color: INK, cap: Cap::Butt, join: corner.join(), .. }, area: corner.area(count) } }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [1_000, 50_000];
+        const SIZES: [u32; 2] = [1_000, 100_000];
         iproduct!(Corner::VARIANTS, SIZES).map(|(&corner, count)| {
             Case::new(
                 Id::new("stroke-outline", corner.into(), Size::new(u64::from(count), "segments")),
@@ -412,14 +443,50 @@ impl Staircase {
                     Ok(digest([outlined.elements().len().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
 
-#[derive(Clone)]
+struct Dashing {
+    path: BezPath,
+    linetype: Linetype,
+    dashes: usize,
+    length: f64,
+}
+
+impl Dashing {
+    fn new(phase: Phase, count: u32) -> Self {
+        Self {
+            path: steps(count),
+            linetype: Linetype { dashes: must(Dashes::try_new(nev![DASH, GAP])), alignment: phase.alignment(), target: Target::Model },
+            dashes: phase.dashes(count).strict_cast::<usize>(),
+            length: STEP * f64::from(count) * DASH / (DASH + GAP),
+        }
+    }
+
+    fn cases() -> impl Iterator<Item = Case> {
+        const SIZES: [u32; 2] = [1_000, 100_000];
+        iproduct!(Phase::VARIANTS, SIZES).map(|(&phase, count)| {
+            Case::new(
+                Id::new("stroke-dash", phase.into(), Size::new(u64::from(count), "segments")),
+                Throughput::Elements(u64::from(count)),
+                move || Self::new(phase, count),
+                |dashing| strokes::dash(&dashing.path, &dashing.linetype, TOLERANCE),
+                |dashing, dashed| {
+                    Refused::equal(dashed.subpaths().count(), dashing.dashes, "dashes run through each corner as one piece")?;
+                    Refused::near(dashed.perimeter(TOLERANCE.get()), dashing.length, 1.0e-6 * dashing.length, "dashes cover the pattern's share of the path")?;
+                    Ok(digest([dashed.elements().len().to_le_bytes()]))
+                },
+            )
+            .concurrent()
+        })
+    }
+}
+
 struct Nested {
     elements: Vec<Element>,
-    original: Rc<[Point]>,
+    original: Vec<Point>,
     placement: Placement,
     inverse: Placement,
 }
@@ -440,22 +507,24 @@ impl Nested {
             })
             .collect::<Vec<_>>();
         let placement = must(Placement::try_new(Affine::rotate(0.5).then_scale(2.0).then_translate(Vec2::new(100.0, -50.0))));
-        Self { original: points(&elements).into(), elements, inverse: must(Placement::try_new(placement.inverse())), placement }
+        let original = points(&elements);
+        Self { elements, original, placement, inverse: must(Placement::try_new(placement.inverse())) }
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [1_000, 50_000];
+        const SIZES: [u32; 2] = [1_000, 100_000];
         SIZES.into_iter().map(|count| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("drawing-transform", "nested", Size::new(u64::from(count), "elements")),
                 Throughput::Elements(u64::from(count)),
                 move || Self::new(count),
-                |nested| transform(mem::take(&mut nested.elements), nested.placement),
+                |nested| nested.elements.clone(),
+                |nested, elements| transform(elements, nested.placement),
                 |nested, moved| {
-                    let moved = moved.as_ref().map_err(joined).or_refuse("transform refused the elements")?;
-                    let returned = points(&transform(moved.clone(), nested.inverse).map_err(|errors| joined(&errors)).or_refuse("inverse transform refused the elements")?);
+                    let moved = moved.as_ref().map_err(|errors| Refused::joined("transform refused the elements", errors))?;
+                    let returned = points(&transform(moved.clone(), nested.inverse).map_err(|errors| Refused::joined("inverse transform refused the elements", errors))?);
                     Refused::equal(returned.len(), nested.original.len(), "every point survives the round trip")?;
-                    Refused::unless(iter::zip(&returned, nested.original.iter()).all(|(found, wanted)| found.distance(*wanted) < 1.0e-7), "the inverse returns the input")?;
+                    Refused::unless(iter::zip(&returned, &nested.original).all(|(found, wanted)| found.distance(*wanted) < 1.0e-7), "the inverse returns the input")?;
                     Ok(digest([returned.len().to_le_bytes()]))
                 },
             )
@@ -466,6 +535,11 @@ impl Nested {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn tile(index: u32) -> Point { Point::new(f64::from(index % ROW) * PITCH, f64::from(index / ROW) * PITCH) }
+
+fn steps(count: u32) -> BezPath {
+    let point = |step: u32| Point::new(STEP * f64::from(step.div_ceil(2)), STEP * f64::from(step / 2));
+    iter::once(PathEl::MoveTo(point(0))).chain((1..=count).map(|step| PathEl::LineTo(point(step)))).collect()
+}
 
 fn stroke(path: BezPath) -> Element { Element::Stroke { path: must(Path::try_new(path)), pen: PEN, linetype: None } }
 
@@ -518,5 +592,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         .chain(Overlaps::cases())
         .chain(Footprints::cases())
         .chain(Staircase::cases())
+        .chain(Dashing::cases())
         .chain(Nested::cases())
 }

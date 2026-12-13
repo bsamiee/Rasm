@@ -1,9 +1,6 @@
 use core::cmp;
-use core::fmt::Display;
 
-use itertools::Itertools as _;
 use kurbo::Point;
-use nonempty_collections::NEVec;
 use rasm_bench::Case;
 use rasm_drawing::{Cmyk, Color};
 use typed_floats::as_const;
@@ -16,11 +13,6 @@ const GRID: f64 = 16.0;
 const INK: Color = Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 100 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn joined<E>(errors: &NEVec<E>) -> String
-where E: Display {
-    errors.iter().join("; ")
-}
 
 fn key(ends: [Point; 2]) -> Option<[u64; 4]> {
     let [first, second] = ends.try_map(|point| {

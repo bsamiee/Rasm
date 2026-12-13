@@ -1,9 +1,7 @@
-use core::cell::RefCell;
 use core::f64::consts::FRAC_PI_4;
+use core::iter;
 use core::num::NonZero;
-use core::{iter, mem};
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use enum_map::EnumMap;
@@ -17,7 +15,7 @@ use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
 use rasm_drafting::dimensions::{self, Dimension, Measure, Orientation};
-use rasm_drafting::notation::{self, Denominator, Increment, Inches, Sign, Subdivision};
+use rasm_drafting::notation::{self, Denominator, Inches, Increment, Sign, Subdivision};
 use rasm_drafting::{Annotation, Arrowhead, Drawing, Head, IncludedAngle, Label, Layer, Lettering, Note, Output, Set, Sheet, Style, Terminator, Typesetter, Viewport, compose, draw, leaders};
 use rasm_drawing::pages::Scale;
 use rasm_drawing::{Element, Path, Pen, Placement, PositiveLength, Side, Text, Visibility};
@@ -29,7 +27,7 @@ use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::{inch, millimeter};
 
-use super::{INK, TOLERANCE, joined};
+use super::{INK, TOLERANCE};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -102,7 +100,6 @@ impl Reading {
 const SEED: u64 = 0x00DE_C1A1;
 const FAMILY: &str = "Libertinus Serif";
 const LAYER: &str = "model";
-const SHEET: &str = "A-101";
 const LETTERING: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 2.5);
 const TERMINATOR: PositiveFinite = as_const!(PositiveFinite, 3.0);
 const PEN: Pen = Pen { width: as_const!(PositiveFinite, 0.2), color: INK, .. };
@@ -118,6 +115,7 @@ const HALF_TURN: f64 = 180.0;
 const FULL_TURN: f64 = 360.0;
 const INCHES_PER_FOOT: f64 = 12.0;
 const COLUMNS: u32 = 8;
+const SLOTS: u32 = 64;
 const MARGIN: f64 = 20.0;
 const PITCH: Vec2 = Vec2::new(100.0, 70.0);
 const ROOM: kurbo::Size = kurbo::Size::new(2_000.0, 1_500.0);
@@ -205,12 +203,13 @@ impl Readings {
                     Ok(digest([rendered]))
                 },
             )
+            .concurrent()
         })
     }
 }
 
 struct Typesetting {
-    setter: RefCell<Typesetter>,
+    setter: Typesetter,
     texts: Vec<Text>,
 }
 
@@ -218,16 +217,13 @@ impl Typesetting {
     fn cases() -> impl Iterator<Item = Case> {
         const SIZES: [u32; 2] = [100, 10_000];
         iproduct!(Writing::VARIANTS, SIZES).map(|(&writing, count)| {
-            Case::new(
+            Case::stateful(
                 Id::new("typeset", writing.into(), Size::new(u64::from(count), "runs")),
                 Throughput::Elements(u64::from(count)),
-                move || Self { setter: RefCell::new(typesetter()), texts: writing.texts(count) },
-                |typesetting| {
-                    let mut setter = typesetting.setter.borrow_mut();
-                    typesetting.texts.iter().map(|text| setter.typeset(text)).try_collect::<Vec<_>>()
-                },
+                move || Self { setter: typesetter(), texts: writing.texts(count) },
+                |Self { setter, texts }| Iterator::try_collect::<Vec<_>>(&mut texts.iter().map(|text| setter.typeset(text))),
                 |typesetting, typeset| {
-                    let blocks = typeset.as_ref().map_err(joined).or_refuse("typesetter refused a run")?;
+                    let blocks = typeset.as_ref().map_err(|errors| Refused::joined("typesetter refused a run", errors))?;
                     Refused::equal(blocks.len(), typesetting.texts.len(), "one block per run")?;
                     iter::zip(blocks, &typesetting.texts).try_for_each(|(block, text)| {
                         let advance = block.runs.iter().flat_map(|run| &run.glyphs).map(|glyph| glyph.advance.x).sum::<f64>();
@@ -237,40 +233,40 @@ impl Typesetting {
                     Ok(digest([blocks.iter().map(|block| block.runs.len()).sum::<usize>().to_le_bytes()]))
                 },
             )
+            .concurrent()
         })
     }
 }
 
-#[derive(Clone)]
 struct Outlining {
-    setter: Rc<RefCell<Typesetter>>,
     elements: Vec<Element>,
-    bounds: Rc<[Rect]>,
+    bounds: Vec<Rect>,
 }
 
 impl Outlining {
-    fn new(writing: Writing, count: u32) -> Self {
+    fn new(writing: Writing, count: u32) -> (Self, Typesetter) {
         let mut setter = typesetter();
-        let blocks = writing.texts(count).iter().map(|text| must(setter.typeset(text).map_err(|errors| joined(&errors)))).collect::<Vec<_>>();
-        Self {
+        let blocks = writing.texts(count).iter().map(|text| must(setter.typeset(text).map_err(|errors| Refused::joined("typesetter refused a fixture run", errors)))).collect::<Vec<_>>();
+        let outlining = Self {
             elements: blocks.iter().flat_map(|block| block.runs.iter().cloned().map(|run| Element::Glyphs { run, color: INK, .. })).collect(),
             bounds: blocks.iter().flat_map(|block| iter::repeat_n(block.extent.inflate(LETTERING.get(), LETTERING.get()), block.runs.len())).collect(),
-            setter: Rc::new(RefCell::new(setter)),
-        }
+        };
+        (outlining, setter)
     }
 
     fn cases() -> impl Iterator<Item = Case> {
         const SIZES: [u32; 2] = [100, 10_000];
         iproduct!(Writing::VARIANTS, SIZES).map(|(&writing, count)| {
-            Case::mutating(
+            Case::warm_per_call(
                 Id::new("glyph-outline", writing.into(), Size::new(u64::from(count), "runs")),
                 Throughput::Elements(u64::from(count)),
                 move || Self::new(writing, count),
-                |outlining| outlining.setter.borrow_mut().shape(mem::take(&mut outlining.elements), Output::Outlines(TOLERANCE)),
+                |outlining| outlining.elements.clone(),
+                |setter, _, elements| setter.shape(elements, Output::Outlines(TOLERANCE)),
                 |outlining, shaped| {
-                    let fills = shaped.as_ref().map_err(joined).or_refuse("shape refused the glyph runs")?;
+                    let fills = shaped.as_ref().map_err(|errors| Refused::joined("shape refused the glyph runs", errors))?;
                     Refused::equal(fills.len(), outlining.bounds.len(), "one outline per glyph run")?;
-                    let areas = iter::zip(fills, outlining.bounds.iter())
+                    let areas = iter::zip(fills, &outlining.bounds)
                         .map(|(element, bounds)| match element {
                             Element::Fill { region, .. } if bounds.contains_rect(region.bounding_box()) => Some(region.area().abs()),
                             _ => None,
@@ -286,11 +282,11 @@ impl Outlining {
 }
 
 struct Annotating {
-    setter: RefCell<Typesetter>,
+    setter: Typesetter,
     style: Style,
     chains: Vec<Annotation>,
-    ranges: Vec<Vec<[f64; 2]>>,
     labels: Vec<String>,
+    ranges: Vec<Vec<[f64; 2]>>,
 }
 
 impl Annotating {
@@ -307,7 +303,7 @@ impl Annotating {
             })
             .collect::<Vec<_>>();
         Self {
-            setter: RefCell::new(typesetter()),
+            setter: typesetter(),
             style: style(),
             chains: (0_u32..)
                 .zip(&ranges)
@@ -330,15 +326,15 @@ impl Annotating {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [50, 2_000];
+        const SIZES: [u32; 2] = [50, 5_000];
         iproduct!(Density::VARIANTS, SIZES).map(|(&density, count)| {
-            Case::new(
+            Case::stateful(
                 Id::new("annotation", density.into(), Size::new(u64::from(count), "items")),
                 Throughput::Elements(u64::from(count)),
                 move || Self::new(density, count),
-                |annotating| draw(&mut annotating.setter.borrow_mut(), &annotating.style, Placement::default(), &annotating.chains),
+                |annotating| draw(&mut annotating.setter, &annotating.style, Placement::default(), &annotating.chains),
                 |annotating, drawn| {
-                    let drawing = drawn.as_ref().map_err(joined).or_refuse("draw refused the dimension chains")?;
+                    let drawing = drawn.as_ref().map_err(|errors| Refused::joined("draw refused the dimension chains", errors))?;
                     let epsilon = TOLERANCE.get();
                     let masks = drawing.graphics.iter().flat_map(|graphics| &graphics.masks).map(|mask| mask.bounding_box()).collect::<Vec<_>>();
                     let elements = || drawing.graphics.iter().flat_map(|graphics| &graphics.elements);
@@ -359,27 +355,34 @@ impl Annotating {
                         "each label sits within its span on its dimension line",
                     )?;
                     Refused::unless(disjoint(&masks), "label masks do not overlap")?;
-                    Refused::equal(elements().filter(|element| matches!(element, Element::Clip { keep: Side::Outside, .. })).count(), annotating.labels.len(), "dimension lines break around each label")?;
-                    Refused::equal(elements().filter(|element| matches!(element, Element::Fill { region, .. } if region.area().abs() > dot)).count(), 2 * tight, "tight spans substitute dot terminators")?;
+                    Refused::equal(
+                        elements().filter(|element| matches!(element, Element::Clip { keep: Side::Outside, .. })).count(),
+                        annotating.labels.len(),
+                        "dimension lines break around each label",
+                    )?;
+                    Refused::equal(
+                        elements().filter(|element| matches!(element, Element::Fill { region, .. } if region.area().abs() > dot)).count(),
+                        2 * tight,
+                        "tight spans substitute dot terminators",
+                    )?;
                     Ok(digest(annotating.labels.iter().flat_map(|label| [label.as_bytes(), &[0_u8]])))
                 },
             )
+            .concurrent()
         })
     }
 }
 
-#[derive(Clone)]
 struct Composition {
-    setter: Rc<RefCell<Typesetter>>,
-    set: Option<Set>,
-    placements: Rc<[(Placement, Scale)]>,
+    set: Set,
+    placements: Vec<(Placement, Scale)>,
 }
 
 impl Composition {
     fn new(count: u32) -> Self {
         let placements = (0..count)
             .map(|index| {
-                let offset = Vec2::new(PITCH.x.mul_add(f64::from(index % COLUMNS), MARGIN), PITCH.y.mul_add(f64::from(index / COLUMNS), MARGIN));
+                let offset = Vec2::new(PITCH.x.mul_add(f64::from(index % COLUMNS), MARGIN), PITCH.y.mul_add(f64::from(index % SLOTS / COLUMNS), MARGIN));
                 (must(Placement::try_new(Affine::translate(offset))), SCALE)
             })
             .collect::<Vec<_>>();
@@ -392,36 +395,41 @@ impl Composition {
                 .map(|(start, end)| Element::Stroke { path: must(Path::try_new(Line::new(start, end).to_path(TOLERANCE.get()))), pen: PEN, linetype: None })
                 .collect::<Vec<_>>()
         };
-        let viewports = placements
+        let viewport = |(index, &(placement, scale)): (usize, &(Placement, Scale))| {
+            let note = Annotation::Note(Note { at: Point::new(ROOM.width / 2.0, ROOM.height / 2.0), label: Label { content: Arc::from(format!("ROOM {index:02}")), .. }, .. });
+            (Arc::<str>::from(format!("V{index:03}")), Viewport { placement, scale, layers: BTreeMap::from([(Arc::from(LAYER), Layer { elements: room(), annotations: vec![note], .. })]), .. })
+        };
+        let style = Arc::new(style());
+        let sheets = placements
             .iter()
             .enumerate()
-            .map(|(index, &(placement, scale))| {
-                let note = Annotation::Note(Note { at: Point::new(ROOM.width / 2.0, ROOM.height / 2.0), label: Label { content: Arc::from(format!("ROOM {index:02}")), .. }, .. });
-                (Arc::<str>::from(format!("V{index:02}")), Viewport { placement, scale, layers: BTreeMap::from([(Arc::from(LAYER), Layer { elements: room(), annotations: vec![note], .. })]), .. })
-            })
+            .chunks(SLOTS.strict_cast::<usize>())
+            .into_iter()
+            .zip(101_u32..)
+            .map(|(group, number)| (Arc::<str>::from(format!("A-{number}")), Sheet { size: kurbo::Size::new(841.0, 594.0), style: Arc::clone(&style), viewports: group.map(viewport).collect(), .. }))
             .collect::<IndexMap<_, _>>();
-        let sheet = Sheet { size: kurbo::Size::new(841.0, 594.0), style: Arc::new(style()), viewports, .. };
         Self {
-            setter: Rc::new(RefCell::new(typesetter())),
-            set: Some(must(Set::new(IndexMap::from([(Arc::from(LAYER), EnumMap::from_fn(|_| Visibility::Visible))]), IndexMap::from([(Arc::from(SHEET), sheet)])).map_err(|errors| joined(&errors)))),
-            placements: placements.into(),
+            set: must(Set::new(IndexMap::from([(Arc::from(LAYER), EnumMap::from_fn(|_| Visibility::Visible))]), sheets).map_err(|errors| Refused::joined("set refused the fixture sheets", errors))),
+            placements,
         }
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [4, 64];
+        const SIZES: [u32; 2] = [4, 640];
         SIZES.into_iter().map(|count| {
-            Case::mutating(
+            Case::warm_per_call(
                 Id::new("sheet-compose", "viewports", Size::new(u64::from(count), "viewports")),
                 Throughput::Elements(u64::from(count)),
-                move || Self::new(count),
-                |composition| composition.set.take().map(|set| compose(&mut composition.setter.borrow_mut(), set)),
+                move || (Self::new(count), typesetter()),
+                |composition| composition.set.clone(),
+                |setter, _, set| compose(setter, set),
                 |composition, composed| {
-                    let pages = composed.as_ref().or_refuse("compose ran with no set")?.as_ref().map_err(joined).or_refuse("compose refused the sheet")?;
-                    let page = pages.iter().exactly_one().ok().or_refuse("one sheet composes one page")?;
-                    Refused::unless(page.viewports.iter().map(|viewport| (viewport.placement, viewport.scale)).eq(composition.placements.iter().copied()), "each viewport keeps its placement and scale")?;
-                    Refused::unless(page.viewports.iter().all(|viewport| !viewport.layers.is_empty()), "each viewport carries its model layer")?;
-                    Ok(digest([page.viewports.len().to_le_bytes(), page.layers.len().to_le_bytes()]))
+                    let pages = composed.as_ref().map_err(|errors| Refused::joined("compose refused the sheet", errors))?;
+                    let viewports = || pages.iter().flat_map(|page| &page.viewports);
+                    Refused::equal(pages.len(), composition.placements.len().div_ceil(SLOTS.strict_cast::<usize>()), "each sheet composes one page")?;
+                    Refused::unless(viewports().map(|viewport| (viewport.placement, viewport.scale)).eq(composition.placements.iter().copied()), "each viewport keeps its placement and scale")?;
+                    Refused::unless(viewports().all(|viewport| !viewport.layers.is_empty()), "each viewport carries its model layer")?;
+                    Ok(digest(pages.iter().flat_map(|page| [page.viewports.len().to_le_bytes(), page.layers.len().to_le_bytes()])))
                 },
             )
             .pooled()
@@ -432,18 +440,18 @@ impl Composition {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn typesetter() -> Typesetter {
-    must(Typesetter::new(typst_assets::fonts().map(|font| Blob::new(Arc::new(font))), [(GenericFamily::SansSerif, Arc::from(FAMILY))], []).map_err(|errors| joined(&errors)))
+    must(Typesetter::new(typst_assets::fonts().map(|font| Blob::new(Arc::new(font))), [(GenericFamily::SansSerif, Arc::from(FAMILY))], []).map_err(|errors| Refused::joined("typesetter refused the fixture fonts", errors)))
 }
 
 fn style() -> Style {
     let terminator = Terminator { size: TERMINATOR, head: Head::Arrow { angle: must(IncludedAngle::try_new(Angle::new::<degree>(20.0))), arrowhead: Arrowhead::Filled }, pen: PEN };
     Style {
-        lettering: Lettering { family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 1.0), color: INK, .. },
         pen: PEN,
+        lettering: Lettering { family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 1.0), color: INK, .. },
         gap: as_const!(PositiveFinite, 0.5),
         linear: notation::Linear::Decimal { unit: notation::Unit::<Length>::new::<millimeter>(), decimal: notation::Decimal { increment: must(Increment::try_new(Decimal::new(1, 1))), .. }, .. },
         angular: notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: notation::Decimal { increment: must(Increment::try_new(Decimal::ONE)), .. } },
-        dimension: dimensions::Style { terminator: terminator.clone(), orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), overshoot: as_const!(PositiveFinite, 1.5), .. },
+        dimension: dimensions::Style { terminator: terminator.clone(), orientation: Orientation::Unidirectional, overshoot: as_const!(PositiveFinite, 1.5), substitute: Some(Head::Dot), .. },
         leader: leaders::Style { terminator: terminator.clone(), landing: TERMINATOR },
         arrow: terminator,
         unit: must(PositiveLength::try_new(Length::new::<millimeter>(1.0))),
@@ -461,7 +469,10 @@ fn labels(drawing: &Drawing) -> impl Iterator<Item = &str> {
 fn disjoint(boxes: &[Rect]) -> bool {
     let epsilon = TOLERANCE.get();
     let sorted = boxes.iter().copied().sorted_unstable_by(|upper, lower| upper.y0.total_cmp(&lower.y0)).collect::<Vec<_>>();
-    sorted.iter().enumerate().all(|(index, upper)| sorted.iter().skip(index + 1).take_while(|lower| lower.y0 < upper.y1 - epsilon).all(|lower| upper.x1.min(lower.x1) - upper.x0.max(lower.x0) <= epsilon))
+    sorted
+        .iter()
+        .enumerate()
+        .all(|(index, upper)| sorted.iter().skip(index + 1).take_while(|lower| lower.y0 < upper.y1 - epsilon).all(|lower| upper.x1.min(lower.x1) - upper.x0.max(lower.x0) <= epsilon))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

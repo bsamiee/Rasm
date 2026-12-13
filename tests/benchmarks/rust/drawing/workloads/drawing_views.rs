@@ -1,6 +1,3 @@
-use core::mem;
-use std::rc::Rc;
-
 use enum_map::EnumMap;
 use itertools::{Itertools as _, iproduct};
 use kurbo::{BezPath, ParamCurve as _, Point, Rect, Shape as _};
@@ -17,7 +14,7 @@ use typed_floats::tf64::PositiveFinite;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
-use super::{INK, TOLERANCE, joined, key};
+use super::{INK, TOLERANCE, key};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,12 +68,11 @@ impl Panel {
     }
 }
 
-#[derive(Clone)]
 struct Facade {
     bodies: Vec<Body>,
     projection: Projection,
     crease: Deflection,
-    expected: Rc<[[u64; 5]]>,
+    expected: Vec<[u64; 5]>,
     visible: usize,
 }
 
@@ -114,16 +110,17 @@ impl Facade {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [5_000, 80_000];
+        const SIZES: [u32; 2] = [1_000, 100_000];
         iproduct!(Elevation::VARIANTS, SIZES).map(|(&elevation, count)| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("hidden-line", elevation.into(), Size::new(u64::from(count), "edges")),
                 Throughput::Elements(u64::from(count)),
                 move || Self::new(elevation, count),
-                |facade| View::new(Isometry3::identity(), facade.projection, mem::take(&mut facade.bodies), facade.crease, TOLERANCE, None),
+                |facade| facade.bodies.clone(),
+                |facade, bodies| View::new(Isometry3::identity(), facade.projection, bodies, facade.crease, TOLERANCE, None),
                 |facade, built| {
-                    let view = built.as_ref().map_err(joined).or_refuse("view refused the facade")?;
-                    let found = edges(view).map_err(|errors| joined(&errors)).or_refuse("edges refused the view")?;
+                    let view = built.as_ref().map_err(|errors| Refused::joined("view refused the facade", errors))?;
+                    let found = edges(view).map_err(|errors| Refused::joined("edges refused the view", errors))?;
                     let keys = found
                         .iter()
                         .flat_map(|edge| {
@@ -143,23 +140,19 @@ impl Facade {
     }
 }
 
-#[derive(Clone)]
 struct Overdrawn {
     edges: Vec<Edge>,
     styles: EnumMap<Class, (Pen, Option<Linetype>)>,
-    expected: Rc<[[u64; 4]]>,
+    expected: Vec<[u64; 4]>,
 }
 
 impl Overdrawn {
     fn new(count: u32) -> Self {
         let bays = count / (4 * LAYERS);
         let bounds = |index: u32| Rect::from_origin_size(bay(index), (PANEL, PANEL));
-        let stacked = view(
-            (0..bays).flat_map(|index| (1..=LAYERS).map(move |layer| Panel { bounds: bounds(index), depth: -2.0 * f64::from(layer) }.body())).collect(),
-            bays,
-        );
+        let stacked = view((0..bays).flat_map(|index| (1..=LAYERS).map(move |layer| Panel { bounds: bounds(index), depth: -2.0 * f64::from(layer) }.body())).collect(), bays);
         Self {
-            edges: must(edges(&stacked).map_err(|errors| joined(&errors))),
+            edges: must(edges(&stacked).map_err(|errors| Refused::joined("edges refused the fixture view", errors))),
             styles: EnumMap::from_fn(|class: Class| {
                 (
                     match class.visibility {
@@ -174,18 +167,18 @@ impl Overdrawn {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [5_000, 80_000];
+        const SIZES: [u32; 2] = [1_000, 100_000];
         SIZES.into_iter().map(|count| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("view-strokes", Elevation::Overdraw.into(), Size::new(u64::from(count), "edges")),
                 Throughput::Elements(u64::from(count)),
                 move || Self::new(count),
-                |overdrawn| strokes(mem::take(&mut overdrawn.edges), &overdrawn.styles, TOLERANCE),
+                |overdrawn| overdrawn.edges.clone(),
+                |overdrawn, edges| strokes(edges, &overdrawn.styles, TOLERANCE),
                 |overdrawn, drawn| {
                     let keys = drawn
                         .as_ref()
-                        .map_err(joined)
-                        .or_refuse("strokes refused the edges")?
+                        .map_err(|errors| Refused::joined("strokes refused the edges", errors))?
                         .iter()
                         .filter_map(|element| match element {
                             Element::Stroke { path, .. } => Some(path),
@@ -215,7 +208,7 @@ impl Facing {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [5_000, 80_000];
+        const SIZES: [u32; 2] = [1_000, 100_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("visible-faces", "facade", Size::new(u64::from(count), "edges")),
@@ -223,7 +216,7 @@ impl Facing {
                 move || Self::new(count),
                 |facing| faces(&facing.view),
                 |facing, found| {
-                    let found = found.as_ref().map_err(joined).or_refuse("faces refused the view")?;
+                    let found = found.as_ref().map_err(|errors| Refused::joined("faces refused the view", errors))?;
                     Refused::near(found.iter().map(|face| face.region.area().abs()).sum::<f64>(), facing.area, 1.0e-6 * facing.area, "visible face areas sum to the silhouette")?;
                     Ok(digest([found.len().to_le_bytes()]))
                 },
@@ -257,7 +250,7 @@ impl Sunlit {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [50, 500];
+        const SIZES: [u32; 2] = [10, 1_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("shadows", "brise-soleil", Size::new(u64::from(count), "bays")),
@@ -265,12 +258,13 @@ impl Sunlit {
                 move || Self::new(count),
                 |sunlit| shadows(&sunlit.view, sunlit.sun, None),
                 |sunlit, cast| {
-                    let shaded = cast.as_ref().map_err(joined).or_refuse("shadows refused the view")?.iter().map(|face| (face.body, &face.region)).into_group_map();
+                    let shaded = cast.as_ref().map_err(|errors| Refused::joined("shadows refused the view", errors))?.iter().map(|face| (face.body, &face.region)).into_group_map();
                     let epsilon = TOLERANCE.get();
                     (0..sunlit.bays).try_for_each(|index| {
                         let origin = bay(index);
                         let parts = shaded.get(&(2 * index).strict_cast::<usize>()).or_refuse("each receiver holds shade")?;
-                        let coverage = PROBES.iter().enumerate().map(|(probe, &(x, y))| u64::from(parts.iter().any(|region| region.winding(Point::new(origin.x + x, origin.y + y)) != 0)) << probe).sum::<u64>();
+                        let coverage =
+                            PROBES.iter().enumerate().map(|(probe, &(x, y))| u64::from(parts.iter().any(|region| region.winding(Point::new(origin.x + x, origin.y + y)) != 0)) << probe).sum::<u64>();
                         Refused::equal(coverage, SHADE, "shade falls two metres left of its blocker")?;
                         Refused::near(parts.iter().map(|region| region.area().abs()).sum::<f64>(), 4.0, 112.0 * epsilon, "each receiver holds four square metres of shade")
                     })?;
@@ -309,7 +303,7 @@ impl Finned {
     }
 
     fn cases() -> impl Iterator<Item = Case> {
-        const SIZES: [u32; 2] = [50, 500];
+        const SIZES: [u32; 2] = [10, 1_000];
         SIZES.into_iter().map(|count| {
             Case::new(
                 Id::new("sections", "brise-soleil", Size::new(u64::from(count), "bays")),
@@ -317,7 +311,7 @@ impl Finned {
                 move || Self::new(count),
                 |finned| sections(&finned.view),
                 |finned, cut| {
-                    let cut = cut.as_ref().map_err(joined).or_refuse("sections refused the view")?;
+                    let cut = cut.as_ref().map_err(|errors| Refused::joined("sections refused the view", errors))?;
                     Refused::equal(cut.len(), finned.fins, "one section per fin")?;
                     Refused::unless(cut.iter().map(|(body, _)| body).all_unique(), "each fin cuts once")?;
                     cut.iter().try_for_each(|(_, region)| {
@@ -340,9 +334,13 @@ fn projection(bays: u32) -> Projection { Projection::Parallel { volume: Orthogra
 
 fn crease() -> Deflection { must(Deflection::try_new(Angle::new::<radian>(CREASE))) }
 
-fn view(bodies: Vec<Body>, bays: u32) -> View { must(View::new(Isometry3::identity(), projection(bays), bodies, crease(), TOLERANCE, None).map_err(|errors| joined(&errors))) }
+fn view(bodies: Vec<Body>, bays: u32) -> View {
+    must(View::new(Isometry3::identity(), projection(bays), bodies, crease(), TOLERANCE, None).map_err(|errors| Refused::joined("view refused the fixture bodies", errors)))
+}
 
-fn spans(path: &BezPath) -> impl Iterator<Item = [Point; 2]> { path.segments().filter(|segment| segment.start().distance(segment.end()) > TOLERANCE.get()).map(|segment| [segment.start(), segment.end()]) }
+fn spans(path: &BezPath) -> impl Iterator<Item = [Point; 2]> {
+    path.segments().filter(|segment| segment.start().distance(segment.end()) > TOLERANCE.get()).map(|segment| [segment.start(), segment.end()])
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
