@@ -1,4 +1,4 @@
-import { Array, Data, Function, Option, Order, Struct } from 'effect';
+import { Array, Data, Filter, Function, Option, Order, Struct } from 'effect';
 import { Script } from 'icu';
 import { Line } from '#/composition/line';
 import { Paragraph } from '#/composition/paragraph';
@@ -52,7 +52,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
     inline(context: BidiInfo, at: number) {
         const { bases, levels, align } = this;
         const direction = context.directionAt(at);
-        const count = Math.max(bases.length, ...levels.map(({ annotations }) => annotations.length));
+        const count = levels.reduce((count, { annotations }) => Math.max(count, annotations.length), bases.length);
         const order = Array.makeBy(count, Function.identity);
         const visual = Direction.reorder(direction, order);
         const based = Array.makeBy(count, (column) => Option.map(Array.get(bases, column), laid));
@@ -84,14 +84,16 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
                 });
                 return { ...upright, height, stack };
             });
-        const gutters = Array.makeBy(count, (column) => Math.sumPrecise(uprights.filter((upright) => upright.column === column).map(Struct.get('width'))));
-        const spanned = (widths: readonly number[]) => Math.sumPrecise([...widths, ...gutters]) - Array.getUnsafe(gutters, Array.lastNonEmpty(visual));
-        const widths = interlinear.filter(Struct.get('merged')).reduce(
+        const byColumn = Map.groupBy(uprights, Struct.get('column'));
+        const gutters = Array.makeBy(count, (column) => Math.sumPrecise((byColumn.get(column) ?? []).values().map(Struct.get('width'))));
+        const spanned = (widths: readonly number[]) => Math.sumPrecise(widths) + Math.sumPrecise(gutters) - Array.getUnsafe(gutters, Array.lastNonEmpty(visual));
+        const [separate, merged] = Array.partition(interlinear, Filter.fromPredicate(Struct.get('merged')));
+        const widths = merged.reduce(
             (held, { pieces }) => {
                 const deficit = Math.sumPrecise(pieces.map(({ line }) => line.advance())) - spanned(held);
                 return deficit > 0 ? Array.map(held, (column) => column + deficit / count) : held;
             },
-            Array.makeBy(count, (column) => Math.max(advance(Array.getUnsafe(based, column)), ...interlinear.filter(({ merged }) => !merged).map(({ pieces }) => advance(Array.get(pieces, column))))),
+            Array.makeBy(count, (column) => separate.reduce((width, { pieces }) => Math.max(width, advance(Array.get(pieces, column))), advance(Array.getUnsafe(based, column)))),
         );
         const lefts = Array.makeBy(count, (column) => Math.sumPrecise(visual.slice(0, visual.indexOf(column)).map((prior) => Array.getUnsafe(widths, prior) + Array.getUnsafe(gutters, prior))));
         const settled = Array.map(based, (held, column) => Option.map(held, (base) => distribute([base], { width: Array.getUnsafe(widths, column), align, cap: Infinity })));
@@ -106,7 +108,8 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             );
             return { ...upright, x: Array.getUnsafe(lefts, column) + Array.getUnsafe(widths, column) + offset + width / 2, y: own === 'start' ? body.ascent : (body.ascent - body.descent + height) / 2, height };
         });
-        const [reach, stacked] = Array.mapAccum(interlinear, { over: Math.max(...bodies.map(Struct.get('ascent')), ...beside.map(Struct.get('y'))), under: Math.max(...bodies.map(Struct.get('descent')), ...beside.map(({ y, height }) => height - y)) }, (held, level) => {
+        const edges = bodies.reduce(({ over, under }, { ascent, descent }) => ({ over: Math.max(over, ascent), under: Math.max(under, descent) }), { over: -Infinity, under: -Infinity });
+        const [reach, stacked] = Array.mapAccum(interlinear, beside.reduce(({ over, under }, { y, height }) => ({ over: Math.max(over, y), under: Math.max(under, height - y) }), edges), (held, level) => {
             const metrics = content(level.pieces.map(Struct.get('line')));
             const { sign, near, far } = SIDES[level.position];
             const boxes = level.merged
@@ -116,7 +119,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
         });
         const inset = (column: number, side: 'left' | 'right') => Option.match(Array.getUnsafe(settled, column), { onNone: () => Array.getUnsafe(widths, column), onSome: (box) => box[side] });
         const [start, end] = Direction.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(gutters, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
-        const half = Math.max(0, ...interlinear.map(Struct.get('size'))) / 2;
+        const half = interlinear.reduce((size, level) => Math.max(size, level.size), 0) / 2;
         const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(context.text.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
         const overhang = { start: hung(at - 1, start, ALIGNS[align].hangs.start), end: hung(at + 1, end, ALIGNS[align].hangs.end) };
         const [left, right] = Direction.toVisual(direction, overhang.start, overhang.end);
@@ -124,8 +127,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             Paragraph.Styled.Inline({
                 span: Span.make({ start: at, end: at + 1 }),
                 width: Math.sumPrecise([...widths, ...gutters]) - left - right,
-                ascent: Math.max(reach.over, ...Array.getSomes(based).map(({ line }) => line.ascent)),
-                descent: Math.max(reach.under, ...Array.getSomes(based).map(({ line }) => line.descent)),
+                ...Array.getSomes(based).reduce(({ ascent, descent }, { line }) => ({ ascent: Math.max(ascent, line.ascent), descent: Math.max(descent, line.descent) }), { ascent: reach.over, descent: reach.under }),
                 overhang,
             }),
             {
@@ -157,7 +159,7 @@ const content = (lines: readonly Line[]) => {
             }),
         ),
     );
-    return { ascent: Math.max(0, ...areas.map(Struct.get('ascent'))), descent: Math.max(0, ...areas.map(Struct.get('descent'))) };
+    return areas.reduce(({ ascent, descent }, area) => ({ ascent: Math.max(ascent, area.ascent), descent: Math.max(descent, area.descent) }), { ascent: 0, descent: 0 });
 };
 const distribute = (pieces: Array.NonEmptyReadonlyArray<Laid>, { width, align, cap }: { readonly width: number; readonly align: Align; readonly cap: number }) => {
     const direction = Array.headNonEmpty(pieces).paragraph.bidi.base();

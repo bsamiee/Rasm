@@ -207,7 +207,7 @@ def _index(_builtins: MypyFile | None, roots: tuple[Path, ...], mypy_args: tuple
         if isinstance(statement, ast.ClassDef)
         for use in chain.from_iterable(map(loads, statement.body))
     )
-    manifests = frozenset(manifest for root in roots if (manifest := next((path / "pyproject.toml" for path in (root, *root.parents) if (path / "pyproject.toml").is_file()), None)) is not None)
+    manifests = frozenset(manifest for root in roots if (manifest := next(filter(Path.is_file, (path / "pyproject.toml" for path in (root, *root.parents))), None)) is not None)
     return _Index(
         modules=frozenset(trees),
         loads=MappingProxyType(Counter((module, read.id) for module, found in nodes.items() for read in found if isinstance(read, ast.Name) and isinstance(read.ctx, ast.Load))),

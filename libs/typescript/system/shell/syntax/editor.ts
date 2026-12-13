@@ -348,7 +348,7 @@ class Editor {
                 Match.when({ parent: { type: 'BinaryCmd' }, prop: 'y' }, (binary) => cut(Option.match(Option.fromNullOr(binary.parent.x), { onNone: () => start, onSome: (lhs) => tree.visible(lhs) }), end)),
                 Match.orElse(() => {
                     const listed = tree.siblings(stmt);
-                    const [from, to] = stmt.comments.reduce(([low, high], comment) => [Math.min(low, tree.start(comment)), Math.max(high, tree.located(comment.end))], [start, end] as [number, number]);
+                    const [from, to] = stmt.comments.reduce<readonly [number, number]>(([low, high], comment) => [Math.min(low, tree.start(comment)), Math.max(high, tree.located(comment.end))], [start, end]);
                     const opening = from === 0 ? 0 : source.lastIndexOf('\n', from - 1) + 1;
                     const nextNewline = source.indexOf('\n', to);
                     const closing = nextNewline === -1 ? source.length : nextNewline;
