@@ -19,6 +19,8 @@ Targets naming a cloud drive send your next call to Read `references/cloud.md`, 
 [SCRIPTS]:
 - [01]-[USAGE](scripts/usage.py): Measures a local path by [01] and clones duplicates with `--clone` by [03]
 
+Use `tool:processes` for processes, sockets, locks, and temp folders whose producer can still run.
+
 Volume reads run as Claude Code loads this skill, and a Read of this file sends each line as its own parallel call first. Purgeable bytes are important-usage capacity minus available capacity, snapshots keep the blocks of deleted files until thinned and the processes `lsof +L1` names until each quits, and `df` available blocks are the baseline of every clean, as `du` counts each clone and misses what a clone keeps:
 
 ```!
@@ -26,7 +28,7 @@ diskutil apfs list -plist | plutil -convert json -o - - | jq -c '.Containers[] |
 diskutil apfs listSnapshots -plist /System/Volumes/Data | plutil -convert json -o - - | jq -c '.Snapshots[] | {SnapshotName, Purgeable}'
 osascript -l JavaScript -e 'ObjC.import("Foundation"); JSON.stringify(ObjC.deepUnwrap($.NSURL.fileURLWithPath("/System/Volumes/Data").resourceValuesForKeysError($(["NSURLVolumeAvailableCapacityKey", "NSURLVolumeAvailableCapacityForImportantUsageKey"]), null)))'
 df --libxo json -k /System/Volumes/Data | jq '.["storage-system-information"].filesystem[0]["available-blocks"]'
-sudo -n lsof -nP +c 0 +L1 | jq -nrR '[inputs | [splits(" +")]][1:] | map(select(.[4] == "REG")) | unique_by(.[5] + ":" + .[8]) | group_by(.[0] + " " + .[1])[] | "\(map(.[6] | tonumber) | add) \(.[0][0]) \(.[0][1])"' | sort -rn | head -20
+sudo -n lsof -nP +c 0 +L1 -F pctDsi | jq -sRr '[split("\np")[] | split("\n") | {pid: (.[0] | ltrimstr("p")), cmd: .[1][1:]} + ("\n" + (.[2:] | join("\n")) | split("\nf")[1:][] | split("\n")[1:] | map({key: .[:1], value: .[1:]}) | from_entries) | select(.t == "REG")] | unique_by(.D + ":" + .i) | group_by(.pid)[] | "\(map(.s | tonumber) | add) \(.[0].cmd) \(.[0].pid)"' | sort -rn | head -20
 ```
 
 [STEPS]:
@@ -64,7 +66,7 @@ uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-
 - `private` below both counts blocks shared with clones outside the target
 - `volume` on a volume root states `used` and the gap that snapshots, refused folders, metadata, and deleted files still open hold
 - `private` counts bytes deleting a file or folder alone frees, a folder holding every clone of a stream freeing that stream, snapshots aside
-- `logical` above `allocated` marks a sparse, compressed, or dataless file, `flags` names which, and the walk never downloads a dataless one
+- `logical` above `allocated` marks a sparse, compressed, or dataless file, `flags` names which, and the walk leaves dataless content in the cloud
 - Folders rank by bytes past their largest subfolder. Files rank by `allocated`. Both show 40 rows
 - Rerun the walk on a listed folder to inspect items below the cut
 - Duplicates compare files by size, then hash, across clone streams, copies sharing a `stream` number being clones
@@ -73,35 +75,61 @@ uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-
 ## [02]-[LITTER]
 
 Walk `litter` rows rank folders by empty files, empty folders, and broken links, which free no space, beside these reads:
-- Untracked files -> `git -C <repo> ls-files --others --exclude-standard --directory`, ignored outputs belong to the project's clean
+- Untracked files -> `git -C <repo> ls-files --others --exclude-standard --directory`, minus folders the owner keeps
 - Temporary files -> `czkawka_cli temp -d <folder>... -C <out.json>` over `~/Downloads`, `~/Desktop`, and `~/Documents`
 - Stale files -> walk rows of installers, archives, and disk images with old modification dates
 - Stores -> `~/Library/{Caches,Logs,Developer}`, `~/.Trash`, `~/.cache`, `$TMPDIR`, `$(getconf DARWIN_USER_CACHE_DIR)`, and tool caches
+- Agent and history stores -> harness transcripts and logs (`~/.claude`, `~/.codex`, `~/.gemini`), shell history databases, `.fseventsd`
+- Repository strays -> `git worktree list`, root build folders (`.build`, `vcpkg_installed`), scattered `__pycache__`, folders with no tracked file
+- Home folders -> `xdg-ninja` names each dot-folder's producer (npm reading a lowercase variable alone, `sudo` keeping `HOME`)
+- Caches outside their owner -> `~/.nuget/packages` from a `dotnet` without `NUGET_PACKAGES`, caches under an inherited `XDG_*_HOME`
+- Removed tools -> VM homes, old package stores, `.obsolete` editor extensions, plugin cache versions no install manifest names
+- App state -> recovery files, heap dumps, `workspaceStorage`, index caches of deleted sources, `.diag` and `.hang` reports
+- Probe leftovers -> LaunchServices registrations, keychain items, privacy rows, and preference domains `open -g` writes with `HOME` redirected
+- Old installs -> uv Pythons, .NET runtimes, JDKs, harness builds, macOS installers, receipts (`pkgutil --pkgs`), services of removed apps
 
 ## [03]-[CLEAN]
 
 Mode `clean` frees what [01] and [02] found, each item in this order:
 1. Owner: a project's clean target, else the tool's prune, else deletion, previewed by its dry run or the item's walk rows
-2. Holders: Check locks, logs, and temporary files with `lsof -nP`. Find active tool processes with `pgrep -fl <tool>` and report PID and command
+2. Holders: `lsof -nP <path>` names holders of locks, logs, and temporary files, and `pgrep -afl <tool>` running tool processes, each a `held` row
+3. Age: `fd -H -I . <dir> -X stat -f '%m %N' | sort -n | tail -3` prints the newest changes in a tree before its deletion
+
+Dry runs count once the tool is known to honor them, as a clean executor ignoring an unknown option or `--dry-run` emptied a workspace root. Retention is zero: older generations, profiles, backups, and `.previous` copies go.
 
 Cases:
-- Project outputs and caches -> Run the project clean from its root after peer sessions and `docker --context colima-<profile> ps -q` clear
+- Project outputs and caches -> the project clean from its root, once peer sessions end and `machines.md` [03] shows the project's VM idle
 - `uv` -> Use `uv cache dir` outside and inside the project shell. Run `UV_CACHE_DIR=<root> uv cache prune` for each root with no active lock holder
-- Nix store -> `redeploy clean --dry` previews retention under Forge. Use `redeploy clean` for approved cleanup
+- Nix store under a deploy tool -> that tool's clean, its dry run first (`<deploy tool> clean --dry`), as the tool owns retention
+- Nix generations -> `nh clean all --keep 1 --optimise` and `nix profile wipe-history` per profile, as `switch` retires the system one alone
+- Nix GC roots -> `nix-store --gc --print-roots` names scratch and `result` links keeping builds alive, `--print-dead` what a GC frees
 - Package and model caches -> `pnpm store prune` and `uvx --from huggingface_hub hf cache prune --dry-run`
+- Tool caches -> `swift package clean`, `xcodebuild clean`, `dotnet nuget locals all --clear`, `pixi clean`, `vitest --clearCache`
+- Tool installs -> `pulumi plugin rm`, `uv python uninstall`, `dotnet dev-certs https --clean`
 - Cargo caches -> `cargo clean -n` and `cargo -Zgc clean gc -n --max-download-age=<age>`
 - Transfers -> Preview APFS copies with `rsync -aHAXNS -n -i <src>/ <dst>/`. For a VPS use `-aHXS` with the same preview flags
 - Transferred originals -> Keep paths and exclusions, delete once `rsync -aHAXNS -cni` (APFS) or `rsync -aHXS -cni` (VPS) reports no changes
 - Rust toolchains -> Check `rust-toolchain.toml` in each checkout. `rustup toolchain list -v` inventories Rustup installations
-- Homebrew cache -> `brew cleanup -n -s --prune=all` previews cleanup
+- Unused Rust toolchains -> `rustup toolchain uninstall <toolchain>` with its `~/.dylint_drivers/<toolchain>` folder
+- Homebrew cache -> `brew cleanup -n -s --prune=all` previews cleanup, and a pruned nightly cask downloads again on its next update
+- Homebrew formulae -> `brew bundle --force-cleanup` removes each one no Brewfile names, and dropped App Store apps go to the Trash
+- Git history -> `git reflog expire --expire=now --all`, then `git gc --prune=now`
+- Git worktrees of finished sessions -> `git worktree remove <path>`
 - Git LFS -> Preview file clones with `git -C <repo> lfs dedup --test` before `git lfs dedup`
 - Git LFS objects -> Preview removals with `git lfs prune --dry-run --verify-remote` in the repository and each submodule
 - Tool state under `.git` (`.git/<tool>`) -> deletion where `command -v <tool>` fails and no `.git/hooks` file names it
 - Xcode DerivedData -> Remove folders whose `info.plist` `WorkspacePath` is gone
+- DerivedData folders with no `info.plist` (`CompilationCache.noindex`, `ModuleCache.noindex`) -> shared caches, and test workspaces leave the rest
+- Second Xcode -> deletion once `xcode-select -p` names another and `pgrep -af <app path>` prints nothing
 - Xcode module cache -> Clean `ModuleCache.noindex` and `SDKExplicitPrecompiledModules` once Xcode quits. Keep the bounded compilation cache
 - Simulators -> `xcrun simctl delete unavailable`
-- Simulator runtimes -> Preview `xcrun simctl runtime delete --dry-run` with `--unusable` or `--outdated`
+- Simulator runtimes -> Preview `xcrun simctl runtime delete --dry-run` with `--unusable`, `--outdated`, or `--notUsedSinceDays <days>`
 - Snapshots -> `tmutil thinlocalsnapshots /System/Volumes/Data <bytes> 4` for Time Machine, OS update snapshots stay
-- Copies a tool writes again on its next run (a package clone per project) -> a `findings` row with the line causing each copy, never a clean
+- Copies a tool writes again on its next run (a package clone per project) -> a `findings` row naming the line that writes each copy
 - Duplicates with project references -> Use `usage.py <target> [floor] --clone` to keep both paths. Deletion requires a ruling
 - Other duplicates, empty files and folders, broken links -> deletion outside `.git`, app libraries and containers, and tool state
+- Live SQLite databases and non-empty WAL files -> stay, as modification time measures freshness and a WAL holds committed rows
+- Rows of a retired type in a live database -> deletion on a persisting read, then `PRAGMA incremental_vacuum`
+- Clean removing a build graph's inputs (analyzer binaries, configure replies) -> a reinstall before the next upgrade
+- Store growing fast (shell history capturing tool output) -> a `findings` row at its writer, and the store's own size check
+- Home folders and caches outside their owner -> a `findings` row naming the variable or setting that moves each

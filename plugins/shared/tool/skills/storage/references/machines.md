@@ -1,11 +1,25 @@
 # [MACHINES]
 
-Measure VPS hosts, CI runners, and Colima VMs. Use the storage skill’s owner and holder checks before the steps below.
+Measure VPS hosts, CI runners, and Colima VMs. The `SKILL.md` owner and holder order binds every clean below.
+
+[STEPS]:
+1. Measure: [02] reads go out as parallel calls in one message, each walk alone in the background
+2. Hold: [03] reads run first, and a held item keeps its place with the holder's job, run, or pid
+3. Clean: mode `clean` alone, each item by [04], one background call per clean
+4. Delta: `df -B1 --output=avail <mount>` before and after each clean, `/` on a host, `/var/lib/docker` through `colima ssh -p <profile> --` in a VM
+5. Report: subject `storage <mode> <hosts>`, one `baseline` per host, and the rows below that apply
+
+```text
+<host>:<item> bytes=<n> owner=<file> result=<proposed | freed | stayed | fault>
+growth: <host> <day> used=<bytes>
+projection: <item> peak=<bytes> at=<date>
+ruling: <file> <field> from=<value> to=<value> effect=<bytes>
+```
 
 ## [01]-[OWNERS]
 
 Owner files of the project state each setting a read meets, and a finding against one starts from that file:
-- Use Forge host and service modules for NixOS, Nix retention, journals, Docker, and fleet storage
+- Use the machine config's host and service modules for NixOS, Nix retention, journals, Docker, and fleet storage
 - Use Pulumi for local container stack definitions and cloud bucket lifecycles
 - Use workflow definitions for what each workflow keeps, prunes, and caches on a runner instance
 
@@ -16,20 +30,18 @@ Hosts take one background call per line, every host and line in one message, and
 ```bash
 ssh <host> 'df -B1 --output=source,target,size,used,avail -x tmpfs -x devtmpfs -x overlay; journalctl --disk-usage; ps -C Runner.Worker -o etime=,unit=' < /dev/null
 ssh <host> 'docker system df -v; docker ps -a --format "{{.Names}} {{.Status}}"; docker buildx du' < /dev/null
-ssh <host> "lsof -nP +L1 | awk 'NR > 1 && \$10 !~ \"^/memfd:\" && \$7 >= 1048576'" < /dev/null
+ssh <host> 'lsof -nP +L1 -F pctsn' < /dev/null | jq -sRr '[split("\np")[] | split("\n") | {pid: (.[0] | ltrimstr("p")), cmd: .[1][1:]} + ("\n" + (.[2:] | join("\n")) | split("\nf")[1:][] | split("\n")[1:] | map({key: .[:1], value: .[1:]}) | from_entries) | select(.t == "REG" and (.s | tonumber) >= 1048576 and (.n | startswith("/memfd:") | not))][] | "\(.s) \(.pid) \(.cmd) \(.n)"'
 ssh <host> 'systemd-run --scope -q -p CPUWeight=idle timeout 900 du -xah -t <threshold> /' < /dev/null
 ssh <host> 'du -sh /nix/store /var/lib/systemd/coredump /var/log; coredumpctl list --no-pager' < /dev/null
 hostinger vps vm metrics <id> --date-from <from>T00:00:00Z --date-to <to>T00:00:00Z | jq -r '.disk_space.usage | to_entries | map(.key |= tonumber)
     | group_by(.key | strftime("%F"))[] | max_by(.key) | "\(.key | todate) \(.value)"'
 ```
 
-Colima VMs take these reads, `--context` overriding the `DOCKER_HOST` a project environment sets, context `colima` naming profile `default` and `colima-<profile>` each other profile, and `COLIMA_HOME` naming the folder of each set of VMs:
+Colima VMs take these reads. `COLIMA_HOME` names the folder of each set of VMs (`~/.colima` when unset), and `<engine>` below stands for `-H unix://<COLIMA_HOME>/<profile>/docker.sock`. That socket reaches a running VM under any `DOCKER_HOST`, while a `colima` or `colima-<profile>` context exists only under the template's `autoActivate`:
 
 ```bash
-docker --context colima system df -v
-docker --context colima-<profile> system df -v
-colima list --json
 COLIMA_HOME=<folder> colima list --json
+docker -H "unix://${COLIMA_HOME:-${HOME}/.colima}/<profile>/docker.sock" system df -v
 ```
 
 Readings decide what each number means:
@@ -47,18 +59,20 @@ Readings decide what each number means:
 Running work holds a host, and its cleans wait while any of these reads prints a row:
 - `Runner.Worker` line of [02] -> engine and checkout cleans wait, as a job reads its checkout and engine for its whole run
 - `gh run list -w <deploy workflow> -s in_progress` -> every host clean waits, as its image builds use each engine
-- `docker --context <context> ps -q` on the Mac -> that Colima VM's cleans wait, as a suite between its pull and its container loses that image
+- `docker <engine> ps -q` on the Mac -> that Colima VM's cleans wait, as a suite between its pull and its container loses that image
 
 ## [04]-[CASES]
 
 Each item takes its owner's call, and a call with no dry run lists what it removes first:
 - Runner work folder `<runner>/_work` -> stays where each runner registration deletes it before its one job
+- Runner checkout keeping ignored files between jobs -> a fault row for the workflow's checkout clean
 - Nx local cache of a checkout -> stays under `nx.json` `maxCacheSize` (`GB` as 1024^3 bytes) by eviction, bytes past it after a job being a fault
 - Cargo build folder of a checkout -> report its size, as no setting bounds it and `cargo clean` makes the next build compile from nothing
 - Runner folders `_diag`, `bin.*`, and `externals.*` -> stay, as the runner prunes each itself
 - Dangling images -> `docker image prune -f`, freeing the `docker image ls -f dangling=true` sizes alone
 - Unused tagged images -> `docker image rm <ref>` for one neither an infrastructure program nor a test suite names
 - Build cache -> Use `docker buildx du` for total bytes and `docker builder prune -f --max-used-space <size>` for the cap
+- Build cache past the engine's `builder.gc` policy in `daemon.json` -> a `ruling` row for that policy, as engines run no image GC
 - Containers `buildx_buildkit_*` and their `_state` volumes with no deploy running -> `docker rm -f` and `docker volume rm` of each
 - Stopped containers -> `docker container prune -f` once `docker ps -a -f status=exited` lists no service container a stack names
 - Anonymous volumes -> Report size and `CreatedAt` for each `docker volume ls -f dangling=true` result. Service volumes can hold data
@@ -69,25 +83,15 @@ Each item takes its owner's call, and a call with no dry run lists what it remov
 - Journal -> stays under `SystemMaxUse`, and `journalctl --disk-usage` past it is a journald fault to report
 - Container logs -> stay under the journald or `local` log driver, `local` logs going with each container
 - Core dumps -> stay under `systemd-coredump` limits, `coredumpctl list` naming each
-- Nix store -> Use `redeploy clean --dry` on the NixOS host to inspect Forge retention
+- Nix store -> the host deploy tool's clean dry run (`<deploy tool> clean --dry`) on the NixOS host, as that tool owns retention
 - Niks3 cache objects -> Use the configured Niks3 collection policy. Inspect R2 expiry through its owning bucket lifecycle
 - Actions caches -> stay, as GitHub evicts past the repository limit by last access, and `gh cache delete <key>` removes a retired key
-- Colima VM a project environment names -> the project's clean, else the cases above with `docker --context colima-<profile>`
-- Default Colima VM -> the dangling image, build cache, and anonymous volume cases above with `docker --context colima`, as no project owns it
+- Actions caches an exact-key restore misses after a lock change -> `gh cache delete <key>` for each dead key holding the limit
+- GitHub tags, releases, packages, deployments, runs, and artifacts nothing reads -> deletion, releases before their tags
+- Backups copying a cache -> a `ruling` row keeping caches out of backups, as each copy multiplies the cache
+- Colima VM a project environment names -> the project's clean, else the cases above with `docker <engine>`
+- Default Colima VM -> the dangling image, build cache, and anonymous volume cases above on profile `default`, as no project owns it
+- Unused volumes and agent-pulled images on a Mac Colima VM -> `docker volume prune --all --force` and `docker image rm <ref>` once `ps -q` is empty
+- Colima folder at `~/.colima` or `~/.config/colima` beside the configured `COLIMA_HOME` -> deletion, as a run without that variable made it
 
-Calls `docker image prune -a` and `docker system prune -a` stay out of every host case, as stack images return only through a deploy's pull, and fixture images through Docker Hub pulls under its rate limit.
-
-## [05]-[STEPS]
-
-1. Measure: [02] reads go out as parallel calls in one message, each walk alone in the background
-2. Hold: [03] reads run first, and a held item keeps its place with the holder's job, run, or pid
-3. Clean: mode `clean` alone, each item by [04], one background call per clean, never chained
-4. Delta: `df -B1 --output=avail <mount>` before and after each clean, `/` on a host, `/var/lib/docker` through `colima ssh -p <profile> --` in a VM
-5. Report: Use subject `storage <mode> <hosts>`, one `baseline` per host, and the applicable rows below
-
-```text
-<host>:<item> bytes=<n> owner=<file> result=<proposed | freed | stayed | fault>
-growth: <host> <day> used=<bytes>
-projection: <item> peak=<bytes> at=<date>
-ruling: <file> <field> from=<value> to=<value> effect=<bytes>
-```
+VPS hosts take the dangling and named-image cases above in place of `docker image prune -a` and `docker system prune -a`, as stack images return only through a deploy's pull, and fixture images through Docker Hub pulls under its rate limit.
