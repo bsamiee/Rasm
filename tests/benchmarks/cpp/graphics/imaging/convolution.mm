@@ -35,7 +35,7 @@ auto binomial_of(std::uint32_t side) -> std::vector<float> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto convolution(benchmark::State& state, std::uint32_t side, bool tiled) -> void {
+[[gnu::aligned(128)]] auto convolution(benchmark::State& state, std::uint32_t side, bool tiled) -> void {
     const Extent extent = extent_of(state);
     run_case(state, [&](const Compute_harness& harness) {
         return joined(uploaded(harness, std::array{centered(side)}),

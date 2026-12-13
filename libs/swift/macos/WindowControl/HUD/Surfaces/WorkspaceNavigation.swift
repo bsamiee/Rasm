@@ -1,14 +1,14 @@
 internal import Algorithms
 internal import AppKit
-internal import Interface
-public import CoreGraphics
 public import Color
+public import CoreGraphics
+internal import Desktop
 internal import Effects
 internal import Foundation
+internal import Interface
 internal import OverlayLayout
 internal import SwiftUI
 internal import Tagged
-internal import Desktop
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -20,6 +20,17 @@ struct StripEdgePeek: Hashable, Sendable {
 }
 
 public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
+    public struct Defaults: Hashable, Codable, Sendable {
+        public static let standard = Self()
+
+        public var peekSize: CGFloat = 1
+        public var marginRatio: CGFloat = 0.08
+        public var hitOutset: CGFloat = 6
+        public var hdrBoost: Float = 0.15
+
+        public init() {}
+    }
+
     public var tabHeight: CGFloat?
     public var peekSize: CGFloat
     public var marginRatio: CGFloat
@@ -29,8 +40,8 @@ public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
     public var hdrBoost: Float
 
     public init(
-        tabHeight: CGFloat? = nil, peekSize: CGFloat = 1, marginRatio: CGFloat = 0.08, hitOutset: CGFloat = 6, indicatorColor: PerceptualColor? = nil, rimColor: PerceptualColor? = nil,
-        hdrBoost: Float = 0.15
+        tabHeight: CGFloat? = nil, peekSize: CGFloat = Defaults.standard.peekSize, marginRatio: CGFloat = Defaults.standard.marginRatio, hitOutset: CGFloat = Defaults.standard.hitOutset,
+        indicatorColor: PerceptualColor? = nil, rimColor: PerceptualColor? = nil, hdrBoost: Float = Defaults.standard.hdrBoost
     ) {
         self.tabHeight = tabHeight
         self.peekSize = peekSize
@@ -88,7 +99,7 @@ struct WorkspaceNavigation: Equatable, Sendable {
             let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> Tabs? in
                 let members = ids.compactMap { desktop.windows[$0] }
                 return switch (members.first, desktop.windows[owner], shown.frames[owner]) {
-                case let (first?, active?, region?) where members.count > 1: Tabs(id: .layout(first.id), active: active, members: members, region: region)
+                case (let first?, let active?, let region?) where members.count > 1: Tabs(id: .layout(first.id), active: active, members: members, region: region)
                 default: nil
                 }
             }
@@ -96,7 +107,7 @@ struct WorkspaceNavigation: Equatable, Sendable {
                 let members = group.windowIDs.compactMap { id in shown.floatingFrames[id].flatMap { _ in desktop.windows[id] } }
                 let active = members.first { $0.id == group.activeWindowID } ?? members.first
                 return switch (active, active.flatMap { shown.floatingFrames[$0.id] }) {
-                case let (active?, region?) where slot.surface == key.surface && members.count > 1: Tabs(id: .zone(slot), active: active, members: members, region: region)
+                case (let active?, let region?) where slot.surface == key.surface && members.count > 1: Tabs(id: .zone(slot), active: active, members: members, region: region)
                 default: nil
                 }
             }
@@ -105,15 +116,15 @@ struct WorkspaceNavigation: Equatable, Sendable {
                 ? []
                 : (tiled + zoned).sorted { lhs, rhs in
                     switch (lhs.id, rhs.id) {
-                    case let (.layout(left), .layout(right)): left < right
-                    case let (.zone(left), .zone(right)): left.zoneIndex < right.zoneIndex
+                    case (.layout(let left), .layout(let right)): left < right
+                    case (.zone(let left), .zone(let right)): left.zoneIndex < right.zoneIndex
                     case (.layout, .zone): true
                     case (.zone, .layout): false
                     }
                 }
             switch (peeks.isEmpty, tabs.isEmpty, workspaces.count) {
             case (true, true, ...1): return nil
-            default: break
+            default: ()
             }
         default: return nil
         }
@@ -296,14 +307,21 @@ struct WorkspaceNavigationView: View {
                         Capsule().fill(lit ? tint : theme.colors[.highlight]).frame(width: band.width, height: band.height).position(x: band.midX - hit.minX, y: band.midY - hit.minY)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).focused($focusedColumn, equals: peek.id).onMoveCommand { direction in
-                    RovingFocus.nearest(from: peek.id, direction: direction, in: hitTargets).map { focusedColumn = $0 }
+                    switch RovingFocus.nearest(from: peek.id, direction: direction, in: hitTargets) {
+                    case let target?: focusedColumn = target
+                    case nil: ()
+                    }
                 }.onHoverIntent { admitted in hovered = admitted ? peek.id : hovered == peek.id ? nil : hovered }.position(x: hit.midX, y: hit.midY).accessibilityLabel(
                     "Center off-screen column \(peek.item.index + 1)")
             }
             ForEach(tabs) { tab in
                 let group = tab.group
                 let items = group.members.map { window in OptionItem(id: window.id, title: "\(window.title.isEmpty ? window.appName : window.title)") }
-                let selection = Binding(get: { group.active.id }) { id in _ = group.members.first { $0.id == id }.map { member in send(.tabSelected(workspace: navigation.workspace, member: member)) }
+                let selection = Binding(get: { group.active.id }) { id in
+                    switch group.members.first(where: { $0.id == id }) {
+                    case let member?: send(.tabSelected(workspace: navigation.workspace, member: member))
+                    case nil: ()
+                    }
                 }
                 ViewThatFits(in: .horizontal) {
                     OptionControl("Windows", items: items, selection: .single(selection), presentation: .segmented).fixedSize(horizontal: true, vertical: false)

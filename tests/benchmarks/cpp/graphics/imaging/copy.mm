@@ -35,7 +35,7 @@ auto words_of(const Compute_harness& harness, std::size_t bytes, std::uint32_t f
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto copy(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto copy(benchmark::State& state) -> void {
     const auto bytes = static_cast<std::size_t>(state.range(0)) * mebibyte;
     run_case(state, [&](const Compute_harness& harness) {
         return joined(harness.buffer(NSUInteger{bytes}), words_of(harness, bytes, 0U), words_of(harness, bytes, 1U)).transform([&](const auto& held) {

@@ -37,7 +37,7 @@ auto network_of(std::uint32_t width) -> std::vector<std::array<std::uint32_t, 2>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto row_sort(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto row_sort(benchmark::State& state) -> void {
     const Extent extent = extent_of(state);
     const Extent padded{.width = std::bit_ceil(extent.width), .height = extent.height};
     const auto network = network_of(extent.width);

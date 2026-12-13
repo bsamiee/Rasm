@@ -1,18 +1,38 @@
 internal import AppKit
-internal import Interface
 public import Color
 public import CoreGraphics
+public import Desktop
 internal import Effects
-internal import QuartzCore
+internal import Interface
 internal import OverlayLayout
+internal import QuartzCore
 internal import SwiftUI
 internal import Tagged
-public import Desktop
 internal import WindowServer
+internal import os
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
+    // --- [DEFAULTS]
+
+    public struct Defaults: Hashable, Codable, Sendable {
+        public static let standard = Self()
+
+        public var thickness: CGFloat = 1
+        public var fadeDuration: CFTimeInterval = 0.14
+        public var hdrBoost: Float = 0.15
+        public var sheenWidth: Float = 0.2
+        public var animationSpeed: Float = 1
+        public var railWidth: Float = 3
+        public var haloThicknessMultiplier: CGFloat = 3
+        public var haloExtentMultiplier: CGFloat = 3
+        public var softRimThicknessMultiplier: CGFloat = 0.5
+        public var timeWrapSeconds: Double = 3_600
+
+        public init() {}
+    }
+
     // --- [STROKE]
 
     public var style: FocusBorderStyle
@@ -23,9 +43,9 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     public var primaryColor: PerceptualColor?
     public var secondaryColor: PerceptualColor?
     public var glowColor: PerceptualColor?
-    public var hdrBoost: Float = 0.15
-    public var sheenWidth: Float = 0.2
-    public var animationSpeed: Float = 1
+    public var hdrBoost = Defaults.standard.hdrBoost
+    public var sheenWidth = Defaults.standard.sheenWidth
+    public var animationSpeed = Defaults.standard.animationSpeed
     public var softRim = false
 
     var outset: CGFloat {
@@ -39,20 +59,20 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     var halo: CGFloat {
         switch (glowRadius, style) {
         case (let radius?, _): max(0, radius)
-        case (nil, .glow), (nil, .breathingGlow): thickness * 3
+        case (nil, .glow), (nil, .breathingGlow): thickness * Defaults.standard.haloThicknessMultiplier
         default: 0
         }
     }
 
-    fileprivate var rimRadius: CGFloat { softRim ? thickness * 0.5 : 0 }
+    fileprivate var rimRadius: CGFloat { softRim ? thickness * Defaults.standard.softRimThicknessMultiplier : 0 }
 
-    var margin: CGFloat { outset + max(halo, rimRadius) * 3 }
+    var margin: CGFloat { outset + max(halo, rimRadius) * Defaults.standard.haloExtentMultiplier }
 
     // --- [RAILS]
 
     public var tabbedRail = false
     public var stackedRail = false
-    public var railWidth: Float = 3
+    public var railWidth = Defaults.standard.railWidth
     public var railOffset: Float = 0
     public var railSpan: Float = 0
 
@@ -67,7 +87,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         case (0, true, .some):
             resolved.stackedRail = false
             resolved.railSpan = 1 - railOffset
-        default: break
+        default: ()
         }
         let start = min(max(railOffset, 0), 1)
         resolved.railSpan = max(0, min(railOffset + resolved.railSpan, 1) - start)
@@ -83,7 +103,10 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
 
     fileprivate var transition: SurfaceTransitionConfiguration { SurfaceTransitionConfiguration(openDuration: fadeDuration, closeDuration: fadeDuration, closedScale: 1, curve: .easeInOut) }
 
-    public init(style: FocusBorderStyle = .solid, alignment: FocusBorderAlignment = .outside, thickness: CGFloat = 1, glowRadius: CGFloat? = nil, fadeDuration: CFTimeInterval = 0.14) {
+    public init(
+        style: FocusBorderStyle = .solid, alignment: FocusBorderAlignment = .outside, thickness: CGFloat = Defaults.standard.thickness, glowRadius: CGFloat? = nil,
+        fadeDuration: CFTimeInterval = Defaults.standard.fadeDuration
+    ) {
         self.style = style
         self.alignment = alignment
         self.thickness = thickness
@@ -109,9 +132,10 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor final class FocusBorderOverlayController {
+    private let logger = Logger(subsystem: "WindowControl", category: "FocusBorder")
     private var configuration: FocusBorderConfiguration
     private let capabilities: Set<OverlayCapability>
-    private let makeShaderPanel: (SurfaceTransitionConfiguration) -> SurfacePanel<FocusBorderShaderView?>
+    private let makeShaderPanel: (SurfaceTransitionConfiguration, NSWindow.SharingType) -> SurfacePanel<FocusBorderShaderView?>
     private var panel: SurfacePanel<FocusBorderShaderView?>?
     private var surface: OverlaySurface?
     private var surfaceDisplay: DisplayFrame.ID?
@@ -128,8 +152,10 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         self.configuration = configuration
         self.configuration.clamp()
         self.capabilities = capabilities
-        self.makeShaderPanel = { transition in
-            SurfacePanel(profile: .hudOverlay(), transitionConfiguration: transition, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { FocusBorderShaderView?.none }
+        self.makeShaderPanel = { transition, sharingType in
+            SurfacePanel(profile: .hudOverlay(sharingType: sharingType), transitionConfiguration: transition, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) {
+                FocusBorderShaderView?.none
+            }
         }
         let workspace = NSWorkspace.shared
         appearanceObservers = [
@@ -147,10 +173,13 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         self.configuration = configuration
         self.configuration.clamp()
         switch self.configuration.fadeDuration {
-        case previousDuration: break
+        case previousDuration: ()
         default: panel.take()?.dismiss(animated: false)
         }
-        _ = try target.map { target throws(WindowServerError) in try show(target.window, on: target.connection, accent: target.accent) }
+        switch target {
+        case let current?: try show(current.window, on: current.connection, accent: current.accent)
+        case nil: ()
+        }
     }
 
     func show(_ window: WindowSnapshot, on connection: ServerConnection?, accent: PerceptualColor? = nil) throws(WindowServerError) {
@@ -171,7 +200,10 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
             surfaceDisplay = surface == nil ? nil : window.displayID
             let stroked = surface.map { surface in
                 Result { () throws(WindowServerError) in
-                    _ = (surface === previous ? nil : surface).map { $0.fade(to: 1, lasting: configuration.fadeDuration, from: 0) }
+                    switch surface === previous ? nil : surface {
+                    case let fresh?: fresh.fade(to: 1, lasting: configuration.fadeDuration, from: 0)
+                    case nil: ()
+                    }
                     stroke(surface, configuration: configuration, radii: radii, accent: tint)
                     let layers: [WindowTransactionOperation] = level.map { [.level(surface.windowID, $0)] } ?? []
                     try surface.commit(layers + [.order(surface.windowID, relativeTo: window.id.rawValue, placement: .above)])
@@ -201,33 +233,62 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         panel?.dismiss()
     }
 
-    private func refreshAppearance() { _ = target.map { current in try? show(current.window, on: current.connection, accent: current.accent) } }
+    private func refreshAppearance() {
+        switch target {
+        case let current?:
+            do throws(WindowServerError) { try show(current.window, on: current.connection, accent: current.accent) } catch {
+                logger.debug("Focus border appearance refresh skipped: \(String(describing: error), privacy: .public)")
+            }
+        case nil: ()
+        }
+    }
 
     private func present(
         _ border: FocusBorderShaderView, covering outline: CGRect, above windowID: CGWindowID, level: Int32?, screen: NSScreen?, on connection: ServerConnection?
     ) throws(WindowServerError) {
-        let panel = self.panel ?? makeShaderPanel(border.configuration.transition)
+        let sharingType: NSWindow.SharingType = configuration.ignoresScreenCapture ? .none : .readOnly
+        let panel = self.panel ?? makeShaderPanel(border.configuration.transition, sharingType)
         self.panel = panel
-        let profile = PanelProfile.hudOverlay(level: level.map { NSWindow.Level(rawValue: Int($0)) } ?? .floating)
-        _ = (profile != panel.profile ? profile : nil).map(panel.applyProfile)
+        let profile = PanelProfile.hudOverlay(level: level.map { NSWindow.Level(rawValue: Int($0)) } ?? .floating, sharingType: sharingType)
+        switch panel.profile {
+        case let current where current == profile: ()
+        default: panel.applyProfile(profile)
+        }
         panel.updateContent(border)
         panel.show(at: .frame(outline.applying(.quartzToAppKit)), size: outline.size, referenceScreen: screen)
-        _ = try panel.panelWindow.map { window throws(WindowServerError) in
-            window.sharingType = configuration.ignoresScreenCapture ? .none : .readOnly
-            switch (CGWindowID(exactly: window.windowNumber), windowID) {
-            case (let number?, 1...) where number != kCGNullWindowID:
-                window.order(.above, relativeTo: Int(windowID))
-                try connection?.setWindowCaptureIgnored(configuration.ignoresScreenCapture, for: number)
-            default: break
-            }
+        switch (panel.panelWindow.flatMap { CGWindowID(exactly: $0.windowNumber) }, windowID) {
+        case (let number?, 1...) where number != kCGNullWindowID:
+            panel.order(.above, relativeTo: Int(windowID))
+            try connection?.setWindowCaptureIgnored(configuration.ignoresScreenCapture, for: number)
+        default: ()
         }
     }
 
     // --- [LAYER]
 
     private func claimSurface(_ previous: OverlaySurface?, covering outline: CGRect, scale: CGFloat, on connection: ServerConnection?) -> OverlaySurface? {
-        let updated = (try? previous?.updateFrame(outline, backingScale: scale)) != nil ? previous : nil
-        return updated ?? (try? OverlaySurface(frame: outline, connectionID: connection?.sharedConnectionID, backingScale: scale, ignoreForScreenCapture: configuration.ignoresScreenCapture))
+        let updated: OverlaySurface? =
+            switch previous {
+            case let existing?:
+                switch Result(catching: { () throws(WindowServerError) in try existing.updateFrame(outline, backingScale: scale) }) {
+                case .success: existing
+                case .failure(let error):
+                    logger.debug("Focus border surface update failed: \(String(describing: error), privacy: .public)")
+                    return nil
+                }
+            case nil: nil
+            }
+        return updated
+            ?? {
+                switch Result(catching: { () throws(WindowServerError) in
+                    try OverlaySurface(frame: outline, connectionID: connection?.sharedConnectionID, backingScale: scale, ignoreForScreenCapture: configuration.ignoresScreenCapture)
+                }) {
+                case .success(let created): return created
+                case .failure(let error):
+                    logger.debug("Focus border surface creation failed: \(String(describing: error), privacy: .public)")
+                    return nil
+                }
+            }()
     }
 
     private func stroke(_ surface: OverlaySurface, configuration: FocusBorderConfiguration, radii: BezelRadii, accent: PerceptualColor?) {
@@ -267,7 +328,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
             outlineLayer.shadowOpacity = rimRadius > 0 ? 1 : 0
             switch outlineLayer.superlayer {
             case nil: surface.layer.addSublayer(outlineLayer)
-            default: break
+            case .some: ()
             }
         }
         CATransaction.commit()
@@ -335,8 +396,8 @@ struct FocusBorderShaderView: View {
             return [
                 .focusBorders(
                     FocusBorderPassInput(
-                        instances: rim + [border], time: Float(context.time.truncatingRemainder(dividingBy: 3_600)), hdrBoost: configuration.hdrBoost, railWidth: configuration.railWidth,
-                        sheenWidth: configuration.sheenWidth, style: configuration.style))
+                        instances: rim + [border], time: Float(context.time.truncatingRemainder(dividingBy: FocusBorderConfiguration.Defaults.standard.timeWrapSeconds)),
+                        hdrBoost: configuration.hdrBoost, railWidth: configuration.railWidth, sheenWidth: configuration.sheenWidth, style: configuration.style))
             ]
         }
     }

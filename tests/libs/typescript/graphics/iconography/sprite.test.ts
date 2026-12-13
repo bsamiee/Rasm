@@ -20,7 +20,7 @@ it.layer(BASE_LAYER)('SpriteSheet', (suite) => {
         Effect.gen(function* () {
             const [red, blue] = yield* Effect.all([
                 Master.parse(
-                    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24" overflow="visible"><defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs><title id="label">Red</title><desc id="details">Details</desc><rect width="24" height="24" aria-labelledby="label details" fill="url(#g)"/><use xlink:href="#g"/></svg>',
+                    String.raw`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24" overflow="visible"><defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs><title id="label">Red</title><desc id="details">Details</desc><rect width="24" height="24" aria-labelledby="label details" fill="url( '#\67' ) red"/><use xlink:href="#g"/></svg>`,
                 ),
                 Master.parse('<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:defs><svg:linearGradient id="g"><svg:stop stop-color="blue"/></svg:linearGradient></svg:defs><svg:rect width="20" height="20" fill="url(#g)"/></svg:svg>'),
             ]);
@@ -42,7 +42,7 @@ it.layer(BASE_LAYER)('SpriteSheet', (suite) => {
             assert.isTrue(root.children.includes(defs));
             assert.strictEqual(symRed.attributes['overflow'], 'visible');
             assert.deepStrictEqual([symRed.attributes['viewBox'], symBlue.attributes['viewBox']], ['0 0 24 24', '0 0 20 20']);
-            assert.strictEqual(redRect.attributes['fill'], `url(#${redGradient.attributes['id']})`);
+            assert.strictEqual(redRect.attributes['fill'], `url(#${redGradient.attributes['id']}) red`);
             assert.strictEqual(blueRect.attributes['fill'], `url(#${blueGradient.attributes['id']})`);
             assert.strictEqual(blueRect.name, 'rect');
             assert.deepStrictEqual(
@@ -55,15 +55,16 @@ it.layer(BASE_LAYER)('SpriteSheet', (suite) => {
 
     suite.effect('rewrites animation timing references in a semicolon-separated list while preserving numerical offsets', () =>
         Effect.gen(function* () {
-            const master = yield* Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect id="anim2" width="16" height="16"><animate attributeName="opacity" begin="anim2.click+0.1s; 3.5s; indefinite" end="anim2.end"/></rect></svg>');
+            const master = yield* Master.parse(String.raw`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect id="anim;2.part" width="16" height="16"><animate attributeName="opacity" begin="anim\;2\.part.click+0.1s; 3.5s; indefinite" end="anim\;2\.part.end"/></rect></svg>`);
             const sprite = yield* SpriteSheet.build({ mark: master });
             const nodes = Master.descendants(yield* Master.parseSvgRoot(sprite.svg, 'sprite'));
             const rect = Option.getOrThrow(Option.fromUndefinedOr(nodes.find(({ localName }) => localName === 'rect')));
             const animation = Option.getOrThrow(Option.fromUndefinedOr(nodes.find(({ localName }) => localName === 'animate')));
             const id = Option.getOrThrow(Option.fromUndefinedOr(rect.attributes['id']));
-            assert.notStrictEqual(id, 'anim2');
-            assert.strictEqual(animation.attributes['begin'], `${id}.click+0.1s; 3.5s; indefinite`);
-            assert.strictEqual(animation.attributes['end'], `${id}.end`);
+            assert.match(id, /^.+anim;2\.part$/u);
+            const eventSource = String.raw`${id.slice(0, -'anim;2.part'.length)}anim\;2\.part`;
+            assert.strictEqual(animation.attributes['begin'], `${eventSource}.click+0.1s; 3.5s; indefinite`);
+            assert.strictEqual(animation.attributes['end'], `${eventSource}.end`);
         }),
     );
 

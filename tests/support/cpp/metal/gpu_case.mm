@@ -145,8 +145,8 @@ auto Gpu_case::measure(benchmark::State& state) -> void {
                                                                                            : std::expected<double, std::string>{std::unexpect, "GPU interval is shorter than one timestamp tick"};
                                            });
     if (!warmed) {
-        const auto failure = pending_ ? drain().transform_error([&](const std::string& error) {
-            return std::format("{}; waiting for the pending GPU commit also failed: {}", warmed.error(), error);
+        const auto failure = pending_ ? drain().transform_error([&warmed](const std::string& error) {
+            return std::format("{} (waiting for the pending GPU commit also failed with {})", warmed.error(), error);
         }).error_or(warmed.error())
                                       : warmed.error();
         state.SkipWithError(failure);

@@ -35,7 +35,7 @@ constexpr std::array<float, 18> scharr_gradients{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto kuwahara_quadrants(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto kuwahara_quadrants(benchmark::State& state) -> void {
     const Extent extent = extent_of(state);
     run_case(state, [&](const Compute_harness& harness) {
         return joined(uploaded(harness, std::array{Kuwahara_quadrants_parameters{.reach = quadrant_reach}}),
@@ -64,7 +64,7 @@ constexpr std::array<float, 18> scharr_gradients{
     });
 }
 
-[[gnu::noinline, gnu::aligned(128)]] auto kuwahara_sectors(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto kuwahara_sectors(benchmark::State& state) -> void {
     const Extent extent = extent_of(state);
     run_case(state, [&](const Compute_harness& harness) {
         return joined(uploaded(harness, std::array{sector_settings}),

@@ -177,17 +177,17 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case (false, false): ()
         default: managedPanels.allObjects.forEach { $0.refreshGlass() }
         }
-        switch previous.radial == next.radial {
-        case true: ()
-        case false: radial.configure(next.radial)
+        switch previous.radial {
+        case let prior where prior == next.radial: ()
+        default: radial.configure(next.radial)
         }
-        switch previous.zones == next.zones {
-        case true: ()
-        case false: zonePreview.configuration = next.zones
+        switch previous.zones {
+        case let prior where prior == next.zones: ()
+        default: zonePreview.configuration = next.zones
         }
-        switch previous.focusBorder == next.focusBorder {
-        case true: ()
-        case false:
+        switch previous.focusBorder {
+        case let prior where prior == next.focusBorder: ()
+        default:
             do throws(WindowServerError) { try focusBorder.configure(next.focusBorder) } catch { logger.error("\(String(describing: error), privacy: .public)") }
         }
     }

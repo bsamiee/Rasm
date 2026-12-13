@@ -4,8 +4,8 @@
 #error "Imaging benchmarks compile with -fobjc-arc"
 #endif
 
-#include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
+#include <benchmark/statistics.h>
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -40,7 +39,6 @@ enum class Content : std::uint8_t {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 inline constexpr std::uint32_t imaging_seed = 0x1A6E'2026U;
-inline constexpr std::array<std::array<std::int64_t, 2>, 3> resolutions{{{512, 512}, {1920, 1080}, {3840, 2160}}};
 inline constexpr MTLTextureUsage sampled_usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
 inline constexpr MTLSize tile_group{.width = 32U, .height = 8U, .depth = 1U};
 inline constexpr std::size_t texel_bytes = 4U * sizeof(float);
@@ -111,9 +109,5 @@ auto run_case(benchmark::State& state, std::invocable<const test::metal::Compute
         state.SkipWithError(measured.error());
     }
 }
-
-auto sized(benchmark::Benchmark* registered) -> benchmark::Benchmark*;
-
-auto swept(benchmark::Benchmark* registered, const std::string& parameter, std::span<const std::array<std::int64_t, 2>> sizes, std::span<const std::int64_t> values) -> benchmark::Benchmark*;
 
 }

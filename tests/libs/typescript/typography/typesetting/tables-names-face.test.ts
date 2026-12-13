@@ -288,13 +288,13 @@ describe('@rasm/typography binary tables, names, Face, Variations, Paint, FontSt
                 const unmapped = yield* Effect.flip(FontFallback.of(inter, probe, { language: 'en', text: 'xyz', size: 16 }));
                 assert.strictEqual(unmapped.reason._tag, 'Unmapped');
 
-                const decodedSets = yield* CharacterSets.decode('Latin\tMissing\nU+0041\tU+10FFFD\n0x42\t\n');
+                const decodedSets = yield* CharacterSets.decode('Latin\tMissing\nU+0041\tU+10FFFD\n0x42 U+0041 \t\n');
                 const { covered, missing } = decodedSets.coverage(probe);
                 const coveredLatin = covered.sets['Latin'];
                 const missingSet = missing.sets['Missing'];
                 assert.isDefined(coveredLatin);
                 assert.isDefined(missingSet);
-                assert.deepStrictEqual([...coveredLatin], ['A', 'B']);
+                assert.deepStrictEqual([...coveredLatin], ['A', 'BA']);
                 assert.deepStrictEqual([...missingSet], ['\u{10FFFD}']);
 
                 const exemplars = yield* CharacterSets.exemplars('en');

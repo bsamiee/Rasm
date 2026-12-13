@@ -12,7 +12,10 @@ set(library "${CMAKE_CURRENT_BINARY_DIR}/imaging.metallib")
 rasm_test_metallib(rasm-imaging-shaders-bench-metallib "${library}" SOURCES ${kernels} INCLUDE_TARGETS rasm-imaging-shaders)
 
 add_executable(rasm-imaging-shaders-bench main.mm bloom.mm bokeh.mm convolution.mm copy.mm images.mm kuwahara.mm sorting.mm statistics.mm)
-target_sources(rasm-imaging-shaders-bench PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}" FILES "${library}")
+target_sources(
+    rasm-imaging-shaders-bench
+    PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}" FILES "${library}"
+)
 target_compile_definitions(rasm-imaging-shaders-bench PRIVATE "RASM_IMAGING_METALLIB=\"${library}\"")
 target_link_libraries(rasm-imaging-shaders-bench PRIVATE rasm-imaging-shaders rasm-bench rasm-bench-metal)
 add_dependencies(rasm-imaging-shaders-bench rasm-imaging-shaders-bench-metallib)

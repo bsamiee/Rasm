@@ -1,14 +1,29 @@
 internal import Algorithms
-internal import Interface
 internal import CoreGraphics
+internal import Desktop
 internal import Foundation
 internal import IdentifiedCollections
+internal import Interface
 internal import SwiftUI
 internal import Tagged
-internal import Desktop
 internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct ZoneEditorMetrics: Equatable, Sendable {
+    static let standard = Self()
+
+    var duplicateOffset: CGFloat = 24
+    var minimumZoneSize = CGSize(width: 48, height: 48)
+    var spacingRange: ClosedRange<Double> = 0...48
+    var spacingStep: Double = 2
+    var sensitivityRange: ClosedRange<Double> = 0...60
+    var sensitivityStep: Double = 2
+    var selectedBorderWidthMultiplier: CGFloat = 2
+    var maxVisibleCandidateRows = 4
+    var maxVisibleArgumentRows = 3
+    var argumentLineLimit: ClosedRange<Int> = 1...3
+}
 
 enum ZoneEditorMode: Equatable, Sendable {
     case grid(GridZoneModel)
@@ -66,8 +81,9 @@ struct ZoneEditorModel: Equatable, Sendable {
     var quickHotkey: Int?
     var overlappingAlgorithm: OverlappingZonesAlgorithm
     var selection: Set<Int>
+    var metrics = ZoneEditorMetrics.standard
 
-    init(layout: ZoneLayout, referenceSize: CGSize, selection: Set<Int> = []) {
+    init(layout: ZoneLayout, referenceSize: CGSize, selection: Set<Int> = [], metrics: ZoneEditorMetrics = .standard) {
         let reference = referenceSize.isPositiveFinite ? referenceSize : CGSize(width: 1, height: 1)
         let resolved: (mode: ZoneEditorMode, referenceSize: CGSize) =
             switch layout.kind {
@@ -83,7 +99,7 @@ struct ZoneEditorModel: Equatable, Sendable {
         (id, self.referenceSize, name, mode, showSpacing, spacing, sensitivityRadius) = (
             layout.id, resolved.referenceSize, layout.name, resolved.mode, layout.showSpacing, layout.spacing, layout.sensitivityRadius
         )
-        (quickHotkey, overlappingAlgorithm, self.selection) = (layout.quickHotkey, layout.overlappingAlgorithm, selection)
+        (quickHotkey, overlappingAlgorithm, self.selection, self.metrics) = (layout.quickHotkey, layout.overlappingAlgorithm, selection, metrics)
     }
 
     var layout: ZoneLayout {
@@ -98,15 +114,18 @@ struct ZoneEditorModel: Equatable, Sendable {
 
     func applying(_ edit: ZoneEdit) -> Self {
         var next = self
+        let offset = metrics.duplicateOffset
+        let minimumSize = metrics.minimumZoneSize
         next.mode =
             switch (edit, mode) {
             case (.split(let zone, let axis), .grid(let grid)): .grid(grid.splittingCell(zone, along: axis, fraction: 0.5))
             case (.merge(let zones), .grid(let grid)): .grid(grid.mergingZones(zones))
             case (.moveDivider(let divider, let axis, let position), .grid(let grid)): .grid(grid.movingDivider(along: axis, dividerIndex: divider, normalizedPosition: position))
-            case (.add(let rect), .canvas(let canvas)): canvas.holding(canvas.zones + [canvas.fitting(rect)])
+            case (.add(let rect), .canvas(let canvas)): canvas.holding(canvas.zones + [canvas.fitting(rect, minimumSize: minimumSize)])
             case (.reshape(let zone, let rect), .canvas(let canvas)) where canvas.zones.indices.contains(zone):
-                canvas.holding(canvas.zones.prefix(zone) + [canvas.fitting(rect)] + canvas.zones.dropFirst(zone + 1))
-            case (.duplicate(let zone), .canvas(let canvas)) where canvas.zones.indices.contains(zone): canvas.holding(canvas.zones + [canvas.fitting(canvas.zones[zone].offsetBy(dx: 24, dy: 24))])
+                canvas.holding(canvas.zones.prefix(zone) + [canvas.fitting(rect, minimumSize: minimumSize)] + canvas.zones.dropFirst(zone + 1))
+            case (.duplicate(let zone), .canvas(let canvas)) where canvas.zones.indices.contains(zone):
+                canvas.holding(canvas.zones + [canvas.fitting(canvas.zones[zone].offsetBy(dx: offset, dy: offset), minimumSize: minimumSize)])
             case (.remove(let zone), .canvas(let canvas)) where canvas.zones.count > 1 && canvas.zones.indices.contains(zone):
                 canvas.holding(canvas.zones.prefix(zone) + canvas.zones.dropFirst(zone + 1))
             case (.convert(to: .canvas), .grid(let grid)):
@@ -245,11 +264,11 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CanvasZoneModel {
-    fileprivate static let editorMinimum = CGSize(width: 48, height: 48)
-
     fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
 
-    fileprivate func fitting(_ rect: CGRect) -> CGRect { DisplayFrame.clampedRect(rect, to: CGRect(origin: .zero, size: referenceSize), minSize: Self.editorMinimum) }
+    fileprivate func fitting(_ rect: CGRect, minimumSize: CGSize = ZoneEditorMetrics.standard.minimumZoneSize) -> CGRect {
+        DisplayFrame.clampedRect(rect, to: CGRect(origin: .zero, size: referenceSize), minSize: minimumSize)
+    }
 }
 
 extension GridZoneModel {
@@ -304,6 +323,7 @@ struct ZoneLayoutEditorView: View {
     init(model: Binding<ZoneEditorModel>) { _model = model }
 
     var body: some View {
+        let metrics = model.metrics
         let reference = CGRect(origin: .zero, size: model.referenceSize)
         let zones = model.layout.resolvedZoneRects(in: reference)
         let outline = theme.surfaceShape(.panel)
@@ -335,11 +355,11 @@ struct ZoneLayoutEditorView: View {
             Grid(alignment: .leading, horizontalSpacing: theme.spacing.item, verticalSpacing: theme.spacing.item) {
                 GridRow {
                     Toggle("Spacing", isOn: $model.showSpacing)
-                    Slider(value: $model.spacing, in: 0...48, step: 2) { Text("Spacing") }
+                    Slider(value: $model.spacing, in: metrics.spacingRange, step: metrics.spacingStep) { Text("Spacing") }
                 }
                 GridRow {
                     Picker("Overlap", selection: $model.overlappingAlgorithm) { ForEach(OverlappingZonesAlgorithm.allCases, id: \.self) { algorithm in Text(algorithm.title).tag(algorithm) } }
-                    Slider(value: $model.sensitivityRadius, in: 0...60, step: 2) { Text("Sensitivity") }
+                    Slider(value: $model.sensitivityRadius, in: metrics.sensitivityRange, step: metrics.sensitivityStep) { Text("Sensitivity") }
                 }
                 GridRow {
                     Picker("Hotkey", selection: $model.quickHotkey) {
@@ -352,6 +372,7 @@ struct ZoneLayoutEditorView: View {
     }
 
     @ViewBuilder private func geometryControls(size: CGSize, reference: CGRect) -> some View {
+        let minimumSize = model.metrics.minimumZoneSize
         switch (model.mode, size.isPositiveFinite) {
         case (.grid(let grid), true):
             ForEach([LayoutAxis.horizontal, .vertical], id: \.self) { axis in
@@ -367,7 +388,7 @@ struct ZoneLayoutEditorView: View {
             }
         case (.canvas(let canvas), true):
             if model.selection.count == 1, let zone = model.selection.first, canvas.zones.indices.contains(zone) {
-                let frame = canvas.fitting(canvas.zones[zone])
+                let frame = canvas.fitting(canvas.zones[zone], minimumSize: minimumSize)
                 let scale = CGSize(width: size.width / reference.width, height: size.height / reference.height)
                 ZoneGeometryHandle(
                     kind: .move, space: canvasSpace, title: Text("Move zone \(zone + 1)"),
@@ -378,8 +399,8 @@ struct ZoneLayoutEditorView: View {
                     kind: .resize, space: canvasSpace, title: Text("Resize zone \(zone + 1)"),
                     value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high")
                 ) { translation in
-                    let width = min(max(CanvasZoneModel.editorMinimum.width, frame.width + translation.width / scale.width), reference.maxX - frame.minX)
-                    let height = min(max(CanvasZoneModel.editorMinimum.height, frame.height + translation.height / scale.height), reference.maxY - frame.minY)
+                    let width = min(max(minimumSize.width, frame.width + translation.width / scale.width), reference.maxX - frame.minX)
+                    let height = min(max(minimumSize.height, frame.height + translation.height / scale.height), reference.maxY - frame.minY)
                     apply(.reshape(zone, to: CGRect(origin: frame.origin, size: CGSize(width: width, height: height))))
                 }.position(x: frame.maxX * scale.width, y: frame.maxY * scale.height)
             }
@@ -413,7 +434,7 @@ struct ZoneLayoutEditorView: View {
             tile.stroke(halo, style: pattern).padding(pixelLength / 2 - reach)
         }.allowsHitTesting(false)
         let label = text.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().background(fill, in: tile).hairlineBorder(
-            selected ? theme.colors.accent : theme.colors.border, in: tile, widthMultiplier: selected ? 2 : 1
+            selected ? theme.colors.accent : theme.colors.border, in: tile, widthMultiplier: selected ? model.metrics.selectedBorderWidthMultiplier : 1
         ).background { sensitivity }
         let control = label.contentShape([.interaction, .focusEffect], tile).onTapGesture(count: 2) { apply(primary) }.onTapGesture { apply(toggle) }.accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton).focusable(interactions: .activate)
@@ -467,15 +488,21 @@ private struct ZoneGeometryHandle: View {
                 case .active:
                     let perform = started ?? adjust
                     started = perform
-                    transition.sample.map { perform($0.translation) }
+                    switch transition.sample {
+                    case let sample?: perform(sample.translation)
+                    case nil: ()
+                    }
                 case .ended:
                     let perform = started ?? adjust
                     started = nil
-                    transition.sample.map { perform($0.translation) }
+                    switch transition.sample {
+                    case let sample?: perform(sample.translation)
+                    case nil: ()
+                    }
                 case .cancelled:
                     started?(.zero)
                     started = nil
-                case .idle, .pending: break
+                case .idle, .pending: ()
                 }
             }.focusable(interactions: .edit).focused($focused).focusEffectDisabled().focusVisibleRing(isFocused: focused, in: Circle()).onKeyPress(keys: Set(traits.directions.map(\.editorKey))) {
                 press in
@@ -516,6 +543,7 @@ extension DisplayDirection {
 struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
     @Binding var model: DesktopCaptureEditorModel<WindowID>
+    var metrics = ZoneEditorMetrics.standard
 
     var body: some View {
         let rowHeight = Typography.Role.body.defaultPointSize + theme.spacing.lg
@@ -532,14 +560,14 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                     Text(candidate.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
                     Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)") }.formatted()).font(.caption2.monospacedDigit())
                 }.tag(candidate.id)
-            }.frame(minHeight: rowHeight, idealHeight: rowHeight * CGFloat(min(4, max(1, model.candidates.count))))
+            }.frame(minHeight: rowHeight, idealHeight: rowHeight * CGFloat(min(metrics.maxVisibleCandidateRows, max(1, model.candidates.count))))
             if let selected = model.candidates.first(where: { $0.id == model.selectedID }) {
                 WorkspaceLaunchTargetEditor(
                     draft: Binding {
                         model.launchDrafts[selected.id] ?? WorkspaceLaunchDraft(selected.launchTarget, defaultBundleID: selected.bundleID)
                     } set: { authored in
                         model.launchDrafts[selected.id] = authored
-                    }
+                    }, metrics: metrics
                 ).id(selected.id)
             }
         }.padding(theme.spacing.contentPadding)
@@ -561,6 +589,7 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
 private struct WorkspaceLaunchTargetEditor: View {
     @Environment(\.theme) private var theme
     @Binding var draft: WorkspaceLaunchDraft
+    let metrics: ZoneEditorMetrics
     @State private var isChoosingFile = false
     @State private var fileError: String?
 
@@ -584,7 +613,7 @@ private struct WorkspaceLaunchTargetEditor: View {
                                         } set: { value in
                                             draft.arguments[id: argument.id]?.value = value
                                         }
-                                        TextField("Argument \(index + 1)", text: value, axis: .vertical).textFieldStyle(.bordered).lineLimit(1...3)
+                                        TextField("Argument \(index + 1)", text: value, axis: .vertical).textFieldStyle(.bordered).lineLimit(metrics.argumentLineLimit)
                                         Button(role: .destructive) {
                                             draft.arguments.remove(id: argument.id)
                                         } label: {
@@ -593,7 +622,7 @@ private struct WorkspaceLaunchTargetEditor: View {
                                     }
                                 }
                             }
-                        }.frame(idealHeight: CGFloat(min(draft.arguments.count, 3)) * (Typography.Role.body.defaultPointSize + theme.spacing.lg))
+                        }.frame(idealHeight: CGFloat(min(draft.arguments.count, metrics.maxVisibleArgumentRows)) * (Typography.Role.body.defaultPointSize + theme.spacing.lg))
                     }
                     Button("Add Argument", systemImage: "plus") { draft.addArgument() }
                 }

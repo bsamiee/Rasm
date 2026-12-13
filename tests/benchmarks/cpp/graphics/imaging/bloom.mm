@@ -41,7 +41,7 @@ auto planes_of(const Compute_harness& harness, std::span<const Extent> extents) 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto bloom(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto bloom(benchmark::State& state) -> void {
     const Extent extent = extent_of(state);
     const auto extents = extents_of(extent, static_cast<std::size_t>(state.range(2)));
     const std::size_t levels = extents.size();

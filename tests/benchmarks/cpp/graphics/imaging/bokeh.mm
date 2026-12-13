@@ -34,7 +34,7 @@ auto radii_of(const Compute_harness& harness, Extent extent, float radius) -> st
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto bokeh_gather(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto bokeh_gather(benchmark::State& state) -> void {
     const Extent extent = extent_of(state);
     const auto radius = static_cast<float>(state.range(2));
     run_case(state, [&](const Compute_harness& harness) {

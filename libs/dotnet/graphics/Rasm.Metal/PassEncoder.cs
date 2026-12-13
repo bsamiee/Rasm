@@ -875,9 +875,7 @@ internal sealed class CommandScope {
         }
     }
 
-    /// <summary>
-    /// Uses the individual Metal bindings.
-    /// </summary>
+    /// <summary>Uses the individual Metal bindings.</summary>
     /// <param name="name">Pass name that labels the encoder.</param>
     /// <param name="pipeline">Compute pipeline every piece dispatches.</param>
     /// <param name="pieces">Bound arguments, grid, threadgroup size, and work units of each dispatch.</param>

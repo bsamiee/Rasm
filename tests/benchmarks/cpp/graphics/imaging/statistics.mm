@@ -30,7 +30,7 @@ constexpr std::size_t histogram_planes = 4U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto histogram(benchmark::State& state, Content content) -> void {
+[[gnu::aligned(128)]] auto histogram(benchmark::State& state, Content content) -> void {
     const Extent extent = extent_of(state);
     run_case(state, [&](const Compute_harness& harness) {
         return joined(uploaded(harness, std::array{Histogram_parameters{.luminance = rec709_luminance, .bins_per_stop = bins_per_stop, .bins = histogram_bins}}),
@@ -56,7 +56,7 @@ constexpr std::size_t histogram_planes = 4U;
     });
 }
 
-[[gnu::noinline, gnu::aligned(128)]] auto luminance_samples(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto luminance_samples(benchmark::State& state) -> void {
     const Extent extent = extent_of(state);
     run_case(state, [&](const Compute_harness& harness) {
         const Luminance_samples parameters{

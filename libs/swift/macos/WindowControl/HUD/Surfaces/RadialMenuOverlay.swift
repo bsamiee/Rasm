@@ -1,12 +1,12 @@
 internal import AppKit
-internal import Interface
 public import CoreGraphics
+internal import Desktop
 internal import Effects
 internal import Foundation
-internal import QuartzCore
+internal import Interface
 internal import OverlayLayout
+internal import QuartzCore
 internal import SwiftUI
-internal import Desktop
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -19,6 +19,25 @@ public struct RadialMenuSlotDescriptor: Codable, Hashable, Sendable {
 }
 
 public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
+    // --- [DEFAULTS]
+
+    public struct Defaults: Hashable, Codable, Sendable {
+        public static let standard = Self()
+
+        public var cornerRadius: CGFloat = 40
+        public var thickness: CGFloat = 22
+        public var rimIntensity: Float = 0.45
+        public var rippleAmplitude: Float = 0.35
+        public var hdrBoost: Float = 0.15
+        public var entryScale: Float = 0.84
+        public var segmentCount: UInt32 = 48
+        public var minimumSegments: UInt32 = 3
+        public var glyphScaleRatio: CGFloat = 0.8
+        public var timeWrapSeconds: Double = 3_600
+
+        public init() {}
+    }
+
     // --- [STYLE]
 
     public var size: CGSize
@@ -36,8 +55,10 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     public var isHidden: Bool?
 
     public init(
-        size: CGSize = .zero, cornerRadius: CGFloat = 40, thickness: CGFloat = 22, borderWidth: CGFloat? = nil, rimIntensity: Float = 0.45, rippleAmplitude: Float = 0.35, hdrBoost: Float = 0.15,
-        entryScale: Float = 0.84, segmentCount: UInt32 = 48, fillRing: Bool = false, slots: [Int: RadialMenuSlotDescriptor] = [:], center: RadialMenuSlotDescriptor? = nil, isHidden: Bool? = nil
+        size: CGSize = .zero, cornerRadius: CGFloat = Defaults.standard.cornerRadius, thickness: CGFloat = Defaults.standard.thickness, borderWidth: CGFloat? = nil,
+        rimIntensity: Float = Defaults.standard.rimIntensity, rippleAmplitude: Float = Defaults.standard.rippleAmplitude, hdrBoost: Float = Defaults.standard.hdrBoost,
+        entryScale: Float = Defaults.standard.entryScale, segmentCount: UInt32 = Defaults.standard.segmentCount, fillRing: Bool = false, slots: [Int: RadialMenuSlotDescriptor] = [:],
+        center: RadialMenuSlotDescriptor? = nil, isHidden: Bool? = nil
     ) {
         self.size = size
         self.cornerRadius = cornerRadius
@@ -61,7 +82,8 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
             size: size.isPositiveFinite ? size : .zero, cornerRadius: cornerRadius.isFinite ? max(0, cornerRadius) : 0, thickness: thickness.isFinite ? max(0, thickness) : 0,
             borderWidth: borderWidth.flatMap { $0.isFinite ? max(0, $0) : nil }, rimIntensity: rimIntensity.isFinite ? max(0, rimIntensity) : 0,
             rippleAmplitude: rippleAmplitude.isFinite ? max(0, rippleAmplitude) : 0, hdrBoost: hdrBoost.isFinite ? max(0, hdrBoost) : 0,
-            entryScale: entryScale.isFinite ? min(max(entryScale, 0), 1) : 1, segmentCount: max(3, segmentCount), fillRing: fillRing, slots: slots, center: center, isHidden: isHidden)
+            entryScale: entryScale.isFinite ? min(max(entryScale, 0), 1) : 1, segmentCount: max(Defaults.standard.minimumSegments, segmentCount), fillRing: fillRing, slots: slots, center: center,
+            isHidden: isHidden)
     }
 
     func canvasSize(for metrics: RadialMetrics, pixelScale: CGFloat) -> CGSize {
@@ -133,7 +155,7 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
             let diameter = metrics.commitRadius * 2
             let profile = PanelProfile.hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(configuration.cornerRadius), interactive: canAdvance)
             switch panel.profile {
-            case profile: break
+            case let current where current == profile: ()
             default: panel.applyProfile(profile)
             }
             panel.setHitRegion { point, bounds in canAdvance && hypot(point.x - bounds.midX, point.y - bounds.midY) <= diameter / 2 }
@@ -152,8 +174,8 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private extension WindowCommand {
-    var radialTitle: String {
+extension WindowCommand {
+    fileprivate var radialTitle: String {
         switch self {
         case .custom(let name, _): name
         case .cycle: String(localized: "Cycle Window Placement")
@@ -229,7 +251,7 @@ extension RadialState {
             entry == nil ? .reduceMotion : [], context.reduceTransparency ? .reduceTransparency : [], hasSelection && currentSlot != nil ? .hasSelection : [], configuration.fillRing ? .fillRing : [],
             hasSelection && currentSlot == nil ? .centerSelected : []
         ]
-        let perimeter = max(3, Double(outer) * Double(viewport.pixelScale) * (2 * .pi)).rounded(.up)
+        let perimeter = max(Double(RadialMenuConfiguration.Defaults.standard.minimumSegments), Double(outer) * Double(viewport.pixelScale) * (2 * .pi)).rounded(.up)
         let segments = UInt32(exactly: perimeter).map { count in min(configuration.segmentCount, count) } ?? configuration.segmentCount
         let border = configuration.borderWidth.map(Float.init) ?? context.theme.hairlineWidth
         return RadialMenuUniforms(
@@ -300,7 +322,7 @@ struct RadialMenuOverlayView: View {
                     .radialMenu(
                         state.uniforms(
                             metrics: metrics, selected: selected, configuration: configuration, viewport: viewport, context: context, entry: entry,
-                            time: Float(context.time.truncatingRemainder(dividingBy: 3_600))))
+                            time: Float(context.time.truncatingRemainder(dividingBy: RadialMenuConfiguration.Defaults.standard.timeWrapSeconds))))
                 ]
             }.allowsHitTesting(false).accessibilityHidden(true)
             switch onTap {
@@ -314,11 +336,12 @@ struct RadialMenuOverlayView: View {
 
     @ViewBuilder private var glyph: some View {
         let scale = min(theme.spacing.xl, metrics.outerRadius * 2)
+        let ratio = RadialMenuConfiguration.Defaults.standard.glyphScaleRatio
         let centered = selected && state.currentSlot == nil
         Group {
             switch icon {
             case .symbol(let name):
-                Image(systemName: name).font(.system(size: scale * 0.8, weight: .semibold)).contentTransition(.symbolEffect(.replace)).symbolEffect(
+                Image(systemName: name).font(.system(size: scale * ratio, weight: .semibold)).contentTransition(.symbolEffect(.replace)).symbolEffect(
                     .drawOn, isActive: centered && motionPolicy.permitsSpatialMotion
                 ).accessibilityLabel(Text(title))
             case .region(let region):
@@ -330,7 +353,7 @@ struct RadialMenuOverlayView: View {
                         x: bounds.minX + region.minX * bounds.width, y: bounds.minY + region.minY * bounds.height, width: region.width * bounds.width, height: region.height * bounds.height)
                     context.fill(Path { $0.addRect(rect.intersection(bounds)) }, with: .foreground)
                     context.stroke(outline, with: .foreground, lineWidth: stroke)
-                }.frame(width: scale, height: scale * 0.8)
+                }.frame(width: scale, height: scale * ratio)
             }
         }.foregroundStyle(theme.colors.primary)
     }

@@ -1,15 +1,15 @@
-internal import simd
 internal import Algorithms
-internal import AsyncAlgorithms
 internal import AppKit
+internal import AsyncAlgorithms
 internal import CoreGraphics
+internal import Desktop
 internal import Effects
-@unsafe @preconcurrency internal import Metal
 internal import Interface
+@unsafe @preconcurrency internal import Metal
 internal import OverlayLayout
 internal import SwiftUI
-internal import Desktop
 internal import WindowServer
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -116,7 +116,12 @@ struct ProxyAnimationItem: Identifiable, Equatable {
                             let image = try await capture.captureWindow(item.id, region: bounds, longestSide: maximumSide, catalog: catalog, ownerPID: item.ownerPID)
                             return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
                         }
-                        return (item.id, (try? texture.get()).flatMap { sample in sample.device === device ? sample : nil })
+                        let matched: (any MTLTexture)? =
+                            switch texture {
+                            case .success(let sample?) where sample.device === device: sample
+                            case .success, .failure: nil
+                            }
+                        return (item.id, matched)
                     }
                 }
                 return await Dictionary(uniqueKeysWithValues: group).compactMapValues(\.self)
@@ -140,13 +145,16 @@ struct ProxyAnimationItem: Identifiable, Equatable {
             (server, operations) = (connection, items.flatMap { item in replaced.contains(item.id) ? [.transform(item.id, .identity), .alpha(item.id, 0)] : item.operations })
         case .metalProxyShader: (server, operations) = (nil, [])
         }
-        _ = try (operations.isEmpty ? nil : server).map { connection throws(WindowServerError) in try connection.performTransaction(operations) }
+        switch (operations.isEmpty, server) {
+        case (false, let connection?): try connection.performTransaction(operations)
+        case (true, _), (false, nil): ()
+        }
         switch (overlay, renderable.isEmpty, strategy) {
         case (let panel?, false, _), (let panel?, true, .metalProxyShader):
             let present: @MainActor @Sendable () -> Void = { [weak self] in self?.proxyPresented = true }
             panel.updateContent(ProxyAnimatorOverlayView(items: renderable, canvas: canvas, style: style, onPresentation: proxyPresented ? nil : present))
             panel.show(at: .frame(canvas))
-        default: break
+        default: ()
         }
     }
 
@@ -154,7 +162,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
         switch (strategy, items.isEmpty) {
         case (.windowServerTransform(let server), false), (.sampledProxy(let server), false), (.hybrid(let server), false):
             try server.performTransaction(items.flatMap { item in [.transform(item.id, .identity), .alpha(item.id, item.proxy.opacity)] })
-        default: break
+        default: ()
         }
     }
 
@@ -168,7 +176,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private extension Float { var saturated: Float { isFinite ? simd_clamp(self, 0, 1) : 1 } }
+extension Float { fileprivate var saturated: Self { isFinite ? simd_clamp(self, 0, 1) : 1 } }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

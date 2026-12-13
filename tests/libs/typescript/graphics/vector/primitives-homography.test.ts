@@ -87,10 +87,11 @@ describe('@rasm/vector primitives and homography', () => {
     });
 
     it('decodes comma-separated, signed and exponential ViewBox components', () => {
-        const parsed = Schema.decodeSync(Box.ViewBox)('  -1.5, 2.5 1e2, 50 ');
+        const parsed = Schema.decodeSync(Box.ViewBox)('  -1.5, +2.5 1.E2, 50 ');
         assert.deepStrictEqual(parsed, Box.make({ x: -1.5, y: 2.5, width: 100, height: 50 }));
         assert.strictEqual(Schema.encodeSync(Box.ViewBox)(parsed), '-1.5 2.5 100 50');
         assert.isTrue(Result.isFailure(Schema.decodeResult(Box.ViewBox)('1 2 3')));
+        assert.isTrue(Result.isFailure(Schema.decodeResult(Box.ViewBox)('1,,2 3 4')));
     });
 
     it.each([

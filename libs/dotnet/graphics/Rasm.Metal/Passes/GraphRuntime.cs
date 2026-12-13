@@ -57,19 +57,17 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         Seq<TensorImage> inputs = pass.Feeds.Strict();
         Seq<MPSGraphTensor> feeds = inputs.Map(feed => graph.Placeholder(feed.Shape, MPSDataType.Float32, name: null)).Strict();
         Seq<MPSGraphTensor> targets = pass.Build(graph, feeds).Strict();
-        MPSGraphExecutable compiled = inputs.TraverseM(static feed => use(() => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))).As()
+        return inputs.TraverseM(static feed => use(() => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))).As()
             .Map(types => {
                 using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = NSDictionary<MPSGraphTensor, MPSGraphShapedType>.FromObjectsAndKeys([.. types], [.. feeds]);
                 using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
                 return graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
-            }).Bracket().Run();
-
-        return Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
+            }).Bracket().RunSafe().Bind(compiled => Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
             .Apply((feedOrder, targetOrder) => new Executable(compiled, feedOrder, targetOrder)).As()
             .ToFin(Fault.Of(MetalReason.Refused, pass))).Run().MapFail(error => {
                 compiled.Dispose();
                 return error;
-            });
+            }));
     }
 
     private static Option<Seq<int>> Ordered(MPSGraphTensor[]? ordered, Seq<MPSGraphTensor> stated)

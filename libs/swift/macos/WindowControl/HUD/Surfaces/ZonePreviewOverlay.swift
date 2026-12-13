@@ -1,10 +1,10 @@
 public import AppKit
-public import Interface
+public import Desktop
 internal import Effects
 public import Foundation
+public import Interface
 internal import OverlayLayout
 public import SwiftUI
-public import Desktop
 public import Tagged
 internal import WindowServer
 
@@ -18,21 +18,28 @@ public enum ZonePreviewOrigin: Codable, Equatable, Sendable {
 
     func frame(for target: CGRect, cursor: CGPoint?, windowFrame: CGRect? = nil) -> CGRect {
         let center = CGPoint(x: target.midX, y: target.midY)
+        let defaults = ZonePreviewConfiguration.Defaults.standard
         return switch self {
-        case .cursor(let point): CGRect(origin: point ?? cursor ?? center, size: .zero).insetBy(dx: -1, dy: -1)
+        case .cursor(let point): CGRect(origin: point ?? cursor ?? center, size: .zero).insetBy(dx: -defaults.cursorOriginHalfExtent, dy: -defaults.cursorOriginHalfExtent)
         case .windowFrame(let frame): frame
-        case .targetWindow: windowFrame ?? CGRect(origin: center, size: .zero).insetBy(dx: -2, dy: -2)
-        case .targetCenter: CGRect(origin: center, size: .zero).insetBy(dx: -2, dy: -2)
+        case .targetWindow: windowFrame ?? CGRect(origin: center, size: .zero).insetBy(dx: -defaults.centerOriginHalfExtent, dy: -defaults.centerOriginHalfExtent)
+        case .targetCenter: CGRect(origin: center, size: .zero).insetBy(dx: -defaults.centerOriginHalfExtent, dy: -defaults.centerOriginHalfExtent)
         }
     }
 }
 
 public enum ZonePreviewCurve: Codable, Equatable, Sendable {
     case spring(MotionScale.Token)
-    case timing(Timing, duration: TimeInterval = 0.22)
+    case timing(Timing, duration: TimeInterval = ZonePreviewConfiguration.Defaults.standard.defaultTimingDuration)
 
     public enum Timing: Codable, Equatable, Sendable {
-        case linear, easeIn, easeOut, easeInOut, circularEaseIn, circularEaseOut, circularEaseInOut
+        case linear
+        case easeIn
+        case easeOut
+        case easeInOut
+        case circularEaseIn
+        case circularEaseOut
+        case circularEaseInOut
         case bezier(start: CGPoint, end: CGPoint)
 
         fileprivate var curve: UnitCurve {
@@ -60,22 +67,46 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
+    // --- [DEFAULTS]
+
+    public struct Defaults: Hashable, Codable, Sendable {
+        public static let standard = Self()
+
+        public var borderWidth: Float = 1.5
+        public var glowRadius: Float = 14
+        public var morphK: Float = 24
+        public var shadowFeather: Float = 10
+        public var hdrBoost: Float = 0.2
+        public var glassRimIntensity: Float = 0.3
+        public var cornerRadius: CGFloat = 16
+        public var padding: CGFloat = 24
+        public var defaultTimingDuration: TimeInterval = 0.22
+        public var cursorOriginHalfExtent: CGFloat = 1
+        public var centerOriginHalfExtent: CGFloat = 2
+
+        public init() {}
+    }
+
     // --- [STYLE]
 
-    public enum Visibility: String, Codable, Equatable, Sendable { case always, snappingOnly, hidden }
+    public enum Visibility: String, Codable, Equatable, Sendable {
+        case always
+        case snappingOnly
+        case hidden
+    }
 
     public var appearance = ZoneAppearance.glass
     public var origin = ZonePreviewOrigin.targetCenter
     public var curve = ZonePreviewCurve.spring(.snappy)
-    public var borderWidth: Float = 1.5
-    public var glowRadius: Float = 14
-    public var morphK: Float = 24
-    public var shadowFeather: Float = 10
-    public var hdrBoost: Float = 0.2
-    public var glassRimIntensity: Float = 0.3
+    public var borderWidth = Defaults.standard.borderWidth
+    public var glowRadius = Defaults.standard.glowRadius
+    public var morphK = Defaults.standard.morphK
+    public var shadowFeather = Defaults.standard.shadowFeather
+    public var hdrBoost = Defaults.standard.hdrBoost
+    public var glassRimIntensity = Defaults.standard.glassRimIntensity
     public var continuousCorners = true
-    public var cornerRadii = BezelRadii.uniform(16)
-    public var padding: CGFloat = 24
+    public var cornerRadii = BezelRadii.uniform(Defaults.standard.cornerRadius)
+    public var padding = Defaults.standard.padding
     public var visibility: Visibility?
     public var matchesWindowCornerRadii: Bool?
 
@@ -192,7 +223,7 @@ struct ZonePreviewEntrance {
             }
         }
         switch admitted {
-        case let (snapshot, cursor, accent)?:
+        case (let snapshot, let cursor, let accent)?:
             let current: ZonePreviewEntrance =
                 switch entrance {
                 case let previous? where previous.displayID == snapshot.displayID: previous

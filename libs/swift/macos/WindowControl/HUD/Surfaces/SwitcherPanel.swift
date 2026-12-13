@@ -1,13 +1,14 @@
 internal import Algorithms
-internal import Concurrency
 internal import AppKit
 internal import AsyncAlgorithms
-internal import CoreGraphics
+internal import Concurrency
+public import CoreGraphics
 internal import Desktop
 internal import Interface
 internal import Keyboard
 internal import Observation
 internal import OrderedCollections
+internal import Privacy
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer
@@ -66,23 +67,59 @@ extension SwitcherCandidate {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct SwitcherTileLayout {
-    static let imageAspect: CGFloat = 16 / 10
+public struct SwitcherConfiguration: Codable, Equatable, Sendable {
+    public struct Defaults: Hashable, Codable, Sendable {
+        public static let standard = Self()
 
+        public var imageAspect: CGFloat = 16 / 10
+        public var tileWidthMultiplier: CGFloat = 12
+        public var previewMaxPixelDimension: CGFloat = 2_048
+        public var tileMaxPixelDimension: CGFloat = 512
+        public var maximumCachedTiles = 32
+        public var maximumCacheBytes = 32 * 1_024 * 1_024
+        public var selectedBorderWidthMultiplier: CGFloat = 2
+
+        public init() {}
+    }
+
+    public var imageAspect = Defaults.standard.imageAspect
+    public var tileWidthMultiplier = Defaults.standard.tileWidthMultiplier
+    public var previewMaxPixelDimension = Defaults.standard.previewMaxPixelDimension
+    public var tileMaxPixelDimension = Defaults.standard.tileMaxPixelDimension
+    public var maximumCachedTiles = Defaults.standard.maximumCachedTiles
+    public var maximumCacheBytes = Defaults.standard.maximumCacheBytes
+    public var selectedBorderWidthMultiplier = Defaults.standard.selectedBorderWidthMultiplier
+
+    public init() {}
+
+    mutating func clamp() {
+        imageAspect = imageAspect.isFinite && imageAspect > 0 ? imageAspect : Defaults.standard.imageAspect
+        tileWidthMultiplier = tileWidthMultiplier.isFinite && tileWidthMultiplier > 0 ? tileWidthMultiplier : Defaults.standard.tileWidthMultiplier
+        previewMaxPixelDimension = previewMaxPixelDimension.isFinite ? max(1, previewMaxPixelDimension) : Defaults.standard.previewMaxPixelDimension
+        tileMaxPixelDimension = tileMaxPixelDimension.isFinite ? max(1, tileMaxPixelDimension) : Defaults.standard.tileMaxPixelDimension
+        maximumCachedTiles = max(1, maximumCachedTiles)
+        maximumCacheBytes = max(1_024, maximumCacheBytes)
+        selectedBorderWidthMultiplier = selectedBorderWidthMultiplier.isFinite ? max(1, selectedBorderWidthMultiplier) : Defaults.standard.selectedBorderWidthMultiplier
+    }
+}
+
+private struct SwitcherTileLayout {
     let columns: Int
     let width: CGFloat
     let imageSize: CGSize
 
-    static func naturalTileWidth(in theme: Theme) -> CGFloat { 12 * Typography.Role.callout.defaultPointSize * CGFloat(theme.typography.scale?.rawValue ?? 1) + 2 * theme.spacing.sm }
+    static func naturalTileWidth(in theme: Theme, configuration: SwitcherConfiguration) -> CGFloat {
+        configuration.tileWidthMultiplier * Typography.Role.callout.defaultPointSize * CGFloat(theme.typography.scale?.rawValue ?? 1) + 2 * theme.spacing.sm
+    }
 
-    init(size: CGSize, columns requested: Int, theme: Theme) {
+    init(size: CGSize, columns requested: Int, theme: Theme, configuration: SwitcherConfiguration) {
         let gap = theme.spacing.item
-        let minimum = Self.naturalTileWidth(in: theme)
+        let minimum = Self.naturalTileWidth(in: theme, configuration: configuration)
         let fitting = Int(exactly: ((size.width + gap) / (minimum + gap)).rounded(.down)) ?? 1
         columns = max(1, min(requested, fitting))
         width = max(0, (size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
         let imageWidth = max(0, width - 2 * theme.spacing.sm)
-        imageSize = CGSize(width: imageWidth, height: min(size.height / 3, imageWidth / Self.imageAspect))
+        imageSize = CGSize(width: imageWidth, height: min(size.height / 3, imageWidth / configuration.imageAspect))
     }
 }
 
@@ -91,10 +128,10 @@ private struct SwitcherThumbnail: Hashable, Sendable {
         case preview
         case tile
 
-        var largestPixelDimension: CGFloat {
+        func largestPixelDimension(in configuration: SwitcherConfiguration) -> CGFloat {
             switch self {
-            case .preview: 2_048
-            case .tile: 512
+            case .preview: configuration.previewMaxPixelDimension
+            case .tile: configuration.tileMaxPixelDimension
             }
         }
     }
@@ -121,12 +158,12 @@ private struct SwitcherThumbnail: Hashable, Sendable {
     let longestSide: Int
     let quality: Quality
 
-    init?(source: Source, isVisible: Bool, box: CGSize, at displayScale: CGFloat, quality: Quality) {
+    init?(source: Source, isVisible: Bool, box: CGSize, at displayScale: CGFloat, quality: Quality, configuration: SwitcherConfiguration) {
         let fit = min(box.width / source.bounds.width, box.height / source.bounds.height)
         let dimension = max(source.bounds.width, source.bounds.height) * fit * displayScale
         switch dimension {
         case let pixels where pixels.isFinite && pixels > 0 && !source.bounds.isEmpty:
-            longestSide = Int(min(quality.largestPixelDimension, pixels.rounded(.up)))
+            longestSide = Int(min(quality.largestPixelDimension(in: configuration), pixels.rounded(.up)))
             (self.source, self.isVisible, self.quality) = (source, isVisible, quality)
         default: return nil
         }
@@ -145,6 +182,8 @@ private struct SwitcherThumbnailDemand: Equatable {
     let session: UInt64
     let sources: Set<SwitcherThumbnail.Source>
     let requests: [SwitcherThumbnail]
+    let maximumTiles: Int
+    let maximumBytes: Int
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -155,9 +194,6 @@ private struct SwitcherThumbnailDemand: Equatable {
         case noFrame
         case noPermission
     }
-
-    static let maximumTiles = 32
-    private static let maximumBytes = 32 * 1_024 * 1_024
 
     private var images: OrderedDictionary<SwitcherThumbnail, CGImage> = [:]
     private var unavailable: Set<SwitcherThumbnail> = []
@@ -171,11 +207,11 @@ private struct SwitcherThumbnailDemand: Equatable {
     func update(_ next: SwitcherThumbnailDemand, using capture: CaptureService) async {
         switch next.requests.first {
         case .some where Permission.screenCapture.status() == .notDetermined: _ = await Permission.request([.screenCapture])
-        default: break
+        default: ()
         }
         switch demand {
-        case _ where Task.isCancelled: break
-        case next: break
+        case _ where Task.isCancelled: ()
+        case next: ()
         case let previous:
             demand = next
             generation &+= 1
@@ -201,7 +237,7 @@ private struct SwitcherThumbnailDemand: Equatable {
             unavailable = []
             accessDenied = false
             runner?.cancel()
-        default: break
+        default: ()
         }
     }
 
@@ -214,7 +250,7 @@ private struct SwitcherThumbnailDemand: Equatable {
 
     private func start() {
         switch (runner, pending) {
-        case (nil, let (capture, requests)?):
+        case (nil, (let capture, let requests)?):
             pending = nil
             let generation = generation
             runner = Task { [weak self] in
@@ -246,27 +282,29 @@ private struct SwitcherThumbnailDemand: Equatable {
                 self?.runner = nil
                 self?.start()
             }
-        default: break
+        default: ()
         }
     }
 
     private func publish(_ outcome: Outcome, for request: SwitcherThumbnail, generation: UInt64) {
+        let maximumTiles = demand?.maximumTiles ?? SwitcherConfiguration.Defaults.standard.maximumCachedTiles
+        let maximumBytes = demand?.maximumBytes ?? SwitcherConfiguration.Defaults.standard.maximumCacheBytes
         switch (generation == self.generation && !accessDenied, outcome) {
         case (true, .noPermission):
             accessDenied = true
             images = [:]
             unavailable = []
             runner?.cancel()
-        case (true, .captured(let image)) where image.bytesPerRow <= Self.maximumBytes / max(1, image.height):
+        case (true, .captured(let image)) where image.bytesPerRow <= maximumBytes / max(1, image.height):
             images[request] = nil
             images[request] = image
             let newest = images.reversed()
-            let prioritized = chain(newest.lazy.filter { key, _ in key.quality == .preview }, newest.lazy.filter { key, _ in key.quality == .tile }).prefix(2 * Self.maximumTiles + 1)
+            let prioritized = chain(newest.lazy.filter { key, _ in key.quality == .preview }, newest.lazy.filter { key, _ in key.quality == .tile }).prefix(2 * maximumTiles + 1)
             let costs = prioritized.reductions(0) { total, entry in total + entry.value.bytesPerRow * entry.value.height }.dropFirst()
-            let retained = zip(prioritized, costs).prefix { _, cost in cost <= Self.maximumBytes }.map(\.0)
+            let retained = zip(prioritized, costs).prefix { _, cost in cost <= maximumBytes }.map(\.0)
             images = OrderedDictionary(uniqueKeysWithValues: retained.reversed())
         case (true, .noFrame), (true, .captured): unavailable.insert(request)
-        case (false, _): break
+        case (false, _): ()
         }
     }
 }
@@ -274,20 +312,23 @@ private struct SwitcherThumbnailDemand: Equatable {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct SwitcherPanelView: View {
-    private enum FocusField: Hashable { case selection, search }
+    private enum FocusField: Hashable {
+        case selection
+        case search
+    }
 
-    static func preferredSize(in available: CGSize, columns: Int) -> CGSize {
+    static func preferredSize(in available: CGSize, columns: Int, configuration: SwitcherConfiguration = SwitcherConfiguration()) -> CGSize {
         let theme = Theme.default
         let spacing = theme.spacing
-        let tile = SwitcherTileLayout.naturalTileWidth(in: theme)
+        let tile = SwitcherTileLayout.naturalTileWidth(in: theme, configuration: configuration)
         let fitting = floor((available.width - 2 * spacing.contentPadding + spacing.item) / (tile + spacing.item))
         let availableColumns = available.width > 0 ? Int(exactly: fitting) ?? 1 : DesktopPolicy.standard.switcherColumns
         let naturalColumns = max(1, min(columns, availableColumns))
         let naturalWidth = tile * CGFloat(naturalColumns) + spacing.item * CGFloat(naturalColumns - 1) + 2 * spacing.contentPadding
         let width = available.width > 0 ? min(available.width, naturalWidth) : naturalWidth
         let controls = Typography.Role.body.defaultPointSize + 2 * Typography.Role.caption.defaultPointSize + 2 * spacing.sm
-        let imageHeight = tile / SwitcherTileLayout.imageAspect
-        let height = imageHeight + min(3 * imageHeight, width / (2 * SwitcherTileLayout.imageAspect)) + controls + 5 * spacing.section
+        let imageHeight = tile / configuration.imageAspect
+        let height = imageHeight + min(3 * imageHeight, width / (2 * configuration.imageAspect)) + controls + 5 * spacing.section
         return CGSize(width: width, height: available.height > 0 ? min(available.height, height) : height)
     }
 
@@ -299,6 +340,7 @@ struct SwitcherPanelView: View {
 
     let state: SwitcherState
     let policy: DesktopPolicy
+    var configuration = SwitcherConfiguration()
     let capture: CaptureService
     let send: @Sendable (DesktopEvent) -> Void
 
@@ -330,7 +372,7 @@ struct SwitcherPanelView: View {
             let items = state.items
             let preview = items.first { candidate in candidate.target == hovered } ?? selected
             let content = CGSize(width: max(0, geometry.size.width - 2 * theme.spacing.contentPadding), height: max(0, geometry.size.height - 2 * theme.spacing.contentPadding))
-            let layout = SwitcherTileLayout(size: content, columns: policy.switcherColumns, theme: theme)
+            let layout = SwitcherTileLayout(size: content, columns: policy.switcherColumns, theme: theme, configuration: configuration)
             let screenScales = Dictionary(NSScreen.screens.compactMap { screen in screen.cgDirectDisplayID.map { display in (display, screen.backingScaleFactor) } }, uniquingKeysWith: max)
             let sources = Dictionary(
                 uniqueKeysWithValues: items.compactMap { candidate in
@@ -350,19 +392,25 @@ struct SwitcherPanelView: View {
                 field = defaultField
             }.onChange(of: layout.columns, initial: true) { _, columns in
                 switch columns {
-                case state.columns: break
+                case state.columns: ()
                 default: dispatch(.columns(columns))
                 }
             }.onChange(of: state.id) { _, _ in edit = nil }.onChange(of: state.query) { _, text in
                 switch edit {
                 case let draft? where draft.session == state.id && draft.text == text:
                     edit = nil
-                    _ = (draft.submit ? selected : nil).map { candidate in dispatch(.activate(candidate.target)) }
-                default: break
+                    switch draft.submit ? selected : nil {
+                    case let candidate?: dispatch(.activate(candidate.target))
+                    case nil: ()
+                    }
+                default: ()
                 }
-            }.onChange(of: field) { _, focused in _ = (focused == .search && state.input.hold != nil ? SwitcherInteraction.search : nil).map(dispatch) }.onChange(of: selected?.target) { _, _ in
-                hovered = nil
-            }.onChange(of: state.profile.slot) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, offered in
+            }.onChange(of: field) { _, focused in
+                switch (focused, state.input.hold) {
+                case (.search?, .some): dispatch(.search)
+                default: ()
+                }
+            }.onChange(of: selected?.target) { _, _ in hovered = nil }.onChange(of: state.profile.slot) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, offered in
                 hovered = hovered.flatMap { target in offered.contains(target) ? target : nil }
             }.task(id: requests) { await thumbnails.update(requests, using: capture) }.onDisappear { thumbnails.reset(session: state.id) }.accessibilityAction(.escape) { dispatch(.cancel) }
         }
@@ -383,10 +431,11 @@ struct SwitcherPanelView: View {
                 default: return .ignored
                 }
             }.onSubmit {
-                switch (isComposing, edit) {
-                case (true, _): break
-                case (false, let draft?) where draft.session == state.id && draft.text != state.query: edit = (draft.session, draft.text, true)
-                case (false, _): _ = selected.map { candidate in dispatch(.activate(candidate.target)) }
+                switch (isComposing, edit, selected) {
+                case (true, _, _): ()
+                case (false, let draft?, _) where draft.session == state.id && draft.text != state.query: edit = (draft.session, draft.text, true)
+                case (false, _, let candidate?): dispatch(.activate(candidate.target))
+                case (false, _, nil): ()
                 }
             }
         }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).background(theme.colors.surface, in: shape).hairlineBorder(
@@ -442,7 +491,10 @@ struct SwitcherPanelView: View {
         }.scrollPosition($scroll).onScrollTargetVisibilityChange(idType: SwitcherCandidate.Target.self) { visible = Set($0) }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).fixedSize(
             horizontal: false, vertical: true
         ).focusable(!items.isEmpty).focusEffectDisabled().focused($field, equals: .selection).accessibilityLabel("Window results").onChange(of: selected?.target, initial: true) { _, target in
-            _ = target.map { item in scroll.scrollTo(id: item, anchor: .center) }
+            switch target {
+            case let item?: scroll.scrollTo(id: item, anchor: .center)
+            case nil: ()
+            }
         }.onKeyPress(phases: [.down, .repeat], action: handleNavigation)
     }
 
@@ -484,7 +536,8 @@ struct SwitcherPanelView: View {
                     }
                 }
             }.padding(theme.spacing.sm).frame(width: layout.width).background(isSelected ? theme.colors[.selected] : (isHovered ? theme.colors[.hover] : theme.colors.surface), in: shape)
-                .hairlineBorder(isSelected ? theme.colors.accent : theme.colors.borderSubtle, in: shape, widthMultiplier: isSelected ? 2 : 1).contentShape(shape)
+                .hairlineBorder(isSelected ? theme.colors.accent : theme.colors.borderSubtle, in: shape, widthMultiplier: isSelected ? configuration.selectedBorderWidthMultiplier : 1)
+                .contentShape(shape)
         }.buttonStyle(.plain).help(candidate.label).accessibilityLabel(Text(verbatim: candidate.label)).accessibilityValue(accessibilityValue).accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityActions { actions(on: candidate) }.contextMenu { actions(on: candidate) }.onHoverIntent(dwell: .asymmetric) { entered in
                 hovered = entered ? candidate.target : hovered.flatMap { target in target == candidate.target ? nil : target }
@@ -591,15 +644,19 @@ struct SwitcherPanelView: View {
     private func demand(
         from items: [SwitcherCandidate], preview: SwitcherCandidate?, layout: SwitcherTileLayout, sources: [SwitcherCandidate.Target: SwitcherThumbnail.Source]
     ) -> SwitcherThumbnailDemand {
-        let neighbors = min(layout.columns, SwitcherThumbnails.maximumTiles)
+        let maximumTiles = configuration.maximumCachedTiles
+        let neighbors = min(layout.columns, maximumTiles)
         let vicinity = items.dropFirst(max(0, state.selectedIndex - neighbors)).prefix(2 * neighbors + 1)
         let priority = chain([preview, selected].compactMap(\.self), chain(items.lazy.filter { candidate in visible.contains(candidate.target) }, vicinity)).uniqued(on: \.target)
         let immediate = preview.flatMap { candidate in request(candidate, from: sources, in: previewSize, quality: .preview) }.map { [$0] } ?? []
-        let tiles = priority.lazy.compactMap { candidate in request(candidate, from: sources, in: layout.imageSize, quality: .tile) }.prefix(SwitcherThumbnails.maximumTiles)
-        return SwitcherThumbnailDemand(session: state.id, sources: Set(sources.values), requests: capturesAreVisible ? immediate + tiles : [])
+        let tiles = priority.lazy.compactMap { candidate in request(candidate, from: sources, in: layout.imageSize, quality: .tile) }.prefix(maximumTiles)
+        return SwitcherThumbnailDemand(
+            session: state.id, sources: Set(sources.values), requests: capturesAreVisible ? immediate + tiles : [], maximumTiles: maximumTiles, maximumBytes: configuration.maximumCacheBytes)
     }
 
     private func request(_ candidate: SwitcherCandidate, from sources: [SwitcherCandidate.Target: SwitcherThumbnail.Source], in box: CGSize, quality: SwitcherThumbnail.Quality) -> SwitcherThumbnail? {
-        sources[candidate.target].flatMap { source in SwitcherThumbnail(source: source, isVisible: candidate.window?.isVisible == true, box: box, at: window.backingScaleFactor, quality: quality) }
+        sources[candidate.target].flatMap { source in
+            SwitcherThumbnail(source: source, isVisible: candidate.window?.isVisible == true, box: box, at: window.backingScaleFactor, quality: quality, configuration: configuration)
+        }
     }
 }
