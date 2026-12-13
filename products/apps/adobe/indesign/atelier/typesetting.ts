@@ -53,9 +53,9 @@ const typesetting = (dialogs: Effect.Effect<void, ObjectModelError, Scope.Scope 
                     Effect.sync(() => {
                         disableInputs(isElongated(kashida) ? [] : [width.element]);
                         elongation.select(kashida._tag);
-                        if (isElongated(kashida)) {
-                            width.select(kashida.lower);
-                        }
+                        [kashida].filter(isElongated).forEach(({ lower }) => {
+                            width.select(lower);
+                        });
                         sets.forEach(([tag, box]) => {
                             Object.assign(box, { checked: Option.exists(Record.get(features, tag), Number.isGreaterThan(0)) });
                         });
@@ -84,12 +84,8 @@ const typesetting = (dialogs: Effect.Effect<void, ObjectModelError, Scope.Scope 
                 ),
             );
         yield* Effect.acquireRelease(
-            Effect.sync(() => elongation.onChange(flow(reshape, act, fork))),
-            (unlisten) => Effect.sync(unlisten),
-        );
-        yield* Effect.acquireRelease(
-            Effect.sync(() => width.onChange(flow(reshape, act, fork))),
-            (unlisten) => Effect.sync(unlisten),
+            Effect.sync(() => [elongation.onChange(flow(reshape, act, fork)), width.onChange(flow(reshape, act, fork))]),
+            (unlisten) => Effect.sync(() => unlisten.forEach((each) => each())),
         );
         Object.assign(root, { textContent: '' });
         root.append(...Record.collect(groups, (textContent, children) => Spectrum.element('div', {}, Spectrum.element('sp-detail', { textContent }), ...children)));
