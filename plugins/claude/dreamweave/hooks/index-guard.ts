@@ -109,7 +109,7 @@ const indexGuard = {
                             const [memories, fs, path] = yield* Effect.all([Memories, FileSystem.FileSystem, Path.Path]);
                             const root = path.dirname(yield* memories.realPath(file.path));
                             yield* memories.setRoot(root);
-                            const outcome = yield* memories.reindex(root, { source: 'manual' });
+                            const outcome = yield* memories.reindexChanged(root);
                             const content = yield* fs.readFileString(file.path).pipe(Effect.orElseSucceed(() => file.content));
                             const baseBlocks = answer.blocks.filter(({ name }) => name !== 'memoryIndex');
                             return {
@@ -181,7 +181,7 @@ const indexGuard = {
             ).pipe(Effect.andThen(next(e))),
         'session.end': (e: Frozen<Args<'session.end'>>, next: NextOf<'session.end'>) => Effect.tap(next(e), () => (e.reason === 'clear' || e.reason === 'resume' ? Effect.all([Memories.use((m) => m.resetSession), Settings.use((s) => s.refresh)], { discard: true }) : Effect.void)),
         'tool.check': {
-            match: { tool: /^(?:Write|Edit)$/u },
+            match: { tool: /^(?:Write|Edit)$/u, agentId: /./u },
             onError: (): EventResult<'tool.check'> => ({ decision: 'deny', reason: 'dreamweave: memory write guard failed' }),
             run: Effect.fnUntraced(function* (e: Frozen<Args<'tool.check'>>, next: NextOf<'tool.check'>) {
                 const [memories, path] = yield* Effect.all([Memories, Path.Path]);

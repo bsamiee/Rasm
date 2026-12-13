@@ -49,6 +49,8 @@ const lineOf = IndexRow.match({
 });
 const joined = (parts: readonly string[], separator: string) => Array.match(parts, { onEmpty: Option.none<string>, onNonEmpty: (held) => Option.some(held.join(separator)) });
 
+class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), head: Schema.optionalKey(Schema.String) })) {}
+
 class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Schema.Finite, counts: Schema.Record(Schema.String, Schema.Finite) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -69,6 +71,7 @@ class Memories extends Context.Service<
         readonly seedSnapshot: (folder: string) => Effect.Effect<void, PlatformError.PlatformError>;
         readonly detectDirty: (folder: string) => Effect.Effect<boolean, PlatformError.PlatformError>;
         readonly reindex: (folder: string, options: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) => Effect.Effect<IndexOutcome, PlatformError.PlatformError | HarnessError>;
+        readonly reindexChanged: (folder: string) => Effect.Effect<IndexOutcome, PlatformError.PlatformError | HarnessError>;
         readonly head: (folder: string) => Effect.Effect<Option.Option<string>>;
         readonly undoDream: (folder: string) => Effect.Effect<IndexOutcome, PlatformError.PlatformError>;
         readonly saveSkill: (name: string, text: string) => Effect.Effect<void>;
@@ -201,14 +204,24 @@ class Memories extends Context.Service<
                     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<TopicFile>())),
                 );
             const clearSurfaced = Ref.set(surfacedRef, EMPTY_SURFACED);
+            const pythonKey = `python:${scriptPath}`;
             const syncPython = Effect.gen(function* () {
                 yield* run(['uv', 'sync', '--locked', '--script', scriptPath], { within: Duration.minutes(2) }).pipe(provideSpawner);
                 const found = yield* run(['uv', 'python', 'find', '--script', scriptPath], { within: Duration.seconds(30) }).pipe(provideSpawner);
                 const resolved = found.stdout.trim();
                 yield* Ref.set(pythonRef, Option.some(resolved));
+                yield* store.set(pythonKey, Schema.NonEmptyString, resolved).pipe(Effect.ignore({ log: 'Warn', message: 'index interpreter not stored' }));
                 return resolved;
             });
-            const getPython = pythonRef.pipe(Ref.get, Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => syncPython })));
+            const getPython = pythonRef.pipe(
+                Ref.get,
+                Effect.flatMap(
+                    Option.match({
+                        onSome: Effect.succeed,
+                        onNone: () => store.get(pythonKey, Schema.NonEmptyString).pipe(Effect.orElseSucceed(() => Option.none<string>()), Effect.flatMap(Option.match({ onSome: (stored) => Ref.set(pythonRef, Option.some(stored)).pipe(Effect.as(stored)), onNone: () => syncPython }))),
+                    }),
+                ),
+            );
             const runAndRefresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
                 const ran = yield* Effect.gen(function* () {
                     const [CLAUDE_CODE_SESSION_ID, python] = yield* Effect.all([engine.id, getPython]);
@@ -234,29 +247,33 @@ class Memories extends Context.Service<
                 const outcome = Result.merge(ran);
                 yield* Result.isSuccess(ran)
                     ? Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]).pipe(
-                          Effect.flatMap(([entries, held]) =>
-                              Ref.set(
-                                  snapshotRef,
-                                  Option.some({
-                                      folder,
-                                      entries,
-                                      head: Array.findFirst(outcome.rows, IndexRow.guards.Head).pipe(
-                                          Option.map(Struct.get('commit')),
-                                          Option.orElse(() =>
-                                              held.pipe(
-                                                  Option.filter((snap) => snap.folder === folder),
-                                                  Option.flatMap(Struct.get('head')),
-                                              ),
-                                          ),
+                          Effect.flatMap(([entries, held]) => {
+                              const head = Array.findFirst(outcome.rows, IndexRow.guards.Head).pipe(
+                                  Option.map(Struct.get('commit')),
+                                  Option.orElse(() =>
+                                      held.pipe(
+                                          Option.filter((snap) => snap.folder === folder),
+                                          Option.flatMap(Struct.get('head')),
                                       ),
-                                  }),
-                              ),
-                          ),
+                                  ),
+                              );
+                              return Effect.all(
+                                  [
+                                      Ref.set(snapshotRef, Option.some({ folder, entries, head })),
+                                      (outcome.failed ? store.remove(`index:${folder}`) : store.set(`index:${folder}`, IndexStamp, IndexStamp.make({ entries, ...Record.getSomes({ head }) }))).pipe(Effect.ignore({ log: 'Warn', message: 'index stamp not stored' })),
+                                  ],
+                                  { discard: true },
+                              );
+                          }),
                       )
                     : Effect.void;
                 yield* engine.invalidate('prompt.context');
                 return outcome;
             });
+            const reindex = (folder: string, { source, since }: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) =>
+                runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
+                    Effect.tap((outcome) => (source === 'manual' ? Option.match(Memories.describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
+                );
             const hostPid = pidRef.pipe(
                 Ref.get,
                 Effect.flatMap(
@@ -303,10 +320,17 @@ class Memories extends Context.Service<
                         }),
                     );
                 }),
-                reindex: (folder, { source, since }) =>
-                    runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
-                        Effect.tap((outcome) => (source === 'manual' ? Option.match(Memories.describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
-                    ),
+                reindex,
+                reindexChanged: Effect.fnUntraced(function* (folder: string) {
+                    const [entries, stamp] = yield* Effect.all([listSnapshot(folder), store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none))]);
+                    return yield* Option.match(
+                        Option.filter(stamp, (held) => SAME_SNAPSHOT(entries, held.entries)),
+                        {
+                            onSome: ({ head }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: false, rows: [] })),
+                            onNone: () => reindex(folder, { source: 'manual' }),
+                        },
+                    );
+                }),
                 head: (folder) =>
                     snapshotRef.pipe(
                         Ref.get,
