@@ -45,93 +45,93 @@ const isService = (sourceCode: SourceCode, node: ESTree.Node | undefined): boole
 };
 
 const outputOf = (held: ESTree.Node | null | undefined, scope: { readonly sourceCode: SourceCode; readonly service: ESTree.Node }, trail: readonly ESTree.Node[] = []): Output | undefined => {
-        const { sourceCode, service } = scope;
-        const node = held === null || held === undefined ? undefined : Nodes.unwrap(held);
-        const visited = node === undefined ? trail : [...trail, node];
-        const trace = (next: ESTree.Node | null | undefined) => outputOf(next, scope, visited);
-        const declared = (name: ESTree.Node) => Scopes.definition(Scopes.resolve(sourceCode, name))?.node;
-        const body = Nodes.isCallable(node) ? node.body : undefined;
-        const fromBody = () => {
-            const returned =
-                body?.type === 'BlockStatement' && isReturn(body.body.at(-1))
-                    ? Nodes.all(sourceCode, body, { matches: isReturn, enters: (child) => !Nodes.isCallable(child) })
-                          .filter(isReturn)
-                          .map(({ argument }) => trace(argument))
-                    : [trace(body)];
-            const [first, ...rest] = returned;
-            return rest.every((output) => output === first) ? first : undefined;
-        };
-        const isKey = (key: ESTree.Node | undefined) => key?.type === 'Identifier' && declared(key) === service;
-        const apply = (call: ESTree.Node, input?: { readonly output: Output | undefined }): Output | undefined => {
-            const callee = call.type === 'CallExpression' ? call.callee : call;
-            const first = call.type === 'CallExpression' ? call.arguments[0] : undefined;
-            const second = call.type === 'CallExpression' ? call.arguments[1] : undefined;
-            const curried = callee.type === 'CallExpression' ? callee.arguments[0] : undefined;
-            const member = imported(sourceCode, Nodes.head(callee));
-            const name = member?.name ?? '';
-            const before = () => (input === undefined ? trace(first) : input.output);
-            const formed = () => (isKey(curried ?? first) ? 'layer' : undefined);
-            const rules: Partial<Record<string, () => Output | undefined>> = {
-                Context: () => ((name === 'make' && isKey(first)) || (name === 'add' && (isKey(input === undefined ? second : first) || before() === 'context')) ? 'context' : undefined),
-                Effect: () => {
-                    const callback = input === undefined ? second : first;
-                    const produced = EFFECT_PRODUCERS.has(name) ? first : undefined;
-                    const result = trace(name === 'map' ? callback : produced);
-                    const wrapped = result === undefined ? undefined : EFFECT_VALUES[result];
-                    const value = EFFECT_TRANSFORMS.has(name) ? before() : wrapped;
-                    const generator = (name === 'gen' || name === 'fnUntraced') && Nodes.isCallable(first) && first.generator && first.body?.type === 'BlockStatement' ? first.body : undefined;
-                    const acquired = generator?.body
-                        .flatMap((statement) => {
-                            const expressions = statement.type === 'ExpressionStatement' ? [statement.expression] : [];
-                            return statement.type === 'VariableDeclaration' ? statement.declarations.map(({ init }) => init) : expressions;
-                        })
-                        .some((expression) => {
-                            const origin = expression?.type === 'YieldExpression' && expression.delegate ? trace(expression.argument) : undefined;
-                            return origin === 'service' || origin === 'effect-context';
-                        });
-                    const transport = name === 'map' && (result === 'transport' || isMcpTransport(sourceCode, callback)) && before() === 'effect';
-                    const continued = name === 'andThen' && before() === 'service';
-                    const forked = name === 'forkScoped' && before() === 'effect';
-                    const work = continued || forked || acquired === true ? 'effect' : undefined;
-                    const trailing = name === 'fnUntraced' && call.type === 'CallExpression' ? call.arguments.slice(1) : [];
-                    return trailing.reduce<Output | undefined>((output, step) => apply(step, { output }), transport ? 'effect-layer' : (value ?? work));
-                },
-                Layer: () => {
-                    const merged = name === 'merge' || name === 'mergeAll' || name === 'provideMerge';
-                    const inherited = (LAYER_TRANSFORMS.has(name) || merged) && before() === 'layer';
-                    const peer = merged && call.type === 'CallExpression' && call.arguments.some((argument) => trace(argument) === 'layer');
-                    const inputs = LAYER_VALUES.get(name);
-                    const output = inputs === undefined ? undefined : before();
-                    const built = name === 'build' && before() === 'layer' ? 'effect-context' : undefined;
-                    const producesLayer = (LAYER_CONSTRUCTORS.has(name) && formed() === 'layer') || inherited || peer || (output !== undefined && inputs?.includes(output) === true);
-                    return producesLayer ? 'layer' : built;
-                },
-                BrowserHost: () => (name === 'defineElement' && second?.type === 'MemberExpression' && isKey(second.object) ? 'layer' : undefined),
-                McpServer: () => (isMcpTransport(sourceCode, callee) ? 'transport' : undefined),
-                RpcMiddleware: () => (member?.name === 'layerClient' ? formed() : undefined),
-            };
-            const bound = member === undefined && callee.type === 'Identifier' ? declared(callee) : undefined;
-            const local = bound?.type === 'VariableDeclarator' && bound.parent.type === 'VariableDeclaration' && bound.parent.kind === 'const' ? bound.init : undefined;
-            const partial = input !== undefined && local?.type === 'CallExpression' ? imported(sourceCode, local.callee) : undefined;
-            const through = partial?.module === 'Effect' && EFFECT_TRANSFORMS.has(partial.name) && local !== null && local !== undefined ? apply(local, input) : undefined;
-            const result = member === undefined ? undefined : rules[member.module]?.();
-            return result ?? through ?? (call.type === 'CallExpression' ? trace(bound) : undefined);
-        };
-        const readers: Partial<Record<ESTree.Node['type'], () => Output | undefined>> = {
-            VariableDeclarator: () => (node?.type === 'VariableDeclarator' && node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' ? trace(node.init) : undefined),
-            Identifier: () => {
-                const bound = node === undefined ? undefined : declared(node);
-                return bound === service ? 'service' : trace(bound);
+    const { sourceCode, service } = scope;
+    const node = held === null || held === undefined ? undefined : Nodes.unwrap(held);
+    const visited = node === undefined ? trail : [...trail, node];
+    const trace = (next: ESTree.Node | null | undefined) => outputOf(next, scope, visited);
+    const declared = (name: ESTree.Node) => Scopes.definition(Scopes.resolve(sourceCode, name))?.node;
+    const body = Nodes.isCallable(node) ? node.body : undefined;
+    const fromBody = () => {
+        const returned =
+            body?.type === 'BlockStatement' && isReturn(body.body.at(-1))
+                ? Nodes.all(sourceCode, body, { matches: isReturn, enters: (child) => !Nodes.isCallable(child) })
+                      .filter(isReturn)
+                      .map(({ argument }) => trace(argument))
+                : [trace(body)];
+        const [first, ...rest] = returned;
+        return rest.every((output) => output === first) ? first : undefined;
+    };
+    const isKey = (key: ESTree.Node | undefined) => key?.type === 'Identifier' && declared(key) === service;
+    const apply = (call: ESTree.Node, input?: { readonly output: Output | undefined }): Output | undefined => {
+        const callee = call.type === 'CallExpression' ? call.callee : call;
+        const first = call.type === 'CallExpression' ? call.arguments[0] : undefined;
+        const second = call.type === 'CallExpression' ? call.arguments[1] : undefined;
+        const curried = callee.type === 'CallExpression' ? callee.arguments[0] : undefined;
+        const member = imported(sourceCode, Nodes.head(callee));
+        const name = member?.name ?? '';
+        const before = () => (input === undefined ? trace(first) : input.output);
+        const formed = () => (isKey(curried ?? first) ? 'layer' : undefined);
+        const rules: Partial<Record<string, () => Output | undefined>> = {
+            Context: () => ((name === 'make' && isKey(first)) || (name === 'add' && (isKey(input === undefined ? second : first) || before() === 'context')) ? 'context' : undefined),
+            Effect: () => {
+                const callback = input === undefined ? second : first;
+                const produced = EFFECT_PRODUCERS.has(name) ? first : undefined;
+                const result = trace(name === 'map' ? callback : produced);
+                const wrapped = result === undefined ? undefined : EFFECT_VALUES[result];
+                const value = EFFECT_TRANSFORMS.has(name) ? before() : wrapped;
+                const generator = (name === 'gen' || name === 'fnUntraced') && Nodes.isCallable(first) && first.generator && first.body?.type === 'BlockStatement' ? first.body : undefined;
+                const acquired = generator?.body
+                    .flatMap((statement) => {
+                        const expressions = statement.type === 'ExpressionStatement' ? [statement.expression] : [];
+                        return statement.type === 'VariableDeclaration' ? statement.declarations.map(({ init }) => init) : expressions;
+                    })
+                    .some((expression) => {
+                        const origin = expression?.type === 'YieldExpression' && expression.delegate ? trace(expression.argument) : undefined;
+                        return origin === 'service' || origin === 'effect-context';
+                    });
+                const transport = name === 'map' && (result === 'transport' || isMcpTransport(sourceCode, callback)) && before() === 'effect';
+                const continued = name === 'andThen' && before() === 'service';
+                const forked = name === 'forkScoped' && before() === 'effect';
+                const work = continued || forked || acquired === true ? 'effect' : undefined;
+                const trailing = name === 'fnUntraced' && call.type === 'CallExpression' ? call.arguments.slice(1) : [];
+                return trailing.reduce<Output | undefined>((output, step) => apply(step, { output }), transport ? 'effect-layer' : (value ?? work));
             },
-            ArrowFunctionExpression: fromBody,
-            FunctionDeclaration: fromBody,
-            FunctionExpression: fromBody,
-            CallExpression: () => {
-                const [initial, ...rest] = Pipes.steps(sourceCode, node);
-                return initial === undefined ? node && apply(node) : rest.reduce<Output | undefined>((output, stage) => apply(stage, { output }), trace(initial));
+            Layer: () => {
+                const merged = name === 'merge' || name === 'mergeAll' || name === 'provideMerge';
+                const inherited = (LAYER_TRANSFORMS.has(name) || merged) && before() === 'layer';
+                const peer = merged && call.type === 'CallExpression' && call.arguments.some((argument) => trace(argument) === 'layer');
+                const inputs = LAYER_VALUES.get(name);
+                const output = inputs === undefined ? undefined : before();
+                const built = name === 'build' && before() === 'layer' ? 'effect-context' : undefined;
+                const producesLayer = (LAYER_CONSTRUCTORS.has(name) && formed() === 'layer') || inherited || peer || (output !== undefined && inputs?.includes(output) === true);
+                return producesLayer ? 'layer' : built;
             },
+            BrowserHost: () => (name === 'defineElement' && second?.type === 'MemberExpression' && isKey(second.object) ? 'layer' : undefined),
+            McpServer: () => (isMcpTransport(sourceCode, callee) ? 'transport' : undefined),
+            RpcMiddleware: () => (member?.name === 'layerClient' ? formed() : undefined),
         };
-        return node === undefined || trail.includes(node) ? undefined : readers[node.type]?.();
+        const bound = member === undefined && callee.type === 'Identifier' ? declared(callee) : undefined;
+        const local = bound?.type === 'VariableDeclarator' && bound.parent.type === 'VariableDeclaration' && bound.parent.kind === 'const' ? bound.init : undefined;
+        const partial = input !== undefined && local?.type === 'CallExpression' ? imported(sourceCode, local.callee) : undefined;
+        const through = partial?.module === 'Effect' && EFFECT_TRANSFORMS.has(partial.name) && local !== null && local !== undefined ? apply(local, input) : undefined;
+        const result = member === undefined ? undefined : rules[member.module]?.();
+        return result ?? through ?? (call.type === 'CallExpression' ? trace(bound) : undefined);
+    };
+    const readers: Partial<Record<ESTree.Node['type'], () => Output | undefined>> = {
+        VariableDeclarator: () => (node?.type === 'VariableDeclarator' && node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' ? trace(node.init) : undefined),
+        Identifier: () => {
+            const bound = node === undefined ? undefined : declared(node);
+            return bound === service ? 'service' : trace(bound);
+        },
+        ArrowFunctionExpression: fromBody,
+        FunctionDeclaration: fromBody,
+        FunctionExpression: fromBody,
+        CallExpression: () => {
+            const [initial, ...rest] = Pipes.steps(sourceCode, node);
+            return initial === undefined ? node && apply(node) : rest.reduce<Output | undefined>((output, stage) => apply(stage, { output }), trace(initial));
+        },
+    };
+    return node === undefined || trail.includes(node) ? undefined : readers[node.type]?.();
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
