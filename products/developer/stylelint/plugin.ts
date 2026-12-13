@@ -17,22 +17,7 @@ import { shadowDomUnits } from '#/rules/shadow-dom-units';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rules = [
-    blinkCompositorTraps,
-    gridMinmax,
-    noLogicalPhysicalTranslate,
-    noNestedCalc,
-    noRawTokenLiterals,
-    noRepeatedIfExpression,
-    noUnknownReferences,
-    noVariantLadder,
-    preferLightDark,
-    preferStatePseudoClass,
-    requireEllipsisContract,
-    requireLayer,
-    requireTypedProperty,
-    shadowDomUnits,
-] as const;
+const rules = [blinkCompositorTraps, gridMinmax, noLogicalPhysicalTranslate, noNestedCalc, noRawTokenLiterals, noRepeatedIfExpression, noUnknownReferences, noVariantLadder, preferLightDark, preferStatePseudoClass, requireEllipsisContract, requireLayer, requireTypedProperty, shadowDomUnits] as const;
 
 const rasm = {
     plugins: [...rules],

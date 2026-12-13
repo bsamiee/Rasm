@@ -18,7 +18,7 @@ const VENDOR_PREFIX = '/^-(?!-)/';
 const TOP = dirname(import.meta.dirname);
 const THEME_CONFIG = 'theme.config.ts';
 const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve('@rasm/web-ui/theme'));
-const IGNORE_FILES = [join(TOP, 'docs/research/**'), join(TOP, '**/dist/**')];
+const IGNORE_FILES = [join(TOP, 'docs/research/**'), join(TOP, '**/dist/**'), join(TOP, 'tests/benchmarks/typescript/stylelint/fixtures/**')];
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -61,8 +61,7 @@ const noFunctionScopedConstant = Rule.make(import.meta.url, {
                     isInit ||
                     Nodes.closest(
                         node,
-                        (ancestor): ancestor is ESTree.CallExpression =>
-                            ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (Nodes.contains(ancestor, enclosing) && (Nodes.key(ancestor.callee) === 'mapFields' || Members.is(sourceCode, Nodes.head(ancestor), SCHEMA)))),
+                        (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (Nodes.contains(ancestor, enclosing) && (Nodes.key(ancestor.callee) === 'mapFields' || Members.is(sourceCode, Nodes.head(ancestor), SCHEMA)))),
                     ) !== undefined;
                 return isNested || isExempt || !Scopes.isClosed(sourceCode, node) ? [] : [{ node, messageId: 'rebuilt', data: { name: sourceCode.getText(callee) } }];
             });

@@ -40,12 +40,16 @@ const handed = (sourceCode: SourceCode, node: ESTree.Node, seen: ReadonlySet<EST
     const declarator = parent?.type === 'VariableDeclarator' && parent.init === node ? parent : undefined;
     const bound = declarator ?? (node.type === 'FunctionDeclaration' ? node : undefined);
     const keyed = member === undefined || isProtocol(member) ? undefined : member;
-    const isKey = (held: ESTree.Node | null): held is ESTree.MemberExpression =>
-        keyed !== undefined && held?.type === 'MemberExpression' && !held.computed && !keyed.computed && held.property.type === keyed.key.type && 'name' in held.property && 'name' in keyed.key && held.property.name === keyed.key.name;
+    const isKey = (held: ESTree.Node | null): held is ESTree.MemberExpression => keyed !== undefined && held?.type === 'MemberExpression' && !held.computed && !keyed.computed && held.property.type === keyed.key.type && 'name' in held.property && 'name' in keyed.key && held.property.name === keyed.key.name;
     const holder = keyed?.parent.parent;
     const uses = [
         ...(bound === undefined ? [] : sourceCode.getDeclaredVariables(bound).filter(({ defs }) => defs.some(({ type }) => BINDINGS.has(type)))).flatMap(Scopes.reads),
-        ...(Nodes.isClass(holder) ? sourceCode.getDeclaredVariables(holder).flatMap(Scopes.reads).flatMap((read) => (isKey(read.parent) ? [read.parent] : [])) : []),
+        ...(Nodes.isClass(holder)
+            ? sourceCode
+                  .getDeclaredVariables(holder)
+                  .flatMap(Scopes.reads)
+                  .flatMap((read) => (isKey(read.parent) ? [read.parent] : []))
+            : []),
         ...(keyed === undefined ? [] : Nodes.all(sourceCode, keyed.parent, { matches: (held) => isKey(held) && held.object.type === 'ThisExpression' })),
     ];
     return (
@@ -82,16 +86,22 @@ const noImperative = Rule.make(import.meta.url, {
             const isGuard = node.alternate === null && only?.type === 'ThrowStatement' && rest.length === 0 && !Members.imported(sourceCode);
             const isEffect = Nodes.has(sourceCode, node, { matches: (held) => (held.type === 'YieldExpression' && held.delegate) || (held.type === 'CallExpression' && Members.carrier(sourceCode, held.callee) !== undefined), enters: isBody });
             const isTraversal = owner.parent?.type === 'CallExpression' && owner.parent.arguments.some((argument) => argument === owner) && Nodes.key(owner.parent.callee) === 'forEach';
-            const isProcedure = procedures.getOrInsertComputed(sourceCode.ast, () => new Map()).getOrInsertComputed(
-                owner,
-                () =>
-                    owner.type === 'Program' ||
-                    (Nodes.isCallable(owner) &&
-                        owner.body?.type === 'BlockStatement' &&
-                        !Nodes.has(sourceCode, owner.body, { matches: (held) => held.type === 'ReturnStatement' && held.argument !== null, enters: isBody }) &&
-                        (isVoidType(owner.returnType?.typeAnnotation) || handed(sourceCode, owner, new Set()))),
-            );
-            const kind = ([[isEffect, 'effect'], [isTraversal, 'traversal'], [isProcedure, 'host']] as const).find(([held]) => held)?.[1] ?? 'value';
+            const isProcedure = procedures
+                .getOrInsertComputed(sourceCode.ast, () => new Map())
+                .getOrInsertComputed(
+                    owner,
+                    () =>
+                        owner.type === 'Program' ||
+                        (Nodes.isCallable(owner) && owner.body?.type === 'BlockStatement' && !Nodes.has(sourceCode, owner.body, { matches: (held) => held.type === 'ReturnStatement' && held.argument !== null, enters: isBody }) && (isVoidType(owner.returnType?.typeAnnotation) || handed(sourceCode, owner, new Set()))),
+                );
+            const kind =
+                (
+                    [
+                        [isEffect, 'effect'],
+                        [isTraversal, 'traversal'],
+                        [isProcedure, 'host'],
+                    ] as const
+                ).find(([held]) => held)?.[1] ?? 'value';
             const isChained = node.parent.type === 'IfStatement' && node.parent.alternate === node;
             const isExempt = isGuard || (kind === 'host' && node.alternate === null && !Nodes.has(sourceCode, node.consequent, { matches: isTransfer, enters: isBody }));
             return isChained || isExempt ? [] : [{ node, messageId: kind }];

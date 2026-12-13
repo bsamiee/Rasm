@@ -27,14 +27,16 @@ const preferIfStatement = Rule.make(import.meta.url, {
     },
     check: {
         Program: (_, { sourceCode }) => [
-            ...Members.uses(sourceCode, ARMED).flatMap((member) => {
+            Members.uses(sourceCode, ARMED).flatMap((member) => {
                 const step = Pipes.applied(sourceCode, member);
-                const empty = EMPTY.map((name) => Nodes.property(step?.rest[0], name)).find((arm) => arm !== undefined);
+                const empty = EMPTY.values()
+                    .map((name) => Nodes.property(step?.rest[0], name))
+                    .find((arm) => arm !== undefined);
                 const isVoid = Members.is(sourceCode, empty, { Function: ['constVoid'] }) || (Nodes.isCallable(empty) && empty.body?.type === 'BlockStatement' && empty.body.body.length === 0);
                 const isUndefined = Members.is(sourceCode, empty, { Function: ['constUndefined'] }) || Nodes.isUndefined(Nodes.returned(empty));
                 return step !== undefined && (isVoid || (isDropped(sourceCode, step.node) && (isUndefined || !Members.is(sourceCode, member, MATCHES)))) ? [{ node: step.node, messageId: 'statement' }] : [];
             }),
-            ...Members.uses(sourceCode, { Function: ['constVoid'] }).flatMap(({ parent }) => {
+            Members.uses(sourceCode, { Function: ['constVoid'] }).flatMap(({ parent }) => {
                 const call = parent?.type === 'ConditionalExpression' ? Nodes.call(parent) : undefined;
                 return call === undefined ? [] : [{ node: call, messageId: 'statement' }];
             }),

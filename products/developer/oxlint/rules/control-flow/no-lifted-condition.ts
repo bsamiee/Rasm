@@ -29,8 +29,7 @@ const target = (sourceCode: SourceCode, { node, subject }: { readonly node: ESTr
     return node.type === 'CallExpression' && node.arguments[0] === subject ? node : lifted;
 };
 
-const suggest = (sourceCode: SourceCode, node: ESTree.Node | undefined, replacement: string | undefined) =>
-    node === undefined || replacement === undefined ? [] : [{ messageId: 'replace' as const, data: { replacement }, fix: Rule.replace(sourceCode, node, replacement) }];
+const suggest = (sourceCode: SourceCode, node: ESTree.Node | undefined, replacement: string | undefined) => (node === undefined || replacement === undefined ? [] : [{ messageId: 'replace' as const, data: { replacement }, fix: Rule.replace(sourceCode, node, replacement) }]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,7 +45,7 @@ const noLiftedCondition = Rule.make(import.meta.url, {
     },
     check: {
         Program: (_, { sourceCode }) => [
-            ...Members.uses(sourceCode, LIFTED).flatMap((member) => {
+            Members.uses(sourceCode, LIFTED).flatMap((member) => {
                 const step = Pipes.applied(sourceCode, member);
                 const isWhen = Members.is(sourceCode, member, { Effect: ['when'] });
                 const effect = isWhen ? step?.rest[0] : step?.subject;
@@ -56,7 +55,7 @@ const noLiftedCondition = Rule.make(import.meta.url, {
                 const replacement = isRun && test !== undefined && step?.subject !== undefined && member.type === 'MemberExpression' ? `${Rule.operand(sourceCode, test, TEST)} ? ${Rule.operand(sourceCode, step.subject)} : ${sourceCode.getText(member.object)}.void` : undefined;
                 return step === undefined || test === undefined ? [] : [{ node: step.node, messageId: isWhen ? 'when' : 'filter', data: { test: sourceCode.getText(test) }, suggest: suggest(sourceCode, place, replacement) }];
             }),
-            ...Members.uses(sourceCode, TESTED).flatMap((member) => {
+            Members.uses(sourceCode, TESTED).flatMap((member) => {
                 const call = Nodes.call(member);
                 const test = call?.arguments.at(Members.is(sourceCode, member, PAIRED) ? -2 : -1);
                 const ignored = ignoring(sourceCode, test);

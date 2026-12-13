@@ -11,13 +11,7 @@ const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
 
 testRuleConfig({
     description: 'validates options schema',
-    accept: [
-        { config: true },
-        { config: [true, { severity: 'warning' }] },
-        { config: [true, { ignoreCustomProperties: ['--runtime', '/^--ext-/'] }] },
-        { config: [true, { ignoreCustomMedia: ['--legacy-mq', '/^--ext-/'] }] },
-        { config: [true, { ignoreFunctions: ['--external', '/^--theme-/'] }] },
-    ],
+    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { ignoreCustomProperties: ['--runtime', '/^--ext-/'] }] }, { config: [true, { ignoreCustomMedia: ['--legacy-mq', '/^--ext-/'] }] }, { config: [true, { ignoreFunctions: ['--external', '/^--theme-/'] }] }],
     reject: [
         { config: false },
         { config: [true, 'bad'] },

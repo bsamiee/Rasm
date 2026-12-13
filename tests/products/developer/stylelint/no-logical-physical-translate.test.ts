@@ -6,8 +6,7 @@ const RULE_NAME = 'rasm/no-logical-physical-translate';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rejected = (selector: string, translation: string): string =>
-    `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir() (${RULE_NAME})`;
+const rejected = (selector: string, translation: string): string => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir() (${RULE_NAME})`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

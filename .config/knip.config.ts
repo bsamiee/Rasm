@@ -135,6 +135,7 @@ const knip = () =>
                 {
                     '.': { entry: [], project: [] },
                     'products/apps/adobe/atelier/server': { ignoreDependencies: ['@adobe/premierepro', 'es5-shim'] },
+                    'tests/support/typescript': { entry: ['bench/provider.ts', 'bench/browser-provider.ts'] },
                 },
                 Record.fromEntries([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores]),
                 (stated, derived) => ({ ...stated, ...derived }),

@@ -1,4 +1,4 @@
-import { Array, Option } from 'effect';
+import { Array, Option, pipe } from 'effect';
 import type { Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
@@ -7,15 +7,11 @@ import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SCHEME_FEATURE = 'prefers-color-scheme';
 const LIGHT_PROP = /^(?<stem>--.+)-light$/u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isColor = (result: PostcssResult, decl: Declaration): boolean => {
-    const nodes = Value.significant(Value.of(decl));
-    return (nodes.length === 1 && nodes.every((node) => Option.isSome(Value.color(node)) || Value.isCall('var')(node))) || Value.matches(result, 'color', Value.of(decl));
-};
+const isColor = (result: PostcssResult, decl: Declaration): boolean => pipe(Value.significant(Value.of(decl)), (nodes) => (nodes.length === 1 && nodes.every((node) => Option.isSome(Value.color(node)) || Value.isCall('var')(node))) || Value.matches(result, 'color', Value.of(decl)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -31,18 +27,19 @@ const preferLightDark = LintRule.make({
     check: ({ result, sheet }) => [
         ...sheet
             .mediaFeatures()
-            .filter(({ feature }) => feature.getName().toLowerCase() === SCHEME_FEATURE)
+            .filter(({ feature }) => feature.getName().toLowerCase() === 'prefers-color-scheme')
             .map(({ node, feature }) => ({ node, message: 'scheme' as const, args: [] as const, span: Value.at(node, Value.span(feature)) })),
-        ...sheet.containers.flatMap((container) => {
-            const props = new Map(Sheet.declarations(container).map((decl) => [decl.prop, decl] as const));
-            return [...props].flatMap(([prop, light]) =>
-                Array.fromNullishOr(LIGHT_PROP.exec(prop)?.groups?.['stem']).flatMap((stem) =>
-                    Array.fromNullishOr(props.get(`${stem}-dark`))
-                        .filter((dark) => isColor(result, light) && isColor(result, dark))
-                        .map(() => ({ node: light, message: 'pair' as const, args: [stem] as const })),
+        ...sheet.containers.flatMap((container) =>
+            pipe(new Map(Sheet.declarations(container).map((decl) => [decl.prop, decl] as const)), (props) =>
+                [...props].flatMap(([prop, light]) =>
+                    Array.fromNullishOr(LIGHT_PROP.exec(prop)?.groups?.['stem']).flatMap((stem) =>
+                        Array.fromNullishOr(props.get(`${stem}-dark`))
+                            .filter((dark) => isColor(result, light) && isColor(result, dark))
+                            .map(() => ({ node: light, message: 'pair' as const, args: [stem] as const })),
+                    ),
                 ),
-            );
-        }),
+            ),
+        ),
     ],
 });
 

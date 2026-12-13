@@ -35,17 +35,7 @@ describe('@rasm/stylelint config', () => {
         });
 
         expect(new Set(result.results[0]?.warnings.map(({ rule }) => rule))).toStrictEqual(
-            new Set([
-                'rasm/grid-minmax',
-                'rasm/no-logical-physical-translate',
-                'rasm/no-raw-token-literals',
-                'rasm/no-repeated-if-expression',
-                'rasm/no-unknown-references',
-                'rasm/require-ellipsis-contract',
-                'rasm/require-layer',
-                'rasm/require-typed-property',
-                'rasm/shadow-dom-units',
-            ]),
+            new Set(['rasm/grid-minmax', 'rasm/no-logical-physical-translate', 'rasm/no-raw-token-literals', 'rasm/no-repeated-if-expression', 'rasm/no-unknown-references', 'rasm/require-ellipsis-contract', 'rasm/require-layer', 'rasm/require-typed-property', 'rasm/shadow-dom-units']),
         );
     });
 

@@ -29,24 +29,23 @@ const pureUiCallback = Rule.make(import.meta.url, {
         Program: (_, { sourceCode }) => {
             const definitions = Components.definitions(sourceCode);
             const callbacks = Components.callbacks(sourceCode, LIFECYCLE);
-            const within = (nodes: readonly ESTree.Node[], messageId: 'definition' | 'global' | 'run') =>
-                nodes.flatMap((node) => callbacks.filter(({ value }) => Nodes.contains(value, node)).map(({ callback }) => ({ node, messageId, data: { name: sourceCode.getText(node), callback } })));
+            const within = (nodes: readonly ESTree.Node[], messageId: 'definition' | 'global' | 'run') => nodes.flatMap((node) => callbacks.filter(({ value }) => Nodes.contains(value, node)).map(({ callback }) => ({ node, messageId, data: { name: sourceCode.getText(node), callback } })));
             return [
-                ...definitions.flatMap((node) => {
+                definitions.flatMap((node) => {
                     const enclosing = callbacks.some(({ value }) => Nodes.contains(value, node)) ? undefined : Nodes.closest(node, Nodes.isCallable);
                     return enclosing !== undefined && (enclosing.typeParameters ?? null) === null ? [{ node, messageId: 'factory', data: { name: sourceCode.getText(node) } }] : [];
                 }),
-                ...within(Scopes.globals(sourceCode, BROWSER), 'global'),
-                ...within([...definitions, ...Members.uses(sourceCode, DEFINERS)], 'definition'),
-                ...within(Members.uses(sourceCode, RUNNERS), 'run'),
-                ...Members.uses(sourceCode, { HtmlKeyboard: ['shortcuts'] }).flatMap((member) => {
+                within(Scopes.globals(sourceCode, BROWSER), 'global'),
+                within([...definitions, ...Members.uses(sourceCode, DEFINERS)], 'definition'),
+                within(Members.uses(sourceCode, RUNNERS), 'run'),
+                Members.uses(sourceCode, { HtmlKeyboard: ['shortcuts'] }).flatMap((member) => {
                     const call = Nodes.call(member);
                     const table = call?.arguments[0];
                     return call === undefined || table?.type !== 'ArrayExpression' || table.elements.length === 0 || Nodes.isSuspended(sourceCode, table)
                         ? []
                         : callbacks
                               .filter(({ callback, value }) => RENDER.has(callback) && Nodes.contains(value, call))
-                              .filter(({ value }) => !Scopes.references(sourceCode, table).some(({ resolved }) => resolved?.identifiers.some((identifier) => Nodes.contains(value, identifier) && !Nodes.contains(table, identifier)) === true))
+                              .filter(({ value }) => !Scopes.references(sourceCode, table).some(({ resolved }) => resolved?.identifiers.some((identifier) => Nodes.contains(value, identifier) && !Nodes.contains(table, identifier))))
                               .map(({ callback }) => ({ node: call, messageId: 'shortcuts', data: { callback } }));
                 }),
             ];

@@ -30,13 +30,20 @@ const noForwardedMember = Rule.make(import.meta.url, {
                 const isOwned = variable !== undefined && definition !== undefined && Scopes.isModuleLevel(variable);
                 const isAccessor = node.type === 'MethodDefinition' && base.type === 'ThisExpression' && value.type === 'MemberExpression' && value.object !== base;
                 const declarator =
-                    isOwned && value.type === 'Identifier' && definition.node.type === 'VariableDeclarator' && definition.node.id.type === 'Identifier' && (definition.node.id.typeAnnotation ?? null) === null && definition.node.init !== null && Scopes.reads(variable).length <= 1 && !Exports.has(sourceCode, definition.node)
+                    isOwned &&
+                    value.type === 'Identifier' &&
+                    definition.node.type === 'VariableDeclarator' &&
+                    definition.node.id.type === 'Identifier' &&
+                    (definition.node.id.typeAnnotation ?? null) === null &&
+                    definition.node.init !== null &&
+                    Scopes.reads(variable).length <= 1 &&
+                    !Exports.has(sourceCode, definition.node)
                         ? definition.node
                         : undefined;
                 return [
-                    ...((isOwned || isAccessor) && value.type === 'MemberExpression' && Nodes.key(value) === key && !nested ? [{ node, messageId: 'forwarded', data }] : []),
-                    ...(isOwned && value.type === 'Identifier' && definition.type === 'ImportBinding' ? [{ node, messageId: 'imported', data }] : []),
-                    ...(declarator === undefined ? [] : [{ node, messageId: 'local', data, suggest: [{ messageId: 'inline', data, fix: Rule.inline(sourceCode, declarator, value) }] }]),
+                    (isOwned || isAccessor) && value.type === 'MemberExpression' && Nodes.key(value) === key && !nested ? [{ node, messageId: 'forwarded', data }] : [],
+                    isOwned && value.type === 'Identifier' && definition.type === 'ImportBinding' ? [{ node, messageId: 'imported', data }] : [],
+                    declarator === undefined ? [] : [{ node, messageId: 'local', data, suggest: [{ messageId: 'inline', data, fix: Rule.inline(sourceCode, declarator, value) }] }],
                 ];
             }),
     },

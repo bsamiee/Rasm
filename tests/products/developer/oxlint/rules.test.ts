@@ -213,10 +213,7 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-lifted-condition': {
-        valid: [
-            `import { Effect, Option } from 'effect'; export const a = Effect.when(run, isReady); export const b = Option.liftPredicate(value, (each) => each > 1);`,
-            `import { Result } from 'effect'; export const a = Result.flatMap(Result.liftPredicate(isReady, () => fallback));`,
-        ],
+        valid: [`import { Effect, Option } from 'effect'; export const a = Effect.when(run, isReady); export const b = Option.liftPredicate(value, (each) => each > 1);`, `import { Result } from 'effect'; export const a = Result.flatMap(Result.liftPredicate(isReady, () => fallback));`],
         invalid: [
             {
                 code: `import { Effect } from 'effect';\nfunction* f() {\n    yield* Effect.when(fail, Effect.succeed(a > 1));\n    yield* fail.pipe(Effect.when(Effect.succeed(b)));\n}`,
@@ -505,7 +502,7 @@ Record.toEntries(
     })),
 ).forEach(([name, { rule, ...cases }]) => tester.run(name, rule, cases));
 
-describe('config', () => {
+describe('rule set', () => {
     it('turns every rule of the plugin on as an error from one absolute plugin path', () => {
         expect(Record.keys(plugin.rules).map((name) => config.rules[`${plugin.meta.name}/${name}`])).toStrictEqual(Record.keys(plugin.rules).map(() => 'error'));
         expect(config.jsPlugins.map(isAbsolute)).toStrictEqual([true]);

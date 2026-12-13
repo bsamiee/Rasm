@@ -13,9 +13,27 @@ const FAMILY = /^(?:effect|@effect\/[^/]+)(?:\/|$)/u;
 const MODULE = /^[A-Z]/u;
 const CARRIERS = new Set(['Cache', 'Channel', 'Deferred', 'Effect', 'Fiber', 'FiberHandle', 'FiberMap', 'FiberSet', 'Layer', 'Pool', 'PubSub', 'Queue', 'RcMap', 'Ref', 'Request', 'RequestResolver', 'Resource', 'Schedule', 'ScopedCache', 'Sink', 'Stream', 'SubscriptionRef', 'SynchronizedRef', 'TxRef']);
 const GUARDS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
-    ['Option', new Map([['isSome', 'value'], ['isNone', 'value']])],
-    ['Result', new Map([['isSuccess', 'success'], ['isFailure', 'failure']])],
-    ['Exit', new Map([['isSuccess', 'value'], ['isFailure', 'cause']])],
+    [
+        'Option',
+        new Map([
+            ['isSome', 'value'],
+            ['isNone', 'value'],
+        ]),
+    ],
+    [
+        'Result',
+        new Map([
+            ['isSuccess', 'success'],
+            ['isFailure', 'failure'],
+        ]),
+    ],
+    [
+        'Exit',
+        new Map([
+            ['isSuccess', 'value'],
+            ['isFailure', 'cause'],
+        ]),
+    ],
 ]);
 const indexes = new WeakMap<ESTree.Program, ReadonlyMap<ESTree.Node, Member>>();
 

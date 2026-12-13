@@ -11,9 +11,7 @@ type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly
 const step = (node: ESTree.Node, subject: ESTree.Node): Step => (node.type === 'CallExpression' ? { node, callee: node.callee, subject, rest: node.arguments } : { node, callee: node, subject, rest: [] });
 
 const native = (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Step | undefined =>
-    node?.type === 'CallExpression' && node.callee.type === 'MemberExpression' && Nodes.key(node.callee) !== 'pipe' && Members.of(sourceCode, node.callee) === undefined
-        ? { node, callee: node.callee, subject: node.callee.object, rest: node.arguments }
-        : undefined;
+    node?.type === 'CallExpression' && node.callee.type === 'MemberExpression' && Nodes.key(node.callee) !== 'pipe' && Members.of(sourceCode, node.callee) === undefined ? { node, callee: node.callee, subject: node.callee.object, rest: node.arguments } : undefined;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -26,10 +24,9 @@ const Pipes = {
     applied: (sourceCode: SourceCode, callee: ESTree.Node): Step | undefined => {
         const node = Nodes.call(callee) ?? callee;
         const steps = Pipes.steps(sourceCode, node.parent);
-        const position = steps.indexOf(node);
-        const subject = steps[position - 1];
+        const subject = steps[steps.indexOf(node) - 1];
         const direct = node.type === 'CallExpression' ? { node, callee, subject: node.arguments[0], rest: node.arguments.slice(1) } : undefined;
-        return position > 0 && subject !== undefined ? step(node, subject) : direct;
+        return subject === undefined ? direct : step(node, subject);
     },
     method: (sourceCode: SourceCode, node: ESTree.Node, names: ReadonlySet<string>): Step | undefined => {
         const called = native(sourceCode, node);
@@ -38,14 +35,13 @@ const Pipes = {
     next: (sourceCode: SourceCode, node: ESTree.Node): Step | undefined => {
         const { parent } = node;
         const isObject = parent?.type === 'MemberExpression' && parent.object === node;
-        const holder = isObject ? parent.parent : parent;
-        const steps = Pipes.steps(sourceCode, holder);
+        const steps = Pipes.steps(sourceCode, isObject ? parent.parent : parent);
         const position = steps.indexOf(node);
-        const following = steps[position + 1];
+        const following = position === -1 ? undefined : steps[position + 1];
         const method = isObject ? native(sourceCode, Nodes.call(parent)) : undefined;
         const direct = parent?.type === 'CallExpression' && parent.arguments[0] === node ? { node: parent, callee: parent.callee, subject: node, rest: parent.arguments.slice(1) } : method;
-        const chained = position >= 0 && following === undefined && parent !== null ? Pipes.next(sourceCode, parent) : direct;
-        return position >= 0 && following !== undefined ? step(following, node) : chained;
+        const chained = position !== -1 && following === undefined && parent !== null ? Pipes.next(sourceCode, parent) : direct;
+        return following === undefined ? chained : step(following, node);
     },
 } as const;
 

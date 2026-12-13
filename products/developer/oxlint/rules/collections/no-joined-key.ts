@@ -35,8 +35,7 @@ const isKey = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
 };
 
 const isCompound = (node: ESTree.Node): boolean =>
-    (node.type === 'TemplateLiteral' && node.expressions.length > 1 && node.quasis.slice(1, -1).every(({ value }) => value.cooked !== '')) ||
-    (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && node.callee.object.type === 'ArrayExpression' && node.callee.object.elements.length > 1);
+    (node.type === 'TemplateLiteral' && node.expressions.length > 1 && node.quasis.slice(1, -1).every(({ value }) => value.cooked !== '')) || (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && node.callee.object.type === 'ArrayExpression' && node.callee.object.elements.length > 1);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

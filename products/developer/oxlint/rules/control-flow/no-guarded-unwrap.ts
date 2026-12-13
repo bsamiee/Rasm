@@ -11,11 +11,10 @@ const noGuardedUnwrap = Rule.make(import.meta.url, {
     check: {
         Program: (_, { sourceCode }) =>
             Members.guards(sourceCode).flatMap(({ node, member, subject, field }) => {
-                const test = node.parent?.type === 'UnaryExpression' && node.parent.operator === '!' ? node.parent : node;
-                const ternary = test.parent?.type === 'ConditionalExpression' && test.parent.test === test ? test.parent : undefined;
+                const test = node.parent.type === 'UnaryExpression' && node.parent.operator === '!' ? node.parent : node;
+                const ternary = test.parent;
                 const isUnwrapped =
-                    ternary !== undefined &&
-                    [ternary.consequent, ternary.alternate].some((arm) => Nodes.has(sourceCode, arm, { matches: (held) => held.type === 'MemberExpression' && Nodes.key(held) === field && Nodes.equal(sourceCode, held.object, subject) }));
+                    ternary.type === 'ConditionalExpression' && ternary.test === test && [ternary.consequent, ternary.alternate].some((arm) => Nodes.has(sourceCode, arm, { matches: (held) => held.type === 'MemberExpression' && Nodes.key(held) === field && Nodes.equal(sourceCode, held.object, subject) }));
                 return isUnwrapped ? [{ node: ternary, messageId: 'unwrapped', data: { guard: sourceCode.getText(node.callee), subject: sourceCode.getText(subject), field, module: member.module } }] : [];
             }),
     },

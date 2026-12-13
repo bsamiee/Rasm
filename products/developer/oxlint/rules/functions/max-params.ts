@@ -25,9 +25,7 @@ const maxParams = Rule.make(import.meta.url, {
             const isInferred = declaredParams.some((param) => 'typeAnnotation' in param && param.typeAnnotation === null);
             const { parent } = node;
             const isApplied = parent?.type === 'TSTypeParameterInstantiation' && (parent.parent.type === 'CallExpression' || parent.parent.type === 'NewExpression');
-            const isInherited =
-                (parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') &&
-                (parent.override === true || (parent.parent.type === 'ClassBody' && parent.parent.parent.type === 'ClassDeclaration' && (parent.parent.parent.implements ?? []).length > 0));
+            const isInherited = (parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') && (parent.override === true || (parent.parent.type === 'ClassBody' && parent.parent.parent.type === 'ClassDeclaration' && (parent.parent.parent.implements ?? []).length > 0));
             const declared = parent?.type === 'VariableDeclarator' && parent.init === node && parent.id.type === 'Identifier' ? parent.id.name : Nodes.key(parent);
             const name = Nodes.isCallable(node) ? (node.id?.name ?? declared) : undefined;
             return params.length > Number(max) && !isInferred && !isApplied && !isInherited

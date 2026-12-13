@@ -21,10 +21,7 @@ const held = (node: ESTree.Node, value: ESTree.Node | null | undefined, nested: 
 };
 
 const classMembers = (holder: ESTree.Class, nested: boolean): readonly Member[] =>
-    holder.body.body.flatMap((element) => [
-        ...(element.type === 'PropertyDefinition' && element.static ? held(element, element.value, nested) : []),
-        ...(element.type === 'MethodDefinition' && element.kind === 'get' ? held(element, Nodes.returned(element.value), nested) : []),
-    ]);
+    holder.body.body.flatMap((element) => [...(element.type === 'PropertyDefinition' && element.static ? held(element, element.value, nested) : []), ...(element.type === 'MethodDefinition' && element.kind === 'get' ? held(element, Nodes.returned(element.value), nested) : [])]);
 
 const MEMBER_READERS: Partial<Record<ESTree.Node['type'], (holder: ESTree.Node, nested: boolean) => readonly Member[]>> = {
     ObjectExpression: (holder, nested) => (holder.type === 'ObjectExpression' ? holder.properties.flatMap((property) => (property.type === 'Property' && property.kind === 'init' && !property.method ? held(property, property.value, nested) : [])) : []),

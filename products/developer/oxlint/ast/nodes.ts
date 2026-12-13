@@ -13,7 +13,6 @@ const BINDINGS: Partial<Record<ESTree.Node['type'], number>> = {
     AssignmentExpression: 2,
     YieldExpression: 2,
     ConditionalExpression: 3,
-    PrivateInExpression: 11,
     TSAsExpression: 11,
     TSSatisfiesExpression: 11,
     AwaitExpression: 16,
@@ -29,7 +28,7 @@ const BINDINGS: Partial<Record<ESTree.Node['type'], number>> = {
     TSInstantiationExpression: 18,
     TSNonNullExpression: 18,
 };
-const OPERATORS: Partial<Record<string, number>> = {
+const OPERATORS: Readonly<Record<ESTree.BinaryOperator | ESTree.LogicalOperator, number>> = {
     '??': 4,
     '||': 5,
     '&&': 6,
@@ -67,14 +66,10 @@ const is =
 const isBound = is('ThisExpression', 'Super');
 const isPaused = is('AwaitExpression', 'YieldExpression');
 const isScoped = is('ClassDeclaration', 'ClassExpression', 'FunctionDeclaration', 'FunctionExpression');
+const isKeyed = is('MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
 
 const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] =>
-    (sourceCode.visitorKeys[node.type] ?? [])
-        .flatMap((key): readonly unknown[] => {
-            const value: unknown = Object.getOwnPropertyDescriptor(node, key)?.value;
-            return Array.isArray(value) ? value : [value];
-        })
-        .filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string');
+    (sourceCode.visitorKeys[node.type] ?? []).flatMap((key): unknown => Object.getOwnPropertyDescriptor(node, key)?.value).filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -96,22 +91,18 @@ const Nodes = {
         const after = sourceCode.getTokenAfter(node, { skip });
         return before?.type === 'Punctuator' && before.value === '(' && after?.type === 'Punctuator' && after.value === ')';
     },
-    isSuspended: (sourceCode: SourceCode, node: ESTree.Node): boolean =>
-        (!isScoped(node) && Nodes.has(sourceCode, node, { matches: isBound, enters: (child) => !isScoped(child) })) ||
-        (!Nodes.isCallable(node) && Nodes.has(sourceCode, node, { matches: isPaused, enters: (child) => !Nodes.isCallable(child) })),
-    precedence: (node: { readonly type: ESTree.Node['type']; readonly operator?: string }): number =>
-        (node.type === 'BinaryExpression' || node.type === 'LogicalExpression' ? OPERATORS[node.operator ?? ''] : BINDINGS[node.type]) ?? PRIMARY,
+    isSuspended: (sourceCode: SourceCode, node: ESTree.Node): boolean => (!isScoped(node) && Nodes.has(sourceCode, node, { matches: isBound, enters: (child) => !isScoped(child) })) || (!Nodes.isCallable(node) && Nodes.has(sourceCode, node, { matches: isPaused, enters: (child) => !Nodes.isCallable(child) })),
+    precedence: (node: Pick<ESTree.BinaryExpression | ESTree.LogicalExpression, 'operator' | 'type'> | { readonly type: Exclude<ESTree.Node['type'], 'BinaryExpression' | 'LogicalExpression'> }): number =>
+        node.type === 'BinaryExpression' || node.type === 'LogicalExpression' ? OPERATORS[node.operator] : (BINDINGS[node.type] ?? PRIMARY),
     equal: (sourceCode: SourceCode, left: ESTree.Node, right: ESTree.Node): boolean => {
         const ours = sourceCode.getTokens(left);
         const theirs = sourceCode.getTokens(right);
-        return ours.length === theirs.length && ours.every(({ type, value }, position) => theirs[position]?.type === type && theirs[position]?.value === value);
+        return ours.length === theirs.length && ours.every(({ type, value }, position) => theirs[position]?.type === type && theirs[position].value === value);
     },
     contains: (outer: ESTree.Node, inner: ESTree.Node): boolean => outer.range[0] <= inner.range[0] && inner.range[1] <= outer.range[1],
     closest: <A extends ESTree.Node>(node: ESTree.Node, matches: (ancestor: ESTree.Node) => ancestor is A): A | undefined => {
         const { parent } = node;
-        const hit = parent !== null && matches(parent) ? parent : undefined;
-        const recurse = parent !== null && hit === undefined ? Nodes.closest(parent, matches) : undefined;
-        return hit ?? recurse;
+        return parent === null || matches(parent) ? (parent ?? undefined) : Nodes.closest(parent, matches);
     },
     unwrap: (node: ESTree.Node): ESTree.Node => (node.type === 'TSAsExpression' || node.type === 'TSSatisfiesExpression' || node.type === 'TSNonNullExpression' ? Nodes.unwrap(node.expression) : node),
     head: (node: ESTree.Node | null | undefined): ESTree.Node | undefined => (node?.type === 'CallExpression' ? Nodes.head(node.callee) : (node ?? undefined)),
@@ -120,13 +111,11 @@ const Nodes = {
         return parent?.type === 'CallExpression' && parent.callee === callee ? parent : undefined;
     },
     key: (node: ESTree.Node | null | undefined): string | undefined => {
-        const qualified = node?.type === 'TSQualifiedName' ? node.right.name : undefined;
-        const ownerKey = node?.type === 'Property' || node?.type === 'PropertyDefinition' || node?.type === 'MethodDefinition' ? node.key : undefined;
-        const propNode = node?.type === 'MemberExpression' ? node.property : ownerKey;
-        const computed = node?.type === 'MemberExpression' || node?.type === 'Property' || node?.type === 'PropertyDefinition' || node?.type === 'MethodDefinition' ? node.computed : true;
-        const identName = propNode?.type === 'Identifier' && !computed ? propNode.name : undefined;
-        const memberKey = propNode?.type === 'Literal' ? `${propNode.value}` : identName;
-        return qualified ?? memberKey;
+        const keyed = isKeyed(node) ? node : undefined;
+        const held = keyed?.type === 'MemberExpression' ? keyed.property : keyed?.key;
+        const named = held?.type === 'Identifier' && keyed?.computed === false ? held.name : undefined;
+        const label = held?.type === 'Literal' ? `${held.value}` : named;
+        return node?.type === 'TSQualifiedName' ? node.right.name : label;
     },
     property: (node: ESTree.Node | null | undefined, name: string): ESTree.Node | undefined => {
         const property = node?.type === 'ObjectExpression' ? node.properties.find((held) => Nodes.key(held) === name) : undefined;

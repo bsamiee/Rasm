@@ -20,9 +20,7 @@ const noDroppedTracerLogger = Rule.make(import.meta.url, {
             Members.uses(sourceCode, { Logger: Members.uses(sourceCode, TRACERS).length > 0 ? ['layer'] : [] }).flatMap((member) => {
                 const step = Pipes.applied(sourceCode, member);
                 const subject = step?.subject;
-                return subject?.type === 'ArrayExpression' && !Nodes.isLiteral(Nodes.property(step?.rest[0], 'mergeWithExisting'), true) && !subject.elements.some((element) => Members.is(sourceCode, element, { Logger: ['tracerLogger'] }))
-                    ? [{ node: subject, messageId: 'dropped' }]
-                    : [];
+                return subject?.type === 'ArrayExpression' && !Nodes.isLiteral(Nodes.property(step?.rest[0], 'mergeWithExisting'), true) && !subject.elements.some((element) => Members.is(sourceCode, element, { Logger: ['tracerLogger'] })) ? [{ node: subject, messageId: 'dropped' }] : [];
             }),
     },
 });

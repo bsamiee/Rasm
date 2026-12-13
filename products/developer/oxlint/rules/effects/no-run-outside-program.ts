@@ -25,8 +25,7 @@ const noRunOutsideProgram = Rule.make(import.meta.url, {
         outside: '`{{name}}` runs where a module can be imported, call it in the last statement of a module exporting nothing, or under `if (import.meta.main)`',
     },
     check: {
-        Program: (_, { sourceCode }) =>
-            Members.uses(sourceCode, { BrowserRuntime: ['runMain'], BunRuntime: ['runMain'], NodeRuntime: ['runMain'] }).flatMap((node) => (isEntry(node) ? [] : [{ node, messageId: 'outside', data: { name: sourceCode.getText(node) } }])),
+        Program: (_, { sourceCode }) => Members.uses(sourceCode, { BrowserRuntime: ['runMain'], BunRuntime: ['runMain'], NodeRuntime: ['runMain'] }).flatMap((node) => (isEntry(node) ? [] : [{ node, messageId: 'outside', data: { name: sourceCode.getText(node) } }])),
     },
 });
 

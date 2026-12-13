@@ -4,29 +4,21 @@ import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Pass = {
-    readonly first: Readonly<Record<string, readonly string[]>>;
-    readonly native: ReadonlySet<string>;
-    readonly follows: (sourceCode: SourceCode, node: ESTree.Node, next: ReturnType<typeof Pipes.next>) => boolean;
-    readonly messageId: 'sorted' | 'twoPass';
-};
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const AT = new Set(['at']);
 const ENDS = new Set<unknown>([0, -1]);
-const PASSES: readonly Pass[] = [
+const PASSES = [
     {
         first: { Array: ['sort', 'sortBy', 'sortWith'] },
         native: new Set(['sort', 'toSorted']),
-        follows: (sourceCode, node, next) => {
+        follows: (sourceCode, node) => {
             const { parent } = node;
+            const next = Pipes.next(sourceCode, node);
             const at = next === undefined ? undefined : Pipes.method(sourceCode, next.node, AT);
             return (
-                (parent?.type === 'MemberExpression' && parent.object === node && parent.computed && Scopes.value(sourceCode, parent.property)?.value === 0) ||
-                (at !== undefined && ENDS.has(Scopes.value(sourceCode, at.rest[0])?.value)) ||
+                (parent.type === 'MemberExpression' && parent.object === node && parent.computed && Scopes.value(sourceCode, parent.property)?.value === 0) ||
+                ENDS.has(Scopes.value(sourceCode, at?.rest[0])?.value) ||
                 (Members.is(sourceCode, next?.callee, { Array: ['take', 'takeRight'] }) && Scopes.value(sourceCode, next?.rest[0])?.value === 1) ||
                 Members.is(sourceCode, next?.callee, { Array: ['head', 'headNonEmpty', 'last', 'lastNonEmpty'] })
             );
@@ -36,14 +28,19 @@ const PASSES: readonly Pass[] = [
     {
         first: { Array: ['map'] },
         native: new Set(['map']),
-        follows: (sourceCode, node, next) => {
+        follows: (sourceCode, node) => {
             const { parent } = node;
-            const flowed = parent?.type === 'CallExpression' && Members.is(sourceCode, parent.callee, { Function: ['flow'] }) ? parent.arguments[parent.arguments.findIndex((argument) => argument === node) + 1] : undefined;
-            return [next?.callee, flowed].some((step) => Members.is(sourceCode, step, { Array: ['getSomes'] }));
+            const flowed = parent.type === 'CallExpression' && Members.is(sourceCode, parent.callee, { Function: ['flow'] }) ? parent.arguments[parent.arguments.indexOf(node) + 1] : undefined;
+            return [Pipes.next(sourceCode, node)?.callee, flowed].some((step) => Members.is(sourceCode, step, { Array: ['getSomes'] }));
         },
         messageId: 'twoPass',
     },
-];
+] satisfies readonly {
+    readonly first: Parameters<typeof Members.is>[2];
+    readonly native: Parameters<typeof Pipes.method>[2];
+    readonly follows: (sourceCode: SourceCode, node: ESTree.CallExpression) => boolean;
+    readonly messageId: 'sorted' | 'twoPass';
+}[];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -55,10 +52,7 @@ const noTwoPassArray = Rule.make(import.meta.url, {
         twoPass: 'Mapping to `Option` and collecting with `Array.getSomes` walks the list twice, fuse both steps into `Array.filterMap` with a mapper returning `Result.succeed` or `Result.failVoid`',
     },
     check: {
-        CallExpression: (node, { sourceCode }) =>
-            PASSES.flatMap(({ first, native, follows, messageId }) =>
-                (Members.is(sourceCode, node.callee, first) || Pipes.method(sourceCode, node, native) !== undefined) && follows(sourceCode, node, Pipes.next(sourceCode, node)) ? [{ node, messageId }] : [],
-            ),
+        CallExpression: (node, { sourceCode }) => PASSES.flatMap(({ first, native, follows, messageId }) => ((Members.is(sourceCode, node.callee, first) || Pipes.method(sourceCode, node, native) !== undefined) && follows(sourceCode, node) ? [{ node, messageId }] : [])),
     },
 });
 

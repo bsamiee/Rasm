@@ -276,11 +276,13 @@ export default defineConfig({
         'unicorn/throw-new-error': 'off',
     },
 
+    ignorePatterns: ['tests/benchmarks/typescript/oxlint/fixtures/**'], // Fixtures hold the defects the oxlint benchmark lints
+
     // --- [OVERRIDES]
 
     overrides: [
         {
-            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/plugin.ts', '**/stylelint/configs/*.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js'],
+            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/plugin.ts', '**/stylelint/configs/*.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/{provider,browser-provider}.ts'],
             rules: { 'import/no-default-export': 'off' },
         },
         { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off', 'effecttsgo/prefer-effect-record': 'off' } },

@@ -1,6 +1,6 @@
-import type { FunctionNode } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, type FunctionNode, isFunctionNode } from '@csstools/css-parser-algorithms';
 import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
-import { Array, Number, Option } from 'effect';
+import { Array, Number, Option, pipe } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -9,25 +9,23 @@ import { LintRule } from '#/lint-rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OPAQUE = new Set(['attr', 'url']);
-const SKIP = { recurse: false } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const call = (node: AtRule | Declaration, fn: FunctionNode, resolved: ReturnType<typeof Sheet.resolve>) => {
-    const name = fn.getName();
-    const span = Value.at(node, Value.span(fn));
-    return Option.match(resolved.signature(name), {
-        onNone: () => [{ node, message: 'function' as const, args: [name] as const, span }],
-        onSome: ({ minArgs, maxArgs }) => {
-            const parsed = Value.significant(fn.value).length === 0 ? [] : parseDashedFunctionArguments([...fn.value]);
-            return parsed === false
-                ? [{ node, message: 'functionArguments' as const, args: [name] as const, span }]
-                : Number.between(parsed.length, { minimum: minArgs, maximum: maxArgs })
-                  ? []
-                  : [{ node, message: 'functionArity' as const, args: [name, parsed.length, minArgs === maxArgs ? `${minArgs}` : `${minArgs}..${maxArgs}`] as const, span }];
-        },
-    });
-};
+const call = (node: AtRule | Declaration, fn: FunctionNode, resolved: ReturnType<typeof Sheet.resolve>) =>
+    pipe({ name: fn.getName(), span: Value.at(node, Value.span(fn)) }, ({ name, span }) =>
+        Option.match(resolved.signature(name), {
+            onNone: () => [{ node, message: 'function' as const, args: [name] as const, span }],
+            onSome: ({ minArgs, maxArgs }) =>
+                Option.match(
+                    Option.liftPredicate(Value.significant(fn.value).length === 0 ? [] : parseDashedFunctionArguments([...fn.value]), (parsed): parsed is ComponentValue[][] => parsed !== false),
+                    {
+                        onNone: () => [{ node, message: 'functionArguments' as const, args: [name] as const, span }],
+                        onSome: ({ length }) => (Number.between(length, { minimum: minArgs, maximum: maxArgs }) ? [] : [{ node, message: 'functionArity' as const, args: [name, length, minArgs === maxArgs ? `${minArgs}` : `${minArgs}..${maxArgs}`] as const, span }]),
+                    },
+                ),
+        }),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,28 +42,23 @@ const noUnknownReferences = LintRule.make({
     options: { ignoreCustomProperties: LintRule.Patterns, ignoreCustomMedia: LintRule.Patterns, ignoreFunctions: LintRule.Patterns },
     compile: (options) => options,
     check: ({ sheet, resolved, options }) => [
-        ...[
-            ...sheet.declarations.filter((decl) => decl.value.includes('--')).map((node) => ({ node, kind: 'var' as const })),
-            ...sheet.atRules.filter((atRule) => Sheet.at('container')(atRule) && atRule.params.includes('--')).map((node) => ({ node, kind: 'style' as const })),
-        ].flatMap(({ node, kind }) => {
-            const nodes = Value.of(node);
-            const unknown = Value.reads(nodes, { kind }).filter(({ name }) => !resolved.hasCustomProperty(name) && !options.ignoreCustomProperties(name));
-            const scope = Array.isReadonlyArrayNonEmpty(unknown) ? Sheet.functionScope(node) : new Set<string>();
-            return [
-                ...unknown.filter(({ name }) => !scope.has(name)).map(({ name, span }) => ({ node, message: 'customProperty' as const, args: [name] as const, span: Value.at(node, span) })),
-                ...Value.collect<ReturnType<typeof call>[number]>(nodes, (item) =>
-                    Value.match(item, {
-                        onFunction: (fn) => (OPAQUE.has(fn.getName().toLowerCase()) ? SKIP : fn.getName().startsWith('--') && !options.ignoreFunctions(fn.getName()) ? { emit: call(node, fn, resolved) } : {}),
-                        onOther: () => ({}),
-                    }),
-                ),
-            ];
-        }),
-        ...sheet.mediaFeatures().flatMap(({ node, feature }) => {
-            const name = feature.getName();
-            const [, , start, end] = feature.getNameToken();
-            return name.startsWith('--') && !resolved.hasCustomMedia(name) && !options.ignoreCustomMedia(name) ? [{ node, message: 'customMedia' as const, args: [name] as const, span: Value.at(node, { start, end: end + 1 }) }] : [];
-        }),
+        ...[...sheet.declarations.filter((decl) => decl.value.includes('--')).map((node) => ({ node, kind: 'var' as const })), ...sheet.atRules.filter((atRule) => Sheet.at('container')(atRule) && atRule.params.includes('--')).map((node) => ({ node, kind: 'style' as const }))].flatMap(({ node, kind }) => [
+            ...Array.match(
+                Value.reads(Value.of(node), { kind }).filter(({ name }) => !resolved.hasCustomProperty(name) && !options.ignoreCustomProperties(name)),
+                {
+                    onEmpty: Array.empty,
+                    onNonEmpty: (unknown) => pipe(Sheet.functionScope(node), (scope) => unknown.filter(({ name }) => !scope.has(name))).map(({ name, span }) => ({ node, message: 'customProperty' as const, args: [name] as const, span: Value.at(node, span) })),
+                },
+            ),
+            ...Value.collect<ReturnType<typeof call>[number]>(Value.of(node), (item) => ({
+                emit: isFunctionNode(item) && item.getName().startsWith('--') && !options.ignoreFunctions(item.getName()) ? call(node, item, resolved) : [],
+                recurse: !(isFunctionNode(item) && OPAQUE.has(item.getName().toLowerCase())),
+            })),
+        ]),
+        ...sheet
+            .mediaFeatures()
+            .filter(({ feature }) => feature.getName().startsWith('--') && !resolved.hasCustomMedia(feature.getName()) && !options.ignoreCustomMedia(feature.getName()))
+            .map(({ node, feature }) => ({ node, message: 'customMedia' as const, args: [feature.getName()] as const, span: Value.at(node, Value.span(feature.feature.name.name)) })),
     ],
 });
 

@@ -30,10 +30,7 @@ const noFoldOverRunCollect = Rule.make(import.meta.url, {
                 const holder = parent?.type === 'YieldExpression' ? parent.parent : parent;
                 const isCopy = holder?.type === 'CallExpression' && holder.arguments.length === 1 && (Members.is(sourceCode, holder.callee, { Array: ['fromIterable'] }) || (Nodes.key(holder.callee) === 'from' && Members.of(sourceCode, holder.callee) === undefined));
                 const isSpread = holder?.type === 'SpreadElement' && holder.parent.type === 'ArrayExpression' && holder.parent.elements.length === 1;
-                return [
-                    ...(next !== undefined && (isOwnFold || Members.is(sourceCode, Nodes.head(fold), { Array: ['head', 'join', 'last', 'reduce'] })) ? [{ node: next.node, messageId: 'folded' }] : []),
-                    ...(holder !== null && (isCopy || isSpread) ? [{ node: holder, messageId: 'copied' }] : []),
-                ];
+                return [next !== undefined && (isOwnFold || Members.is(sourceCode, Nodes.head(fold), { Array: ['head', 'join', 'last', 'reduce'] })) ? [{ node: next.node, messageId: 'folded' }] : [], holder !== null && (isCopy || isSpread) ? [{ node: holder, messageId: 'copied' }] : []];
             }),
     },
 });

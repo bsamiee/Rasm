@@ -12,16 +12,19 @@ type Finding<M extends string> = {
     readonly fix?: FixFn | undefined;
     readonly suggest?: readonly { readonly messageId: M; readonly data?: DiagnosticData; readonly fix: FixFn }[];
 };
-type Handler<N, M extends string> = { check(node: N, context: Context): readonly Finding<M>[] }['check'];
+type Findings<M extends string> = readonly (Finding<M> | Findings<M>)[];
+type Handler<N, M extends string> = { check(node: N, context: Context): Findings<M> }['check'];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ASSIGNMENT = Nodes.precedence({ type: 'AssignmentExpression' });
 const EXPONENT = Nodes.precedence({ type: 'BinaryExpression', operator: '**' });
 const MIXED = Nodes.precedence({ type: 'LogicalExpression', operator: '&&' }) + 1;
-const SIDES: Partial<Record<string, readonly [left: number, right: number]>> = { '**': [Nodes.precedence({ type: 'UpdateExpression' }), EXPONENT], '??': [MIXED, MIXED] };
+const SIDES: Partial<Record<ESTree.BinaryOperator | ESTree.LogicalOperator, readonly [left: number, right: number]>> = { '**': [Nodes.precedence({ type: 'UpdateExpression' }), EXPONENT], '??': [MIXED, MIXED] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const flatten = <M extends string>(findings: Findings<M>): readonly Finding<M>[] => findings.flatMap((held) => ('node' in held ? held : flatten(held)));
 
 const tight = (_parent: ESTree.Node, _node: ESTree.Node, own: number): number => own;
 
@@ -76,7 +79,7 @@ const Rule = {
                                   [
                                       selector,
                                       (node: ESTree.Node) =>
-                                          Map.groupBy(handler(node, context), (finding) => finding.node)
+                                          Map.groupBy(flatten(handler(node, context)), (finding) => finding.node)
                                               .values()
                                               .flatMap((group) => new Map(group.map((finding) => [finding.messageId, finding])).values())
                                               .forEach(({ fix, suggest, ...finding }) => context.report({ ...finding, ...(fix === undefined ? {} : { fix }), suggest: suggest === undefined ? null : [...suggest] })),

@@ -1,6 +1,6 @@
 import { isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Effect, Option, type Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Filter, Option, pipe, type Predicate, Record, Schema, Struct } from 'effect';
 import { type Declaration, type Node, type Root, Rule } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -10,7 +10,6 @@ import { LintRule } from '#/lint-rule';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Scope = { readonly root: Root; readonly sheet: ReturnType<typeof Sheet.index>; readonly resolved: ReturnType<typeof Sheet.resolve>; readonly sharedSheet: Predicate.Predicate<string> };
-type Trap = { readonly [K in keyof typeof MESSAGES]: { readonly node: Node; readonly message: K; readonly args: Readonly<Parameters<(typeof MESSAGES)[K]>> } }[keyof typeof MESSAGES];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,20 +36,17 @@ const Toggle = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isDefinite = (decl: Declaration): boolean => {
-    const nodes = Value.significant(Value.of(decl));
-    return !(nodes.length === 1 && nodes.every((node) => Option.exists(Value.ident(node), (name) => INERT.has(name))));
-};
+const isDefinite = (decl: Declaration): boolean => pipe(Value.significant(Value.of(decl)), (nodes) => !(nodes.length === 1 && nodes.every((node) => Option.exists(Value.ident(node), (name) => INERT.has(name)))));
 
 const fades = (decl: Declaration): boolean => Value.idents(decl).has('opacity');
 
-const keyframed = (decl: Declaration, sheet: Scope['sheet']): boolean => {
-    const names = Value.idents(decl);
-    return sheet.atRules
-        .filter((atRule) => Sheet.isKeyframes(atRule) && names.has(atRule.params.trim().toLowerCase()))
-        .flatMap((atRule) => (atRule.nodes ?? []).flatMap((stop) => (stop instanceof Rule ? Sheet.declarations(stop) : [])))
-        .some((frame) => !ANIMATION_PROPS.has(frame.prop.toLowerCase()) && isolates(frame, sheet));
-};
+const keyframed = (decl: Declaration, sheet: Scope['sheet']): boolean =>
+    pipe(Value.idents(decl), (names) =>
+        sheet.atRules
+            .filter((atRule) => Sheet.isKeyframes(atRule) && names.has(atRule.params.trim().toLowerCase()))
+            .flatMap((atRule) => (atRule.nodes ?? []).flatMap((stop) => (stop instanceof Rule ? Sheet.declarations(stop) : [])))
+            .some((frame) => !ANIMATION_PROPS.has(frame.prop.toLowerCase()) && isolates(frame, sheet)),
+    );
 
 const isolates = (decl: Declaration, sheet: Scope['sheet']): boolean => ISOLATING[decl.prop.toLowerCase()]?.(decl, sheet) === true;
 
@@ -71,7 +67,7 @@ const ISOLATING: Record.ReadonlyRecord<string, (decl: Declaration, sheet: Scope[
     contain: (decl) => !Value.idents(decl).isDisjointFrom(ISOLATING_CONTAIN),
 };
 
-const ARMS: { readonly [K in keyof typeof MESSAGES]: (scope: Scope) => readonly Trap[] } = {
+const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => readonly { readonly [K in keyof typeof MESSAGES]: { readonly node: Node; readonly message: K; readonly args: Readonly<Parameters<(typeof MESSAGES)[K]>> } }[keyof typeof MESSAGES][]> = {
     nestedBackdropFilter: ({ sheet }) =>
         sheet.declarations
             .filter((decl) => decl.prop.toLowerCase() === 'backdrop-filter' && isDefinite(decl))
@@ -90,37 +86,40 @@ const ARMS: { readonly [K in keyof typeof MESSAGES]: (scope: Scope) => readonly 
                 ),
             ),
     shadowRootAtProperty: ({ root, sheet, sharedSheet }) =>
-        sheet.shadow && !Option.exists(Option.fromNullishOr(root.source?.input.file), sharedSheet)
-            ? sheet.atRules.filter(Sheet.at('property')).map((atRule) => ({ node: atRule, message: 'shadowRootAtProperty' as const, args: [Option.getOrElse(Sheet.propertyName(atRule), () => atRule.params.trim())] as const }))
-            : [],
+        sheet.shadow && !Option.exists(Option.fromNullishOr(root.source?.input.file), sharedSheet) ? sheet.atRules.filter(Sheet.at('property')).map((atRule) => ({ node: atRule, message: 'shadowRootAtProperty' as const, args: [Option.getOrElse(Sheet.propertyName(atRule), () => atRule.params.trim())] as const })) : [],
     unboundedFieldSizing: ({ sheet }) =>
         sheet.declarations
             .filter((decl) => decl.prop.toLowerCase() === 'field-sizing' && Value.idents(decl).has('content'))
             .flatMap((decl) =>
                 Sheet.owner(decl).pipe(
-                    Option.filter((owner) => !Sheet.related(owner).element.flatMap(Sheet.declarations).some((size) => SIZE_PROPS.has(size.prop.toLowerCase()) && isDefinite(size))),
+                    Option.filter(
+                        (owner) =>
+                            !Sheet.related(owner)
+                                .element.flatMap(Sheet.declarations)
+                                .some((size) => SIZE_PROPS.has(size.prop.toLowerCase()) && isDefinite(size)),
+                    ),
                     Option.map(() => ({ node: decl, message: 'unboundedFieldSizing' as const, args: [] as const })),
                     Option.toArray,
                 ),
             ),
     startingStyleDiscrete: ({ sheet }) =>
-        sheet.atRules
-            .filter(Sheet.at('starting-style'))
-            .flatMap((atRule) => {
-                const targets = Option.match(Sheet.owner(atRule), { onSome: Array.of, onNone: () => (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule) });
-                const decls = [...new Set(targets.flatMap((rule) => Sheet.related(rule).element))].flatMap(Sheet.declarations);
-                const transitioned = decls.some((decl) => decl.prop.toLowerCase() === 'transition-behavior' && Value.idents(decl).has('allow-discrete'))
-                    ? []
-                    : decls
-                          .filter((decl) => TRANSITION_PROPS.has(decl.prop.toLowerCase()))
-                          .flatMap((decl) => Value.split(Value.of(decl), 'comma'))
-                          .filter((group) => !group.some((node) => Option.exists(Value.ident(node), (name) => name === 'allow-discrete')))
-                          .flatMap((group) => Array.getSomes(group.map(Value.ident)));
-                return Array.findFirst(transitioned, (name) => DISCRETE_PROPS.has(name)).pipe(
-                    Option.map((prop) => ({ node: atRule, message: 'startingStyleDiscrete' as const, args: [prop] as const })),
-                    Option.toArray,
-                );
-            }),
+        sheet.atRules.filter(Sheet.at('starting-style')).flatMap((atRule) =>
+            pipe(
+                Option.match(Sheet.owner(atRule), { onSome: Array.of, onNone: () => (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule) }),
+                (targets) => [...new Set(targets.flatMap((rule) => Sheet.related(rule).element))].flatMap(Sheet.declarations),
+                (decls) =>
+                    decls.some((decl) => decl.prop.toLowerCase() === 'transition-behavior' && Value.idents(decl).has('allow-discrete'))
+                        ? []
+                        : decls
+                              .filter((decl) => TRANSITION_PROPS.has(decl.prop.toLowerCase()))
+                              .flatMap((decl) => Value.split(Value.of(decl), 'comma'))
+                              .filter((group) => !group.some((node) => Option.contains(Value.ident(node), 'allow-discrete')))
+                              .flatMap((group) => Array.filterMap(group, Filter.fromPredicateOption(Value.ident))),
+                (transitioned) => Array.findFirst(transitioned, (name) => DISCRETE_PROPS.has(name)),
+                Option.map((prop) => ({ node: atRule, message: 'startingStyleDiscrete' as const, args: [prop] as const })),
+                Option.toArray,
+            ),
+        ),
     scrollStateWithoutContainer: ({ sheet, resolved }) =>
         resolved.scrollStateContainer
             ? []

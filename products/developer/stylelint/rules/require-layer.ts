@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Record, Schema } from 'effect';
+import { Array, Effect, Option, pipe, Record, Schema } from 'effect';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -15,14 +15,15 @@ const requireLayer = LintRule.make({
     },
     options: { noFragmentedLayers: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))) },
     compile: (options) => options,
-    check: ({ sheet, resolved, options }) => {
-        const blocks = sheet.atRules.flatMap((atRule) => (Sheet.at('layer')(atRule) && atRule.nodes !== undefined ? Array.fromNullishOr(Sheet.layerNames(atRule)[0]).map((name) => ({ atRule, steps: Sheet.layerSteps(atRule, name) })) : []));
-        return [
-            ...sheet.rules.filter((rule) => Option.isNone(Sheet.owner(rule)) && Option.isNone(Sheet.layerOf(rule)) && !Sheet.ancestors(rule).some(Sheet.isKeyframes)).map((rule) => ({ node: rule, message: 'unlayered' as const, args: [rule.selector] as const })),
-            ...blocks.flatMap(({ atRule, steps }) => Option.toArray(resolved.unorderedLayer(steps)).map((layer) => ({ node: atRule, message: 'unordered' as const, args: [layer] as const, span: Value.at(atRule, { start: 0, end: atRule.params.length }) }))),
-            ...(options.noFragmentedLayers ? Record.values(Array.groupBy(blocks, ({ steps }) => Array.lastNonEmpty(steps))).flatMap((group) => group.slice(1).map(({ atRule, steps }) => ({ node: atRule, message: 'fragmentedLayer' as const, args: [Array.lastNonEmpty(steps)] as const }))) : []),
-        ];
-    },
+    check: ({ sheet, resolved, options }) =>
+        pipe(
+            sheet.atRules.flatMap((atRule) => (Sheet.at('layer')(atRule) && atRule.nodes !== undefined ? Array.fromNullishOr(Sheet.layerNames(atRule)[0]).map((name) => ({ atRule, steps: Sheet.layerSteps(atRule, name) })) : [])),
+            (blocks) => [
+                ...sheet.rules.filter((rule) => Option.isNone(Sheet.owner(rule)) && Option.isNone(Sheet.layerOf(rule)) && !Sheet.ancestors(rule).some(Sheet.isKeyframes)).map((rule) => ({ node: rule, message: 'unlayered' as const, args: [rule.selector] as const })),
+                ...blocks.flatMap(({ atRule, steps }) => Option.toArray(resolved.unorderedLayer(steps)).map((layer) => ({ node: atRule, message: 'unordered' as const, args: [layer] as const, span: Value.at(atRule, { start: 0, end: atRule.params.length }) }))),
+                ...(options.noFragmentedLayers ? Record.values(Array.groupBy(blocks, ({ steps }) => Array.lastNonEmpty(steps))).flatMap((group) => group.slice(1).map(({ atRule, steps }) => ({ node: atRule, message: 'fragmentedLayer' as const, args: [Array.lastNonEmpty(steps)] as const }))) : []),
+            ],
+        ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

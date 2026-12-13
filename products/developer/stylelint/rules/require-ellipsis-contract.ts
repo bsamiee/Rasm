@@ -1,4 +1,4 @@
-import { Array, Option, Record } from 'effect';
+import { Array, Option, pipe, Record } from 'effect';
 import { Container, type Declaration, Rule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -28,9 +28,8 @@ const CONTRACT = [
     {
         missing: 'white-space/text-wrap nowrap or line-clamp',
         holds: ({ element, inherited }: Scope): boolean =>
-            Record.toEntries(NO_WRAP).some(([prop, values]) =>
-                Array.findFirst([...element, ...inherited], (container) => Option.fromNullishOr(Sheet.declarations(container).findLast((decl) => decl.prop.toLowerCase() === prop))).pipe(Option.exists((decl) => !values.isDisjointFrom(Value.idents(decl)))),
-            ) || [...element, ...inherited].some((container) => Sheet.declarations(container).some((decl) => CLAMP_PROPS.has(decl.prop.toLowerCase()) && !Option.exists(lead(decl), (ident) => UNCLAMPED.has(ident)))),
+            Record.toEntries(NO_WRAP).some(([prop, values]) => Array.findFirst([...element, ...inherited], (container) => Option.fromNullishOr(Sheet.declarations(container).findLast((decl) => decl.prop.toLowerCase() === prop))).pipe(Option.exists((decl) => !values.isDisjointFrom(Value.idents(decl))))) ||
+            [...element, ...inherited].some((container) => Sheet.declarations(container).some((decl) => CLAMP_PROPS.has(decl.prop.toLowerCase()) && !Option.exists(lead(decl), (ident) => UNCLAMPED.has(ident)))),
     },
 ] as const;
 
@@ -47,24 +46,28 @@ const requireEllipsisContract = LintRule.make({
     check: ({ sheet }) =>
         sheet.declarations
             .filter((decl) => decl.prop.toLowerCase() === 'text-overflow' && Value.idents(decl).has('ellipsis'))
-            .flatMap((decl) => {
-                const [own, outer] = Array.span(Sheet.ancestors(decl), (node) => !(node instanceof Rule));
-                const between = own.filter((node): node is Container => node instanceof Container);
-                const scope = Option.match(
-                    Array.findFirst(outer, (node): node is Rule => node instanceof Rule),
-                    {
-                        onNone: (): Scope => ({ element: between, inherited: [] }),
-                        onSome: (rule): Scope => {
-                            const { element, enclosing } = Sheet.related(rule);
-                            return { element: [...between, ...element], inherited: enclosing };
-                        },
-                    },
-                );
-                return Array.match(
-                    CONTRACT.filter(({ holds }) => !holds(scope)).map(({ missing }) => missing),
-                    { onEmpty: Array.empty, onNonEmpty: (missing) => [{ node: decl, message: 'rejected' as const, args: [missing.join(' and ')] as const }] },
-                );
-            }),
+            .flatMap((decl) =>
+                pipe(
+                    Array.span(Sheet.ancestors(decl), (node) => !(node instanceof Rule)),
+                    ([own, outer]): Scope =>
+                        pipe(
+                            own.filter((node): node is Container => node instanceof Container),
+                            (between) =>
+                                Option.match(
+                                    Array.findFirst(outer, (node): node is Rule => node instanceof Rule),
+                                    {
+                                        onNone: () => ({ element: between, inherited: [] }),
+                                        onSome: (rule) => pipe(Sheet.related(rule), ({ element, enclosing }) => ({ element: [...between, ...element], inherited: enclosing })),
+                                    },
+                                ),
+                        ),
+                    (scope) =>
+                        Array.match(
+                            CONTRACT.filter(({ holds }) => !holds(scope)).map(({ missing }) => missing),
+                            { onEmpty: Array.empty, onNonEmpty: (missing) => [{ node: decl, message: 'rejected' as const, args: [missing.join(' and ')] as const }] },
+                        ),
+                ),
+            ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

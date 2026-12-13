@@ -1,4 +1,4 @@
-import { Array, Filter, Function, Match, Option } from 'effect';
+import { Array, Filter, Function, Match, Option, pipe } from 'effect';
 import { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -58,32 +58,28 @@ const element = (node: selectorParser.Node, scope: Option.Option<ReadonlySet<str
     );
 };
 
-const nesting = (rule: Rule): Option.Option<ReadonlySet<string>> =>
-    Array.findFirst(Sheet.ancestors(rule), (node) => node instanceof Rule || Sheet.at('scope')(node)).pipe(
-        Option.filter((node) => node instanceof Rule),
-        Option.flatMap(Selector.resolve),
-        Option.flatMap((ast) => alternatives(ast.nodes, Option.none())),
-    );
-
 const states = (rule: Rule, ast: selectorParser.Root): readonly { readonly attribute: selectorParser.Attribute; readonly pseudo: string }[] =>
-    Array.filterMap(
-        Selector.nodes(ast),
-        Filter.fromPredicateOption((node: selectorParser.Node) =>
-            Option.liftPredicate(node, (item): item is selectorParser.Attribute => selectorParser.isAttribute(item) && item.operator === undefined).pipe(
-                Option.flatMap((attribute) =>
-                    Option.fromUndefinedOr(STATES.get(attribute.attribute.toLowerCase())).pipe(
-                        Option.filter(({ elements }) => Option.exists(element(attribute, nesting(rule)), (allowed) => allowed.size > 0 && allowed.isSubsetOf(elements))),
-                        Option.map(({ pseudo }) => ({ attribute, pseudo })),
-                    ),
+    Array.match(
+        Array.filterMap(
+            Selector.nodes(ast),
+            Filter.fromPredicateOption((node: selectorParser.Node) =>
+                Option.liftPredicate(node, (item): item is selectorParser.Attribute => selectorParser.isAttribute(item) && item.operator === undefined).pipe(
+                    Option.bindTo('attribute'),
+                    Option.bind('state', ({ attribute }) => Option.fromUndefinedOr(STATES.get(attribute.attribute.toLowerCase()))),
                 ),
             ),
         ),
-    );
-
-const rewrite = (rule: Rule): string =>
-    Selector.parse(rule).pipe(
-        Option.flatMap((ast) => Array.head(states(rule, ast)).pipe(Option.map(({ attribute, pseudo }) => Selector.replace(ast, attribute, pseudo)))),
-        Option.getOrElse(() => rule.selector),
+        {
+            onEmpty: Array.empty,
+            onNonEmpty: (candidates) =>
+                pipe(
+                    Array.findFirst(Sheet.ancestors(rule), (node) => node instanceof Rule || Sheet.at('scope')(node)),
+                    Option.filter((node) => node instanceof Rule),
+                    Option.flatMap(Selector.resolve),
+                    Option.flatMap((outer) => alternatives(outer.nodes, Option.none())),
+                    (scope) => candidates.filter(({ attribute, state }) => Option.exists(element(attribute, scope), (allowed) => allowed.size > 0 && allowed.isSubsetOf(state.elements))),
+                ).map(({ attribute, state }) => ({ attribute, pseudo: state.pseudo })),
+        },
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -107,7 +103,13 @@ const preferStatePseudoClass = LintRule.make({
                         message: 'rejected' as const,
                         args: [attribute.attribute, pseudo] as const,
                         ...(rule.raws.selector === undefined && { span: { start: attribute.sourceIndex, end: attribute.sourceIndex + attribute.toString().trim().length } }),
-                        fix: () => rule.assign({ selector: rewrite(rule) }),
+                        fix: () =>
+                            rule.assign({
+                                selector: Selector.parse(rule).pipe(
+                                    Option.flatMap((current) => Option.map(Array.head(states(rule, current)), (head) => Selector.replace(current, head.attribute, head.pseudo))),
+                                    Option.getOrElse(() => rule.selector),
+                                ),
+                            }),
                     })),
             }),
         ),

@@ -8,28 +8,29 @@ import { Rule } from '#/rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STEPS = { Schema: ['annotate', 'brand', 'check', 'encodeKeys', 'mapFields'] };
+const CHAINED = new Set(STEPS.Schema);
 const STRUCTS = { Schema: ['Struct', 'StructWithRest', 'TaggedStruct'] };
 const RECURSIVE = { Schema: ['suspend'] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const types = (name: ESTree.Node | null | undefined): readonly ESTree.Node[] => {
-    const query = name?.parent;
-    const isTypeOnly = query?.type === 'TSQualifiedName' && query.right.name === 'Type' && query.parent.type === 'TSTypeQuery' && !(query.parent.parent.type === 'TSUnionType' && query.parent.parent.parent.type === 'TSTypeAliasDeclaration');
-    return isTypeOnly ? [query] : [];
-};
-
 const isStep = (sourceCode: SourceCode, node: ESTree.Node): boolean => node.type === 'CallExpression' && Members.is(sourceCode, node.callee, STEPS);
 
 const whole = (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node => {
     const { parent } = node;
-    const held = parent?.type === 'MemberExpression' && parent.object === node ? parent.parent : parent;
-    const call = held?.type === 'CallExpression' ? held : undefined;
+    const call = parent?.type === 'CallExpression' ? parent : Nodes.call(parent);
     const [subject, ...rest] = Pipes.steps(sourceCode, call);
-    const isPiped = subject === node && rest.every((argument) => isStep(sourceCode, argument));
-    const isChained = call !== undefined && call.arguments[0] !== node && STEPS.Schema.includes(Nodes.key(call.callee) ?? '');
-    const isApplied = call !== undefined && call.arguments[0] === node && isStep(sourceCode, call);
+    const isPiped = subject === node && rest.every((step) => isStep(sourceCode, step));
+    const isChained = call !== undefined && Pipes.method(sourceCode, call, CHAINED)?.subject === node;
+    const isApplied = call?.arguments[0] === node && isStep(sourceCode, call);
     return call !== undefined && (isPiped || isChained || isApplied) ? whole(sourceCode, call) : node;
+};
+
+const queried = (node: ESTree.Node, [key, ...rest]: readonly string[]): readonly ESTree.Node[] => {
+    const { parent } = node;
+    const isQualified = parent?.type === 'TSQualifiedName' && parent.left === node && parent.right.name === key;
+    const isTyped = key === undefined && parent?.type === 'TSTypeQuery' && !(parent.parent.type === 'TSUnionType' && parent.parent.parent.type === 'TSTypeAliasDeclaration');
+    return [...(isTyped ? [node] : []), ...(isQualified ? queried(parent, rest) : [])];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -41,24 +42,17 @@ const preferSchemaOpaque = Rule.make(import.meta.url, {
     check: {
         Program: (_, { sourceCode }) => {
             const recursive = Members.uses(sourceCode, RECURSIVE);
-            const holders = Members.uses(sourceCode, STRUCTS)
-                .flatMap(({ parent }) => (parent?.type === 'CallExpression' && !recursive.some((use) => Nodes.contains(parent, use)) ? [whole(sourceCode, parent).parent] : []))
-                .filter((holder) => holder !== null);
-            const declared = holders
-                .flatMap((holder) => (holder.type === 'VariableDeclarator' && holder.id.type === 'Identifier' && holder.parent.parent?.type !== 'BlockStatement' ? sourceCode.getDeclaredVariables(holder) : []))
-                .flatMap((variable) => Scopes.reads(variable).flatMap(types).map((node) => ({ node, name: variable.name })));
-            const statics = holders.flatMap((holder) => {
-                const owner = holder.type === 'PropertyDefinition' && holder.static ? holder.parent.parent : undefined;
-                const key = Nodes.key(holder);
-                return owner?.type === 'ClassDeclaration' && key !== undefined
-                    ? sourceCode
-                          .getDeclaredVariables(owner)
-                          .flatMap(Scopes.reads)
-                          .flatMap((read) => (Nodes.key(read.parent) === key ? types(read.parent) : []))
-                          .map((node) => ({ node, name: `${owner.id?.name}.${key}` }))
-                    : [];
-            });
-            return [...declared, ...statics].map(({ node, name }) => ({ node, messageId: 'paired', data: { name } }));
+            return Members.uses(sourceCode, STRUCTS)
+                .flatMap((use) => {
+                    const call = Nodes.call(use);
+                    const holder = call === undefined || recursive.some((inner) => Nodes.contains(call, inner)) ? null : whole(sourceCode, call).parent;
+                    const key = Nodes.key(holder);
+                    const isDeclared = holder?.type === 'VariableDeclarator' && holder.id.type === 'Identifier' && holder.parent.parent?.type !== 'BlockStatement';
+                    const owner = holder?.type === 'PropertyDefinition' && holder.static ? holder.parent.parent : null;
+                    return [...(isDeclared ? sourceCode.getDeclaredVariables(holder).map((variable) => ({ variable, path: [] })) : []), ...(owner?.type === 'ClassDeclaration' && key !== undefined ? sourceCode.getDeclaredVariables(owner).map((variable) => ({ variable, path: [key] })) : [])];
+                })
+                .flatMap(({ variable, path }) => Scopes.reads(variable).flatMap((read) => queried(read, [...path, 'Type']).map((node) => ({ node, name: [variable.name, ...path].join('.') }))))
+                .map(({ node, name }) => ({ node, messageId: 'paired', data: { name } }));
         },
     },
 });

@@ -1,23 +1,6 @@
-import type { ComponentValue } from '@csstools/css-parser-algorithms';
-import { Array, Effect, Function, Option, Schema } from 'effect';
-import type { Declaration } from 'postcss';
+import { Array, Effect, Option, Record, Schema } from 'effect';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isFallback = (condition: readonly ComponentValue[]): boolean =>
-    Array.match(Value.significant(condition), {
-        onEmpty: Function.constTrue,
-        onNonEmpty: ([head, ...rest]) => rest.length === 0 && Option.exists(Value.ident(head), (name) => name === 'else'),
-    });
-
-const conditions = (decl: Declaration): ReadonlySet<string> =>
-    new Set(
-        Value.collect(Value.of(decl), (node) => (Value.isCall('if')(node) ? { emit: Value.branches(node) } : {}))
-            .filter(({ condition }) => !isFallback(condition))
-            .map(({ condition }) => Value.text(condition)),
-    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -30,15 +13,29 @@ const noRepeatedIfExpression = LintRule.make({
     options: {
         threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
     },
-    compile: ({ threshold }) => threshold,
-    check: ({ sheet, options: threshold }) =>
+    compile: (options) => options,
+    check: ({ sheet, options }) =>
         Map.groupBy(sheet.declarations, (decl) => decl.parent)
             .values()
             .flatMap((block) =>
-                Object.entries(Array.groupBy(block.flatMap((decl) => [...conditions(decl)].map((condition) => ({ condition, decl }))), ({ condition }) => condition))
-                    .filter(([, uses]) => uses.length >= threshold)
-                    .map(([condition, uses]) => ({ node: Array.headNonEmpty(uses).decl, message: 'rejected' as const, args: [uses.length, condition] as const })),
-            ),
+                Record.toEntries(
+                    Array.groupBy(
+                        block.flatMap((decl) =>
+                            Array.dedupe(
+                                Value.collect(Value.of(decl), (node) => (Value.isCall('if')(node) ? { emit: Value.branches(node) } : {})).flatMap(({ condition }) =>
+                                    Array.match(Value.significant(condition), {
+                                        onEmpty: Array.empty,
+                                        onNonEmpty: ([head, ...rest]) => (rest.length === 0 && Option.contains(Value.ident(head), 'else') ? [] : [Value.text(condition)]),
+                                    }),
+                                ),
+                            ).map((condition) => ({ condition, decl })),
+                        ),
+                        ({ condition }) => condition,
+                    ),
+                ),
+            )
+            .filter(([, uses]) => uses.length >= options.threshold)
+            .map(([condition, uses]) => ({ node: Array.headNonEmpty(uses).decl, message: 'rejected' as const, args: [uses.length, condition] as const })),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
