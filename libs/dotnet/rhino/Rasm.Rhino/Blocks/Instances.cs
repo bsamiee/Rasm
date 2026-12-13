@@ -27,8 +27,8 @@ public static class Instances {
     extension(InstanceObject instance) {
         public IO<Seq<(TextFields.InstanceAttributeField Field, string Value)>> AttributeFields()
             => from definition in IO.lift(() => Conversions.Required(instance.InstanceDefinition))
-            from fields in IO.lift(() => Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)))
-            select fields.Map(field => (Field: field, Value: Conversions.Present(instance.Attributes.GetUserString(field.Key)).IfNone(field.DefaultValue))).Strict();
+               from fields in IO.lift(() => Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)))
+               select fields.Map(field => (Field: field, Value: Conversions.Present(instance.Attributes.GetUserString(field.Key)).IfNone(field.DefaultValue))).Strict();
 
         // --- [EXPLODING]
 
@@ -51,8 +51,8 @@ public static class Instances {
 
         public IO<Seq<Guid>> AddExplodedPieces(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, bool deleteInstance)
             => from ids in instance.Explode(doc, explodeNested, visibility, pieces => pieces.Map((piece, index) => Added(doc, piece, index)).TraverseM(static added => added).As())
-            from deleted in when(deleteInstance, Products.Accepted(() => doc.Objects.Delete(instance, quiet: true))).As()
-            select ids;
+               from deleted in when(deleteInstance, Products.Accepted(() => doc.Objects.Delete(instance, quiet: true))).As()
+               select ids;
     }
 
     // --- [ATTRIBUTES]

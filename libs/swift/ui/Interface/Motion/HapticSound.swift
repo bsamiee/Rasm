@@ -1,6 +1,7 @@
 private import AVFAudio
 public import AppKit
 internal import Containers
+internal import Encoding
 public import Foundation
 public import SwiftUI
 
@@ -157,7 +158,7 @@ public actor SoundEffectPlayer {
     }
 
     private func readBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
-        let admits = { (frames: Int64, sampleRate: Double) in Double(frames) <= (maximumDuration / .seconds(1) * sampleRate).rounded(.up) }
+        let admits = { [maximumDuration] (frames: Int64, sampleRate: Double) in Double(frames) <= (maximumDuration / .seconds(1) * sampleRate).rounded(.up) }
         switch source {
         case .file(let url):
             let file = try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }, { () throws(any Error) in try AVAudioFile(forReading: url) })

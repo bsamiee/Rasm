@@ -113,26 +113,26 @@ internal static partial class Layouts {
 
     internal static Seq<Key> Visible(Scene scene, LayoutNode lazy, View.Lazy node)
         => (from frame in scene.Frame(lazy.Path)
-         from shown in scene.Visible(lazy.Path)
-         let lattice = Lattice.Of(lazy, node)
-         from extent in lattice.Line
-         let lines = Window(node.Axis, lazy, frame, shown)
-         let across = Window(node.Axis.Cross, lazy, frame, shown)
-         let first = lattice.LineAt(lazy, extent, lines.From)
-         let perLine = lattice.Tracks.Count
-         let tracks = lattice.Definite(lazy)
-             .Map(definite => definite.Map(static (track, index) => (Track: track, Index: index)).Filter(held => held.Track.Start + held.Track.Extent >= across.From && held.Track.Start <= across.To).Map(static held => held.Index))
-             .IfNone(() => toSeq(Range(0, perLine)))
-         select toSeq(from line in toSeq(Range(first, lattice.LineAt(lazy, extent, lines.To) - first + 1)) from track in tracks select (line * perLine) + track).Choose(index => node.Items.At(index))).IfNone([]);
+            from shown in scene.Visible(lazy.Path)
+            let lattice = Lattice.Of(lazy, node)
+            from extent in lattice.Line
+            let lines = Window(node.Axis, lazy, frame, shown)
+            let across = Window(node.Axis.Cross, lazy, frame, shown)
+            let first = lattice.LineAt(lazy, extent, lines.From)
+            let perLine = lattice.Tracks.Count
+            let tracks = lattice.Definite(lazy)
+                .Map(definite => definite.Map(static (track, index) => (Track: track, Index: index)).Filter(held => held.Track.Start + held.Track.Extent >= across.From && held.Track.Start <= across.To).Map(static held => held.Index))
+                .IfNone(() => toSeq(Range(0, perLine)))
+            select toSeq(from line in toSeq(Range(first, lattice.LineAt(lazy, extent, lines.To) - first + 1)) from track in tracks select (line * perLine) + track).Choose(index => node.Items.At(index))).IfNone([]);
 
     internal static Option<SKRect> Reserved(LayoutNode lazy, View.Lazy node, Key key)
         => from index in node.Items.Position(key)
-        let lattice = Lattice.Of(lazy, node)
-        from extent in lattice.Line
-        let at = int.DivRem(index, lattice.Tracks.Count)
-        let box = lazy.ContentBox
-        let span = node.Axis.Spanned(box, node.Axis.Of(box.Location) + (at.Quotient * (extent + Gap(lazy))), extent)
-        select lattice.Definite(lazy).Map(tracks => node.Axis.Cross.Spanned(span, node.Axis.Cross.Of(box.Location) + tracks[at.Remainder].Start, tracks[at.Remainder].Extent)).IfNone(span);
+           let lattice = Lattice.Of(lazy, node)
+           from extent in lattice.Line
+           let at = int.DivRem(index, lattice.Tracks.Count)
+           let box = lazy.ContentBox
+           let span = node.Axis.Spanned(box, node.Axis.Of(box.Location) + (at.Quotient * (extent + Gap(lazy))), extent)
+           select lattice.Definite(lazy).Map(tracks => node.Axis.Cross.Spanned(span, node.Axis.Cross.Of(box.Location) + tracks[at.Remainder].Start, tracks[at.Remainder].Extent)).IfNone(span);
 
     private static (float From, float To) Window(PhysicalAxis axis, LayoutNode lazy, SKRect frame, SKRect shown) {
         float offset = axis.Of(shown.Location - frame.Location) - axis.Of(lazy.ContentBox.Location);

@@ -59,28 +59,28 @@ public static class StyleTables {
 
     public static IO<StylePlan> Plan(RhinoDoc doc, StyleSpec spec)
         => from ordered in DimensionStyles.Ordered(doc, spec.DimensionStyles)
-        from hatchPatterns in Rows.Plan(doc, HatchPatterns.Kind, spec.HatchPatterns, spec.Prune)
-        from linetypes in Rows.Plan(doc, Linetypes.Kind, spec.Linetypes, spec.Prune)
-        from sectionStyles in Rows.Plan(doc, SectionStyles.Kind, spec.SectionStyles, spec.Prune)
-        from dimensionStyles in Rows.Plan(doc, DimensionStyles.Kind, ordered, spec.Prune)
-        select new StylePlan(hatchPatterns, linetypes, sectionStyles, dimensionStyles);
+           from hatchPatterns in Rows.Plan(doc, HatchPatterns.Kind, spec.HatchPatterns, spec.Prune)
+           from linetypes in Rows.Plan(doc, Linetypes.Kind, spec.Linetypes, spec.Prune)
+           from sectionStyles in Rows.Plan(doc, SectionStyles.Kind, spec.SectionStyles, spec.Prune)
+           from dimensionStyles in Rows.Plan(doc, DimensionStyles.Kind, ordered, spec.Prune)
+           select new StylePlan(hatchPatterns, linetypes, sectionStyles, dimensionStyles);
 
     public static IO<Committed<RowChanges<ComponentIdentity>>> Reconcile(RhinoDoc doc, StyleSpec spec, string name, RedrawPolicy redraw)
         => from plan in Plan(doc, spec)
-        let tables = Seq(
-            Applied(doc, HatchPatterns.Kind, plan.HatchPatterns),
-            Applied(doc, Linetypes.Kind, plan.Linetypes),
-            Applied(doc, SectionStyles.Pruning(plan), plan.SectionStyles),
-            Applied(doc, DimensionStyles.Kind, plan.DimensionStyles))
-        from committed in Commits.Commit(doc, name, redraw,
-            from written in tables.TraverseM(static table => table.Written).As()
-            from hatchPattern in spec.CurrentHatchPattern.Traverse(address => HatchPatterns.SetCurrent(doc, address)).As()
-            from linetype in spec.LinetypeTable.Traverse(state => Linetypes.WriteTable(doc, state)).As()
-            from dimensionStyle in spec.CurrentDimensionStyle.Traverse(address => DimensionStyles.SetCurrent(doc, address)).As()
-            from reassigned in spec.Reassign
-            from removed in tables.Rev().TraverseM(static table => table.Removed).As()
-            select new RowChanges<ComponentIdentity>(written.Flatten().Strict(), removed.Flatten().Strict()))
-        select committed;
+           let tables = Seq(
+               Applied(doc, HatchPatterns.Kind, plan.HatchPatterns),
+               Applied(doc, Linetypes.Kind, plan.Linetypes),
+               Applied(doc, SectionStyles.Pruning(plan), plan.SectionStyles),
+               Applied(doc, DimensionStyles.Kind, plan.DimensionStyles))
+           from committed in Commits.Commit(doc, name, redraw,
+               from written in tables.TraverseM(static table => table.Written).As()
+               from hatchPattern in spec.CurrentHatchPattern.Traverse(address => HatchPatterns.SetCurrent(doc, address)).As()
+               from linetype in spec.LinetypeTable.Traverse(state => Linetypes.WriteTable(doc, state)).As()
+               from dimensionStyle in spec.CurrentDimensionStyle.Traverse(address => DimensionStyles.SetCurrent(doc, address)).As()
+               from reassigned in spec.Reassign
+               from removed in tables.Rev().TraverseM(static table => table.Removed).As()
+               select new RowChanges<ComponentIdentity>(written.Flatten().Strict(), removed.Flatten().Strict()))
+           select committed;
 
     private static (IO<Seq<ComponentIdentity>> Written, IO<Seq<ComponentIdentity>> Removed) Applied<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent
         => plan.Partition(static step => step is RowPlan<T, RowSpec<T>>.Remove) switch {

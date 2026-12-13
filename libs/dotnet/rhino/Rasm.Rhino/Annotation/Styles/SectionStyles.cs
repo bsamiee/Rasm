@@ -95,17 +95,17 @@ public static class SectionStyles {
 
     public static IO<StyleSpec> ReadFile(RhinoDoc doc, InputPath path)
         => from native in IO.lift(() => (Read: SectionStyle.ReadFromFile(path, out SectionStyle[] styles, out HatchPattern[] patterns), Styles: styles, Patterns: patterns))
-        from read in IO.lift(Fault.Unless(native.Read, RhinoReason.Unreadable, path))
-        from styles in Products.Acquired(Products.Many(() => native.Styles, required: false))
-        from patterns in Products.Acquired(Products.Many(() => native.Patterns, required: false))
-        let bound = toHashSet(styles.Choose(static style => Conversions.Present(style.BoundaryLinetypeIndex)))
-        from linetypes in bound.IsEmpty ? IO.pure(Seq<Linetype>()) : Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path)))
-        from rows in IO.lift(styles.Traverse(style => Row(doc, style, patterns, linetypes)).As())
-        select new StyleSpec {
-            HatchPatterns = patterns.Map(static pattern => StyleTables.Copied(HatchPatterns.Kind, pattern)).Strict(),
-            Linetypes = linetypes.Filter(row => bound.Contains(row.Index)).Map(static row => StyleTables.Copied(Linetypes.Kind, row)).Strict(),
-            SectionStyles = rows,
-        };
+           from read in IO.lift(Fault.Unless(native.Read, RhinoReason.Unreadable, path))
+           from styles in Products.Acquired(Products.Many(() => native.Styles, required: false))
+           from patterns in Products.Acquired(Products.Many(() => native.Patterns, required: false))
+           let bound = toHashSet(styles.Choose(static style => Conversions.Present(style.BoundaryLinetypeIndex)))
+           from linetypes in bound.IsEmpty ? IO.pure(Seq<Linetype>()) : Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path)))
+           from rows in IO.lift(styles.Traverse(style => Row(doc, style, patterns, linetypes)).As())
+           select new StyleSpec {
+               HatchPatterns = patterns.Map(static pattern => StyleTables.Copied(HatchPatterns.Kind, pattern)).Strict(),
+               Linetypes = linetypes.Filter(row => bound.Contains(row.Index)).Map(static row => StyleTables.Copied(Linetypes.Kind, row)).Strict(),
+               SectionStyles = rows,
+           };
 
     private static Fin<RowSpec<SectionStyle>> Row(RhinoDoc doc, SectionStyle style, Seq<HatchPattern> patterns, Seq<Linetype> linetypes)
         => (Conversions.Present(style.HatchIndex).Traverse(index => Conversions.Within(index, patterns.Count).Map(_ => SetHatch(doc, patterns[index].Name))).As(),

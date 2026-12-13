@@ -39,30 +39,34 @@ internal sealed record ArchFrame(Plane Plane, double Length) {
     public Point3d At(System.Numerics.Complex at) => Plane.PointAt(at.Real * Length, at.Imaginary * Length);
 }
 
-internal sealed record Haunch(Curve Soffit, Curve Enclosure, Seq<Curve> Extrados);
+internal sealed record Haunch(Curve Soffit, Curve Enclosure, Curve Extrados, Option<(double Ring, Curve Extrados)> Crown);
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 internal abstract partial record Intrados {
     public abstract IO<Curve> Whole(Tolerances tolerances, ArchFrame frame);
 
-    public abstract IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings);
+    public abstract IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, ArchBody body);
 
-    public abstract Fin<Unit> Fits(double length, Seq<double> rings);
+    public abstract Fin<Unit> Fits(double length, ArchBody body);
 
     public sealed record Struck(Seq<ArchArc> Arcs, Seq<ArchArc> Enclosure) : Intrados {
         public override IO<Curve> Whole(Tolerances tolerances, ArchFrame frame)
             => Line(tolerances, frame, ArchArc.Merged(Arcs + Arcs.Rev().Map(static arc => new ArchArc(ArchArc.Mirror(arc.Center), ArchArc.Mirror(arc.End), arc.Sweep))));
 
-        public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings)
-            => from soffit in Line(tolerances, frame, Arcs)
+        public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, ArchBody body)
+            => from offsets in IO.lift(Offsets(frame.Length, body))
+               from soffit in Line(tolerances, frame, Arcs)
                from enclosure in Line(tolerances, frame, Enclosure)
-               from lines in IO.lift(Offsets(frame.Length, rings))
-               from extrados in Products.Each(lines.Map(line => Line(tolerances, frame, line)))
-               select new Haunch(soffit, enclosure, extrados);
+               from extrados in Line(tolerances, frame, offsets.Extrados)
+               from crown in offsets.Crown.Traverse(raised => Line(tolerances, frame, raised.Extrados).Map(curve => (raised.Ring, curve))).As()
+               select new Haunch(soffit, enclosure, extrados, crown);
 
-        public override Fin<Unit> Fits(double length, Seq<double> rings) => Offsets(length, rings).Map(static _ => unit);
+        public override Fin<Unit> Fits(double length, ArchBody body) => Offsets(length, body).Map(static _ => unit);
 
-        private Fin<Seq<Seq<ArchArc>>> Offsets(double length, Seq<double> rings) => Products.Each(rings, (ring, _) => ArchArc.Offset(Enclosure, ring / length));
+        private Fin<(Seq<ArchArc> Extrados, Option<(double Ring, Seq<ArchArc> Extrados)> Crown)> Offsets(double length, ArchBody body)
+            => from extrados in ArchArc.Offset(Enclosure, body.Ring / length)
+               from crown in body.CrownRing.Traverse(ring => ArchArc.Offset(Enclosure, ring / length).Map(line => (ring, line))).As()
+               select (extrados, crown);
 
         private static IO<Curve> Line(Tolerances tolerances, ArchFrame frame, Seq<ArchArc> arcs)
             => Products.Acquired(Products.Many(() => arcs.Map(arc => double.Sign(arc.Sweep) switch {
@@ -77,13 +81,14 @@ internal abstract partial record Intrados {
     public sealed record Conic(Func<ArchFrame, IO<NurbsCurve>> Drawn) : Intrados {
         public override IO<Curve> Whole(Tolerances tolerances, ArchFrame frame) => Drawn(frame).Map(static Curve (drawn) => drawn);
 
-        public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings)
+        public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, ArchBody body)
             => from whole in Drawn(frame)
                from half in Products.Of(() => whole.Trim(whole.Domain.T0, whole.Domain.Mid))
-               from extrados in Products.Each(rings.Map(ring => Offset(tolerances, frame, half, ring)))
-               select new Haunch(half, half, extrados);
+               from extrados in Offset(tolerances, frame, half, body.Ring)
+               from crown in body.CrownRing.Traverse(ring => Offset(tolerances, frame, half, ring).Map(curve => (ring, curve))).As()
+               select new Haunch(half, half, extrados, crown);
 
-        public override Fin<Unit> Fits(double length, Seq<double> rings) => unit;
+        public override Fin<Unit> Fits(double length, ArchBody body) => unit;
 
         private static IO<Curve> Offset(Tolerances tolerances, ArchFrame frame, Curve half, double ring)
             => Products.Acquired(Products.Many(() => half.Offset(frame.At(new(-1d, 1d)), frame.Plane.Normal, ring, tolerances.Absolute, CurveOffsetCornerStyle.None)))
@@ -116,14 +121,15 @@ internal static class ArchGeometry {
     // --- [FORMS]
 
     public static IO<Brep> Body(Tolerances tolerances, ArchState arch)
-        => from haunch in arch.Intrados(tolerances).Haunch(tolerances, arch.Frame, arch.Body.Rings)
+        => from haunch in arch.Intrados(tolerances).Haunch(tolerances, arch.Frame, arch.Body)
            from beds in IO.lift(Beds(arch, haunch.Enclosure))
            from soffits in Pieces(tolerances, haunch.Soffit, beds, 0d)
-           from backs in Products.Each(haunch.Extrados.Zip(arch.Body.Rings).Map(line => Pieces(tolerances, line.First, beds, line.Second)))
+           from backs in Pieces(tolerances, haunch.Extrados, beds, arch.Body.Ring)
+           from raised in haunch.Crown.Traverse(crown => Pieces(tolerances, crown.Extrados, beds, crown.Ring)).As()
            let sides = arch.Body.Voussoirs / 2
-           from left in Products.Each(soffits.Zip(backs[0]).Take(sides).Map(pair => Voussoir(tolerances, pair.First, pair.Second)))
+           from left in Products.Each(soffits.Zip(backs).Take(sides).Map(pair => Voussoir(tolerances, pair.First, pair.Second)))
            from right in Products.Each(left.Map(outline => Mirrored(arch.Frame.Plane, outline)))
-           from crown in Products.Each(soffits.Zip(backs[1]).Skip(sides).Map(pair => CrownVoussoir(tolerances, arch.Frame.Plane, pair.First, pair.Second)))
+           from crown in Products.Each(soffits.Zip(raised.IfNone(backs)).Skip(sides).Map(pair => CrownVoussoir(tolerances, arch.Frame.Plane, pair.First, pair.Second)))
            from stones in Products.Each((left + crown + right.Rev()).Map(outline =>
                SolidAssembly.ProfiledExtrusion(arch.Span.Frame, arch.Body.Depth, outline, [], cap: true).Bind(static extruded => Products.Of(() => extruded.ToBrep(splitKinkyFaces: true)))))
            from body in Products.Of(() => stones.Tail.Fold(stones[0], static (whole, stone) => {

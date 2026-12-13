@@ -41,14 +41,14 @@ public static class Flattening {
             created.AddFollowingGeometry(dots);
             return created;
         })
-        from unrolled in Products.Many(() => (unroller.PerformUnroll(out Curve[] curves, out Point3d[] points, out TextDot[] dots), (Curves: curves, Points: points, Dots: dots)))
-        from flatCurves in Products.Many(() => unrolled.Out.Curves, required: false)
-        from flatDots in Products.Many(() => unrolled.Out.Dots, required: false)
-        select new UnrollResult(
-            unrolled.Values,
-            flatCurves.Map(curve => (Curve: curve, Source: Conversions.Present(unroller.FollowingGeometryIndex(curve)))).Strict(),
-            Conversions.Rows(unrolled.Out.Points),
-            flatDots.Map(dot => (Dot: dot, Source: Conversions.Present(unroller.FollowingGeometryIndex(dot)))).Strict());
+                                  from unrolled in Products.Many(() => (unroller.PerformUnroll(out Curve[] curves, out Point3d[] points, out TextDot[] dots), (Curves: curves, Points: points, Dots: dots)))
+                                  from flatCurves in Products.Many(() => unrolled.Out.Curves, required: false)
+                                  from flatDots in Products.Many(() => unrolled.Out.Dots, required: false)
+                                  select new UnrollResult(
+                                      unrolled.Values,
+                                      flatCurves.Map(curve => (Curve: curve, Source: Conversions.Present(unroller.FollowingGeometryIndex(curve)))).Strict(),
+                                      Conversions.Rows(unrolled.Out.Points),
+                                      flatDots.Map(dot => (Dot: dot, Source: Conversions.Present(unroller.FollowingGeometryIndex(dot)))).Strict());
         // Rhino joins flat panels with the active document's tolerance, independently of Unroller.AbsoluteTolerance.
         return explode.Match(
             Some: gap => IO.lift(Fault.Unless(gap is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, gap)) >> unroll,
@@ -59,27 +59,27 @@ public static class Flattening {
 
     public static IO<SquishResult> Squish(SquishSource source, SquishParameters parameters, Seq<GeometryBase> marks)
         => from squisher in use(static () => new Squisher())
-        from squished in source.Switch(
-            (Squisher: squisher, Parameters: parameters, Marks: marks),
-            surface: static (run, surface) => Marked(flatMarks => run.Squisher.SquishSurface(run.Parameters, surface, run.Marks, flatMarks)),
-            mesh: static (run, mesh) => Marked(flatMarks => run.Squisher.SquishMesh(run.Parameters, mesh, run.Marks, flatMarks)))
-        from mesh2d in Products.Of(squisher.Get2dMesh)
-        from mesh3d in Products.Of(squisher.Get3dMesh)
-        select new SquishResult(
-            squished.Flat, marks.Zip(squished.Marks), mesh2d, mesh3d,
-            Conversions.Rows(squisher.GetLengthConstrained2dLines()).Zip(Conversions.Rows(squisher.GetLengthConstrained3dLines())),
-            Conversions.Rows(squisher.GetAreaConstrainedTrianglesIndices()));
+           from squished in source.Switch(
+               (Squisher: squisher, Parameters: parameters, Marks: marks),
+               surface: static (run, surface) => Marked(flatMarks => run.Squisher.SquishSurface(run.Parameters, surface, run.Marks, flatMarks)),
+               mesh: static (run, mesh) => Marked(flatMarks => run.Squisher.SquishMesh(run.Parameters, mesh, run.Marks, flatMarks)))
+           from mesh2d in Products.Of(squisher.Get2dMesh)
+           from mesh3d in Products.Of(squisher.Get3dMesh)
+           select new SquishResult(
+               squished.Flat, marks.Zip(squished.Marks), mesh2d, mesh3d,
+               Conversions.Rows(squisher.GetLengthConstrained2dLines()).Zip(Conversions.Rows(squisher.GetLengthConstrained3dLines())),
+               Conversions.Rows(squisher.GetAreaConstrainedTrianglesIndices()));
 
     public static IO<Seq<(GeometryBase Flat, Option<GeometryBase> Source)>> SquishBack(GeometryBase squished, Seq<GeometryBase> marks)
         => from back in IO.lift(() => Conversions.Required(Squisher.SquishBack2dMarks(squished, marks)))
-        from slots in Slots(back)
-        select marks.Zip(slots);
+           from slots in Slots(back)
+           select marks.Zip(slots);
 
     private static IO<(GeometryBase Flat, Seq<Option<GeometryBase>> Marks)> Marked(Func<List<GeometryBase>, GeometryBase?> squish, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from flatMarks in IO.lift(static () => new List<GeometryBase>())
-        from flat in Products.Of(() => squish(flatMarks), member, line)
-        from slots in Slots(flatMarks)
-        select (Flat: flat, Marks: slots);
+           from flat in Products.Of(() => squish(flatMarks), member, line)
+           from slots in Slots(flatMarks)
+           select (Flat: flat, Marks: slots);
 
     private static IO<Seq<Option<GeometryBase>>> Slots(IEnumerable<GeometryBase?> marks) => Products.Each(toSeq(marks).Map(static mark => Products.Maybe(() => mark)));
 

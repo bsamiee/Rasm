@@ -66,9 +66,9 @@ internal static class LayerStack {
 
     internal static Option<Hosted> Popup(LayoutNode layer, SKRect window)
         => from content in layer.Children.Find(static child => !IsScrim(child))
-        let frame = Place.Absolute(content.Frame, layer.Frame.Location)
-        where !window.Contains(frame)
-        select (Hosted)new Hosted.Popup(content.Corners) { Path = layer.Path, Frame = frame, Clip = frame };
+           let frame = Place.Absolute(content.Frame, layer.Frame.Location)
+           where !window.Contains(frame)
+           select (Hosted)new Hosted.Popup(content.Corners) { Path = layer.Path, Frame = frame, Clip = frame };
 
     private static bool IsScrim(LayoutNode member) => member.Path.Last == Some(s_scrim);
 }

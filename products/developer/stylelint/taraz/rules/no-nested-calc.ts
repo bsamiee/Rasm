@@ -1,39 +1,23 @@
-import { type ComponentValue, type FunctionNode, isFunctionNode } from '@csstools/css-parser-algorithms';
-import { stringify } from '@csstools/css-tokenizer';
-import { Array, Filter, Option, pipe } from 'effect';
-import { Declaration } from 'postcss';
+import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode } from '@csstools/css-parser-algorithms';
+import { isTokenCloseParen, isTokenOpenParen } from '@csstools/css-tokenizer';
+import type { PostcssResult } from 'stylelint';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isCalc = Value.isCall('calc');
+const isCalcSize = Value.isCall('calc-size');
 
-const serialize = (node: ComponentValue): string =>
-    Value.match(node, {
-        onFunction: (fn) => `${stringify(fn.name)}${Value.isMath(fn) ? contents(fn) : fn.value.map(serialize).join('')}${stringify(fn.endToken)}`,
-        onBlock: (block) => `${stringify(block.startToken)}${block.value.map(serialize).join('')}${stringify(block.endToken)}`,
-        onOther: () => node.toString(),
+const operands = (nodes: readonly ComponentValue[], result: PostcssResult): readonly { readonly calc: FunctionNode; readonly unwrap: boolean }[] => {
+    const parts = Value.significant(nodes);
+    return parts.flatMap((part) => {
+        const matched = isCalc(part) && isTokenCloseParen(part.endToken);
+        return isSimpleBlockNode(part) && isTokenOpenParen(part.startToken)
+            ? operands(part.value, result)
+            : matched ? [{ calc: part, unwrap: parts.length === 1 && Value.matches(result, 'calc-sum', part.value) }] : [];
     });
-
-const contents = (fn: FunctionNode): string =>
-    pipe(
-        new Set(
-            Array.filterMap(
-                Value.args(fn),
-                Filter.fromPredicateOption((arg: readonly ComponentValue[]) => Option.liftPredicate(Value.significant(arg), (nodes) => nodes.length === 1).pipe(Option.flatMap(Array.head))),
-            ),
-        ),
-        (whole) =>
-            fn.value
-                .map((child) =>
-                    Option.liftPredicate(child, isCalc).pipe(
-                        Option.map((calc) => (whole.has(calc) ? contents(calc).trim() : `(${contents(calc)})`)),
-                        Option.getOrElse(() => serialize(child)),
-                    ),
-                )
-                .join(''),
-    );
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,22 +27,24 @@ const noNestedCalc = LintRule.make(import.meta.url, {
         rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly`,
     },
     options: {},
-    check: ({ sheet }) =>
-        [...sheet.declarations, ...sheet.atRules].flatMap((node) =>
-            Value.collect(Value.of(node), (item) =>
-                isFunctionNode(item) && Value.isMath(item)
-                    ? {
-                          emit: item.value.filter(isCalc).map((calc) => ({
-                              node,
-                              message: 'rejected' as const,
-                              args: [item.getName()] as const,
-                              span: Value.at(node, Value.span(calc)),
-                              fix: () => pipe(Value.of(node).map(serialize).join(''), (text) => node.assign(node instanceof Declaration ? { value: text } : { params: text })),
-                          })),
-                      }
+    check: ({ sheet, result }) =>
+        Iterator.concat(sheet.declarations, sheet.atRules).flatMap((node) => {
+            const value = Value.parsed(node);
+            return Value.collect(value.nodes, (item) =>
+                isFunctionNode(item) && (Value.isMath(item) || isCalcSize(item))
+                    ? { emit: Value.args(item).flatMap((argument) => operands(argument, result)).map(({ calc, unwrap }) => ({
+                        node,
+                        message: 'rejected' as const,
+                        args: [item.getName()] as const,
+                        span: value.at(Value.span(calc)),
+                        fix: value.fix(
+                            { start: calc.name[2], end: calc.name[3] + 1, text: unwrap ? '' : '(' },
+                            ...(unwrap ? [{ start: calc.endToken[2], end: calc.endToken[3] + 1, text: '' }] : []),
+                        ),
+                    })) }
                     : {},
-            ),
-        ),
+            );
+        }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

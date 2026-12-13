@@ -19,7 +19,7 @@ internal static class ArchHandles {
         Plane side = arch.Value.Frame.Plane;
         Arch kind = arch.Value.Choice.Type;
         WidgetState<ArchState> fitted = arch.Zoom(static held => held, (_, next) =>
-            next.Form == ArchForm.Body ? next.Intrados(tolerances).Fits(next.Span.Baseline.Length, next.Body.Rings).Map(_ => next) : next);
+            next.Form == ArchForm.Body ? next.Intrados(tolerances).Fits(next.Span.Baseline.Length, next.Body).Map(_ => next) : next);
         Property<Arch> type = fitted.Property(nameof(ArchChoice.Type), Measure.Choice(toSeq(Arch.Items), static held => held.Caption), static held => held.Choice.Type,
             static (held, picked) => held with { Choice = ArchChoice.First(picked) });
         Property<Point3d> start = fitted.Property(nameof(ArchSpan.Start), Measure.Point, static held => held.Span.Start,

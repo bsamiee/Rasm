@@ -52,9 +52,9 @@ public static class Commits {
 
     public static IO<Unit> Step(RhinoDoc doc, Func<bool> step, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from stepped in Products.Accepted(step, member, line)
-        from open in IO.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber))
-        from closed in open.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
-        select unit;
+           from open in IO.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber))
+           from closed in open.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
+           select unit;
 
     private static IO<Option<uint>> Ended(RhinoDoc doc, Option<uint> begun)
         => begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial)).Map(_ => serial)).As()
@@ -67,7 +67,7 @@ public static class Commits {
 
     public static IO<Unit> Undoable<T>(RhinoDoc doc, string description, IO<T> read, Func<T, IO<Unit>> write, T next)
         => from prior in read
-        from registered in Register(doc, description, write(prior), write(next))
-        from written in write(next)
-        select written;
+           from registered in Register(doc, description, write(prior), write(next))
+           from written in write(next)
+           select written;
 }

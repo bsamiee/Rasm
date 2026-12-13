@@ -34,20 +34,20 @@ public static class Drawings {
     public static IO<HiddenLineDrawing> Draw(
         Tolerances tolerances, ViewportInfo viewport, Seq<DrawingSubject> subjects, Action<HiddenLineDrawingParameters> configure, bool multipleThreads, Option<IProgress<double>> progress)
         => from lowered in Products.Each(subjects.Map(static (subject, index) => Lowered(subject.Geometry, index).Map(pieces => pieces.Map(piece => (Subject: subject, Piece: piece)).Strict())))
-        let rows = lowered.Flatten()
-        from camera in Products.Of(() => new ViewportInfo(viewport))
-        from bounded in Products.Accepted(() => camera.SetFrustumNearFar(rows.Fold(BoundingBox.Empty, static (box, row) => BoundingBox.Union(box, row.Piece.GetBoundingBox(row.Subject.Xform)))))
-        from parameters in IO.lift(() => {
-            HiddenLineDrawingParameters made = new() { AbsoluteTolerance = tolerances.Absolute };
-            configure(made);
-            made.SetViewport(camera);
-            subjects.Bind(static subject => subject.Clips).Distinct().Iter(plane => made.AddClippingPlane(plane));
-            return made;
-        })
-        from added in Products.Each(rows.Map(row => Products.Accepted(() => parameters.AddGeometryAndPlanes(row.Piece, row.Subject.Xform, row.Subject.Tag, row.Subject.OccludingSections, [.. row.Subject.Clips]))))
-        from computed in IO.lift(env => HiddenLineDrawing.Compute(parameters, multipleThreads, progress.ValueUnsafe(), env.Token))
-        from drawing in Products.Of(() => computed)
-        select drawing;
+           let rows = lowered.Flatten()
+           from camera in Products.Of(() => new ViewportInfo(viewport))
+           from bounded in Products.Accepted(() => camera.SetFrustumNearFar(rows.Fold(BoundingBox.Empty, static (box, row) => BoundingBox.Union(box, row.Piece.GetBoundingBox(row.Subject.Xform)))))
+           from parameters in IO.lift(() => {
+               HiddenLineDrawingParameters made = new() { AbsoluteTolerance = tolerances.Absolute };
+               configure(made);
+               made.SetViewport(camera);
+               subjects.Bind(static subject => subject.Clips).Distinct().Iter(plane => made.AddClippingPlane(plane));
+               return made;
+           })
+           from added in Products.Each(rows.Map(row => Products.Accepted(() => parameters.AddGeometryAndPlanes(row.Piece, row.Subject.Xform, row.Subject.Tag, row.Subject.OccludingSections, [.. row.Subject.Clips]))))
+           from computed in IO.lift(env => HiddenLineDrawing.Compute(parameters, multipleThreads, progress.ValueUnsafe(), env.Token))
+           from drawing in Products.Of(() => computed)
+           select drawing;
 
     private static IO<Seq<GeometryBase>> Lowered(GeometryBase geometry, int index)
         => geometry switch {
@@ -76,7 +76,7 @@ public static class Drawings {
 
     private static IO<Seq<Silhouette>> Traced(Func<CancellationToken, Silhouette[]?> compute)
         => from computed in IO.lift(env => compute(env.Token))
-        from silhouettes in IO.lift(Conversions.Required(computed, subject: nameof(Silhouette)))
-        from traced in Products.Each(toSeq(silhouettes).Map(static silhouette => Products.Maybe(() => silhouette.Curve).Map(_ => silhouette)))
-        select traced;
+           from silhouettes in IO.lift(Conversions.Required(computed, subject: nameof(Silhouette)))
+           from traced in Products.Each(toSeq(silhouettes).Map(static silhouette => Products.Maybe(() => silhouette.Curve).Map(_ => silhouette)))
+           select traced;
 }

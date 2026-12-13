@@ -73,7 +73,7 @@ const members = (sourceCode: SourceCode, input: ESTree.Node | null | undefined):
                   return value !== undefined && key !== undefined && isPublic(element) ? [{ key, node: element, value }] : [];
               })
             : undefined) ??
-        namespace?.flatMap((statement) => EXPORT_READERS[statement.type]?.(sourceCode, statement).flatMap(({ name, node: site, declared }) => (declared?.type === 'VariableDeclarator' && declared.init !== null ? [{ key: name, node: node?.parent ?? site, value: declared.init }] : [])) ?? []) ??
+        namespace?.flatMap((statement) => EXPORT_READERS[statement.type]?.(sourceCode, statement).flatMap(({ name, node, declared }) => (declared?.type === 'VariableDeclarator' && declared.init !== null ? [{ key: name, node, value: declared.init }] : [])) ?? []) ??
         (candidates === undefined ? [] : [...candidates.flatMap((member) => (member !== null && member.key === undefined ? [member] : [])), ...new Map(candidates.slice(candidates.lastIndexOf(null) + 1).flatMap((member) => (member?.key === undefined ? [] : [[member.key, member] as const]))).values()]);
     return node?.type === 'VariableDeclarator' ? members(sourceCode, node.init) : own.flatMap((member) => [member, ...(member.key === undefined ? [] : members(sourceCode, member.value))]);
 };
@@ -85,7 +85,17 @@ const Exports = {
     isPublic,
     list: (sourceCode: SourceCode): readonly Exported[] => listCache.getOrInsertComputed(sourceCode.ast, ({ body }) => body.flatMap((statement) => EXPORT_READERS[statement.type]?.(sourceCode, statement) ?? [])),
     has: (sourceCode: SourceCode, declaration: ESTree.Node): boolean => Exports.list(sourceCode).some(({ declared }) => declared === declaration),
-    members: (sourceCode: SourceCode): readonly Member[] => memberCache.getOrInsertComputed(sourceCode.ast, () => Exports.list(sourceCode).flatMap(({ declared }) => members(sourceCode, declared))),
+    members: (sourceCode: SourceCode): readonly Member[] =>
+        memberCache.getOrInsertComputed(sourceCode.ast, () =>
+            new Map(
+                Exports.list(sourceCode)
+                    .values()
+                    .flatMap(({ declared }) => members(sourceCode, declared))
+                    .map((member) => [member.node, member] as const),
+            )
+                .values()
+                .toArray(),
+        ),
     memberValues: (sourceCode: SourceCode): ReadonlySet<ESTree.Node> => memberValueCache.getOrInsertComputed(sourceCode.ast, () => new Set(Exports.members(sourceCode).map(({ value }) => value))),
 } as const;
 

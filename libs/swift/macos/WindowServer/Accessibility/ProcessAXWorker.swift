@@ -534,7 +534,7 @@ package final class ProcessAXWorkerPool: Sendable {
     package func shutdown() { workers.withLock { table in table.take() }?.values.forEach { held in held.retire() } }
 
     package func worker(for pid: pid_t) throws(WindowServerError) -> ProcessAXWorker<ContinuousClock> {
-        let identity = try WindowServerError.catching(as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
+        let identity = try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) })
         let (held, retired) = try workers.withLock { table throws(WindowServerError) -> (Worker, [Worker]) in
             switch (table != nil, table?[identity]) {
             case (false, _): throw .init(.cancelled)

@@ -59,9 +59,9 @@ public abstract partial record ScalarField {
 
     private static Option<Bounds> Grown(Option<Bounds> bounds, Option<double> amount)
         => from held in bounds
-        from outward in amount
-        from inflated in held.Inflated(double.Max(outward, 0d)).ToOption()
-        select inflated;
+           from outward in amount
+           from inflated in held.Inflated(double.Max(outward, 0d)).ToOption()
+           select inflated;
 
     // --- [LEAVES]
 

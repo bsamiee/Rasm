@@ -45,29 +45,29 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
                 (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
             })
             select (Edges: rows.Map(static row => row.Edge).Somes(), Vertices: rows.Map(static row => row.Vertex).Somes()))
-        from created in Native.Call<nint>(geometry.ObjectType, (_, made) => {
-            fixed (int* edges = sorted.Edges.AsSpan(), vertices = sorted.Vertices.AsSpan()) {
-                rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_edge_slider_create(
-                    (void*)Interop.NativeGeometryConstPointer(geometry), edges, (nuint)sorted.Edges.Count, vertices, (nuint)sorted.Vertices.Count, minimumEdgeLength, (rasm_rhino_edge_slider**)made);
-                GC.KeepAlive(geometry);
-                return status;
-            }
-        })
-        select new EdgeSlider(created);
+           from created in Native.Call<nint>(geometry.ObjectType, (_, made) => {
+               fixed (int* edges = sorted.Edges.AsSpan(), vertices = sorted.Vertices.AsSpan()) {
+                   rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_edge_slider_create(
+                       (void*)Interop.NativeGeometryConstPointer(geometry), edges, (nuint)sorted.Edges.Count, vertices, (nuint)sorted.Vertices.Count, minimumEdgeLength, (rasm_rhino_edge_slider**)made);
+                   GC.KeepAlive(geometry);
+                   return status;
+               }
+           })
+           select new EdgeSlider(created);
 
     public IO<EdgeTrack<TGeometry>> Track<TGeometry>(EdgeSlide slide, Point3d point) where TGeometry : GeometryBase
         => (from tracked in Native.Call<rasm_rhino_edge_slider_track_result>(point,
              (_, made) => WhileOpen(made, (slider, result) => NativeMethods.rasm_rhino_modeling_edge_slider_track(slider, point, slide.Lowered, result)))
-         from typed in IO.lift(() => {
-             GeometryBase? geometry = Interop.CreateFromNativePointer((nint)tracked.geometry);
-             return Conversions.Cast<TGeometry>(geometry, point).Match(
-                 Succ: Fin.Succ,
-                 Fail: error => {
-                     geometry?.Dispose();
-                     return error;
-                 });
-         })
-         select new EdgeTrack<TGeometry>(tracked.point, EdgeSlide.Of(tracked.slide), typed)).Uninterruptible();
+            from typed in IO.lift(() => {
+                GeometryBase? geometry = Interop.CreateFromNativePointer((nint)tracked.geometry);
+                return Conversions.Cast<TGeometry>(geometry, point).Match(
+                    Succ: Fin.Succ,
+                    Fail: error => {
+                        geometry?.Dispose();
+                        return error;
+                    });
+            })
+            select new EdgeTrack<TGeometry>(tracked.point, EdgeSlide.Of(tracked.slide), typed)).Uninterruptible();
 
     public IO<TGeometry> Slide<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase
         => Native.Made<TGeometry>(slide, (_, made) => WhileOpen(made, (slider, result) => NativeMethods.rasm_rhino_modeling_edge_slider_slide(slider, slide.Lowered, (void**)result)));
@@ -97,17 +97,17 @@ public static partial class Getters {
     [SupportedOSPlatform("macos27.0")]
     public static IO<T> Slide<TGeometry, T>(RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase
         => (from draw in IO.lift(request.Geometry switch {
-             Mesh => Fin.Succ<Action<DisplayPipeline, TGeometry, Color>>(static (display, mesh, color) => display.DrawMeshWires((Mesh)(GeometryBase)mesh, color)),
-             SubD => Fin.Succ<Action<DisplayPipeline, TGeometry, Color>>(static (display, subd, color) => display.DrawSubDWires((SubD)(GeometryBase)subd, color, thickness: 1f)),
-             var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
-         })
-         from tolerances in Tolerances.Read(doc, Space.Model)
-         from slider in Products.Acquired(EdgeSlider.Of(request.Geometry, request.Components, tolerances.Absolute))
-         from scope in IO.env
-         from preview in IO.lift(static () => Ref(Option<Owned<EdgeTrack<TGeometry>>>.None))
-         from color in RhinoTheme.InViewport(WidgetStyleSheet.Feedback)
-         from value in Sliding(doc, request, slider, preview, (color, draw), scope, slid)
-         select value).Bracket();
+            Mesh => Fin.Succ<Action<DisplayPipeline, TGeometry, Color>>(static (display, mesh, color) => display.DrawMeshWires((Mesh)(GeometryBase)mesh, color)),
+            SubD => Fin.Succ<Action<DisplayPipeline, TGeometry, Color>>(static (display, subd, color) => display.DrawSubDWires((SubD)(GeometryBase)subd, color, thickness: 1f)),
+            var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
+        })
+            from tolerances in Tolerances.Read(doc, Space.Model)
+            from slider in Products.Acquired(EdgeSlider.Of(request.Geometry, request.Components, tolerances.Absolute))
+            from scope in IO.env
+            from preview in IO.lift(static () => Ref(Option<Owned<EdgeTrack<TGeometry>>>.None))
+            from color in RhinoTheme.InViewport(WidgetStyleSheet.Feedback)
+            from value in Sliding(doc, request, slider, preview, (color, draw), scope, slid)
+            select value).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<T> Sliding<TGeometry, T>(

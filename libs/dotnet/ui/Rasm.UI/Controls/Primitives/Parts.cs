@@ -45,15 +45,15 @@ public abstract record Part {
 
         internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
             => from perform in Optional(gesture as Gesture.Perform)
-            from effect in perform.Act.SwitchPartially(
-                (Press: this, aim.Owner.Bounds),
-                @default: static (_, _) => Option<IO<Unit>>.None,
-                press: Activated,
-                confirm: Activated,
-                showMenu: static held => held.Press.Secondary(held.Bounds),
-                reset: static held => held.Press.Reset,
-                delete: static held => held.Press.Delete)
-            select new Reply([effect], None);
+               from effect in perform.Act.SwitchPartially(
+                   (Press: this, aim.Owner.Bounds),
+                   @default: static (_, _) => Option<IO<Unit>>.None,
+                   press: Activated,
+                   confirm: Activated,
+                   showMenu: static held => held.Press.Secondary(held.Bounds),
+                   reset: static held => held.Press.Reset,
+                   delete: static held => held.Press.Delete)
+               select new Reply([effect], None);
 
         private Track Holding(HitTarget aim)
             => new(_ => new Reply([], Some(Holding(aim))),
@@ -133,21 +133,21 @@ public abstract record Part {
 
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
             => from press in Optional(gesture as Gesture.Press)
-            from session in Item(aim.Hit, aim.Owner.Layout).Map(key => Session(Reorder.IsSome ? CursorShape.Grab : CursorShape.Default) with {
-                Step = (start, gesture) => Optional(gesture as Gesture.Press).Map(press => start.Value.Pressed(Items, key, press.Modifiers, press.Clicked) switch {
-                    var selection => start with {
-                        Value = selection,
-                        Order = Reorder.IsSome && press.Dragged.IsSome && (aim.Owner.Layout.View.Lift.IsNone || aim.Scene.Covers(press.At))
-                            ? Ordered(Moving(selection, key), Framed(aim).Find(tile => tile.Frame.Contains(press.At)).Map(static tile => tile.Item))
-                            : Items,
-                    },
-                }),
-                Lifted = state => aim.Owner.Layout.View.Lift.Map(lift => Moving(state.Value, key) switch {
-                    var moving => (new Transfer.Keys(Paths(aim.Owner.Layout, moving)), lift.Payload(moving)),
-                }),
-            }) || (Value is Selection.Many ? Some(Enclosing(aim)) : None)
-            from reply in session.Began(press)
-            select reply;
+               from session in Item(aim.Hit, aim.Owner.Layout).Map(key => Session(Reorder.IsSome ? CursorShape.Grab : CursorShape.Default) with {
+                   Step = (start, gesture) => Optional(gesture as Gesture.Press).Map(press => start.Value.Pressed(Items, key, press.Modifiers, press.Clicked) switch {
+                       var selection => start with {
+                           Value = selection,
+                           Order = Reorder.IsSome && press.Dragged.IsSome && (aim.Owner.Layout.View.Lift.IsNone || aim.Scene.Covers(press.At))
+                               ? Ordered(Moving(selection, key), Framed(aim).Find(tile => tile.Frame.Contains(press.At)).Map(static tile => tile.Item))
+                               : Items,
+                       },
+                   }),
+                   Lifted = state => aim.Owner.Layout.View.Lift.Map(lift => Moving(state.Value, key) switch {
+                       var moving => (new Transfer.Keys(Paths(aim.Owner.Layout, moving)), lift.Payload(moving)),
+                   }),
+               }) || (Value is Selection.Many ? Some(Enclosing(aim)) : None)
+               from reply in session.Began(press)
+               select reply;
 
         internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
             => gesture is Gesture.Perform perform
@@ -274,24 +274,24 @@ public abstract record Part {
 
         internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
             => from frame in aim.Frame
-            from move in gesture.SwitchPartially(
-                (Viewport: this, Frame: frame, Center: new SKPoint(aim.Owner.Bounds.MidX, aim.Owner.Bounds.MidY), Style: aim.Owner.Layout.Styled(StyleRole.Handle)),
-                @default: static (_, _) => Option<Func<PlotPlane, Option<PlotPlane>>>.None,
-                scroll: static (held, wheel) => held.Viewport.Wheeled(held.Frame, wheel, held.Style, notch: true),
-                perform: static (held, perform) => perform.Act.SwitchPartially(
-                    (held.Viewport, held.Frame, held.Center, Notch: held.Style.Metrics[Metric.Notch], Extent: held.Style.Metrics[Metric.Extent], Fine: perform.Modifiers.Primary ? held.Style.Metrics[Metric.Fine] : 1f),
-                    @default: static (state, act) => act.Toward.Map<Func<PlotPlane, Option<PlotPlane>>>(toward => start => toward.Granularity.Distance(state.Extent, state.Frame.Pixels(toward.Along)).Match(
-                        Some: distance => state.Viewport.Panned(state.Frame, start, state.Center + (SKPoint)(toward.Along.With(Vector2.Zero, toward.Sign) * distance), state.Center),
-                        None: () => from bound in state.Viewport.Bounds.Bind(bounds => bounds.Dimension(toward.Along))
-                                    from held in start.Dimension(toward.Along)
-                                    where state.Viewport.Free.Contains(toward.Along)
-                                    from plane in start.Shifted(toward.Along.With(Vector2.Zero, toward.Sign * state.Frame.Sign(toward.Along) > 0 ? bound.Domain.High - held.Domain.High : bound.Domain.Low - held.Domain.Low))
-                                    select plane)),
-                    increment: static state => Some(state.Viewport.Notched(state.Frame, state.Center, state.Notch, -state.Fine)),
-                    decrement: static state => Some(state.Viewport.Notched(state.Frame, state.Center, state.Notch, state.Fine)),
-                    reset: static state => Some<Func<PlotPlane, Option<PlotPlane>>>(start => state.Viewport.Cycled(state.Frame, start))))
-            from reply in Tracking(frame, (start, _) => move(start)).Stepped(gesture)
-            select reply;
+               from move in gesture.SwitchPartially(
+                   (Viewport: this, Frame: frame, Center: new SKPoint(aim.Owner.Bounds.MidX, aim.Owner.Bounds.MidY), Style: aim.Owner.Layout.Styled(StyleRole.Handle)),
+                   @default: static (_, _) => Option<Func<PlotPlane, Option<PlotPlane>>>.None,
+                   scroll: static (held, wheel) => held.Viewport.Wheeled(held.Frame, wheel, held.Style, notch: true),
+                   perform: static (held, perform) => perform.Act.SwitchPartially(
+                       (held.Viewport, held.Frame, held.Center, Notch: held.Style.Metrics[Metric.Notch], Extent: held.Style.Metrics[Metric.Extent], Fine: perform.Modifiers.Primary ? held.Style.Metrics[Metric.Fine] : 1f),
+                       @default: static (state, act) => act.Toward.Map<Func<PlotPlane, Option<PlotPlane>>>(toward => start => toward.Granularity.Distance(state.Extent, state.Frame.Pixels(toward.Along)).Match(
+                           Some: distance => state.Viewport.Panned(state.Frame, start, state.Center + (SKPoint)(toward.Along.With(Vector2.Zero, toward.Sign) * distance), state.Center),
+                           None: () => from bound in state.Viewport.Bounds.Bind(bounds => bounds.Dimension(toward.Along))
+                                       from held in start.Dimension(toward.Along)
+                                       where state.Viewport.Free.Contains(toward.Along)
+                                       from plane in start.Shifted(toward.Along.With(Vector2.Zero, toward.Sign * state.Frame.Sign(toward.Along) > 0 ? bound.Domain.High - held.Domain.High : bound.Domain.Low - held.Domain.Low))
+                                       select plane)),
+                       increment: static state => Some(state.Viewport.Notched(state.Frame, state.Center, state.Notch, -state.Fine)),
+                       decrement: static state => Some(state.Viewport.Notched(state.Frame, state.Center, state.Notch, state.Fine)),
+                       reset: static state => Some<Func<PlotPlane, Option<PlotPlane>>>(start => state.Viewport.Cycled(state.Frame, start))))
+               from reply in Tracking(frame, (start, _) => move(start)).Stepped(gesture)
+               select reply;
 
         // --- [SESSIONS]
 
@@ -330,10 +330,10 @@ public abstract record Part {
 
         private Option<PlotPlane> Zoomed(PlotPlane start, Vector2 about, float factor)
             => from rooms in start.Dimensions.Filter(free => Free.Contains(free.Along)).Traverse(free => Room(free)).As()
-            from room in Limits.Validated(rooms.Map(static limit => limit.Min).Max(0f), rooms.Map(static limit => limit.Max).Min(float.PositiveInfinity)).ToOption()
-            let held = room.Clamped(factor)
-            from plane in held.CompareTo(1f) is 0 ? Some(start) : start.Scaled(about, about, Free.Fold(Vector2.One, (factors, along) => along.With(factors, held)))
-            select plane;
+               from room in Limits.Validated(rooms.Map(static limit => limit.Min).Max(0f), rooms.Map(static limit => limit.Max).Min(float.PositiveInfinity)).ToOption()
+               let held = room.Clamped(factor)
+               from plane in held.CompareTo(1f) is 0 ? Some(start) : start.Scaled(about, about, Free.Fold(Vector2.One, (factors, along) => along.With(factors, held)))
+               select plane;
 
         private Func<PlotPlane, Option<PlotPlane>> Notched(PlotFrame frame, SKPoint about, float notch, float notches)
             => start => frame.At(about).Bind(at => Zoomed(start, at, MathF.Pow(notch, notches)));
@@ -365,10 +365,10 @@ public abstract record Part {
 
         private Option<Limits> Room(PlaneAxis held)
             => from rest in Rest.Dimension(held.Along)
-            let span = MathF.Abs(held.Axis.Domain.Span)
-            let ratio = span / MathF.Abs(rest.Domain.Span)
-            from room in Limits.Validated(Magnification.Min / ratio, float.Min(Magnification.Max / ratio, Bounds.Bind(bounds => bounds.Dimension(held.Along)).Map(bound => MathF.Abs(bound.Domain.Span) / span).IfNone(float.PositiveInfinity))).ToOption()
-            select room;
+               let span = MathF.Abs(held.Axis.Domain.Span)
+               let ratio = span / MathF.Abs(rest.Domain.Span)
+               from room in Limits.Validated(Magnification.Min / ratio, float.Min(Magnification.Max / ratio, Bounds.Bind(bounds => bounds.Dimension(held.Along)).Map(bound => MathF.Abs(bound.Domain.Span) / span).IfNone(float.PositiveInfinity))).ToOption()
+               select room;
 
         // --- [DRAWING]
 
@@ -411,35 +411,35 @@ public abstract record Part {
 
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
             => from press in Optional(gesture as Gesture.Press)
-            from frame in aim.Frame
-            from reply in new Session<Seq<PointerSample>>([], [Receiver<Seq<PointerSample>>.Of(static points => points, edit => Some(Edited(edit)))], CursorShape.Crosshair) {
-                Step = (_, gesture) => gesture is Gesture.Press press ? Some(press.Trail.Choose(sample => frame.At(sample.At).Map(at => sample with { At = at }))) : None,
-                Released = points => Closed && points is [var first, _, _, ..] ? points.Add(first) : points,
-            }.Began(press)
-            select reply;
+               from frame in aim.Frame
+               from reply in new Session<Seq<PointerSample>>([], [Receiver<Seq<PointerSample>>.Of(static points => points, edit => Some(Edited(edit)))], CursorShape.Crosshair) {
+                   Step = (_, gesture) => gesture is Gesture.Press press ? Some(press.Trail.Choose(sample => frame.At(sample.At).Map(at => sample with { At = at }))) : None,
+                   Released = points => Closed && points is [var first, _, _, ..] ? points.Add(first) : points,
+               }.Began(press)
+               select reply;
     }
 
     public sealed record Selecting(Func<Edit<TextRange>, IO<Unit>> Edited) : Part {
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
             => from press in Optional(gesture as Gesture.Press)
-            from text in aim.Owner.Layout.TextNode
-            from reply in (Spanning(text) with {
-                Step = (_, next) => Optional(next as Gesture.Press).Map(moved => (Caret(text, aim.Owner.Bounds.Location, moved.From), Caret(text, aim.Owner.Bounds.Location, moved.At), moved.Clicks) switch {
-                    (var start, var end, <= 1) => new TextRange(start, end),
-                    (var start, var end, 2) => (Low: int.Min(start, end), High: int.Max(start, end), Stops: toSeq(text.Typeset.Source.WordBoundaryIndicies)) switch {
-                        var word => new TextRange(word.Stops.Filter(stop => stop <= word.Low).Last.IfNone(0), word.Stops.Find(stop => stop > word.High).IfNone(text.Typeset.Source.Length)),
-                    },
-                    _ => Whole(text),
-                }),
-            }).Began(press)
-            select reply;
+               from text in aim.Owner.Layout.TextNode
+               from reply in (Spanning(text) with {
+                   Step = (_, next) => Optional(next as Gesture.Press).Map(moved => (Caret(text, aim.Owner.Bounds.Location, moved.From), Caret(text, aim.Owner.Bounds.Location, moved.At), moved.Clicks) switch {
+                       (var start, var end, <= 1) => new TextRange(start, end),
+                       (var start, var end, 2) => (Low: int.Min(start, end), High: int.Max(start, end), Stops: toSeq(text.Typeset.Source.WordBoundaryIndicies)) switch {
+                           var word => new TextRange(word.Stops.Filter(stop => stop <= word.Low).Last.IfNone(0), word.Stops.Find(stop => stop > word.High).IfNone(text.Typeset.Source.Length)),
+                       },
+                       _ => Whole(text),
+                   }),
+               }).Began(press)
+               select reply;
 
         internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
             => from perform in Optional(gesture as Gesture.Perform)
-            where perform.Act == Act.SelectAll
-            from text in aim.Owner.Layout.TextNode
-            from reply in Spanning(text).Stepped(_ => Some(Whole(text)))
-            select reply;
+               where perform.Act == Act.SelectAll
+               from text in aim.Owner.Layout.TextNode
+               from reply in Spanning(text).Stepped(_ => Some(Whole(text)))
+               select reply;
 
         private Session<TextRange> Spanning(LayoutNode.Text text)
             => new(text.Typeset.Text.Selected.IfNone(new TextRange(0)), [Receiver<TextRange>.Of(static range => range, edit => Some(Edited(edit)))], CursorShape.Text);

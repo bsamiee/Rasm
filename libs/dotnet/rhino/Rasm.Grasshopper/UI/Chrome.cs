@@ -71,12 +71,12 @@ public static class Chrome {
 
     private static IO<Unit> Built(Func<Editor, IO<Unit>> attach)
         => from scope in envIO
-        from waiting in use(() => EnvIO.New(token: scope.Token))
-        from subscribed in IO.liftVAsync(() => ActiveCommands.Changed
-            .Choose(static _ => Optional(Grasshopper2.UI.Editor.Instance))
-            .Attach(editor => IO.lift(waiting.Dispose) >> IO.liftVAsync(() => attach(editor).RunAsync(scope)))
-            .RunAsync(waiting))
-        select subscribed;
+           from waiting in use(() => EnvIO.New(token: scope.Token))
+           from subscribed in IO.liftVAsync(() => ActiveCommands.Changed
+               .Choose(static _ => Optional(Grasshopper2.UI.Editor.Instance))
+               .Attach(editor => IO.lift(waiting.Dispose) >> IO.liftVAsync(() => attach(editor).RunAsync(scope)))
+               .RunAsync(waiting))
+           select subscribed;
 
     public static IO<Unit> Menu(Seq<Command> commands)
         => unless(commands.IsEmpty, Editor(editor =>

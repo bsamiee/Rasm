@@ -4,7 +4,7 @@ Reports private `Option` value and `Option` error field pairs when every constru
 
 ## [01]-[REASON]
 
-Value and error `Option` pairs set one at a time hold two states no construction builds, where one `Result` field holds the two valid ones.
+Separate optional fields allow simultaneous success and failure and permit a record without an outcome. `Result` encodes success and failure as exclusive cases.
 
 ## [02]-[REWRITE]
 

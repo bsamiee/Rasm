@@ -26,8 +26,8 @@ public record ArchiveFrame<T>(
 
     internal override IO<bool> Filled(RhinoDoc doc, FileWriteOptions options)
         => from newer in Newer(doc)
-        from held in Held(doc, options)
-        select newer.IsSome || !held.Equals(Default);
+           from held in Held(doc, options)
+           select newer.IsSome || !held.Equals(Default);
 
     internal override IO<Unit> Write(RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options)
         => Newer(doc).Bind(newer => newer.Match(
@@ -36,13 +36,13 @@ public record ArchiveFrame<T>(
 
     internal override IO<Unit> Read(RhinoDoc doc, BinaryArchiveReader reader)
         => from cleared in IO.lift(() => ignore(doc.RuntimeData.Remove(this)))
-        from stored in AttachedData.Read(reader, TypeCode, Codec)
-        from restored in stored.Switch(
-            (Frame: this, Doc: doc),
-            decoded: static (state, decoded) => state.Frame.Restore(state.Doc, decoded.Value),
-            absent: static (_, _) => IO.pure(unit),
-            newer: static (state, newer) => IO.lift(() => { state.Doc.RuntimeData[state.Frame] = newer.Raw; }))
-        select restored;
+           from stored in AttachedData.Read(reader, TypeCode, Codec)
+           from restored in stored.Switch(
+               (Frame: this, Doc: doc),
+               decoded: static (state, decoded) => state.Frame.Restore(state.Doc, decoded.Value),
+               absent: static (_, _) => IO.pure(unit),
+               newer: static (state, newer) => IO.lift(() => { state.Doc.RuntimeData[state.Frame] = newer.Raw; }))
+           select restored;
 
     private IO<Option<ArchivableDictionary>> Newer(RhinoDoc doc)
         => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ArchivableDictionary>(this)));

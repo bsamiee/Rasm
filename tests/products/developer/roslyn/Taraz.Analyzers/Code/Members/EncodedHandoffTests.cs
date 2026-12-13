@@ -56,6 +56,15 @@ public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffA
                 return new System.Drawing.Bitmap(stream);
             }
 
+            internal static System.Drawing.Bitmap ReadReplacedContents(System.Drawing.Bitmap bitmap, byte[] file) {
+                using MemoryStream stream = new();
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                stream.SetLength(0);
+                stream.Write(file);
+                stream.Position = 0;
+                return new System.Drawing.Bitmap(stream);
+            }
+
             internal static System.Drawing.Bitmap ReadAlias(System.Drawing.Bitmap bitmap) {
                 using MemoryStream stream = new();
                 Stream alias = stream;

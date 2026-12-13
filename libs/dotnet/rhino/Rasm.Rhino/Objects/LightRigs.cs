@@ -105,11 +105,11 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private static IO<Unit> Grouped(RhinoDoc doc, Seq<Guid> ids)
         => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
-         from lights in use(static () => new LightArray())
-         from found in ids.TraverseM(id => Objects.Lights.Found(doc, id)).As()
-         from appended in IO.lift(() => found.Iter(row => lights.Append(row.LightGeometry)))
-         from joined in IO.lift(() => client.GroupLights(lights))
-         select unit).Bracket();
+            from lights in use(static () => new LightArray())
+            from found in ids.TraverseM(id => Objects.Lights.Found(doc, id)).As()
+            from appended in IO.lift(() => found.Iter(row => lights.Append(row.LightGeometry)))
+            from joined in IO.lift(() => client.GroupLights(lights))
+            select unit).Bracket();
 
     // --- [FOLLOWING]
 
@@ -121,13 +121,13 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private IO<Unit> Following(RhinoDoc doc, RigTarget.Subjects subjects, string undo, RedrawPolicy redraw)
         => from initial in subjects.Resolved(doc)
-        from previous in IO.lift(() => Ref(initial))
-        from watched in Touched(doc.RuntimeSerialNumber, toHashSet(subjects.Ids)).Coalesced(static _ => unit, static _ => unit).Attach(_ =>
-            from target in subjects.Resolved(doc)
-            from prior in previous.Exchange(_ => target)
-            from reconciled in when(prior != target, Reconcile(doc, undo, redraw).Map(unit)).As()
-            select unit)
-        select unit;
+           from previous in IO.lift(() => Ref(initial))
+           from watched in Touched(doc.RuntimeSerialNumber, toHashSet(subjects.Ids)).Coalesced(static _ => unit, static _ => unit).Attach(_ =>
+               from target in subjects.Resolved(doc)
+               from prior in previous.Exchange(_ => target)
+               from reconciled in when(prior != target, Reconcile(doc, undo, redraw).Map(unit)).As()
+               select unit)
+           select unit;
 
     private static HostEvent<Unit> Touched(uint serial, HashSet<Guid> ids)
         => Subscriptions.Merged(

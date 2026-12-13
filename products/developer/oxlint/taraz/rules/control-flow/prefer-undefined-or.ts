@@ -30,9 +30,7 @@ const preferUndefinedOr = Rule.make(import.meta.url, {
                         [option?.name === 'getOrNull' || option?.name === 'getOrUndefined', 'nullish'],
                     ] as const
                 ).find(([select]) => select)?.[1];
-                return step?.subject !== undefined && step.subject.type !== 'SpreadElement' && option?.module === 'Option' && selected !== undefined
-                    ? [{ node: step.node, messageId: selected, data: { value: sourceCode.getText(step.subject), fallback } }]
-                    : [];
+                return step?.subject !== undefined && step.subject.type !== 'SpreadElement' && option?.module === 'Option' && selected !== undefined ? [{ node: step.node, messageId: selected, data: { value: sourceCode.getText(step.subject), fallback } }] : [];
             }),
     },
 });

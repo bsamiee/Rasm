@@ -44,14 +44,14 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 internal static partial class Layouts {
     internal static Option<Scroller> Scroller(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets)
         => from node in Optional(owner.View as View.Scroll)
-        from overflow in Panes(owner).Head.Map(content => new Overflow(node.Axis.Of(content.Frame.Size), node.Axis.Of(owner.ContentBox.Size)))
-        select new Scroller(owner.Path, Stored(owner, node), node.Axis, Offset(offsets, owner, node, overflow), overflow,
-            ThumbRatio: thumb.Map(held => Rescaled(1f, overflow.Viewport - node.Axis.Of(held.Frame.Size), overflow.Max)).IfNone(1f), Step: owner.Style.Metrics[Metric.Spacing]) {
-            Stops = node.Snap.Map(snap => toSeq((from pane in Panes(owner)
-                                                 from child in pane.Children
-                                                 select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + (snap.Of(node.Axis) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport)))).Distinct().Order())).IfNone([]),
-            KeepsEnd = node.KeepsEnd,
-        };
+           from overflow in Panes(owner).Head.Map(content => new Overflow(node.Axis.Of(content.Frame.Size), node.Axis.Of(owner.ContentBox.Size)))
+           select new Scroller(owner.Path, Stored(owner, node), node.Axis, Offset(offsets, owner, node, overflow), overflow,
+               ThumbRatio: thumb.Map(held => Rescaled(1f, overflow.Viewport - node.Axis.Of(held.Frame.Size), overflow.Max)).IfNone(1f), Step: owner.Style.Metrics[Metric.Spacing]) {
+               Stops = node.Snap.Map(snap => toSeq((from pane in Panes(owner)
+                                                    from child in pane.Children
+                                                    select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + (snap.Of(node.Axis) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport)))).Distinct().Order())).IfNone([]),
+               KeepsEnd = node.KeepsEnd,
+           };
 
     internal static bool IsHandle(LayoutNode layout) => layout.Path.Last.Exists(static last => last is Key.Handle);
 

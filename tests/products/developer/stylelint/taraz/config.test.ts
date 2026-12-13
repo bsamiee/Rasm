@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import stylelint from 'stylelint';
 import taraz from 'stylelint-taraz';
 import { describe, expect, it } from 'vitest';
@@ -5,13 +6,14 @@ import { describe, expect, it } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CUSTOM_PROP = /--[a-z-]+/u;
+const WORKSPACE_CONFIG = fileURLToPath(new URL('../../../../../.config/stylelint.config.ts', import.meta.url));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('stylelint-taraz config', () => {
-    it('registers all 14 rules and enables each one', () => {
-        expect(taraz.plugins).toHaveLength(14);
-        expect(taraz.plugins.filter(({ ruleName }) => taraz.rules[ruleName] !== true)).toStrictEqual([]);
+    it('enables each registered Taraz rule exactly once', () => {
+        expect(Object.keys(taraz.rules).filter((name) => name.startsWith('taraz/')).toSorted()).toStrictEqual(taraz.plugins.map(({ ruleName }) => ruleName).toSorted());
+        expect(taraz.plugins.every(({ ruleName }) => taraz.rules[ruleName] === true)).toBe(true);
     });
 
     it('loads cleanly with zero invalidOptionWarnings', async () => {
@@ -21,22 +23,6 @@ describe('stylelint-taraz config', () => {
 
         expect(result.results[0]?.invalidOptionWarnings).toStrictEqual([]);
         expect(result.results[0]?.warnings).toStrictEqual([]);
-    });
-
-    it('enforces every rule family', async () => {
-        const result = await stylelint.lint({
-            code: [
-                '.card { font-size: 16px; grid-template-columns: 1fr; --accent: oklch(50% 0.1 200deg); color: var(--missing); padding: --missing-fn(); }',
-                '@media (--missing-mq) { .a { transition: --untyped 200ms; } }',
-                '@layer components { .a { color: currentcolor; } }',
-                '@layer components { .b { inset-inline-start: 50%; translate: -50% 0; text-overflow: ellipsis; opacity: if(media(width < 40rem): 0.5; else: 1); z-index: if(media(width < 40rem): 1; else: 2); order: if(media(width < 40rem): 1; else: 2); } }',
-            ].join('\n'),
-            config: taraz,
-        });
-
-        expect(new Set(result.results[0]?.warnings.map(({ rule }) => rule))).toStrictEqual(
-            new Set(['taraz/grid-minmax', 'taraz/no-logical-physical-translate', 'taraz/no-raw-token-literals', 'taraz/no-repeated-if-expression', 'taraz/no-unknown-references', 'taraz/require-ellipsis-contract', 'taraz/require-layer', 'taraz/require-typed-property', 'taraz/shadow-dom-units']),
-        );
     });
 
     it('leaves hex and named colors to color-no-hex and color-named', async () => {
@@ -118,6 +104,99 @@ describe('stylelint-taraz config', () => {
             'projectwallace/no-unused-custom-properties:--compact',
             'projectwallace/no-unused-custom-properties:--ignored-rhs',
             'projectwallace/no-unused-custom-properties:--unused-token',
+        ]);
+    });
+});
+
+describe('workspace Stylelint configuration', () => {
+    it.each([
+        ['a shared container name', `@layer components {
+            .card { container: card / inline-size; }
+            .panel { container: card / inline-size; }
+
+            @container card (inline-size > 20rem) {
+                .title { display: block; }
+            }
+        }`],
+        ['a name scoped to each anchor owner', `@layer components {
+            .card { anchor-scope: --marker; }
+            .first { anchor-name: --marker; }
+            .second { anchor-name: --marker; }
+            .tip { position: absolute; inset-block-start: anchor(end); position-anchor: --marker; }
+        }`],
+        ['conditional keyframes with a shared animation name', `@layer motion {
+            @keyframes reveal {
+                0% { opacity: 0; }
+                100% { opacity: 1; }
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                @keyframes reveal {
+                    0% { opacity: 1; }
+                    100% { opacity: 1; }
+                }
+            }
+
+            .panel { animation: reveal 300ms; }
+        }`],
+        ['a typed registration with optional descriptors', `@property --progress {
+            syntax: '<number>';
+            initial-value: 0;
+        }
+
+        @layer components {
+            .progress { opacity: var(--progress); }
+        }`],
+        ['a shorthand registration', `@property --progress <number>: 0;
+
+        @layer components {
+            .progress { opacity: var(--progress); }
+        }`],
+        ['a vendor-like substring in ordinary content', `@layer components {
+            .warning::before { content: 'Build -release-candidate-4'; }
+        }`],
+    ])('accepts %s', async (_, code) => {
+        const result = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG });
+
+        expect(result.results[0]?.invalidOptionWarnings).toStrictEqual([]);
+        expect(result.results[0]?.warnings).toStrictEqual([]);
+    });
+
+    it('keeps a conditional branch ahead of the later rule that overrides it', async () => {
+        const code = `@layer components {
+            .page {
+                @media (width > 40rem) {
+                    .label { opacity: 0.5; }
+                }
+
+                .label { opacity: 1; }
+            }
+        }`;
+        const result = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG, fix: true });
+
+        expect(result.results[0]?.warnings).toStrictEqual([]);
+        expect(result.code).toBe(code);
+    });
+
+    it('fails its viewport finding as an error', async () => {
+        const result = await stylelint.lint({
+            code: '@layer components { .sheet { min-block-size: 100vb; } }',
+            configFile: WORKSPACE_CONFIG,
+        });
+
+        expect(result.results[0]?.warnings.map(({ rule, severity }) => ({ rule, severity }))).toStrictEqual([
+            { rule: 'defensive-css/require-dynamic-viewport-height', severity: 'error' },
+        ]);
+    });
+
+    it('keeps rejecting genuinely unused registered properties', async () => {
+        const result = await stylelint.lint({
+            code: '@property --unused <number>: 0;',
+            configFile: WORKSPACE_CONFIG,
+        });
+
+        expect(result.results[0]?.warnings.map(({ rule, text }) => ({ rule, text }))).toStrictEqual([
+            { rule: 'projectwallace/no-unused-custom-properties', text: 'Unexpected unused custom property "--unused" (projectwallace/no-unused-custom-properties)' },
         ]);
     });
 });

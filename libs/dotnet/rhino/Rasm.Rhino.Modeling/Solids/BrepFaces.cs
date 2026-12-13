@@ -49,16 +49,16 @@ public static class BrepFaces {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<NurbsSurface> Bend(Tolerances tolerances, BrepFace face, Seq<FaceBendConstraint> constraints, Option<TimeSpan> timeLimit = default)
         => from source in Native.WithGeometry([face], () => Fin.Succ((face.Brep, face.FaceIndex)))
-        let lowered = constraints.Map(static constraint => constraint.Lowered).Strict()
-        from surface in Native.Made<NurbsSurface>(nameof(Bend), [source.Brep, .. lowered.Select(static constraint => constraint.Target).OfType<GeometryBase>()], (_, made) => {
-            rasm_rhino_bend_constraint[] rows = [.. lowered.Map(static constraint => constraint.Row with {
+           let lowered = constraints.Map(static constraint => constraint.Lowered).Strict()
+           from surface in Native.Made<NurbsSurface>(nameof(Bend), [source.Brep, .. lowered.Select(static constraint => constraint.Target).OfType<GeometryBase>()], (_, made) => {
+               rasm_rhino_bend_constraint[] rows = [.. lowered.Map(static constraint => constraint.Row with {
                 geometry = constraint.Target is { } target ? (void*)Interop.NativeGeometryConstPointer(target) : null,
             })];
-            fixed (rasm_rhino_bend_constraint* first = rows)
-                return NativeMethods.rasm_rhino_modeling_brep_face_bend((void*)Interop.NativeGeometryConstPointer(source.Brep), source.FaceIndex, first, (nuint)rows.Length,
-                    tolerances.Absolute, timeLimit.Map(static duration => duration.TotalSeconds).IfNone(0d), (void**)made);
-        })
-        select surface;
+               fixed (rasm_rhino_bend_constraint* first = rows)
+                   return NativeMethods.rasm_rhino_modeling_brep_face_bend((void*)Interop.NativeGeometryConstPointer(source.Brep), source.FaceIndex, first, (nuint)rows.Length,
+                       tolerances.Absolute, timeLimit.Map(static duration => duration.TotalSeconds).IfNone(0d), (void**)made);
+           })
+           select surface;
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<EdgeChainSample> Along(Brep brep, Seq<(int Trim, bool Reversed)> chain, double normalized, EdgeTangentMode mode)

@@ -24,9 +24,9 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
     public Option<Factor> Proportion
         => Aspect || (from x in Dimension(PhysicalAxis.Horizontal)
-                   from y in Dimension(PhysicalAxis.Vertical)
-                   from ratio in Factor.Validated(MathF.Abs(x.Domain.Span / y.Domain.Span)).ToOption()
-                   select ratio);
+                      from y in Dimension(PhysicalAxis.Vertical)
+                      from ratio in Factor.Validated(MathF.Abs(x.Domain.Span / y.Domain.Span)).ToOption()
+                      select ratio);
 
     public Vector2 Center => Value(new SKPoint(0.5f, 0.5f));
 
@@ -70,8 +70,8 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
     internal virtual void Enclose(SKPathBuilder path, PlotFrame frame, Pen pen, Seq<(float Low, float High)> across, Seq<(float Low, float High)> up)
         => (from x in across
-         from y in up
-         select frame.Matrix.MapRect(new SKRect(x.Low, y.Low, x.High, y.High)))
+            from y in up
+            select frame.Matrix.MapRect(new SKRect(x.Low, y.Low, x.High, y.High)))
             .Iter(cell => {
                 SKPoint low = pen.Snapped(cell.Location);
                 SKPoint high = pen.Snapped(new SKPoint(cell.Right, cell.Bottom));
@@ -116,8 +116,8 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
         private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
             => from x in map(PhysicalAxis.Horizontal, X)
-            from y in map(PhysicalAxis.Vertical, Y)
-            select (PlotPlane)new Cartesian(x, y);
+               from y in map(PhysicalAxis.Vertical, Y)
+               select (PlotPlane)new Cartesian(x, y);
     }
 
     public sealed record Track(PhysicalAxis Along, Axis Axis) : PlotPlane {
@@ -189,8 +189,8 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
         private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
             => from angle in map(PhysicalAxis.Horizontal, Angle)
-            from radius in Radius.Traverse(held => map(PhysicalAxis.Vertical, held)).As()
-            select (PlotPlane)new Polar(angle, radius);
+               from radius in Radius.Traverse(held => map(PhysicalAxis.Vertical, held)).As()
+               select (PlotPlane)new Polar(angle, radius);
 
         private static float Half(PlotFrame frame) => MathF.Abs(frame.Matrix.ScaleX) / 2f;
 
@@ -248,15 +248,15 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
         internal override void Enclose(SKPathBuilder path, PlotFrame frame, Pen pen, Seq<(float Low, float High)> across, Seq<(float Low, float High)> up)
             => (from x in across
-             from y in up
-             select Densified([new(x.Low, y.Low), new(x.High, y.Low), new(x.High, y.High), new(x.Low, y.High)], closed: true, frame.Density(pen)))
+                from y in up
+                select Densified([new(x.Low, y.Low), new(x.High, y.Low), new(x.High, y.High), new(x.Low, y.High)], closed: true, frame.Density(pen)))
                 .Iter(cell => path.AddPoly([.. frame.Projected(cell)], close: true));
 
         private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
             => from x in map(PhysicalAxis.Horizontal, X)
-            from y in map(PhysicalAxis.Vertical, Y)
-            from mapped in Bounded(x, y, _forward, _inverse, _bounds).ToOption()
-            select (PlotPlane)mapped;
+               from y in map(PhysicalAxis.Vertical, Y)
+               from mapped in Bounded(x, y, _forward, _inverse, _bounds).ToOption()
+               select (PlotPlane)mapped;
 
         private static Fin<Mapped> Bounded(Axis x, Axis y, Action<Span<double>, Span<double>> forward, Action<Span<double>, Span<double>> inverse, Func<AxisRange, AxisRange, SKRect> bounds)
             => bounds(x.Domain, y.Domain) switch {
@@ -295,8 +295,8 @@ public sealed record PlotFrame {
 
     internal Option<Vector2> Delta(SKPoint origin, SKPoint target)
         => from start in Valued(origin)
-        from end in Valued(target)
-        select Plane.Dimensions.Fold(Vector2.Zero, (travel, held) => held.Along.With(travel, held.Axis.Delta(held.Along.Of(start), held.Along.Of(end))));
+           from end in Valued(target)
+           select Plane.Dimensions.Fold(Vector2.Zero, (travel, held) => held.Along.With(travel, held.Axis.Delta(held.Along.Of(start), held.Along.Of(end))));
 
     internal Vector2 Stepped(Vector2 held, PhysicalAxis along, int steps, float least)
         => Free(along).Map(free => free.Along.With(held, free.Axis.Snapped(free.Along.Of(held), steps, least / Pixels(free.Along)))).IfNone(held);

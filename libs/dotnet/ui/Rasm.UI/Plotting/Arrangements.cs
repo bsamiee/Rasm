@@ -375,7 +375,7 @@ public static class Arrangements {
 
     private static Option<Arranged> Rectangle(PlotFrame frame, Key key, float weight, SKRect rect)
         => from low in frame.Valued(new SKPoint(rect.Left, rect.Bottom))
-        from high in frame.Valued(new SKPoint(rect.Right, rect.Top))
-        from region in Figure.Region.Spanning(low.X, high.X, low.Y, high.Y)
-        select new Arranged(key, Vector2.Lerp(low, high, 0.5f), weight, region);
+           from high in frame.Valued(new SKPoint(rect.Right, rect.Top))
+           from region in Figure.Region.Spanning(low.X, high.X, low.Y, high.Y)
+           select new Arranged(key, Vector2.Lerp(low, high, 0.5f), weight, region);
 }

@@ -1,0 +1,39 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "refurb-taraz"
+version         = "0.1.0"
+description     = "Typed Python checks for functional and expression-oriented code"
+license         = "MIT"
+license-files   = ["LICENSE"]
+requires-python = ">=3.13"
+import-names    = ["refurb_taraz"]
+
+dependencies = [
+    "expression>=7",   # `Seq.unfold` and `NOTHING` drive the typed tree walks
+    "msgspec",         # Struct constructor defaults and immutable graph facts
+    "mypy>=2.4.1",     # Typed nodes include Python 3.15 unpacking and template strings
+    "refurb>=2.3.1",   # Discovery and the typed visitor contract
+    "structlog",       # Bound logger signatures and structured event ownership
+]
+
+[project.entry-points."refurb.plugins"]
+taraz = "refurb_taraz"
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../.config/python/refurb-taraz"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "refurb_taraz" }
+targets.sdist.force-include = { "../../../../LICENSE" = "LICENSE" } # Source archive carries the repository license as a regular file
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table

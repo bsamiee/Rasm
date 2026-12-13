@@ -248,7 +248,7 @@ package final class AXObserverSession: Sendable {
         pid: pid_t, runLoop: CFRunLoop? = nil, detachTimeout: Duration = AXWorkerPolicy.default.observerDetachTimeout,
         handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
     ) throws(WindowServerError) {
-        let process = try WindowServerError.catching(as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
+        let process = try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) })
         let observer = try process.read(exited: WindowServerError(.noSuchProcess)) { () throws(WindowServerError) in
             switch runLoop {
             case let runLoop?: try Shared(process: process, runLoop: runLoop)

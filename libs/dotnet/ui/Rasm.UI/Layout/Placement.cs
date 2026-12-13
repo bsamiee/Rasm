@@ -124,8 +124,8 @@ internal sealed record Place(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot
 
     internal static SKPoint Scrolled(LayoutNode parent, LayoutNode child, HashMap<Seq<Key>, float> offsets)
         => (from scroller in Layouts.Scroller(parent, None, offsets)
-         where !Layouts.IsHandle(child)
-         select (SKPoint)scroller.Axis.With(Vector2.Zero, -scroller.Value)).IfNone(SKPoint.Empty);
+            where !Layouts.IsHandle(child)
+            select (SKPoint)scroller.Axis.With(Vector2.Zero, -scroller.Value)).IfNone(SKPoint.Empty);
 
     internal Option<SKPoint> Local(SKPoint at) => _inverse.Map(held => held.MapPoint(at));
 

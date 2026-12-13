@@ -100,9 +100,9 @@ public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Option<CageCapture>> Of(RhinoDoc doc, Guid id)
         => (from held in use(static () => new SimpleArrayGuid())
-         from control in Native.Find<Guid>(id, (_, found) => NativeMethods.rasm_rhino_cages_captives_read(
-             new() { document = doc.RuntimeSerialNumber, id = id }, (void*)held.NonConstPointer(), found))
-         select control.Map(found => new CageCapture(found, toSeq(held.ToArray())))).Bracket();
+            from control in Native.Find<Guid>(id, (_, found) => NativeMethods.rasm_rhino_cages_captives_read(
+                new() { document = doc.RuntimeSerialNumber, id = id }, (void*)held.NonConstPointer(), found))
+            select control.Map(found => new CageCapture(found, toSeq(held.ToArray())))).Bracket();
 
     [SupportedOSPlatform("macos")]
     public static IO<CageCapture> Capture(RhinoDoc doc, Guid control, Seq<Guid> captives)
@@ -115,10 +115,10 @@ public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
     [SupportedOSPlatform("macos")]
     internal static unsafe IO<CageCapture> Captured(RhinoDoc doc, Guid controlId, Seq<Guid> joining)
         => (from joined in use(() => new SimpleArrayGuid(joining))
-         from held in use(static () => new SimpleArrayGuid())
-         from control in Native.Call<Guid>(controlId, (_, found) => NativeMethods.rasm_rhino_cages_captives_capture(
-             new() { document = doc.RuntimeSerialNumber, id = controlId }, (void*)joined.ConstPointer(), (void*)held.NonConstPointer(), found))
-         select new CageCapture(control, toSeq(held.ToArray()))).Bracket();
+            from held in use(static () => new SimpleArrayGuid())
+            from control in Native.Call<Guid>(controlId, (_, found) => NativeMethods.rasm_rhino_cages_captives_capture(
+                new() { document = doc.RuntimeSerialNumber, id = controlId }, (void*)joined.ConstPointer(), (void*)held.NonConstPointer(), found))
+            select new CageCapture(control, toSeq(held.ToArray()))).Bracket();
 }
 
 public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageDirection S, CageDirection T) {
@@ -182,11 +182,11 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
     [SupportedOSPlatform("macos")]
     private static unsafe IO<CageDefinition> ReadLattice(object subject, ReadDefinition read, Seq<GeometryBase> sources = default)
         => (from points in use(static () => new SimpleArrayDouble())
-         from knots in use(static () => new SimpleArrayDouble())
-         from localizers in use(static () => new SimpleArrayByte())
-         from dimensions in Native.WithGeometry(sources, () => Native.Invoke<rasm_rhino_cage>(subject, (_, found) =>
-             read(found, (void*)points.NonConstPointer(), (void*)knots.NonConstPointer(), (void*)localizers.NonConstPointer())))
-         select Raised(dimensions, points.ToArray(), knots.ToArray()) with { Localizers = toSeq(localizers.ToArray()) }).Bracket();
+            from knots in use(static () => new SimpleArrayDouble())
+            from localizers in use(static () => new SimpleArrayByte())
+            from dimensions in Native.WithGeometry(sources, () => Native.Invoke<rasm_rhino_cage>(subject, (_, found) =>
+                read(found, (void*)points.NonConstPointer(), (void*)knots.NonConstPointer(), (void*)localizers.NonConstPointer())))
+            select Raised(dimensions, points.ToArray(), knots.ToArray()) with { Localizers = toSeq(localizers.ToArray()) }).Bracket();
 
     private static CageDefinition Raised(rasm_rhino_cage dimensions, double[] points, double[] knots) {
         CageDirection r = new(dimensions.order[0], dimensions.cv_count[0]);

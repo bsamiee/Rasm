@@ -182,9 +182,9 @@ public sealed record Mount {
 
     private Focus Followed(Mount prior, Focus focus)
         => (from owner in Scene.Owner(focus.Element)
-         from lead in owner.Layout.Lead
-         where lead != focus.Element && Elements.ContainsKey(lead) && (prior.Scene.Index.Find(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !prior.Elements.ContainsKey(lead))
-         select focus with { Element = lead }).IfNone(focus);
+            from lead in owner.Layout.Lead
+            where lead != focus.Element && Elements.ContainsKey(lead) && (prior.Scene.Index.Find(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !prior.Elements.ContainsKey(lead))
+            select focus with { Element = lead }).IfNone(focus);
 
     private Mount Layering(Mount prior) {
         Seq<PlacedLayer> layers = Layers;
@@ -307,10 +307,10 @@ public sealed record Mount {
 
     private HashMap<Seq<Key>, View> Overlays
         => toHashMap((from near in Nearest
-                   from layout in Scene.Index.Find(near.Plot)
-                   from plot in Optional(layout.View as View.Plot)
-                   from crosshair in plot.Crosshair
-                   select (near.Plot, crosshair(near))).ToSeq())
+                      from layout in Scene.Index.Find(near.Plot)
+                      from plot in Optional(layout.View as View.Plot)
+                      from crosshair in plot.Crosshair
+                      select (near.Plot, crosshair(near))).ToSeq())
             .AddOrUpdateRange((from part in Routing.Part
                                from overlay in Previewed(part) | part.Track.Preview.Map(figure => Selected(part.Owner, figure))
                                select (part.Owner, overlay)).ToSeq());
@@ -323,14 +323,14 @@ public sealed record Mount {
 
     private Option<View> Previewed(PointerCapture.Part part)
         => from lifting in part.Track.Lifted
-        from layout in Scene.Index.Find(part.Owner)
-        from lift in layout.View.Lift
-        from preview in lift.Preview
-        from place in Scene.Places.Find(part.Owner)
-        from local in place.Local(part.Press.At)
-        let frame = Place.Absolute(layout.Frame, place.Origin)
-        from at in place.Plotted(layout).Match(Some: plot => plot.At(local), None: () => Some((Vector2)(local - frame.Location)))
-        select preview(at);
+           from layout in Scene.Index.Find(part.Owner)
+           from lift in layout.View.Lift
+           from preview in lift.Preview
+           from place in Scene.Places.Find(part.Owner)
+           from local in place.Local(part.Press.At)
+           let frame = Place.Absolute(layout.Frame, place.Origin)
+           from at in place.Plotted(layout).Match(Some: plot => plot.At(local), None: () => Some((Vector2)(local - frame.Location)))
+           select preview(at);
 
     private CursorShape Prospective(Seq<Key> path, SKPoint pointer)
         => Thumb(path).IsSome ? CursorShape.Default

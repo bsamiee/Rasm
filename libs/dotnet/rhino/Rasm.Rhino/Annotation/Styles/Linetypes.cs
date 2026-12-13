@@ -52,8 +52,8 @@ public static class Linetypes {
 
     public static IO<string> Text(Seq<Length> pattern, bool millimeters)
         => (from scratch in use(static () => new Linetype())
-         from written in SetPattern(pattern).Write.Run(scratch)
-         select written.PatternString(millimeters)).Bracket();
+            from written in SetPattern(pattern).Write.Run(scratch)
+            select written.PatternString(millimeters)).Bracket();
 
     private static Seq<double> Segments(Linetype linetype)
         => toSeq(Range(0, linetype.SegmentCount)).Map(index => {
@@ -104,9 +104,9 @@ public static class Linetypes {
 
     public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state)
         => from index in state.Current.Resolve(doc)
-        from current in unless(doc.Linetypes.CurrentLinetypeIndex == index, Products.Accepted(() => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true))).As()
-        from source in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (state.CurrentLinetypeSource, state.LinetypeScale); })
-        select source;
+           from current in unless(doc.Linetypes.CurrentLinetypeIndex == index, Products.Accepted(() => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true))).As()
+           from source in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (state.CurrentLinetypeSource, state.LinetypeScale); })
+           select source;
 
     // --- [FILES]
 
@@ -122,16 +122,16 @@ public static class Linetypes {
 
     public static IO<Seq<LinetypePreview>> Preview(Seq<Linetype> linetypes, Size pixels)
         => (from curve in use(static () => new LineCurve(Point3d.Origin, new Point3d(Span, 0d, 0d)))
-         from extent in IO.lift(() => linetypes.Choose(static linetype => Conversions.Present(linetype.ShapeBounds).Map(static bounds => bounds.Diagonal.Y)).Max(0d))
-         from previews in linetypes.TraverseM(linetype => Previewed(curve, linetype, pixels, extent)).As()
-         select previews).Bracket();
+            from extent in IO.lift(() => linetypes.Choose(static linetype => Conversions.Present(linetype.ShapeBounds).Map(static bounds => bounds.Diagonal.Y)).Max(0d))
+            from previews in linetypes.TraverseM(linetype => Previewed(curve, linetype, pixels, extent)).As()
+            select previews).Bracket();
 
     private static IO<LinetypePreview> Previewed(Curve curve, Linetype linetype, Size pixels, double extent)
         => (from copy in use(() => new Linetype(linetype) { WidthUnits = UnitSystem.None })
-         let factor = copy.SegmentCount > 1 && copy.PatternLength > 0d && (Span / copy.PatternLength is < 5d or > 50d) ? 10d / copy.PatternLength : 1d
-         from rescaled in SetSegments(Segments(copy).Map(length => length * factor).Strict()).Write.Run(copy)
-         let scale = extent > 0d ? 0.6d * Span * pixels.Height / pixels.Width / extent : factor
-         select new LinetypePreview(Channel(curve, rescaled, pixels, scale, 0), Channel(curve, rescaled, pixels, scale, 1), Channel(curve, rescaled, pixels, scale, 2))).Bracket();
+            let factor = copy.SegmentCount > 1 && copy.PatternLength > 0d && (Span / copy.PatternLength is < 5d or > 50d) ? 10d / copy.PatternLength : 1d
+            from rescaled in SetSegments(Segments(copy).Map(length => length * factor).Strict()).Write.Run(copy)
+            let scale = extent > 0d ? 0.6d * Span * pixels.Height / pixels.Width / extent : factor
+            select new LinetypePreview(Channel(curve, rescaled, pixels, scale, 0), Channel(curve, rescaled, pixels, scale, 1), Channel(curve, rescaled, pixels, scale, 2))).Bracket();
 
     private static Seq<Seq<Vector2>> Channel(Curve curve, Linetype linetype, Size pixels, double scale, int kind)
         => toSeq(DrawingUtilities.CreateLinetypePreviewGeometryEx(curve, linetype, pixels.Width, pixels.Height, scale, kind))

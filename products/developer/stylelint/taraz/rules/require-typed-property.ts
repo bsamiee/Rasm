@@ -29,22 +29,26 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
                 isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, context] as const, span: Value.at(node, span) }];
         return [
             ...sheet.atRules.values().filter(Sheet.at('property')).flatMap((property) =>
-                Option.toArray(Sheet.registration(property)).flatMap(({ names: [name], initialValue, syntax }) => {
-                    const descriptor = Option.getOrUndefined(syntax);
+                Option.toArray(Sheet.registration(property)).flatMap(({ names: [name], initialValue, syntax: descriptor }) => {
                     const type = descriptor?.text ?? '*';
-                    const invalid = descriptor?.node !== undefined && Option.exists(lexer, (grammar) => grammar.matchType('type()', `type(${type})`).error?.name === 'SyntaxMatchError');
-                    return name === undefined ? [] : Match.value(invalid).pipe(
-                        Match.when(true, () => descriptor?.node === undefined ? [] : [{ node: descriptor.node, message: 'invalidSyntax' as const, args: [name, type] as const, span: Value.at(descriptor.node, { start: 0, end: descriptor.node.value.length }) }]),
-                        Match.orElse(() => Option.toArray(initialValue).flatMap((value) => {
+                    const invalid = name !== undefined && descriptor?.node !== undefined && Option.exists(lexer, (grammar) => grammar.matchType('type()', `type(${type})`).error?.name === 'SyntaxMatchError')
+                        ? [{ node: descriptor.node, message: 'invalidSyntax' as const, args: [name, type] as const, span: Value.at(descriptor.node, { start: 0, end: descriptor.node.value.length }) }]
+                        : [];
+                    return [
+                        ...invalid,
+                        ...(name === undefined || invalid.length > 0 ? [] : Option.toArray(initialValue).flatMap((value) => {
                             const dependent = Value.collect<TokenNode | FunctionNode>(value.nodes, (item) => Value.match(item, {
                                 onFunction: (fn) => Value.isCall('var')(fn) ? { recurse: false, emit: value.node === property ? [fn] : [] } : {},
                                 onToken: (token) => type !== '*' && isTokenDimension(token.value) && DEPENDENT_UNIT.test(token.value[4].unit) ? { emit: [token] } : {},
                                 onOther: () => ({}),
                             }));
                             const mismatch = dependent.length === 0 && Option.exists(lexer, (grammar) => Value.mismatches(grammar, type, value.nodes));
-                            return mismatch ? [{ node: value.node, message: 'mismatchedInitialValue' as const, args: [name, type] as const, span: value.at(value.nodes.length === 0 ? { start: value.source.length, end: value.source.length } : Value.span([...value.nodes])) }] : dependent.map((part) => ({ node: value.node, message: 'dependentInitialValue' as const, args: [part.toString(), name] as const, span: value.at(Value.span(part)) }));
+                            return [
+                                ...(mismatch ? [{ node: value.node, message: 'mismatchedInitialValue' as const, args: [name, type] as const, span: value.at(value.nodes.length === 0 ? { start: value.source.length, end: value.source.length } : Value.span([...value.nodes])) }] : []),
+                                ...dependent.map((part) => ({ node: value.node, message: 'dependentInitialValue' as const, args: [part.toString(), name] as const, span: value.at(Value.span(part)) })),
+                            ];
                         })),
-                    );
+                    ];
                 }),
             ),
             ...sheet.containers.flatMap((container) => Sheet.transitions(Sheet.declarations(container))).flatMap(({ node, tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(untyped(node, node.prop)))),

@@ -111,22 +111,22 @@ internal sealed record Scene {
 
     internal SceneChange Adjust(Seq<Key> path, Func<float, float> move)
         => (from scroller in Scroller(path)
-         let value = scroller.Overflow.Clamped(move(scroller.Value))
-         where value.CompareTo(scroller.Value) is not 0
-         select Offset(Offsets.AddOrUpdate(scroller.Stored, scroller.Held(value)), Seq(scroller.Stored)))
+            let value = scroller.Overflow.Clamped(move(scroller.Value))
+            where value.CompareTo(scroller.Value) is not 0
+            select Offset(Offsets.AddOrUpdate(scroller.Stored, scroller.Held(value)), Seq(scroller.Stored)))
         .IfNone(Unchanged);
 
     internal SceneChange Reveal(Seq<Key> path)
         => (Frame(path) | (from key in path.Last
-                        from lazy in Placed(path.Init)
-                        from node in Optional(lazy.Layout.View as View.Lazy)
-                        from reserved in Layouts.Reserved(lazy.Layout, node, key)
-                        select Place.Absolute(reserved, lazy.Frame.Location))).Map(target => path.Inits.Rev().Tail.Choose(Scroller).Fold(
-                (Offsets, Target: target, Moved: Seq<Seq<Key>>()),
-                (held, scroller) => Placed(scroller.Owner).Map(owner => scroller.Revealing(Place.Absolute(owner.Layout.ContentBox, owner.Frame.Location), held.Target))
-                    .Filter(static moved => moved.CompareTo(0f) is not 0).Match(
-                        Some: moved => (held.Offsets.AddOrUpdate(scroller.Stored, scroller.Held(scroller.Value + moved)), Place.Absolute(held.Target, (SKPoint)scroller.Axis.With(Vector2.Zero, -moved)), held.Moved.Add(scroller.Stored)),
-                        None: () => held)))
+                           from lazy in Placed(path.Init)
+                           from node in Optional(lazy.Layout.View as View.Lazy)
+                           from reserved in Layouts.Reserved(lazy.Layout, node, key)
+                           select Place.Absolute(reserved, lazy.Frame.Location))).Map(target => path.Inits.Rev().Tail.Choose(Scroller).Fold(
+                   (Offsets, Target: target, Moved: Seq<Seq<Key>>()),
+                   (held, scroller) => Placed(scroller.Owner).Map(owner => scroller.Revealing(Place.Absolute(owner.Layout.ContentBox, owner.Frame.Location), held.Target))
+                       .Filter(static moved => moved.CompareTo(0f) is not 0).Match(
+                           Some: moved => (held.Offsets.AddOrUpdate(scroller.Stored, scroller.Held(scroller.Value + moved)), Place.Absolute(held.Target, (SKPoint)scroller.Axis.With(Vector2.Zero, -moved)), held.Moved.Add(scroller.Stored)),
+                           None: () => held)))
             .Filter(static revealed => !revealed.Moved.IsEmpty)
             .Match(Some: revealed => Offset(revealed.Offsets, revealed.Moved), None: () => Unchanged);
 
@@ -222,9 +222,9 @@ internal sealed record Scene {
 
     private static Option<SKRect> Reached(HashMap<Seq<Key>, LayoutNode> index, HashMap<Seq<Key>, Place> places, HashMap<Seq<Key>, float> offsets, Seq<Key> plot, LayoutNode fragment)
         => from layout in index.Find(plot)
-        from place in places.Find(plot)
-        from reach in Extents(fragment, place.Within(layout, fragment, offsets)).Head
-        select reach;
+           from place in places.Find(plot)
+           from reach in Extents(fragment, place.Within(layout, fragment, offsets)).Head
+           select reach;
 
     // --- [QUERIES]
 
@@ -266,12 +266,12 @@ internal sealed record Scene {
         => held.Layout.View.NativeSlot.Match<Seq<Hosted>>(
             Some: entry => [new Hosted.Slot(entry) { Path = held.Layout.Path, Frame = held.Frame, Clip = held.Place.Clip }],
             None: () => (from glass in held.Layout.Style.Glass.Filter(_ => held.Layout.View.Role.IsSome && held.Layout.Corners.Uniform.IsSome)
-               where Host.Blending.Native(earlier.Exists(prior => prior is Hosted.Slot && prior.Frame.IntersectsWith(held.Frame)))
-               select (Hosted)new Hosted.Backdrop(held.Layout.Corners, glass.Clear,
-                   toSeq(held.Layout.Style.Fills.SkipWhile(static fill => fill is not Material.Glass)).Tail.Choose(static fill => fill.BaseColor).Head.Bind(tint => held.Layout.Cascade.Theme.Color(tint, held.Layout.Style))) {
-                   Spacing = Index.Find(held.Layout.Path.Init).Map(static parent => parent.Style.Metrics[Metric.Gap]).IfNone(0f),
-                   Path = held.Layout.Path, Frame = held.Frame, Clip = held.Place.Clip,
-               }).ToSeq());
+                         where Host.Blending.Native(earlier.Exists(prior => prior is Hosted.Slot && prior.Frame.IntersectsWith(held.Frame)))
+                         select (Hosted)new Hosted.Backdrop(held.Layout.Corners, glass.Clear,
+                             toSeq(held.Layout.Style.Fills.SkipWhile(static fill => fill is not Material.Glass)).Tail.Choose(static fill => fill.BaseColor).Head.Bind(tint => held.Layout.Cascade.Theme.Color(tint, held.Layout.Style))) {
+                             Spacing = Index.Find(held.Layout.Path.Init).Map(static parent => parent.Style.Metrics[Metric.Gap]).IfNone(0f),
+                             Path = held.Layout.Path, Frame = held.Frame, Clip = held.Place.Clip,
+                         }).ToSeq());
 
     private static HashSet<Seq<Key>> Elected<T>(Seq<Hosted> hosted) where T : Hosted => toHashSet(hosted.Filter(static held => held is T).Map(static held => held.Path));
 
@@ -288,31 +288,31 @@ internal sealed record Scene {
 
     internal Option<Nearest> Nearest(Seq<Key> plot, SKPoint at)
         => from layout in Index.Find(plot)
-        let data = toHashMap(layout.Preorder.Choose(mark =>
-            from figure in mark.View.Traced
-            from key in mark.Path.Last
-            from place in Places.Find(mark.Path)
-            from frame in place.Plot
-            from local in place.Local(at)
-            from datum in figure.Nearest(frame, local, None)
-            select (key, datum)))
-        where !data.IsEmpty
-        select new Nearest(plot, data);
+           let data = toHashMap(layout.Preorder.Choose(mark =>
+               from figure in mark.View.Traced
+               from key in mark.Path.Last
+               from place in Places.Find(mark.Path)
+               from frame in place.Plot
+               from local in place.Local(at)
+               from datum in figure.Nearest(frame, local, None)
+               select (key, datum)))
+           where !data.IsEmpty
+           select new Nearest(plot, data);
 
     private Option<Seq<Key>> HitAt(LayoutNode layout, SKPoint at)
         => from place in Places.Find(layout.Path)
-        where !Inert.Contains(layout.Path)
-        from local in place.Local(at)
-        where place.Clip.Contains(local)
-        let frame = Place.Absolute(layout.Frame, place.Origin)
-        let reach = layout.Style.Metrics[Metric.Reach]
-        from hit in layout.TextNode.Bind(text => text.Typeset.PartAt(local - frame.Location - text.Origin)).Map(head => layout.Path.Add(new Key.Ordinal((uint)head)))
-            | ((layout.View.Key.IsSome || layout.View.Part.IsSome || layout.View is View.Plot { Hovered.IsSome: true } || layout.View.Lift.IsSome || layout.View.Drop.IsSome || _anchors.ContainsKey(layout.Path)) && layout.View.Traced.Match(
-                Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach + layout.Style.HalfStroke)),
-                None: () => Holds(layout, place, local, layout.View.Pinned.IsSome || Layouts.IsHandle(layout) ? reach : 0f))
-                ? Some(layout.Path)
-                : None)
-        select hit;
+           where !Inert.Contains(layout.Path)
+           from local in place.Local(at)
+           where place.Clip.Contains(local)
+           let frame = Place.Absolute(layout.Frame, place.Origin)
+           let reach = layout.Style.Metrics[Metric.Reach]
+           from hit in layout.TextNode.Bind(text => text.Typeset.PartAt(local - frame.Location - text.Origin)).Map(head => layout.Path.Add(new Key.Ordinal((uint)head)))
+               | ((layout.View.Key.IsSome || layout.View.Part.IsSome || layout.View is View.Plot { Hovered.IsSome: true } || layout.View.Lift.IsSome || layout.View.Drop.IsSome || _anchors.ContainsKey(layout.Path)) && layout.View.Traced.Match(
+                   Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach + layout.Style.HalfStroke)),
+                   None: () => Holds(layout, place, local, layout.View.Pinned.IsSome || Layouts.IsHandle(layout) ? reach : 0f))
+                   ? Some(layout.Path)
+                   : None)
+           select hit;
 
     private bool Holds(LayoutNode layout, Place place, SKPoint local, float reach) {
         SKRect frame = Place.Absolute(layout.Frame, place.Origin);
@@ -332,8 +332,8 @@ internal sealed record Scene {
                          from spanned in text.Typeset.Text.Spans.At((int)span.Index)
                          from part in spanned.Part
                          select (Layout: layout, Part: part))
-        from bounds in Frame(path)
-        select new PartOwner(path, owned.Layout, owned.Part, bounds);
+           from bounds in Frame(path)
+           select new PartOwner(path, owned.Layout, owned.Part, bounds);
 
     internal Option<PartOwner> EnabledPartAt(Seq<Key> path) => PartAt(path).Filter(static owner => owner.Enabled);
 

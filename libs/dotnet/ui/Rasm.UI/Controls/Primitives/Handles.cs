@@ -146,14 +146,14 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
 
     internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
         => from frame in Framed(aim.Owner.Layout, aim.Owner.Bounds)
-        from session in gesture.SwitchPartially(
-            (Handles: this, Aim: aim, Frame: frame),
-            @default: static (_, _) => Option<Session<State>>.None,
-            press: static (held, press) => held.Handles.Pressing(press, held.Aim, held.Frame),
-            scroll: static (held, _) => held.Handles.Moving(held.Aim, held.Frame),
-            rotate: static (held, _) => held.Handles.Moving(held.Aim, held.Frame))
-        from reply in session.Began(gesture)
-        select reply;
+           from session in gesture.SwitchPartially(
+               (Handles: this, Aim: aim, Frame: frame),
+               @default: static (_, _) => Option<Session<State>>.None,
+               press: static (held, press) => held.Handles.Pressing(press, held.Aim, held.Frame),
+               scroll: static (held, _) => held.Handles.Moving(held.Aim, held.Frame),
+               rotate: static (held, _) => held.Handles.Moving(held.Aim, held.Frame))
+           from reply in session.Began(gesture)
+           select reply;
 
     internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
         => Framed(aim.Owner.Layout, aim.Owner.Bounds).Bind(frame => gesture.SwitchPartially(
@@ -270,8 +270,8 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
 
     private static HashMap<Metric, float> Metrics(LayoutNode layout, Key key)
         => (from plot in Child(layout, s_layer)
-         from drawn in Child(plot, key)
-         select drawn.Style.Metrics)
+            from drawn in Child(plot, key)
+            select drawn.Style.Metrics)
         .IfNone(() => layout.Styled(StyleRole.Handle).Metrics);
 
     private static Option<PlotFrame> Framed(LayoutNode layout, SKRect bounds)

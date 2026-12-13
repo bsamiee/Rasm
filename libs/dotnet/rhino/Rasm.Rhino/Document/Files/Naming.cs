@@ -160,36 +160,36 @@ public static class Destinations {
 
     public static IO<Seq<(OutputName Name, OutputPath Path)>> Resolve(RhinoDoc document, OutputFolder folder, Stem stem, bool overwrite, OutputConvention convention, Seq<OutputName> names)
         => from planned in Planned(document, folder, stem, overwrite, convention, names)
-        from created in unless(planned.Placed.IsEmpty, FilePublication.Faulted(planned.Folder, RhinoReason.Unwritable, IO.lift(() => ignore(Directory.CreateDirectory(planned.Folder))))).As()
-        select planned.Placed;
+           from created in unless(planned.Placed.IsEmpty, FilePublication.Faulted(planned.Folder, RhinoReason.Unwritable, IO.lift(() => ignore(Directory.CreateDirectory(planned.Folder))))).As()
+           select planned.Placed;
 
     // --- [PLANNING]
 
     private static IO<(string Folder, Seq<(OutputName Name, OutputPath Path)> Placed)> Planned(
         RhinoDoc document, OutputFolder folder, Stem stem, bool overwrite, OutputConvention convention, Seq<OutputName> names)
         => from saved in IO.lift(() => Conversions.Present(document.Path))
-        from location in IO.lift((folder.Of(saved), stem.Of(saved)).Apply(static (path, part) => (Folder: path, Stem: part)).As())
-        let fresh = names.Filter(static name => name.Version is OutputVersioning.Next).Map(static name => name.Scope).Distinct()
-        from entries in FilePublication.Faulted(location.Folder, RhinoReason.Unreadable, IO.lift(() =>
-            !fresh.IsEmpty && Directory.Exists(location.Folder) ? toSeq(Directory.EnumerateFileSystemEntries(location.Folder)).Map(static entry => Path.GetFileName(entry)).Strict() : Seq<string>()))
-        from next in IO.lift(fresh.Traverse(scope => entries.Choose(entry => convention.VersionOf(location.Stem, scope, entry)).Max<Seq, OutputVersion>()
-                .Match(Some: static top => top.Next(), None: static () => OutputVersion.MinValue)
-                .Map(version => (scope, version)))
-            .As()
-            .Map(static versions => toHashMap(versions)))
-        from placed in IO.lift(names
-            .Map(name => (Name: name, Version: name.Version.Switch(
-                (Next: next, name.Scope),
-                unversioned: static (_, _) => Option<OutputVersion>.None,
-                pinned: static (_, pinned) => Some(pinned.Version),
-                next: static (state, _) => Some(state.Next[state.Scope]))))
-            .Traverse(held => OutputPath.Of(Path.Join(location.Folder, convention.Compose(location.Stem, held.Name, held.Version)))
-                .Map(path => (Name: held.Name with { Version = held.Version.Map<OutputVersioning>(static version => new OutputVersioning.Pinned(version)).IfNone(held.Name.Version) }, Path: path)))
-            .As()
-            .Bind(named => (
-                    Conversions.Unique(named, static row => (string)row.Path, StringComparer.OrdinalIgnoreCase),
-                    named.Traverse(row => Fault.Unless(overwrite || !Path.Exists(row.Path), RhinoReason.Taken, (string)row.Path)).As())
-                .Apply(static (held, _) => held)
-                .As()))
-        select (location.Folder, placed);
+           from location in IO.lift((folder.Of(saved), stem.Of(saved)).Apply(static (path, part) => (Folder: path, Stem: part)).As())
+           let fresh = names.Filter(static name => name.Version is OutputVersioning.Next).Map(static name => name.Scope).Distinct()
+           from entries in FilePublication.Faulted(location.Folder, RhinoReason.Unreadable, IO.lift(() =>
+               !fresh.IsEmpty && Directory.Exists(location.Folder) ? toSeq(Directory.EnumerateFileSystemEntries(location.Folder)).Map(static entry => Path.GetFileName(entry)).Strict() : Seq<string>()))
+           from next in IO.lift(fresh.Traverse(scope => entries.Choose(entry => convention.VersionOf(location.Stem, scope, entry)).Max<Seq, OutputVersion>()
+                   .Match(Some: static top => top.Next(), None: static () => OutputVersion.MinValue)
+                   .Map(version => (scope, version)))
+               .As()
+               .Map(static versions => toHashMap(versions)))
+           from placed in IO.lift(names
+               .Map(name => (Name: name, Version: name.Version.Switch(
+                   (Next: next, name.Scope),
+                   unversioned: static (_, _) => Option<OutputVersion>.None,
+                   pinned: static (_, pinned) => Some(pinned.Version),
+                   next: static (state, _) => Some(state.Next[state.Scope]))))
+               .Traverse(held => OutputPath.Of(Path.Join(location.Folder, convention.Compose(location.Stem, held.Name, held.Version)))
+                   .Map(path => (Name: held.Name with { Version = held.Version.Map<OutputVersioning>(static version => new OutputVersioning.Pinned(version)).IfNone(held.Name.Version) }, Path: path)))
+               .As()
+               .Bind(named => (
+                       Conversions.Unique(named, static row => (string)row.Path, StringComparer.OrdinalIgnoreCase),
+                       named.Traverse(row => Fault.Unless(overwrite || !Path.Exists(row.Path), RhinoReason.Taken, (string)row.Path)).As())
+                   .Apply(static (held, _) => held)
+                   .As()))
+           select (location.Folder, placed);
 }

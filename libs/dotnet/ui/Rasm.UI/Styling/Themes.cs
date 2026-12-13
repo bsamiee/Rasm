@@ -173,9 +173,9 @@ public sealed partial class Theme {
 
     private static Seq<Token> Rows(Channel channel, Seq<StyleRole> roles, Seq<Option<StyleState>> states = default, Seq<Option<Interaction>> interactions = default)
         => toSeq(from role in roles
-              from state in states.DefaultIfEmpty()
-              from interaction in interactions.DefaultIfEmpty()
-              select new Token(role, channel) { State = state, Interaction = interaction });
+                 from state in states.DefaultIfEmpty()
+                 from interaction in interactions.DefaultIfEmpty()
+                 select new Token(role, channel) { State = state, Interaction = interaction });
 
     // --- [DISABLED]
 

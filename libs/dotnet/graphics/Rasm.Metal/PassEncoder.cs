@@ -104,8 +104,8 @@ public sealed class PassEncoder : IDisposable {
 
     public IO<MPSCommandBuffer> Encode(PixelPass pass, FrameTextures frame, Option<IProgress<double>> progress = default)
         => (from buffer in Opened()
-         from _ in Encoded(buffer, Some(frame), pass, progress)
-         select (MPSCommandBuffer)buffer).Bracket();
+            from _ in Encoded(buffer, Some(frame), pass, progress)
+            select (MPSCommandBuffer)buffer).Bracket();
 
     private IO<CommandStream> Opened()
         => IO.lift(Fin<CommandStream> () => {
@@ -134,23 +134,23 @@ public sealed class PassEncoder : IDisposable {
 
     private IO<IMTLTexture> Encoded(CommandStream buffer, Option<FrameTextures> frame, PixelPass pass, Option<IProgress<double>> progress)
         => (from graph in IO.lift(static () => new PassGraph(Contents))
-         from contents in frame.Match(Some: textures => IO.lift(() => graph.Identified(pass)).Bind(nodes => Identified(nodes, textures)), None: static () => IO.pure(HashMap<UInt128, UInt128>()))
-         from nodes in IO.lift(graph.Compiled(pass, contents, buffer.Lease.Found))
-         let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(frame.IsSome ? nameof(Work.Frame) : nameof(ReadBack))
-         from scope in IO.lift(() => {
-             buffer.Label = operation;
-             CommandScope opened = new(this, buffer, frame, graph, operation, nodes.Count, StartSpan(operation), progress);
-             buffer.OnDrop(opened.Drop);
-             return opened;
-         })
-         from root in scope.Encoded(nodes).Map(static root => root.Texture).Bracket().MapFail(scope.Abandon)
-         from released in IO.lift(scope.ReleaseTemporaries)
-         from joined in IO.lift(buffer.Joined().MapFail(scope.Abandon))
-         from _ in IO.lift(scope.Finished(root).MapFail(scope.Abandon))
-         select root).MapFail(error => {
-             buffer.Dispose();
-             return error;
-         });
+            from contents in frame.Match(Some: textures => IO.lift(() => graph.Identified(pass)).Bind(nodes => Identified(nodes, textures)), None: static () => IO.pure(HashMap<UInt128, UInt128>()))
+            from nodes in IO.lift(graph.Compiled(pass, contents, buffer.Lease.Found))
+            let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(frame.IsSome ? nameof(Work.Frame) : nameof(ReadBack))
+            from scope in IO.lift(() => {
+                buffer.Label = operation;
+                CommandScope opened = new(this, buffer, frame, graph, operation, nodes.Count, StartSpan(operation), progress);
+                buffer.OnDrop(opened.Drop);
+                return opened;
+            })
+            from root in scope.Encoded(nodes).Map(static root => root.Texture).Bracket().MapFail(scope.Abandon)
+            from released in IO.lift(scope.ReleaseTemporaries)
+            from joined in IO.lift(buffer.Joined().MapFail(scope.Abandon))
+            from _ in IO.lift(scope.Finished(root).MapFail(scope.Abandon))
+            select root).MapFail(error => {
+                buffer.Dispose();
+                return error;
+            });
 
     private static Option<Activity> StartSpan(string operation) {
         Activity? prior = Activity.Current;
@@ -222,13 +222,13 @@ public sealed class PassEncoder : IDisposable {
 
     public static IO<ColorTransform> Bake(LutSpace space, int size, Func<PixelPass, PixelPass> chain, Gamut working, ColorEncoding target)
         => from nodes in IO.lift(Nodes(size))
-        from extent in IO.lift(TexturePool.Folded(nodes))
-        let linear = new ColorEncoding(working, new Transfer.Linear())
-        let lattice = new PixelPass.Point(new PixelPass.Data(new ImageSource.Frame(Lattice(extent, size))), ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
-        from read in ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)))
-        from table in IO.lift(Lut3D.From(size, Samples(read.Texels[..nodes]), Vector3.Zero, Vector3.One))
-        from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : Shaper(space).Map(static curve => Seq(curve))
-        select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
+           from extent in IO.lift(TexturePool.Folded(nodes))
+           let linear = new ColorEncoding(working, new Transfer.Linear())
+           let lattice = new PixelPass.Point(new PixelPass.Data(new ImageSource.Frame(Lattice(extent, size))), ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
+           from read in ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)))
+           from table in IO.lift(Lut3D.From(size, Samples(read.Texels[..nodes]), Vector3.Zero, Vector3.One))
+           from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : Shaper(space).Map(static curve => Seq(curve))
+           select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
 
     private static Fin<int> Nodes(int size)
         => size < 2 ? Fault.Of(ImagingReason.Range, size)
@@ -237,22 +237,22 @@ public sealed class PassEncoder : IDisposable {
 
     private static IO<ColorTransform> Shaper(LutSpace space)
         => from ends in IO.lift(PixelExtent.Validated(2, 1))
-        from bounds in ReadBack(new PixelPass.Point(Ramp(ends, Vector4.UnitW, Vector4.One), space.Back))
-        from extent in IO.lift(PixelExtent.Validated(ShaperSide, ShaperSide))
-        from curve in ReadBack(new PixelPass.Point(Ramp(extent, bounds.Texels.Span[0], bounds.Texels.Span[1]), space.Into))
-        from table in IO.lift(Lut1D.From(Samples(curve.Texels), bounds.Texels.Span[0].AsVector3(), bounds.Texels.Span[1].AsVector3()))
-        select (ColorTransform)new ColorTransform.ChannelCurve(table);
+           from bounds in ReadBack(new PixelPass.Point(Ramp(ends, Vector4.UnitW, Vector4.One), space.Back))
+           from extent in IO.lift(PixelExtent.Validated(ShaperSide, ShaperSide))
+           from curve in ReadBack(new PixelPass.Point(Ramp(extent, bounds.Texels.Span[0], bounds.Texels.Span[1]), space.Into))
+           from table in IO.lift(Lut1D.From(Samples(curve.Texels), bounds.Texels.Span[0].AsVector3(), bounds.Texels.Span[1].AsVector3()))
+           select (ColorTransform)new ColorTransform.ChannelCurve(table);
 
     private static IO<(PixelExtent Extent, ReadOnlyMemory<Vector4> Texels)> ReadBack(PixelPass pass)
         => from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
-        from encoder in For(device)
-        from read in (from buffer in use(encoder.Opened())
-                      from root in encoder.Encoded(buffer, None, pass, None)
-                      from extent in IO.lift(PixelExtent.Validated((int)root.Width, (int)root.Height))
-                      from shared in use(IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent))))
-                      from texels in IO.lift(Committed(buffer, root, shared, extent))
-                      select (Extent: extent, Texels: texels)).Bracket()
-        select read;
+           from encoder in For(device)
+           from read in (from buffer in use(encoder.Opened())
+                         from root in encoder.Encoded(buffer, None, pass, None)
+                         from extent in IO.lift(PixelExtent.Validated((int)root.Width, (int)root.Height))
+                         from shared in use(IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent))))
+                         from texels in IO.lift(Committed(buffer, root, shared, extent))
+                         select (Extent: extent, Texels: texels)).Bracket()
+           select read;
 
     private static unsafe Fin<ReadOnlyMemory<Vector4>> Committed(MPSCommandBuffer buffer, IMTLTexture root, IMTLBuffer shared, PixelExtent extent) {
         using (NSAutoreleasePool pool = new()) {
@@ -606,10 +606,10 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Encoded(Node node, int stage, Seq<MPSImage> inputs)
         => from counts in IO.lift(() => Pin(inputs))
-        from image in Encoded(node)
-        from _ in IO.lift(() => Release(counts))
-        from placed in IO.lift(() => Recorded(node.Digest, image, stage))
-        select placed;
+           from image in Encoded(node)
+           from _ in IO.lift(() => Release(counts))
+           from placed in IO.lift(() => Recorded(node.Digest, image, stage))
+           select placed;
 
     private IO<MPSImage> Encoded(Node node)
         => node.Work.Switch((Scope: this, Node: node),
@@ -659,10 +659,10 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Transform(Node node, PixelPass input, Func<PixelExtent, PixelExtent> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
         => from source in Image(input)
-        from extent in Extent(source)
-        from destination in Destination(node, sized(extent))
-        from _ in encode(source, destination)
-        select destination;
+           from extent in Extent(source)
+           from destination in Destination(node, sized(extent))
+           from _ in encode(source, destination)
+           select destination;
 
     private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
         _encoded = _encoded.AddOrUpdate(digest, image);
@@ -766,11 +766,11 @@ internal sealed class CommandScope {
         IMTLComputePipelineState pipeline, KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<PixelExtent> codedExtent = default,
         Option<IMTLBuffer> inputBuffer = default, ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default)
         => (from pieces in IO.lift(Pieces(pipeline, dispatch, destination, codedExtent))
-         from handles in Handles(dispatch.Parameters.Bindings)
-         let textures = (Destinations: destination.Cons(additionalDestinations), Inputs: inputs)
-         let length = (int.Max(dispatch.Parameters.Bytes.Length, Parameters.s_span) + Parameters.s_span - 1) / Parameters.s_span * Parameters.s_span
-         from issued in IO.lift(Issued(dispatch.Function, pipeline, pieces, textures, dispatch.Parameters.Bytes, length, handles, inputBuffer, inlineWeights))
-         select issued).Bracket();
+            from handles in Handles(dispatch.Parameters.Bindings)
+            let textures = (Destinations: destination.Cons(additionalDestinations), Inputs: inputs)
+            let length = (int.Max(dispatch.Parameters.Bytes.Length, Parameters.s_span) + Parameters.s_span - 1) / Parameters.s_span * Parameters.s_span
+            from issued in IO.lift(Issued(dispatch.Function, pipeline, pieces, textures, dispatch.Parameters.Bytes, length, handles, inputBuffer, inlineWeights))
+            select issued).Bracket();
 
     private static Fin<Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)>> Pieces(
         IMTLComputePipelineState pipeline, KernelDispatch dispatch, MPSImage destination, Option<PixelExtent> codedExtent)

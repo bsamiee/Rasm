@@ -47,11 +47,11 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
 
     internal Option<float> At(Baseline baseline)
         => from line in Lines.Skip(baseline.Line.GetOffset(Lines.Count)).Head
-        from rise in (float)baseline.Rise switch {
-            0f => Some(0f),
-            var share => _capHeight.Value.Map(cap => cap * share),
-        }
-        select line.Y + line.Metrics.Baseline - rise;
+           from rise in (float)baseline.Rise switch {
+               0f => Some(0f),
+               var share => _capHeight.Value.Map(cap => cap * share),
+           }
+           select line.Y + line.Metrics.Baseline - rise;
 
     internal Option<int> PartAt(SKPoint local)
         => HitTest(local).OverCodePointIndex switch {
@@ -61,14 +61,14 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
 
     internal HitTestResult HitTest(SKPoint at)
         => (from row in toSeq(Lines.AsEnumerable().Index().TakeUntil(row => at.Y < row.Item.Y + row.Item.Metrics.Height)).Last
-         let line = row.Item
-         let over = at.Y >= line.Y && at.Y < line.Y + line.Metrics.Height
-         let hit = line.HitTest(at.X)
-         select hit with {
-             ClosestLine = row.Index,
-             OverLine = over ? row.Index : -1,
-             OverCodePointIndex = over ? hit.OverCodePointIndex : -1,
-         }).IfNone(HitTestResult.None with { ClosestCodePointIndex = 0 });
+            let line = row.Item
+            let over = at.Y >= line.Y && at.Y < line.Y + line.Metrics.Height
+            let hit = line.HitTest(at.X)
+            select hit with {
+                ClosestLine = row.Index,
+                OverLine = over ? row.Index : -1,
+                OverCodePointIndex = over ? hit.OverCodePointIndex : -1,
+            }).IfNone(HitTestResult.None with { ClosestCodePointIndex = 0 });
 
     internal sealed record Run(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction, ReadOnlyMemory<ushort> Glyphs, ReadOnlyMemory<SKPoint> Positions, ReadOnlyMemory<int> Clusters, ReadOnlyMemory<float> Carets, SKFontMetrics Metrics, float Em = 1f, float Rise = 0f, FontRunKind Kind = FontRunKind.Normal) {
         private static readonly Comparer<int> s_descending = Comparer<int>.Create(static (first, second) => second.CompareTo(first));

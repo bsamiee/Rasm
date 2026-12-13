@@ -15,8 +15,6 @@ namespace Taraz.Analyzers.Code;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleReader, Descriptors.s_forwardingProperty, Descriptors.s_foldedMember, Descriptors.s_forwardingMethod) {
-    private readonly record struct Tally(IOperation Read, ISymbol Reader, int Count);
-
     private abstract record Sighting {
         private Sighting() { }
 
@@ -189,7 +187,7 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
                 ? [(Member(block.OwningSymbol), new Sighting.Value(root))]
                 : [];
         return [new Rule.Census<Sighting>([OperationKind.FieldReference, OperationKind.PropertyReference, OperationKind.Invocation, OperationKind.MethodReference, OperationKind.NameOf], Sight, Survey, (ledger, end) => {
-            Tally? Reads(ISymbol member) => ledger.Cases<Sighting.Read>(member).ToImmutableArray() is [var first, ..] held ? new Tally(first.Site, first.Reader, held.Length) : null;
+            Sighting.Read? OnceRead(ISymbol member) => ledger.Cases<Sighting.Read>(member).Take(2).ToImmutableArray() is [var read] ? read : null;
             IOperation? Held(ISymbol member) => ledger.Cases<Sighting.Value>(member).LastOrDefault()?.Body;
             bool Pin(ISymbol member) => ledger.Cases<Sighting.Pin>(member).Any();
             ImmutableDictionary<IPropertySymbol, IOperation> forwards = ledger.Seen.Keys.OfType<IPropertySymbol>()
@@ -232,7 +230,7 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
             ];
             ImmutableHashSet<ISymbol> methodForwards = [with(SymbolEqualityComparer.Default), .. methods.Select(static found => found.Member)];
             ImmutableHashSet<ISymbol> candidates = ImmutableHashSet.CreateRange(SymbolEqualityComparer.Default,
-                ledger.Seen.Keys.Where(member => !methodForwards.Contains(member) && Candidate(member) && Valued(member) is not null && Reads(member) is { Count: 1 }));
+                ledger.Seen.Keys.Where(member => !methodForwards.Contains(member) && Candidate(member) && Valued(member) is not null && OnceRead(member) is not null));
             static bool Unchanged(ILookup<ISymbol?, IOperation> used, IOperation value, IOperation passed, ISymbol? parameter)
                 => !used[parameter].Any(Written) && (passed.ConstantValue.HasValue
                     || (passed.Syntax is IdentifierNameSyntax && Variable(passed) is { } held and not IParameterSymbol { RefKind: not RefKind.None } && !Root(passed).DescendantsAndSelf().Any(use => Same(Variable(use), held) && Written(use)))
@@ -282,7 +280,7 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
                     _ => false,
                 };
             ISymbol? Reader(ISymbol member)
-                => (candidates.Contains(member) || !Candidate(member)) && Reads(member) is { Count: 1 } read ? read.Reader : null;
+                => (candidates.Contains(member) || !Candidate(member)) ? OnceRead(member)?.Reader : null;
             bool Cyclic(ISymbol member)
                 => ControlFlow.Trace<ISymbol, bool>([member], current => Reader(current) switch {
                     { } next when Same(next, member) => ([], [true]),
@@ -291,10 +289,10 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
                 }, depthFirst: true, end.CancellationToken).Any();
             ImmutableArray<(ISymbol Member, Diagnostic Found)> single = [
                 .. from member in candidates
-                   let tally = Reads(member)
-                   where tally is { Count: 1 } && !Pin(member) && Valued(member) is { } value && !Cyclic(member)
-                       && Inlined(member, value, tally.Value.Read, tally.Value.Reader)
-                   select (member, Diagnostic.Create(Descriptors.s_singleReader, member.Locations[0], [tally.Value.Read.Syntax.GetLocation()], member.Name, Named(tally.Value.Reader))),
+                   let read = OnceRead(member)
+                   where read is not null && !Pin(member) && Valued(member) is { } value && !Cyclic(member)
+                       && Inlined(member, value, read.Site, read.Reader)
+                   select (member, Diagnostic.Create(Descriptors.s_singleReader, member.Locations[0], [read.Site.Syntax.GetLocation()], member.Name, Named(read.Reader))),
             ];
             static bool Public(ISymbol symbol, INamedTypeSymbol owner)
                 => symbol switch {
@@ -353,10 +351,10 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
                 .. forwarded.Select(static held => held.Found),
                 .. methods.Select(static held => held.Found),
                 .. from member in ledger.Seen.Keys.Where(static member => !Candidate(member))
-                   let tally = Reads(member)
-                   where tally is { Count: 1 }
-                   let site = tally.Value.Read
-                   let reader = tally.Value.Reader
+                   let read = OnceRead(member)
+                   where read is not null
+                   let site = read.Site
+                   let reader = read.Reader
                    let instance = site switch { IInvocationOperation call => call.Instance, IMemberReferenceOperation reference => reference.Instance, _ => null }
                    let arguments = site is IInvocationOperation invoked ? invoked.Arguments : []
                    where Folding(member, entry) && !Pin(member) && !reported.Contains(member) && !methodForwards.Contains(reader) && reader.ContainingType is not null
@@ -633,7 +631,7 @@ public sealed class SameNameEnumMappingAnalyzer() : RuleAnalyzer(Descriptors.s_s
                 IInvocationOperation { Type: { TypeKind: TypeKind.Enum } target } call
                     when Receiver(call) is { } receiver && Stripped(receiver) is IInvocationOperation listed && Among(listed.TargetMethod, listings)
                     && Same(Listed(listed), target)
-                    && call.Arguments.Select(argument => Lambda(argument.Value) is { } function ? Equated(Sole(function.Body), token) : []).FirstOrDefault(static sides => !sides.IsEmpty) is [var first, var second]
+                    && call.Arguments.SelectMany(argument => Lambda(argument.Value) is { } function ? Equated(Sole(function.Body), token) : []).ToImmutableArray() is [var first, var second]
                     => Same(first, target) ? (second, target) : Same(second, target) ? (first, target) : null,
                 _ => null,
             };

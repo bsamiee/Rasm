@@ -219,16 +219,16 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
 
     private Option<IO<Unit>> Detached(Transfer transfer, HashMap<Socket, Slot> slots, Func<Edit<Seq<Wire>>, IO<Unit>> wired)
         => from source in Source(transfer)
-        let attached = Attached(source, slots)
-        where !attached.IsEmpty
-        select wired(Edit.Of(EditPhase.Commit, Wires.Filter(wire => !attached.Exists(held => held == wire))));
+           let attached = Attached(source, slots)
+           where !attached.IsEmpty
+           select wired(Edit.Of(EditPhase.Commit, Wires.Filter(wire => !attached.Exists(held => held == wire))));
 
     private static Option<Socket> Source(Transfer transfer)
         => from keys in Optional(transfer as Transfer.Keys)
-        from path in keys.Paths.Head
-        from node in path.Init.Last
-        from port in path.Last
-        select new Socket(node, port);
+           from path in keys.Paths.Head
+           from node in path.Init.Last
+           from port in path.Last
+           select new Socket(node, port);
 
     // --- [LAYOUT]
 

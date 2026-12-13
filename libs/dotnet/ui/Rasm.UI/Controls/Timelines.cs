@@ -90,14 +90,14 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
 
     private Option<View> Previewing
         => from span in Preview
-        from previewed in Previewed
-        from plane in Plane.WithDomain(PhysicalAxis.Horizontal, span)
-        select (View)new View.Plot(Plane, [
-            new Brush(plane, edit => previewed(edit.Choose(static held => held.Dimension(PhysicalAxis.Horizontal)).Map(static axis => axis.Domain).As())).Drawn(Plane),
+           from previewed in Previewed
+           from plane in Plane.WithDomain(PhysicalAxis.Horizontal, span)
+           select (View)new View.Plot(Plane, [
+               new Brush(plane, edit => previewed(edit.Choose(static held => held.Dimension(PhysicalAxis.Horizontal)).Map(static axis => axis.Domain).As())).Drawn(Plane),
         ]) {
-            Role = StyleRole.Lane,
-            Width = Sizing.Grow.Unit,
-        };
+               Role = StyleRole.Lane,
+               Width = Sizing.Grow.Unit,
+           };
 
     private View.Plot Track(Lane<TItem> lane, Option<Part.Viewport> navigation) {
         Seq<(HandlePoint Point, int Item, int Handle)> placed = Placed(lane.Items).Strict();

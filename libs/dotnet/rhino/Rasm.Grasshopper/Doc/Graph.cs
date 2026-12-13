@@ -61,11 +61,11 @@ public sealed class WireGraph {
 
     public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair)
         => (from target in Optional(document.Objects.Find(pair.Target)).ToSeq()
-         from parameter in toSeq(target.EntireFamily).Choose(static member => Optional(member as IParameter))
-             + (target is IPinCushion cushion ? toSeq(cushion.Pins.AboveAndBelow).Choose(static pin => Optional(pin as IParameter)) : Seq<IParameter>())
-         from source in toSeq(parameter.Inputs.Forwards)
-         where Connectivity.GetConnectiveId(document, source) == pair.Source
-         select new WireEnds(source, parameter.InstanceId)).Strict();
+            from parameter in toSeq(target.EntireFamily).Choose(static member => Optional(member as IParameter))
+                + (target is IPinCushion cushion ? toSeq(cushion.Pins.AboveAndBelow).Choose(static pin => Optional(pin as IParameter)) : Seq<IParameter>())
+            from source in toSeq(parameter.Inputs.Forwards)
+            where Connectivity.GetConnectiveId(document, source) == pair.Source
+            select new WireEnds(source, parameter.InstanceId)).Strict();
 
     // --- [QUERIES]
 
@@ -137,10 +137,10 @@ public sealed partial class Relationship {
 
     private static Seq<Guid> Kin<TKey>(Document document, Guid id, Func<IDocumentObject, Option<TKey>> key)
         => from held in Optional(document.Objects.Find(id)).ToSeq()
-        from shared in key(held).ToSeq()
-        from member in toSeq(document.Objects.Forwards)
-        where key(member).Exists(owned => EqualityComparer<TKey>.Default.Equals(owned, shared))
-        select member.InstanceId;
+           from shared in key(held).ToSeq()
+           from member in toSeq(document.Objects.Forwards)
+           where key(member).Exists(owned => EqualityComparer<TKey>.Default.Equals(owned, shared))
+           select member.InstanceId;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -180,23 +180,23 @@ public static class ObjectSelections {
 
     public static IO<Unit> Search(Canvas canvas)
         => from document in IO.lift(() => canvas.Document)
-        from prior in IO.lift(() => toHashSet(toSeq(document.Objects.SelectedObjects).Map(static member => member.InstanceId)))
-        from anchor in IO.lift(() => (Frame: canvas.VisibleFrame, Size: new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight)) switch {
-            var (frame, size) => new RectangleF(new PointF(frame.MiddleX - (size.Width / 2f), frame.Top + size.Height), size),
-        })
-        from shown in IO.lift(() => canvas.ShowInlineEditor(
-            anchor,
-            "",
-            text => Session.Run(
-                IO.lift(() => text.Length is 0
-                    ? Result<int>.Succeed(Selected(document, prior), text)
-                    : Find(document, text).Map(static member => member.InstanceId) switch {
-                        { IsEmpty: true } => Result<int>.Fail(Fault.Of(RhinoReason.Missing, text).Message, text),
-                        var found => Result<int>.Succeed(Selected(document, toHashSet(found)), text),
-                    }),
-                Result<int>.Fail("", text)),
-            () => Session.Run(IO.lift(() => Selected(document, prior)), 0)))
-        select unit;
+           from prior in IO.lift(() => toHashSet(toSeq(document.Objects.SelectedObjects).Map(static member => member.InstanceId)))
+           from anchor in IO.lift(() => (Frame: canvas.VisibleFrame, Size: new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight)) switch {
+               var (frame, size) => new RectangleF(new PointF(frame.MiddleX - (size.Width / 2f), frame.Top + size.Height), size),
+           })
+           from shown in IO.lift(() => canvas.ShowInlineEditor(
+               anchor,
+               "",
+               text => Session.Run(
+                   IO.lift(() => text.Length is 0
+                       ? Result<int>.Succeed(Selected(document, prior), text)
+                       : Find(document, text).Map(static member => member.InstanceId) switch {
+                           { IsEmpty: true } => Result<int>.Fail(Fault.Of(RhinoReason.Missing, text).Message, text),
+                           var found => Result<int>.Succeed(Selected(document, toHashSet(found)), text),
+                       }),
+                   Result<int>.Fail("", text)),
+               () => Session.Run(IO.lift(() => Selected(document, prior)), 0)))
+           select unit;
 
     private static int Selected(Document document, LanguageExt.HashSet<Guid> chosen) {
         Seq<IDocumentObject> changed = toSeq(document.Objects.PrimaryAndSecondary).Filter(member => member.Selected != chosen.Contains(member.InstanceId)).Strict();
@@ -208,15 +208,15 @@ public static class ObjectSelections {
 
     public static Seq<Command> Commands
         => (from relation in toSeq(Relationship.Items)
-         from mode in toSeq(Enum.GetValues<SelectionMode>())
-         let phrase = mode switch {
-             SelectionMode.Promote => (Verb: "Select", Info: "Replaces the selection with"),
-             SelectionMode.Include => (Verb: "Add", Info: "Adds to the selection"),
-             SelectionMode.Exclude => (Verb: "Remove", Info: "Removes from the selection"),
-             SelectionMode.Inverse => (Verb: "Toggle", Info: "Toggles in the selection"),
-         }
-         select Chrome.Run(
-             new Nomen($"{phrase.Verb} {relation.Noun}", $"{phrase.Info} the {relation.Noun} of the selected objects"),
-             canvas => Select(canvas.Document, relation, 1, mode).Map(static _ => unit)))
+            from mode in toSeq(Enum.GetValues<SelectionMode>())
+            let phrase = mode switch {
+                SelectionMode.Promote => (Verb: "Select", Info: "Replaces the selection with"),
+                SelectionMode.Include => (Verb: "Add", Info: "Adds to the selection"),
+                SelectionMode.Exclude => (Verb: "Remove", Info: "Removes from the selection"),
+                SelectionMode.Inverse => (Verb: "Toggle", Info: "Toggles in the selection"),
+            }
+            select Chrome.Run(
+                new Nomen($"{phrase.Verb} {relation.Noun}", $"{phrase.Info} the {relation.Noun} of the selected objects"),
+                canvas => Select(canvas.Document, relation, 1, mode).Map(static _ => unit)))
             .Add(Chrome.Run(new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"), Search, Application.Instance.CommonModifier | Keys.F));
 }

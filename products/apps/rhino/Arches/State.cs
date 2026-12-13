@@ -46,7 +46,7 @@ internal sealed partial class ArchBody {
     public static Fin<ArchBody> Validated(double ring, double depth, int voussoirs, Option<Keystone> keystone)
         => TryCreate(ring, depth, voussoirs, keystone, out ArchBody? body, out Fault<ArchReason>? fault) ? body : fault;
 
-    public Seq<double> Rings => Seq(Ring, Ring + Keystone.Map(static keystone => keystone.Projection).IfNone(0d));
+    public Option<double> CrownRing => Keystone.Map(stone => Ring + stone.Projection).Filter(raised => raised > Ring);
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref double ring, ref double depth, ref int voussoirs, ref Option<Keystone> keystone) {
         validationError = (ring, depth, voussoirs) switch {

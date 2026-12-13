@@ -158,6 +158,11 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
         ];
         ControlFlow flow = ControlFlow.For(compilation);
         bool Streamed(ITypeSymbol? type) => stream is not null && Derives(type, stream);
+        ImmutableArray<IMethodSymbol> truncations = Members(stream, nameof(Stream.SetLength));
+        bool Carrier(IOperation input, ControlFlow.Value observed, CancellationToken token)
+            => flow.Origins(ControlFlow.At(input), token).Any(origin =>
+                origin.Originates(observed, token)
+                || (origin.Operation is IParameterReferenceOperation sent && observed.Operation is IParameterReferenceOperation read && Same(sent.Parameter, read.Parameter)));
         IInvocationOperation? Encoder(IOperation decoder, CancellationToken token)
             => (from argument in decoder.ChildOperations.OfType<IArgumentOperation>()
              from observed in ControlFlow.Trace<(ControlFlow.Value Value, IOperation Read), (ControlFlow.Value Value, IOperation Read)>(
@@ -170,14 +175,18 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
                  }, depthFirst: false, token)
              from encoded in observed.Value.Operation switch {
                  IInvocationOperation call when Among(call.TargetMethod, encoders) => [call],
-                 { Type: var type } when Streamed(type) =>
-                     from writer in Extent(decoder).DescendantsAndSelf().OfType<IInvocationOperation>()
+                 { Type: var type } when Streamed(type)
+                     && Extent(decoder).DescendantsAndSelf().OfType<IInvocationOperation>().ToImmutableArray() is var scope =>
+                     from writer in scope
                      where Among(writer.TargetMethod, encoders) && flow.Find(writer, token) == flow.Find(observed.Read, token)
                      from output in writer.Arguments
                      where Streamed(output.Parameter?.Type) && flow.Precedes(writer, observed.Read, decoder, token)
-                         && flow.Origins(ControlFlow.At(output.Value), token).Any(origin =>
-                         origin.Originates(observed.Value, token)
-                         || (origin.Operation is IParameterReferenceOperation sent && observed.Value.Operation is IParameterReferenceOperation read && Same(sent.Parameter, read.Parameter)))
+                         && Carrier(output.Value, observed.Value, token)
+                         && !scope.Any(reset => reset is { Instance: { } cleared, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: 0L } }] }
+                             && Overridden(reset.TargetMethod).Any(method => Among(method, truncations))
+                             && flow.Find(reset, token) == flow.Find(writer, token)
+                             && flow.Precedes(writer, reset, decoder, token) && flow.Precedes(reset, observed.Read, decoder, token)
+                             && Carrier(cleared, observed.Value, token))
                      select writer,
                  _ => [],
              }

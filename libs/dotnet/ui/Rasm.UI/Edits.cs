@@ -96,9 +96,9 @@ public abstract partial record Selection {
 
     private static Many Spanned(Seq<Key> ordered, Option<Key> anchor, Key target)
         => (from end in ordered.Position(target)
-         let found = anchor.Bind(held => ordered.Position(held))
-         let start = found.IfNone(end)
-         select new Many(toHashSet(ordered.Take(int.Min(start, end)..(int.Max(start, end) + 1)))) { Anchor = found.IsSome ? anchor : Some(target), Focus = Some(target) })
+            let found = anchor.Bind(held => ordered.Position(held))
+            let start = found.IfNone(end)
+            select new Many(toHashSet(ordered.Take(int.Min(start, end)..(int.Max(start, end) + 1)))) { Anchor = found.IsSome ? anchor : Some(target), Focus = Some(target) })
         .IfNone(() => Only(target));
 
     public sealed record One(Option<Key> Selected) : Selection;

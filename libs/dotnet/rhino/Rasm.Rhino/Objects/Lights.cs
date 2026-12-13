@@ -120,15 +120,15 @@ public static class Lights {
 
     public static IO<float> PreProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
-         from flow in use(() => settings.LinearWorkflow)
-         select flow.PreProcessColors ? flow.PreProcessGamma : 1f).Bracket();
+            from flow in use(() => settings.LinearWorkflow)
+            select flow.PreProcessColors ? flow.PreProcessGamma : 1f).Bracket();
 
     public static IO<Option<float>> PostProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
-         from flow in use(() => settings.LinearWorkflow)
-         from effects in use(Products.Of(() => settings.PostEffects))
-         from held in Products.Acquired(Products.Many(() => effects, required: false))
-         select Conversions.Present(held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown), flow.PostProcessGamma)).Bracket();
+            from flow in use(() => settings.LinearWorkflow)
+            from effects in use(Products.Of(() => settings.PostEffects))
+            from held in Products.Acquired(Products.Many(() => effects, required: false))
+            select Conversions.Present(held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown), flow.PostProcessGamma)).Bracket();
 
     // --- [STAGES]
 
@@ -153,26 +153,26 @@ public static class Lights {
 
     public static IO<(Seq<Error> Fails, Seq<(LightState Light, bool Solo, string Description)> Succs)> Managed(RhinoDoc doc)
         => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
-         from lights in use(client.GetLights)
-         select toSeq(Range(0, lights.Count())).Map(lights.ElementAt)
-             .Map(light => State(light).Map(state => (Light: state, Solo: client.GetLightSolo(light), Description: client.LightDescription(light)))).Strict().Partition()).Bracket();
+            from lights in use(client.GetLights)
+            select toSeq(Range(0, lights.Count())).Map(lights.ElementAt)
+                .Map(light => State(light).Map(state => (Light: state, Solo: client.GetLightSolo(light), Description: client.LightDescription(light)))).Strict().Partition()).Bracket();
 
     // --- [WRITES]
 
     public static IO<Guid> Add(RhinoDoc doc, LightSpec spec, Option<ObjectAttributes> attributes)
         => (from gamma in PreProcessGamma(doc)
-         from staged in use(static () => new Light())
-         from written in Written(spec, gamma).Run(staged)
-         from index in Products.Accepted(() => doc.Lights.Add(written, attributes.ValueUnsafe()) switch { var added => (added >= 0, added) })
-         select doc.Lights[index].Id).Bracket();
+            from staged in use(static () => new Light())
+            from written in Written(spec, gamma).Run(staged)
+            from index in Products.Accepted(() => doc.Lights.Add(written, attributes.ValueUnsafe()) switch { var added => (added >= 0, added) })
+            select doc.Lights[index].Id).Bracket();
 
     public static IO<Unit> Modify(RhinoDoc doc, Guid id, LightSpec spec)
         => (from gamma in PreProcessGamma(doc)
-         from live in Found(doc, id)
-         let original = live.LightGeometry
-         let stage = RhinoObjects.Replacement<Light>(valid => Products.Accepted(() => doc.Lights.Modify(id, valid)))
-         from modified in Edits.Retained(original, Edits.Apply(stage, original, Seq(Written(spec, gamma))))
-         select unit).Bracket().OnUiThread();
+            from live in Found(doc, id)
+            let original = live.LightGeometry
+            let stage = RhinoObjects.Replacement<Light>(valid => Products.Accepted(() => doc.Lights.Modify(id, valid)))
+            from modified in Edits.Retained(original, Edits.Apply(stage, original, Seq(Written(spec, gamma))))
+            select unit).Bracket().OnUiThread();
 
     public static IO<LightObject> Found(RhinoDoc doc, Guid id)
         => Products.Accepted(() => doc.Lights.Find(id, ignoreDeleted: true) switch { var index => (index >= 0, index) }).Map(index => doc.Lights[index]);
@@ -181,16 +181,16 @@ public static class Lights {
 
     public static IO<Seq<(string Slot, Guid Id, bool Created)>> Reconcile(RhinoDoc doc, KeyName group, Seq<(string Slot, LightSpec Spec)> lights)
         => from unique in IO.lift(Conversions.Unique(lights, static light => light.Slot, StringComparer.Ordinal))
-        let key = $"{Session.PlugIn.Id:N}.{group}"
-        from held in IO.lift(() => toHashMap(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
-            .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (slot, row.Id)))))
-        from placed in lights.TraverseM(light => held.Find(light.Slot).Match(
-            Some: id => Modify(doc, id, light.Spec).Map(_ => (light.Slot, Id: id, Created: false)),
-            None: () => (from attributes in use(doc.CreateDefaultAttributes)
-                         from keyed in Products.Accepted(() => attributes.SetUserString(key, light.Slot))
-                         from id in Add(doc, light.Spec, Some(attributes))
-                         select (light.Slot, Id: id, Created: true)).Bracket())).As()
-        from removed in toSeq(held.Except(lights.Map(static light => light.Slot)).Values).TraverseM(id =>
-            Found(doc, id).Bind(found => Products.Accepted(() => doc.Lights.Delete(found)))).As()
-        select placed;
+           let key = $"{Session.PlugIn.Id:N}.{group}"
+           from held in IO.lift(() => toHashMap(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
+               .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (slot, row.Id)))))
+           from placed in lights.TraverseM(light => held.Find(light.Slot).Match(
+               Some: id => Modify(doc, id, light.Spec).Map(_ => (light.Slot, Id: id, Created: false)),
+               None: () => (from attributes in use(doc.CreateDefaultAttributes)
+                            from keyed in Products.Accepted(() => attributes.SetUserString(key, light.Slot))
+                            from id in Add(doc, light.Spec, Some(attributes))
+                            select (light.Slot, Id: id, Created: true)).Bracket())).As()
+           from removed in toSeq(held.Except(lights.Map(static light => light.Slot)).Values).TraverseM(id =>
+               Found(doc, id).Bind(found => Products.Accepted(() => doc.Lights.Delete(found)))).As()
+           select placed;
 }

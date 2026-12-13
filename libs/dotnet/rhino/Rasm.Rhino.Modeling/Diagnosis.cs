@@ -44,14 +44,14 @@ public static class Diagnostics {
     extension<T>(T geometry) where T : GeometryBase {
         public IO<Diagnosis<T>> Diagnose(Tolerances tolerances)
             => from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
-            let invalid = validity.Valid ? 0 : 1
-            from found in geometry switch {
-                Mesh mesh => MeshDefects<T>(tolerances, mesh, invalid),
-                Brep brep => IO.lift(() => BrepDefects<T>(tolerances, brep, invalid)),
-                Curve curve => IO.lift(() => (Logs: Seq<string>(), Defects: CurveDefects<T>(tolerances, curve, invalid))),
-                _ => IO.pure((Logs: Seq<string>(), Defects: Located<T, GeometryBase>([(DefectKind.Invalid, invalid, static () => [], [])]))),
-            }
-            select new Diagnosis<T>(Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + found.Logs)), found.Defects);
+               let invalid = validity.Valid ? 0 : 1
+               from found in geometry switch {
+                   Mesh mesh => MeshDefects<T>(tolerances, mesh, invalid),
+                   Brep brep => IO.lift(() => BrepDefects<T>(tolerances, brep, invalid)),
+                   Curve curve => IO.lift(() => (Logs: Seq<string>(), Defects: CurveDefects<T>(tolerances, curve, invalid))),
+                   _ => IO.pure((Logs: Seq<string>(), Defects: Located<T, GeometryBase>([(DefectKind.Invalid, invalid, static () => [], [])]))),
+               }
+               select new Diagnosis<T>(Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + found.Logs)), found.Defects);
     }
 
     // --- [MESHES]
@@ -63,10 +63,10 @@ public static class Diagnostics {
             mesh.Check(log, ref counts);
             return (Logs: Conversions.Present(log.ToString()).ToSeq(), Counts: counts);
         })
-        from manifold in MeshManifold.Of(mesh)
-        let counts = checkedMesh.Counts
-        select (checkedMesh.Logs, Located<T, Mesh>([
-            (DefectKind.Invalid, invalid, static () => [], []),
+           from manifold in MeshManifold.Of(mesh)
+           let counts = checkedMesh.Counts
+           select (checkedMesh.Logs, Located<T, Mesh>([
+               (DefectKind.Invalid, invalid, static () => [], []),
             (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount, () => {
                 mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial);
                 return Components(ComponentIndexType.MeshFace, toSeq(whole) + toSeq(partial));

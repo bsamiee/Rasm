@@ -49,18 +49,18 @@ public static class MeshTopology {
             @default: static _ => static () => new(),
             byMeshes: static of => of.Options,
             self: static of => of.Options), progress)
-        from cut in IO.lift(() => method.Switch(
-            (Mesh: mesh, Tolerances: tolerances, Options: options),
-            byMeshes: static (at, of) => at.Mesh.Split(of.Meshes, at.Options),
-            self: static (at, _) => at.Mesh.SelfSplit(at.Options) ?? [],
-            non2Manifolds: static (at, _) => at.Mesh.SplitNon2Manifolds(textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? [],
-            byProjectedPolylines: static (at, of) =>
-                at.Mesh.SplitWithProjectedPolylines(of.Curves, at.Tolerances.Absolute, textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? [],
-            byPlane: static (at, of) => at.Mesh.Split(of.Plane),
-            disjoint: static (at, _) => Divided(at.Mesh.SplitDisjointPieces()),
-            atUnweldedEdges: static (at, _) => Divided(at.Mesh.ExplodeAtUnweldedEdges())))
-        from meshes in Products.Many(() => cut, required: false)
-        select (Meshes: meshes, OpenCutEnds: Optional(options.OpenCutEnds).Map(static ends => toSeq(ends)));
+           from cut in IO.lift(() => method.Switch(
+               (Mesh: mesh, Tolerances: tolerances, Options: options),
+               byMeshes: static (at, of) => at.Mesh.Split(of.Meshes, at.Options),
+               self: static (at, _) => at.Mesh.SelfSplit(at.Options) ?? [],
+               non2Manifolds: static (at, _) => at.Mesh.SplitNon2Manifolds(textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? [],
+               byProjectedPolylines: static (at, of) =>
+                   at.Mesh.SplitWithProjectedPolylines(of.Curves, at.Tolerances.Absolute, textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? [],
+               byPlane: static (at, of) => at.Mesh.Split(of.Plane),
+               disjoint: static (at, _) => Divided(at.Mesh.SplitDisjointPieces()),
+               atUnweldedEdges: static (at, _) => Divided(at.Mesh.ExplodeAtUnweldedEdges())))
+           from meshes in Products.Many(() => cut, required: false)
+           select (Meshes: meshes, OpenCutEnds: Optional(options.OpenCutEnds).Map(static ends => toSeq(ends)));
 
     internal static IO<T> Configured<T>(Tolerances tolerances, Func<T> options, Option<IProgress<double>> progress) where T : MeshSplitOptions
         => IO.lift(env => {
@@ -75,13 +75,13 @@ public static class MeshTopology {
 
     public static IO<(Mesh Remaining, Option<Mesh> Extracted)> Extract(Mesh source, MeshExtraction extraction)
         => from copy in Products.Copied(source)
-        from extracted in extraction.Switch(
-            copy,
-            nonManifoldEdges: static (held, of) => Products.Maybe(() => held.ExtractNonManifoldEdges(of.Selective)),
-            duplicateFaces: static (held, _) => Products.Maybe(held.Faces.ExtractDuplicateFaces),
-            faces: static (held, of) => IO.lift(() => held.Within(ComponentIndexType.MeshFace, of.Indices))
-                .Bind(faces => Products.Maybe(() => held.Faces.ExtractFaces(faces))))
-        select (Remaining: copy, Extracted: extracted);
+           from extracted in extraction.Switch(
+               copy,
+               nonManifoldEdges: static (held, of) => Products.Maybe(() => held.ExtractNonManifoldEdges(of.Selective)),
+               duplicateFaces: static (held, _) => Products.Maybe(held.Faces.ExtractDuplicateFaces),
+               faces: static (held, of) => IO.lift(() => held.Within(ComponentIndexType.MeshFace, of.Indices))
+                   .Bind(faces => Products.Maybe(() => held.Faces.ExtractFaces(faces))))
+           select (Remaining: copy, Extracted: extracted);
 
     // --- [MATCHING]
 

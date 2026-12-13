@@ -92,9 +92,11 @@ public sealed class GeometryTests {
         Assert.Equal(Math.Max(0d, depth), bounds.Max.Z, s_tolerance.Absolute);
     }
 
-    [Fact]
-    public async Task ProjectedDoubleWidthKeystoneIsTheOnlyStoneReachingTheRaisedCrown() {
-        ArchState state = Circular(ArchBody.Validated(1d, 2d, 4, Some(Keystone.Validated(2d, 1d).ThrowIfFail())).ThrowIfFail());
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(1d)]
+    public async Task DoubleWidthKeystoneReachesTheCrownAtItsRequestedProjection(double projection) {
+        ArchState state = Circular(ArchBody.Validated(1d, 2d, 4, Some(Keystone.Validated(2d, projection).ThrowIfFail())).ThrowIfFail());
         using Brep body = await RhinoHost.RunAsync(ArchGeometry.Body(s_tolerance, state));
         Brep[] stones = body.GetConnectedComponents();
         Assert.Equal(5, stones.Length);
@@ -103,15 +105,19 @@ public sealed class GeometryTests {
             Assert.True(owned.IsSolid);
             return owned.GetBoundingBox(accurate: true);
         })];
-        BoundingBox central = Assert.Single(bounds, static box => box.Max.Y > 6d + s_tolerance.Absolute);
-        Assert.Equal(7d, central.Max.Y, s_tolerance.Absolute);
-        Assert.Equal(-3.5, central.Min.X, s_tolerance.Absolute);
-        Assert.Equal(3.5, central.Max.X, s_tolerance.Absolute);
+        BoundingBox central = Assert.Single(bounds, static box => box.Min.X < 0d && box.Max.X > 0d);
+        double crown = 6d + projection;
+        Assert.Equal(crown, central.Max.Y, s_tolerance.Absolute);
+        Assert.Equal(-crown / 2d, central.Min.X, s_tolerance.Absolute);
+        Assert.Equal(crown / 2d, central.Max.X, s_tolerance.Absolute);
     }
 
-    [Fact]
-    public async Task BodyWithConcaveRingAtItsRadiusFailsBeforeProducingStones() {
-        ArchState state = Circular(ArchBody.Validated(5d, 2d, 5, None).ThrowIfFail()) with { Choice = ArchChoice.First(Arch.Tented) };
+    [Theory]
+    [InlineData(5d, null)]
+    [InlineData(1d, 4d)]
+    public async Task BodyWithConcaveRingAtItsRadiusFailsBeforeProducingStones(double ring, double? projection) {
+        Option<Keystone> stone = projection is double raised ? Some(Keystone.Validated(1d, raised).ThrowIfFail()) : None;
+        ArchState state = Circular(ArchBody.Validated(ring, 2d, 5, stone).ThrowIfFail()) with { Choice = ArchChoice.First(Arch.Tented) };
         Assert.Equal(ArchReason.RingThick, (await ArchGeometry.Body(s_tolerance, state).RequireFailureAsync()).Single<Fault<ArchReason>>().Reason);
     }
 

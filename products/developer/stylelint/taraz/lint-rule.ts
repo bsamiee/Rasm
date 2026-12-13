@@ -82,7 +82,7 @@ const LintRule = {
             ruleName,
             rule: Object.assign(
                 (primary: unknown, secondary: unknown) => {
-                    const decodedPrimary = primary === true ? ENABLED : (decodePrimary?.(primary) ?? Option.none());
+                    const decodedPrimary: Option.Option<P['Type'] | true> = primary === true ? ENABLED : (decodePrimary?.(primary) ?? Option.none());
                     const decodedOptions = Option.match(Option.fromNullishOr(secondary), {
                         onNone: () => defaults,
                         onSome: (supplied) => (Predicate.isObject(supplied) && Record.keys(supplied).every((key) => optionNames.has(key)) ? decodeOptions(supplied) : Option.none()),

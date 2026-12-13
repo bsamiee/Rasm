@@ -1,8 +1,9 @@
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::sym;
 use rustc_data_structures::fx::FxIndexMap;
+use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::LocalDefId;
-use rustc_hir::{Expr, ExprKind, Item, ItemKind, Pat, PatKind, StructTailExpr, VariantData};
+use rustc_hir::{AmbigArg, Expr, ExprKind, Item, ItemKind, Pat, PatKind, QPath, StructTailExpr, TyKind, VariantData};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
@@ -57,6 +58,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             _ => return,
         };
         self.disqualify(held, || generated(cx, expr.hir_id));
+    }
+
+    fn check_ty(&mut self, cx: &LateContext<'tcx>, declared: &'tcx rustc_hir::Ty<'tcx, AmbigArg>) {
+        if let TyKind::Path(QPath::Resolved(_, path)) = declared.kind
+            && let Res::Def(DefKind::Struct, item) = path.res
+            && item.is_local()
+        {
+            self.disqualify(cx.tcx.type_of(item).instantiate_identity().skip_normalization(), || generated(cx, declared.hir_id));
+        }
     }
 
     fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {

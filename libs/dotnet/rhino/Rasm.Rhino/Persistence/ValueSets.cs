@@ -148,8 +148,8 @@ public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
 
     public IO<ValueDiff> Apply(ValueSet incoming, HashSet<EntryKey> locks)
         => from prepared in Prepared(incoming, locks)
-        from written in Products.Each(prepared)
-        select ValueDiff.Together(written);
+           from written in Products.Each(prepared)
+           select ValueDiff.Together(written);
 
     internal IO<Seq<IO<ValueDiff>>> Prepared(ValueSet incoming, HashSet<EntryKey> locks)
         => incoming.Entries.Except(locks) switch {

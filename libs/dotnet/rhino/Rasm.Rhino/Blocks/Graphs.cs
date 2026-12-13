@@ -47,19 +47,19 @@ public sealed record DefinitionGraph {
 
     public static IO<DefinitionGraph> Read(RhinoDoc doc)
         => from definitions in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))
-        let known = toHashSet(definitions.Map(static definition => definition.Id))
-        let members = (from definition in definitions
-                       from member in Conversions.Rows(definition.GetObjects())
-                       from placed in Optional(member.Geometry as InstanceReferenceGeometry).ToSeq()
-                       select new MemberReference(definition.Id, member.Id, placed.ParentIdefId)).ToLookup(member => known.Contains(member.Definition))
-        select Of(
-            definitions.Map(static definition => definition.Id).Strict(),
-            toSeq(members[true]),
-            toHashMap(definitions.Map(static definition => (definition.Id, Placed: Conversions.Rows(definition.GetReferences(wheretoLook: 0)).Map(static instance => instance.Id).Strict()))
-                .Filter(static row => !row.Placed.IsEmpty)),
-            toHashMap(definitions.Filter(static definition => definition.IsLinkedType && definition.ObjectCount is 0)
-                .Choose(static definition => Conversions.Present(definition.SourceArchive).Map(path => (definition.Id, path)))),
-            toSeq(members[false]));
+           let known = toHashSet(definitions.Map(static definition => definition.Id))
+           let members = (from definition in definitions
+                          from member in Conversions.Rows(definition.GetObjects())
+                          from placed in Optional(member.Geometry as InstanceReferenceGeometry).ToSeq()
+                          select new MemberReference(definition.Id, member.Id, placed.ParentIdefId)).ToLookup(member => known.Contains(member.Definition))
+           select Of(
+               definitions.Map(static definition => definition.Id).Strict(),
+               toSeq(members[true]),
+               toHashMap(definitions.Map(static definition => (definition.Id, Placed: Conversions.Rows(definition.GetReferences(wheretoLook: 0)).Map(static instance => instance.Id).Strict()))
+                   .Filter(static row => !row.Placed.IsEmpty)),
+               toHashMap(definitions.Filter(static definition => definition.IsLinkedType && definition.ObjectCount is 0)
+                   .Choose(static definition => Conversions.Present(definition.SourceArchive).Map(path => (definition.Id, path)))),
+               toSeq(members[false]));
 
     public static DefinitionGraph Of(ArchiveGraph archive)
         => (Instances: archive.Components.Edges.Where(static edge => edge.Kind == RelationKind.InstanceOf),
@@ -114,21 +114,21 @@ public static class Graphs {
     public static IO<(ArrayBidirectionalGraph<TVertex, TEdge> Graph, HashMap<TVertex, Fin<TRead>> Readings)> Reached<TVertex, TRead, TEdge>(
         TVertex root, Func<TVertex, IO<TRead>> read, Func<TRead, Seq<TEdge>> edges) where TVertex : notnull where TEdge : IEdge<TVertex>
         => from first in read(root)
-        from walked in Monad.recur<IO, Reach<TVertex, TRead>, Reach<TVertex, TRead>>(
-            new(new Que<TVertex>(Across(root, edges(first))), Seq(root), HashMap((root, Fin.Succ(first)))),
-            state => state.Pending.TryDequeue() switch {
-                var (rest, next) => next.Match(
-                    Some: vertex => state.Readings.ContainsKey(vertex)
-                        ? IO.pure(Next.Loop<Reach<TVertex, TRead>, Reach<TVertex, TRead>>(state with { Pending = rest }))
-                        : (read(vertex).Map(Fin.Succ) | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TRead>(error))))
-                            .Map(reading => Next.Loop<Reach<TVertex, TRead>, Reach<TVertex, TRead>>(new(
-                                reading.ToSeq().Bind(held => Across(vertex, edges(held))).Fold(rest, static (queue, neighbor) => queue.Enqueue(neighbor)),
-                                state.Order.Add(vertex), state.Readings.Add(vertex, reading)))),
-                    None: () => IO.pure(Next.Done<Reach<TVertex, TRead>, Reach<TVertex, TRead>>(state))),
-            }).As()
-        select (walked.Order.ToBidirectionalGraph(
-                vertex => walked.Readings[vertex].ToSeq().Bind(edges).Filter(edge => System.Collections.Generic.EqualityComparer<TVertex>.Default.Equals(edge.Source, vertex) || walked.Readings[edge.Source].IsFail), allowParallelEdges: true)
-            .ToArrayBidirectionalGraph(), walked.Readings);
+           from walked in Monad.recur<IO, Reach<TVertex, TRead>, Reach<TVertex, TRead>>(
+               new(new Que<TVertex>(Across(root, edges(first))), Seq(root), HashMap((root, Fin.Succ(first)))),
+               state => state.Pending.TryDequeue() switch {
+                   var (rest, next) => next.Match(
+                       Some: vertex => state.Readings.ContainsKey(vertex)
+                           ? IO.pure(Next.Loop<Reach<TVertex, TRead>, Reach<TVertex, TRead>>(state with { Pending = rest }))
+                           : (read(vertex).Map(Fin.Succ) | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TRead>(error))))
+                               .Map(reading => Next.Loop<Reach<TVertex, TRead>, Reach<TVertex, TRead>>(new(
+                                   reading.ToSeq().Bind(held => Across(vertex, edges(held))).Fold(rest, static (queue, neighbor) => queue.Enqueue(neighbor)),
+                                   state.Order.Add(vertex), state.Readings.Add(vertex, reading)))),
+                       None: () => IO.pure(Next.Done<Reach<TVertex, TRead>, Reach<TVertex, TRead>>(state))),
+               }).As()
+           select (walked.Order.ToBidirectionalGraph(
+                   vertex => walked.Readings[vertex].ToSeq().Bind(edges).Filter(edge => System.Collections.Generic.EqualityComparer<TVertex>.Default.Equals(edge.Source, vertex) || walked.Readings[edge.Source].IsFail), allowParallelEdges: true)
+               .ToArrayBidirectionalGraph(), walked.Readings);
 
     private static Seq<TVertex> Across<TVertex, TEdge>(TVertex vertex, Seq<TEdge> edges) where TVertex : notnull where TEdge : IEdge<TVertex>
         => edges.Map(edge => System.Collections.Generic.EqualityComparer<TVertex>.Default.Equals(edge.Source, vertex) ? edge.Target : edge.Source);

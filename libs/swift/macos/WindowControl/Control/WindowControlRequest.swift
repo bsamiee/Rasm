@@ -78,7 +78,8 @@ extension WindowController {
         onDrop: @escaping @Sendable (WindowControlError) -> Void = { _ in }
     ) async throws(WindowControlError) {
         let configuration = JSONRPC.Server.Configuration(allowedUser: allowedUser, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: max(1, maxLineBytes))
-        let server = JSONRPC.Server(on: .socket(socketPath.url), configuration: configuration, onReady: onReady, onDrop: { error in onDrop(WindowControlError(.rpc(error))) }) {
+        let drop: @Sendable (JSONRPCError) -> Void = { error in onDrop(WindowControlError(.rpc(error))) }
+        let server = JSONRPC.Server(on: .socket(socketPath.url), configuration: configuration, onReady: onReady, onDrop: drop) {
             (request: WindowControlRequest) async throws(WindowControlError) -> JSONRPC.Server.Response in
             switch request {
             case .observe(let kind): .stream(await self.snapshots().map { snapshot in kind.reply(for: snapshot) }.removeDuplicates())

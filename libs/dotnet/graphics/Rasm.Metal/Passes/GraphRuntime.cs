@@ -96,14 +96,14 @@ internal static class Tensors {
 
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
             => (from executable in use(IO.lift(() => {
-                    Seq<TensorImage> expectedFeeds = pass.Feeds;
-                    Seq<TensorImage> expectedTargets = pass.Targets;
-                    return Fault.Unless((expectedFeeds.Count, expectedTargets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch,
-                            (expectedFeeds.Count, feeds.Count, expectedTargets.Count, targets.Count))
-                        .Bind(_ => (expectedFeeds.Zip(feeds) + expectedTargets.Zip(targets))
-                            .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
-                        .Bind(_ => scope.Encoder.Graphs.Cached(pass));
-                }))
+                Seq<TensorImage> expectedFeeds = pass.Feeds;
+                Seq<TensorImage> expectedTargets = pass.Targets;
+                return Fault.Unless((expectedFeeds.Count, expectedTargets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch,
+                        (expectedFeeds.Count, feeds.Count, expectedTargets.Count, targets.Count))
+                    .Bind(_ => (expectedFeeds.Zip(feeds) + expectedTargets.Zip(targets))
+                        .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
+                    .Bind(_ => scope.Encoder.Graphs.Cached(pass));
+            }))
                 from inputs in Data(executable.Value.Feeds.Map(at => feeds[at]))
                 from outputs in Data(executable.Value.Targets.Map(at => targets[at]))
                 from flushed in IO.lift(() => {

@@ -111,9 +111,9 @@ public sealed partial class Interpolation {
 
     private static Seq<SKPoint> Tabulated(Seq<SKPoint> knots, float density, Func<int, float, SKPoint> at)
         => toSeq(from index in Enumerable.Range(0, knots.Count - 1)
-              let steps = int.Max(1, (int)MathF.Ceiling(SKPoint.Distance(knots[index], knots[index + 1]) * density))
-              from step in Enumerable.Range(0, steps)
-              select at(index, step / (float)steps)).Add(knots[knots.Count - 1]);
+                 let steps = int.Max(1, (int)MathF.Ceiling(SKPoint.Distance(knots[index], knots[index + 1]) * density))
+                 from step in Enumerable.Range(0, steps)
+                 select at(index, step / (float)steps)).Add(knots[knots.Count - 1]);
 }
 
 public sealed record Marker(GlyphSource Art, float Size);
@@ -476,9 +476,9 @@ public abstract partial record Figure : IInterpolated<Figure> {
 
         internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
             => from at in frame.At(local)
-            let column = int.Clamp((int)MathF.Floor(frame.Plane.Fraction(PhysicalAxis.Horizontal, at.X) * Columns), 0, Columns - 1)
-            let row = int.Clamp((int)MathF.Floor(frame.Plane.Fraction(PhysicalAxis.Vertical, at.Y) * Rows), 0, Rows - 1)
-            select new Datum((row * Columns) + column, frame.Plane.Valued(new Vector2((column + 0.5f) / Columns, (row + 0.5f) / Rows)));
+               let column = int.Clamp((int)MathF.Floor(frame.Plane.Fraction(PhysicalAxis.Horizontal, at.X) * Columns), 0, Columns - 1)
+               let row = int.Clamp((int)MathF.Floor(frame.Plane.Fraction(PhysicalAxis.Vertical, at.Y) * Rows), 0, Rows - 1)
+               select new Datum((row * Columns) + column, frame.Plane.Valued(new Vector2((column + 0.5f) / Columns, (row + 0.5f) / Rows)));
     }
 
     public sealed record Label(Figure Along, Seq<Span> Spans) : Figure {

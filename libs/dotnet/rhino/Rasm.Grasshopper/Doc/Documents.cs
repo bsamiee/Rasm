@@ -19,37 +19,37 @@ public static class Solutions {
 
     public static IO<Solution> Run(Document document, SolutionMode mode)
         => (from source in use(static env => CancellationTokenSource.CreateLinkedTokenSource(env.Token))
-         from token in cancelToken
-         from faults in atomIO(HashMap<SolutionId, Error>())
-         from watched in Subscriptions.Inline<SolutionExceptionEventArgs>(h => document.Solution.SolutionFaulted += h, h => document.Solution.SolutionFaulted -= h).Attach(
-             args => faults.SwapIO(held => held.AddOrUpdate(args.Solution.Id, Error.New(args.Exception))).Map(static _ => unit))
-         from solution in document.State is DocumentState.Inert
-             ? IO.lift(() => document.Solution.StartWait(source, mode))
-             : IO.liftAsync(() => document.Solution.Start(source, mode))
-                 .Catch(static error => error.Is(Errors.Cancelled), _ => IO.fail<Solution>(Cancellation(nameof(SolutionServer.Start), token)))
-         from owned in IO.lift(Fault.Unless(solution.Token == source.Token, RhinoReason.Taken, solution.Id))
-         from finished in IO.lift((Fin<Solution>)((solution.Phase, Messages: faults.Value.Find(solution.Id).ToSeq()
-             + (from member in toSeq(document.Objects.Forwards)
-                where member.State?.RelevantId == solution.Id
-                from message in toSeq(member.IterateOverAllMessages())
-                where message.Level is MessageLevel.Error
-                select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text), inner: Optional(message.Info).Filter(static info => info.Length > 0).Map(static info => Error.New(info))))) switch {
-                    (SolutionPhase.Cancelled, _) => Cancellation(solution.Id.ToString(), token),
-                    (SolutionPhase.Completed, { IsEmpty: true }) => solution,
-                    (var phase, var messages) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: messages.IsEmpty ? None : Some(Error.Many(messages))),
-                }))
-         select finished).Bracket();
+            from token in cancelToken
+            from faults in atomIO(HashMap<SolutionId, Error>())
+            from watched in Subscriptions.Inline<SolutionExceptionEventArgs>(h => document.Solution.SolutionFaulted += h, h => document.Solution.SolutionFaulted -= h).Attach(
+                args => faults.SwapIO(held => held.AddOrUpdate(args.Solution.Id, Error.New(args.Exception))).Map(static _ => unit))
+            from solution in document.State is DocumentState.Inert
+                ? IO.lift(() => document.Solution.StartWait(source, mode))
+                : IO.liftAsync(() => document.Solution.Start(source, mode))
+                    .Catch(static error => error.Is(Errors.Cancelled), _ => IO.fail<Solution>(Cancellation(nameof(SolutionServer.Start), token)))
+            from owned in IO.lift(Fault.Unless(solution.Token == source.Token, RhinoReason.Taken, solution.Id))
+            from finished in IO.lift((Fin<Solution>)((solution.Phase, Messages: faults.Value.Find(solution.Id).ToSeq()
+                + (from member in toSeq(document.Objects.Forwards)
+                   where member.State?.RelevantId == solution.Id
+                   from message in toSeq(member.IterateOverAllMessages())
+                   where message.Level is MessageLevel.Error
+                   select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text), inner: Optional(message.Info).Filter(static info => info.Length > 0).Map(static info => Error.New(info))))) switch {
+                       (SolutionPhase.Cancelled, _) => Cancellation(solution.Id.ToString(), token),
+                       (SolutionPhase.Completed, { IsEmpty: true }) => solution,
+                       (var phase, var messages) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: messages.IsEmpty ? None : Some(Error.Many(messages))),
+                   }))
+            select finished).Bracket();
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
         => (from prior in use(static () => SolutionServer.EnableSolutions, prior =>
                 IO.lift(() => { SolutionServer.EnableSolutions = prior; })
                 >> when(prior, IO.lift(() => documents.Iter(static document => _ = document.Solution.Start()))).As())
-         from paused in IO.lift(() => {
-             SolutionServer.EnableSolutions = false;
-             documents.Iter(static document => document.Solution.Stop());
-         })
-         from value in body
-         select value).Bracket();
+            from paused in IO.lift(() => {
+                SolutionServer.EnableSolutions = false;
+                documents.Iter(static document => document.Solution.Stop());
+            })
+            from value in body
+            select value).Bracket();
 
     private static Error Cancellation(string subject, CancellationToken token)
         => token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(SolutionServer.EnableSolutions ? RhinoReason.Taken : RhinoReason.Declined, subject);
@@ -61,12 +61,12 @@ public static class DocumentFiles {
 
     public static IO<Document> Load(string path, bool resolvePlugins = true, bool trackFiles = false, Seq<Document> blocking = default)
         => (from held in atomIO(Option<Document>.None)
-         from opened in IO.lift(() => {
-             DocumentIO io = new(document: null, trackFiles, reportErrors: false, retainRoot: false, resolvePlugins);
-             return io.Open(path, blocking, found => held.Swap(_ => Some(found))) ? Optional(io.Document) : None;
-         })
-         from document in IO.lift((opened | held.Value).ToFin(Fault.Of(RhinoReason.Unreadable, path)))
-         select document)
+            from opened in IO.lift(() => {
+                DocumentIO io = new(document: null, trackFiles, reportErrors: false, retainRoot: false, resolvePlugins);
+                return io.Open(path, blocking, found => held.Swap(_ => Some(found))) ? Optional(io.Document) : None;
+            })
+            from document in IO.lift((opened | held.Value).ToFin(Fault.Of(RhinoReason.Unreadable, path)))
+            select document)
         | @catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(), error => IO.fail<Document>(Fault.Of(RhinoReason.Missing, path, inner: error)))
         | @catch(
             static error => error.HasException<UnauthorizedAccessException>() || error.HasException<SecurityException>() || error.HasException<IOException>() || error.HasException<InvalidDataException>(),
@@ -76,9 +76,9 @@ public static class DocumentFiles {
 
     public static IO<Document> Open(DocumentBag bag, string path)
         => from roots in Roots(bag)
-        from document in Load(path, trackFiles: true, blocking: roots)
-        from pushed in IO.lift(() => ignore(bag.Push(document)))
-        select document;
+           from document in Load(path, trackFiles: true, blocking: roots)
+           from pushed in IO.lift(() => ignore(bag.Push(document)))
+           select document;
 
     public static IO<Seq<SessionEntry>> Recoverable
         => IO.lift(static () => Optional(SessionFile.TryLoad()).ToSeq()
@@ -101,15 +101,15 @@ public static class DocumentFiles {
                         return recovered;
                     }))
                 from pushed in IO.lift(() => ignore(bag.Push(loaded)))
-                   select loaded));
+                select loaded));
 
     // --- [NODES]
 
     public static IO<byte[]> Store(Document document, FileContents contents)
         => from node in IO.lift(static () => GrasshopperIO.DataBase.Node.Create("Document"))
-        from stored in IO.lift(() => document.Store(node, contents))
-        from bytes in IO.lift(() => GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint: null))
-        select bytes;
+           from stored in IO.lift(() => document.Store(node, contents))
+           from bytes in IO.lift(() => GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint: null))
+           select bytes;
 
     public static IO<Document> Read(byte[] bytes)
         => IO.lift(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(bytes, pathHint: null)));
@@ -118,30 +118,30 @@ public static class DocumentFiles {
 
     public static IO<Unit> Pop(DocumentBag bag, Document document, bool accept)
         => from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document))
-        from hidden in IO.lift(() => { document.Display.Enabled = false; })
-        from popped in IO.lift(() => ignore(bag.Pop(document, accept)))
-        select unit;
+           from hidden in IO.lift(() => { document.Display.Enabled = false; })
+           from popped in IO.lift(() => ignore(bag.Pop(document, accept)))
+           select unit;
 
     // --- [PROGRAMS]
 
     public static IO<Map<string, ITree>> Evaluate(Document document, Map<string, ITree> inputs)
         => (from inner in use(() => GrasshopperIO.IO.Duplicate(document), static held => held.Close())
-         from host in use(static () => Document.NewInertDocument(), static held => held.Close())
-         from cluster in DocumentEdits.Add(host, new Cluster { InnerDocument = inner, RelayMessages = true })
-         from boundary in IO.lift(() => {
-             cluster.EnsureMaps(out Listen[] listens, out Shout[] shouts);
-             return (Conversions.Unique(Paired(listens, cluster.Parameters.Input), static port => port.Name, StringComparer.Ordinal),
-                     Conversions.Unique(Paired(shouts, cluster.Parameters.Output), static port => port.Name, StringComparer.Ordinal))
-                 .Apply(static (inputs, outputs) => (Inputs: toHashMap(inputs), Outputs: outputs)).As();
+            from host in use(static () => Document.NewInertDocument(), static held => held.Close())
+            from cluster in DocumentEdits.Add(host, new Cluster { InnerDocument = inner, RelayMessages = true })
+            from boundary in IO.lift(() => {
+                cluster.EnsureMaps(out Listen[] listens, out Shout[] shouts);
+                return (Conversions.Unique(Paired(listens, cluster.Parameters.Input), static port => port.Name, StringComparer.Ordinal),
+                        Conversions.Unique(Paired(shouts, cluster.Parameters.Output), static port => port.Name, StringComparer.Ordinal))
+                    .Apply(static (inputs, outputs) => (Inputs: toHashMap(inputs), Outputs: outputs)).As();
 
-             static Seq<(string Name, IParameter Parameter)> Paired(IEnumerable<IDocumentObject?> members, Func<int, IParameter> parameter)
-                 => toSeq(members).Map(static (member, index) => (Member: Optional(member), Index: index)).Choose(slot => slot.Member.Map(found => (found.UserName, parameter(slot.Index)))).Strict();
-         })
-         from fed in IO.lift(inputs.ToSeq()
-             .Traverse(input => boundary.Inputs.Find(input.Key).ToFin(Fault.Of(RhinoReason.Missing, input.Key)).Map(parameter => (Parameter: parameter, Tree: input.Value)))
-             .As())
-         from assigned in IO.lift(() => fed.Iter(static input => input.Parameter.PersistentDataWeak = input.Tree))
-         from solved in Solutions.Run(host, SolutionMode.Headless)
-         select toMap(boundary.Outputs.Choose(static output => Optional(output.Parameter.State?.Data?.Tree()).Map(tree => (output.Name, tree)))))
+                static Seq<(string Name, IParameter Parameter)> Paired(IEnumerable<IDocumentObject?> members, Func<int, IParameter> parameter)
+                    => toSeq(members).Map(static (member, index) => (Member: Optional(member), Index: index)).Choose(slot => slot.Member.Map(found => (found.UserName, parameter(slot.Index)))).Strict();
+            })
+            from fed in IO.lift(inputs.ToSeq()
+                .Traverse(input => boundary.Inputs.Find(input.Key).ToFin(Fault.Of(RhinoReason.Missing, input.Key)).Map(parameter => (Parameter: parameter, Tree: input.Value)))
+                .As())
+            from assigned in IO.lift(() => fed.Iter(static input => input.Parameter.PersistentDataWeak = input.Tree))
+            from solved in Solutions.Run(host, SolutionMode.Headless)
+            select toMap(boundary.Outputs.Choose(static output => Optional(output.Parameter.State?.Data?.Tree()).Map(tree => (output.Name, tree)))))
         .Bracket();
 }

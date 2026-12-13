@@ -22,12 +22,12 @@ public sealed record HermiteSpline {
         => from valid in (Fault.Unless(points.Count >= 2, GeometryRule.Count, points.Count),
              Fault.Unless(double.IsFinite(tension) && double.IsFinite(continuity) && double.IsFinite(bias), GeometryRule.Range, (tension, continuity, bias)))
                 .Apply(static (_, _) => unit).As()
-        let before = (1d - tension) * (1d + bias) / 2d
-        let after = (1d - tension) * (1d - bias) / 2d
-        let path = closed ? points[^1].Cons(points) + points.Take(2) : (points[0] + (points[0] - points[1])).Cons(points).Add(points[^1] + (points[^1] - points[^2]))
-        select new HermiteSpline(toSeq(path.Window(3, span => (before * (span[1] - span[0]), after * (span[2] - span[1])) switch {
-            var (arriving, leaving) => new HermiteStation(span[1], ((1d - continuity) * arriving) + ((1d + continuity) * leaving), ((1d + continuity) * arriving) + ((1d - continuity) * leaving)),
-        })).Strict());
+           let before = (1d - tension) * (1d + bias) / 2d
+           let after = (1d - tension) * (1d - bias) / 2d
+           let path = closed ? points[^1].Cons(points) + points.Take(2) : (points[0] + (points[0] - points[1])).Cons(points).Add(points[^1] + (points[^1] - points[^2]))
+           select new HermiteSpline(toSeq(path.Window(3, span => (before * (span[1] - span[0]), after * (span[2] - span[1])) switch {
+               var (arriving, leaving) => new HermiteStation(span[1], ((1d - continuity) * arriving) + ((1d + continuity) * leaving), ((1d + continuity) * arriving) + ((1d - continuity) * leaving)),
+           })).Strict());
 }
 
 [ValueObject<double>(SkipFactoryMethods = true)]
@@ -46,12 +46,12 @@ public sealed record RationalQuadratic {
 
     public static Fin<RationalQuadratic> Hyperbola(double a, double b, ParameterSpan u)
         => from valid in Fault.Unless((a, b) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), GeometryRule.Range, (a, b))
-        let weight = double.Cosh(u.Length / 2d)
-        let start = Branch(a, b, u.Start)
-        let apex = Branch(a, b, u.Start + (u.Length / 2d)) / weight
-        let end = Branch(a, b, u.End)
-        from finite in Fault.Unless(double.IsFinite(weight) && start.IsFinite && apex.IsFinite && end.IsFinite, GeometryRule.Range, (a, b, u))
-        select new RationalQuadratic(start, apex, end, weight);
+           let weight = double.Cosh(u.Length / 2d)
+           let start = Branch(a, b, u.Start)
+           let apex = Branch(a, b, u.Start + (u.Length / 2d)) / weight
+           let end = Branch(a, b, u.End)
+           from finite in Fault.Unless(double.IsFinite(weight) && start.IsFinite && apex.IsFinite && end.IsFinite, GeometryRule.Range, (a, b, u))
+           select new RationalQuadratic(start, apex, end, weight);
 
     private static Vector3D<double> Branch(double a, double b, double t) => new(a * double.Cosh(t), b * double.Sinh(t), 0d);
 }
@@ -66,9 +66,9 @@ public sealed partial class HomogeneousGrid {
 
     public static Fin<HomogeneousGrid> Validated(Matrix<double> x, Matrix<double> y, Matrix<double> z, Matrix<double> w)
         => from components in Fin.Succ(Seq(x, y, z, w))
-        let shapes = components.Map(static component => (component.RowCount, component.ColumnCount))
-        from valid in Fault.Unless(shapes.Distinct() is [( >= 2, >= 2)], GeometryRule.Shape, shapes)
-        select new HomogeneousGrid(components.Map(static component => component.Clone()).Strict());
+           let shapes = components.Map(static component => (component.RowCount, component.ColumnCount))
+           from valid in Fault.Unless(shapes.Distinct() is [( >= 2, >= 2)], GeometryRule.Shape, shapes)
+           select new HomogeneousGrid(components.Map(static component => component.Clone()).Strict());
 
     internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v) {
         (Matrix<double> rows, Matrix<double> columns) = (Basis(_components[0].RowCount, u), Basis(_components[0].ColumnCount, v));

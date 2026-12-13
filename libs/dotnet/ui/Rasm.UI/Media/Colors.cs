@@ -94,8 +94,8 @@ public abstract partial record ColorRamp {
 
     private static Option<Seq<(Fraction At, SKColorF Color)>> Subdivided(Seq<Fraction> knots, Func<Fraction, Option<SKColorF>> color, ColourSpace blend)
         => from resolved in knots.Traverse(at => color(at).Map(held => (At: at, Color: held))).As()
-        from segments in resolved.Zip(resolved.Tail).Traverse(pair => Split(color, blend, pair.First, pair.Second).Map(inner => inner.Add(pair.Second))).As()
-        select resolved.Take(1) + segments.Bind(static inner => inner);
+           from segments in resolved.Zip(resolved.Tail).Traverse(pair => Split(color, blend, pair.First, pair.Second).Map(inner => inner.Add(pair.Second))).As()
+           select resolved.Take(1) + segments.Bind(static inner => inner);
 
     private static Option<Seq<(Fraction At, SKColorF Color)>> Split(Func<Fraction, Option<SKColorF>> color, ColourSpace blend, (Fraction At, SKColorF Color) low, (Fraction At, SKColorF Color) high)
         => low.At.Midpoint(high.At) switch {
@@ -120,9 +120,9 @@ public abstract partial record ColorRamp {
 
         private Option<ColorValue> Mixed(Stop low, Stop high, Fraction at)
             => from eased in Easing.At(new Fraction(((float)at - (float)low.At) / ((float)high.At - (float)low.At))).Map(static sampled => (float)sampled.Progress)
-            select Fraction.Validated(eased).Match(
-                Succ: amount => new ColorValue.Mixed(low.Color, high.Color, amount) { Space = Space, Hue = Hue },
-                Fail: _ => eased < 0f ? low.Color : high.Color);
+               select Fraction.Validated(eased).Match(
+                   Succ: amount => new ColorValue.Mixed(low.Color, high.Color, amount) { Space = Space, Hue = Hue },
+                   Fail: _ => eased < 0f ? low.Color : high.Color);
     }
 
     public sealed record Stepped(Seq<Stop> Stops) : ColorRamp(Stops) {

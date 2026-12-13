@@ -32,7 +32,7 @@ class Registry extends Data.Class<{
     static of(declarations: readonly Declaration[], atRules: readonly AtRule[]): Registry {
         const registered = new Map(
             atRules.values().filter(Sheet.at('property')).flatMap((property) =>
-                Option.toArray(Sheet.registration(property)).flatMap(({ names, syntax }) => names.map((name) => [name, Option.exists(syntax, ({ text }) => text.length > 0 && text !== '*')] as const)),
+                Option.toArray(Sheet.registration(property)).flatMap(({ names, syntax }) => names.map((name) => [name, syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*'] as const)),
             ),
         );
         const order = atRules
@@ -261,7 +261,7 @@ class Sheet extends Data.Class<{
                     Option.flatMap(Array.head),
                     Option.map((parameter) => ({
                         names: [parameter.getName()],
-                        syntax: Option.some({ text: parameter.getParameterType(), node: undefined }),
+                        syntax: { text: parameter.getParameterType(), node: undefined },
                         initialValue: Option.liftPredicate(parameter, ({ colon }) => colon !== null).pipe(Option.map(({ defaultValue }) => new Value({ node: property, source: prelude.source, nodes: parseListOfComponentValues(defaultValue) }))),
                     })),
                 );
@@ -270,6 +270,7 @@ class Sheet extends Data.Class<{
                 const descriptors = Sheet.declarations(property);
                 const syntax = Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'syntax').pipe(
                     Option.flatMap((node) => Array.findFirst(Value.of(node), (item) => (isTokenNode(item) && isTokenString(item.value) ? Option.some({ text: item.value[4].value.trim(), node }) : Option.none()))),
+                    Option.getOrUndefined,
                 );
                 return Option.some({ names: Sheet.propertyNames(property), syntax, initialValue: Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'initial-value').pipe(Option.map(Value.parsed)) });
             }),

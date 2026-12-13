@@ -10,20 +10,20 @@ namespace Rasm.Rhino.Document.Tables;
 public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryPair> Geometry) : NamedState(Markups.Table, Name) {
     internal override IO<NamedWrite> Save(RhinoDoc doc)
         => from ended in Markups.Ended(doc)
-        from prior in IO.lift(() => Conversions.Present(doc.Markups.Find(Name)))
-        from cleared in prior.Traverse(index => Products.Accepted(() => doc.Markups.Delete(index, quiet: true))).As()
-        from index in IO.lift(Conversions.Required(Conversions.Present(
-            doc.Markups.Create(Source, Geometry.Map(static pair => pair.Geometry), Geometry.Map(static pair => pair.Attributes.ValueUnsafe())))))
-        from named in Markups.Named(doc, index, Name)
-        select NamedWrite.Undoable;
+           from prior in IO.lift(() => Conversions.Present(doc.Markups.Find(Name)))
+           from cleared in prior.Traverse(index => Products.Accepted(() => doc.Markups.Delete(index, quiet: true))).As()
+           from index in IO.lift(Conversions.Required(Conversions.Present(
+               doc.Markups.Create(Source, Geometry.Map(static pair => pair.Geometry), Geometry.Map(static pair => pair.Attributes.ValueUnsafe())))))
+           from named in Markups.Named(doc, index, Name)
+           select NamedWrite.Undoable;
 }
 
 public sealed record MarkupRestore(StateName Name) : NamedRestore(Markups.Table, Name) {
     internal override IO<NamedWrite> Restore(RhinoDoc doc)
         => from index in Markups.Index(doc, Name)
-        from held in Markups.Hold(doc)
-        from viewed in held.OrUndo(Products.Accepted(() => doc.Markups.View(index)))
-        select held;
+           from held in Markups.Hold(doc)
+           from viewed in held.OrUndo(Products.Accepted(() => doc.Markups.View(index)))
+           select held;
 }
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -62,10 +62,10 @@ public static class Markups {
 
     internal static IO<NamedWrite> Hold(RhinoDoc doc)
         => from view in Products.Of(() => doc.Views.ActiveView)
-        from held in IO.lift(() => new ViewInfo(view.ActiveViewport))
-        select new NamedWrite(
-            Commits.WithinRedraw(doc, new RedrawPolicy.View(view), Ended(doc) >> Products.Accepted(() => view.ActiveViewport.PushViewInfo(held, includeTraceImage: true))),
-            IO.lift(held.Dispose));
+           from held in IO.lift(() => new ViewInfo(view.ActiveViewport))
+           select new NamedWrite(
+               Commits.WithinRedraw(doc, new RedrawPolicy.View(view), Ended(doc) >> Products.Accepted(() => view.ActiveViewport.PushViewInfo(held, includeTraceImage: true))),
+               IO.lift(held.Dispose));
 
     // --- [HOSTS]
 

@@ -16,7 +16,7 @@ const isArrayType = Nodes.is('TSArrayType', 'TSTupleType');
 const builtHere = (sourceCode: SourceCode, value: ESTree.Node, typed = false): boolean => {
     const subject = Nodes.unwrap(value);
     const held = Scopes.origin(sourceCode, subject);
-    const initial = held === subject || (held !== undefined && held.range[0] < subject.range[0]) ? held : undefined;
+    const initial = held === subject || (held !== undefined && held.range[1] <= subject.range[0]) ? held : undefined;
     const made = initial?.type === 'AwaitExpression' ? initial.argument : initial;
     const awaited = made !== initial;
     const callee = made?.type === 'CallExpression' || made?.type === 'NewExpression' ? made.callee : undefined;

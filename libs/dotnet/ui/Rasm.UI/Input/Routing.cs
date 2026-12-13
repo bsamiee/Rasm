@@ -67,10 +67,10 @@ internal sealed record Routing {
     internal static Option<Seq<Key>> Traversed(Seq<Seq<AutomationElement>> stops, Option<Seq<Key>> focused, int sign, bool cycles)
         => from target in focused.Map(focus => stops.FindIndex(stop => stop.Exists(element => element.Id == focus))).Filter(static index => index >= 0).Map(index => index + sign)
                        | (stops.IsEmpty ? None : Some(sign > 0 ? 0 : stops.Count - 1))
-        where cycles || (target >= 0 && target < stops.Count)
-        from stop in stops.At(((target % stops.Count) + stops.Count) % stops.Count)
-        from entry in stop.Find(static element => element.States.Contains(StyleState.Selected)) | (sign > 0 ? stop.Head : stop.Last)
-        select entry.Id;
+           where cycles || (target >= 0 && target < stops.Count)
+           from stop in stops.At(((target % stops.Count) + stops.Count) % stops.Count)
+           from entry in stop.Find(static element => element.States.Contains(StyleState.Selected)) | (sign > 0 ? stop.Head : stop.Last)
+           select entry.Id;
 
     internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward)
         => candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (candidate.Item, Distance: distance))) switch {

@@ -166,50 +166,50 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
 internal static class Upscaling {
     internal static IO<Unit> Encode(CommandScope scope, PixelPass.Upscaled pass, MPSImage source, MPSImage destination)
         => from input in source.Colored
-        from output in destination.Colored
-        from matched in IO.lift(Fault.Unless(output == pass.Extent, MetalReason.Mismatch, (output, pass.Extent)))
-        from encoded in pass.Method.Switch((Scope: scope, Source: source.Texture, Destination: destination, Input: input, Output: output),
-            spatial: static (state, spatial) => Spatial(state.Scope, state.Source, state.Destination, state.Input, state.Output, spatial.ColorMode),
-            temporal: static (state, temporal) => Temporal(state.Scope, state.Source, state.Destination, state.Input, state.Output, temporal.Inputs),
-            temporalDenoised: static (state, denoised) => TemporalDenoised(state.Scope, state.Source, state.Destination, state.Input, state.Output, denoised.Inputs, denoised.Guides))
-        select encoded;
+           from output in destination.Colored
+           from matched in IO.lift(Fault.Unless(output == pass.Extent, MetalReason.Mismatch, (output, pass.Extent)))
+           from encoded in pass.Method.Switch((Scope: scope, Source: source.Texture, Destination: destination, Input: input, Output: output),
+               spatial: static (state, spatial) => Spatial(state.Scope, state.Source, state.Destination, state.Input, state.Output, spatial.ColorMode),
+               temporal: static (state, temporal) => Temporal(state.Scope, state.Source, state.Destination, state.Input, state.Output, temporal.Inputs),
+               temporalDenoised: static (state, denoised) => TemporalDenoised(state.Scope, state.Source, state.Destination, state.Input, state.Output, denoised.Inputs, denoised.Guides))
+           select encoded;
 
     private static IO<Unit> Spatial(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, UpscaleColorMode mode)
         => (from held in scope.Encoder.Scalers.Spatial(new SpatialKey(input, output, source.PixelFormat, destination.PixelFormat, mode.Code()))
-         let scaler = held.Value.Scaler
-         from encoded in Target(scope, destination, output, scaler.OutputTextureUsage, [(source, scaler.ColorTextureUsage)], target => IO.lift(() => {
-             lock (held.Value.Gate) {
-                 ignore(scope.Buffer.Spent((long)output.Width * output.Height));
-                 scaler.InputContentWidth = (nuint)input.Width;
-                 scaler.InputContentHeight = (nuint)input.Height;
-                 scaler.ColorTexture = source;
-                 scaler.OutputTexture = target;
-                 try {
-                     using IMTLCommandBuffer root = scope.Buffer.RootCommandBuffer;
-                     scaler.Encode(root);
-                 } finally {
-                     scaler.ColorTexture = null;
-                     scaler.OutputTexture = null;
-                 }
-             }
+            let scaler = held.Value.Scaler
+            from encoded in Target(scope, destination, output, scaler.OutputTextureUsage, [(source, scaler.ColorTextureUsage)], target => IO.lift(() => {
+                lock (held.Value.Gate) {
+                    ignore(scope.Buffer.Spent((long)output.Width * output.Height));
+                    scaler.InputContentWidth = (nuint)input.Width;
+                    scaler.InputContentHeight = (nuint)input.Height;
+                    scaler.ColorTexture = source;
+                    scaler.OutputTexture = target;
+                    try {
+                        using IMTLCommandBuffer root = scope.Buffer.RootCommandBuffer;
+                        scaler.Encode(root);
+                    } finally {
+                        scaler.ColorTexture = null;
+                        scaler.OutputTexture = null;
+                    }
+                }
 
-             return unit;
-         }))
-         select encoded).Bracket();
+                return unit;
+            }))
+            select encoded).Bracket();
 
     private static IO<Unit> Temporal(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs)
         => (from depth in MatchedGuide(scope, inputs.Depth, input)
-         from motion in MatchedGuide(scope, inputs.Motion, input)
-         from reactive in inputs.Reactive.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
-         from held in scope.Encoder.Scalers.Temporal(new TemporalKey(
-             inputs.History, input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
-             inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)))
-         from exposure in ExposureHalf(scope, inputs.Exposure)
-         let scaler = held.Value.Scaler
-         let reactiveTexture = reactive.ValueUnsafe()
-         let exposureTexture = exposure.ValueUnsafe()
-         from encoded in Target(scope, destination, output, scaler.OutputTextureUsage, [
-             (source, scaler.ColorTextureUsage), (depth, scaler.DepthTextureUsage), (motion, scaler.MotionTextureUsage),
+            from motion in MatchedGuide(scope, inputs.Motion, input)
+            from reactive in inputs.Reactive.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
+            from held in scope.Encoder.Scalers.Temporal(new TemporalKey(
+                inputs.History, input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
+                inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)))
+            from exposure in ExposureHalf(scope, inputs.Exposure)
+            let scaler = held.Value.Scaler
+            let reactiveTexture = reactive.ValueUnsafe()
+            let exposureTexture = exposure.ValueUnsafe()
+            from encoded in Target(scope, destination, output, scaler.OutputTextureUsage, [
+                (source, scaler.ColorTextureUsage), (depth, scaler.DepthTextureUsage), (motion, scaler.MotionTextureUsage),
              (exposureTexture, MTLTextureUsage.ShaderRead), (reactiveTexture, scaler.ReactiveTextureUsage),
          ], target => IO.lift(() => {
              lock (held.Value.Gate) {
@@ -244,33 +244,33 @@ internal static class Upscaling {
 
              return unit;
          }))
-         select encoded).Bracket();
+            select encoded).Bracket();
 
     private static IO<Unit> TemporalDenoised(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs, TemporalDenoiseGuides guides)
         => (from depth in MatchedGuide(scope, inputs.Depth, input)
-         from motion in MatchedGuide(scope, inputs.Motion, input)
-         from diffuse in MatchedGuide(scope, guides.DiffuseAlbedo, input)
-         from specular in MatchedGuide(scope, guides.SpecularAlbedo, input)
-         from normal in MatchedGuide(scope, guides.Normal, input)
-         from roughness in MatchedGuide(scope, guides.Roughness, input)
-         from reactive in inputs.Reactive.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
-         from hit in guides.SpecularHitDistance.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
-         from strength in guides.DenoiseStrength.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
-         from transparency in guides.TransparencyOverlay.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
-         from held in scope.Encoder.Scalers.TemporalDenoised(new TemporalDenoisedKey(
-             new TemporalKey(inputs.History, input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
-                 inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)),
-             diffuse.PixelFormat, specular.PixelFormat, normal.PixelFormat, roughness.PixelFormat,
-             hit.Map(static texture => texture.PixelFormat), strength.Map(static texture => texture.PixelFormat), transparency.Map(static texture => texture.PixelFormat)))
-         from exposure in ExposureHalf(scope, inputs.Exposure)
-         let scaler = held.Value.Scaler
-         let reactiveTexture = reactive.ValueUnsafe()
-         let exposureTexture = exposure.ValueUnsafe()
-         let hitTexture = hit.ValueUnsafe()
-         let strengthTexture = strength.ValueUnsafe()
-         let transparencyTexture = transparency.ValueUnsafe()
-         from encoded in Target(scope, destination, output, scaler.OutputTextureUsage, [
-             (source, scaler.ColorTextureUsage), (depth, scaler.DepthTextureUsage), (motion, scaler.MotionTextureUsage), (diffuse, scaler.DiffuseAlbedoTextureUsage),
+            from motion in MatchedGuide(scope, inputs.Motion, input)
+            from diffuse in MatchedGuide(scope, guides.DiffuseAlbedo, input)
+            from specular in MatchedGuide(scope, guides.SpecularAlbedo, input)
+            from normal in MatchedGuide(scope, guides.Normal, input)
+            from roughness in MatchedGuide(scope, guides.Roughness, input)
+            from reactive in inputs.Reactive.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
+            from hit in guides.SpecularHitDistance.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
+            from strength in guides.DenoiseStrength.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
+            from transparency in guides.TransparencyOverlay.TraverseM(pass => MatchedGuide(scope, pass, input)).As()
+            from held in scope.Encoder.Scalers.TemporalDenoised(new TemporalDenoisedKey(
+                new TemporalKey(inputs.History, input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
+                    inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)),
+                diffuse.PixelFormat, specular.PixelFormat, normal.PixelFormat, roughness.PixelFormat,
+                hit.Map(static texture => texture.PixelFormat), strength.Map(static texture => texture.PixelFormat), transparency.Map(static texture => texture.PixelFormat)))
+            from exposure in ExposureHalf(scope, inputs.Exposure)
+            let scaler = held.Value.Scaler
+            let reactiveTexture = reactive.ValueUnsafe()
+            let exposureTexture = exposure.ValueUnsafe()
+            let hitTexture = hit.ValueUnsafe()
+            let strengthTexture = strength.ValueUnsafe()
+            let transparencyTexture = transparency.ValueUnsafe()
+            from encoded in Target(scope, destination, output, scaler.OutputTextureUsage, [
+                (source, scaler.ColorTextureUsage), (depth, scaler.DepthTextureUsage), (motion, scaler.MotionTextureUsage), (diffuse, scaler.DiffuseAlbedoTextureUsage),
              (specular, scaler.SpecularAlbedoTextureUsage), (normal, scaler.NormalTextureUsage), (roughness, scaler.RoughnessTextureUsage),
              (hitTexture, scaler.SpecularHitDistanceTextureUsage), (strengthTexture, scaler.DenoiseStrengthMaskTextureUsage), (transparencyTexture, scaler.TransparencyOverlayTextureUsage),
              (exposureTexture, MTLTextureUsage.ShaderRead), (reactiveTexture, scaler.ReactiveTextureUsage),
@@ -321,14 +321,14 @@ internal static class Upscaling {
 
              return unit;
          }))
-         select encoded).Bracket();
+            select encoded).Bracket();
 
     private static IO<IMTLTexture> MatchedGuide(CommandScope scope, PixelPass pass, PixelExtent expected)
         => from image in scope.Image(pass)
-        from extent in image.Colored
-        let texture = image.Texture
-        from _ in IO.lift(Fault.Unless(extent == expected && texture.TextureType is MTLTextureType.k2D, MetalReason.Mismatch, (extent, expected, texture.TextureType)))
-        select texture;
+           from extent in image.Colored
+           let texture = image.Texture
+           from _ in IO.lift(Fault.Unless(extent == expected && texture.TextureType is MTLTextureType.k2D, MetalReason.Mismatch, (extent, expected, texture.TextureType)))
+           select texture;
 
     private static IO<Unit> Target(
         CommandScope scope, MPSImage destination, PixelExtent extent, MTLTextureUsage required, (IMTLTexture? Texture, MTLTextureUsage Usage)[] inputs, Func<IMTLTexture, IO<Unit>> encode)
@@ -336,22 +336,22 @@ internal static class Upscaling {
             ( { } texture, var usage) => Fault.Of(ImagingReason.Unsupported, (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage, Required: usage)),
             _ => unit,
         })
-         let target = destination.Texture
-         from valid in IO.lift(Fault.Unless(target.Supports(scope.Encoder.Device, MTLTextureUsage.Unknown), ImagingReason.Unsupported, target.Label))
-         from encoded in target.StorageMode is MTLStorageMode.Private && target.Usage.HasFlag(required)
-             && !inputs.Any(binding => binding.Texture is { } texture && texture.SharesStorage(target))
-             ? encode(target)
-             : from descriptor in use(() => MTLTextureDescriptor.CreateTexture2DDescriptor(target.PixelFormat, target.Width, target.Height, mipmapped: false))
-               from scratch in use(IO.lift(() => {
-                   descriptor.Usage = required;
-                   descriptor.StorageMode = MTLStorageMode.Private;
-                   return Optional(scope.Encoder.Device.CreateTexture(descriptor)).ToFin(Fault.Of(MetalReason.Refused, (extent, target.PixelFormat, required)));
-               }))
-               from wrapped in scratch.Wrap()
-               from scaled in encode(scratch)
-               from copied in scope.Copy(wrapped, destination, extent)
-               select copied
-         select encoded).Bracket();
+            let target = destination.Texture
+            from valid in IO.lift(Fault.Unless(target.Supports(scope.Encoder.Device, MTLTextureUsage.Unknown), ImagingReason.Unsupported, target.Label))
+            from encoded in target.StorageMode is MTLStorageMode.Private && target.Usage.HasFlag(required)
+                && !inputs.Any(binding => binding.Texture is { } texture && texture.SharesStorage(target))
+                ? encode(target)
+                : from descriptor in use(() => MTLTextureDescriptor.CreateTexture2DDescriptor(target.PixelFormat, target.Width, target.Height, mipmapped: false))
+                  from scratch in use(IO.lift(() => {
+                      descriptor.Usage = required;
+                      descriptor.StorageMode = MTLStorageMode.Private;
+                      return Optional(scope.Encoder.Device.CreateTexture(descriptor)).ToFin(Fault.Of(MetalReason.Refused, (extent, target.PixelFormat, required)));
+                  }))
+                  from wrapped in scratch.Wrap()
+                  from scaled in encode(scratch)
+                  from copied in scope.Copy(wrapped, destination, extent)
+                  select copied
+            select encoded).Bracket();
 
     private static IO<Option<IMTLTexture>> ExposureHalf(CommandScope scope, Option<PixelPass> exposure)
         => exposure.TraverseM(pass =>

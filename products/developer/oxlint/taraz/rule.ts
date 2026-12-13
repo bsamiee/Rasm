@@ -5,12 +5,14 @@ import manifest from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Finding<M extends string> = Pick<Diagnostic, 'data' | 'fix'> & {
-    readonly node: ESTree.Node;
-    readonly messageId: M;
-    readonly suggest?: (Suggestion & { readonly messageId: M })[];
-};
-type Findings<M extends string> = readonly (Finding<M> | Findings<M>)[];
+type Findings<M extends string> = readonly (
+    | (Pick<Diagnostic, 'data' | 'fix'> & {
+          readonly node: ESTree.Node;
+          readonly messageId: M;
+          readonly suggest?: (Suggestion & { readonly messageId: M })[];
+      })
+    | Findings<M>
+)[];
 type Handler<N, M extends string> = { check(node: N, context: Context): Findings<M> }['check'];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -44,12 +46,7 @@ const Rule = {
             name,
             {
                 meta: { ...meta, docs: { description, url: new URL(`${dir}/${name}.md`, PAGES).href } },
-                createOnce: (context) =>
-                    Object.fromEntries(
-                        Object.entries<Handler<ESTree.Node, keyof M & string> | undefined>(check).flatMap(([selector, handler]) =>
-                            handler === undefined ? [] : [[selector, (node: ESTree.Node) => reportFindings(handler(node, context), context.report)] as const],
-                        ),
-                    ),
+                createOnce: (context) => Object.fromEntries(Object.entries<Handler<ESTree.Node, keyof M & string> | undefined>(check).flatMap(([selector, handler]) => (handler === undefined ? [] : [[selector, (node: ESTree.Node) => reportFindings(handler(node, context), context.report)] as const]))),
             },
         ];
     },
@@ -70,9 +67,7 @@ const Rule = {
             const changesClassName = init?.type === 'ClassExpression' && init.id === null && property !== undefined && declarator.id.type === 'Identifier' && Nodes.key(property) !== declarator.id.name;
             const losesComment = init !== null && sourceCode.getCommentsInside(parent).some(({ range: [start, end] }) => start >= removed.range[0] && end <= removed.range[1] && (start < init.range[0] || end > init.range[1]));
             const value = assign?.value === '=' ? sourceCode.text.slice(assign.range[1], declarator.range[1]).trim() : '';
-            return value.length === 0 || joinsStatements || startsDirective || startsTemplate || changesClassName || losesComment
-                ? null
-                : [removed, property?.shorthand === true ? fixer.insertTextAfter(use, `: ${value}`) : fixer.replaceText(use, value)];
+            return value.length === 0 || joinsStatements || startsDirective || startsTemplate || changesClassName || losesComment ? null : [removed, property?.shorthand === true ? fixer.insertTextAfter(use, `: ${value}`) : fixer.replaceText(use, value)];
         },
 } as const;
 

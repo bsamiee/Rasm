@@ -1,6 +1,43 @@
-import { Array, Effect, Option, Record, Schema } from 'effect';
+import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
+import { Array, Effect, Option, pipe, Schema } from 'effect';
+import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const CONDITIONAL = /(?:if\(|\\)/iu;
+const TESTS = new Set(['media', 'style', 'supports']);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isIf = Value.isCall('if');
+
+const conditions = (nodes: readonly ComponentValue[]): readonly string[] =>
+    Value.collect(nodes, (node) =>
+        isIf(node)
+            ? pipe(
+                  Array.span(Value.branches(node), ({ condition }) => {
+                      const parts = Value.significant(condition);
+                      const [head] = parts;
+                      return head === undefined || parts.length !== 1 || !Option.contains(Value.ident(head), 'else');
+                  }),
+                  ([guards, [fallback]]) => ({
+                      recurse: false,
+                      emit: [
+                          ...guards.flatMap(({ condition, value }) => {
+                              const parts = Value.significant(condition);
+                              const [test] = parts;
+                              const name = parts.length === 1 && isFunctionNode(test) ? test.getName().toLowerCase() : '';
+                              const text = isFunctionNode(test) && TESTS.has(name) ? `${name}(${Value.text(test.value)})` : Value.text(condition);
+                              return [...(text.length > 0 ? [text] : []), ...conditions(condition), ...conditions(value)];
+                          }),
+                          ...conditions(fallback?.value ?? []),
+                      ],
+                  }),
+              )
+            : {},
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -12,27 +49,15 @@ const noRepeatedIfExpression = LintRule.make(import.meta.url, {
         threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
     },
     check: ({ sheet, options }) =>
-        Map.groupBy(sheet.declarations, (decl) => decl.parent)
+        Map.groupBy(sheet.declarations.values().filter(({ value }) => CONDITIONAL.test(value)), (decl) => decl.parent)
             .values()
-            .flatMap((block) =>
-                Record.toEntries(
-                    Array.groupBy(
-                        block.flatMap((decl) =>
-                            Array.dedupe(
-                                Value.collect(Value.of(decl), (node) => (Value.isCall('if')(node) ? { emit: Value.branches(node) } : {})).flatMap(({ condition }) =>
-                                    Array.match(Value.significant(condition), {
-                                        onEmpty: Array.empty,
-                                        onNonEmpty: ([head, ...rest]) => (rest.length === 0 && Option.contains(Value.ident(head), 'else') ? [] : [Value.text(condition)]),
-                                    }),
-                                ),
-                            ).map((condition) => ({ condition, decl })),
-                        ),
-                        ({ condition }) => condition,
-                    ),
-                ),
-            )
-            .filter(([, uses]) => uses.length >= options.threshold)
-            .map(([condition, uses]) => ({ node: Array.headNonEmpty(uses).decl, message: 'rejected' as const, args: [uses.length, condition] as const })),
+            .filter((block) => block.length >= options.threshold)
+            .flatMap((block) => Map.groupBy(block.values().flatMap((decl) => new Set(conditions(Value.of(decl))).values().map((condition) => ({ condition, decl }))), ({ condition }) => condition).entries())
+            .flatMap(([condition, uses]) => {
+                const [first] = uses;
+                const count = new Set(uses.values().map(({ decl }) => Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase()))).size;
+                return first !== undefined && count >= options.threshold ? [{ node: first.decl, message: 'rejected' as const, args: [count, condition] as const }] : [];
+            }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -141,50 +141,50 @@ internal static unsafe class Denoiser {
     private static IO<Unit> Filtered(
         CommandScope scope, rasm_metal_denoise_kind kind, rasm_metal_denoise_flags flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination)
         => (from extent in Plane(source)
-         from written in Plane(destination)
-         from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
-         from albedoChecked in albedo.TraverseM(image => Plane(image).Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
-         from normalChecked in normal.TraverseM(image => Plane(image).Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
-         let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
-         let bytes = row * (nuint)extent.Height
-         from shared in PrivateBuffer(scope.Encoder.Device, bytes, extent)
-         from albedoBuffer in albedo.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
-         from normalBuffer in normal.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
-         from submitted in IO.lift(() => {
-             using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
-             MTLSize size = new(extent.Width, extent.Height, 1);
-             blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), size, shared, 0, row, bytes);
-             ignore(from image in albedo from buffer in albedoBuffer select Copy(blit, image.Texture, size, buffer, row, bytes));
-             ignore(from image in normal from buffer in normalBuffer select Copy(blit, image.Texture, size, buffer, row, bytes));
-             blit.EndEncoding();
-             scope.Buffer.CommitAndContinue();
-             return scope.Encoder.Oidn.Executed(new rasm_metal_denoise_request {
-                 image_buffer = (void*)shared.Handle,
-                 output_buffer = null,
-                 albedo_buffer = albedoBuffer.Case is IMTLBuffer heldAlbedo ? (void*)heldAlbedo.Handle : null,
-                 normal_buffer = normalBuffer.Case is IMTLBuffer heldNormal ? (void*)heldNormal.Handle : null,
-                 width = (uint)extent.Width,
-                 height = (uint)extent.Height,
-                 input_scale = 0f,
-                 format = rasm_metal_pixel_format.float4,
-                 kind = kind,
-                 quality = quality.Code(),
-                 flags = flags,
-                 reserved = 0u,
-             }).Map(scope.Buffer.Awaiting);
-         })
-         from loaded in IO.lift(() => {
-             using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
-             blit.CopyFromBuffer(shared, 0, row, bytes, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));
-             blit.EndEncoding();
-             return unit;
-         })
-         select loaded).Bracket();
+            from written in Plane(destination)
+            from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
+            from albedoChecked in albedo.TraverseM(image => Plane(image).Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
+            from normalChecked in normal.TraverseM(image => Plane(image).Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
+            let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
+            let bytes = row * (nuint)extent.Height
+            from shared in PrivateBuffer(scope.Encoder.Device, bytes, extent)
+            from albedoBuffer in albedo.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
+            from normalBuffer in normal.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
+            from submitted in IO.lift(() => {
+                using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
+                MTLSize size = new(extent.Width, extent.Height, 1);
+                blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), size, shared, 0, row, bytes);
+                ignore(from image in albedo from buffer in albedoBuffer select Copy(blit, image.Texture, size, buffer, row, bytes));
+                ignore(from image in normal from buffer in normalBuffer select Copy(blit, image.Texture, size, buffer, row, bytes));
+                blit.EndEncoding();
+                scope.Buffer.CommitAndContinue();
+                return scope.Encoder.Oidn.Executed(new rasm_metal_denoise_request {
+                    image_buffer = (void*)shared.Handle,
+                    output_buffer = null,
+                    albedo_buffer = albedoBuffer.Case is IMTLBuffer heldAlbedo ? (void*)heldAlbedo.Handle : null,
+                    normal_buffer = normalBuffer.Case is IMTLBuffer heldNormal ? (void*)heldNormal.Handle : null,
+                    width = (uint)extent.Width,
+                    height = (uint)extent.Height,
+                    input_scale = 0f,
+                    format = rasm_metal_pixel_format.float4,
+                    kind = kind,
+                    quality = quality.Code(),
+                    flags = flags,
+                    reserved = 0u,
+                }).Map(scope.Buffer.Awaiting);
+            })
+            from loaded in IO.lift(() => {
+                using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
+                blit.CopyFromBuffer(shared, 0, row, bytes, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));
+                blit.EndEncoding();
+                return unit;
+            })
+            select loaded).Bracket();
 
     private static IO<PixelExtent> Plane(MPSImage image)
         => from extent in image.Colored
-        from planar in IO.lift(Fault.Unless(image.Texture.ArrayLength == 1, ImagingReason.Unsupported, image.Texture.ArrayLength))
-        select extent;
+           from planar in IO.lift(Fault.Unless(image.Texture.ArrayLength == 1, ImagingReason.Unsupported, image.Texture.ArrayLength))
+           select extent;
 
     private static IO<IMTLBuffer> PrivateBuffer(IMTLDevice device, nuint bytes, PixelExtent extent)
         => use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))));

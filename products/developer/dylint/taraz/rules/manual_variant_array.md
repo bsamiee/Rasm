@@ -13,9 +13,9 @@ Slices listing every variant in declaration order restate `strum::VariantArray`,
 ```
 
 ```rust
-Mode::VARIANTS.contains(&mode)
+<Mode as strum::VariantArray>::VARIANTS.contains(&mode)
 ```
 
 - Enums lacking the trait add `#[derive(strum::VariantArray)]`
-- A hand-written `VariantArray` implementation can choose its own variants or order. Its enum's arrays stay unreported
+- Enums with a hand-written `VariantArray` implementation may use a custom order or subset
 - Diagnostics state the rewrite in their help, with no automatic fix

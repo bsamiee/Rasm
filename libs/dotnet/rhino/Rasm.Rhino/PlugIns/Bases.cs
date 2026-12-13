@@ -99,24 +99,24 @@ public sealed class PlugInBody {
 
     private IO<Unit> Loading
         => from composed in IO.lift(static () => Session.Logger)
-        from licensed in _definition.License.TraverseM(held => Licensing.Request(held, _license)).As()
-        from dependencies in PlugInRegistry.LoadPlugIns(_definition.Dependencies)
-        from views in ViewCatalog.Load(_catalog)
-        from rewrites in Documents.Saving
-            .Choose(static save => Conversions.Present(!save.Automatic && !save.Selected
-                && (save.Destination is SaveDestination.Document
-                    || (!OperatingSystem.IsMacOSVersionAtLeast(27) && save.Destination is SaveDestination.Reported reported
-                        && string.Equals(Path.GetExtension(reported.Path), ".3dm", StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(reported.Path, save.Document.Path, StringComparison.OrdinalIgnoreCase))), save.Document))
-            .Attach(ArchivableDictionaries.Rewrite)
-        from following in EffectList.Following
-        from endpoints in IO.lift(() => _definition.Endpoints.Iter(static endpoint => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type)))
-        from modes in _definition.Modes.Traverse(DisplayModes.Declared).As()
-        from themes in when(!_definition.Themes.IsEmpty, RhinoTheme.Following(_definition.Themes)).As()
-        from rendering in Rendering
-        from objects in CustomObjectRegistration
-        from loaded in _definition.Load.TraverseM(identity).As()
-        select unit;
+           from licensed in _definition.License.TraverseM(held => Licensing.Request(held, _license)).As()
+           from dependencies in PlugInRegistry.LoadPlugIns(_definition.Dependencies)
+           from views in ViewCatalog.Load(_catalog)
+           from rewrites in Documents.Saving
+               .Choose(static save => Conversions.Present(!save.Automatic && !save.Selected
+                   && (save.Destination is SaveDestination.Document
+                       || (!OperatingSystem.IsMacOSVersionAtLeast(27) && save.Destination is SaveDestination.Reported reported
+                           && string.Equals(Path.GetExtension(reported.Path), ".3dm", StringComparison.OrdinalIgnoreCase)
+                           && string.Equals(reported.Path, save.Document.Path, StringComparison.OrdinalIgnoreCase))), save.Document))
+               .Attach(ArchivableDictionaries.Rewrite)
+           from following in EffectList.Following
+           from endpoints in IO.lift(() => _definition.Endpoints.Iter(static endpoint => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type)))
+           from modes in _definition.Modes.Traverse(DisplayModes.Declared).As()
+           from themes in when(!_definition.Themes.IsEmpty, RhinoTheme.Following(_definition.Themes)).As()
+           from rendering in Rendering
+           from objects in CustomObjectRegistration
+           from loaded in _definition.Load.TraverseM(identity).As()
+           select unit;
 
     private IO<Unit> Rendering
         => IO.lift(() => new ScannedAssembly(_assembly)).Bind(scanned => Products.Each(Seq(

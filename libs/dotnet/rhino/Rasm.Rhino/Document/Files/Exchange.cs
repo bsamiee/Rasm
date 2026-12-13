@@ -69,9 +69,9 @@ public abstract partial record StepOutcome {
 
     public static IO<StepOutcome> Import<T>(RhinoDoc document, IO<T> import)
         => from next in IO.lift(static () => RhinoObject.NextRuntimeSerialNumber)
-        from _ in import
-        from added in IO.lift(() => Conversions.Rows(document.Objects.AllObjectsSince(next - 1u)).Map(static item => item.Id).Strict())
-        select (StepOutcome)new Imported(added);
+           from _ in import
+           from added in IO.lift(() => Conversions.Rows(document.Objects.AllObjectsSince(next - 1u)).Map(static item => item.Id).Strict())
+           select (StepOutcome)new Imported(added);
 
     public static IO<StepOutcome> Write(string path, Func<string, IO<Unit>> write) => Save(write(path).Map(_ => Some(path)));
 
@@ -163,15 +163,15 @@ public static class Exchange {
 
     private static IO<Option<DocumentSave>> ObservedWrite(RhinoDoc doc, string path, Func<bool> write)
         => (from destination in IO.lift(() => Path.GetFullPath(path))
-         from captured in atomIO(Option<DocumentSave>.None)
-         from attached in Documents.Saved.Choose(save => Conversions.Present(
-                 save.Document.RuntimeSerialNumber == doc.RuntimeSerialNumber && !save.Automatic
-                 && save.Destination.FilePath.Exists(file => Path.IsPathFullyQualified(file)
-                     && string.Equals(Path.GetFullPath(file), destination, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)), save))
-             .Attach(save => IO.lift(() => captured.Swap(_ => Some(save))).Map(unit))
-         from accepted in IO.lift(write)
-         from status in WriteOutcome(path, accepted, captured.Value)
-         select status).Bracket().OnUiThread();
+            from captured in atomIO(Option<DocumentSave>.None)
+            from attached in Documents.Saved.Choose(save => Conversions.Present(
+                    save.Document.RuntimeSerialNumber == doc.RuntimeSerialNumber && !save.Automatic
+                    && save.Destination.FilePath.Exists(file => Path.IsPathFullyQualified(file)
+                        && string.Equals(Path.GetFullPath(file), destination, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)), save))
+                .Attach(save => IO.lift(() => captured.Swap(_ => Some(save))).Map(unit))
+            from accepted in IO.lift(write)
+            from status in WriteOutcome(path, accepted, captured.Value)
+            select status).Bracket().OnUiThread();
 
     private static IO<Option<DocumentSave>> WriteOutcome(string path, bool accepted, Option<DocumentSave> facts)
         => accepted && !facts.Exists(static save => save.State == Some(WriteState.Failed))

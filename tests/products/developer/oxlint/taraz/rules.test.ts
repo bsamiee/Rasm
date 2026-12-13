@@ -275,6 +275,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Option } from 'effect'; const mapped = Option.map(input, (x) => x); mapped.push();`,
             `const open = (Array, source) => { const a = Array.from(input); const b = source.map(f); a.push(1); b.push(1); };`,
             `const nativeSlice = text.slice(0); nativeSlice.fill(0);`,
+            `const cycle = (cycle).map(f); cycle.push(1);`,
         ],
         invalid: [
             {
@@ -813,6 +814,7 @@ const CASES: Record.ReadonlyRecord<
             `import { pipe, Schema } from 'effect'; export const wire = (cause: typeof Schema.String) => pipe(Schema.Unknown, Schema.decodeTo(Schema.Struct({ cause })), Schema.decodeTo(Schema.Unknown));`,
             `import { Schema } from 'effect'; export const encode = (schema: typeof Schema.Int) => Schema.encodeTo(Schema.Number)(schema);`,
             `const pattern = 'x'; export const read = (text) => new RegExp(pattern, 'g').test(text);`,
+            `const pattern = 'x'; export const read = (text) => new RegExp(pattern, 'y').exec(text);`,
             `export const scan = (text) => /x/yu.exec(text);`,
             `export const read = (text) => /x/u.test(text);`,
             `export const read = (text) => RegExp('x', 'u').test(text);`,

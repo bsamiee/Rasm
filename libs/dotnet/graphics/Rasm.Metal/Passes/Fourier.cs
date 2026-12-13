@@ -88,16 +88,16 @@ internal static class Fourier {
 
     internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, PixelPass.Convolved pass, MPSImage destination)
         => (from extent in input.Colored
-         from blocks in spread.Colored
-         let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
-         from layers in spread.FeatureChannels is 4
-             ? IO.pure(Seq(spread))
-             : toSeq(Range(0, (int)spread.FeatureChannels / 4)).TraverseM(slice =>
-                 use(IO.lift(() => Optional(spread.Texture.CreateTextureView(spread.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
-                     .ToFin(Fault.Of(MetalReason.Refused, (spread.FeatureChannels, slice)))))
-                    .Bind(static view => view.Wrap())).As()
-         from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
-         select convolved).Bracket();
+            from blocks in spread.Colored
+            let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
+            from layers in spread.FeatureChannels is 4
+                ? IO.pure(Seq(spread))
+                : toSeq(Range(0, (int)spread.FeatureChannels / 4)).TraverseM(slice =>
+                    use(IO.lift(() => Optional(spread.Texture.CreateTextureView(spread.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
+                        .ToFin(Fault.Of(MetalReason.Refused, (spread.FeatureChannels, slice)))))
+                       .Bind(static view => view.Wrap())).As()
+            from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
+            select convolved).Bracket();
 
     // --- [SPECTRA]
 
@@ -148,14 +148,14 @@ internal static class Fourier {
 
     private static IO<Unit> Speckled(CommandScope scope, ProceduralField.Spectral spectral, PixelExtent extent, MPSImage destination)
         => (from grid in IO.lift(PixelExtent.Validated(Length(int.Max(2, extent.Width)), Length(int.Max(2, extent.Height))))
-         from half in IO.lift(PixelExtent.Validated((grid.Width / 2) + 1, grid.Height))
-         from draws in scope.Scratch(grid)
-         from gains in scope.Scratch(half)
-         from drawn in scope.Dispatch(ShaderCalls.NormalDispatch(new ProceduralField.Normals(spectral.Seed, None)), draws, [])
-         from shaped in scope.Dispatch(
-             new Spectral_gain { width = grid.Width, exponent = (float)spectral.Exponent, knee = 1f / (float)spectral.Scale, coverage = (float)spectral.Density }, gains, [])
-         from speckled in scope.Execute(new SpectralNoise(extent, grid), [draws, gains], [destination])
-         select speckled).Bracket();
+            from half in IO.lift(PixelExtent.Validated((grid.Width / 2) + 1, grid.Height))
+            from draws in scope.Scratch(grid)
+            from gains in scope.Scratch(half)
+            from drawn in scope.Dispatch(ShaderCalls.NormalDispatch(new ProceduralField.Normals(spectral.Seed, None)), draws, [])
+            from shaped in scope.Dispatch(
+                new Spectral_gain { width = grid.Width, exponent = (float)spectral.Exponent, knee = 1f / (float)spectral.Scale, coverage = (float)spectral.Density }, gains, [])
+            from speckled in scope.Execute(new SpectralNoise(extent, grid), [draws, gains], [destination])
+            select speckled).Bracket();
 
     private static IO<Unit> Diffracted(CommandScope scope, PointSpread.Diffraction diffraction, PixelExtent extent, MPSImage destination) {
         Arr<(float Wavelength, Vector3 Matching)> rows = StandardObserver.Matching(diffraction.Working);

@@ -54,14 +54,14 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
 
     public IO<PresetShelf> Shelf
         => from saved in Listed(Folder)
-        select new PresetShelf(Stock, saved);
+           select new PresetShelf(Stock, saved);
 
     public IO<Option<Preset>> Current => Shelf.Bind(CurrentIn);
 
     private IO<Option<Preset>> CurrentIn(PresetShelf shelf)
         => from captured in Shown
-        from locks in Locked
-        select shelf.Current(captured, locks);
+           from locks in Locked
+           select shelf.Current(captured, locks);
 
     // --- [WRITES]
 
@@ -69,28 +69,28 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
 
     public IO<ValueDiff> Stepped(int steps)
         => from shelf in Shelf
-        from current in CurrentIn(shelf)
-        let listed = shelf.Listed
-        let at = current.Map(held => listed.TakeWhile(preset => preset != held).Count).IfNone(steps > 0 ? -1 : 0)
-        from diff in Some(listed).Filter(static rows => !rows.IsEmpty).Bind(rows => rows.At(Euclid.Modulus(at + steps, rows.Count)))
-            .Match(Some: Apply, None: static () => IO.pure(ValueDiff.Unchanged))
-        select diff;
+           from current in CurrentIn(shelf)
+           let listed = shelf.Listed
+           let at = current.Map(held => listed.TakeWhile(preset => preset != held).Count).IfNone(steps > 0 ? -1 : 0)
+           from diff in Some(listed).Filter(static rows => !rows.IsEmpty).Bind(rows => rows.At(Euclid.Modulus(at + steps, rows.Count)))
+               .Match(Some: Apply, None: static () => IO.pure(ValueDiff.Unchanged))
+           select diff;
 
     public IO<Preset> Save(PresetName name) => Added(name, Shown);
 
     public IO<Preset> Replace(Preset preset)
         => from file in IO.lift(preset.Saved)
-        from values in Shown
-        from written in Written(file, values, overwrite: true)
-        select preset with { Values = values };
+           from values in Shown
+           from written in Written(file, values, overwrite: true)
+           select preset with { Values = values };
 
     public IO<Preset> Rename(Preset preset, PresetName to)
         => from shelf in Shelf
-        from file in IO.lift(preset.Saved)
-        from free in IO.lift(Free(shelf.Find(to).Filter(other => other.File.ForAll(held => !string.Equals(held.FullName, file.FullName, StringComparison.Ordinal))), to))
-        let target = Named(to)
-        from moved in IO.lift(() => File.Move(file.FullName, target.FullName))
-        select preset with { Name = to, File = Some(target) };
+           from file in IO.lift(preset.Saved)
+           from free in IO.lift(Free(shelf.Find(to).Filter(other => other.File.ForAll(held => !string.Equals(held.FullName, file.FullName, StringComparison.Ordinal))), to))
+           let target = Named(to)
+           from moved in IO.lift(() => File.Move(file.FullName, target.FullName))
+           select preset with { Name = to, File = Some(target) };
 
     public static IO<Unit> Delete(Preset preset) => IO.lift(preset.Saved).Bind(static file => IO.lift(file.Delete));
 
@@ -102,11 +102,11 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
 
     private IO<Preset> Added(PresetName name, IO<ValueSet> read)
         => from shelf in Shelf
-        from free in IO.lift(Free(shelf.Find(name), name))
-        from values in read
-        let file = Named(name)
-        from written in Written(file, values, overwrite: false)
-        select new Preset(name, values) { File = Some(file) };
+           from free in IO.lift(Free(shelf.Find(name), name))
+           from values in read
+           let file = Named(name)
+           from written in Written(file, values, overwrite: false)
+           select new Preset(name, values) { File = Some(file) };
 
     private static Fin<Unit> Free(Option<Preset> held, PresetName name) => Fault.Unless(held.IsNone, RhinoReason.Taken, name);
 
@@ -121,11 +121,11 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
     private static IO<Map<PresetName, Preset>> Listed(DirectoryInfo folder)
         => from files in IO.lift(() => toSeq(folder.EnumerateFiles($"*{Extension}")).Strict())
             .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FileInfo>()))
-        from rows in IO.lift(Conversions.Unique(
-            files.Choose(static file => PresetName.Validated(Path.GetFileNameWithoutExtension(file.Name)).ToOption()
-                .Map(name => (Name: name, Preset: new Preset(name, Read(file)) { File = Some(file) }))).Strict(),
-            static row => row.Name))
-        select toMap(rows);
+           from rows in IO.lift(Conversions.Unique(
+               files.Choose(static file => PresetName.Validated(Path.GetFileNameWithoutExtension(file.Name)).ToOption()
+                   .Map(name => (Name: name, Preset: new Preset(name, Read(file)) { File = Some(file) }))).Strict(),
+               static row => row.Name))
+           select toMap(rows);
 
     private static Fin<ValueSet> Read(FileInfo file)
         => Try.lift(() => File.ReadAllText(file.FullName)).Run()

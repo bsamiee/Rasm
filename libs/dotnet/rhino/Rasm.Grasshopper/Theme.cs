@@ -67,22 +67,22 @@ public sealed record GrasshopperTheme(string Name) {
             from tinted in when(!(chapters.IsEmpty && Tabs.IsEmpty), Refreshed(tabs.Folder + rules.Name, Encoding.UTF8.GetBytes(rules.Rules.ToString()), File.ReadAllBytes,
                 IO.lift(() => Fault.Unless(rules.Store(tabs), RhinoReason.Declined, rules.Name)))).As()
             select unit).As()
-        let synced = IO.lift(() => SkinServer.IsCurrent(Name)).Bind(Active.Write)
-        from current in synced
-        from followed in GrasshopperPreferences.Setting(Settings.CanvasSkin).Changed(_ => synced)
-        select unit;
+           let synced = IO.lift(() => SkinServer.IsCurrent(Name)).Bind(Active.Write)
+           from current in synced
+           from followed in GrasshopperPreferences.Setting(Settings.CanvasSkin).Changed(_ => synced)
+           select unit;
 
     private static IO<Unit> Refreshed(string path, byte[] content, Func<string, byte[]> read, IO<Unit> write)
         => from recorded in IO.lift(() => Preference.Setting(SettingsNode.Current.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
-        from prior in recorded.Read
-        from present in IO.lift(() => Some(read(path))).Catch(
-            static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
-            static _ => IO.pure(Option<byte[]>.None))
-        let same = present.Exists(bytes => bytes.AsSpan().SequenceEqual(content))
-        let owned = same || present.ForAll(bytes => prior.Exists(stamp => string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), stamp, StringComparison.Ordinal)))
-        from written in when(owned && !same, write).As()
-        from stamped in when(owned, recorded.Write(Convert.ToHexString(SHA256.HashData(content)))).As()
-        select unit;
+           from prior in recorded.Read
+           from present in IO.lift(() => Some(read(path))).Catch(
+               static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
+               static _ => IO.pure(Option<byte[]>.None))
+           let same = present.Exists(bytes => bytes.AsSpan().SequenceEqual(content))
+           let owned = same || present.ForAll(bytes => prior.Exists(stamp => string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), stamp, StringComparison.Ordinal)))
+           from written in when(owned && !same, write).As()
+           from stamped in when(owned, recorded.Write(Convert.ToHexString(SHA256.HashData(content)))).As()
+           select unit;
 
     // --- [APPLICATION]
 
@@ -110,28 +110,28 @@ public sealed record GrasshopperTheme(string Name) {
 
     private IO<IO<Unit>> Apply
         => from installed in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
-        from document in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-        from restore in Preference.Swap([
-            GrasshopperPreferences.Setting(Settings.CanvasSkin).Swap(Name).Map(restore => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, restore).As())),
+           from document in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
+           from restore in Preference.Swap([
+               GrasshopperPreferences.Setting(Settings.CanvasSkin).Swap(Name).Map(restore => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, restore).As())),
             .. document.Bind(_ => Preview).Map(static preview => Preference.Property(
                     static () => ReferenceEquals(Defaults.UserDefault, Defaults.GrasshopperDefault) ? null : Defaults.UserDefault,
                     static guises => Defaults.UserDefault = guises)
                 .Swap(preview(Defaults.GrasshopperDefault))).ToSeq(),
             .. Overrides])
-        select restore;
+           select restore;
 
     // --- [SIGNALS]
 
     public static IO<Unit> Changed(Func<Skin, IO<Unit>> react)
         => from armed in IO.lift(static () => SkinServer.Lit)
-        from followed in Subscriptions.Merged([
-                Subscriptions.Inline<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Signal,
+           from followed in Subscriptions.Merged([
+                   Subscriptions.Inline<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Signal,
                 Subscriptions.Inline<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Signal,
                 GrasshopperPreferences.Changed(Settings.DarkMode),
                 GrasshopperPreferences.Changed(Settings.Animations),
                 .. Seq(Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript).Map(GrasshopperPreferences.Changed)])
-            .Attach(_ => IO.lift(static () => SkinServer.CurrentSkin).Bind(react))
-        select unit;
+               .Attach(_ => IO.lift(static () => SkinServer.CurrentSkin).Bind(react))
+           select unit;
 
     // --- [DERIVATION]
 

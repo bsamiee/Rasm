@@ -77,8 +77,8 @@ public abstract partial record NameLayout {
                         var (rest, width) when rest.Length < width => None,
                         var (rest, width) => Some((rest[width..], state.Slices.Add((field, rest[..width].TrimEnd(Pad))))),
                     }).As()
-            from last in fields.Last
-            select toHashMap(sliced.Slices.Add((last, sliced.Remaining)).Filter(static slice => slice.Value.Length > 0));
+               from last in fields.Last
+               select toHashMap(sliced.Slices.Add((last, sliced.Remaining)).Filter(static slice => slice.Value.Length > 0));
     }
 }
 
@@ -173,9 +173,9 @@ public sealed partial class StandardName : IComparable<StandardName> {
 
     public static Fin<StandardName> From(NamingStandard standard, string text)
         => from fields in standard.Layout.Split(standard.Fields, text).ToFin(Fault.Of(DraftingReason.NameBroken, text))
-        from name in Validated(standard, fields)
-        from canonical in Fault.Unless(string.Equals(name.Text, text, StringComparison.Ordinal), DraftingReason.NameBroken, text)
-        select name;
+           from name in Validated(standard, fields)
+           from canonical in Fault.Unless(string.Equals(name.Text, text, StringComparison.Ordinal), DraftingReason.NameBroken, text)
+           select name;
 
     public static Fin<Seq<(TSheet Sheet, StandardName Number)>> Renumber<TSheet>(Seq<(TSheet Sheet, StandardName Number)> ordered, Seq<StandardName> others) {
         Seq<(TSheet Sheet, StandardName Number, (NamingStandard Standard, HashMap<NameField, string> Fields) Series, Option<(NameField Field, string Text, int Value)> Sequence)> rows =
@@ -193,9 +193,9 @@ public sealed partial class StandardName : IComparable<StandardName> {
 
     public static Seq<(TSheet Sheet, int Ordinal, int Count)> Positions<TSheet>(Seq<(TSheet Sheet, StandardName Number)> sheets)
         => toSeq(from series in sheets.OrderBy(static entry => entry.Number).GroupBy(static entry => entry.Number.Series)
-              let count = series.Count()
-              from item in series.Index()
-              select (item.Item.Sheet, item.Index + 1, count));
+                 let count = series.Count()
+                 from item in series.Index()
+                 select (item.Item.Sheet, item.Index + 1, count));
 
     public int CompareTo(StandardName? other)
         => other is null ? 1
@@ -231,7 +231,7 @@ public sealed partial class StandardName : IComparable<StandardName> {
 
     private Option<(NameField Field, string Text, int Value)> Sequence
         => from nameField in Standard.Fields.Find(static nameField => nameField.Role == FieldRole.Sequence)
-        from text in Fields.Find(nameField)
-        from value in nameField.Role.Rank(text)
-        select (nameField, text, value);
+           from text in Fields.Find(nameField)
+           from value in nameField.Role.Rank(text)
+           select (nameField, text, value);
 }

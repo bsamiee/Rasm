@@ -82,8 +82,8 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     public IO<ValueHistory> History
         => from histories in Scope.Histories
-        from held in histories.ValueIO
-        select held.Find(Id).IfNone(ValueHistory.Initial);
+           from held in histories.ValueIO
+           select held.Find(Id).IfNone(ValueHistory.Initial);
 
     // --- [WRITES]
 
@@ -91,13 +91,13 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     public IO<ValueDiff> Commit(ValueDiff diff)
         => from at in IO.lift(Clock.GetCurrentInstant)
-        from recorded in Updated(history => history.Committed(diff, at, Limits))
-        select diff;
+           from recorded in Updated(history => history.Committed(diff, at, Limits))
+           select diff;
 
     public IO<Unit> Clear
         => from histories in Scope.Histories
-        from cleared in histories.SwapIO(held => held.Remove(Id))
-        select unit;
+           from cleared in histories.SwapIO(held => held.Remove(Id))
+           select unit;
 
     private IO<ValueDiff> Written(ValueSet target, HashSet<EntryKey> locks)
         => Scope.Switch(
@@ -115,8 +115,8 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     private IO<Unit> Updated(Func<ValueHistory, ValueHistory> step)
         => from histories in Scope.Histories
-        from swapped in histories.SwapIO(held => held.AddOrUpdate(Id, step(held.Find(Id).IfNone(ValueHistory.Initial))))
-        select unit;
+           from swapped in histories.SwapIO(held => held.AddOrUpdate(Id, step(held.Find(Id).IfNone(ValueHistory.Initial))))
+           select unit;
 
     // --- [STEPS]
 
@@ -132,9 +132,9 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     public IO<ValueDiff> Restore(long serial)
         => from history in History
-        from target in IO.lift(Conversions.Required(history.Toward(serial)))
-        from diff in Commit(target, [])
-        select diff;
+           from target in IO.lift(Conversions.Required(history.Toward(serial)))
+           from diff in Commit(target, [])
+           select diff;
 
     public IO<ValueDiff> Revert(EntryKey key)
         => Taken(

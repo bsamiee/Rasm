@@ -34,11 +34,11 @@ public sealed record NamedPosition(Guid Id, string Name, Seq<(Guid ObjectId, Tra
 
     private static IO<NamedWrite> Held(RhinoDoc doc)
         => from members in IO.lift(() => toHashSet(Conversions.Rows(doc.NamedPositions.Ids).Bind(id => Conversions.Rows(doc.NamedPositions.ObjectIds(id)))))
-        from held in Some(members).Filter(static set => !set.IsEmpty)
-            .Traverse(set => Products.Accepted(() => doc.NamedPositions.Save(Guid.NewGuid().ToString(), set) switch { var saved => (saved != Guid.Empty, saved) })).As()
-        select new NamedWrite(
-            held.Traverse(id => Products.Accepted(() => doc.NamedPositions.Restore(id))).As().Map(static _ => unit),
-            held.Traverse(id => Products.Accepted(() => doc.NamedPositions.Delete(id))).As().Map(static _ => unit));
+           from held in Some(members).Filter(static set => !set.IsEmpty)
+               .Traverse(set => Products.Accepted(() => doc.NamedPositions.Save(Guid.NewGuid().ToString(), set) switch { var saved => (saved != Guid.Empty, saved) })).As()
+           select new NamedWrite(
+               held.Traverse(id => Products.Accepted(() => doc.NamedPositions.Restore(id))).As().Map(static _ => unit),
+               held.Traverse(id => Products.Accepted(() => doc.NamedPositions.Delete(id))).As().Map(static _ => unit));
 
     // --- [HOSTS]
 
@@ -58,8 +58,8 @@ public sealed record NamedPosition(Guid Id, string Name, Seq<(Guid ObjectId, Tra
 public sealed record NamedPositionState(StateName Name, ObjectTarget Objects) : NamedState(NamedPosition.Table, Name) {
     internal override IO<NamedWrite> Save(RhinoDoc doc)
         => from objects in Objects.Objects(doc)
-        from saved in IO.lift(NamedPosition.Saved(doc.NamedPositions, Name, toHashSet(objects.Map(static found => found.Id))))
-        select NamedWrite.Undoable;
+           from saved in IO.lift(NamedPosition.Saved(doc.NamedPositions, Name, toHashSet(objects.Map(static found => found.Id))))
+           select NamedWrite.Undoable;
 }
 
 public sealed record NamedPositionRestore(StateName Name) : NamedRestore(NamedPosition.Table, Name) {

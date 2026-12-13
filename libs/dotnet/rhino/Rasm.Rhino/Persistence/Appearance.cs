@@ -325,9 +325,9 @@ public static class Appearance {
 
     public static IO<int> HistoryBand(RhinoDoc doc, Option<int> promptRow, int stack)
         => from settings in IO.lift(AppearanceSettings.GetCurrentState)
-        from pitch in (from font in use(() => new Font(settings.CommandPromptFontName, settings.CommandPromptFontSize / 10f)) select (int)font.LineHeight).Bracket()
-        from sites in Products.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
-        from chrome in Products.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
-        let addend = promptRow.Match(Some: static at => at + 1, None: static () => 0)
-        select ((stack - chrome - addend) / pitch * pitch) + addend;
+           from pitch in (from font in use(() => new Font(settings.CommandPromptFontName, settings.CommandPromptFontSize / 10f)) select (int)font.LineHeight).Bracket()
+           from sites in Products.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
+           from chrome in Products.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
+           let addend = promptRow.Match(Some: static at => at + 1, None: static () => 0)
+           select ((stack - chrome - addend) / pitch * pitch) + addend;
 }

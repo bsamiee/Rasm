@@ -37,7 +37,10 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool where T : unm
     public ReadOnlySpan<T> Rows => _rows.WrittenSpan;
 
     public uint Add(T row) {
-        Reserve(1)[0] = row;
+        Span<T> slot = _rows.GetSpan(1)[..1];
+        slot.Clear();
+        slot[0] = row;
+        _rows.Advance(1);
         return (uint)_rows.WrittenCount - 1u;
     }
 
@@ -59,15 +62,20 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool where T : unm
         return range;
     }
 
+    public void Add<TState>(int count, TState state, Action<TState, Span<T>> write) {
+        Span<T> target = _rows.GetSpan(count)[..count];
+        target.Clear();
+        write(state, target);
+        _rows.Advance(count);
+    }
+
     private static readonly EqualityComparer<T> s_bytes = EqualityComparer<T>.Create(static (left, right) => Equal(in left, in right));
 
     public uint Interned(T row) => Rows.IndexOf(row, s_bytes) is >= 0 and var found ? (uint)found : Add(row);
 
-    public Span<T> Reserve(int count) {
-        Span<T> reserved = _rows.GetSpan(count)[..count];
-        reserved.Clear();
+    public void Reserve(int count) {
+        _rows.GetSpan(count)[..count].Clear();
         _rows.Advance(count);
-        return reserved;
     }
 
     // --- [LIFECYCLE]
@@ -304,7 +312,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
 
     private rasm_rhino_cell Lay(PanelField.Drawn drawn, WidgetStyleSheet chain, WidgetStyleSheet over) {
         uint component = Declared(s_cell);
-        _ = Values.Reserve(s_cell.Components.Count);
+        Values.Reserve(s_cell.Components.Count);
         Property<(double First, double Second)> size = new(s_cell, component, "");
         Widget cell = drawn.Of(new CellSize(size[0], size[1]));
         uint first = (uint)_lowering.Parts.Count;

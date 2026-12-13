@@ -49,15 +49,15 @@ public static class Bakes {
     public static IO<Seq<Guid>> Reconcile(
         File3dm target, string process, Guid id, ITree desired, StashOverwriteMode expired, UserPattern user = default, MetaPattern meta = default, Option<ObjectAttributes> attributes = default)
         => from layers in IO.lift(() => BakeContext.EnsureLayers(desired, target, attributes.ValueUnsafe(), user, meta))
-        from context in IO.lift(() => new BakeContext(process, id, target, attributes.ValueUnsafe(), user, meta))
-        from ids in IO.lift(Written(context, desired, expired, new Store(
-            toSeq(BakeContext.FindBakedObjects(target, BakeDataState.Valid | BakeDataState.Expired)).Map(static found => new Baked(found.key, BakeKey.HarvestFromObject(found.obj, out _), found.obj.Id)).Strict(),
-            target.AllGroups.AddGroup,
-            found => Optional(target.Objects.FindId(found)).Map(static held => held.Attributes),
-            target.Objects.Delete,
-            (part, prior) => prior.Traverse(held => Fault.Unless(target.Objects.Delete(held), RhinoReason.Declined, part.Key)).As().Bind(_ => Added(part, target.Objects.Add(part.Geometry, part.Attributes))),
-            (key, written) => key.AssignToObject(target.Objects.FindId(written)))))
-        select ids;
+           from context in IO.lift(() => new BakeContext(process, id, target, attributes.ValueUnsafe(), user, meta))
+           from ids in IO.lift(Written(context, desired, expired, new Store(
+               toSeq(BakeContext.FindBakedObjects(target, BakeDataState.Valid | BakeDataState.Expired)).Map(static found => new Baked(found.key, BakeKey.HarvestFromObject(found.obj, out _), found.obj.Id)).Strict(),
+               target.AllGroups.AddGroup,
+               found => Optional(target.Objects.FindId(found)).Map(static held => held.Attributes),
+               target.Objects.Delete,
+               (part, prior) => prior.Traverse(held => Fault.Unless(target.Objects.Delete(held), RhinoReason.Declined, part.Key)).As().Bind(_ => Added(part, target.Objects.Add(part.Geometry, part.Attributes))),
+               (key, written) => key.AssignToObject(target.Objects.FindId(written)))))
+           select ids;
 
     private static Fin<Guid> Added(Part part, Guid id) => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Declined, part.Key));
 

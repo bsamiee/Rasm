@@ -311,9 +311,9 @@ struct Shot: Sendable {
             return switch fallback.first {
             case nil: throw error
             case .some:
-                try await WindowServerError.catching(as: { (failure: WindowServerError) in failure.reason == .cancelled ? .cancelled : .attempts([error, failure]) }) {
-                    () async throws(WindowServerError) in try await capture(fallback, in: region, density: density)
-                }
+                try await WindowServerError.catching(
+                    as: { (failure: WindowServerError) in failure.reason == .cancelled ? .cancelled : .attempts([error, failure]) },
+                    { () async throws(WindowServerError) in try await capture(fallback, in: region, density: density) })
             }
         }
     }
@@ -559,9 +559,9 @@ package struct CaptureService: Sendable {
                 switch (await Result { () async throws(WindowServerError) in try await source.screenCaptureKit([windowID] + children, region, shot) }, method) {
                 case (.success(let screenshot), _): (screenshot.image, screenshot.bounds, children)
                 case (.failure(let error), .automatic) where !Task.isCancelled && ignoreShadows && dynamicRange == .sdr && error.reason.canRetryBackingStore:
-                    try WindowServerError.catching(as: { (fallback: WindowServerError) in .attempts([error, fallback]) }) { () throws(WindowServerError) in
-                        try backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot)
-                    }
+                    try WindowServerError.catching(
+                        as: { (fallback: WindowServerError) in .attempts([error, fallback]) },
+                        { () throws(WindowServerError) in try backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot) })
                 case (.failure, _) where Task.isCancelled: throw .init(.cancelled)
                 case (.failure(let error), _): throw error
                 }

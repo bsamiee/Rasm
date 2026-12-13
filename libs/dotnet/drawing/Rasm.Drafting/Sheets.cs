@@ -174,11 +174,11 @@ public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, Draftin
         Seq<Length> divisions, (Length Near, Length Far) span, Length edge, Length letter, Func<int, string> label, Func<Length, Length, (Length X, Length Y)> at,
         Seq<(Length Inner, Length Outer, bool Zoned, Option<Length> Reach)> bands)
         => (from band in bands
-         where band.Zoned
-         from mark in divisions.Map(division => (FrameMark)new FrameMark.Stroke(LineWeight.Wide, [at(division, band.Inner), at(division, band.Outer)]))
-             + span.Near.Cons(divisions).Zip(divisions.Add(span.Far)).Map((zone, index) =>
-                 (FrameMark)new FrameMark.Label(label(index), at((zone.First + zone.Second) / 2, (band.Inner + band.Outer) / 2), letter))
-         select mark)
+            where band.Zoned
+            from mark in divisions.Map(division => (FrameMark)new FrameMark.Stroke(LineWeight.Wide, [at(division, band.Inner), at(division, band.Outer)]))
+                + span.Near.Cons(divisions).Zip(divisions.Add(span.Far)).Map((zone, index) =>
+                    (FrameMark)new FrameMark.Label(label(index), at((zone.First + zone.Second) / 2, (band.Inner + band.Outer) / 2), letter))
+            select mark)
         + (from band in bands
            from inward in band.Reach.ToSeq()
            select (FrameMark)new FrameMark.Stroke(LineWeight.ExtraWide, [at(edge / 2, band.Outer), at(edge / 2, band.Inner < band.Outer ? band.Inner - inward : band.Inner + inward)]));

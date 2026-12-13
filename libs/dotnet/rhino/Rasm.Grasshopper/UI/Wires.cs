@@ -116,8 +116,8 @@ public static class Wires {
         => from free in IO.lift(static () => Fault.Unless(WireShape.ShapeType is null, RhinoReason.Taken, WireShape.ShapeType))
            from routed in use(IO.lift(static () => WireShape.ShapeType = typeof(RoutedWire<TRoute>)), static held =>
                when(IO.lift(() => WireShape.ShapeType == held), IO.lift(static () => { WireShape.ShapeType = null; })).As() >> s_redrawn)
-        from redrawn in s_redrawn
-        select unit;
+           from redrawn in s_redrawn
+           select unit;
 
     // --- [HIGHLIGHTS]
 

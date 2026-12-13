@@ -43,7 +43,7 @@ const noAliasedBinding = Rule.make(import.meta.url, {
             const isRenamed = local.type === 'Identifier' && local.name !== name && isBindable(name) && (!VALUE.test(local.name) || VALUE.test(name));
             const variable = isRenamed ? Scopes.lookup(scope, local.name) : undefined;
             const reads = Scopes.reads(variable);
-            const isOmitted = variable !== undefined && reads.length === 0 && node.parent.properties.at(-1)?.type === 'RestElement';
+            const isOmitted = variable?.references.every((reference) => !reference.isRead()) === true && node.parent.properties.at(-1)?.type === 'RestElement';
             return isRenamed && !isOmitted && !Scopes.binds(scope, name) && !scope.through.some(({ identifier }) => identifier.name === name) && reads.every((reader) => !Scopes.binds(sourceCode.getScope(reader), name)) ? aliased(node, name, local.name) : [];
         },
         'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="Identifier"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.IdentifierReference }, { sourceCode }) => {

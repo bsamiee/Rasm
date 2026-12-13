@@ -15,7 +15,7 @@ Raster handed over through an encoded image, copy the pixels.
 
 ## [02]-[REFUSES]
 
-Pixels pass between SkiaSharp, Eto, and System.Drawing rasters by pixel copy (`SKImage.FromPixelCopy`, `ReadPixels`, `Bitmap.Lock`), never through an image the same code encodes and decodes.
+Copy pixels between rasters when decoding data from a local encode. Stream writes must reach the decoder on the same stream.
 
 ## [03]-[MESSAGE]
 

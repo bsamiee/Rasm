@@ -109,7 +109,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 
     private uint Property(string caption, Measure measure, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set) {
         uint first = declared(measure);
-        read(state, values.Reserve(measure.Components.Count));
+        values.Add(measure.Components.Count, state, read);
         _properties.Add((caption, measure, (int)first, read, set));
         return first;
     }
@@ -459,7 +459,7 @@ internal sealed unsafe class WidgetPeer<T>(
                 if (!Showing(at))
                     return rasm_rhino_status.declined;
                 at.List.Values.Clear();
-                values.AsSpan().CopyTo(at.List.Values.Reserve(values.Length));
+                at.List.Values.Add(values.AsSpan());
                 atomic(() => _peer.Value = _peer.Value with { Shown = Some(updated) });
             }
 

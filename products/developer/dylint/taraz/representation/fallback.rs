@@ -10,7 +10,7 @@ use rustc_hir::{BinOpKind, Expr, ExprKind, Mutability, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, Ty, TyCtxt};
-use rustc_span::{Span, STDLIB_STABLE_CRATES};
+use rustc_span::{STDLIB_STABLE_CRATES, Span};
 
 use crate::{emit, expanded_externally, impl_owner, is_text, paths, pointee, resolve};
 
@@ -89,8 +89,7 @@ fn tested<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, held: Ty<'tcx>) 
         }
         ExprKind::Binary(operator, ..) if matches!(operator.node, BinOpKind::And | BinOpKind::Or) => held.is_bool(),
         ExprKind::If(..) | ExprKind::Unary(UnOp::Not, _) => held.is_bool(),
-        ExprKind::MethodCall(segment, receiver, [], _)
-            if receiver.hir_id == used.hir_id && segment.ident.name == sym::is_empty =>
+        ExprKind::MethodCall(segment, receiver, [], _) if receiver.hir_id == used.hir_id && segment.ident.name == sym::is_empty =>
             fn_def_id(cx, outer).and_then(|callee| impl_owner(cx.tcx, callee)).is_some_and(Ty::is_slice),
         ExprKind::Match(scrutinee, arms, _) if scrutinee.hir_id == used.hir_id => {
             let constants = ConstEvalCtxt::new(cx);

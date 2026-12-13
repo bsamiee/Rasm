@@ -28,9 +28,9 @@ internal abstract partial record Gesture {
 
         internal Option<Figure.Region> Enclosed(PlotFrame frame)
             => from start in frame.At(From)
-            from end in frame.At(At)
-            where Dragged.IsSome
-            select new Figure.Region { First = Spanned(frame.Plane, PhysicalAxis.Horizontal, start, end), Second = Spanned(frame.Plane, PhysicalAxis.Vertical, start, end) };
+               from end in frame.At(At)
+               where Dragged.IsSome
+               select new Figure.Region { First = Spanned(frame.Plane, PhysicalAxis.Horizontal, start, end), Second = Spanned(frame.Plane, PhysicalAxis.Vertical, start, end) };
 
         private static Option<AxisRange> Spanned(PlotPlane plane, PhysicalAxis along, Vector2 start, Vector2 end)
             => plane.Dimension(along).Bind(_ => AxisRange.Validated(along.Of(start), along.Of(end)).ToOption());
@@ -122,9 +122,9 @@ internal sealed record HoverState(Scene Scene, LayoutNode Layout, Seq<Seq<Key>> 
 
     internal Option<Vector2> Plotted
         => from pointer in Pointer
-        where Hover.Exists(path => path.StartsWith(Layout.Path))
-        from bounds in Scene.Frame(Layout.Path)
-        from frame in Layout.Plotted(bounds.Location)
-        from at in frame.At(pointer)
-        select at;
+           where Hover.Exists(path => path.StartsWith(Layout.Path))
+           from bounds in Scene.Frame(Layout.Path)
+           from frame in Layout.Plotted(bounds.Location)
+           from at in frame.At(pointer)
+           select at;
 }

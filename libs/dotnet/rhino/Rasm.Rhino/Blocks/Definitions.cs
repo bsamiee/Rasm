@@ -45,19 +45,19 @@ public static class Definitions {
 
         public IO<UInt128> Key()
             => from members in IO.lift(() => Conversions.Rows(definition.GetObjects()).Map(static member => member.Geometry).Strict())
-            from archive in IO.lift(() => definition.IsLinkedType ? ContentHash.CreateFromFile(definition.SourceArchive).Sha1ContentHash : [])
-            let metadata = DefinitionMetadata.Of(definition)
-            select ContentKeys.Of<InstanceDefinition>(stream => stream
-                .Text(metadata.Name)
-                .Rows(metadata.Description.ToSeq(), static (row, text) => row.Text(text))
-                .Rows(metadata.Url.ToSeq(), static (row, text) => row.Text(text))
-                .Rows(metadata.UrlDescription.ToSeq(), static (row, text) => row.Text(text))
-                .Integer((int)definition.UpdateType)
-                .Integer((int)definition.LayerStyle)
-                .Integer(Convert.ToInt32(definition.SkipNestedLinkedDefinitions))
-                .Integer((int)definition.UnitSystem)
-                .Integer(members.Fold(0u, static (remainder, member) => member.DataCRC(remainder)))
-                .Bytes(archive));
+               from archive in IO.lift(() => definition.IsLinkedType ? ContentHash.CreateFromFile(definition.SourceArchive).Sha1ContentHash : [])
+               let metadata = DefinitionMetadata.Of(definition)
+               select ContentKeys.Of<InstanceDefinition>(stream => stream
+                   .Text(metadata.Name)
+                   .Rows(metadata.Description.ToSeq(), static (row, text) => row.Text(text))
+                   .Rows(metadata.Url.ToSeq(), static (row, text) => row.Text(text))
+                   .Rows(metadata.UrlDescription.ToSeq(), static (row, text) => row.Text(text))
+                   .Integer((int)definition.UpdateType)
+                   .Integer((int)definition.LayerStyle)
+                   .Integer(Convert.ToInt32(definition.SkipNestedLinkedDefinitions))
+                   .Integer((int)definition.UnitSystem)
+                   .Integer(members.Fold(0u, static (remainder, member) => member.DataCRC(remainder)))
+                   .Bytes(archive));
 
         // --- [PREVIEW]
 

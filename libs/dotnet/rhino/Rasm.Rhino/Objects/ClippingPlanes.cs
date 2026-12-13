@@ -13,9 +13,9 @@ public static class ClippingPlanes {
 
     public static IO<Guid> Add(RhinoDoc doc, Plane plane, Seq<Step<ClippingPlaneSurface>> steps, Option<ObjectAttributes> attributes, Option<HistoryRecord> history)
         => (from surface in use(() => new ClippingPlaneSurface(plane))
-         from staged in Edits.Apply(Stage.InPlace<ClippingPlaneSurface>(), surface, steps)
-         from id in Products.Accepted(() => doc.Objects.AddClippingPlaneSurface(staged, attributes.ValueUnsafe(), history.ValueUnsafe(), reference: false) switch { var added => (added != Guid.Empty, added) })
-         select id).Bracket();
+            from staged in Edits.Apply(Stage.InPlace<ClippingPlaneSurface>(), surface, steps)
+            from id in Products.Accepted(() => doc.Objects.AddClippingPlaneSurface(staged, attributes.ValueUnsafe(), history.ValueUnsafe(), reference: false) switch { var added => (added != Guid.Empty, added) })
+            select id).Bracket();
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, Seq<ClippingPlaneObject> planes, Func<ClippingPlaneObject, Seq<Step<ClippingPlaneSurface>>> steps)
         => planes.Map((plane, index) =>

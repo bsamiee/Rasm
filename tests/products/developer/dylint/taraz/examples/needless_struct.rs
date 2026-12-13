@@ -1,3 +1,4 @@
+use core::any::TypeId;
 use core::fmt;
 use core::hint::black_box;
 
@@ -16,6 +17,10 @@ struct Label {
 
 struct Secret {
     text: String,
+}
+
+struct Registration {
+    index: i128,
 }
 
 struct Point {
@@ -89,6 +94,11 @@ fn label(text: &str) -> usize {
     text.len()
 }
 
+fn registered(index: i128) -> i128 {
+    let Registration { index } = Registration { index };
+    index
+}
+
 fn secret(text: &str) {
     let hidden = Secret { text: text.to_owned() };
     black_box(format!("{hidden:?}"));
@@ -143,5 +153,6 @@ fn main() {
     black_box(&(interval(1, 2), label("a"), point(3, 4), Measured { width: 5, height: 6 }.area(), copied(7, 8), settings(11), header(12, 13), pair(14, 15), flagged(true, 18)));
     black_box(format!("{:?}", Interval { start: 16, end: 17 }));
     black_box(&(span("a", 2), bounds(3, 4)));
+    black_box((registered(23), TypeId::of::<Registration>()));
     secret("private");
 }

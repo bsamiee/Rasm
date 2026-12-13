@@ -200,6 +200,6 @@ Each smell names its rebuild:
 |  [13]   | One case tested across many members (`kind == .archive`)        | `traits` column or closure field per case                              |
 |  [14]   | Protocol per closure, wrapper restating a value's fields        | Struct of closures, `@dynamicMemberLookup` over a key path             |
 |  [15]   | Error case holding a `String` message or subject                | Case holding the source error or domain value, text from a `switch`    |
-|  [16]   | `withUnsafeBytes(of:)` or `withUnsafePointer(to:)` on one value | `RawSpan(bytesOf:)`, `Span(ofOne:)`                                    |
+|  [16]   | Unsafe borrow for a Swift consumer                            | Swift 6.5 `Span(ofOne:)`, `RawSpan(bytesOf:)` for `ConvertibleToBytes`  |
 |  [17]   | `Dictionary(uniqueKeysWithValues: dict.map { ... })`            | `mapKeyedValues`                                                       |
 |  [18]   | One attribute repeated on each declaration of a file            | `default @MainActor`, `default @available(...)` at file scope          |

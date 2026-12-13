@@ -43,9 +43,9 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
 
     private Fin<IMTLRenderPipelineState> CreatePipeline(PresentTarget target)
         => from vertex in _functions.Function(typeof(ViewportPresenter).Assembly, "present_vertex")
-        from fragment in _functions.Function(typeof(ViewportPresenter).Assembly, "present_fragment")
-        from state in BuildPipeline(vertex, fragment, target)
-        select state;
+           from fragment in _functions.Function(typeof(ViewportPresenter).Assembly, "present_fragment")
+           from state in BuildPipeline(vertex, fragment, target)
+           select state;
 
     private Fin<IMTLRenderPipelineState> BuildPipeline(IMTLFunction vertex, IMTLFunction fragment, PresentTarget target) {
         using IMTLFunction ownedVertex = vertex;

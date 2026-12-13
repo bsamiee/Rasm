@@ -74,13 +74,13 @@ internal static class Painter {
 
     private static void Fragment(SKCanvas canvas, Pass pass, Seq<Key> plot, LayoutNode fragment)
         => (from layout in pass.Mount.Scene.Index.Find(plot)
-         from place in pass.Mount.Scene.Places.Find(plot)
-         select new PlacedNode(layout, place)).Iter(held => {
-             using SKAutoCanvasRestore restore = new(canvas);
-             canvas.Concat(held.Place.Transform);
-             canvas.ClipRect(held.Layout.View.Clips(fragment.View) ? SKRect.Intersect(held.Place.Clip, held.Frame) : held.Place.Clip, antialias: true);
-             DrawNode(canvas, pass, fragment, new Context(canvas.TotalMatrix, pass.Cache.Palettes) { Plot = held.Place.Plotted(held.Layout) }, held.Frame.Location + pass.Mount.Scene.Shift(held.Layout, fragment));
-         });
+            from place in pass.Mount.Scene.Places.Find(plot)
+            select new PlacedNode(layout, place)).Iter(held => {
+                using SKAutoCanvasRestore restore = new(canvas);
+                canvas.Concat(held.Place.Transform);
+                canvas.ClipRect(held.Layout.View.Clips(fragment.View) ? SKRect.Intersect(held.Place.Clip, held.Frame) : held.Place.Clip, antialias: true);
+                DrawNode(canvas, pass, fragment, new Context(canvas.TotalMatrix, pass.Cache.Palettes) { Plot = held.Place.Plotted(held.Layout) }, held.Frame.Location + pass.Mount.Scene.Shift(held.Layout, fragment));
+            });
 
     private static void Departed(SKCanvas canvas, Pass pass, ExitTransition left) {
         using SKAutoCanvasRestore restore = new(canvas);

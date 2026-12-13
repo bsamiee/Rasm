@@ -133,6 +133,10 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     private var trackingMenus: Set<NSMenu> = []
     @ObservationIgnored private var presentationTask: Task<Void, Never>?
 
+    private nonisolated func withMutation<Member>(keyPath: KeyPath<StatusItemSession, Member>, _ mutation: () -> Void) {
+        _$observationRegistrar.withMutation(of: self, keyPath: keyPath, mutation)
+    }
+
     /// A toggling button opens and closes the panel on successive activations. Otherwise AppKit tracks it as an expanded menu-bar interface.
     public init<MenuContent: View>(
         autosaveName: String, length: CGFloat = NSStatusItem.variableLength, profile: PanelProfile = .popover, togglesOnClick: Bool = false, theme: Theme = .system, overlays: OverlayController? = nil,

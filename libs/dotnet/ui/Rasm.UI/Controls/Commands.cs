@@ -175,9 +175,9 @@ public sealed record CommandHost<TGate, TInvoke>(
 
     private IO<HashSet<StyleState>> State(Option<TGate> enabled, Option<TGate> busy, Option<TGate> check)
         => from open in enabled.Traverse(Holds).As()
-        from working in busy.Traverse(Holds).As()
-        from mark in check.Traverse(Checked).As()
-        select toHashSet(Seq(open.Filter(static holds => !holds).Map(static _ => StyleState.Disabled), working.Filter(static holds => holds).Map(static _ => StyleState.Busy), mark.Bind(static held => held.State)).Somes());
+           from working in busy.Traverse(Holds).As()
+           from mark in check.Traverse(Checked).As()
+           select toHashSet(Seq(open.Filter(static holds => !holds).Map(static _ => StyleState.Disabled), working.Filter(static holds => holds).Map(static _ => StyleState.Busy), mark.Bind(static held => held.State)).Somes());
 
     private IO<Option<HashSet<StyleState>>> Split(Command<TGate, TInvoke>.Menu menu, HashSet<StyleState> state)
         => menu.Primary.Traverse(primary => State(primary.Enabled, primary.Busy, primary.Checked)).As()

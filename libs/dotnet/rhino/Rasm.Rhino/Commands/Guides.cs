@@ -233,20 +233,20 @@ public sealed class PointOption {
     private static unsafe IO<TResult> With<TResult>(
         string caption, double initial, Option<double> minimum, Option<double> maximum, rasm_rhino_number_format format, Func<PointOption, IO<double>, IO<TResult>> body)
         => from name in OptionType.Named(caption)
-        from value in IO.lift(() => {
-            double[] pinned = GC.AllocateArray<double>(1, pinned: true);
-            pinned[0] = initial;
-            return pinned;
-        })
-        from result in body(new PointOption(getter => Native.Call<int>(caption, (_, index) => {
-            fixed (double* held = value)
-            fixed (char* english = name.English, localized = name.Local) {
-                rasm_rhino_status status = NativeMethods.rasm_rhino_input_option_number((void*)Interop.NativeNonConstPointer(getter),
-                    (ushort*)english, (nuint)name.English.Length, (ushort*)localized, (nuint)name.Local.Length, held,
-                    Conversions.Unset(minimum), Conversions.Unset(maximum), format, index);
-                GC.KeepAlive(getter);
-                return status;
-            }
-        }).Map(unit)), IO.lift(() => value[0]).OnUiThread())
-        select result;
+           from value in IO.lift(() => {
+               double[] pinned = GC.AllocateArray<double>(1, pinned: true);
+               pinned[0] = initial;
+               return pinned;
+           })
+           from result in body(new PointOption(getter => Native.Call<int>(caption, (_, index) => {
+               fixed (double* held = value)
+               fixed (char* english = name.English, localized = name.Local) {
+                   rasm_rhino_status status = NativeMethods.rasm_rhino_input_option_number((void*)Interop.NativeNonConstPointer(getter),
+                       (ushort*)english, (nuint)name.English.Length, (ushort*)localized, (nuint)name.Local.Length, held,
+                       Conversions.Unset(minimum), Conversions.Unset(maximum), format, index);
+                   GC.KeepAlive(getter);
+                   return status;
+               }
+           }).Map(unit)), IO.lift(() => value[0]).OnUiThread())
+           select result;
 }

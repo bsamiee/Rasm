@@ -133,15 +133,15 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
         public override Seq<Tick> Ticks(float least)
             => (from step in Nice(least * MathF.Abs(Domain.Span))
-             let divisions = MathF.Round(step / float.Exp10(MathF.Floor(MathF.Log10(step))), MidpointRounding.ToEven) is 2f ? 4 : 5
-             let minor = step / divisions
-             where minor is > 0f and < float.PositiveInfinity
-             let low = Math.Ceiling(Domain.Low / (double)minor)
-             let high = Math.Floor(Domain.High / (double)minor)
-             where double.IsFinite(low) && double.IsFinite(high) && high >= low && Math.Abs(low) <= 1e15d && Math.Abs(high) <= 1e15d && high - low <= 1_000_000d
-             let first = (long)low
-             let count = (int)((long)high - first + 1L)
-             select toSeq(Range(0, count)).Map(offset => (first + offset) switch { var multiple => new Tick((float)(multiple * (double)minor), multiple % divisions is 0) })).IfNone([]);
+                let divisions = MathF.Round(step / float.Exp10(MathF.Floor(MathF.Log10(step))), MidpointRounding.ToEven) is 2f ? 4 : 5
+                let minor = step / divisions
+                where minor is > 0f and < float.PositiveInfinity
+                let low = Math.Ceiling(Domain.Low / (double)minor)
+                let high = Math.Floor(Domain.High / (double)minor)
+                where double.IsFinite(low) && double.IsFinite(high) && high >= low && Math.Abs(low) <= 1e15d && Math.Abs(high) <= 1e15d && high - low <= 1_000_000d
+                let first = (long)low
+                let count = (int)((long)high - first + 1L)
+                select toSeq(Range(0, count)).Map(offset => (first + offset) switch { var multiple => new Tick((float)(multiple * (double)minor), multiple % divisions is 0) })).IfNone([]);
 
         internal override float Snapped(float value, int steps, float least) => Rounded(value, steps, Nice(least * MathF.Abs(Domain.Span)));
 

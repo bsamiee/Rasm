@@ -140,15 +140,15 @@ public static class ObjectMorphs {
 
     internal static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace, rasm_rhino_morph_settings? settings)
         => (from valid in IO.lift(() => Fault.Unless(Enum.IsDefined(mode), RhinoReason.Invalid, mode))
-         from configured in IO.lift(() => settings ?? PointSpaceMorph.Settings(morph))
-         let placed = NativeAvailable && NativeGeometryMorph.CanBorrow(morph)
-             ? ApplyNative(doc, id, morph, mode, replace, configured)
-             : ApplyManaged(doc, id, morph, mode, replace, configured)
-         from edited in IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive)
-             .Bind(record => record
-                 ? Commits.Commit(doc, "Morph object", new RedrawPolicy.Silent(), placed).Map(static result => result.Value)
-                 : placed)
-         select edited).OnUiThread();
+            from configured in IO.lift(() => settings ?? PointSpaceMorph.Settings(morph))
+            let placed = NativeAvailable && NativeGeometryMorph.CanBorrow(morph)
+                ? ApplyNative(doc, id, morph, mode, replace, configured)
+                : ApplyManaged(doc, id, morph, mode, replace, configured)
+            from edited in IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive)
+                .Bind(record => record
+                    ? Commits.Commit(doc, "Morph object", new RedrawPolicy.Silent(), placed).Map(static result => result.Value)
+                    : placed)
+            select edited).OnUiThread();
 
     [SupportedOSPlatformGuard("macos")]
     private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
@@ -168,14 +168,14 @@ public static class ObjectMorphs {
 
     private static IO<Guid> ApplyManaged(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace, rasm_rhino_morph_settings settings)
         => from original in IO.lift(() => Editable(doc, id))
-        let serial = original.RuntimeSerialNumber
-        from result in mode is ObjectMorphMode.Rigid || original is InstanceObject
-            ? Rigid(original, morph, settings).Bind(transform => Write(doc, id, serial, current =>
-                Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, replace)), subject: id)))
-            : Deformed(original, morph, settings).Bind(valid => Write(doc, id, serial, current => replace
-                ? Fault.Unless(doc.Objects.Replace(id, valid, ignoreModes: false), RhinoReason.Declined, id).Map(_ => id)
-                : Conversions.Required(Conversions.Present(doc.Objects.Add(valid, current.Attributes)), subject: id))).Bracket()
-        select result;
+           let serial = original.RuntimeSerialNumber
+           from result in mode is ObjectMorphMode.Rigid || original is InstanceObject
+               ? Rigid(original, morph, settings).Bind(transform => Write(doc, id, serial, current =>
+                   Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, replace)), subject: id)))
+               : Deformed(original, morph, settings).Bind(valid => Write(doc, id, serial, current => replace
+                   ? Fault.Unless(doc.Objects.Replace(id, valid, ignoreModes: false), RhinoReason.Declined, id).Map(_ => id)
+                   : Conversions.Required(Conversions.Present(doc.Objects.Add(valid, current.Attributes)), subject: id))).Bracket()
+           select result;
 
     private static IO<Transform> Rigid(RhinoObject original, SpaceMorph morph, rasm_rhino_morph_settings settings)
         => IO.lift(() => {
@@ -193,15 +193,15 @@ public static class ObjectMorphs {
 
     private static IO<GeometryBase> Deformed(RhinoObject original, SpaceMorph morph, rasm_rhino_morph_settings settings)
         => from copy in use(Products.Of(original.DuplicateGeometry))
-        from staged in copy is Extrusion extrusion
-            ? from brep in use(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)))
-              from copied in IO.lift(() => UserData.Copy(extrusion, brep))
-              select brep
-            : IO.pure(copy)
-        let options = settings with { preserve_structure = settings.preserve_structure && copy is not Extrusion && staged is not Brep { Faces.Count: > 1 } }
-        from morphed in IO.lift(Fin<Unit> () => PointSpaceMorph.WithSettings(morph, options, configured => configured.Apply(() => configured.Morph(staged), original.Id)))
-        from valid in Products.Of(() => staged)
-        select valid;
+           from staged in copy is Extrusion extrusion
+               ? from brep in use(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)))
+                 from copied in IO.lift(() => UserData.Copy(extrusion, brep))
+                 select brep
+               : IO.pure(copy)
+           let options = settings with { preserve_structure = settings.preserve_structure && copy is not Extrusion && staged is not Brep { Faces.Count: > 1 } }
+           from morphed in IO.lift(Fin<Unit> () => PointSpaceMorph.WithSettings(morph, options, configured => configured.Apply(() => configured.Morph(staged), original.Id)))
+           from valid in Products.Of(() => staged)
+           select valid;
 
     private static IO<Guid> Write(RhinoDoc doc, Guid id, uint serial, Func<RhinoObject, Fin<Guid>> write)
         => IO.lift(env => {
@@ -211,7 +211,7 @@ public static class ObjectMorphs {
 
     private static Fin<RhinoObject> Editable(RhinoDoc doc, Guid id, Option<uint> serial = default)
         => from found in Conversions.Required(doc.Objects.FindId(id))
-        from same in Fault.Unless(serial.ForAll(prior => prior == found.RuntimeSerialNumber), RhinoReason.Mismatched, id)
-        from editable in Fault.Unless(!found.IsReference && !found.IsLocked && doc.Layers[found.Attributes.LayerIndex] is { IsLocked: false }, RhinoReason.Declined, id)
-        select found;
+           from same in Fault.Unless(serial.ForAll(prior => prior == found.RuntimeSerialNumber), RhinoReason.Mismatched, id)
+           from editable in Fault.Unless(!found.IsReference && !found.IsLocked && doc.Layers[found.Attributes.LayerIndex] is { IsLocked: false }, RhinoReason.Declined, id)
+           select found;
 }

@@ -195,16 +195,16 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
 
     private Option<View> Grip(Column<TRow> column, Func<Edit<Seq<Column<TRow>>>, IO<Unit>> arranged)
         => from width in Optional(column.Width as Sizing.Fixed)
-        from domain in AxisRange.Validated(width.Limits.Min, float.Min(width.Limits.Max, float.MaxValue)).ToOption()
-        let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(domain))
-        select new Handles<float>(width.Extent, Points.Scalar(plane, Lens.identity<float>()), Arranging<float>(arranged, extent => Changed(column.Key, held => held with { Width = new Sizing.Fixed(extent) { Limits = width.Limits } }))) {
-            Gearing = Some(1f),
-            Handle = (_, _) => new View.Pin(new Vector2(domain.Low, 0f), new View.Box().Grown) { Span = new Vector2(domain.Span, 1f) },
-        }.Drawn(plane, [new View.Box { Role = StyleRole.Grip }]) with {
-            Width = Sizing.Fit.Content,
-            Height = Sizing.Grow.Unit,
-            Align = new UnitPoint(Fraction.MaxValue, Fraction.Half),
-        };
+           from domain in AxisRange.Validated(width.Limits.Min, float.Min(width.Limits.Max, float.MaxValue)).ToOption()
+           let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(domain))
+           select new Handles<float>(width.Extent, Points.Scalar(plane, Lens.identity<float>()), Arranging<float>(arranged, extent => Changed(column.Key, held => held with { Width = new Sizing.Fixed(extent) { Limits = width.Limits } }))) {
+               Gearing = Some(1f),
+               Handle = (_, _) => new View.Pin(new Vector2(domain.Low, 0f), new View.Box().Grown) { Span = new Vector2(domain.Span, 1f) },
+           }.Drawn(plane, [new View.Box { Role = StyleRole.Grip }]) with {
+               Width = Sizing.Fit.Content,
+               Height = Sizing.Grow.Unit,
+               Align = new UnitPoint(Fraction.MaxValue, Fraction.Half),
+           };
 
     private View.Flex Menu
         => new(PhysicalAxis.Vertical, Columns.Map(column => (View)new View.Flex(PhysicalAxis.Horizontal,

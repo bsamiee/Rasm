@@ -4,7 +4,7 @@ Reports functions that match a fieldless local enum to constants whenever their 
 
 ## [01]-[REASON]
 
-Reading several facts for the same variant repeats the dispatch. A single match can return the facts together.
+Separate lookups for facts consumed together repeat dispatch. One match can return those facts together.
 
 ## [02]-[REWRITE]
 

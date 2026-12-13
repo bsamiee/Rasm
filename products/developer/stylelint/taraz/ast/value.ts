@@ -4,7 +4,7 @@ import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isFunctionN
 import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, isTokenWhitespace, type TokenIdent, tokenize, TokenType } from '@csstools/css-tokenizer';
 import { type CustomMedia, isCustomMedia, isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
-import { Array, Data, Filter, Option, Predicate, pipe, Record, Result } from 'effect';
+import { Array, Data, Filter, Number, Option, Predicate, pipe, Record, Result } from 'effect';
 import { type AtRule, Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 
@@ -31,14 +31,21 @@ const COLOR_KINDS = {
 class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly source: string; readonly nodes: readonly ComponentValue[] }> {
     // --- [PARSING]
 
-    static readonly #held = new WeakMap<Declaration | AtRule, Map<string, Value>>();
+    static readonly #held = new WeakMap<Declaration | AtRule, Value>();
 
     static parse(css: string): readonly ComponentValue[] {
         return parseListOfComponentValues(tokenize({ css }));
     }
 
     static parsed(node: Declaration | AtRule): Value {
-        return Value.#held.getOrInsertComputed(node, () => new Map()).getOrInsertComputed(Value.#source(node), (source) => new Value({ node, source, nodes: Value.parse(source) }));
+        const source = Value.#source(node);
+        const held = Value.#held.get(node);
+        return held?.source === source
+            ? held
+            : pipe(new Value({ node, source, nodes: Value.parse(source) }), (parsed) => {
+                  Value.#held.set(node, parsed);
+                  return parsed;
+              });
     }
 
     static of(node: Declaration | AtRule): readonly ComponentValue[] {
@@ -52,7 +59,11 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     // --- [TRAVERSAL]
 
     static collect<A>(nodes: readonly ComponentValue[], visit: (node: ComponentValue) => Visit<A>): readonly A[] {
-        return nodes.flatMap((node) => pipe(visit(node), ({ emit = [], recurse = true }) => [...emit, ...(recurse && (isFunctionNode(node) || isSimpleBlockNode(node)) ? Value.collect(node.value, visit) : [])]));
+        return nodes.flatMap((node) => {
+            const { emit, recurse = true } = visit(node);
+            const children = recurse && (isFunctionNode(node) || isSimpleBlockNode(node)) ? Value.collect(node.value, visit) : [];
+            return emit === undefined ? children : [...emit, ...children];
+        });
     }
 
     static match<A>(node: ComponentValue, { onOther, onFunction = onOther, onBlock = onOther, onToken = onOther }: { readonly onFunction?: (fn: FunctionNode) => A; readonly onBlock?: (block: SimpleBlockNode) => A; readonly onToken?: (token: TokenNode) => A; readonly onOther: () => A }): A {
@@ -236,19 +247,17 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     // --- [FIXES]
 
-    fix({ start, end }: ReturnType<typeof Value.span>, replacement: string): () => void {
-        return () =>
-            pipe(
-                Value.#source(this.node),
-                (current) => pipe(current.length - this.source.length, (shift) => `${current.slice(0, start + shift)}${replacement}${current.slice(end + shift)}`),
-                (next) => {
-                    this.node.assign(this.node instanceof Declaration ? { value: next } : { params: next });
-                },
-            );
-    }
+    readonly #shifts = new Map<number, number>();
 
-    static fix(node: Declaration | AtRule, span: ReturnType<typeof Value.span>, replacement: string): () => void {
-        return Value.parsed(node).fix(span, replacement);
+    fix(...edits: readonly (ReturnType<typeof Value.span> & { readonly text: string })[]): () => void {
+        return () => {
+            const next = edits.reduceRight((source, { start, end, text }) => {
+                const shift = Number.sumAll(this.#shifts.entries().filter(([offset]) => offset <= start).map(([, length]) => length));
+                return `${source.slice(0, start + shift)}${text}${source.slice(end + shift)}`;
+            }, Value.#source(this.node));
+            edits.forEach(({ start, end, text }) => this.#shifts.set(end, text.length - (end - start)));
+            this.node.assign(this.node instanceof Declaration ? { value: next } : { params: next });
+        };
     }
 }
 

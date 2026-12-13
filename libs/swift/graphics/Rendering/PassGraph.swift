@@ -225,7 +225,8 @@ struct RenderAttachments: Sendable {
     let usages: [PassResourceUsage]
 
     init(_ descriptor: MTL4RenderPassDescriptor, device: any MTLDevice, stages: MTLStages = .fragment) throws(RenderingError) {
-        try RenderingError.require(!stages.isEmpty && [.fragment, .tile].isSuperset(of: stages), .encoderStages([.fragment, .tile]))
+        let attachmentStages: MTLStages = [.fragment, .tile]
+        try RenderingError.require(!stages.isEmpty && attachmentStages.isSuperset(of: stages), .encoderStages(attachmentStages))
         let colors: [MTLRenderPassAttachmentDescriptor?] = (0..<maximumColorAttachmentCount).map { descriptor.colorAttachments[$0] }
         let formats = colors.map { $0?.texture?.pixelFormat ?? .invalid }
         colorFormats = formats.lastIndex { $0 != .invalid }.map { Array(formats[...$0]) } ?? []
@@ -250,7 +251,8 @@ struct RenderAttachments: Sendable {
                 let width = max(1, source.width >> attachment.level)
                 let height = max(1, source.height >> attachment.level)
                 try RenderingError.require((0...width).contains(descriptor.renderTargetWidth) && (0...height).contains(descriptor.renderTargetHeight), .region)
-                try RenderingError.require(source.storageMode != .memoryless || (attachment.loadAction != .load && (attachment.storeAction == .dontCare || attachment.storeAction == .multisampleResolve)), .storageMode(.private))
+                let preservesAttachment = attachment.loadAction == .load || (attachment.storeAction != .dontCare && attachment.storeAction != .multisampleResolve)
+                try RenderingError.require(source.storageMode != .memoryless || !preservesAttachment, .storageMode(.private))
                 switch (attachment.storeAction, attachment.resolveTexture) {
                 case (.multisampleResolve, let target?), (.storeAndMultisampleResolve, let target?):
                     let targetUse = try PassResourceUsage(

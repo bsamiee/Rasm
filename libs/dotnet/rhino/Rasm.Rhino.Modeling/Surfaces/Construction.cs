@@ -78,27 +78,27 @@ public static class SurfaceConstruction {
 
     public static IO<NurbsSurface> Hermite(HermiteGrid grid)
         => (from hermite in use(() => new HermiteSurface(grid.U.Values.Count, grid.V.Values.Count))
-         from filled in IO.lift(() => {
-             grid.U.Values.ForEach((parameter, index) => hermite.SetUParameterAt(index, parameter));
-             grid.V.Values.ForEach((parameter, index) => hermite.SetVParameterAt(index, parameter));
-             grid.Stations.ForEach((station, index) => {
-                 (int u, int v) = int.DivRem(index, grid.V.Values.Count);
-                 hermite.SetPointAt(u, v, station.Point);
-                 hermite.SetUTangentAt(u, v, station.UTangent);
-                 hermite.SetVTangentAt(u, v, station.VTangent);
-                 hermite.SetTwistAt(u, v, station.Twist);
-             });
-         })
-         from surface in Products.Of(hermite.ToNurbsSurface)
-         select surface).Bracket();
+            from filled in IO.lift(() => {
+                grid.U.Values.ForEach((parameter, index) => hermite.SetUParameterAt(index, parameter));
+                grid.V.Values.ForEach((parameter, index) => hermite.SetVParameterAt(index, parameter));
+                grid.Stations.ForEach((station, index) => {
+                    (int u, int v) = int.DivRem(index, grid.V.Values.Count);
+                    hermite.SetPointAt(u, v, station.Point);
+                    hermite.SetUTangentAt(u, v, station.UTangent);
+                    hermite.SetVTangentAt(u, v, station.VTangent);
+                    hermite.SetTwistAt(u, v, station.Twist);
+                });
+            })
+            from surface in Products.Of(hermite.ToNurbsSurface)
+            select surface).Bracket();
 
     // --- [REFITTING]
 
     public static IO<(NurbsSurface A, NurbsSurface B)> MakeCompatible(Surface a, Surface b)
         => from answered in Products.Accepted(() => (NurbsSurface.MakeCompatible(a, b, out NurbsSurface first, out NurbsSurface second), (First: first, Second: second)), nameof(NurbsSurface.MakeCompatible))
-        from first in Products.Of(() => answered.First, nameof(NurbsSurface.MakeCompatible))
-        from second in Products.Of(() => answered.Second, nameof(NurbsSurface.MakeCompatible))
-        select (first, second);
+           from first in Products.Of(() => answered.First, nameof(NurbsSurface.MakeCompatible))
+           from second in Products.Of(() => answered.Second, nameof(NurbsSurface.MakeCompatible))
+           select (first, second);
 
     // --- [REVOLUTION]
 

@@ -89,9 +89,9 @@ internal sealed class Decoded(Seq<(SKImage Image, Duration Shown)> frames) : IDi
 
     internal Option<SKImage> At(Duration now)
         => from last in _timeline.Last
-        let phase = last.End switch { { TotalNanoseconds: > 0d } period => period * (now / period % 1d), _ => Duration.Zero }
-        from shown in _timeline.Find(frame => frame.End > phase) | Some(last)
-        select shown.Image;
+           let phase = last.End switch { { TotalNanoseconds: > 0d } period => period * (now / period % 1d), _ => Duration.Zero }
+           from shown in _timeline.Find(frame => frame.End > phase) | Some(last)
+           select shown.Image;
 
     public void Dispose() => _timeline.Iter(static frame => frame.Image.Dispose());
 }

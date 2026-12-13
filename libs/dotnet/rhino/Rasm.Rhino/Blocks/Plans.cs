@@ -61,16 +61,16 @@ public static class Plans {
 
     private static IO<Seq<DefinitionEdit>> Planned(RhinoDoc doc, Seq<PlannedDefinition> planned, Prune prune)
         => from rows in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static row => !row.IsReference).Strict())
-        from steps in IO.lift(Rows.Plan(
-            rows, planned, static row => row.Name, static spec => spec.Metadata.Name, StringComparer.OrdinalIgnoreCase, prune,
-            Some<Func<RhinoDoc, InstanceDefinition, bool>>(static (document, row) => document.InstanceDefinitions.Purge(row.Index)), Some(Ordered)))
-        from nesting in DefinitionGraph.Read(doc)
-        from written in steps.Choose(step => step.Wanted.Map(spec => Written(doc, step, spec))).TraverseM(static edit => edit).As()
-        let placed = planned.Bind(static spec => spec.Nested).ToHashSet(StringComparer.OrdinalIgnoreCase)
-        let stale = toHashMap(steps.Choose(step => step is RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove && !placed.Contains(remove.Row.Name) ? Some((remove.Row.Id, remove)) : None))
-        let rewritten = prune == Prune.Purge ? HashSet<Guid>() : toHashSet(steps.Choose(static step => step.Wanted.Filter(static spec => spec is PlannedDefinition.Embedded).Bind(_ => step.Existing)).Map(static row => row.Id))
-        let removed = nesting.Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find).Map(remove => new DefinitionEdit(remove, Removed(doc, remove)))
-        select (written.Somes() + removed).Strict();
+           from steps in IO.lift(Rows.Plan(
+               rows, planned, static row => row.Name, static spec => spec.Metadata.Name, StringComparer.OrdinalIgnoreCase, prune,
+               Some<Func<RhinoDoc, InstanceDefinition, bool>>(static (document, row) => document.InstanceDefinitions.Purge(row.Index)), Some(Ordered)))
+           from nesting in DefinitionGraph.Read(doc)
+           from written in steps.Choose(step => step.Wanted.Map(spec => Written(doc, step, spec))).TraverseM(static edit => edit).As()
+           let placed = planned.Bind(static spec => spec.Nested).ToHashSet(StringComparer.OrdinalIgnoreCase)
+           let stale = toHashMap(steps.Choose(step => step is RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove && !placed.Contains(remove.Row.Name) ? Some((remove.Row.Id, remove)) : None))
+           let rewritten = prune == Prune.Purge ? HashSet<Guid>() : toHashSet(steps.Choose(static step => step.Wanted.Filter(static spec => spec is PlannedDefinition.Embedded).Bind(_ => step.Existing)).Map(static row => row.Id))
+           let removed = nesting.Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find).Map(remove => new DefinitionEdit(remove, Removed(doc, remove)))
+           select (written.Somes() + removed).Strict();
 
     // --- [ORDER]
 
@@ -95,11 +95,11 @@ public static class Plans {
 
     private static IO<Unit> Changed(RhinoDoc doc, InstanceDefinition live, PlannedDefinition planned, bool stored)
         => from written in unless(stored, Put(doc, Some(live), planned)).As()
-        from held in IO.lift(Conversions.Required(doc.InstanceDefinitions.Find(planned.Metadata.Name), subject: planned.Metadata.Name))
-        from metadata in IO.lift(() => DefinitionMetadata.Of(held))
-        from named in when(metadata != planned.Metadata, Products.Accepted(() => doc.InstanceDefinitions.Modify(
-            held, planned.Metadata.Name, Conversions.Unset(planned.Metadata.Description), Conversions.Unset(planned.Metadata.Url), Conversions.Unset(planned.Metadata.UrlDescription), quiet: true))).As()
-        select unit;
+           from held in IO.lift(Conversions.Required(doc.InstanceDefinitions.Find(planned.Metadata.Name), subject: planned.Metadata.Name))
+           from metadata in IO.lift(() => DefinitionMetadata.Of(held))
+           from named in when(metadata != planned.Metadata, Products.Accepted(() => doc.InstanceDefinitions.Modify(
+               held, planned.Metadata.Name, Conversions.Unset(planned.Metadata.Description), Conversions.Unset(planned.Metadata.Url), Conversions.Unset(planned.Metadata.UrlDescription), quiet: true))).As()
+           select unit;
 
     private static IO<Unit> Put(RhinoDoc doc, Option<InstanceDefinition> live, PlannedDefinition planned)
         => planned.Switch(
@@ -123,10 +123,10 @@ public static class Plans {
         => from index in IO.lift(() => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.CreateFromFile(
             linked.Path, linked.Metadata.Name, Conversions.Unset(linked.Metadata.Description), Conversions.Unset(linked.Metadata.Url), Conversions.Unset(linked.Metadata.UrlDescription),
             linked.UpdateType, linked.LayerStyle, conflict, linked.SkipNested)), subject: linked.Path))
-        from made in IO.lift(Conversions.Required(doc.InstanceDefinitions[index], subject: linked.Path))
-        from named in IO.lift(Fault.Unless(string.Equals(made.Name, linked.Metadata.Name, StringComparison.OrdinalIgnoreCase), RhinoReason.Taken, (linked.Path, made.Name)))
-        from relative in when(linked.Relative, Links.Relink(doc, made, linked.Path, linked.UpdateType, linked.LayerStyle, linked.Relative)).As()
-        select unit;
+           from made in IO.lift(Conversions.Required(doc.InstanceDefinitions[index], subject: linked.Path))
+           from named in IO.lift(Fault.Unless(string.Equals(made.Name, linked.Metadata.Name, StringComparison.OrdinalIgnoreCase), RhinoReason.Taken, (linked.Path, made.Name)))
+           from relative in when(linked.Relative, Links.Relink(doc, made, linked.Path, linked.UpdateType, linked.LayerStyle, linked.Relative)).As()
+           select unit;
 
     private static IO<Unit> Removed(RhinoDoc doc, RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove)
         => Products.Accepted(() => remove.Purge.Match(
@@ -169,8 +169,8 @@ public static class Plans {
 
     private static IO<(GeometryBase Geometry, ObjectAttributes Attributes)> Owned(RhinoDoc doc, PlannedMember member, int index)
         => from shape in IO.lift(() => Shaped(doc.InstanceDefinitions, member, index))
-        from geometry in shape
-        from defaults in use(doc.CreateDefaultAttributes)
-        from attributes in Edits.Apply(Stage.InPlace<ObjectAttributes>(), defaults, member.Attributes.Map(static edit => edit.Write))
-        select (geometry, attributes);
+           from geometry in shape
+           from defaults in use(doc.CreateDefaultAttributes)
+           from attributes in Edits.Apply(Stage.InPlace<ObjectAttributes>(), defaults, member.Attributes.Map(static edit => edit.Write))
+           select (geometry, attributes);
 }

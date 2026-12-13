@@ -44,10 +44,10 @@ public static class SolidTopology {
             picks: static (state, picks) => (
                 Accepted: Brep.ExtendBrepFacesToConnect(state.Face0, picks.Pick0, state.Face1, picks.Pick1, state.Tolerances.Absolute, state.Tolerances.Angle, out Brep extended0, out Brep extended1),
                 First: extended0, Second: extended1)))
-        from accepted in Products.Accepted(() => answered.Accepted)
-        from first in Products.Of(() => answered.First)
-        from second in Products.Of(() => answered.Second)
-        select (first, second);
+           from accepted in Products.Accepted(() => answered.Accepted)
+           from first in Products.Of(() => answered.First)
+           from second in Products.Of(() => answered.Second)
+           select (first, second);
 
     // --- [SPLITS]
 
@@ -101,7 +101,7 @@ public static class SolidTopology {
                     open.Curve, at.Direction, open.TrimDirection, Conversions.Unset(open.Depth.Map(static depth => depth.Depth)), Conversions.Unset(open.Depth.Map(static depth => depth.TrimDepth)),
                     open.BothSides, open.Depth.Exists(static depth => depth.TrimBothSides), at.Tolerance, at.SplitKinkyFaces, out Brep[] kept, out Brep[] cutAway),
                 (Kept: kept, CutAway: cutAway))))
-        from kept in Products.Many(() => cut.Kept, required: false)
-        from cutAway in Products.Many(() => cut.CutAway, required: false)
-        select (Kept: kept, CutAway: cutAway);
+           from kept in Products.Many(() => cut.Kept, required: false)
+           from cutAway in Products.Many(() => cut.CutAway, required: false)
+           select (Kept: kept, CutAway: cutAway);
 }

@@ -15,7 +15,7 @@ Global namespace qualifier, import the name.
 
 ## [02]-[REFUSES]
 
-`global::` works around a project name hiding a package name, which the hiding declaration's rename resolves at its owner.
+Remove redundant `global::` qualifiers and rename source declarations that hide the required name. Dependency-owned conflicts can require qualification.
 
 ## [03]-[MESSAGE]
 

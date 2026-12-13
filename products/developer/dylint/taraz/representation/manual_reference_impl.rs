@@ -57,19 +57,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 matches!(read.kind, ExprKind::Field(base, _) if base.res_local_id() == Some(receiver)) && accessed_field(typeck, read) == Some(inner.did)
             })
             && match value.kind {
-                ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) if held != target && reads_field(receiver) =>
-                    (match value.kind {
-                        ExprKind::MethodCall(..) => typeck.type_dependent_def_id(value.hir_id).map(|called| (called, typeck.node_args(value.hir_id))),
-                        ExprKind::Call(callee, _) if let ty::FnDef(called, args) = *typeck.expr_ty(callee).kind() => Some((called, args)),
-                        _ => None,
-                    })
-                    .filter(|&(called, _)| associated_trait(tcx, called) == Some(implemented))
-                    .is_some_and(|(called, args)| {
-                        let selected = tcx.fn_sig(called).instantiate(tcx, args).skip_normalization().skip_binder();
-                        matches!((selected.inputs(), selected.output().kind()), ([input], ty::Ref(_, output, _))
+                ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) if held != target && reads_field(receiver) => (match value.kind {
+                    ExprKind::MethodCall(..) => typeck.type_dependent_def_id(value.hir_id).map(|called| (called, typeck.node_args(value.hir_id))),
+                    ExprKind::Call(callee, _) if let ty::FnDef(called, args) = *typeck.expr_ty(callee).kind() => Some((called, args.skip_binder())),
+                    _ => None,
+                })
+                .filter(|&(called, _)| associated_trait(tcx, called) == Some(implemented))
+                .is_some_and(|(called, args)| {
+                    let selected = tcx.fn_sig(called).instantiate(tcx, args).skip_normalization().skip_binder();
+                    matches!((selected.inputs(), selected.output().kind()), ([input], ty::Ref(_, output, _))
                             if matches!(input.kind(), ty::Ref(_, owner, _) if tcx.erase_and_anonymize_regions(*owner) == tcx.erase_and_anonymize_regions(held))
                                 && tcx.erase_and_anonymize_regions(*output) == tcx.erase_and_anonymize_regions(target))
-                    }),
+                }),
                 _ => held == target && reads_field(value),
             }
         {

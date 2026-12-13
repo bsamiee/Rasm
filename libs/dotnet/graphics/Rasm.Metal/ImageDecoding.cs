@@ -18,16 +18,16 @@ public static class ImageDecoding {
 
     private static IO<PixelFrame> Decoded(string path)
         => (from source in use(IO.lift(() => Optional(CGImageSource.FromUrl(NSUrl.FromFilename(path))).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
-         from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, path))
-         from image in use(IO.lift(() => Optional(source.CreateThumbnail((int)source.GetPrimaryImageIndex(), new CGImageThumbnailOptions {
-             CreateThumbnailFromImageAlways = true, CreateThumbnailWithTransform = true, ShouldAllowFloat = true,
-         })).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
-         from profile in IO.lift(ImageFile.ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ImageFile.ReadEncoding.Transfer)))
-         from data in use(IO.lift(() => NSData.FromArray(profile.ToByteArray())))
-         from read in use(IO.lift(() => Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateIccData)))))
-         from space in use(IO.lift(() => Optional(read.CreateExtended()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateExtended)))))
-         from extent in IO.lift(PixelExtent.Validated((int)image.Width, (int)image.Height))
-         select new PixelFrame(default, extent, extent, block => Drawn(image, space, extent, block)))
+            from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, path))
+            from image in use(IO.lift(() => Optional(source.CreateThumbnail((int)source.GetPrimaryImageIndex(), new CGImageThumbnailOptions {
+                CreateThumbnailFromImageAlways = true, CreateThumbnailWithTransform = true, ShouldAllowFloat = true,
+            })).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
+            from profile in IO.lift(ImageFile.ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ImageFile.ReadEncoding.Transfer)))
+            from data in use(IO.lift(() => NSData.FromArray(profile.ToByteArray())))
+            from read in use(IO.lift(() => Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateIccData)))))
+            from space in use(IO.lift(() => Optional(read.CreateExtended()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateExtended)))))
+            from extent in IO.lift(PixelExtent.Validated((int)image.Width, (int)image.Height))
+            select new PixelFrame(default, extent, extent, block => Drawn(image, space, extent, block)))
             .Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
