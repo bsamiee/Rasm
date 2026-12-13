@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { platform } from 'node:process';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { Array, Cause, Config, Effect, FileSystem, Option, Path, Result, Schema, SemVer, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Option, Path, Record, Result, Schema, SemVer, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { UxpManifest } from '#/manifest';
@@ -13,7 +13,6 @@ const ADOBE: Partial<Record<NodeJS.Platform, Effect.Effect<string, Config.Config
     win32: Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))),
 };
 const MACHINE: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
-const LOCAL_PLUGINS = '$localPlugins';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,7 +55,7 @@ const UxpPackage = {
         const folderName = `${prefix}${versionString}`;
         const target = path.join(externalFolder, folderName);
         const isPackageFolder = (folder: string) => folder.startsWith(prefix) && Result.isSuccess(SemVer.parse(folder.slice(prefix.length)));
-        const registryPrefix = `${LOCAL_PLUGINS}/External/`;
+        const registryPrefix = '$localPlugins/External/';
         const readExternal = fs.readDirectoryEntries(externalFolder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<FileSystem.DirectoryEntry>())));
         const [registries, folders, legacy] = yield* Effect.all(
             [
@@ -65,26 +64,25 @@ const UxpPackage = {
                     Effect.fnUntraced(function* (app) {
                         const file = path.join(root, ...PluginsInfo.file(app));
                         const { text, plugins } = yield* readRegistry(file);
-                        const declared = host.find((entry) => entry.app === app);
+                        const declared = Array.findFirst(host, (entry) => entry.app === app);
                         const matches = plugins.flatMap((plugin, index) => (plugin.pluginId === id ? [{ plugin, index }] : []));
                         const [first, ...duplicates] = matches;
-                        const removed = declared === undefined ? matches.filter(({ plugin: { path: location } }) => location?.startsWith(registryPrefix) && isPackageFolder(location.slice(registryPrefix.length))) : duplicates;
+                        const removed = Option.isNone(declared) ? matches.filter(({ plugin: { path: location } }) => location?.startsWith(registryPrefix) && isPackageFolder(location.slice(registryPrefix.length))) : duplicates;
                         const remaining = removed.reduceRight((source, { index }) => applyEdits(source, modify(source, ['plugins', index], undefined, {})), text);
-                        const previous = first?.plugin;
-                        const row =
-                            declared === undefined
-                                ? undefined
-                                : {
-                                      ...previous,
-                                      hostMinVersion: SemVer.format(declared.minVersion),
-                                      name,
-                                      path: `${registryPrefix}${folderName}`,
-                                      pluginId: id,
-                                      status: previous?.status ?? 'enabled',
-                                      type: 'uxp',
-                                      versionString,
-                                  };
-                        const updated = row === undefined || (previous !== undefined && Object.entries(row).every(([key, value]) => Object.is(previous[key], value))) ? remaining : applyEdits(remaining, modify(remaining, ['plugins', first?.index ?? plugins.length], row, {}));
+                        const updated = declared.pipe(
+                            Option.map(({ minVersion }) => ({
+                                ...first?.plugin,
+                                hostMinVersion: SemVer.format(minVersion),
+                                name,
+                                path: `${registryPrefix}${folderName}`,
+                                pluginId: id,
+                                status: first?.plugin.status ?? 'enabled',
+                                type: 'uxp',
+                                versionString,
+                            })),
+                            Option.filter((row) => !Record.toEntries(row).every(([key, value]) => Object.is(first?.plugin[key], value))),
+                            Option.match({ onNone: () => remaining, onSome: (row) => applyEdits(remaining, modify(remaining, ['plugins', first?.index ?? plugins.length], row, {})) }),
+                        );
                         return updated === text ? [] : [{ file, text: updated }];
                     }),
                     { concurrency: 'unbounded' },
@@ -105,13 +103,12 @@ const UxpPackage = {
         return { target, registries: registries.flat(), earlier: [...earlier, ...Option.toArray(legacy)] };
     }),
     listInstalled: Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {
-        if (!UxpManifest.hosts[app].pluginsInfo) {
-            return Array.empty<(typeof PluginsInfo.Type)['plugins'][number]>();
-        }
-        const [path, user] = yield* Effect.all([Path.Path, adobeFolder]);
-        const files = [...Array.fromNullishOr(MACHINE[platform]), user].map((root) => path.join(root, ...PluginsInfo.file(app)));
-        const registries = yield* Effect.forEach(files, readRegistry, { concurrency: 'unbounded' });
-        return registries.flatMap(Struct.get('plugins'));
+        return yield* UxpManifest.hosts[app].pluginsInfo
+            ? Effect.all([Path.Path, adobeFolder]).pipe(
+                  Effect.flatMap(([path, user]) => Effect.forEach([...Array.fromNullishOr(MACHINE[platform]), user], (root) => readRegistry(path.join(root, ...PluginsInfo.file(app))), { concurrency: 'unbounded' })),
+                  Effect.map(Array.flatMap(Struct.get('plugins'))),
+              )
+            : Effect.succeed(Array.empty<(typeof PluginsInfo.Type)['plugins'][number]>());
     }),
 } as const;
 
