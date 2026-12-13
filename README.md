@@ -106,7 +106,7 @@ nix develop
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
 - `nix run .#<shell>-setup` prepares another shell (`blender`, `editor`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
-- Use `docs/Python.md` for Python editor environments and `docs/Workflows.md` for CI runner setup
+- Use `docs/Workflows.md` for CI runner setup
 
 ## [04]-[WORKSPACES]
 
@@ -136,6 +136,7 @@ Ecosystem details where a host or tool decides:
 - Use `docs/DotNet.md` for the .NET SDK, MSBuild files, NuGet catalog and locks, solution, and Rhino host harness
 - Use `docs/Swift.md` for Swift and Xcode workspace files
 - Use `docs/Cpp.md` for the CMake workspace, presets, toolchains, vcpkg, and clang tooling
+- Use `docs/Python.md` for any Python project, uv workspace, lock, or Blender extension manifest file
 
 ## [05]-[COMMANDS]
 
@@ -177,7 +178,6 @@ Host prerequisites:
 - Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `nx upgrade` moves
 - Metal tests and benchmarks build as `net10.0-macos` apps on Apple silicon alone, after `dotnet workload restore` installs the `macos` workload
 - Set `CYCLES_METAL_PROFILING=1` on `rasm-darkroom-tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
-- Use `docs/Python.md` for locked pytest environments, Blender profiles, and Python benchmarks
 
 ### [06.1]-[BENCHMARKS]
 
