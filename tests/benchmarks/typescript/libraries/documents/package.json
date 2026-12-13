@@ -1,0 +1,19 @@
+{
+    "name": "@rasm/bench-documents",
+    "private": true,
+    "description": "Benchmarks of PDF content parsing, structure trees, assembly, signatures, and validation",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@libpdf/core": "catalog:",
+        "@rasm/pdf": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "asn1js": "catalog:",
+        "effect": "catalog:",
+        "pkijs": "catalog:",
+        "vitest": "catalog:"
+    }
+}

@@ -17,19 +17,19 @@ const probe =
         Effect.gen(function* () {
             const processes = yield* Processes;
             const self = yield* processes.instance(pid);
-            const read = Effect.map(processes.resourceUsage(self), ({ ri_instructions, ri_pinstructions }) => ({ total: ri_instructions, performance: ri_pinstructions }));
+            const read = Effect.map(processes.resourceUsage(self), ({ ri_instructions, ri_cycles, ri_pcycles }) => ({ instructions: ri_instructions, cycles: ri_cycles, performance: ri_pcycles }));
             const before = yield* read;
             const value = yield* timing;
             const after = yield* read;
-            const pCoreRatio = Number(after.performance - before.performance) / Number(after.total - before.total);
-            yield* pCoreRatio < P_CORE_FLOOR ? Effect.fail(new Cause.UnknownError(pCoreRatio, `Benchmark ${subject.name} retired ${(pCoreRatio * 100).toFixed(1)}% of its instructions on performance cores, below ${P_CORE_FLOOR * 100}%`)) : Effect.void;
+            const pCoreRatio = Number(after.performance - before.performance) / Number(after.cycles - before.cycles);
+            yield* !subject.cold && pCoreRatio < P_CORE_FLOOR ? Effect.fail(new Cause.UnknownError(pCoreRatio, `Benchmark ${subject.name} spent ${(pCoreRatio * 100).toFixed(1)}% of its cycles on performance cores, below ${P_CORE_FLOOR * 100}%`)) : Effect.void;
             const ops = subject.batch * SPAN;
             const retired = (cycle: typeof subject.cycle) =>
                 Effect.gen(function* () {
                     const start = yield* read;
                     yield* Effect.promise(async () => Sampler.repeat(cycle, ops));
                     const end = yield* read;
-                    return Number(end.total - start.total);
+                    return Number(end.instructions - start.instructions);
                 });
             const samples = yield* subject.phase(Effect.forEach(Array.range(1, SAMPLES), () => Effect.zipWith(retired(subject.cycle), retired(Sampler.empty(subject.cycle.mode)), (work, floor) => Math.max(work - floor, 0) / ops)));
             return [value, { host: { pCoreRatio }, metrics: { instructions: { samples, unit: 'count', polarity: 'lower' as const, budget: 'instructions' as const } } }] as const;

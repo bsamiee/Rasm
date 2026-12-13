@@ -1,0 +1,35 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["esnext", "dom"],
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts", "package.json"],
+    "references": [
+        {
+            "path": "../../../../support/typescript"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/applications/acrobat"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/applications/illustrator"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/applications/indesign"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/applications/photoshop"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/platform/extendscript"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/platform/installation"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/platform/object-model"
+        }
+    ]
+}

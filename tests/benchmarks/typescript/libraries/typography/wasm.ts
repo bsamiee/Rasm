@@ -1,5 +1,7 @@
 import { strictEqual } from 'node:assert/strict';
-import { Array, Effect, Option, Schedule, Schema, Struct } from 'effect';
+import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
+import { Array, Effect, Option, Schedule, Schema, Struct, Tuple } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,6 +19,7 @@ const RUNTIMES = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Runtime = Schema.Literals(Struct.keys(RUNTIMES));
+const Loaded = Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), proof: Schema.NonEmptyString })]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,9 +38,21 @@ const collect = Effect.gen(function* () {
     yield* Effect.sleep('1 millis');
 });
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const Wasm = {
     Runtime,
     probe: (runtime: typeof Runtime.Type) => Effect.promise(RUNTIMES[runtime]),
+    cold: (runtime: typeof Runtime.Type) =>
+        Effect.acquireRelease(
+            Effect.sync(() => new Worker(new URL('./cold-load.worker.ts', import.meta.url), { workerData: runtime, execArgv: [] })),
+            (worker) => Effect.promise(() => worker.terminate()),
+        ).pipe(
+            Effect.flatMap((worker) => Effect.promise(() => once(worker, 'message'))),
+            Effect.flatMap(Schema.decodeUnknownEffect(Loaded)),
+            Effect.map(Tuple.get(0)),
+            Effect.scoped,
+        ),
     load: Effect.fnUntraced(function* <A>(importModule: () => Promise<A>) {
         const original = WebAssembly.instantiate;
         const memories = new Set<WebAssembly.Memory>();

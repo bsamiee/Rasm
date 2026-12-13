@@ -1,0 +1,17 @@
+{
+    "name": "@rasm/bench-observability",
+    "private": true,
+    "description": "Benchmarks of OTLP span export and rotating log writes",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/telemetry": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

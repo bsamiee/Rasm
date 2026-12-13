@@ -1,0 +1,18 @@
+{
+    "name": "@rasm/bench-web",
+    "private": true,
+    "description": "Benchmarks of UI theme and layout solves, Chromium collection rendering, and media placeholders",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@rasm/testing": "workspace:*",
+        "@rasm/web-media": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "thumbhash": "catalog:",
+        "vitest": "catalog:"
+    }
+}

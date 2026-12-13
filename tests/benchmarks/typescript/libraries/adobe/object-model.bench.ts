@@ -3,8 +3,12 @@ import { encode } from '@rasm/object-model/encode.es5';
 import { Specifier } from '@rasm/object-model/specifier';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, Effect, Equivalence, Number, Option, Schema, Struct } from 'effect';
+import { Array, Effect, Equivalence, Option, Schema, Struct } from 'effect';
 import { assert, describe, it, type RandomSource } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SIZES = Array.make(10, 1000);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,104 +17,77 @@ const isDocument = Schema.is(Schema.Struct({ kind: Schema.Literal('document'), n
 const isLayer = Schema.is(Schema.Struct({ kind: Schema.Literal('layer'), name: Schema.String }))<object>;
 const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
 const quote = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+const sameTargets = Equivalence.Array(Equivalence.strictEqual<object>());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const buildHierarchy = (leaves: number) => {
-    const documents = Array.makeBy(5, (documentIndex) => ({
+const layerTree = (nodes: number, random: RandomSource) => {
+    const documents = Array.makeBy(2, (documentIndex) => ({
         kind: 'document',
         name: `Plan "${documentIndex}" \\ Proof.indd`,
-        layers: Array.makeBy(4, (groupIndex) => ({
+        layers: Array.makeBy(5, (groupIndex) => ({
             kind: 'layer',
             name: `Group ${groupIndex}`,
-            layers: Array.makeBy(leaves, (index) => ({
+            layers: Array.makeBy(nodes / 10, (index) => ({
                 kind: 'layer',
                 name: `Ink ${groupIndex}/${index} — 版本`,
-                opacity: (index % 100) / 100,
+                opacity: index % 11 === 0 ? Number.NaN : random.next(),
+                bounds: [index * 2, index * 3, index % 17 === 0 ? Number.POSITIVE_INFINITY : index * 2 + 100, index * 3 + 200],
+                style: index % 3 === 0 ? undefined : 'Body Text',
             })),
         })),
     }));
     const root = { documents };
-    const owners = new Map<object, object>(documents.flatMap((document) => document.layers.flatMap((group) => [[group, document], ...group.layers.map((layer): [object, object] => [layer, group])])));
-    const containment = new Containment(root, {
-        document: Containment.kind({ items: ({ documents: held }: typeof root) => held, key: Named, is: isDocument }),
-        layer: Containment.kind({
-            items: (owner: { readonly layers?: { readonly length: number } }) => owner.layers,
-            nested: true,
-            key: Named,
-            is: isLayer,
-            owner: (value) => owners.get(value),
+    const owners = new Map<object, object>(Array.flatMap(documents, (document) => Array.flatMap(document.layers, (group) => [[group, document], ...Array.map(group.layers, (leaf): [object, object] => [leaf, group])])));
+    return {
+        root,
+        containment: new Containment(root, {
+            document: Containment.kind({ items: ({ documents: held }: typeof root) => held, key: Named, is: isDocument }),
+            layer: Containment.kind({ items: (owner: { readonly layers?: { readonly length: number } }) => owner.layers, nested: true, key: Named, is: isLayer, owner: (value) => owners.get(value) }),
         }),
-    });
-    const targets = documents.flatMap((document) =>
-        document.layers.flatMap((group) =>
-            group.layers.map((target) => ({
-                target,
-                specifier: `/document[@name=${quote(document.name)}]/layer[@name=${quote(group.name)}]/layer[@name=${quote(target.name)}]`,
-                descendant: `/document[@name=${quote(document.name)}]//layer[@name=${quote(target.name)}]`,
-            })),
+        targets: Array.flatMap(documents, (document) =>
+            Array.flatMap(document.layers, (group) =>
+                Array.map(group.layers, (target) => ({
+                    target,
+                    specifier: `/document[@name=${quote(document.name)}]/layer[@name=${quote(group.name)}]/layer[@name=${quote(target.name)}]`,
+                    descendant: `/document[@name=${quote(document.name)}]//layer[@name=${quote(target.name)}]`,
+                })),
+            ),
         ),
-    );
-    return { containment, targets };
-};
-
-const resolveAll = ({ containment, targets }: ReturnType<typeof buildHierarchy>, locator: 'specifier' | 'descendant') => Effect.runPromise(Effect.forEach(targets, (target) => decodeSpecifier(target[locator]).pipe(Effect.flatMap((specifier) => containment.resolve(specifier)))));
-
-const buildHostTree = (branches: number, leaves: number, random: RandomSource) => {
-    const graph = {
-        document: 'Signage — Proof.indd',
-        groups: Array.makeBy(branches, (branch) => ({
-            name: `Group "${branch}"`,
-            opacity: branch % 11 === 0 ? globalThis.Number.NaN : random.next(),
-            bounds: [random.next() * 100, random.next() * 100, branch % 17 === 0 ? globalThis.Number.POSITIVE_INFINITY : 420],
-            items: Array.makeBy(leaves, (leaf) => ({
-                name: `Item-${branch}-${leaf}`,
-                visible: leaf % 2 === 0,
-                bounds: [leaf * 2, leaf * 3, leaf * 2 + 100, leaf * 3 + 200],
-                weight: random.int(1, 100),
-                style: leaf % 3 === 0 ? undefined : 'Body Text',
+        encoded: {
+            documents: Array.map(documents, (document) => ({
+                ...document,
+                layers: Array.map(document.layers, (group) => ({
+                    ...group,
+                    layers: Array.map(group.layers, ({ style, opacity, bounds, ...leaf }) => ({
+                        ...leaf,
+                        opacity: Number.isNaN(opacity) ? null : opacity,
+                        bounds: Array.map(bounds, (value) => (Number.isFinite(value) ? value : null)),
+                        ...(style === undefined ? {} : { style }),
+                    })),
+                })),
             })),
-        })),
+        },
     };
-    const expected = {
-        ...graph,
-        groups: graph.groups.map((group, branch) => ({
-            ...group,
-            opacity: branch % 11 === 0 ? null : group.opacity,
-            bounds: group.bounds.map((value, index) => (index === 2 && branch % 17 === 0 ? null : value)),
-            items: group.items.map(({ style, ...item }, leaf) => (leaf % 3 === 0 ? item : { ...item, style })),
-        })),
-    };
-    return { graph, expected };
 };
+
+const resolveAll = ({ containment, targets }: ReturnType<typeof layerTree>, locator: 'specifier' | 'descendant') => Effect.runPromise(Effect.forEach(targets, (target) => decodeSpecifier(target[locator]).pipe(Effect.flatMap((specifier) => containment.resolve(specifier)))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/object-model nested specifier and ES5 value encoding', () => {
-    it('references named sublayers and resolves explicit and descendant paths', async ({ bench }) => {
-        const rows = Array.map(Array.make(5, 50), (leaves) => {
-            const fixture = buildHierarchy(leaves);
-            const assertResolved = (resolved: readonly object[]) => assert.isTrue(Equivalence.Array(Equivalence.strictEqual<object>())(resolved, fixture.targets.map(Struct.get('target'))));
+describe('@rasm/object-model', () => {
+    it('containment reference and resolve, and ES5 value encoding', async ({ bench, random }) => {
+        const rows = Array.map(SIZES, (nodes) => {
+            const tree = layerTree(nodes, random.fork(String(nodes)));
+            const expected = Array.map(tree.targets, Struct.get('target'));
             return [
-                BenchmarkCase.sync(bench, `containment.reference ${fixture.targets.length} nested layers`, {
-                    work: () => fixture.targets.map(({ target }) => Option.getOrThrow(fixture.containment.reference(target))),
-                    validate: (references) => assert.deepStrictEqual(references.map(Struct.get('specifier')), fixture.targets.map(Struct.get('specifier'))),
+                BenchmarkCase.sync(bench, `containment.reference ${nodes} nested layers`, {
+                    work: () => Array.map(tree.targets, ({ target }) => Option.getOrThrow(tree.containment.reference(target))),
+                    validate: (references) => assert.deepStrictEqual(Array.map(references, Struct.get('specifier')), Array.map(tree.targets, Struct.get('specifier'))),
                 }),
-                BenchmarkCase.async(bench, `containment.parse+resolve ${fixture.targets.length} explicit paths`, { work: () => resolveAll(fixture, 'specifier'), validate: assertResolved }),
-                BenchmarkCase.async(bench, `containment.parse+resolve ${fixture.targets.length} descendant paths`, { work: () => resolveAll(fixture, 'descendant'), validate: assertResolved }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
-    });
-
-    it('normalizes document graph values to ES5-safe JSON including non-finite numbers and absent fields', async ({ bench, random }) => {
-        const rows = Array.map(Array.make({ branches: 5, leaves: 20 }, { branches: 20, leaves: 50 }), ({ branches, leaves }) => {
-            const { graph, expected } = buildHostTree(branches, leaves, random.fork(`${branches}x${leaves}`));
-            return [
-                BenchmarkCase.sync(bench, `encode.es5 ${Number.sumAll(graph.groups.map(({ items }) => items.length))} layer values`, {
-                    work: () => encode(graph),
-                    validate: (encoded) => assert.deepStrictEqual<unknown>(encoded, expected),
-                }),
+                BenchmarkCase.async(bench, `containment.resolve ${nodes} explicit paths`, { work: () => resolveAll(tree, 'specifier'), validate: (resolved) => assert.isTrue(sameTargets(resolved, expected)) }),
+                BenchmarkCase.async(bench, `containment.resolve ${nodes} descendant paths`, { work: () => resolveAll(tree, 'descendant'), validate: (resolved) => assert.isTrue(sameTargets(resolved, expected)) }),
+                BenchmarkCase.sync(bench, `encode.es5 ${nodes} layer values`, { work: () => encode(tree.root), validate: (encoded) => assert.deepStrictEqual<unknown>(encoded, tree.encoded) }),
             ];
         });
         await Oracle.scale(bench, rows);

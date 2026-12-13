@@ -1,0 +1,17 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts", "package.json"],
+    "exclude": ["fixtures"],
+    "references": [
+        {
+            "path": "../../../support/typescript"
+        },
+        {
+            "path": "../../../../products/developer/oxlint"
+        }
+    ]
+}

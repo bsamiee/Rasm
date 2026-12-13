@@ -1,30 +1,34 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import plugins from '@rasm/stylelint';
-import modern from '@rasm/stylelint/configs/modern';
+import { once } from 'node:events';
+import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { layer } from '@effect/platform-node/NodeServices';
+import rasm from '@rasm/stylelint';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Array, Formatter, Option, Predicate, Record, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, Order, PathFilter, Predicate, Record, Result, Schema, Struct } from 'effect';
 import stylelint, { type Config, type LinterResult } from 'stylelint';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TOP = resolve(import.meta.dirname, '../../../..');
-const REPO_CONFIG = join(TOP, '.config/stylelint.config.ts');
+const FIXTURES = join(import.meta.dirname, 'fixtures');
 const ENTRIES = ['@rasm/stylelint', '@rasm/stylelint/theme-loader'];
-const STRESS = { file: join(import.meta.dirname, 'stress.css'), rules: 500 };
-const STRESS_SHEET = [
-    '@layer tokens, components;',
-    '@custom-media --wide (width >= 48rem);',
-    '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }',
-    '@function --step(--n <number>) returns <length> { result: calc(var(--n) * 4px); }',
-    '@layer tokens { :root { --ink: oklch(24% 0.02 260deg); --surface: oklch(98% 0.01 260deg); } }',
-    '@layer components {',
-    ...Array.makeBy(STRESS.rules, (index) => `  .card-${index} { color: var(--ink); background: var(--surface); display: grid; grid-template-columns: minmax(0, 1fr); padding: --step(2); }`),
-    '}',
-].join('\n');
+const STRESS = {
+    file: join(import.meta.dirname, 'stress.css'),
+    code: [
+        '@layer tokens, components;',
+        '@custom-media --wide (width >= 48rem);',
+        '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }',
+        '@function --step(--n <number>) returns <length> { result: calc(var(--n) * 4px); }',
+        '@layer tokens { :root { --ink: oklch(24% 0.02 260deg); --surface: oklch(98% 0.01 260deg); } }',
+        '@layer components {',
+        ...Array.makeBy(500, (index) => `  .card-${index} { color: var(--ink); background: var(--surface); display: grid; grid-template-columns: minmax(0, 1fr); padding: --step(2); }`),
+        '}',
+    ].join('\n'),
+};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const decodeCold = Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), exported: Schema.String })]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,47 +47,55 @@ const linted = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/stylelint cold import, preset, and rule latency', () => {
-    it('imports each entry in a fresh Node process', async ({ bench }) => {
-        const exported = await Promise.all(Array.map(ENTRIES, (specifier) => import(specifier).then((module: Record.ReadonlyRecord<string, unknown>) => Record.keys(module).join(','))));
-        await bench.compare(
-            ...Array.map(Array.zip(ENTRIES, exported), ([specifier, names]) =>
-                BenchmarkCase.sync(bench, `cold import ${specifier}`, {
-                    work: () => execFileSync(process.execPath, ['--input-type=module', '--eval', `process.stdout.write(Object.keys(await import(${Formatter.formatJson(specifier)})).join())`], { cwd: import.meta.dirname, encoding: 'utf-8' }),
-                    validate: (printed) => assert.strictEqual(printed, names),
-                    fingerprint: (printed) => printed,
-                }),
-            ),
-        );
-    });
+describe('@rasm/stylelint', () => {
+    it('cold import of each entry measured inside a fresh worker', ({ bench }) =>
+        Effect.gen(function* () {
+            const exported = yield* Effect.forEach(ENTRIES, (specifier) => Effect.promise(() => import(specifier).then((module: Record.ReadonlyRecord<string, unknown>) => Record.keys(module).join(','))));
+            yield* Effect.promise(() =>
+                bench.compare(
+                    ...Array.map(Array.zip(ENTRIES, exported), ([specifier, names]) =>
+                        BenchmarkCase.async(bench, `import ${specifier} cold`, {
+                            work: () =>
+                                Effect.runPromise(
+                                    Effect.acquireUseRelease(
+                                        Effect.sync(() => new Worker(new URL('cold-import.worker.ts', import.meta.url), { workerData: specifier, execArgv: [] })),
+                                        (worker) => Effect.promise<unknown>(() => once(worker, 'message')).pipe(Effect.flatMap(decodeCold), Effect.map(Array.headNonEmpty)),
+                                        (worker) => Effect.promise(() => worker.terminate()),
+                                    ),
+                                ),
+                            validate: (loaded) => assert.strictEqual(loaded.exported, names),
+                            fingerprint: Struct.get('exported'),
+                        }),
+                    ),
+                ),
+            );
+        }).pipe(Effect.runPromise));
 
-    it('lints repo sheets with the modern preset and each rule alone', async ({ bench }) => {
-        const files = Array.filter(
-            Array.map(Array.filter(execFileSync('git', ['ls-files', '-z', '--', '*.css'], { cwd: TOP, encoding: 'utf-8' }).split('\0'), String.isNonEmpty), (file) => join(TOP, file)),
-            existsSync,
-        );
-        const sheets = Array.getSomes(
-            await Promise.all(
-                Array.map(files, async (file) => {
-                    const [code, scope] = await Promise.all([readFile(file, 'utf-8'), stylelint.resolveConfig(file, { configFile: REPO_CONFIG })]);
-                    return Option.map(Option.fromUndefinedOr(scope), (resolved) => ({ file, code, references: Struct.pick(resolved, ['referenceFiles']) }));
-                }),
-            ),
-        );
-        const stress = { file: STRESS.file, code: STRESS_SHEET };
-        const { rules = {} } = (await stylelint.resolveConfig(stress.file, { config: modern })) ?? {};
-        const named = Array.getSomes(Array.map(plugins, (plugin) => ('ruleName' in plugin ? Option.some(plugin) : Option.fromUndefinedOr(plugin.default))));
-        assert.strictEqual(named.length, plugins.length);
-        assert.deepStrictEqual(
-            Array.filter(Array.map(named, Struct.get('ruleName')), (ruleName) => Predicate.isNullish(rules[ruleName])),
-            [],
-        );
-        assert.isTrue(Array.some(sheets, ({ references }) => references.referenceFiles !== undefined));
-        await bench.compare(
-            BenchmarkCase.async(bench, `modern preset over ${sheets.length} repo sheets`, { work: () => lint(sheets, () => modern), ...linted }),
-            BenchmarkCase.async(bench, `modern preset with repo reference files over ${sheets.length} repo sheets`, { work: () => lint(sheets, ({ references }) => ({ ...modern, ...references })), ...linted }),
-            BenchmarkCase.async(bench, `modern preset over a ${STRESS.rules}-rule sheet`, { work: () => lint([stress], () => modern), ...linted }),
-            ...Array.map(named, (plugin) => BenchmarkCase.async(bench, `${plugin.ruleName} over ${sheets.length} repo sheets`, { work: () => lint(sheets, () => ({ plugins: [plugin], rules: Struct.pick(rules, [plugin.ruleName]) })), ...linted })),
-        );
-    });
+    it('preset and each rule alone over pinned sheets', ({ bench }) =>
+        Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const packages = yield* Effect.filter(Array.sort(yield* fs.readDirectory(FIXTURES), Order.String), (entry) => Effect.map(fs.stat(join(FIXTURES, entry)), ({ type }) => type === 'Directory'));
+            const sheets = Array.flatten(
+                yield* Effect.forEach(packages, (owner) =>
+                    Effect.gen(function* () {
+                        const files = Array.map(Array.sort(yield* fs.glob(PathFilter.select('**/*.css'), { root: join(FIXTURES, owner) }), Order.String), (file) => join(FIXTURES, owner, file));
+                        return yield* Effect.forEach(files, (file) => Effect.map(fs.readFileString(file), (code) => ({ file, code, references: { referenceFiles: [{ files }] } })));
+                    }),
+                ),
+            );
+            const named = Array.filterMap(rasm.plugins, (plugin) => ('ruleName' in plugin ? Result.succeed(plugin) : Result.fromNullishOr(plugin.default, Function.constVoid)));
+            assert.strictEqual(named.length, rasm.plugins.length);
+            assert.deepStrictEqual(
+                Array.filter(named, ({ ruleName }) => Predicate.isNullish(rasm.rules[ruleName])),
+                [],
+            );
+            yield* Effect.promise(() =>
+                bench.compare(
+                    BenchmarkCase.async(bench, 'stylelint.lint preset over pinned sheets', { work: () => lint(sheets, () => rasm), ...linted }),
+                    BenchmarkCase.async(bench, 'stylelint.lint preset with package reference files over pinned sheets', { work: () => lint(sheets, ({ references }) => ({ ...rasm, ...references })), ...linted }),
+                    BenchmarkCase.async(bench, 'stylelint.lint preset over 500-rule sheet', { work: () => lint([STRESS], () => rasm), ...linted }),
+                    ...Array.map(named, (plugin) => BenchmarkCase.async(bench, `${plugin.ruleName} over pinned sheets`, { work: () => lint(sheets, () => ({ plugins: [plugin], rules: { [plugin.ruleName]: rasm.rules[plugin.ruleName] } })), ...linted })),
+                ),
+            );
+        }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 });

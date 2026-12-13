@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { env, execPath, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import type { Suite } from '@rasm/nx/benchmark/suite';
+import { Hyperfine } from '@rasm/nx/benchmark/hyperfine';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
@@ -15,16 +16,10 @@ const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 const STOP_DAEMON = [execPath, NX, 'reset', '--onlyDaemon'] as const;
 const INHERITED = /^NX_(?:SELF_HOSTED_REMOTE_CACHE_|PERF_LOGGING$|PROFILE$)|^NODE_(?:DISABLE_)?COMPILE_CACHE$/u;
 const PLUGIN_SPAN = /^Load Nx Plugin: |:create(?:Nodes|Dependencies)$/u;
-const METRICS = {
-    time_wall_clock: { unit: 's', budget: 'latency' },
-    time_cpu: { unit: 's', budget: 'latency' },
-    memory_peak_resident: { unit: 'bytes', budget: 'ceiling' },
-    instructions: { unit: 'count', budget: 'instructions' },
-} as const;
+const METRICS = ['time_wall_clock', 'time_cpu', 'memory_peak_resident', 'instructions'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Measurements = Schema.fromJsonString(Schema.Struct({ results: Schema.Tuple([Schema.Struct({ measurements: Schema.NonEmptyArray(Schema.Struct(Record.map(METRICS, () => Schema.optionalKey(Schema.Struct({ value: Schema.Finite }))))) })]) }));
 const ServerProcess = Schema.fromJsonString(Schema.Struct({ processId: Schema.Int }));
 const ProcessReport = Schema.fromJsonString(
     Schema.Struct({
@@ -64,7 +59,7 @@ const NxSession = {
                 yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })));
                 const command = yield* Effect.fromResult(CommandLine.join([execPath, NX, ...args]));
                 const prepared = yield* Effect.forEach(Array.fromNullishOr(prepare), (words) => Effect.fromResult(CommandLine.join(words)));
-                const { stdout } = yield* run(['hyperfine', '--shell=none', '--style=none', `--runs=${mode === 'smoke' || mode === 'profile' ? 1 : runs}`, `--metrics=${Struct.keys(METRICS).join(',')}`, `--output=${output}`, '--export-json=-', ...prepared.map((words) => `--prepare=${words}`), command], {
+                const { stdout } = yield* run(['hyperfine', '--shell=none', '--style=none', `--runs=${mode === 'smoke' || mode === 'profile' ? 1 : runs}`, `--metrics=${METRICS.join(',')}`, `--output=${output}`, '--export-json=-', ...prepared.map((words) => `--prepare=${words}`), command], {
                     env: {
                         ...variables,
                         ...added,
@@ -73,9 +68,7 @@ const NxSession = {
                     },
                     extendEnv: false,
                 });
-                const {
-                    results: [{ measurements }],
-                } = yield* Schema.decodeEffect(Measurements)(stdout);
+                const processed = yield* Hyperfine.entries(stdout, name);
                 const server = yield* NxWorkspace.read(join(variables.NX_WORKSPACE_DATA_DIRECTORY, 'd/server-process.json')).pipe(Effect.flatMap((text) => text.pipe(Option.map(Schema.decodeEffect(ServerProcess)), Effect.transposeOption)));
                 const resident = yield* server.pipe(
                     Option.map(({ processId }) =>
@@ -101,15 +94,15 @@ const NxSession = {
                     (file) => Effect.flatMap(fs.readFileString(join(directory, file)), Schema.decodeEffect(ProcessReport)),
                 ).pipe(Effect.map(Array.filter((report) => report.command === args.join(' '))));
                 const series = {
-                    ...Record.map(METRICS, (meta, metric) => ({ ...meta, samples: measurements.flatMap((row) => Array.fromNullishOr(row[metric]?.value)) })),
-                    gc: { unit: 'ms', budget: 'latency' as const, samples: reports.flatMap(({ gc }) => Array.fromNullishOr(gc?.totalMs)) },
-                    daemon_resident: { unit: 'bytes', budget: 'ceiling' as const, samples: Option.toArray(resident) },
+                    ...Record.fromEntries(processed.flatMap(({ metrics }) => Record.toEntries(metrics))),
+                    gc_ns: { unit: 'ns', budget: 'latency' as const, samples: reports.flatMap(({ gc }) => Array.fromNullishOr(gc?.totalMs).map((ms) => ms * 1e6)) },
+                    daemon_resident_bytes: { unit: 'bytes', budget: 'ceiling' as const, samples: Option.toArray(resident) },
                     ...Record.map(
                         Array.groupBy(
                             reports.flatMap(Struct.get('entries')).filter((entry) => PLUGIN_SPAN.test(entry.name)),
                             Struct.get('name'),
                         ),
-                        (spans) => ({ unit: 'ms', budget: 'latency' as const, samples: spans.map(Struct.get('durationMs')) }),
+                        (spans) => ({ unit: 'ns', budget: 'latency' as const, samples: spans.map(({ durationMs }) => durationMs * 1e6) }),
                     ),
                 };
                 const benchmark: (typeof Suite.Encoded)['benchmarks'][number] = {

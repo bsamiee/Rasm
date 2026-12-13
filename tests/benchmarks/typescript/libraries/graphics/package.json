@@ -1,0 +1,22 @@
+{
+    "name": "@rasm/bench-graphics",
+    "private": true,
+    "description": "Benchmarks of vector geometry, color science, palettes, and icon rendition",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@material-symbols/svg-400": "catalog:",
+        "@rasm/color": "workspace:*",
+        "@rasm/iconography": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@rasm/vector": "workspace:*",
+        "@types/node": "catalog:",
+        "colorjs.io": "catalog:",
+        "effect": "catalog:",
+        "fast-png": "catalog:",
+        "vitest": "catalog:"
+    }
+}

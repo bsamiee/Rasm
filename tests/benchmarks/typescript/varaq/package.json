@@ -1,0 +1,16 @@
+{
+    "name": "@rasm/bench-varaq",
+    "private": true,
+    "description": "Tab ranking benchmarks of the Varaq extension",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@rasm/testing": "workspace:*",
+        "@rasm/varaq": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

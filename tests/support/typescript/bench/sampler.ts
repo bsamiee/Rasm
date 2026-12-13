@@ -14,6 +14,7 @@ interface Subject {
     readonly name: string;
     readonly cycle: { readonly mode: keyof typeof MODES; readonly run: () => unknown };
     readonly batch: number;
+    readonly cold: boolean;
     readonly phase: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Cause.UnknownError, Exclude<R, Scope.Scope>>;
 }
 
@@ -33,6 +34,7 @@ const PROFILES = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const isOverridden = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
 const Meta = Schema.Struct({
     host: Schema.optionalKey(Schema.Struct({ pCoreRatio: Schema.optionalKey(Schema.Finite) })),
     benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ digest: Schema.String, metrics: Schema.Record(Schema.String, Schema.Unknown) }))),
@@ -40,21 +42,25 @@ const Meta = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spent = (started: number, batch: number): FnReturnedObject => {
+const spent = (started: number, batch: number, last: unknown): FnReturnedObject => {
     const elapsed = hrtimeNow() - started;
-    return { overriddenDuration: elapsed / batch, overriddenIterationCost: elapsed };
+    return batch === 1 && isOverridden(last) ? { overriddenDuration: last.overriddenDuration, overriddenIterationCost: elapsed } : { overriddenDuration: elapsed / batch, overriddenIterationCost: elapsed };
 };
 
-const loopSync = (run: () => unknown, ops: number): void => {
+const loopSync = (run: () => unknown, ops: number): unknown => {
+    const held: { last: unknown } = { last: undefined };
     for (let index = 0; index < ops; index += 1) {
-        run();
+        held.last = run();
     }
+    return held.last;
 };
 
-const loopAsync = async (run: () => unknown, ops: number): Promise<void> => {
+const loopAsync = async (run: () => unknown, ops: number): Promise<unknown> => {
+    const held: { last: unknown } = { last: undefined };
     for (let index = 0; index < ops; index += 1) {
-        await run();
+        held.last = await run();
     }
+    return held.last;
 };
 
 const MODES = {
@@ -64,8 +70,7 @@ const MODES = {
             (run: () => unknown, batch: number) =>
             (): FnReturnedObject => {
                 const started = hrtimeNow();
-                loopSync(run, batch);
-                return spent(started, batch);
+                return spent(started, batch, loopSync(run, batch));
             },
     },
     async: {
@@ -74,8 +79,7 @@ const MODES = {
             (run: () => unknown, batch: number) =>
             async (): Promise<FnReturnedObject> => {
                 const started = hrtimeNow();
-                await loopAsync(run, batch);
-                return spent(started, batch);
+                return spent(started, batch, await loopAsync(run, batch));
             },
     },
 };
@@ -139,10 +143,10 @@ const measure = <E, R>(group: Group, { smoke, batches, probe }: { readonly smoke
                     const started = hrtimeNow();
                     const value = fn();
                     const mode = fnOpts.async === true || Predicate.isPromise(value) ? 'async' : 'sync';
-                    await value;
+                    const resolved: unknown = await value;
                     const elapsed = hrtimeNow() - started;
                     await fnOpts.afterEach?.call(task, 'run');
-                    return { mode, elapsed } as const;
+                    return { mode, elapsed, cold: isOverridden(resolved) } as const;
                 }),
             );
             const expected = Sink.capture();
@@ -150,7 +154,7 @@ const measure = <E, R>(group: Group, { smoke, batches, probe }: { readonly smoke
             const cycle = cycleOf(task, fn, fnOpts, calibrated.mode);
             bench.remove(name).add(name, MODES[cycle.mode].timed(cycle.run, batch), { ...hooks, async: cycle.mode === 'async' });
             const timed = yield* Effect.fromNullishOr(bench.getTask(name)).pipe(Effect.mapError(failure('lost its task')));
-            const subject: Subject = { name, cycle, batch, phase };
+            const subject: Subject = { name, cycle, batch, cold: calibrated.cold, phase };
             const [result, reading] = yield* attempt('timing', () => bench.run()).pipe(
                 Effect.andThen(
                     Match.value(timed.result).pipe(
@@ -190,7 +194,7 @@ const record = (group: Group, { pCoreRatio, entries, host }: { readonly pCoreRat
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Sampler = {
-    repeat: ({ mode, run }: Subject['cycle'], ops: number): void | Promise<void> => MODES[mode].loop(run, ops),
+    repeat: ({ mode, run }: Subject['cycle'], ops: number): unknown => MODES[mode].loop(run, ops),
     bare:
         () =>
         <A, E, R>(timing: Effect.Effect<A, E, R>): Effect.Effect<readonly [A, Reading], E, R> =>

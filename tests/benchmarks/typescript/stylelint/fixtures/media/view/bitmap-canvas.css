@@ -1,0 +1,11 @@
+/* --- [BITMAP_CANVAS] ---------------------------------------------------------------- */
+
+@layer components {
+    canvas[data-bitmap-canvas] {
+        display: block;
+        inline-size: 100%;
+        block-size: 100%;
+        object-fit: var(--media-object-fit, cover);
+        object-position: var(--media-object-position, 50% 50%);
+    }
+}

@@ -1,0 +1,16 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts", "package.json"],
+    "references": [
+        {
+            "path": "../../../support/typescript"
+        },
+        {
+            "path": "../../../../products/apps/chrome/varaq"
+        }
+    ]
+}

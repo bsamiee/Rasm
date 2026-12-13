@@ -1,0 +1,23 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["esnext", "dom"],
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts", "package.json"],
+    "references": [
+        {
+            "path": "../../../../support/typescript"
+        },
+        {
+            "path": "../../../../../libs/typescript/network/http"
+        },
+        {
+            "path": "../../../../../libs/typescript/network/rpc"
+        },
+        {
+            "path": "../../../../../libs/typescript/network/ssh"
+        }
+    ]
+}

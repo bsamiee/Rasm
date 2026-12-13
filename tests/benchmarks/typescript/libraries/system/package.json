@@ -1,0 +1,22 @@
+{
+    "name": "@rasm/bench-system",
+    "private": true,
+    "description": "Benchmarks of shell parsing and expansion and terminal list placement",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/ui-opentui": "catalog:",
+        "@opentui/core": "catalog:",
+        "@opentui/keymap": "catalog:",
+        "@rasm/shell": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@rasm/tui": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "sh-syntax": "catalog:",
+        "vitest": "catalog:"
+    }
+}

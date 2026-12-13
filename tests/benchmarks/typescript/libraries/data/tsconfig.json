@@ -1,0 +1,26 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["esnext", "dom"],
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts", "package.json"],
+    "references": [
+        {
+            "path": "../../../../support/typescript"
+        },
+        {
+            "path": "../../../../../libs/typescript/data/database"
+        },
+        {
+            "path": "../../../../../libs/typescript/data/format"
+        },
+        {
+            "path": "../../../../../libs/typescript/data/quran"
+        },
+        {
+            "path": "../../../../../libs/typescript/data/search"
+        }
+    ]
+}

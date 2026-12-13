@@ -1,0 +1,24 @@
+/* --- [VIDEO_PLAYER] ----------------------------------------------------------------- */
+
+@layer components {
+    [data-video-player] {
+        video {
+            display: block;
+            inline-size: 100%;
+            block-size: auto;
+            object-fit: var(--media-object-fit, contain);
+            object-position: var(--media-object-position, 50% 50%);
+            background-color: var(--media-color, transparent);
+            background-image: var(--media-placeholder, none);
+            background-repeat: no-repeat;
+            background-position: var(--media-object-position, 50% 50%);
+            background-size: var(--media-object-fit, contain);
+        }
+
+        [slot='poster'] img {
+            inline-size: 100%;
+            block-size: 100%;
+            object-fit: var(--media-object-fit, contain);
+        }
+    }
+}

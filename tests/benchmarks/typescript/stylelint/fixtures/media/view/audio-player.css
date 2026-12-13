@@ -1,0 +1,21 @@
+/* --- [AUDIO_PLAYER] ----------------------------------------------------------------- */
+
+@layer components {
+    [data-audio-player] {
+        display: grid;
+        gap: var(--space-3xs);
+
+        > audio,
+        > svg {
+            inline-size: 100%;
+        }
+    }
+
+    [data-audio-peaks] {
+        fill: var(--color-muted);
+    }
+
+    [data-audio-played] {
+        fill: var(--color-accent);
+    }
+}

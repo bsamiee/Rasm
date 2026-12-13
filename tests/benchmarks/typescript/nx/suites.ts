@@ -164,7 +164,7 @@ const suites = {
                     return {
                         name: `conformance:${rule.ruleModule.name}`,
                         metrics: {
-                            time: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs), unit: 'ms', budget: 'latency' as const },
+                            wall_ns: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs * 1e6), unit: 'ns', budget: 'latency' as const },
                             violations: { samples: Array.map(results, ({ details }) => details.violations.length), budget: 'zero-tolerance' as const },
                         },
                     };

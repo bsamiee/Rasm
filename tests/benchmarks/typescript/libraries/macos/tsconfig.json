@@ -1,0 +1,23 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["esnext", "dom"],
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts", "package.json"],
+    "references": [
+        {
+            "path": "../../../../support/typescript"
+        },
+        {
+            "path": "../../../../../libs/typescript/macos/automation"
+        },
+        {
+            "path": "../../../../../libs/typescript/macos/darwin"
+        },
+        {
+            "path": "../../../../../libs/typescript/observability/telemetry"
+        }
+    ]
+}

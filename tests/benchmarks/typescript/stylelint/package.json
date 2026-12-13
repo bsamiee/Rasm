@@ -4,6 +4,7 @@
     "description": "Cold import, preset, and per-rule latency benchmarks for @rasm/stylelint",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@rasm/stylelint": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",

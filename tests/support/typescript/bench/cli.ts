@@ -8,7 +8,6 @@ import { searchForWorkspaceRoot } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const THRESHOLDS = { alpha: 0.05, minDeltaRatio: 0.08, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.05, allocToleranceBytes: 4_194_304 };
 const ROLES = {
     gated: { diagnostic: false, updateBaseline: false },
     update: { diagnostic: false, updateBaseline: true },
@@ -53,7 +52,6 @@ const BenchCli = {
                             suite: selected,
                             artifact: join(workspace, '.artifacts/bench', ecosystem, `${selected}.json`),
                             ...NxWorkspace.benchmarkPaths({ root: NxWorkspace.relativize(workspace, project) }),
-                            ...THRESHOLDS,
                             ...ROLES[modes[mode]],
                             forceBaselineReset,
                         });

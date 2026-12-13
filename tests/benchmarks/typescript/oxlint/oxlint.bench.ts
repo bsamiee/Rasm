@@ -1,0 +1,69 @@
+import { execFile } from 'node:child_process';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { layer } from '@effect/platform-node/NodeServices';
+import plugin from '@rasm/oxlint';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
+import { Array, Effect, FileSystem, Formatter, Option, PathFilter, Record, Schema, Struct } from 'effect';
+import manifest from 'oxlint/package.json' with { type: 'json' };
+import { assert, describe, it } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const FIXTURES = join(import.meta.dirname, 'fixtures');
+const OXLINT = join(dirname(fileURLToPath(import.meta.resolve('oxlint/package.json'))), manifest.bin.oxlint);
+const PLUGIN = fileURLToPath(import.meta.resolve('@rasm/oxlint'));
+const BASELINE = { plugins: [], categories: { correctness: 'off' } };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const decodeReport = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+        Schema.Struct({
+            diagnostics: Schema.Array(Schema.Struct({ code: Schema.String, filename: Schema.String, labels: Schema.Array(Schema.Struct({ span: Schema.Struct({ line: Schema.Int, column: Schema.Int }) })) })),
+            number_of_files: Schema.Int,
+            number_of_rules: Schema.Int,
+        }),
+    ),
+);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const run = promisify(execFile);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+describe('@rasm/oxlint', () => {
+    it('oxlint --threads=1 process run per call with each JS plugin rule alone against no plugin', ({ bench }) =>
+        Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const sources = yield* fs.glob(PathFilter.select('**/*.ts'), { root: FIXTURES });
+            const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'rasm-bench-oxlint-' });
+            const registered = yield* Effect.forEach(
+                [
+                    { label: 'oxlint without plugin', code: Option.none<string>(), config: BASELINE },
+                    ...Array.map(Record.keys(plugin.rules), (rule) => ({ label: `rasm/${rule}`, code: Option.some(`rasm(${rule})`), config: { ...BASELINE, jsPlugins: [PLUGIN], rules: { [`rasm/${rule}`]: 'warn' } } })),
+                ],
+                ({ label, code, config }, index) =>
+                    Effect.gen(function* () {
+                        const path = join(folder, `${index}.json`);
+                        yield* fs.writeFileString(path, Formatter.formatJson(config));
+                        return BenchmarkCase.async(bench, `${label} over pinned sources`, {
+                            work: () => run(process.execPath, [OXLINT, '--threads=1', `--config=${path}`, '--disable-nested-config', '--format=json', FIXTURES], { cwd: FIXTURES, encoding: 'utf8' }).then(Struct.get('stdout')),
+                            validate: (stdout) => {
+                                const report = decodeReport(stdout);
+                                assert.strictEqual(report.number_of_files, sources.length);
+                                assert.strictEqual(report.number_of_rules, Option.match(code, { onNone: () => 0, onSome: () => 1 }));
+                                assert.deepStrictEqual(
+                                    Array.filter(report.diagnostics, (diagnostic) => !Option.contains(code, diagnostic.code)),
+                                    [],
+                                );
+                            },
+                            fingerprint: (stdout) => Array.map(decodeReport(stdout).diagnostics, ({ code: found, filename, labels }) => [found, relative(FIXTURES, filename), Array.map(labels, ({ span }) => [span.line, span.column])]),
+                        });
+                    }),
+            );
+            yield* Effect.promise(() => bench.compare(...registered));
+        }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
+});

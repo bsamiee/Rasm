@@ -1,0 +1,18 @@
+{
+    "name": "@rasm/bench-oxlint",
+    "private": true,
+    "description": "Per-rule cost of the @rasm/oxlint JS plugin rules over pinned TypeScript sources",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/oxlint": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "oxlint": "catalog:",
+        "vitest": "catalog:"
+    }
+}

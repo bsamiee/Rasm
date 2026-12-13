@@ -1,0 +1,25 @@
+{
+    "name": "@rasm/bench-adobe",
+    "private": true,
+    "description": "Headless benchmarks of the Adobe object model, ExtendScript lowering, Acrobat membrane, and shortcut decoders",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/acrobat": "workspace:*",
+        "@rasm/adobe-installation": "workspace:*",
+        "@rasm/extendscript": "workspace:*",
+        "@rasm/illustrator": "workspace:*",
+        "@rasm/indesign": "workspace:*",
+        "@rasm/object-model": "workspace:*",
+        "@rasm/photoshop": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "acorn": "catalog:",
+        "effect": "catalog:",
+        "es5-shim": "catalog:",
+        "vitest": "catalog:"
+    }
+}

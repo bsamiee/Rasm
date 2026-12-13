@@ -1,0 +1,23 @@
+{
+    "name": "@rasm/bench-typography",
+    "private": true,
+    "description": "Benchmarks of HarfBuzz shaping, ICU segmentation, and typesetting over packaged fonts",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@fontsource-variable/inter": "catalog:",
+        "@fontsource-variable/noto-naskh-arabic": "catalog:",
+        "@fontsource-variable/noto-nastaliq-urdu": "catalog:",
+        "@fontsource-variable/source-serif-4": "catalog:",
+        "@rasm/testing": "workspace:*",
+        "@rasm/typography": "workspace:*",
+        "@rasm/vector": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "harfbuzzjs": "catalog:",
+        "icu": "catalog:",
+        "vitest": "catalog:"
+    }
+}

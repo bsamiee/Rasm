@@ -1,0 +1,20 @@
+{
+    "name": "@rasm/bench-data",
+    "private": true,
+    "description": "Benchmarks of database planning and statements, search, formatting, and Quran corpus decoding",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/database": "workspace:*",
+        "@rasm/format": "workspace:*",
+        "@rasm/quran": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

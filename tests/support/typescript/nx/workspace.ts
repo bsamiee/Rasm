@@ -7,7 +7,7 @@ import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree } from '@nx/devkit';
 import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { Array, Cause, DateTime, Duration, Effect, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Function, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -69,7 +69,7 @@ const inputPaths = (inputs: NonNullable<TargetConfiguration['inputs']>) =>
 
 const optionCwds = (options: unknown, field: string) => {
     const nested = ['commands', 'cacheCommands'].flatMap((key) => (Predicate.hasProperty(options, key) && globalThis.Array.isArray(options[key]) ? options[key].map((entry: unknown, index: number) => ({ field: `${field}.${key}.${index}`, entry })) : []));
-    return Array.getSomes([{ field, entry: options }, ...nested].map((row) => Option.map(Schema.decodeUnknownOption(WorkingDirectory)(row.entry), ({ cwd: path }) => ({ field: `${row.field}.cwd`, path }))));
+    return Array.filterMap([{ field, entry: options }, ...nested], (row) => Result.fromOption(Option.map(Schema.decodeUnknownOption(WorkingDirectory)(row.entry), ({ cwd: path }) => ({ field: `${row.field}.cwd`, path })), Function.constVoid));
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

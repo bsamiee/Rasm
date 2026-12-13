@@ -1,0 +1,20 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["esnext", "dom"],
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts", "package.json"],
+    "references": [
+        {
+            "path": "../../../../support/typescript"
+        },
+        {
+            "path": "../../../../../libs/typescript/graphics/vector"
+        },
+        {
+            "path": "../../../../../libs/typescript/typography/typesetting"
+        }
+    ]
+}
