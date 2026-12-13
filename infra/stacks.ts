@@ -8,7 +8,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { workspaceRoot } from '@nx/devkit';
 import { automation } from '@pulumi/pulumi';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, FileSystem, MutableRef, Option, Schema, String, Struct } from 'effect';
+import { Array, Boolean, Config, Effect, FileSystem, MutableRef, Option, Schema, String, Struct } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
@@ -69,7 +69,7 @@ const cloudRepository = Effect.gen(function* () {
 const localMachine = Effect.gen(function* () {
     const { Machine } = yield* Effect.tryPromise({ try: () => import('#/machine'), catch: InfraError.from({ _tag: 'Unloadable' }, 'machine program') });
     const rows = yield* Effect.flatMap(read('dev'), Schema.decodeEffect(Rows(Machine.secrets.installed)));
-    return { stackName: Machine.local.host, program: Machine.install(rows), env: {} };
+    return { stackName: Machine.local.host, program: Machine.install(rows), env: yield* localBackend };
 });
 
 const infrastructureStacks = { install: localMachine, deploy: cloudRepository };
@@ -85,7 +85,12 @@ const stacks = Command.make(
     },
     Effect.fnUntraced(function* ({ action, operation, config }) {
         const deploy = action === 'deploy';
-        yield* deploy && operation === 'up' ? readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => InfraError.of({ _tag: 'DirtyCheckout' }, workspaceRoot))) : Effect.void;
+        yield* readCheckout.pipe(
+            Effect.filterOrFail(
+                ({ clean }) => clean || !deploy || operation !== 'up',
+                () => InfraError.of({ _tag: 'DirtyCheckout' }, workspaceRoot),
+            ),
+        );
         const infrastructure = Option.isNone(config);
         const { stackName, program, env } = yield* Option.match(config, {
             onNone: () => infrastructureStacks[action],
@@ -98,21 +103,20 @@ const stacks = Command.make(
                     { concurrency: 'unbounded' },
                 );
                 const plan = yield* hostingStack(resolve(file), released);
-                return { ...plan, env: Option.match(released, { onNone: () => ({}), onSome: ({ rows }) => cloudEnv(rows) }) };
+                return { ...plan, env: yield* Option.match(released, { onNone: () => localBackend, onSome: ({ rows }) => Effect.succeed(cloudEnv(rows)) }) };
             }),
         });
-        const envVars = deploy ? env : yield* localBackend;
         const services = yield* Effect.context<Effect.Services<typeof program>>();
         const unopened = InfraError.from({ _tag: 'StackFailed', operation, step: 'open' }, stackName);
         const workspace = yield* Effect.tryPromise({
-            try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Readonly<Record<string, unknown>>, Effect.Error<typeof program>>(program) }),
+            try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars: env, program: () => Effect.runPromiseWith(services)<Readonly<Record<string, unknown>>, Effect.Error<typeof program>>(program) }),
             catch: unopened,
         });
         const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' && !(infrastructure && deploy) ? automation.Stack.createOrSelect : automation.Stack.select)(stackName, workspace), catch: unopened });
         const expectNoChanges = operation === 'preview' ? yield* converged(stack) : false;
         const corrupt = MutableRef.make(false);
         yield* Effect.tryPromise({
-            try: (signal): Promise<automation.UpResult | automation.PreviewResult | automation.DestroyResult> =>
+            try: (signal) =>
                 operations[operation](stack, {
                     color: 'never',
                     ...Struct.Record(['onOutput', 'onError'], (line: string) => process.stderr.write(line.replaceAll(/^(?=.)/gmu, `${stackName} | `))),
@@ -121,10 +125,9 @@ const stacks = Command.make(
                     },
                     expectNoChanges,
                     signal,
-                }),
+                }).then(() => MutableRef.get(corrupt)),
             catch: InfraError.from({ _tag: 'StackFailed', operation, step: 'run' }, stackName),
-        });
-        yield* MutableRef.get(corrupt) ? Effect.fail(InfraError.of({ _tag: 'StackFailed', operation, step: 'run' }, stackName, 'Pulumi reported an invalid resource state')) : Effect.void;
+        }).pipe(Effect.filterOrFail(Boolean.not, () => InfraError.of({ _tag: 'StackFailed', operation, step: 'run' }, stackName, 'Pulumi reported an invalid resource state')));
     }),
 );
 
