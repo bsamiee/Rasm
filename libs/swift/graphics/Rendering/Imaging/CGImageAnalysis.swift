@@ -139,7 +139,9 @@ extension CGImage {
         let stripHeight = min(height, 32)
         let bytesPerColumn = stripHeight * 3 * MemoryLayout<SIMD4<Float>>.stride
         try RenderingError.require(width <= Int.max / bytesPerColumn, .capacity(width, limit: Int.max / bytesPerColumn))
-        let a = CIImage(cgImage: first), b = CIImage(cgImage: second), c = CIImage(cgImage: self)
+        let a = CIImage(cgImage: first)
+        let b = CIImage(cgImage: second)
+        let c = CIImage(cgImage: self)
         let stripPixels = width * stripHeight
         return try RenderingError.bridging(as: { error in .renderFailed(error) }) {
             try withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: stripPixels * 3) { pixels in
@@ -197,7 +199,8 @@ extension CGImage {
                                     let input = unsafe bytes + (row &* bytesPerRow &+ firstByte)
                                     unsafe vDSP_vfltu8(input, 1, floats, 1, vDSP_Length(columns &* 4))
                                     unsafe vDSP_desamp(floats, 4, coefficients, outputs, vDSP_Length(columns), 4)
-                                    var low: Float = 0, high: Float = 0
+                                    var low: Float = 0
+                                    var high: Float = 0
                                     unsafe vDSP_minv(outputs, 1, &low, vDSP_Length(columns))
                                     unsafe vDSP_maxv(outputs, 1, &high, vDSP_Length(columns))
                                     return (min(extrema.low, low), max(extrema.high, high))

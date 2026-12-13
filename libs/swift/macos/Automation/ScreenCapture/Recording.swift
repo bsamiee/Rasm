@@ -478,7 +478,7 @@ extension SCStream {
                     switch await Result(catching: { () async throws(AutomationError) in try await AutomationError.foundation { try await self.stopCapture() } }) {
                     case .success: nil
                     case .failure(let error):
-                        switch (error.reason[case: \.foundation], self.isCapturing) {
+                        switch (error.reason[case: \.foundation], isCapturing) {
                         case (let native?, false) where native.domain == SCStreamErrorDomain && native.code == SCStreamError.attemptToStopStreamState.rawValue: nil
                         default: error
                         }

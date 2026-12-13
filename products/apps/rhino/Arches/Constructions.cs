@@ -30,9 +30,11 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
         => Merged(strokes.Zip(start.Cons(strokes.Map(static stroke => stroke.End)), static (stroke, point) => new ArchArc(stroke.Center, point, ((stroke.End - stroke.Center) / (point - stroke.Center)).Phase)));
 
     public static Seq<ArchArc> Merged(Seq<ArchArc> line)
-        => line.Tail.Fold(Seq(line[0]), static (merged, arc) => Complex.Abs(merged[^1].Center - arc.Center) <= RhinoMath.ZeroTolerance
-            ? merged.Init.Add(merged[^1] with { Sweep = merged[^1].Sweep + arc.Sweep })
-            : merged.Add(arc));
+        => line.Tail.Fold(Seq(line[0]), static (merged, arc) => merged[^1] switch {
+            var previous when Complex.Abs(previous.Center - arc.Center) <= RhinoMath.ZeroTolerance
+                => merged.Init.Add(previous with { Sweep = previous.Sweep + arc.Sweep }),
+            _ => merged.Add(arc),
+        });
 
     // --- [OFFSETS]
 
@@ -40,9 +42,10 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     public static Fin<Seq<ArchArc>> Offset(Seq<ArchArc> line, double distance)
         => from springing in Fault.Unless(line[0].Clears(distance), ArchReason.RingThick, (line[0].Radius, distance))
-        let arcs = (line.Filter(arc => arc.Clears(distance)).Map(arc => arc.Moved(distance)) + line[^1].RoundJoin(distance)).Strict()
-        from joints in Products.Each(arcs.Zip(arcs.Tail), static (pair, at) => Joint(pair.First, pair.Second, at))
-        select Struck(arcs[0].Start, arcs.Zip(joints.Add(Crown(arcs[^1].Center, arcs[^1].Radius)), static (arc, end) => new Stroke(arc.Center, end)));
+           let arcs = (line.Choose(arc => arc.Clears(distance) ? Some(arc.Moved(distance)) : None) + line[^1].RoundJoin(distance)).Strict()
+           let last = arcs[^1]
+           from joints in Products.Each(arcs.Zip(arcs.Tail), static (pair, at) => Joint(pair.First, pair.Second, at))
+           select Struck(arcs[0].Start, arcs.Zip(joints.Add(Crown(last.Center, last.Radius)), static (arc, end) => new Stroke(arc.Center, end)));
 
     private bool Clears(double distance) => Radius > double.CopySign(distance, Sweep);
 
@@ -234,12 +237,10 @@ internal sealed partial class ArchChoice {
     public static Fin<ArchChoice> Validated(Arch type, ArchCrown crown, int lobes)
         => TryCreate(type, crown, lobes, out ArchChoice? choice, out Fault<ArchReason>? fault) ? choice : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Arch type, ref ArchCrown crown, ref int lobes) {
-        (ArchCrown shape, int count) = (crown, lobes);
-        validationError = (toSeq(type.Crowns).Exists(held => held == shape), toSeq(type.Lobes).Exists(held => held == count)) switch {
-            (false, _) => Fault.Of(ArchReason.CrownOutside, (type, shape)),
-            (_, false) => Fault.Of(ArchReason.LobesOutside, (type, count)),
+    static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Arch type, ref ArchCrown crown, ref int lobes)
+        => validationError = (type.Crowns.Contains(crown), type.Lobes.Contains(lobes)) switch {
+            (false, _) => Fault.Of(ArchReason.CrownOutside, (type, crown)),
+            (_, false) => Fault.Of(ArchReason.LobesOutside, (type, lobes)),
             _ => null,
         };
-    }
 }

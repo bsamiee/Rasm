@@ -1,6 +1,6 @@
 internal import ImagingLayout
-internal import ShadingLayout
 @unsafe @preconcurrency public import Metal
+internal import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 

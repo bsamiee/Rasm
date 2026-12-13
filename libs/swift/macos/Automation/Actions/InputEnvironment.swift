@@ -89,14 +89,13 @@ extension ActionStep {
                 case let at?: at
                 case nil: throw .init(.absent)
                 }
-            let displays = try AutomationError.catching(
-                as: { (failure: DesktopError) in
-                    switch failure.reason {
-                    case .graphics(_, let status): .windowServer(status)
-                    case .size: .foundation(failure as NSError)
-                    }
+            let classify: (DesktopError) -> AutomationError.Reason = { failure in
+                switch failure.reason {
+                case .graphics(_, let status): .windowServer(status)
+                case .size: .foundation(failure as NSError)
                 }
-            ) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
+            }
+            let displays = try AutomationError.catching(as: classify) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
             return switch (displays.first, displays.compactMap { id in intervals[id] }.max()) {
             case (nil, _): throw .init(.outsideDisplays)
             case (_?, let refresh?): refresh

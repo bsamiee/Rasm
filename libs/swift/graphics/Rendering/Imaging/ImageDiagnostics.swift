@@ -52,7 +52,8 @@ public enum ImageSampling: Sendable {
             return ImageGPU.kernel("lighting_band", into: target, reading: [source, levels, ranks], buffers: [.value(record)])
         case .chart(let record):
             try ImageGPU.requireDisjoint([source], from: target)
-            try RenderingError.require(target.height == 1 && record.columns > 0 && target.width.isMultiple(of: Int(record.columns)) && record.tapsAcross > 0 && record.tapsDown > 0 && record.sides.x > 0
+            try RenderingError.require(
+                target.height == 1 && record.columns > 0 && target.width.isMultiple(of: Int(record.columns)) && record.tapsAcross > 0 && record.tapsDown > 0 && record.sides.x > 0
                     && record.sides.y > 0, .parameters)
             return ImageGPU.kernel("chart_patches", into: target, reading: [source], buffers: [.value(record), ImageGPU.origin])
         case .sortKeys(let record): return ImageGPU.kernel("spans", into: target, reading: [source], buffers: [.value(record)])

@@ -81,12 +81,13 @@ extension Recognition {
         let request = RecognizeDocumentsRequest(
             languages: RecognizeDocumentsRequest.recognitionLanguages(for: [language]).matched, words: Array(labels),
             candidates: labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount, barcodes: barcodes, minimumTextHeight: policy.minimumTextHeight)
-        let documents: [DocumentObservation.Container] = try await AutomationError.catching(as: { (error: any Error) in
+        let classify: (any Error) -> AutomationError.Reason = { error in
             switch error {
             case VisionError.requestCancelled: .cancelled
             default: .foundation(error as NSError)
             }
-        }) { try await request.perform(on: image).map(\.document) }
+        }
+        let documents: [DocumentObservation.Container] = try await AutomationError.catching(as: classify) { try await request.perform(on: image).map(\.document) }
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let tables: [DocumentObservation.Container.Table] = documents.flatMap(\.tables)
         let trailing: Set<NormalizedRect> = Set(

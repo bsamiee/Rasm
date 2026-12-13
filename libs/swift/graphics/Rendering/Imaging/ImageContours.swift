@@ -91,7 +91,8 @@ public enum ImageContours: Sendable {
         let layers = try [ImageGPU.surface(target, format: .rgba16Float), ImageGPU.surface(target, format: .rgba16Float)]
         let flood = flood(labels)
         let passes = try strokes.enumerated().map { index, stroke throws(RenderingError) in
-            try RenderingError.require(stroke.width.pixels.isFinite && stroke.width.pixels >= 0 && (-1...1).contains(stroke.width.alignment) && (stroke.width.hasWorldWidth == 0 || stroke.width.meters > 0)
+            try RenderingError.require(
+                stroke.width.pixels.isFinite && stroke.width.pixels >= 0 && (-1...1).contains(stroke.width.alignment) && (stroke.width.hasWorldWidth == 0 || stroke.width.meters > 0)
                     && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true), .parameters)
             let markPasses = try stroke.marks.enumerated().map { markIndex, mark throws(RenderingError) in
                 let prior = markIndex == 0 ? depth : marks[(markIndex - 1) % 2]

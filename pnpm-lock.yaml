@@ -933,9 +933,6 @@ catalogs:
     stylelint-plugin-defensive-css:
       specifier: 2.10.0
       version: 2.10.0
-    stylelint-use-nesting:
-      specifier: 7.0.0
-      version: 7.0.0
     svg-path-commander:
       specifier: 2.4.3
       version: 2.4.3
@@ -1014,7 +1011,6 @@ overrides:
   html-validate@11.28.0>vitest:peer: ^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0
   ppu-paddle-ocr@6.11.0>onnxruntime-node:peer: ^1.23.2 || ^1.33.0-0
   ppu-paddle-ocr@6.11.0>onnxruntime-web:peer: ^1.23.2 || ^1.33.0-0
-  stylelint-use-nesting@7.0.0>stylelint:peer: '>=18'
   vite>yaml: 3.0.0-2
 
 pnpmfileChecksum: sha256-ogZW8J0Sj7YJN1tjbqVT6JqB7aJtasMlexe7PzrQ7TI=
@@ -1025,7 +1021,7 @@ patchedDependencies:
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
   '@libpdf/core@0.5.4': 086d36efc920501c973d45097efcb29372b52a287502f6282a2503d9e6aaea60
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
-  '@projectwallace/stylelint-plugin@1.1.1': c2576fbb704920f632213be3bfd6c980ac6c83ff011e3cbef482a7f6825c6ea0
+  '@projectwallace/stylelint-plugin@1.1.1': 42d4ca768046e3403c46bdbee7ea224cbe341dbe95d0bfe74f82fd326fb98bae
   '@texel/color@1.1.11': b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e
   '@types/node@26.6.11': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
   '@types/opentype.js@1.3.10': 05a078795b95ff191d0e451f9682b122b3d6ed3e0743c967ca30ffd38ad60517
@@ -1100,7 +1096,7 @@ importers:
         version: 1.66.0-alpha-2026-12-10
       '@projectwallace/stylelint-plugin':
         specifier: 'catalog:'
-        version: 1.1.1(patch_hash=c2576fbb704920f632213be3bfd6c980ac6c83ff011e3cbef482a7f6825c6ea0)(stylelint@18.2.0(@types/css-tree@3.2.0))
+        version: 1.1.1(patch_hash=42d4ca768046e3403c46bdbee7ea224cbe341dbe95d0bfe74f82fd326fb98bae)(stylelint@18.2.0(@types/css-tree@3.2.0))
       '@rasm/claude-harness':
         specifier: workspace:*
         version: link:libs/typescript/ai/claude-harness
@@ -1260,9 +1256,6 @@ importers:
       stylelint-taraz:
         specifier: workspace:*
         version: link:products/developer/stylelint/taraz
-      stylelint-use-nesting:
-        specifier: 'catalog:'
-        version: 7.0.0(stylelint@18.2.0(@types/css-tree@3.2.0))
       tsrs:
         specifier: 'catalog:'
         version: 7.1.0-rc.3
@@ -16511,16 +16504,6 @@ packages:
       '@types/stylelint':
         optional: true
 
-  stylelint-use-nesting@7.0.0:
-    resolution: {integrity: sha512-q07hbOeELj8D8Lcp/SIsV4PUrpSRqA4a0O/A6qVPPD6ziZJS19M7b7HGMEP7UMA/vSeKq690SRZsH0wB7FvIQA==}
-    engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
-    peerDependencies:
-      '@types/stylelint': '*'
-      stylelint: '>=18'
-    peerDependenciesMeta:
-      '@types/stylelint':
-        optional: true
-
   stylelint@18.2.0:
     resolution: {integrity: sha512-QTXlfi4m+jnei3ZgWOk4NqtLdCXEGNaM8MYAu9mCx+f+WrXJXL6qZiM9mA/GU8ZFZLZry/8vxFwPJTBVcy5MfQ==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
@@ -20873,7 +20856,7 @@ snapshots:
 
   '@projectwallace/css-parser@0.20.0': {}
 
-  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=c2576fbb704920f632213be3bfd6c980ac6c83ff011e3cbef482a7f6825c6ea0)(stylelint@18.2.0(@types/css-tree@3.2.0))':
+  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=42d4ca768046e3403c46bdbee7ea224cbe341dbe95d0bfe74f82fd326fb98bae)(stylelint@18.2.0(@types/css-tree@3.2.0))':
     dependencies:
       '@projectwallace/css-analyzer': 10.1.0
       '@projectwallace/css-layer-tree': 2.2.0
@@ -26175,11 +26158,6 @@ snapshots:
       - '@types/postcss'
 
   stylelint-plugin-defensive-css@2.10.0(stylelint@18.2.0(@types/css-tree@3.2.0)):
-    dependencies:
-      postcss-selector-parser: 7.2.1
-      stylelint: 18.2.0(@types/css-tree@3.2.0)
-
-  stylelint-use-nesting@7.0.0(stylelint@18.2.0(@types/css-tree@3.2.0)):
     dependencies:
       postcss-selector-parser: 7.2.1
       stylelint: 18.2.0(@types/css-tree@3.2.0)

@@ -193,9 +193,7 @@ public final class ImagingQueue: Sendable {
 
     public convenience init(
         device: any MTLDevice, depth: RingDepth = .triple, colorContract: PixelContract = .sdr, pressurePolicy: PressurePolicy = .manual, label: String = "Imaging.ImagingQueue"
-    ) throws(RenderingError) {
-        try self.init(ring: FrameRing(device: device, depth: depth, label: "\(label).FrameRing"), colorContract: colorContract, pressurePolicy: pressurePolicy, label: label)
-    }
+    ) throws(RenderingError) { try self.init(ring: FrameRing(device: device, depth: depth, label: "\(label).FrameRing"), colorContract: colorContract, pressurePolicy: pressurePolicy, label: label) }
 
     // --- [RENDERING]
 
@@ -228,9 +226,7 @@ public final class ImagingQueue: Sendable {
             }
         let destination = CIRenderDestination(mtlTexture: destinationTexture, commandBuffer: commandBuffer)
         try colorContract.configureDestination(destination, for: role, dithered: dithered)
-        _ = try RenderingError.bridging(as: { error in .renderFailed(error) }) {
-            try ciContext.startTask(toRender: image, from: sourceBounds, to: destination, at: .zero)
-        }
+        _ = try RenderingError.bridging(as: { error in .renderFailed(error) }) { try ciContext.startTask(toRender: image, from: sourceBounds, to: destination, at: .zero) }
         return commandBuffer
     }
 
@@ -336,7 +332,9 @@ public final class ImagingQueue: Sendable {
 
     public func makeTexture(
         width: Int, height: Int, role: ColorRole = .working, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storageMode: MTLStorageMode = .private
-    ) throws(RenderingError) -> any MTLTexture { try makeTexture(width: width, height: height, pixelFormat: colorContract.pixelFormat(for: role), usage: usage, storageMode: storageMode, surface: nil) }
+    ) throws(RenderingError) -> any MTLTexture {
+        try makeTexture(width: width, height: height, pixelFormat: colorContract.pixelFormat(for: role), usage: usage, storageMode: storageMode, surface: nil)
+    }
 
     public func makeTexture(from surface: IOSurfaceRef, pixelFormat: MTLPixelFormat? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]) throws(RenderingError) -> any MTLTexture {
         let (width, height) =
@@ -345,7 +343,8 @@ public final class ImagingQueue: Sendable {
         return try makeTexture(width: width, height: height, pixelFormat: format, usage: usage, storageMode: .shared, surface: surface)
     }
 
-    private func makeTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?) throws(RenderingError) -> any MTLTexture {
+    private func makeTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?) throws(RenderingError) -> any MTLTexture
+    {
         let limit = device.maximumTexture2DExtent
         try RenderingError.require(width > 0 && height > 0, .parameters)
         try RenderingError.require(max(width, height) <= limit, .capacity(max(width, height), limit: limit))
@@ -494,8 +493,8 @@ private func metalFormat(for fourCC: OSType, plane: Int) -> MTLPixelFormat? {
     }
 }
 
-private extension ImagingQueue {
-    @concurrent func materialize(_ image: CIImage, role: ColorRole, bounds: CGRect? = nil) async throws(RenderingError) -> CGImage {
+extension ImagingQueue {
+    @concurrent fileprivate func materialize(_ image: CIImage, role: ColorRole, bounds: CGRect? = nil) async throws(RenderingError) -> CGImage {
         try RenderingError.checkCancellation()
         return try createCGImage(from: image, bounds: bounds, role: role)
     }

@@ -182,7 +182,8 @@ extension ApplicationSession {
         let existing = Set(open.keys)
         let collapsed: Bool = shown.flag(.expanded) == false
         let (replies, reply) = AsyncStream<Result<AXError, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let hold = try await foregroundGrant.holding(excluding: { application in application.processIdentifier == process }) {
+        let excluding: @Sendable (NSRunningApplication) -> Bool = { application in application.processIdentifier == process }
+        let hold = try await foregroundGrant.holding(excluding: excluding) {
             () async throws(AutomationError) -> (Container?, Result<AXError, AutomationError>) in
             async let pressed = { () async -> Result<AXError, AutomationError> in
                 let answer = await Result { () async throws(AutomationError) -> AXError in try await self.press(element, action: action) }

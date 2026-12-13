@@ -1,6 +1,6 @@
 public import ImagingLayout
-public import ShadingLayout
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,7 +33,9 @@ public enum ImageField: Sendable {
             try RenderingError.require(colors.texture.height == 1 && colors.count == 4, .parameters)
             return ImageGPU.kernel("corner_colors", into: target, reading: [colors.texture])
         case .grid(let settings, let colors):
-            try RenderingError.require(colors.texture.height == 1 && colors.count == 3 && settings.rowHeight > 0 && settings.brickWidth > 0 && settings.band > 0 && (settings.squashFrequency <= 0 || settings.squash > 0), .parameters)
+            try RenderingError.require(
+                colors.texture.height == 1 && colors.count == 3 && settings.rowHeight > 0 && settings.brickWidth > 0 && settings.band > 0 && (settings.squashFrequency <= 0 || settings.squash > 0),
+                .parameters)
             return ImageGPU.kernel("grid_layer", into: target, reading: [colors.texture], buffers: [.value(settings)])
         case .solid(let color): return ImageGPU.kernel("signal_color", into: target, buffers: [.value(SignalColor(color: color)), ImageGPU.origin])
         }
