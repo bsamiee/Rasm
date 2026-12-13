@@ -205,7 +205,7 @@ Use the [Release workflow](docs/Workflows.md#06-release) for tagged distribution
 
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
 - `docker:serve` starts the workspace Colima VM on macOS, which runs until `colima stop`, or checks Docker Engine on Linux
-- The development shell's `colima` links the template `flake.nix` generates into `COLIMA_HOME` on each run, which sizes and configures every start
+- Development shell `colima` links the `flake.nix` template into `COLIMA_HOME` each run, and the template sizes and configures every start
 - On macOS, `nx clean docker` prunes unused images, build cache, stopped containers, and networks of a running VM and leaves a stopped one untouched
 - Use `nx run docker:clean:cache` to delete the workspace Colima VM and its data
 - Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:serve`

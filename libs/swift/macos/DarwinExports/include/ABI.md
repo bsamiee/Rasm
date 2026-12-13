@@ -1,4 +1,4 @@
-# DarwinExports C ABI
+# [DARWIN_EXPORTS_C_ABI]
 
 Include `darwin_exports.h` and link `libDarwinExports.dylib`. Swift clients can import the `DarwinExportsABI` Clang module. The packaged library targets arm64 macOS 27.0 and later.
 
@@ -8,7 +8,7 @@ Use the SDK's `CGImageRef`, `CFStringRef`, and `CFNumberRef` types. Initialize e
 
 ## [01]-[RECOGNITION]
 
-The image and counted UTF-8 JSON bytes are borrowed for the duration of the call. Pass a non-null buffer even for an empty payload.
+Calls borrow the image and counted UTF-8 JSON bytes until they return. Pass a non-null buffer even for an empty payload.
 
 Synchronous recognition blocks until completion. Both synchronous operations write a string and report `darwin_vision_status_ready` when either a result or a `$error` envelope is available. They report `darwin_vision_status_failed` and write null if encoding also fails.
 
@@ -16,7 +16,7 @@ To start asynchronously, register for a unique Darwin notification before callin
 
 Read status and the result slot with `darwin_vision_request_copy_result`. Pending and failed states both write null. A ready result transfers a new retained string with each copy. The caller can enforce a deadline. Close the request exactly once with `darwin_vision_request_close`. Closing requests cancellation and releases the handle. Exclude concurrent close and use. Completion and any queued notification can outlive close.
 
-The shared options are `languages` and `words` arrays, optional `automaticallyDetectsLanguage` and `usesLanguageCorrection` booleans, optional EXIF `orientation`, and an optional `regionOfInterest` with `x`, `y`, `width`, and `height` normalized to the oriented image and measured from its upper left. An optional `minimumTextHeightFraction` in the interval zero through one overrides the Vision limit. For document OCR, omitting it keeps text of any height and specifying null delegates to Vision. Text OCR accepts a `level` of `Accurate` or `Fast`. Document OCR accepts an optional `maximumCandidateCount` from one through ten and an optional `detectsBarcodes` boolean. Geometry uses pixel units from the upper left of the oriented image. Unavailable geometry and confidence fields are omitted.
+Text and document OCR share `languages` and `words` arrays, optional `automaticallyDetectsLanguage` and `usesLanguageCorrection` booleans, optional EXIF `orientation`, and an optional `regionOfInterest` with `x`, `y`, `width`, and `height` normalized to the oriented image and measured from its upper left. An optional `minimumTextHeightFraction` in the interval zero through one overrides the Vision limit. For document OCR, omitting it keeps text of any height and specifying null delegates to Vision. Text OCR accepts a `level` of `Accurate` or `Fast`. Document OCR accepts an optional `maximumCandidateCount` from one through ten and an optional `detectsBarcodes` boolean. Geometry uses pixel units from the upper left of the oriented image. Unavailable geometry and confidence fields are omitted.
 
 ## [02]-[LOW_POWER_MODE]
 
