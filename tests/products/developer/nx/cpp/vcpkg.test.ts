@@ -51,7 +51,7 @@ describe('vcpkg overlay ports', () => {
         expect([graph.nodes['fixture-port']?.data.root, Workspace.outputs({ graph, project: 'fixture-port', target: 'build' })]).toStrictEqual(['ports/fixture-port', expect.arrayContaining([expect.stringMatching(/^build\/default\/vcpkg_installed\/[^/]+\/share\/fixture-port\/copyright$/u)])]);
     });
 
-    it('maps imported targets owned by an overlay port to a static edge, hashes active overlay triplets, and wires upgrade--vcpkg with install root and lock wait', async ({ workspace }) => {
+    it('maps imported targets owned by an overlay port to a static edge, hashes active overlay triplets, and wires upgrade with install root and lock wait', async ({ workspace }) => {
         vi.stubEnv('VCPKG_BINARY_SOURCES', 'clear');
         vi.stubEnv('VCPKG_DISABLE_METRICS', '1');
         const files = {
@@ -70,7 +70,7 @@ describe('vcpkg overlay ports', () => {
         };
 
         const graph = await configuredGraph(workspace.write(files));
-        const upgradeOptions = Schema.decodeUnknownSync(UpgradeOptions)(graph.nodes['Fixture']?.data.targets?.['upgrade--vcpkg']?.options);
+        const upgradeOptions = Schema.decodeUnknownSync(UpgradeOptions)(graph.nodes['Fixture']?.data.targets?.['upgrade']?.options);
         const appInputs = graph.nodes['fixture_app']?.data.targets?.['build']?.inputs ?? [];
 
         expect([graph.dependencies['fixture_app'], upgradeOptions.commands[0]?.apply, appInputs.includes('{workspaceRoot}/triplets/custom.cmake'), appInputs.includes('{workspaceRoot}/triplets/unused.cmake')]).toStrictEqual([

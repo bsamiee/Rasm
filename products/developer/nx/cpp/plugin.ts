@@ -27,7 +27,7 @@ const configured = <R extends { readonly configuration: { readonly name: string 
     configurations: Record.fromIterableWith(held, (row) => [row.configuration.name, optionsOf(row)] as const),
     defaultConfiguration: held[0].configuration.name,
 });
-const allocateName = (name: string, allocated: ReadonlySet<string>, prefix: 'workflow' | 'family'): string => (allocated.has(name) ? allocateName(`${prefix}-${name}`, allocated, prefix) : name);
+const allocateName = (name: string, allocated: ReadonlySet<string>): string => (allocated.has(name) ? allocateName(`workflow-${name}`, allocated) : name);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -84,7 +84,7 @@ const plugin = Plugin({
                         workflows.filter(({ name, configure }) => name !== configure),
                         names.union(new Set(workflows.map(Struct.get('name')))),
                         (allocated, workflow) => {
-                            const name = names.has(workflow.name) ? allocateName(workflow.name, allocated, 'workflow') : workflow.name;
+                            const name = names.has(workflow.name) ? allocateName(workflow.name, allocated) : workflow.name;
                             return [allocated.union(new Set([name])), { ...workflow, name }] as const;
                         },
                     );
@@ -188,6 +188,7 @@ const plugin = Plugin({
                                                         .map(Struct.get('root')),
                                                 ),
                                                 appRuntimeTests: member.appRuntimeTests || buildable.some(({ type, appRuntime }) => type === 'EXECUTABLE' && appRuntime),
+                                                runnable: buildable.some(({ type }) => type === 'EXECUTABLE'),
                                                 packed,
                                                 versioned: packed && (yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, member.manifest)), (text) => Effect.isSuccess(new CMakeLists({ text, file: member.manifest }).version))),
                                                 targets: Array.dedupe(buildable.map(Struct.get('name'))),
@@ -222,15 +223,17 @@ const plugin = Plugin({
                             })),
                     );
                     const memberships = configurations.flatMap((configuration) => configuration.members.map((member) => ({ configuration, member })));
-                    const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const);
-                    const familyMembers = Array.groupBy(
-                        configures.flatMap((configure) => presets.lineage(configure).map((base) => ({ family: `family-${base}`, configure }))),
-                        Struct.get('family'),
+                    const installRoots = new Map(
+                        configurations.map((configuration) => {
+                            const { members } = configuration;
+                            const reach = (held: ReadonlySet<string>): ReadonlySet<string> => {
+                                const next = held.union(new Set(members.filter(({ root }) => held.has(root)).flatMap(({ interfaceRoots }) => [...interfaceRoots])));
+                                return next.size === held.size ? held : reach(next);
+                            };
+                            return [configuration, reach(new Set(members.filter(({ install, runnable }) => install && runnable).map(Struct.get('root'))))] as const;
+                        }),
                     );
-                    const [, families] = Array.mapAccum(Record.toEntries(Record.filter(familyMembers, (members) => members.length > 1)), new Set(Record.keys(configurePresets)), (allocated, [family, members]) => {
-                        const name = allocateName(family, allocated, 'family');
-                        return [allocated.union(new Set([name])), [name, { presets: members.map(({ configure }) => ({ configure })) }] as const] as const;
-                    });
+                    const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const);
                     const cmake = context.executor('cmake');
                     const buildTarget = context.targetName('build');
                     const installTarget = context.targetName('install');
@@ -255,7 +258,7 @@ const plugin = Plugin({
                         const fixing = contained.filter(({ member, configuration }) => configuration.tidy.some(({ fixesDir, language }) => fixesDir !== undefined && member.languages.includes(language)));
                         const tested = contained.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
                         const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
-                        const installing = runnable.filter(({ member }) => member.install);
+                        const installing = runnable.filter(({ member, configuration }) => member.install && installRoots.get(configuration)?.has(member.root) === true);
                         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && NxWorkspace.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))));
                         const testEnvironment = Array.dedupe(tested.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable }));
                         const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
@@ -312,8 +315,8 @@ const plugin = Plugin({
                                         parallelism: false,
                                         inputs: configuredInputs,
                                         options: { tree, presets: held.map((configure) => ({ configure })) },
-                                        configurations: { ...configurePresets, ...Record.fromEntries(families) },
-                                        metadata: describe(`Configures CMake preset trees of ${name} and records File API replies`, 'cmake --help', '--fresh'),
+                                        configurations: configurePresets,
+                                        metadata: { ...describe(`Configures CMake preset trees of ${name} and records File API replies`, 'cmake --help', '--fresh'), lineage: Record.fromIterableWith(held, (configure) => [configure, presets.lineage(configure)] as const) },
                                     },
                                 },
                             ]),
@@ -373,7 +376,6 @@ const plugin = Plugin({
                                 return [
                                     {
                                         verb: 'bench',
-                                        standalone: true,
                                         target: {
                                             executor: context.executor('bench'),
                                             parallelism: false,
@@ -424,7 +426,7 @@ const plugin = Plugin({
                                 },
                             ]),
                             ...emit(manifests, (held) => [
-                                context.upgrade('vcpkg', {
+                                context.upgrade({
                                     options: {
                                         cwd: root,
                                         commands: Array.map(held, ({ manifest, installed }) => {

@@ -47,8 +47,8 @@ describe('inferred projects', () => {
         });
     });
 
-    it('configures an exact preset or an enabled inheritance family without shadowing preset names', async ({ workspace }) => {
-        const familyPresets = Formatter.formatJson({
+    it('configures an exact preset and records the inheritance lineage of every enabled preset', async ({ workspace }) => {
+        const lineagePresets = Formatter.formatJson({
             version: 10,
             configurePresets: [
                 { name: 'base', hidden: true, generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' },
@@ -56,31 +56,31 @@ describe('inferred projects', () => {
                 { name: 'alpha-debug', inherits: 'alpha', cacheVariables: { CMAKE_BUILD_TYPE: 'Debug' } },
                 { name: 'alpha-release', inherits: ['alpha', 'base'], cacheVariables: { CMAKE_BUILD_TYPE: 'Release' } },
                 { name: 'alpha-disabled', inherits: 'alpha', condition: false },
-                { name: 'family-alpha', inherits: 'base' },
                 { name: 'only-beta', hidden: true, inherits: 'base' },
                 { name: 'beta', inherits: 'only-beta', cacheVariables: { FIXTURE_EXAMPLES: true } },
             ],
         });
-        const graph = await workspace.write({ ...tree, 'CMakePresets.json': familyPresets }).graph(cpp);
+        const graph = await workspace.write({ ...tree, 'CMakePresets.json': lineagePresets }).graph(cpp);
+        const configure = graph.nodes['Fixture']?.data.targets?.['configure'];
 
-        expect(graph.nodes['Fixture']?.data.targets?.['configure']?.configurations).toStrictEqual({
-            alpha: { presets: [{ configure: 'alpha' }] },
-            'alpha-debug': { presets: [{ configure: 'alpha-debug' }] },
-            'alpha-release': { presets: [{ configure: 'alpha-release' }] },
-            'family-alpha': { presets: [{ configure: 'family-alpha' }] },
-            beta: { presets: [{ configure: 'beta' }] },
-            'family-base': { presets: [{ configure: 'alpha' }, { configure: 'alpha-debug' }, { configure: 'alpha-release' }, { configure: 'family-alpha' }, { configure: 'beta' }] },
-            'family-family-alpha': { presets: [{ configure: 'alpha' }, { configure: 'alpha-debug' }, { configure: 'alpha-release' }] },
+        expect({ configurations: configure?.configurations, lineage: configure?.metadata?.['lineage'] }).toStrictEqual({
+            configurations: {
+                alpha: { presets: [{ configure: 'alpha' }] },
+                'alpha-debug': { presets: [{ configure: 'alpha-debug' }] },
+                'alpha-release': { presets: [{ configure: 'alpha-release' }] },
+                beta: { presets: [{ configure: 'beta' }] },
+            },
+            lineage: {
+                alpha: ['alpha', 'base'],
+                'alpha-debug': ['alpha-debug', 'alpha', 'base'],
+                'alpha-release': ['alpha-release', 'alpha', 'base'],
+                beta: ['beta', 'only-beta', 'base'],
+            },
         });
 
-        const build = join(workspace.root, 'build');
         await workspace.execute(runCmake, { graph, project: 'Fixture', target: 'configure', configuration: 'alpha' });
 
-        expect(readdirSync(build)).toStrictEqual(['alpha']);
-
-        await workspace.execute(runCmake, { graph, project: 'Fixture', target: 'configure', configuration: 'family-family-alpha' });
-
-        expect(readdirSync(build).toSorted()).toStrictEqual(['alpha', 'alpha-debug', 'alpha-release']);
+        expect(readdirSync(join(workspace.root, 'build'))).toStrictEqual(['alpha']);
     });
 
     it('derives metadata.platforms from preset hostSystemName conditions while leaving portable projects unconstrained', async ({ workspace }) => {
