@@ -13,7 +13,7 @@ const TESTS = new Set(['media', 'style', 'supports']);
 
 const isIf = Value.isCall('if');
 
-const conditions = (nodes: readonly ComponentValue[]): readonly string[] =>
+const conditions = (nodes: readonly ComponentValue[], target: string | undefined): readonly string[] =>
     Value.collect(nodes, (node) =>
         isIf(node)
             ? pipe(
@@ -30,9 +30,10 @@ const conditions = (nodes: readonly ComponentValue[]): readonly string[] =>
                               const [test] = parts;
                               const name = parts.length === 1 && isFunctionNode(test) ? test.getName().toLowerCase() : '';
                               const text = isFunctionNode(test) && TESTS.has(name) ? `${name}(${Value.text(test.value)})` : Value.text(condition);
-                              return [...(text.length > 0 ? [text] : []), ...conditions(condition), ...conditions(value)];
+                              const cyclic = target !== undefined && Value.reads(condition, { kind: 'style', property: ({ name }) => (name === target ? [name] : []) }).length > 0;
+                              return [...(text.length > 0 && !cyclic ? [text] : []), ...conditions(condition, target), ...conditions(value, target)];
                           }),
-                          ...conditions(fallback?.value ?? []),
+                          ...conditions(fallback?.value ?? [], target),
                       ],
                   }),
               )
@@ -57,13 +58,16 @@ const noRepeatedIfExpression = LintRule.make(import.meta.url, {
             .filter((block) => block.length >= options.threshold)
             .flatMap((block) =>
                 Map.groupBy(
-                    block.values().flatMap((decl) => conditions(Value.of(decl)).map((condition) => ({ condition, decl }))),
+                    block.values().flatMap((decl) => {
+                        const custom = Option.getOrUndefined(Sheet.customProperty(decl));
+                        return conditions(Value.of(decl), custom).map((condition) => ({ condition, decl, property: custom ?? decl.prop.toLowerCase() }));
+                    }),
                     ({ condition }) => condition,
                 ).entries(),
             )
             .flatMap(([condition, uses]) => {
                 const [first] = uses;
-                const count = new Set(uses.values().map(({ decl }) => Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase()))).size;
+                const count = new Set(uses.values().map(({ property }) => property)).size;
                 return first !== undefined && count >= options.threshold ? [{ node: first.decl, message: 'rejected' as const, args: [count, condition] as const }] : [];
             }),
 });

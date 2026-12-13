@@ -371,7 +371,7 @@ impl Case {
 
     pub(crate) fn distinct(cases: impl IntoIterator<Item = Self>) -> Result<Vec<Self>, BenchError> {
         let cases = cases.into_iter().collect::<Vec<_>>();
-        let repeated = cases.iter().map(|case| case.id).duplicates().next();
+        let repeated = cases.iter().map(|case| case.id).duplicates_by(ToString::to_string).next();
         repeated.map_or(Ok(cases), |id| Err(Fault::Repeated { id }.into()))
     }
 }

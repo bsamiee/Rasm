@@ -3,14 +3,46 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rule Pages">
+    <PropertyGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
+        <DevelopmentDependency>true</DevelopmentDependency>
+        <IncludeBuildOutput>false</IncludeBuildOutput>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackAnalyzers</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rule Pages" Condition="Exists('$(RuleProject)/Descriptors.cs')">
         <RulePages>$(RepositoryUrl)/blob/$([System.IO.Path]::GetFileName('$(RuleProject)'))@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(RuleProject)/rules/').Replace('\', '/'))</RulePages>
         <PackageProjectUrl>$(RulePages)</PackageProjectUrl>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rule Pages">
+    <ItemGroup Label="Analyzer Authoring" Condition="'$(MSBuildProjectDirectory)' == '$(RuleProject)'">
+        <PackageReference Include="Microsoft.CodeAnalysis.AnalyzerUtilities" GeneratePathProperty="true" />
+        <Using Include="Taraz.Analyzers.Semantics" Static="true" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rule Pages" Condition="'$(RulePages)' != ''">
+        <Compile Include="$(MSBuildThisFileDirectory)RulePages.cs" />
+        <Using Include="Taraz.Analyzers.RulePages" Static="true" />
         <AssemblyMetadata Include="Help" Value="$(RulePages)" />
     </ItemGroup>
+
+    <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
+        <ProjectReference Include="$(MSBuildThisFileDirectory)Taraz.Analysis/Taraz.Analysis.csproj" OutputItemType="Analysis" PrivateAssets="all" />
+        <None Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/$(TargetFramework)/*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="GetAnalyzerDependencies" BeforeTargets="GetTargetPath" Condition="'$(IsPackable)' == 'true'">
+        <ItemGroup>
+            <TargetPathWithTargetPlatformMoniker Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/$(TargetFramework)/*.dll;$(TargetDir)Taraz.Analysis.dll" IncludeRuntimeDependency="false" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="PackAnalyzers" DependsOnTargets="ResolveProjectReferences">
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="$(TargetPath);@(CodeFix);@(Analysis)" PackagePath="analyzers/dotnet/cs" />
+        </ItemGroup>
+    </Target>
 </Project>

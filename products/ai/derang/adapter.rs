@@ -314,7 +314,11 @@ impl Invocation {
 
     fn decode<T>(&self, folder: &Utf8Path, text: &str) -> Result<T, DerangError>
     where T: DeserializeOwned {
-        serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text))
+        let mut input = serde_json::Deserializer::from_str(text);
+        let mut track = serde_path_to_error::Track::new();
+        T::deserialize(serde_path_to_error::Deserializer::new(&mut input, &mut track))
+            .and_then(|value| input.end().map(|()| value))
+            .map_err(|source| serde_path_to_error::Error::new(track.path(), source))
             .map_err(|source| Fault::Decoded { invocation: Box::new(self.clone()), folder: folder.to_owned(), source }.into())
     }
 }

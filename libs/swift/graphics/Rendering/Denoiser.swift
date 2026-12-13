@@ -204,7 +204,7 @@ public struct Denoiser: Sendable {
     @unsafe private let pointer: OpaquePointer
 
     init(runtime: DenoiserRuntime, queue: any MTLCommandQueue) throws(RenderingError) {
-        self.pointer = try unsafe runtime.create(commandQueue: queue)
+        try unsafe self.pointer = runtime.create(commandQueue: queue)
         self.runtime = runtime
         self.queue = queue
     }
@@ -352,7 +352,7 @@ public struct Denoiser: Sendable {
 
     @unsafe func execute(_ denoiser: OpaquePointer, request: DenoiseRequest) throws(RenderingError) {
         var error: OpaquePointer?
-        let status = unsafe withUnsafePointer(to: request) { pointer in unsafe executeFn(denoiser, pointer, &error) }
+        let status = withUnsafePointer(to: request) { pointer in unsafe executeFn(denoiser, pointer, &error) }
         try unsafe check(status, error: error)
     }
 

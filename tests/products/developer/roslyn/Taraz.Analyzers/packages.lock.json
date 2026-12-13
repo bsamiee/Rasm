@@ -296,10 +296,10 @@
         "resolved": "6.0.1",
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       },
-      "System.Security.Permissions": {
+      "System.Windows.Extensions": {
         "type": "Transitive",
-        "resolved": "4.5.0",
-        "contentHash": "9gdyuARhUR7H+p5CjyUB/zPk7/Xut3wUSP8NJQB6iZr8L3XUXTMdoLeVAg9N4rqF8oIpE7MpdqHdDHQ7XgJe0g=="
+        "resolved": "10.0.15",
+        "contentHash": "eqPKkG8zVLp/gUW4lO1f4i0MnYRxQ1rmk2+3/VoPoqwwfCWUT5Be1aPFIkbP9p2LuWUGmSsqM1ub98l6jPpAvA=="
       },
       "Thinktecture.Runtime.Extensions.Analyzers": {
         "type": "Transitive",
@@ -351,6 +351,9 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "taraz.analysis": {
+        "type": "Project"
+      },
       "taraz.analyzers": {
         "type": "Project",
         "dependencies": {
@@ -358,6 +361,9 @@
         }
       },
       "taraz.analyzers.codefixes": {
+        "type": "Project"
+      },
+      "taraz.analyzers.rhino": {
         "type": "Project"
       },
       "Humanizer.Core": {
@@ -594,6 +600,15 @@
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "+gV7Rrx2fQXRfCxeXqMTOaaWOpvRy6E/6iy2tnNiY3bjoptXHEZMP+PP/+xVdBi8uERH31u4nJk0lhKOh75yyA=="
+      },
+      "System.Security.Permissions": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "aBmkamBk6CWhu/REmMfzULBTqWTztA9/qWaTkqnyupkHw5UuIHJ1d+g9jDM0CE6DFUkrcuYBptbNHrxx2Qyi/A==",
+        "dependencies": {
+          "System.Windows.Extensions": "10.0.15"
+        }
       },
       "xunit.analyzers": {
         "type": "CentralTransitive",

@@ -81,16 +81,16 @@ where
         let handles = Arc::downgrade(self);
         drop(self.store.with_mut(|store| {
             let expires = time::sleep(self.retention.unsigned_abs()).deadline();
-            let idle = stream::unfold(Some((handles, expires)), async move |waiting| {
-                let (handles, at) = waiting?;
+            let idle = stream::unfold(Some((handles, handle, expires)), async |waiting| {
+                let (handles, key, at) = waiting?;
                 time::sleep_until(at).await;
-                let (renewed, expired) = handles.upgrade().map(|held| held.store.with_mut(|store| match store.live.get(&handle) {
+                let (renewed, expired) = handles.upgrade().map(|held| held.store.with_mut(|store| match store.live.get(&key) {
                     Some((_, deadline, _)) if *deadline > Instant::now() => (Some(*deadline), None),
-                    Some(_) => (None, store.end(handle, Ending::Idle(held.retention))),
+                    Some(_) => (None, store.end(key, Ending::Idle(held.retention))),
                     None => (None, None),
                 })).unwrap_or_default();
                 drop(expired);
-                renewed.map(|deadline| ((), Some((handles, deadline))))
+                renewed.map(|deadline| ((), Some((handles, key, deadline))))
             })
             .for_each(ready);
             store.live.insert(handle, (value, expires, AbortOnDropHandle::new(self.tracker.spawn(idle))))

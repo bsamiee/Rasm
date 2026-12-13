@@ -5,10 +5,6 @@ internal import Encoding
 internal import Foundation
 internal import JSONRPC
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-@ErrorStorage private struct ConcurrencyRPCBenchmarkError: DomainError { @ErrorReason enum Reason { case coding(CodingError) } }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FIXTURES]
@@ -25,11 +21,9 @@ private func envelope(_ index: Int) -> JSONValue {
     }
 }
 
-private func transportChunks(frames: Int, chunkBytes: Int) throws(ConcurrencyRPCBenchmarkError) -> [Data] {
+private func transportChunks(frames: Int, chunkBytes: Int) throws(CodingError) -> [Data] {
     let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-    let stream = try ConcurrencyRPCBenchmarkError.catching(as: ConcurrencyRPCBenchmarkError.Reason.coding) { () throws(CodingError) in
-        try (0..<frames).map { index throws(CodingError) in try JSONLines.encode(envelope(index), using: encoder) }.reduce(into: Data()) { stream, line in stream.append(line) }
-    }
+    let stream = try (0..<frames).map { index throws(CodingError) in try JSONLines.encode(envelope(index), using: encoder) }.reduce(into: Data()) { stream, line in stream.append(line) }
     return stride(from: 0, to: stream.count, by: chunkBytes).map { start in Data(stream[start..<min(start + chunkBytes, stream.count)]) }
 }
 
@@ -57,14 +51,6 @@ private func failures(_ count: Int) -> [any Error] {
         case 3: JSONRPCError(.closed)
         default: URLError(.networkConnectionLost)
         }
-    }
-}
-
-// --- [WORKLOADS]
-
-private func encodedFaults(_ faults: [JSONRPCError], using encoder: JSONEncoder) throws(ConcurrencyRPCBenchmarkError) -> [Data] {
-    try ConcurrencyRPCBenchmarkError.catching(as: ConcurrencyRPCBenchmarkError.Reason.coding) { () throws(CodingError) in
-        try faults.map { fault throws(CodingError) in try JSONLines.encode(EncodedError(error: fault, causes: .nest), using: encoder) }
     }
 }
 
@@ -104,7 +90,7 @@ let benchmarks: @Sendable () -> Void = {
         }
     }
     Benchmark("JSONRPCError.encode", configuration: .init(tags: ["faults": "\(load)"])) { _, fixture in
-        blackHole(try encodedFaults(fixture.faults, using: fixture.encoder))
+        blackHole(try fixture.faults.map { fault throws(CodingError) in try JSONLines.encode(EncodedError(error: fault, causes: .nest), using: fixture.encoder) })
     } setup: {
         (faults: faults(load), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
     }

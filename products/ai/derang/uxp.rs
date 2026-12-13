@@ -369,7 +369,11 @@ fn report(error: UxpError) {
 
 fn decode<T>(subject: &str, text: &str) -> Result<T, UxpError>
 where T: DeserializeOwned {
-    serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text)).map_err(|source| UxpError::Decoded { subject: subject.to_owned(), source })
+    let mut input = serde_json::Deserializer::from_str(text);
+    let mut track = serde_path_to_error::Track::new();
+    T::deserialize(serde_path_to_error::Deserializer::new(&mut input, &mut track))
+        .and_then(|value| input.end().map(|()| value))
+        .map_err(|source| UxpError::Decoded { subject: subject.to_owned(), source: serde_path_to_error::Error::new(track.path(), source) })
 }
 
 fn texts(socket: impl Stream<Item = Result<Message, tungstenite::Error>> + Unpin) -> impl Stream<Item = Result<Utf8Bytes, UxpError>> + Unpin {

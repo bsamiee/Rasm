@@ -42,7 +42,7 @@ public enum AuxiliaryImageKind: Hashable, Sendable {
 // --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage public struct RenderingError: DomainError, Equatable {
-    @CasePathable @ErrorReason public enum Reason {
+    @CasePathable @ErrorReason public enum Reason: Equatable {
         case metal4Unsupported
         case unavailable(Resource)
         case creationFailed(Resource, NSError)
@@ -72,7 +72,7 @@ public enum AuxiliaryImageKind: Hashable, Sendable {
         case executionFailed
     }
 
-    @ErrorReason public enum Resource {
+    @ErrorReason public enum Resource: Equatable {
         case device
         case commandQueue
         case commandAllocator(Int)
@@ -100,7 +100,7 @@ public enum AuxiliaryImageKind: Hashable, Sendable {
         case bitmapContext(width: Int, height: Int)
     }
 
-    @ErrorReason public enum Requirement {
+    @ErrorReason public enum Requirement: Equatable {
         case sameDevice
         case sameRing
         case sameQueue

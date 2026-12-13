@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Version>0.1.0</Version>
+        <Description>Roslyn analyzers for document ownership, UI dispatch, geometry, and plug-in lifetimes in RhinoCommon, Grasshopper 2, and Eto</Description>
+        <PackageTags>roslyn;analyzers;rhinocommon;grasshopper2;eto</PackageTags>
+        <IsPackable>true</IsPackable>
+    </PropertyGroup>
+</Project>
