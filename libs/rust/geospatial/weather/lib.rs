@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, float_conversions, integer_casts, iterator_try_collect, mut_restriction, once_cell_try, try_blocks_heterogeneous, type_changing_struct_update)]
+#![feature(array_try_map, default_field_values, float_conversions, integer_casts, mut_restriction, once_cell_try, try_blocks_heterogeneous, type_changing_struct_update)]
 
 use core::f64::consts::PI;
 use core::marker::PhantomData;
@@ -436,7 +436,7 @@ pub fn completed(hours: &Hours<Sun>) -> Result<Hours<Sun>, WeatherError> {
                 ..hour.clone()
             })
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, WeatherError>>()?;
     Ok(Hours { site: hours.site.clone(), records })
 }
 
@@ -455,7 +455,7 @@ where S: AsRef<Place> + Clone {
             };
             Ok(Hour { dry_bulb, dew_point, pressure: hour.pressure.zip(lifted).map(|(stated, (_, scale))| stated * scale), ..hour.clone() })
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, WeatherError>>()?;
     Ok(Hours { site: hours.site.clone(), records })
 }
 

@@ -483,7 +483,7 @@ where R: io::Read {
     let (years, records) = if runs(&records).nth(1).is_none() {
         (None, records)
     } else {
-        let years = records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).try_collect::<Vec<_>>()?;
+        let years = records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).collect::<Result<Vec<_>, _>>()?;
         let start = |record: &Hour| zone.to_datetime(record.interval.start);
         let within = |record: &Hour| {
             let local = start(record);
@@ -502,7 +502,7 @@ where R: io::Read {
                 Some((year, cycle.len()))
             })
             .collect_vec();
-        let normalized = iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).try_collect::<Vec<_>>()?;
+        let normalized = iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).collect::<Result<Vec<_>, _>>()?;
         (Some(years), normalized)
     };
     Ok(Epw { station, design, periods, ground, daylight_saving, holidays, comments, weekday, years, hours: Hours::try_new(Place { position, elevation, zone }, records)? })
@@ -547,7 +547,7 @@ where W: io::Write {
                 present_weather: record.present_weather.unwrap_or([9; 9]).iter().join(""),
             } from record))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let date: fn(&Row) -> String = match runs(series).exactly_one() {
         Ok(([first, .., last], _)) if offset.to_datetime(first.interval.start).year() != offset.to_datetime(last.interval.start).year() =>
             |Row { year, month, day, .. }| format!("{month}/{day}/{year}"),

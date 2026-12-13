@@ -242,7 +242,7 @@ where S: AsRef<Place> {
             };
             Ok((local(hours, hour), hour, state))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let dry_bulb = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.1.dry_bulb.map(|value| value.value);
     let wet_bulb = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.2.map(|state| state.wet_bulb.value);
     let dew_point = |sample: &(civil::DateTime, &Hour, Option<Psychrometrics>)| sample.2.and_then(|state| state.dew_point).map(|value| value.value);

@@ -314,7 +314,7 @@ where S: BuildHasher + Sync {
     let (directions, solid_angles): (Vec<_>, Vec<_>) =
         sky(north).chain(sky(north * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), PI))).map(|patch| (patch.direction, patch.solid_angle.get::<steradian>())).unzip();
     let (ground, radiance) = matrix.radiance.view().split_at(Axis(0), 1);
-    let weighted = occlusion.incidence(sensors, &directions)? * &ArrayView1::from(&solid_angles);
+    let weighted = occlusion.incidence(sensors, &directions)? * ArrayView1::from(&solid_angles);
     let (above, below) = weighted.view().split_at(Axis(1), radiance.nrows());
     let received = matrix.sun.iter().try_fold(above.dot(&radiance) + below.sum_axis(Axis(1)).insert_axis(Axis(1)).dot(&ground), |mut received, &(column, toward, beam)| {
         occlusion.incidence(sensors, &[north * toward]).map(|direct| {

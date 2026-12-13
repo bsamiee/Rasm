@@ -9,10 +9,9 @@ use std::process::ExitCode;
 use clap::Parser;
 use clap::builder::Styles;
 use crossterm::event::{Event, KeyCode, KeyModifiers};
-use futures::channel::mpsc::UnboundedSender;
-use futures::stream::{self, LocalBoxStream};
+use futures::stream;
 use rasm_telemetry::process::{self, Filter};
-use rasm_tui::{Action, Binding, Input, Mode, Operation, Program, ScreenError};
+use rasm_tui::{Action, Binding, Effects, Input, Mode, Program, ScreenError};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
@@ -63,17 +62,14 @@ impl Program for Fixture {
 
     fn keys(&self) -> &[Binding<Self::Action>] { &self.keys }
 
-    fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &UnboundedSender<LocalBoxStream<'static, Result<Self::Item, Self::Error>>>) -> ControlFlow<Result<(), Self::Error>> {
+    fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &Effects<Self::Item, Self::Error>) -> ControlFlow<Result<(), Self::Error>> {
         match input {
             Input::End => {
                 (0..self.history_count).for_each(|index| tracing::info!(history = index, "history"));
                 tracing::info!("held-session-record");
                 ControlFlow::Continue("ready")
             }
-            Input::Action(Command::Mark) => effects.unbounded_send(Box::pin(stream::once(async { Ok(Item::Marked) }))).map_or_else(
-                |error| ControlFlow::Break(Err(ScreenError::Terminal { operation: Operation::Read, source: io::Error::other(error.into_send_error()) })),
-                |()| ControlFlow::Continue(self.marker),
-            ),
+            Input::Action(Command::Mark) => effects.spawn(stream::once(async { Ok(Item::Marked) })).map_or_else(|error| ControlFlow::Break(Err(error)), |()| ControlFlow::Continue(self.marker)),
             Input::Item(Item::Marked) => {
                 tracing::debug!("debug-session-record");
                 ControlFlow::Continue("marked")

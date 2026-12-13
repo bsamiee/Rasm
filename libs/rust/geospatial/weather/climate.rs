@@ -231,7 +231,7 @@ where S: AsRef<Place>
             .iter()
             .flat_map(|&(month, source)| monthly.get(&(source, month)).into_iter().flatten().filter(move |(date, _)| leap || (date.month(), date.day()) != (2, 29)).map(|&(_, hour)| hour))
             .map(|hour| redated(hour.clone(), zone(self), year))
-            .try_collect::<Vec<_>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         let typical = Self::try_new(self.site.clone(), records)?;
         let dated = typical.records.iter().map(|hour| (local(&typical, hour).date(), hour)).chunk_by(|&(date, _)| date);
         let means = (&dated).into_iter().filter_map(|(date, day)| time_weighted(day.map(|(_, hour)| hour), dry_bulb).map(|mean| (date, mean))).collect_vec();

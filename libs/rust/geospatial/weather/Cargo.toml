@@ -23,6 +23,7 @@ nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
 derive_more          = { workspace = true }
+either               = { workspace = true, public = true }
 itertools            = { workspace = true, public = true }
 csv                  = { workspace = true, public = true }
 serde                = { workspace = true, public = true }

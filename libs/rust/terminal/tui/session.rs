@@ -15,9 +15,7 @@ use crossterm::event::{DisableBracketedPaste, DisableFocusChange, DisableMouseCa
 use crossterm::event::{KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 use crossterm::queue;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
-use futures::channel::mpsc::UnboundedSender;
 use futures::future::Either;
-use futures::stream::LocalBoxStream;
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
@@ -34,7 +32,7 @@ use tui_logger::{LevelFilter, TuiLoggerWidget, TuiWidgetEvent, TuiWidgetState};
 use validated::Validated;
 
 use crate::keymap::{self, Action, Pane};
-use crate::{Input, Mode, Operation, Program, ScreenError};
+use crate::{Effects, Input, Mode, Operation, Program, ScreenError};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -79,7 +77,7 @@ where P: Program
     pub(crate) level: LevelFilter,
     pub(crate) logs: TuiWidgetState,
     pub(crate) filter: Filter,
-    pub(crate) effects: UnboundedSender<LocalBoxStream<'static, Result<P::Item, P::Error>>>,
+    pub(crate) effects: Effects<P::Item, P::Error>,
     #[cfg(unix)]
     pub(crate) held: Arc<Held>,
     pub(crate) failures: Vec<P::Error>,

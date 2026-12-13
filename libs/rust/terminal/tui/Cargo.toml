@@ -19,6 +19,7 @@ bench   = false
 
 [dependencies]
 futures                            = { workspace = true, public = true }
+futures-core                       = { workspace = true, public = true }
 tokio                              = { workspace = true, public = true, features = ["rt", "time"] }
 tokio-stream                       = { workspace = true }
 nonempty-collections               = { workspace = true, public = true }
@@ -36,7 +37,7 @@ anstyle                            = { workspace = true }
 clap                               = { workspace = true, public = true }
 crossterm                          = { workspace = true, public = true }
 ratatui                            = { workspace = true, public = true }
-ratatui-core                       = { workspace = true }
+ratatui-core                       = { workspace = true, public = true }
 tui-logger                         = { workspace = true }
 rasm-cli                           = { workspace = true, public = true }
 rasm-telemetry                     = { workspace = true, public = true, features = ["process"] }

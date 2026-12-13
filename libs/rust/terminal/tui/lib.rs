@@ -51,7 +51,7 @@ pub trait Program {
 
     fn keys(&self) -> &[Binding<Self::Action>] { &[] }
 
-    fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &UnboundedSender<LocalBoxStream<'static, Result<Self::Item, Self::Error>>>) -> ControlFlow<Result<(), Self::Error>>;
+    fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &Effects<Self::Item, Self::Error>) -> ControlFlow<Result<(), Self::Error>>;
 
     fn view(&mut self, frame: &mut Frame<'_>, area: Rect, styles: &Styles);
 }
@@ -93,6 +93,8 @@ pub enum ScreenError {
     Terminal { operation: Operation, source: io::Error },
     #[error("cannot {} the screen, standard output is not a terminal", Operation::Draw)]
     Detached,
+    #[error("cannot start an effect, the session has ended")]
+    Ended,
 }
 
 impl From<ScreenError> for ExitCode {
@@ -100,8 +102,16 @@ impl From<ScreenError> for ExitCode {
         match value {
             ScreenError::Terminal { source, .. } => source.into(),
             ScreenError::Detached => Self::Usage,
+            ScreenError::Ended => Self::Software,
         }
     }
+}
+
+#[derive(derive_more::Debug)]
+pub struct Effects<I, E>(UnboundedSender<LocalBoxStream<'static, Result<I, E>>>);
+
+impl<I, E> Effects<I, E> {
+    pub fn spawn(&self, effect: impl Stream<Item = Result<I, E>> + 'static) -> Result<(), ScreenError> { self.0.unbounded_send(effect.boxed_local()).map_err(|_| ScreenError::Ended) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -180,7 +190,7 @@ where
                                         level,
                                         logs: TuiWidgetState::new().set_default_display_level(level),
                                         filter: filter.clone(),
-                                        effects,
+                                        effects: Effects(effects),
                                         #[cfg(unix)]
                                         held: Arc::clone(&held),
                                         failures: Vec::new(),

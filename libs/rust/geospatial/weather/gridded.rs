@@ -323,7 +323,7 @@ where
                                             Cell { corners: [(south, west), (south, right), (upper, west), (upper, right)], axes: [[0.0, 1.0], [0.0, 1.0]], at: (row_at, column_at), rotation }
                                         }))
                                     })
-                                    .try_collect::<Vec<_>>()?
+                                    .collect::<Result<Vec<_>, _>>()?
                             },
                         _ => Err(Malformed::Grid),
                     }?;
@@ -437,7 +437,7 @@ where
     }
 
     let locations = &places.iter().map(|place| (place.position.latitude().get::<degree>(), place.position.longitude().get::<degree>())).collect_vec();
-    let parsed = files.into_iter().map(grib::from_reader).try_collect::<Vec<_>>()?;
+    let parsed = files.into_iter().map(grib::from_reader).collect::<Result<Vec<_>, _>>()?;
     let messages = parsed
         .iter()
         .enumerate()
@@ -489,8 +489,8 @@ where
             let members = members
                 .iter()
                 .filter(|&&((owner, _), _)| owner == site)
-                .map(|((_, member), (instants, steps))| series(place, instants, steps).map(|hours| (*member, hours)))
-                .try_collect::<BTreeMap<_, _>>()?;
+                .map(|((_, member), (stamps, intervals))| series(place, stamps, intervals).map(|hours| (*member, hours)))
+                .collect::<Result<BTreeMap<_, _>, _>>()?;
             Ok(Sampled { surface: orography.get(&site).copied().flatten().map(Length::new::<meter>), members })
         })
         .collect()
