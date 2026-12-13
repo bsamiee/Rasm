@@ -26,7 +26,7 @@ namespace Rasm.Metal;
 
 public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, FrozenDictionary<GuideRole, IMTLTexture> Guides) {
     internal Option<IMTLTexture> Bound(Work work)
-        => work.SwitchPartially<FrameTextures, Option<IMTLTexture>>(this,
+        => work.SwitchPartially(this,
             @default: static (_, _) => None,
             frame: static (textures, _) => Some(textures.Read),
             guide: static (textures, guide) => Optional(textures.Guides.GetValueOrDefault(guide.Role)));
@@ -172,7 +172,7 @@ public sealed class PassEncoder : IDisposable {
     // --- [CONTENT]
 
     private static Fin<UInt128> Contents(ImageSource source)
-        => source.Switch<Fin<UInt128>>(
+        => source.Switch(
             frame: static held => TexturePool.Bounded(held.Data.Extent).Map(_ => TexturePool.Digest(held.Data)),
             file: static file => TexturePool.Digest(file, new FileInfo(file.Path)));
 
@@ -184,7 +184,7 @@ public sealed class PassEncoder : IDisposable {
                           from valid in bound.Find(entry => !entry.Texture.Supports(Device, MTLTextureUsage.ShaderRead)).Match(
                               Some: static entry => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, (entry.Texture.Label, entry.Texture.TextureType, entry.Texture.StorageMode, entry.Texture.Usage))),
                               None: static () => IO.pure(unit))
-                          from digests in IO.lift(Digested(pipeline.Value, bound, sums))
+                          from digests in IO.lift(() => Digested(pipeline.Value, bound, sums))
                           select digests).Bracket(),
         };
 

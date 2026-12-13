@@ -404,6 +404,7 @@ internal static class Typesetting {
                     positions[index] = new SKPoint(pen + (at[index].XOffset * scale * em), -raised - (at[index].YOffset * scale * em));
                     pen += at[index].XAdvance is 0 && text[cluster - text.Start] is 0x2029 ? style.FontSize * 2f / 3f : at[index].XAdvance * scale * em;
                 }
+
                 float advance = pen + style.LetterSpacing - opened;
                 float snapped = cellWidth is float cell && advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance;
                 float shift = (snapped - advance) / 2f;
@@ -411,11 +412,13 @@ internal static class Typesetting {
                     SKPoint uncentered = positions[glyph];
                     positions[glyph] = new SKPoint(uncentered.X + shift, uncentered.Y);
                 }
+
                 pen = opened + snapped;
                 int stop = rtl ? first is 0 ? text.Start + text.Length : (int)infos[first - 1].Cluster - offset + text.Start : end == infos.Length ? text.Start + text.Length : (int)infos[end].Cluster - offset + text.Start;
                 carets.AsSpan(cluster - text.Start, stop - cluster).Fill(rtl ? pen : opened);
                 first = end;
             }
+
             carets[^1] = rtl ? 0f : pen;
             return new Typeset.Run(text, style, typeface, direction, glyphs, positions, clusters, carets, native.Metrics, em, raised, kind);
 
@@ -523,6 +526,7 @@ internal static class Typesetting {
                 background.ColorF = run.Style.BackgroundColor;
                 canvas.DrawRect(SKRect.Create(x, top, run.Width, height), background);
             }
+
             if (selection is not (TextRange selected, SKColorF color) || run.Kind is FontRunKind.Ellipsis || selected.Maximum <= run.Text.Start || selected.Minimum >= run.End) return;
             float startX = x + run.Caret(int.Max(run.Text.Start, selected.Minimum));
             float endX = x + run.Caret(int.Min(run.End, selected.Maximum));

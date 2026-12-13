@@ -12,7 +12,7 @@ namespace Taraz.Analyzers;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal abstract record Rule {
+internal abstract partial record Rule {
     private Rule() { }
 
     internal abstract void Register(CompilationStartAnalysisContext start);
@@ -20,26 +20,6 @@ internal abstract record Rule {
     internal sealed record Operations<T>(ImmutableArray<OperationKind> Kinds, Func<T, OperationAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule where T : IOperation {
         internal override void Register(CompilationStartAnalysisContext start)
             => start.RegisterOperationAction(analysis => Emit(Find((T)analysis.Operation, analysis), analysis.ReportDiagnostic), Kinds);
-    }
-
-    internal sealed record Nodes(ImmutableArray<SyntaxKind> Kinds, Func<SyntaxNode, SyntaxNodeAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterSyntaxNodeAction(analysis => Emit(Find(analysis.Node, analysis), analysis.ReportDiagnostic), Kinds);
-    }
-
-    internal sealed record Symbols(ImmutableArray<SymbolKind> Kinds, Func<ISymbol, SymbolAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterSymbolAction(analysis => Emit(Find(analysis.Symbol, analysis), analysis.ReportDiagnostic), Kinds);
-    }
-
-    internal sealed record Trees(Func<SyntaxTree, SyntaxTreeAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterSyntaxTreeAction(analysis => Emit(Find(analysis.Tree, analysis), analysis.ReportDiagnostic));
-    }
-
-    internal sealed record Blocks(Func<OperationBlockAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterOperationBlockAction(analysis => Emit(Find(analysis), analysis.ReportDiagnostic));
     }
 
     internal sealed record Census<T>(
@@ -91,23 +71,6 @@ public abstract class RuleAnalyzer(params DiagnosticDescriptor[] rules) : Diagno
     }
 
     private protected abstract IEnumerable<Rule> Rules(Compilation compilation);
-}
-
-public abstract class RuleSuppressor(params SuppressionDescriptor[] suppressions) : DiagnosticSuppressor {
-    public sealed override ImmutableArray<SuppressionDescriptor> SupportedSuppressions { get; } = [.. suppressions];
-
-    public sealed override void ReportSuppressions(SuppressionAnalysisContext context)
-        => Emit(
-            from diagnostic in context.ReportedDiagnostics
-            from rule in SupportedSuppressions
-            where string.Equals(rule.SuppressedDiagnosticId, diagnostic.Id, StringComparison.Ordinal) && Suppresses(rule, diagnostic, context)
-            select Suppression.Create(rule, diagnostic),
-            context.ReportSuppression);
-
-    private protected abstract bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, SuppressionAnalysisContext context);
-
-    private protected static SyntaxNode? Site(Diagnostic diagnostic, CancellationToken token)
-        => diagnostic.Location.SourceTree?.GetRoot(token).FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

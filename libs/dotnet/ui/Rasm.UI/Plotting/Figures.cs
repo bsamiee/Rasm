@@ -70,7 +70,7 @@ public sealed partial class Interpolation {
         }))).IfNone(knots);
 
     internal void Edges(SKPathBuilder path, Seq<SKPoint> knots, double[] at, float density, bool closed) {
-        var controls = Spline.Filter(_ => knots.Count >= 3).Map(spline => {
+        Option<Func<int, (SKPoint First, SKPoint Second, SKPoint End)>> controls = Spline.Filter(_ => knots.Count >= 3).Map(spline => {
             (CubicSpline across, CubicSpline up) = Curves(knots, at, spline);
             SKPoint Tangent(double t, double distance) => new((float)(across.Differentiate(t) * distance), (float)(up.Differentiate(t) * distance));
             return fun((int index) => {

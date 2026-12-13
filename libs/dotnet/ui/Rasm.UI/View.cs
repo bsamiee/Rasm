@@ -69,7 +69,7 @@ public abstract partial record View {
     internal bool Inherits => this is Text or Glyph;
 
     internal Option<Option<Text>> NativeSlot
-        => SwitchPartially<Option<Option<Text>>>(
+        => SwitchPartially(
             @default: static _ => None,
             text: static text => text.Edited.IsSome ? Some(Some(text)) : None,
             slot: static _ => Some(Option<Text>.None));

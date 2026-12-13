@@ -72,8 +72,8 @@ public static partial class ProcessEntry {
 
     private static string? Version => Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
 
-    private static IServiceCollection Exported(IOpenTelemetryBuilder sdk, IConfiguration configuration, string name, Seq<string> sources, Seq<string> meters) =>
-        sdk.WithTracing(tracing => tracing.AddSource([name, ConfiguredExporterExtensions.LibraryScope, .. sources]))
+    private static IServiceCollection Exported(IOpenTelemetryBuilder sdk, IConfiguration configuration, string name, Seq<string> sources, Seq<string> meters)
+        => sdk.WithTracing(tracing => tracing.AddSource([name, ConfiguredExporterExtensions.LibraryScope, .. sources]))
             .UseConfiguredExporters(
                 configuration,
                 SignalExporter.Known.Map(static exporter => exporter with {
@@ -115,8 +115,8 @@ public static partial class ProcessEntry {
             return Task.CompletedTask;
         }
 
-        private void Shutdown() =>
-            Parallel.Invoke([
+        private void Shutdown()
+            => Parallel.Invoke([
                 .. logs.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),
                 .. traces.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),
                 .. metrics.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),

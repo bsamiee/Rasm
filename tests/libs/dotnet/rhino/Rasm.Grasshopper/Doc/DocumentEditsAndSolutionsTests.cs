@@ -30,6 +30,24 @@ public sealed class DocumentEditsAndSolutionsTests {
                     >> IO.fail<Unit>(Fault.Of(RhinoReason.Declined, "abort"))).RunSafeAsync().AsTask())
             select AssertRestored(a, b, before, document, failure)).Bracket());
 
+    [Fact]
+    public Task CancellationRestoresRenamedObjectsAndLeavesUndoHistoryUnchanged()
+        => RhinoHost.RunAsync((
+            from document in Inert
+            from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
+            from a in DocumentEdits.Add(document, new Relay { UserName = "source" })
+            from b in DocumentEdits.Add(document, new Relay { UserName = "target" })
+            from wire in DocumentEdits.Connect(a, b, ActionList.Empty)
+            let before = document.Undo.CentralUndoSequence.Count()
+            from failure in IO.liftVAsync(() => DocumentEdits.Commit(document, new VerbNoun("Rename", "Chain"),
+                actions => DocumentEdits.Rename(a, Side.Output, "edited", actions)
+                    >> IO.liftAsync(() => source.CancelAsync().ToUnit())).RunSafeAsync(source.Token))
+            from restored in IO.lift(() => {
+                Assert.True(failure.RequireFailure().Single<Error>().IsCancellation);
+                Assert.Equal(("source", "target", before), (a.UserName, b.UserName, document.Undo.CentralUndoSequence.Count()));
+            })
+            select unit).Bracket());
+
     // --- [CONNECTIONS]
 
     [Fact]
@@ -44,6 +62,31 @@ public sealed class DocumentEditsAndSolutionsTests {
         Assert.Equal(Seq(source), inputs);
         Assert.Equal(Seq(target), outputs);
     }
+
+    [Fact]
+    public Task ReorderingAnExistingWireRetainsBothEndpointOrdersAcrossUndoAndRedo()
+        => RhinoHost.RunAsync((
+            from document in Inert
+            from source in DocumentEdits.Add(document, new Relay())
+            from target in DocumentEdits.Add(document, new Relay())
+            from otherSource in DocumentEdits.Add(document, new Relay())
+            from otherTarget in DocumentEdits.Add(document, new Relay())
+            from initial in DocumentEdits.Connect(otherSource, target, ActionList.Empty)
+                >> DocumentEdits.Connect(source, otherTarget, ActionList.Empty)
+                >> DocumentEdits.Connect(source, target, ActionList.Empty)
+            from ordered in DocumentEdits.Commit(document, new VerbNoun("Reorder", "Wire"),
+                actions => DocumentEdits.Connect(source, target, actions, atSource: 0, atTarget: 0))
+            from reversed in IO.lift(() => {
+                Assert.Equal([source.InstanceId, otherSource.InstanceId], target.Inputs.Forwards);
+                Assert.Equal([target.InstanceId, otherTarget.InstanceId], source.Outputs.Forwards);
+                document.Undo.Undo();
+                Assert.Equal([otherSource.InstanceId, source.InstanceId], target.Inputs.Forwards);
+                Assert.Equal([otherTarget.InstanceId, target.InstanceId], source.Outputs.Forwards);
+                document.Undo.Redo();
+                Assert.Equal([source.InstanceId, otherSource.InstanceId], target.Inputs.Forwards);
+                Assert.Equal([target.InstanceId, otherTarget.InstanceId], source.Outputs.Forwards);
+            })
+            select unit).Bracket());
 
     [Fact]
     public async Task CrossDocumentConnectionFailsWithoutMutatingEitherEndpoint()

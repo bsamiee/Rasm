@@ -2,7 +2,6 @@ using System.Globalization;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
-using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.SpecialObjects;
 using Grasshopper2.UI;

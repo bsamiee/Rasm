@@ -305,7 +305,7 @@ public static partial class PlugInShell {
     // --- [PLUG_INS]
 
     public static PlugInBody PlugIn<TDefinition>(PlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<PlugInDefinition>
-        => new PlugInBody(host, typeof(TDefinition), TDefinition.Definition, [], registerCommand, getLicense);
+        => new(host, typeof(TDefinition), TDefinition.Definition, [], registerCommand, getLicense);
 
     public static (PlugInBody PlugIn, (Func<FileReadOptions, FileTypeList> AddFileTypes, Func<string, int, RhinoDoc, FileReadOptions, bool> ReadFile, Action<string, string> DisplayOptionsDialog) Formats) Import<TDefinition>(
         FileImportPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<FileDefinition<FileReadOptions>> {

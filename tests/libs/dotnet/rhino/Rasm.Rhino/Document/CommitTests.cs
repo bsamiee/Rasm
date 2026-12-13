@@ -50,6 +50,22 @@ public sealed class CommitTests {
             select unit));
 
     [Fact]
+    public Task CancellationRollsBackTheOwnedUndoRecordAndRestoresRedraw()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            (from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
+             from enabled in IO.lift(() => doc.Views.EnableRedraw(enable: true, redrawDocument: false, redrawLayers: false))
+             from failure in IO.liftVAsync(() => Commits.Commit(doc, "Canceled", new RedrawPolicy.Suppressed(Deferred: false, RepaintLayers: false),
+                 Rows.Add(doc, Layers.Kind, Some("A"), []) >> IO.liftAsync(() => source.CancelAsync().ToUnit())).RunSafeAsync(source.Token))
+             from checkedState in IO.lift(() => {
+                 Assert.True(failure.RequireFailure().Single<Error>().IsCancellation);
+                 Assert.Null(doc.Layers.FindName("A"));
+                 Assert.Equal(0u, doc.CurrentUndoRecordSerialNumber);
+                 Assert.Empty(doc.GetUndoRecords());
+                 Assert.True(doc.Views.RedrawEnabled);
+             })
+             select unit).Bracket()));
+
+    [Fact]
     public Task FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from refused in IO.lift(static () => new Fault<RhinoReason>(nameof(FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite), None))

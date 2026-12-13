@@ -210,9 +210,10 @@ Python checkers divide by what each one resolves:
 Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review.
 
 Swift checkers:
-- `swiftSettings` of `Package.swift` turn on upcoming features, treat every warning as an error, and raise named groups (`UntypedThrows`) to errors
+- `swiftSettings` of `Package.swift` enable upcoming features and treat warnings and selected diagnostic groups as errors
 - Rules of `.config/swift-format.json` replace the default set whole, so the file lists every enabled rule
 - SwiftLint `lint` runs in strict mode. `swiftlint analyze` reads complete Debug invocations from `--compiler-log-path` or `--compile-commands`
+- `no-untyped-throws` checks production source signatures before macro expansion
 - `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 
 ### [04.7]-[CPP]

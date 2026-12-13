@@ -24,11 +24,6 @@ const POSITION = new Map([
     [':nth-last-child', 'calc(sibling-count() - sibling-index() + 1)'],
 ]);
 const TYPE_POSITION = new Set([':nth-of-type', ':nth-last-of-type']);
-const OPTIONS = {
-    minRun: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
-    includeNthOfType: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-    tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -79,11 +74,12 @@ const REPORTS = {
             candidates.reduce(
                 (groups, { rule, variant, signature }) =>
                     HashMap.modifyAt(groups, signature, (held) =>
-                        Option.some(
-                            Option.match(held, {
+                        held.pipe(
+                            Option.match({
                                 onNone: () => ({ rule, variants: HashSet.make(variant) }),
                                 onSome: (group) => ({ ...group, variants: HashSet.add(group.variants, variant) }),
                             }),
+                            Option.some,
                         ),
                     ),
                 HashMap.empty<(typeof candidates)[number]['signature'], { readonly rule: Rule; readonly variants: HashSet.HashSet<Member['variant']> }>(),
@@ -153,7 +149,11 @@ const noVariantLadder = LintRule.make(import.meta.url, {
         siblingIndex: (count: number, prop: string, selector: string, counter: string) => `Found ${count} indexed rules assigning "${prop}" on "${selector}". Share the declaration with ${counter} and retain the matching indices`,
         indexedHooks: (count: number, prop: string, selector: string) => `Found ${count} indexed rules assigning "${prop}" on "${selector}". Share the declaration through a custom property and retain the index selectors`,
     },
-    options: OPTIONS,
+    options: {
+        minRun: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
+        includeNthOfType: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+        tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
+    },
     check: ({ sheet, options }) => {
         const layers = new Set(options.tokenLayers.map((layer) => layer.toLowerCase()));
         return Map.groupBy(

@@ -30,7 +30,7 @@ const conditions = (nodes: readonly ComponentValue[], target: string | undefined
                               const [test] = parts;
                               const name = parts.length === 1 && isFunctionNode(test) ? test.getName().toLowerCase() : '';
                               const text = isFunctionNode(test) && TESTS.has(name) ? `${name}(${Value.text(test.value)})` : Value.text(condition);
-                              const cyclic = target !== undefined && Value.reads(condition, { kind: 'style', property: ({ name }) => (name === target ? [name] : []) }).length > 0;
+                              const cyclic = target !== undefined && Value.reads(condition, { kind: 'style', property: (read) => (read.name === target ? [read] : []) }).length > 0;
                               return [...(text.length > 0 && !cyclic ? [text] : []), ...conditions(condition, target), ...conditions(value, target)];
                           }),
                           ...conditions(fallback?.value ?? [], target),

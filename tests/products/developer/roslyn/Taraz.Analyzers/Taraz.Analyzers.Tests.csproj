@@ -26,7 +26,6 @@
 
     <ItemGroup Label="Workspace Projects">
         <GlobalPackageReference Remove="Taraz.Analyzers" />
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analysis/Taraz.Analysis.csproj" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" />

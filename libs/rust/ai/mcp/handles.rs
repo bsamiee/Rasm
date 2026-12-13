@@ -16,7 +16,9 @@ use uuid::Uuid;
 
 pub trait Handle: From<Uuid> + Copy + Ord + Display + Send + Sync + 'static {
     #[must_use]
-    fn mint() -> Self { Uuid::new_v4().into() }
+    fn mint() -> Self {
+        Uuid::new_v4().into()
+    }
 }
 
 impl<K> Handle for K where K: From<Uuid> + Copy + Ord + Display + Send + Sync + 'static {}
@@ -52,7 +54,11 @@ impl<K: Copy + Ord, V> Store<K, V> {
 #[derive(Debug, thiserror::Error)]
 pub enum HandleError<K> {
     #[error("{handle} ended at {at}, {by}")]
-    Ended { handle: K, by: Ending, at: Timestamp },
+    Ended {
+        handle: K,
+        by: Ending,
+        at: Timestamp,
+    },
     #[error("{handle} unknown to this process, which started at {started}")]
     Unknown { handle: K, started: Timestamp },
 }
@@ -74,41 +80,89 @@ where
 {
     #[must_use]
     pub fn new(retention: SignedDuration, tracker: TaskTracker) -> Arc<Self> {
-        Arc::new(Self { store: Mutex::new(Store { live: BTreeMap::new(), ended: VecDeque::new() }), started: Timestamp::now(), retention, tracker })
+        Arc::new(Self {
+            store: Mutex::new(Store {
+                live: BTreeMap::new(),
+                ended: VecDeque::new(),
+            }),
+            started: Timestamp::now(),
+            retention,
+            tracker,
+        })
     }
 
     pub fn hold(self: &Arc<Self>, handle: K, value: V) {
         drop(self.store.with_mut(|entries| {
             let expires = time::sleep(self.retention.unsigned_abs()).deadline();
-            let idle = stream::unfold((Arc::downgrade(self), handle, expires), async |(handles, key, at)| {
-                time::sleep_until(at).await;
-                let held = handles.upgrade()?;
-                let (renewed, removed) = held.store.with_mut(|store| match store.live.get(&key) {
-                    Some((_, deadline, _)) if *deadline > Instant::now() => (Some(*deadline), None),
-                    Some(_) => (None, store.end(key, Ending::Idle(held.retention))),
-                    None => (None, None),
-                });
-                drop(removed);
-                renewed.map(|deadline| ((), (handles, key, deadline)))
-            })
+            let idle = stream::unfold(
+                (Arc::downgrade(self), handle, expires),
+                async |(handles, key, at)| {
+                    time::sleep_until(at).await;
+                    let held = handles.upgrade()?;
+                    let (renewed, removed) =
+                        held.store.with_mut(|store| match store.live.get(&key) {
+                            Some((_, deadline, _)) if *deadline > Instant::now() => {
+                                (Some(*deadline), None)
+                            }
+                            Some(_) => (None, store.end(key, Ending::Idle(held.retention))),
+                            None => (None, None),
+                        });
+                    drop(removed);
+                    renewed.map(|deadline| ((), (handles, key, deadline)))
+                },
+            )
             .for_each(ready);
-            entries.live.insert(handle, (value, expires, AbortOnDropHandle::new(self.tracker.spawn(idle))))
+            entries.live.insert(
+                handle,
+                (
+                    value,
+                    expires,
+                    AbortOnDropHandle::new(self.tracker.spawn(idle)),
+                ),
+            )
         }));
     }
 
     pub fn get(&self, handle: K) -> Result<V, HandleError<K>> {
-        self.store.with_mut(|store| match store.live.get_mut(&handle) {
-            Some((value, deadline, _)) => {
-                *deadline = time::sleep(self.retention.unsigned_abs()).deadline();
-                Ok(value.clone())
-            }
-            None => Err(store.ended.iter().find(|(ended, _, _)| *ended == handle).map_or(HandleError::Unknown { handle, started: self.started }, |&(_, by, at)| HandleError::Ended { handle, by, at })),
+        self.store
+            .with_mut(|store| match store.live.get_mut(&handle) {
+                Some((value, deadline, _)) => {
+                    *deadline = time::sleep(self.retention.unsigned_abs()).deadline();
+                    Ok(value.clone())
+                }
+                None => Err(store
+                    .ended
+                    .iter()
+                    .find(|(ended, _, _)| *ended == handle)
+                    .map_or(
+                        HandleError::Unknown {
+                            handle,
+                            started: self.started,
+                        },
+                        |&(_, by, at)| HandleError::Ended { handle, by, at },
+                    )),
+            })
+    }
+
+    pub fn close(&self, handle: K) -> Option<V> {
+        self.store
+            .with_mut(|store| store.end(handle, Ending::Closed))
+    }
+
+    pub fn list(&self) -> Vec<(K, V)> {
+        self.store.with_mut(|store| {
+            store
+                .live
+                .iter()
+                .map(|(handle, (value, ..))| (*handle, value.clone()))
+                .collect()
         })
     }
 
-    pub fn close(&self, handle: K) -> Option<V> { self.store.with_mut(|store| store.end(handle, Ending::Closed)) }
-
-    pub fn list(&self) -> Vec<(K, V)> { self.store.with_mut(|store| store.live.iter().map(|(handle, (value, ..))| (*handle, value.clone())).collect()) }
-
-    pub fn drain(&self) -> impl Iterator<Item = (K, V)> { self.store.with_mut(|store| mem::take(&mut store.live)).into_iter().map(|(handle, (value, ..))| (handle, value)) }
+    pub fn drain(&self) -> impl Iterator<Item = (K, V)> {
+        self.store
+            .with_mut(|store| mem::take(&mut store.live))
+            .into_iter()
+            .map(|(handle, (value, ..))| (handle, value))
+    }
 }

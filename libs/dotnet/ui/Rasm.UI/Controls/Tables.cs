@@ -122,6 +122,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
                 }.Grown,
                 None: () => line with { Accessible = accessible });
         }
+
         return new View.Scroll(PhysicalAxis.Vertical, Row.Drawn(rows, Choice, Lined, Realized) with {
             Width = Sizing.Grow.Unit,
             Lift = Moved.Map(static _ => Lift.Of(static keys => new Transfer.Keys(keys.Map(static key => Seq(key))))),

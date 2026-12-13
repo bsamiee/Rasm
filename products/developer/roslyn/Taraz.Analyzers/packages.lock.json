@@ -191,9 +191,6 @@
         "dependencies": {
           "System.Runtime.CompilerServices.Unsafe": "6.1.2"
         }
-      },
-      "taraz.analysis": {
-        "type": "Project"
       }
     }
   }

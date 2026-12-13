@@ -83,7 +83,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
             .Bind(held => {
                 XxHash128 tabled = kernel.Tables.Fold(held.Digest, static (written, table) => written.Integer(TexturePool.Digest(table)));
                 XxHash128 sized = kernel.Extent.Fold(tabled, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height));
-                return kernel.Coded.Bind(static coded => coded.Resampling).Match<Fin<(XxHash128 Digest, Seq<UInt128> Edges)>>(
+                return kernel.Coded.Bind(static coded => coded.Resampling).Match(
                     Some: steps => (steps.Into + steps.Back).FoldM((Digest: sized.Integer(steps.Into.Count).Integer(steps.Back.Count), held.Edges), HashDispatch).As(),
                     None: () => (sized, held.Edges));
             });

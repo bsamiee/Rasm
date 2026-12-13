@@ -306,17 +306,19 @@ public final class ImagingQueue: Sendable {
             default: throw .init(.unavailable(.bitmapContext(width: width, height: height)))
             }
         var bytes = Data(count: length)
-        try RenderingError.bridging(as: RenderingError.Reason.renderFailed, {
-            try unsafe bytes.withUnsafeMutableBytes { storage in
-                switch storage.baseAddress {
-                case let base?:
-                    let destination = unsafe CIRenderDestination(bitmapData: base, width: width, height: height, bytesPerRow: width, format: colorContract.ciFormat(for: .mask))
-                    try colorContract.configureDestination(destination, for: .mask)
-                    _ = try ciContext.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
-                case nil: throw RenderingError(.unavailable(.bitmapContext(width: width, height: height)))
+        try RenderingError.bridging(
+            as: RenderingError.Reason.renderFailed,
+            {
+                try unsafe bytes.withUnsafeMutableBytes { storage in
+                    switch storage.baseAddress {
+                    case let base?:
+                        let destination = unsafe CIRenderDestination(bitmapData: base, width: width, height: height, bytesPerRow: width, format: colorContract.ciFormat(for: .mask))
+                        try colorContract.configureDestination(destination, for: .mask)
+                        _ = try ciContext.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
+                    case nil: throw RenderingError(.unavailable(.bitmapContext(width: width, height: height)))
+                    }
                 }
-            }
-        })
+            })
         let bitmap = CGDataProvider(data: bytes as CFData).flatMap { provider in
             unsafe CGImage(
                 width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none),

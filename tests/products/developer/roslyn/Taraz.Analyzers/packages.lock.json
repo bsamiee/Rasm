@@ -351,9 +351,6 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
-      "taraz.analysis": {
-        "type": "Project"
-      },
       "taraz.analyzers": {
         "type": "Project",
         "dependencies": {

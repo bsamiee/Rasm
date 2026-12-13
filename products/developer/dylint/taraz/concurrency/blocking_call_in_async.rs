@@ -199,8 +199,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     let taken = expr_or_init(cx, part);
                     match taken.kind {
                         ExprKind::MethodCall(_, source, [limit], _) | ExprKind::Call(_, [source, limit])
-                            if fn_def_id(cx, taken).is_some_and(|called| self.take == Some(called))
-                                && matches!(ConstEvalCtxt::new(cx).eval(limit), Some(Constant::Int(count)) if count != 0) =>
+                            if fn_def_id(cx, taken).is_some_and(|called| self.take == Some(called)) && matches!(ConstEvalCtxt::new(cx).eval(limit), Some(Constant::Int(count)) if count != 0) =>
                             Some(source),
                         _ => None,
                     }

@@ -115,7 +115,7 @@ public static class Arrangements {
         static (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> Spots, Seq<(float Left, float Right)> Contour) Shaped(Hierarchy node)
             => node.Members.Head.Match(
                 Some: first => {
-                    var (spots, contour) = node.Members.Tail.Fold(Shaped(first), static (held, branch) => Joined(held, Shaped(branch)));
+                    (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> spots, Seq<(float Left, float Right)> contour) = node.Members.Tail.Fold(Shaped(first), static (held, branch) => Joined(held, Shaped(branch)));
                     Seq<float> roots = spots.Choose(static spot => spot.From.IsNone ? Some(spot.At.X) : None);
                     Vector2 shift = new(-(roots.Head.IfNone(0f) + roots.Last.IfNone(0f)) / 2f, 1f);
                     return ((node, Vector2.Zero, Option<Vector2>.None).Cons(spots.Map(spot => Moved(spot, shift) switch { var moved => (moved.Node, moved.At, moved.From | Some(Vector2.Zero)) })),
@@ -175,6 +175,7 @@ public static class Arrangements {
                         var top => (state.Tops.SetItem(key, top), top - spacing),
                     }).Tops;
                 }
+
                 HashMap<Key, float> Toward(HashMap<Key, float> held, Seq<Key> column, Func<Key, Seq<Flow>> linked, Func<Flow, Key> other, float alpha)
                     => Collided(column.Fold(held, (moved, key) => Some(linked(key)).Filter(static near => near.Exists(static flow => flow.Weight > 0f)).Map(near =>
                         moved.SetItem(key, moved[key] + (alpha * ((near.Sum(flow => Middle(moved, other(flow)) * flow.Weight) / near.Sum(static flow => flow.Weight)) - Middle(moved, key))))).IfNone(moved)), column);
@@ -264,6 +265,7 @@ public static class Arrangements {
                 Vector2 at = Vector2.Lerp(Center(low), Center(high), along);
                 return new Coordinate(at.X, at.Y);
             }
+
             Polygonizer polygonizer = new(extractOnlyPolygonal: true);
             polygonizer.Add([.. from row in toSeq(Range(-1, rows + 1))
                                 from column in toSeq(Range(-1, columns + 1))

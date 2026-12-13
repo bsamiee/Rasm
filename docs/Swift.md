@@ -72,21 +72,19 @@ Root `Package.swift` declares targets as data under these constants:
 | [INDEX] | [CONSTANT]          | [HOLDS]                                                                                  |
 | :-----: | :------------------ | :--------------------------------------------------------------------------------------- |
 |  [01]   | `cLanguageStandard` | C standard of C targets and of the Clang importer                                        |
-|  [02]   | `swiftSettings`     | Swift settings of suites and support targets, and base of `moduleSettings`               |
-|  [03]   | `moduleSettings`    | `swiftSettings` and `UntypedThrows` as error, for library, executable, and macro targets |
-|  [04]   | `linkerSettings`    | Linker settings of every linking target (suite, executable, macro, dynamic library)      |
-|  [05]   | `cSettings`         | Warning settings of C targets, which `PrivateSPI` repeats in `cxxSettings`               |
-|  [06]   | `suiteDependencies` | Fixtures, traits, and assertion packages every suite links                               |
-|  [07]   | `catalog`           | One `(.package(...), [products])` row per remote package, grouped by field dividers      |
-|  [08]   | `exported`          | `(target, suite)` rows under `[NATIVE]`, `[LIBRARIES]`, `[APPLICATIONS]`, `[SUPPORT]`    |
-|  [09]   | `darwinExports`     | `DarwinExports`, published as the one `.dynamic` library                                 |
-|  [10]   | `plugins`           | `MetalShaderPlugin`, a build tool depending on executable `MetalCompiler`                |
-|  [11]   | `unexported`        | `PrivateSPI`, `MetalCompiler`, macro `CodingMacros`, and `TestingSupport`                |
+|  [02]   | `swiftSettings`     | Swift language and diagnostic settings                                                   |
+|  [03]   | `linkerSettings`    | Linker settings of every linking target (suite, executable, macro, dynamic library)      |
+|  [04]   | `cSettings`         | Warning settings of C targets, which `PrivateSPI` repeats in `cxxSettings`               |
+|  [05]   | `suiteDependencies` | Fixtures, traits, and assertion packages every suite links                               |
+|  [06]   | `catalog`           | One `(.package(...), [products])` row per remote package, grouped by field dividers      |
+|  [07]   | `exported`          | `(target, suite)` rows under `[NATIVE]`, `[LIBRARIES]`, `[APPLICATIONS]`, `[SUPPORT]`    |
+|  [08]   | `darwinExports`     | `DarwinExports`, published as the one `.dynamic` library                                 |
+|  [09]   | `plugins`           | `MetalShaderPlugin`, a build tool depending on executable `MetalCompiler`                |
+|  [10]   | `unexported`        | `PrivateSPI`, `MetalCompiler`, macro `CodingMacros`, and `TestingSupport`                |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
-- `library(_:_:_:exclude:swift:linker:plugins:)` declares a Swift library with `moduleSettings`, and `swift:` replaces them whole
-- Targets adding a setting pass `swift: moduleSettings + [<setting>]`, and support targets pass `swift: swiftSettings`
+- Targets extending library settings pass `swift: swiftSettings + [<setting>]`
 - Suite field `nil` declares no suite, `[]` a suite with `suiteDependencies` alone, and a list the suite's extra dependencies
 - `suite(of:_:)` names a suite `<Target>Tests` at `tests/` joined with the subject's path, so a suite never takes a row of its own
 - Products derive from rows: each `exported` target is a `.library` of its name, `DarwinExports` `.dynamic`, each plugin `.plugin`
@@ -109,7 +107,7 @@ Each setting has one owning file:
 
 | [INDEX] | [SETTING]                                       | [FILE]                                                           |
 | :-----: | :---------------------------------------------- | :--------------------------------------------------------------- |
-|  [01]   | Swift features and warnings of packages         | `swiftSettings` and `moduleSettings` of every manifest           |
+|  [01]   | Swift features and warnings of packages         | `swiftSettings` of every manifest                               |
 |  [02]   | Swift features and warnings of app targets      | `app.xcconfig` `[WARNINGS]` and `[SWIFT]`                        |
 |  [03]   | Linker warnings                                 | `linkerSettings` in manifests, `OTHER_LDFLAGS` for apps          |
 |  [04]   | C and C++ standards, C-family warnings          | `Package.swift` `cLanguageStandard`, `cSettings`, `cxxSettings`  |
@@ -142,7 +140,7 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 |  [13]   | `-fatal_warnings`                            | `OTHER_LDFLAGS`                                      | Every linker warning fails        |
 |  [14]   | C `.treatAllWarnings(as: .error)`            | `GCC_TREAT_WARNINGS_AS_ERRORS`                       | Every C-family warning fails      |
 
-Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target, and `UntypedThrows` fails in every target except root suites and support targets, requiring typed `throws(E)`.
+Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target.
 
 Package, build, and test settings in force:
 

@@ -44,7 +44,7 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
     internal static Parameters Of<T>(T value) where T : unmanaged => Of(_ => value);
 
     internal static Parameters Of<T>(Func<Func<TextureBinding, rasm_metal_table_texture>, T> written) where T : unmanaged {
-        List<TextureBinding> tables = new(Slots<T>.s_offsets.Count);
+        List<TextureBinding> tables = [with(Slots<T>.s_offsets.Count)];
         T value = written(table => {
             tables.Add(table);
             return new rasm_metal_table_texture { handle = (ulong)tables.Count };
@@ -318,8 +318,8 @@ internal static class ShaderCalls {
     // --- [POSITIONAL]
 
     internal static Fin<KernelDispatch> Positional(PositionalOperation operation)
-        => operation.Switch<Fin<KernelDispatch>>(
-            pull: static pull => pull.Field.Switch<PositionalOperation.Pull, Fin<Parameters>>(pull,
+        => operation.Switch(
+            pull: static pull => pull.Field.Switch(pull,
                 illumination: static (owner, illumination) => Parameters.Of(bind => new Pull_illumination_parameters {
                     color = bind(new TextureBinding.Pass(Lit(owner.Color))), lens = illumination.Lens.Parameters, alpha = owner.Color.Linear.W,
                 }),
@@ -487,7 +487,7 @@ internal static class ShaderCalls {
             : Option<PixelPass>.None;
 
     private static Fin<Parameters> Displaced(Displacement field)
-        => field.Switch<Fin<Parameters>>(
+        => field.Switch(
             twirl: static twirl => Parameters.Of(ParameterMaps.Map(twirl)),
             bulge: static bulge => Parameters.Of(ParameterMaps.Map(bulge)),
             wave: static wave => Parameters.Of(new Wave_parameters {
@@ -504,7 +504,7 @@ internal static class ShaderCalls {
     // --- [GENERATED]
 
     internal static Fin<Work> Generated(PixelPass.Generated generated)
-        => generated.Field.Switch<PixelPass.Generated, Fin<Work>>(generated,
+        => generated.Field.Switch(generated,
             fog: static (_, fog) =>
                 from noise in fog.Variation is 0f ? default(rasm_metal_noise_source_parameters) : fog.Source.Parameters(fog.Time)
                 select (Work)Kernel(
@@ -701,7 +701,7 @@ internal static class ShaderCalls {
     }
 
     private static Fin<PixelPass> Visible(ProceduralField.Flare flare, PixelExtent extent)
-        => flare.Occluders.Match<Fin<PixelPass>>(
+        => flare.Occluders.Match(
             Some: depth => {
                 float radius = (float)((double)flare.Hotspot.Size * extent.ShortSide);
                 int side = int.CreateSaturating((2d * float.Ceiling(radius)) + 2d);

@@ -43,7 +43,12 @@ class Registry extends Data.Class<{
                 ),
                 ...registrations.values().flatMap(({ names }) => names),
             ]),
-            typedProperties: new Set(registrations.values().filter(({ syntax }) => syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*').flatMap(({ names }) => names)),
+            typedProperties: new Set(
+                registrations
+                    .values()
+                    .filter(({ syntax }) => syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*')
+                    .flatMap(({ names }) => names),
+            ),
             customMedia: new Set(
                 Array.filterMap(
                     atRules,

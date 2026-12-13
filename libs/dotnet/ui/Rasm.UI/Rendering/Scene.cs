@@ -263,7 +263,7 @@ internal sealed record Scene {
         };
 
     private Seq<Hosted> Hosting(Seq<Hosted> earlier, PlacedNode held)
-        => held.Layout.View.NativeSlot.Match<Seq<Hosted>>(
+        => held.Layout.View.NativeSlot.Match(
             Some: entry => [new Hosted.Slot(entry) { Path = held.Layout.Path, Frame = held.Frame, Clip = held.Place.Clip }],
             None: () => (from glass in held.Layout.Style.Glass.Filter(_ => held.Layout.View.Role.IsSome && held.Layout.Corners.Uniform.IsSome)
                          where Host.Blending.Native(earlier.Exists(prior => prior is Hosted.Slot && prior.Frame.IntersectsWith(held.Frame)))
