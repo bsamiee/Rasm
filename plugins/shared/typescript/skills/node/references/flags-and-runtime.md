@@ -21,29 +21,46 @@ Timeouts and reports leave evidence of a hang or crash:
 
 Configuration files hold runtime flags, and gates open a module or access:
 
-| [INDEX] | [FLAG]                 | [EFFECT]                                                        |
-| :-----: | :--------------------- | :-------------------------------------------------------------- |
-|  [01]   | `--config-file=<path>` | Loads JSON runtime flags from a project config file             |
-|  [02]   | `--no-strip-types`     | Disables built-in `amaro` TypeScript execution for JS-only runs |
-|  [03]   | `--permission`         | Enables permission model; requires explicit `--allow-*` grants  |
-|  [04]   | `--allow-fs-vfs`       | Grants `node:vfs` mount access under `--permission`             |
-|  [05]   | `--vfs-load=<spec>`    | Pre-mounts a virtual filesystem provider before user code runs  |
+| [INDEX] | [FLAG]                                 | [EFFECT]                                                                 |
+| :-----: | :------------------------------------- | :----------------------------------------------------------------------- |
+|  [01]   | `--config-file[=<path>]`               | Loads flags from JSON, `node.config.json` of the cwd without a path      |
+|  [02]   | `--no-strip-types`                     | Disables built-in `amaro` TypeScript execution for JS-only runs          |
+|  [03]   | `--experimental-strip-private-modules` | Strips `.ts` of `private: true` packages installed under `node_modules`  |
+|  [04]   | `--experimental-import-meta-resolve`   | Enables the parent URL argument of `import.meta.resolve(specifier, url)` |
+|  [05]   | `--experimental-import-text`           | Enables `with { type: 'text' }` imports of source as a string            |
+|  [06]   | `--permission`                         | Enables permission model; requires explicit `--allow-*` grants           |
+|  [07]   | `--allow-fs-vfs`                       | Grants `node:vfs` mount access under `--permission`                      |
+|  [08]   | `--vfs-load=<spec>`                    | Pre-mounts a virtual filesystem provider before user code runs           |
 
-`--config-file` reads `nodeOptions`, each key a flag without its dashes:
+- `--config-file` is stable (renamed from `--experimental-config-file`), and `--config-file path` with a space is refused
+- Workspace packages link by pnpm symlink, so Node strips their real paths outside `node_modules` without the private-module flag
+- Command line flags and `NODE_OPTIONS` override the config file
+
+`--config-file` reads `nodeOptions`, each key a flag without its dashes, beside `test`, `watch`, and `permission` namespaces that turn on their subsystem:
 
 ```json
 {
-    "nodeOptions": {
-        "enable-source-maps": true,
-        "report-on-fatalerror": true
-    }
+    "configs": [
+        {
+            "nodeVersion": 27,
+            "config": {
+                "nodeOptions": { "enable-source-maps": true, "report-on-fatalerror": true },
+                "test": { "test-isolation": "process" }
+            }
+        }
+    ]
 }
 ```
+
+- `configs` takes the first entry whose `nodeVersion` matches the running major, and a top-level `nodeVersion` must match it
+- `"test": false` inside the `test` namespace keeps its options without turning on `--test`
 
 ## [03]-[PLACEMENT]
 
 Each flag has the places Node reads it from:
+- `NODE_OPTIONS` and Worker `execArgv` accept `--disable-warning`, `--import`, `--conditions`, `--enable-source-maps`, and module flags
 - `--config-file`, `--process-timeout*`, `--report-on-process-timeout`, `--vfs-load`, and `--build-sea` go on the command line alone
-- Command line flags in `NODE_OPTIONS` or `nodeOptions` end the process with exit `9`
+- Command-line-only flags in `NODE_OPTIONS` or `nodeOptions` end the process with exit `9`
+- Single executables take `--enable-source-maps` and every other launch flag from `sea.json` `execArgv` alone
 - `--permission` and `--allow-*` go on the command line, where an inherited environment cannot change them
 - `NODE_COMPILE_CACHE=<dir>` turns on the compile cache from the environment

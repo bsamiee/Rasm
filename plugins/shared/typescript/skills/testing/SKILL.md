@@ -8,7 +8,7 @@ description: "Use when writing, running, or debugging TypeScript tests, covering
 Suites run by Vitest and Playwright. Use `code:test` for test design and `typescript:debugging` for attaching to a runner.
 
 [REFERENCES]:
-- [01]-[VITEST](references/vitest.md): Isolation, diagnostics, fixtures, `makeMethods`, type tests, and benchmarks
+- [01]-[VITEST](references/vitest.md): Isolation, projects, harness presets, diagnostics, fixtures, `makeMethods`, type tests, and benchmarks
 - [02]-[CLIENTS](references/clients.md): In-memory contract clients, ephemeral-port servers, and routed `fetch`
 - [03]-[DOUBLES](references/doubles.md): Platform service doubles, `TestTerminal`, CLI runs, model doubles, and module mocks
 - [04]-[GENERATED](references/generated.md): Schema-derived arbitraries, property checks, shrinking, replay tokens, and `TestSchema.Asserts`

@@ -18,18 +18,25 @@ Node runs these without a flag:
 |  [08]   | `Uint8Array` base64 and hex              | `fromBase64`, `toBase64`, `fromHex`, `toHex`, `setFromBase64`, `setFromHex`            |
 |  [09]   | `using` / `DisposableStack`              | Release at block end, `AsyncDisposableStack` for `await using`                         |
 |  [10]   | `Intl.DurationFormat`                    | Locale text of a `Temporal.Duration`                                                   |
+|  [11]   | `URLPattern`                             | Matches URLs against path and host patterns with named groups                          |
+|  [12]   | `JSON.rawJSON` / `JSON.isRawJSON`        | Serializes a raw numeric literal, keeping `bigint` and decimal precision               |
+|  [13]   | `Atomics.pause`                          | Spin-wait hint inside a lock loop over `SharedArrayBuffer`                             |
+
+- `lib: ["esnext"]` declares `JSON.rawJSON` (`es2026.json`) and `Atomics.pause` (`esnext.sharedmemory`), `dom` or `@types/node` `URLPattern`
 
 ## [02]-[ABSENT_TRAPS]
 
 `lib: ["esnext"]` declares proposals V8 lacks, so a use compiles and fails at run time:
 
-| [INDEX] | [DECLARATION]               | [RUNTIME_FAILURE]                | [REPLACEMENT]                                      |
-| :-----: | :-------------------------- | :------------------------------- | :------------------------------------------------- |
-|  [01]   | `Iterator.prototype.chunks` | `TypeError: not a function`      | `Array.chunksOf` or `Stream.grouped`               |
-|  [02]   | `Promise.allKeyed`          | `TypeError: not a function`      | `Effect.all(struct, { concurrency: 'unbounded' })` |
-|  [03]   | `Promise.allSettledKeyed`   | `TypeError: not a function`      | `Effect.all(struct, { mode: 'result' })`           |
-|  [04]   | `Symbol.metadata`           | `undefined` on V8                | Schema annotations or `Context.Reference`          |
-|  [05]   | Stage 3 `@decorator`        | Rejected by `erasableSyntaxOnly` | Higher-order functions and Effect `Layer`          |
+| [INDEX] | [DECLARATION]               | [RUNTIME_FAILURE]           | [REPLACEMENT]                                      |
+| :-----: | :-------------------------- | :-------------------------- | :------------------------------------------------- |
+|  [01]   | `Iterator.prototype.chunks` | `TypeError: not a function` | `Array.chunksOf` or `Stream.grouped`               |
+|  [02]   | `Promise.allKeyed`          | `TypeError: not a function` | `Effect.all(struct, { concurrency: 'unbounded' })` |
+|  [03]   | `Promise.allSettledKeyed`   | `TypeError: not a function` | `Effect.all(struct, { mode: 'result' })`           |
+|  [04]   | `Symbol.metadata`           | `undefined` on V8           | Schema annotations or `Context.Reference`          |
+|  [05]   | Stage 3 `@decorator`        | `SyntaxError` at load       | Higher-order functions and Effect `Layer`          |
+
+- `tsc` emits Stage 3 decorators unlowered under `target: "esnext"`, `erasableSyntaxOnly` accepts them, and Node's parser rejects `@`
 
 ## [03]-[COMPATIBILITY_MATRIX]
 

@@ -6,10 +6,15 @@ Node runtime execution, multi-runtime `.node.ts` boundaries, built-in modules, `
 
 Node strips TypeScript type annotations by default and loads workspace source modules directly:
 - Type stripping runs by default (`--no-strip-types` disables it) and rejects non-erasable syntax (`enum`, runtime `namespace`, parameter properties)
-- Workspace `tsconfig.base.json` sets `erasableSyntaxOnly: true` so `.ts` files run directly in Node without a transpile step
-- `exports` in workspace `package.json` point directly to `.ts` sources so Node, `tsc`, and Vite resolve sibling source without a prior build
+- Workspace packages export `.ts` source, so Node, `tsc`, and Vite resolve sibling packages without a build
+- Workspace packages link by pnpm symlink, so Node strips their real paths outside `node_modules` without `--experimental-strip-private-modules`
+- `@rasm/harfbuzz` and `@rasm/icu` export `dist` modules, `.wasm`, and `.json` from `codegen`, reached by Vite builds and benches through `^codegen`
+- Vite `build` depends on no upstream `build`
+- Nx resolves workspace plugin executors from source before `executors.json` `./dist/...` paths (`schema-utils.js` `resolveImplementation`)
+- Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
+- `.config/pnpmfile.mjs` `beforePacking` gives each packed manifest its dist `exports` and `imports`, `repository` from git `origin`, and `license`
 - `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./logs.node` -> `./logs.node.ts`)
-- Pure-Node packages (`@rasm/darwin`, `@rasm/schema-registry`, `@rasm/adobe-installation`, `@rasm/nx`, Nx plugins) omit runtime suffixes
+- Packages compiled by one tsconfig program with `types: ["node"]` omit runtime suffixes
 
 ## [02]-[RUNTIME_PRIMITIVES]
 
@@ -24,8 +29,9 @@ V8 runtime globals available in Node versus stage-3 declarations `lib: ["esnext"
 |  [05]   | Live     | `Uint8Array.fromBase64`, `Uint8Array.fromHex`, `toBase64`, `toHex`                                        |
 |  [06]   | Live     | `DisposableStack`, `AsyncDisposableStack`, `using`, `await using`, `Array.fromAsync`                      |
 |  [07]   | Live     | `Set.prototype.{union,difference,isSubsetOf,isSupersetOf}`, `{Map,Object}.groupBy`, `Intl.DurationFormat` |
-|  [08]   | Absent   | `Iterator.prototype.chunks`, `Iterator.prototype.windows`, `Promise.allKeyed`, `allSettledKeyed`          |
-|  [09]   | Absent   | `Math.clamp`, `Symbol.metadata`, `ShadowRealm`, TC39 Stage 3 decorator syntax                             |
+|  [08]   | Live     | `URLPattern`, `JSON.rawJSON`, `JSON.isRawJSON`, `Atomics.pause`, `Math.f16round`                          |
+|  [09]   | Absent   | `Iterator.prototype.chunks`, `Iterator.prototype.windows`, `Promise.allKeyed`, `allSettledKeyed`          |
+|  [10]   | Absent   | `Math.clamp`, `Symbol.metadata`, `ShadowRealm`, TC39 Stage 3 decorator syntax                             |
 
 ## [03]-[COMPATIBILITY_BOUNDARY]
 
@@ -62,7 +68,8 @@ Built-in usage rules:
 - `node:ffi` replaces spawned macOS shell tools (`defaults`, `sw_vers`, Cocoa queries) via one service over a `DynamicLibrary` symbol image
 - `node:fs` `mkdtempDisposableSync` integrates with `using` and `Effect.acquireDisposable` to delete temporary test directories automatically
 - `node:module` `findPackageJSON` and `node:crypto` `hash` replace custom manifest walks and third-party hashing packages on Node
-- `@rasm/vite/single-executable` packs VFS via `effect/encoding` `Zip`, builds via `--build-sea`, sets `NODE_COMPILE_CACHE`, and signs macOS binaries
+- `@rasm/vite/single-executable` packs VFS via `effect/encoding` `Zip`, builds via `--build-sea`, and signs macOS binaries
+- `@rasm/vite/single-executable` outputs embed V8 code cache for each VFS module (`useCodeCache`, `useVfs`), `execArgv` holding `--enable-source-maps`
 
 ## [05]-[FLAGS_AND_DIAGNOSTICS]
 
@@ -73,21 +80,24 @@ Process timeout, configuration, inspector probe mode, and Vitest worker executio
 |  [01]   | `--process-timeout=<duration>`                          | Prints active handles after duration (`30s`, `60000ms`), exits `124`     |
 |  [02]   | `--process-timeout-worker-stacks`                       | Includes Worker thread JS stacks when `--process-timeout` triggers       |
 |  [03]   | `--report-on-process-timeout`                           | Writes diagnostic report when `--process-timeout` expires                |
-|  [04]   | `--config-file=<path>`                                  | Loads CLI flags from JSON; rejected inside `NODE_OPTIONS`                |
+|  [04]   | `--config-file[=<path>]`                                | Loads flags from JSON, `node.config.json` of the cwd without a path      |
 |  [05]   | `node inspect --probe <file>:<line>[:<col>] --expr <e>` | Non-interactive probe (`--cond`, `--max-hit`, `--json`, `--preview`)     |
 |  [06]   | `--enable-source-maps` / `SourceMap`                    | Lazily decodes ECMA-426 `scopes` and `ranges` for stack-frame resolution |
 
 Diagnostics rules in workspace runs:
-- Root `vitest.config.ts` defaults to `pool: 'threads', isolate: false`, switching to `forks` + `isolate: true` when `nx` or `global-setup.ts` applies
-- `@rasm/testing/vitest` injects `--process-timeout` and `--process-timeout-worker-stacks` only on `pool === 'forks'` when inspector mode is off
+- Vitest runs `forks` with `isolate: true` by default, and each `vitest.config.ts` is one preset call over `vitestConfig.base` (`mergeConfig`)
+- Root inline projects run `threads` with `isolate: false` unless an `nx`/`@nx/devkit` dependency, `global-setup.ts`, or `vitestIsolate` applies
+- `@rasm/testing/vitest` adds `--process-timeout*` flags to `forks` projects outside benchmarks while inspector mode is off
+- `--config-file` is stable since v26.12 and takes `nodeVersion`, a `configs` array, and the `test`, `watch`, and `permission` namespaces
 - Passing `--config-file` inside `NODE_OPTIONS` fails (`--config-file= is not allowed in NODE_OPTIONS`); pass it as a direct CLI flag
 - `node inspect --probe` attaches to a launched script, `--pid <pid>`, or `--host`/`--port` inspector without pausing in a REPL
-- `@rasm/telemetry` decodes external source maps lazily on first error instead of enabling `--enable-source-maps` globally on startup
+- `module.findSourceMap` (`@rasm/telemetry/logs/record`) maps only modules loaded after `--enable-source-maps` or `module.setSourceMapsSupport(true)`
+- Bundled Node outputs set `--enable-source-maps` in launch flags (SEA `execArgv`), and type-stripped `.ts` needs no map, as stripping keeps positions
 
 ## [06]-[TYPES_PATCH]
 
-`.config/patches/` `@types/node` patch bridges declarations missing from upstream `@types/node`:
-- `node:ffi`: adds `DynamicLibrary.functions`, `DynamicLibrary.toFunction`, and widens `ArgumentTypeMap['bigint']` to `number | bigint`
+`.config/patches/pnpm/` `@types/node` patch (row in `.config/patches/pnpm/patches.yaml`) bridges declarations missing from upstream `@types/node`:
+- `node:ffi`: widens `ArgumentTypeMap['bigint']` to `number | bigint`
 - `node:net`: adds `ListenOptions.fd?: number | undefined` for socket activation
 - `node:zlib`: adds `[Symbol.dispose]()` and `[Symbol.asyncDispose]()` on `ZipFile` for `using` and `Effect.acquireDisposable`
-- Delete the `@types/node` patch once upstream `@types/node` declares all four members
+- Delete the `@types/node` patch once upstream `@types/node` declares all three

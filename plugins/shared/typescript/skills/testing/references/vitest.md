@@ -2,14 +2,26 @@
 
 ## [01]-[ISOLATION_AND_DIAGNOSTICS]
 
-Options decide what files share and what a failure reports:
+Vitest runs each file in a forked process with fresh modules (`pool: 'forks'`, `isolate: true`), and options decide what files share:
+- `pool: 'threads'` with `isolate: false` speeds up stateless suites, and suites holding native addons or process state keep the default
+- Inline projects extend the declaring config, plugins included (`extends: true` by default), so no project restates its plugins
+- Inline projects setting no Vite options of their own share the declaring config's server and transform cache (`sharedViteServer`)
+- Config projects take `name` from the nearest `package.json`
+- Configs declaring `projects` become containers when another config references them, prefixing their project names
 - `// @vitest-environment <name>` atop a file sets its environment alone
-- `pool: 'forks'` holds native addons that are not thread safe, and `isolate: false` shares modules across stateless files
 - `sequence.groupOrder` orders projects that share an external resource, and `fileParallelism: false` files that share state
 - `unstubEnvs` and `restoreMocks` undo stubs and spies before each test
 - `experimental.traceTimeline` prints polls of `expect.poll` and `vi.waitFor` when a Node test fails
 - `experimental.importDurations` reports slow imports against `thresholds`, and `failOnDanger` fails a run over them
-- `experimental.openTelemetry: { enabled: true, sdkPath }` traces a run through an OpenTelemetry SDK module
+- `openTelemetry: { enabled: true, sdkPath, browserSdkPath }` sits at the top level and traces a run through an OpenTelemetry SDK module
+
+A shared harness package exports config presets, so each `vitest.config.ts` is one call over its own folder:
+- A preset takes `import.meta.dirname` and derives `root`, the manifest `name`, `cacheDir`, `fsModuleCachePath`, and artifact folders from it
+- Presets compose through `mergeConfig` of `vitest/config`, which concatenates arrays (`exclude`, `execArgv`, `plugins`) and returns a typed config
+- A partition preset names projects `<name> <label>`, and a project without `include` excludes every other project's `include` to take the rest
+- Workers and browser presets partition a suite into a Node project and a `cloudflareTest` or Playwright Chromium project
+- Benchmark presets import through Node itself (`experimental.viteModuleRunner: false`)
+- A root config deriving inline projects from manifests skips the harness by its `vitest` peer and suites owning a `vitest.config.ts`
 
 `makeMethods` gives Effect tests the fixtures of `test.extend`, set up for tests that name them:
 

@@ -81,7 +81,10 @@ Absence, failure, and termination each have a type in the signature:
 ## [05]-[MODULES]
 
 Module boundaries stay flat, erasable, and free of side effects:
-- Imports name members of a package root (`import { Effect } from 'effect'`)
+- Imports name members of `effect` and platform package roots (`import { Effect } from 'effect'`)
+- Workspace packages expose no `.` entry or barrel, so importers name a module subpath (`@scope/vite/checks`)
+- Files of one package import each other through `#/<path>` subpath imports
+- Node-only members of a package other hosts load sit in `<concept>.node.ts`, exported as `./<concept>.node`
 - Evaluation declares values alone, and IO, caches, and host listener sets start inside a service's `make`
 - Erasable declarations: unions and `const` records for enums, modules for namespaces, class fields for parameter properties
 - Shared modules take product facts, schemas, and paths as arguments

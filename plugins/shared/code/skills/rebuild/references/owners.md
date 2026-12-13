@@ -29,10 +29,12 @@ Commands name `<project>` for a project folder, `<scratch>` for a session scratc
 Owners: Effect and its runtime platform package, built-ins of the runtime consumers bundle into (Node, Bun under Claude Code hooks, UXP), host declaration files, workspace libraries, then pnpm's catalog:
 - Index: Effect's module summaries, run again per subpath the runtime reaches (`ai`, `http`, `process`, `sql`)
 - Inventory: every Effect member with renamed exports (`try`, `catch`, `Array`), other packages followed through each `export *` and brace list
+- Patches: root `include` names the file each delegated pnpm setting lives in, `patchedDependencies` in `.config/patches/pnpm/patches.yaml`
 
 ```bash
 jq -r .version <project>/node_modules/<package>/package.json
-yq '.patchedDependencies' pnpm-workspace.yaml
+yq '.include' pnpm-workspace.yaml
+yq '.patchedDependencies' .config/patches/pnpm/patches.yaml
 fd -d 1 '^(AGENTS\.md|llms.*\.txt|ai-docs)$' <project>/node_modules/<package>
 rg -U -o --no-heading --max-depth 1 -g '*.ts' -g '!index.ts' -r '$1' '\A/\*\*\n(?: \*(?:[^/\n][^\n]*)?\n)*? \* ([A-Z`][^\n]*)' <project>/node_modules/effect/src/<subpath>
 rg -oN --glob '*.d.ts' --glob '!**/internal/**' '^export (?:declare )?(?:const|function|class|abstract class|interface|type|namespace|enum) ([\w$]+)|^\s*[\w$]+ as ([\w$]+) \}' -r '$1$2' <project>/node_modules/effect/dist | sed 's|.*/dist/||; s|\.d\.ts:|.|' | sort -u > <scratch>/effect.txt

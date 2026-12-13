@@ -4,79 +4,83 @@ Packages run from source in the workspace and from compiled files once published
 
 ## [01]-[MANIFESTS]
 
-Manifests export each module as a `.ts` subpath, and `publishConfig` points the published form at `dist`:
+`exports` and `imports` point at `.ts` source, so Node, `tsc`, and Vite resolve sibling packages without a build:
 - Importers name a module (`@scope/catalog/document`), as a package without a `.` entry evaluates only what it uses
 - `"#/*"` in `imports` resolves files of the package itself
-- `null` entries close internal folders
+- `exports` is a closed one-to-one map of public modules, and no internal folder exists to close
+- A pnpmfile `beforePacking` hook rewrites each `.ts` leaf to `./dist/*.js` and sets `repository` (git `origin`) and `license` at pack
+- `access` and `gitChecks` sit in `pnpm-workspace.yaml`, and trusted publishing (`id-token: write`) attaches provenance
+- Private packages list imports in `devDependencies` and declare no peers, apart from a harness whose peer names its host tool (`vitest`)
 
 ```json
 {
     "name": "@scope/catalog",
+    "version": "0.1.0",
     "type": "module",
     "sideEffects": false,
-    "engines": { "node": ">=<min-node>" },
     "files": ["dist/**/*.js", "dist/**/*.d.ts"],
     "imports": {
         "#/*": "./*.ts"
     },
     "exports": {
         "./document": "./document.ts",
-        "./index": null,
-        "./internal/*": null,
+        "./document.node": "./document.node.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "access": "public",
-        "provenance": true,
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./document": "./dist/document.js",
-            "./package.json": "./package.json"
-        }
     }
 }
 ```
 
 ## [02]-[TSCONFIG]
 
-Presets compose through an `extends` array, and a package states only what differs:
+One root `tsconfig.base.json` holds every shared option, and each program extends it with its runtime `types`, `lib`, emit decision, and `references`:
 
 ```json
 {
-    "extends": ["../../tsconfig.base.json", "../../tsconfig.node.json"],
-    "include": ["./**/*.ts"],
+    "extends": "../../tsconfig.base.json",
+    "exclude": ["dist", "**/*.node.ts"],
     "references": [{ "path": "../core" }]
 }
 ```
 
-- Shared presets hold `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `lib: ["esnext"]`
+- Programs omit `include` where tsc's default file set holds
+- Second programs exist where `types`, `lib`, or emit differ: `tsconfig.lib.json` excludes `**/*.node.ts`, `tsconfig.node.json` sets `types: ["node"]`
+- Packages compiled by one program with `types: ["node"]` run on Node alone and take no `.node.ts` suffix
+- `extends` arrays add only a multi-option runtime layer a package publishes: `["../../tsconfig.base.json", "@scope/host/tsconfig.base.json"]`
+- Published layers extend nothing outside their tarball, as a relative path into the workspace fails with `TS5083` for every consumer
+- Package solution `tsconfig.json` files hold `"files": []` and `references` alone, and only the root solution extends the base (`@nx/js` detection)
+- Preset files holding one flag are never a layer, since `extends` replaces array options such as `types` and `lib` and consumers restate them anyway
+- Root `tsconfig.base.json` holds `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `esnext` target and lib
 - `erasableSyntaxOnly` keeps sources runnable under Node's own type stripping
 - Effect code leaves `isolatedDeclarations` off, as it refuses inferred exports
+- `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` subpath specifiers with `TS2877`
 - `--checkers` sets parallel checkers per project, `--builders` parallel projects under `--build`, and `--stopBuildOnErrors` ends at the first failure
-- Programs drive the compiler through `typescript/sync`, `async`, `ast`, and `wasm`
+- Programs drive the native compiler through `@typescript/native/sync`, `async`, `ast`, `fs`, `path`, `wasm`, and `vscode`
+- `@typescript/native/{sync,async}/transport` carry custom transports, and `schemas/*.schema.json` hold config and content mapper schemas
+- `typescript` resolves to a 6.0 alias wherever a tool loads the classic compiler API by name
 - Use `typescript:debugging` for compiler profiling
 
 ## [03]-[BUNDLING_AND_SEA]
 
 Libraries compile file by file through `tsc --build`, and a bundle serves a host that loads one file:
 - Vite bundles with Rolldown, configured by `build.rolldownOptions` and `optimizeDeps.rolldownOptions`
-- Library and server bundles leave `effect` and `node:*` external, as a second copy of `effect` duplicates every service key
-- `node --build-sea <config.json>` writes one executable from a bundled entry, `mainFormat` naming its module format
-- `useCodeCache` stores compiled bytecode in the executable
-- `codesign --sign - <output>` follows on macOS, where an unsigned executable is killed at launch
+- Vite configs hold only erasable syntax and load with `--configLoader native`, skipping the bundled temp copy
+- A shared plugin's `config` hook places each Vite `cacheDir` under one workspace cache folder keyed by package name, keeping `node_modules/.vite` empty
+- Server and CLI bundles inline every dependency (`environments.ssr.resolve.noExternal: true`), and only `node:*` builtins stay external
+- `node --build-sea <config.json>` writes one executable, and `useVfs` with `useCodeCache` embeds V8 code cache for every archived module
+- `--build-sea` runs on a nodejs.org binary of the same version, as Nix `nodejs-slim` links `/nix/store` libz, libuv, llhttp, and abseil
+- `execArgv` holds every launch flag of an executable, and `execArgvExtension: 'none'` stops `NODE_OPTIONS` and arguments from adding more
+- `strip -x` then `codesign --force --sign -` follow on macOS, where an unsigned executable is killed at launch
 - `getAsset` and `getAssetKeys` of `node:sea` read embedded `assets`
 
 ```json
 {
-    "main": "./dist/cli.mjs",
+    "main": "app.mjs",
     "mainFormat": "module",
-    "output": "./dist/app",
-    "disableExperimentalSEAWarning": true,
+    "output": "app",
+    "useVfs": true,
     "useCodeCache": true,
-    "assets": {
-        "schema.json": "./assets/schema.json"
-    }
+    "vfsArchive": "app.zip",
+    "execArgv": ["--enable-source-maps", "--disable-warning=ExperimentalWarning", "--report-on-fatalerror", "--report-uncaught-exception"],
+    "execArgvExtension": "none"
 }
 ```
