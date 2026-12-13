@@ -5,9 +5,13 @@
 ## [01]-[MOUNT]
 
 Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folder git ignores, never committed:
-1. Kit: `<kit>/` holding `.claude-plugin/plugin.json` (`name`, `version`, `description`), `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`), `hooks/register.ts` (the module), and `package.json` (`name`, `private`, `type: module`)
+1. Kit: `<kit>/` holding these files:
+   - `.claude-plugin/plugin.json` (`name`, `version`, `description`)
+   - `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`)
+   - `hooks/register.ts`, the module
+   - `package.json` (`name`, `private`, `type: module`)
 2. Dependencies: `<kit>/node_modules` holding `@rasm/claude-harness` and `effect`, installed there or linked from a folder holding them
-3. Build: a bundler writing `<kit>/dist` with `.claude-plugin/plugin.json`, each module as `hooks/<name>.js`, and `hooks/hooks.json` naming those files
+3. Build: a bundler writing `<kit>/dist` with `.claude-plugin/plugin.json`, each module as `hooks/<name>.js`, and `hooks/hooks.json` naming them
 4. Validate: `claude plugin validate <kit>/dist`, whose `author` warning changes nothing for a local mod
 5. Preview: `uv run --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
 6. Delete the kit once the report is read
@@ -42,9 +46,11 @@ Built mod plugins take their bundle folder in place of a kit.
 - `--watch <session>` shows each terminal run in a read-only pane of that Zellij session, created in the background when absent
 - Fake model replies answer each `call:` and `say:` step once, in step order, and every other request with `PREVIEW-REPLY`, spending no tokens
 - Steps typed while a call runs join that call's result message, and each still gets its own answer
-- Agents read their prompt as a step, so `call:Agent {"prompt":"call:Bash {…}","run_in_background":true}` runs a call inside a background agent; four such steps hold four calls running at once
+- Agents read their prompt as a step, so `call:Agent {"prompt":"call:Bash {…}","run_in_background":true}` runs a call inside a background agent
+- Each such step holds its own call, running beside the others
 - `say:` reaches rows of a reply's own words (`CodeBlock`, `AssistantMessage`), backticks written `\u0060`, as typed ones reached the model unmatched
-- Auto mode's check gets no usable answer from the fake model, so a call it checks reads `Not run`: `echo` runs, `ping`, `find /`, and `tail -f` take the kit's allow
+- Auto mode's check gets no usable answer from the fake model, so a call it checks reads `Not run`
+- `echo` runs under auto mode, and `ping`, `find /`, and `tail -f` take the kit's allow
 - Engines refuse a standalone `sleep`, so a call held running is `ping -c <seconds> 127.0.0.1` under the allow
 - Plugin names join the work folder's path, and tmux sockets sit there under short names, so long plugin names run
 
@@ -70,8 +76,10 @@ Each stage owns one kind of evidence:
 ## [04]-[VERDICT]
 
 Subject lines read `preview <name>: passed|failed faults=<n> seconds=<s>`:
-- Faults are `error:`, `warn:`, `refused`, and `fault` lines, `load: none`, and `log debug:` lines of the mod holding `level=WARN` or `hook failed:`; exit 1 on a validation refusal, a load failure, or any fault, 130 on interrupt
+- Faults are `error:`, `warn:`, `refused`, and `fault` lines, `load: none`, and `log debug:` lines of the mod holding `level=WARN` or `hook failed:`
+- Runs exit 1 on a validation refusal, a load failure, or any fault, and 130 on interrupt
 - `render hook skipped: returned a Button without an onPress function` is a fault validate passes; the engine then draws its own site
-- `ui.render hook failed: timeout` is a row past its budget, `message="component render failed"` with `component` and `request` a row that failed and drew `next()`
+- `ui.render hook failed: timeout` is a row past its budget
+- `message="component render failed"` with `component` and `request` is a row that failed and drew `next()`
 - Out of reach: desktop, VS Code, and mobile paint, images, kitty keys, OS notifications, sound, mouse, and hover, where trees stand for paint
 - Runs leave nothing behind: tmux ends with its control client, and the next run deletes a killed run's folder and transcripts with `claude purge`

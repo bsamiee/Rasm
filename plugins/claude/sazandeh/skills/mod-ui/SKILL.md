@@ -82,7 +82,7 @@ Surfaces raise different sites, each component's declaration naming where, and a
 
 Every site draws for the person alone, and the model reads a fact only when the mod also writes it to a model channel:
 - Person: render rows, panes, placed rows, the band, toasts, notifications, themes, sounds
-- Model: `tool.call` `deny` and `result`, `context` after a result, `prompt.context` blocks, `prompt.section`, `Engine.Delivery.Note` and `Engine.Delivery.Message`
+- Model: `tool.call` `deny` and `result`, `context` after a result, `prompt.context` blocks, `prompt.section`, `Engine.Delivery` `Note` and `Message`
 - Rewrites of transcript rows change the drawing alone, and the stored row stays what the model reads
 - Asks answer the plugin, and the model learns the answer only from what the hook then returns
 
@@ -111,17 +111,23 @@ mount(on, {
 - Rows run pure over `e` and the state value; slow work belongs in a hook that writes the state
 
 [ROWS]:
-- Rows are `(e, state, next) => Effect<Element | RenderElement>`: `next()` passes, `next({ prop })` rewrites, `Effect.map(next(), (row) => Box[row, mine])` decorates, an own tree replaces
+- Rows are `(e, state, next) => Effect<Element | RenderElement>`:
+  - `next()` passes, and `next({ prop })` rewrites
+  - `Effect.map(next(), (row) => Box[row, mine])` decorates, and an own tree replaces
 - Render hooks hear only the components the table names, so a component left out costs the engine nothing
 - Engine nodes from `next()` stand once in a tree, as any child
 - Render `AbovePrompt` rows sit outermost, so its `next()` is the band rows `Engine.Delivery.Band` delivered
-- Components whose props name a plugin (`Placed`, `Backdrop`) draw only the mod's own instances, and per-plugin sites (`AbovePrompt`, `BesidePrompt`, `Pane`, `ContextMenu`, `Underlay`) hear the mod's alone
-- Failed rows log `message="component render failed"` with `component` and `request` annotations and draw `next()`; rows past their budget are skipped, and a row whose dispatch the engine supersedes is interrupted
+- Components whose props name a plugin (`Placed`, `Backdrop`) draw only the mod's own instances
+- Per-plugin sites (`AbovePrompt`, `BesidePrompt`, `Pane`, `ContextMenu`, `Underlay`) hear only the mod's own instances
+- Failed rows log `message="component render failed"` with `component` and `request` annotations and draw `next()`
+- Rows past their budget are skipped, and the engine interrupts a row whose dispatch it supersedes
 
 [ELEMENTS]:
-- `Element<R>` from `@rasm/claude-harness/session/element` is one case per engine element, discriminated by `_tag`, with each surface's props and `children` as one child or a list
-- Handlers (`onPress`, `onSubmit`, `onInput`, `onSelect`, `onLinkPress`) are Effects over `R` failing with any `Error` or tagged error: `Element<Ui>`
-- Handlers run inside the engine's press, input, or select, a failure logging `message="element handler failed"` with `element`, `component`, `requestId`, and `surface`
+- `Element<R>` from `@rasm/claude-harness/session/element` holds one case per engine element, discriminated by `_tag`
+- Cases hold each surface's props, and `children` takes one child or a list
+- Handlers (`onPress`, `onSubmit`, `onInput`, `onSelect`, `onLinkPress`) are Effects over `R`: `Element<Ui>`
+- Handlers run inside the engine's press, input, or select, and fail with any `Error` or tagged error
+- Handler failures log `message="element handler failed"` with `element`, `component`, `requestId`, and `surface`
 - `Button` takes a `label`, or children of strings and `Text` alone, and its type requires an `onPress`
 - `key` sits on `Box`, `Button`, `Input`, `Select`, never `Text`, and every list row takes one, so a redraw keeps the ring and a scroll finds it
 - Elements a surface's table lacks draw as a fragment (a column `Box` of its children), never a refusal, as `Raster` off the terminal
@@ -129,18 +135,22 @@ mount(on, {
 
 [TYPES]:
 - Tree helpers state their return type (`(call: Call): Element<Calls> =>`), or `_tag` widens to `string` and the tree fails to compile
-- Branches of `next()` and an own tree inside `Service.use` or `Effect.flatMap` state the union (`Effect.Effect<Element | RenderElement, PlatformError.PlatformError>`) or move into `Effect.gen`
-- Service keys follow the deterministic form `<package>/<path>/<Name>`, `<package>` the mod's `package.json` `name`, which the Effect language service checks
+- Branches of `next()` and an own tree inside `Service.use` or `Effect.flatMap` move into `Effect.gen` or state the union:
+  - `Effect.Effect<Element | RenderElement, PlatformError.PlatformError>`
+- Effect language service checks deterministic service keys `<package>/<path>/<Name>`, `<package>` the mod's `package.json` `name`
 - Nested calls take the pipe form the language service asks for: `held.pipe(SubscriptionRef.changes)`
-- Log lines are a fixed subject and `Effect.annotateLogs` values (`Effect.logWarning('ask failed', cause).pipe(Effect.annotateLogs({ url }))`), never an interpolated subject
+- Log lines are a fixed subject and `Effect.annotateLogs` values, never an interpolated subject:
+  - `Effect.logWarning('ask failed', cause).pipe(Effect.annotateLogs({ url }))`
 
 ## [04]-[STEPS]
 
 Build from the smallest site that carries the fact, and add a site only when the fact outgrows it:
 1. Pick the reader and lifetime of each fact in `references/model.md`: a person's glance, a person's decision, a lasting view, or a model's fact
-2. Lay out the plugin as the kit of `references/preview.md`, `hooks/register.ts` declaring `function register(on: On)` that calls `mount` and ending with `export { register }`
+2. Lay out the plugin kit of `references/preview.md`: `hooks/register.ts` calls `mount` in `function register(on: On)` and ends `export { register }`
 3. Write the state owner: one service with a `SubscriptionRef` in `layer`, written by the hooks that observe the facts
-4. Draw one row: a decoration of an engine row (`references/transcript.md`, `templates/transcript.ts`) or a band row (`references/prompt.md`, `templates/above-prompt.ts`)
+4. Draw one row:
+   - Decoration of an engine row (`references/transcript.md`, `templates/transcript.ts`)
+   - Band row (`references/prompt.md`, `templates/above-prompt.ts`)
 5. Move a list that outgrows one row into a pane opened by a band press (`references/panes.md`, `templates/pane.ts`)
 6. Ask a decision only the person holds with `ask`, and send the answer on through the hook's own answer (`references/model.md`, `templates/ask.ts`)
 7. Declare model-callable tools and agent types the mod serves (`references/events.md`, `templates/runner-tool.ts`)

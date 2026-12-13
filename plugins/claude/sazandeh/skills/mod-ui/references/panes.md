@@ -19,8 +19,10 @@ Panes are framed regions the surface places and the mod draws: a `render.Pane` r
 |  [09]   | `draw`            | `(e, state, next)` answering an `Element`, the row every pane redraw runs         |
 |  [10]   | `closes`          | `Effect<boolean>` deciding whether the person's close goes through                |
 
-- `Ui.panes.open({ id, ...override }, reveal?)` sends the row's fields under what the call names, so a call retitles with `{ id, title }` and the manners stay declared once
-- Ids with no row fail `Ui.panes.open` with `badArgument` (`pane render row missing, pane <id>`), and another plugin's id fails through the engine's refusal
+- `Ui.panes.open({ id, ...override }, reveal?)` sends the row's fields under what the call names
+- Calls retitle with `{ id, title }`, and the manners stay declared once
+- Ids with no row fail `Ui.panes.open` with `badArgument` (`pane render row missing, pane <id>`)
+- Another plugin's id fails through the engine's refusal
 - Every open sets `focus`, `closeOnEscape`, `holdToasts`, `rows`, and `columns` anew, so a row's values return on each open
 - `Ui.panes.list` answers this plugin's open panes, placed ones first, from the engine's record, which outlives a module reload
 - `Ui.panes.close({ id })` settles once the pane is gone; the mod's own close raises no `closes` of its own
@@ -29,10 +31,11 @@ Panes are framed regions the surface places and the mod draws: a `render.Pane` r
 
 `Ui.panes.open` resolves `isPlaced: true` once a surface seats the pane, or `isPlaced: false` with a `reason`, an open pane waiting undrawn and never a failure:
 - Asked opens (a prompt the person entered, a Button, Input, or Select they worked) place at any width
-- Unasked opens (a timer, `session.start`, a turn event, a queued prompt) place from 144 columns, 110 for an id the person opened and never closed by hand
+- Unasked opens (timer, `session.start`, turn event, queued prompt) place from 144 columns, 110 for an id the person opened and never closed by hand
 - Fullscreen from 110 columns docks the pane beside the transcript, narrower or main-screen layouts seat it inline above the prompt
 - Desktop seats a `widget` (minimized) form on request, read on `e.props.placement`; VS Code and mobile place panes and report no widget
-- `-p` runs and sessions with no attached surface answer `isPlaced: false` with a reason starting `no-surface`, and an attaching surface draws the pane later
+- `-p` runs and sessions with no attached surface answer `isPlaced: false` with a reason starting `no-surface`
+- Surfaces attaching later draw the pane
 
 ## [03]-[KEYS]
 
@@ -49,8 +52,10 @@ Keys belong to one site at a time, and `focus` is a request the surface refuses 
 `draw` answers from `e` and the state value, never from a read of its own, as the one state stream redraws every pane:
 - `e.props.bodyColumns` is the body less the engine's marks, the width to size a table to, never `e.viewport.columns`
 - `e.props.placement` is `dock`, `inline`, or `widget`; a widget body is one glance line, as clicks may not reach a small form
-- `e.props.isFocused`, `e.props.isPromptCovered`, and `e.props.scroll` (`offset`, `bodyRows`) are read-only, and `scroll` is the engine's window, moved by wheel and keys
-- `Ui.scroll({ in: <id>, to: 'end' | 'start' | { key } })` moves the window, `Ui.focus({ requestId: <id>, key })` moves the ring; keys name keyed elements of this plugin
+- `e.props.isFocused`, `e.props.isPromptCovered`, and `e.props.scroll` (`offset`, `bodyRows`) are read-only
+- `scroll` is the engine's window, moved by wheel and keys
+- `Ui.scroll({ in: <id>, to: 'end' | 'start' | { key } })` moves the window, and `Ui.focus({ requestId: <id>, key })` moves the ring
+- Keys of both calls name keyed elements of this plugin
 - Lists key every row (`Box` or `Button` `key`), so a redraw keeps the focus ring and a scroll finds the row
 - `Ui.panes.open({ id }, { to: { key } })` waits for the body's initial draw and scrolls to the keyed row (`templates/above-prompt.ts`)
 - Empty state is one dim line naming what would appear, never an empty frame
@@ -59,7 +64,8 @@ Keys belong to one site at a time, and `focus` is a request the surface refuses 
 ## [05]-[CLOSING]
 
 `closes` hears the person alone: the close mark, `ctrl+x x`, or Escape under `closeOnEscape`:
-- `false` keeps the pane and hands the keys back, `true` lets it close, a failure logs `message="pane close handler failed"` with the `pane` id and closes
+- `false` keeps the pane and hands the keys back, and `true` lets it close
+- Failures log `message="pane close handler failed"` with the `pane` id and close
 - Panes closed by their own plugin (`Ui.panes.close`) or by an unload raise no `closes` row
 - Work a pane started (a poll, a follow) stops in `closes`, as a closed pane's state no longer draws anywhere
 - `holdToasts` belongs to a dialog the person answers and leaves: on a standing pane it hides every plugin's toasts while it shows
@@ -70,5 +76,6 @@ Keys belong to one site at a time, and `focus` is a request the surface refuses 
 - Terminal: every element draws; `Raster` and `Image` in a pane need the terminal's graphics, and tmux or Zellij draw an `Image` as its `alt`
 - Desktop: `Svg` and `Shader` draw, `Raster` and `Image` lower to a fragment (an empty column `Box`)
 - VS Code: `Svg` draws as an image, `Raster` and `Image` lower to a fragment
-- Mobile: `Input` and `Select` draw as an empty column `Box` and `Progress` as `Box` and `Text` (session trees of `templates/pane.ts`), so a form keeps a `Text` line naming each chosen value
+- Mobile: `Input` and `Select` draw as an empty column `Box`, and `Progress` as `Box` and `Text` (session trees of `templates/pane.ts`):
+  - Forms keep a `Text` line naming each chosen value
 - Redraws fold to 30 a second for a shown pane on the terminal and 10 elsewhere, so the state stream redraws and no timer calls `invalidate`

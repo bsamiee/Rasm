@@ -18,7 +18,8 @@ Rows answer in one of these forms over `next`, the drawing beneath:
 - Engine nodes from `next()` stand once in a tree, as a child like any element
 - `e.props.isExpanded` true (ctrl+o, `--verbose`) -> answer `next()`, so the person's expanded view stays the engine's
 - Rows run pure over `e` and the state value: a row past the engine's budget is skipped, and a spawn or fetch belongs in a hook that writes the state
-- Failed rows log `message="component render failed"` with `component` and `request` and draw `next()`, and a row whose dispatch the engine supersedes is interrupted
+- Failed rows log `message="component render failed"` with `component` and `request` and draw `next()`
+- Engines interrupt a row whose dispatch they supersede
 - Rows of components every plugin shares hear other plugins' calls and text too, and answer `next()` for what is not the mod's
 
 ## [02]-[ROWS]
@@ -41,7 +42,8 @@ Engine rows and what each holds for a mod:
 
 - Fullscreen folds shell, read, and search calls into one `ToolGroup` line (`Ran 1 shell command`), hiding their `ToolUse` decoration
 - Main layouts and remote surfaces draw each call's decoration, and fullscreen once the group expands
-- `ToolUse` on mobile draws the mod's addition as one quiet line, and as a card under the row when the `Box` holding both sets `borderStyle` or `backgroundColor`
+- `ToolUse` on mobile draws the mod's addition as one quiet line
+- Mobile draws the addition as a card under the row when the `Box` holding both sets `borderStyle` or `backgroundColor`
 - `CodeBlock` is asked at the opening line (`isClosed` false), where `next()` streams the source and an own tree holds it back, and again at the close
 - `CodeBlock` answers fast, as the reply streams behind it, and a source past 20000 characters is not asked again
 - Fences of a language the mod names (`report`) draw as the mod's tree once `isClosed`, a table of the reply's `label: value` lines
@@ -55,7 +57,8 @@ Engine rows and what each holds for a mod:
 - `/clear` ends every placed row, and a main-screen `/compact` ends them too; the next place of the id answers a new `requestId`
 - Placed rows stay out of the transcript file and `--resume`, so a fact the model or a later session needs goes through a channel as well
 - `Ui.placed.rows` streams this mod's standing rows by id: `requestId`, `onScreen` per surface, and whether the last terminal draw was fullscreen
-- `Ui.paint({ key, columns, rows }, cell)` from `@rasm/claude-harness/session/ui` packs a `Raster` element's cells into its props, and `Ui.placed.blit({ requestId, ...Ui.paint(props, cell) })` repaints the mounted raster without a redraw
+- `Ui.paint({ key, columns, rows }, cell)` from `@rasm/claude-harness/session/ui` packs a `Raster` element's cells into its props
+- `Ui.placed.blit({ requestId, ...Ui.paint(props, cell) })` repaints the mounted raster without a redraw
 - Blits of another size are refused (a resize is a redraw), and an `Image` inside tmux or Zellij draws its `alt` and refuses a blit
 - Desktop, VS Code, and mobile lower `Raster` and `Image` to a fragment and refuse a blit, so a picture there is an `Svg`
 - `-p` runs answer `isPlaced: false` with a reason

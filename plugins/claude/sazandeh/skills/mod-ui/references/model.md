@@ -5,15 +5,17 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 ## [01]-[ASK]
 
 `Ui.ask(question)` from `@rasm/claude-harness/session/ui` opens the engine's AskUserQuestion dialog and answers the plugin alone:
-- `question` is the dialog's text, `header` its chip of at most 12 characters, `options` a tuple of 2 to 4 `{ label, description?, preview? }`, `multiSelect` optional
-- `Ui.Answer` is a tagged enum folded by `Ui.Answer.$match`: `Picked` (`labels`, `other`, `notes`), `Other` (`text`, `notes`), `Noted` (`notes`), `Declined`
+- `question` is the dialog's text, `header` its chip of at most 12 characters, `multiSelect` optional
+- `options` is a tuple of 2 to 4 `{ label, description?, preview? }`
+- `Ui.Answer.$match` folds tagged enum `Ui.Answer`: `Picked` (`labels`, `other`, `notes`), `Other` (`text`, `notes`), `Noted` (`notes`), `Declined`
 - Engines list `Type something.` (answering `Other`) and `Chat about this` (answering `Declined`) under the options
 - Terminal single-select questions holding a `preview` drop `Type something.`, and notes on `n` answer `Picked` or `Noted`
 - Refusals the hook returns draw as `⎿ Error: <deny>` on the call row
 - `ui.ask(...).pipe(Effect.timeoutOption(<duration>))` takes the dialog down when its moment passed, as interruption aborts the call
 - `Declined` answers a dismissal, a refused call, and a question answered in chat, and a tool error fails with `badArgument`
 - Hooks fold every arm and the failure, as `templates/ask.ts` refuses the model's call on each
-- Asks run from a hook, a press, or a forked fiber alike, as each calls the engine through `Engine.callTool`; `$.tool.call` of AskUserQuestion is refused
+- Asks run from a hook, a press, or a forked fiber alike, each calling the engine through `Engine.callTool`
+- Engines refuse `$.tool.call` of AskUserQuestion
 - Answers reach the model only through a channel the hook then uses: a `deny` naming what the person chose, or `next(e)` running the call
 - `render.AskUserQuestion` decorates the dialog with the evidence (`Box[evidence, next()]`), in at most 12 rows on the terminal and 48 elsewhere
 - Every plugin's and the model's dialogs raise `AskUserQuestion`, so the row gates on the mod's own state
@@ -30,9 +32,12 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 |  [04]   | `Note`         | Model    | Next request of its loop            | Fact for an agent, busy or idle               |
 |  [05]   | `Message`      | Model    | Starts a turn when idle             | Work an agent must start now                  |
 
-- `Notification` with `text: Option.none()` retracts by key, and a send that finds no channel logs `message="notification not sent"` with `key` and `reason`; under Zellij the `auto` channel finds none
+- `Notification` with `text: Option.none()` retracts by key
+- Notification sends finding no channel log `message="notification not sent"` with `key` and `reason`
+- `auto` channel finds none under Zellij
 - `Note` appends a user row the model reads on its loop's next request and the person never sees as typed
-- `Message` to a busy agent becomes a `Note`, to an idle main a submitted prompt, to an idle subagent a `session.send`; delivered means queued, never read
+- `Message` to a busy agent becomes a `Note`, to an idle main a submitted prompt, to an idle subagent a `session.send`
+- Delivered `Message` cases are queued, never read
 - Toasts outside fullscreen draw as one notification-bar line, and a shown `holdToasts` pane queues them undrawn
 
 ## [03]-[MODEL_CHANNELS]
@@ -50,9 +55,10 @@ Hook answers the model reads, each with what the screen shows of it:
 |  [07]   | `prompt.attachment`            | No drawn row                          | Engine reminder, rewritten or dropped      |
 |  [08]   | `tool.describe`, `agent.offer` | Nothing                               | Tool descriptions, agent listing           |
 
-- Rewrites of transcript rows (`UserMessage`, `AssistantMessage`, `ToolResult`, `CommandOutput`) change the drawing alone, and the stored row stays what the model reads
+- Rewrites of `UserMessage`, `AssistantMessage`, `ToolResult`, and `CommandOutput` rows change the drawing alone, and the model reads the stored row
 - `context` on a plugin's own `Engine.callTool` answer is dropped, so a tool body passes context it needs on in its own answer
-- `prompt.context` blocks stay until `Engine.invalidate('prompt.context')`, compaction, or `/clear`, and an invalidate asks every hook again, so it runs only when the facts changed
+- `prompt.context` blocks stay until `Engine.invalidate('prompt.context')`, compaction, or `/clear`
+- Invalidates ask every hook again, so one runs only when the facts changed
 
 ## [04]-[TEXT]
 
