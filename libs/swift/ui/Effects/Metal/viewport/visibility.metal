@@ -1,4 +1,5 @@
 #include "graphics/shading/filter.h"
+#include "graphics/shading/optics.h"
 #include "graphics/shading/sampling.h"
 #include "viewport/viewport.h"
 
@@ -58,10 +59,7 @@ static inline auto occluded_slice(const texture2d<float, access::read> positions
             };
             return inside(point, size) ? blocked() : 0U;
         };
-        if (index < steps) {
-            [[clang::musttail]] return self(self, index + 1U, mask | sample(-1.0F) | sample(1.0F));
-        }
-        return mask;
+        return index < steps ? self(self, index + 1U, mask | sample(-1.0F) | sample(1.0F)) : mask;
     };
     const uint blocked = march(march, 0U, 0U);
     return float(popcount(blocked & hemisphere)) / float(max(1U, popcount(hemisphere)));
@@ -129,10 +127,7 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
         const auto sum = [&](const auto& self, const uint slice, const float held) -> float {
             const float angle = (float(slice) + jitter.x) / float(slices);
             const float2 axis = float2(fast::cospi(angle), fast::sinpi(angle));
-            if (slice < slices) {
-                [[clang::musttail]] return self(self, slice + 1U, held + occluded_slice(positions, view, pixel, center.xyz, normal, middle, facing, axis, style, jitter.y, steps));
-            }
-            return held;
+            return slice < slices ? self(self, slice + 1U, held + occluded_slice(positions, view, pixel, center.xyz, normal, middle, facing, axis, style, jitter.y, steps)) : held;
         };
         return saturate(sum(sum, 0U, 0.0F) * style.z / float(slices));
     };
@@ -365,7 +360,7 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
         };
         const float4 reflection = hit.w > 0.0F ? shade() : premultiply(settings[15]);
         const float facing = saturate(-dot(incident, normal));
-        const float fresnel = mix(trace.w, 1.0F, fast::powr(1.0F - facing, 5.0F));
+        const float fresnel = fresnel_schlick(facing, trace.w);
         return reflection * (fresnel * surface.w);
     };
     output.write(floor ? reflected() : float4(0.0F), p);

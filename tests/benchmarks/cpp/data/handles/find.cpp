@@ -1,4 +1,5 @@
 #include <benchmark/state.h>
+#include <benchmark/utils.h>
 #include <benchmark/types.h>
 
 #include <algorithm>
@@ -29,8 +30,8 @@ constexpr std::size_t cold_batch_handles = std::size_t{1U} << 20U;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>& pool, std::span<const data::handles::Handle> handles, std::uint64_t expected_sum, std::string_view refusal) -> void {
-    const std::uint64_t last = measure(state, [&pool, handles] mutable {
-        make_unpredictable(handles);
+    const std::uint64_t last = measure(state, [&pool, &handles] {
+        benchmark::DoNotOptimize(handles);
         return sum_found(pool, handles);
     });
     verify_oracle(state, last == expected_sum, refusal);
@@ -42,11 +43,11 @@ auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>&
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <Order Access>
-[[gnu::noinline, gnu::aligned(128)]] auto find(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto find(benchmark::State& state, Order order_kind) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     auto lcg = lcg_of(count);
     const auto [pool, issued] = pool_of(count);
-    const auto order = access_orders[std::to_underlying(Access)](count, lcg);
+    const auto order = access_orders[std::to_underlying(order_kind)](count, lcg);
     find_all(state, *pool, handles_at(issued, order), payload_sum(order), "pool find sum differs from the payloads its fixture issued");
     state.SetComplexityN(state.range(0));
 }
@@ -55,7 +56,7 @@ template auto find<Order::sequential>(benchmark::State& state) -> void;
 template auto find<Order::shuffled>(benchmark::State& state) -> void;
 template auto find<Order::zipf>(benchmark::State& state) -> void;
 
-[[gnu::noinline, gnu::aligned(128)]] auto find_stale(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto find_stale(benchmark::State& state) -> void {
     const auto percent = static_cast<std::size_t>(state.range(0));
     auto lcg = lcg_of(fixed_count ^ percent);
     const auto [pool, issued] = pool_of(fixed_count);
@@ -67,7 +68,7 @@ template auto find<Order::zipf>(benchmark::State& state) -> void;
     find_all(state, *pool, handles_at(issued, order), payload_sum(std::span{order}.subspan(stale.size())), "pool find returned a payload for a stale generation");
 }
 
-[[gnu::noinline, gnu::aligned(128)]] auto find_cold(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto find_cold(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     const std::size_t batch = std::ranges::max(std::size_t{1U}, cold_batch_handles / count);
     auto lcg = lcg_of(count);
@@ -75,12 +76,13 @@ template auto find<Order::zipf>(benchmark::State& state) -> void;
         auto [pool, issued] = pool_of(count);
         return Pooled{.pool = std::move(pool), .handles = handles_at(issued, shuffled_indices(count, lcg))};
     }) | std::ranges::to<std::vector>();
+    auto view = std::span{fixtures};
     Cache_evictor evictor{};
     evictor.evict();
     const std::uint64_t last = measure_batch(
         state, static_cast<benchmark::IterationCount>(batch),
-        [view = std::span{fixtures}] mutable {
-            make_unpredictable(view);
+        [&view] {
+            benchmark::DoNotOptimize(view);
             return std::ranges::fold_left(view, std::uint64_t{0U}, [](std::uint64_t sum, const Pooled& cold) noexcept { return sum + sum_found(*cold.pool, cold.handles); });
         },
         [&evictor] noexcept { evictor.evict(); });

@@ -213,6 +213,18 @@ describe('@libpdf/core DocMDP certification patch guard and Signatures verificat
             assert.strictEqual(listed[0]?._tag, 'Unsigned');
             assert.strictEqual(listed[0]?.field, 'BlankSig');
 
+            const cyclic = yield* Document.open(withField).pipe(
+                Effect.tap((doc) =>
+                    Effect.sync(() => {
+                        const field = doc.getTrailer().get('Root', 'AcroForm', 'Fields', 0);
+                        field.put('Kids', [field]);
+                    }),
+                ),
+                Effect.flatMap((doc) => Document.save(doc)),
+                Effect.scoped,
+            );
+            assert.deepStrictEqual(yield* Signatures.list(cyclic), listed);
+
             const revisionErr = yield* Signatures.revision(withField, 'BlankSig').pipe(Effect.flip);
             assert.isTrue(Cause.isNoSuchElementError(revisionErr));
         }),

@@ -3,11 +3,11 @@
 #include "graphics/shading/optics.h"
 #include "materials/finish_lighting.h"
 
-// --- [CONSTANTS] -------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float ocean_gravity = 9.80665F;
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto complex_product(const float2 a, const float2 b) -> float2 { return a.x * b + a.y * float2(-b.y, b.x); }
 
@@ -62,7 +62,7 @@ static inline auto synthesized_surface(const metal::texture2d_array<float, metal
     return contribution(0U) + contribution(1U) + contribution(2U);
 }
 
-// --- [COMPOSITION] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void seed_ocean_spectrum(
     metal::texture2d_array<float, metal::access::write> output [[texture(0)]], const device float* const values [[buffer(0)]], const uint3 pixel [[thread_position_in_grid]]) {

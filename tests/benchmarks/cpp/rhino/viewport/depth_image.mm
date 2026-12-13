@@ -52,8 +52,8 @@ auto grid_of(int cells, ON_2dPoint from, ON_2dPoint to, double slope, double lif
     const auto at = [&](int step, double low, double high) { return low + ((high - low) * static_cast<double>(step) / cells); };
     ON_Mesh mesh{cells * cells, side * side, false, false};
     const bool placed = std::ranges::all_of(std::views::indices(side * side), [&](int index) {
-        const double y = at(index / side, from.y, to.y);
-        return mesh.SetVertex(index, ON_3dPoint{at(index % side, from.x, to.x), y, (slope * y) + lift});
+        const double ordinate = at(index / side, from.y, to.y);
+        return mesh.SetVertex(index, ON_3dPoint{at(index % side, from.x, to.x), ordinate, (slope * ordinate) + lift});
     });
     const bool faced = placed && std::ranges::all_of(std::views::indices(cells * cells), [&](int face) {
         const int corner = (face / cells * side) + (face % cells);
@@ -80,8 +80,9 @@ auto expected_frame(const Frame& frame) -> bool {
     const std::array corners{frame.depths.front(), frame.depths[frame.width - 1U], frame.depths[std::size_t{frame.height - 1U} * frame.width]};
     const double tolerance = 1.0e-4 * (std::fabs(corners[1] - corners[0]) + std::fabs(corners[2] - corners[0]) + 1.0e-6);
     return std::ranges::all_of(std::views::indices(std::size_t{frame.width} * frame.height), [&](std::size_t pixel) {
-        const double column = static_cast<double>(pixel % frame.width);
-        const double row = static_cast<double>(pixel / frame.width);
+        const auto column = static_cast<double>(pixel % frame.width);
+        const auto row_index = pixel / frame.width;
+        const auto row = static_cast<double>(row_index);
         const double ramp = corners[0] + (column * (corners[1] - corners[0]) / (width - 1.0)) + (row * (corners[2] - corners[0]) / (height - 1.0));
         const std::uint32_t id = frame.ids[pixel];
         return std::isfinite(frame.depths[pixel])
@@ -95,7 +96,7 @@ auto expected_frame(const Frame& frame) -> bool {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto depth_image_render(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto depth_image_render(benchmark::State& state) -> void {
     Frame frame{.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1)), .depths = {}, .ids = {}};
     const std::size_t pixels = std::size_t{frame.width} * frame.height;
     frame.depths.resize(pixels);
@@ -108,7 +109,7 @@ auto expected_frame(const Frame& frame) -> bool {
         rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&ramp), .id = ramp_id, .reserved = 0U},
         rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&marker), .id = marker_id, .reserved = 0U},
     };
-    std::unique_ptr<rasm_rhino_depth_scene, Destroys_scene> scene{};
+    std::unique_ptr<rasm_rhino_depth_scene, decltype(&rasm_rhino_depth_scene_destroy)> scene{nullptr, rasm_rhino_depth_scene_destroy};
     const auto created = rasm_rhino_depth_scene_create(&projection, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
     verify_oracle(state, created == rasm_rhino_status_done, "rasm_rhino_depth_scene_create refused the ramp scene");
     const auto last = measure(state, [&] { return rasm_rhino_depth_image_render(scene.get(), frame.width, frame.height, 0U, frame.height, frame.depths.data(), frame.ids.data(), pixels); });

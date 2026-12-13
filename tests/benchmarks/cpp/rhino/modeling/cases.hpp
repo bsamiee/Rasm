@@ -21,7 +21,7 @@ inline constexpr std::uint32_t modeling_seed = 0x30D1'2026U;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <Morph Kind>
-auto points_morph(benchmark::State& state) -> void;
+auto points_morph(benchmark::State& state, Morph kind) -> void;
 
 auto cage_refine(benchmark::State& state) -> void;
 

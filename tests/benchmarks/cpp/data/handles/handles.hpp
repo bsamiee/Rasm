@@ -53,7 +53,7 @@ constexpr auto payload_sum(std::span<const std::size_t> indices) noexcept -> std
 
 inline auto lcg_of(std::size_t count) noexcept -> Deterministic_lcg { return Deterministic_lcg{handles_seed ^ static_cast<std::uint32_t>(count)}; }
 
-inline auto add_payload(data::handles::Pool<std::uint64_t>& pool, std::size_t index) -> std::expected<data::handles::Handle, data::handles::Lookup_error> {
+inline auto add_payload(data::handles::Pool<std::uint64_t>& pool, std::size_t index) {
     return pool.add([index](data::handles::Handle) noexcept { return payload_of(index); });
 }
 
@@ -92,14 +92,14 @@ inline auto sum_found(const data::handles::Pool<std::uint64_t>& pool, std::span<
 }
 
 template <Order Access>
-auto find(benchmark::State& state) -> void;
+auto find(benchmark::State& state, Order order_kind) -> void;
 
 auto find_stale(benchmark::State& state) -> void;
 
 auto find_cold(benchmark::State& state) -> void;
 
 template <Order Removal>
-auto add_remove(benchmark::State& state) -> void;
+auto add_remove(benchmark::State& state, Order order_kind) -> void;
 
 auto entries(benchmark::State& state) -> void;
 

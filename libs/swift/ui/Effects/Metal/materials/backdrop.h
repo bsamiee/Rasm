@@ -6,7 +6,7 @@
 #include "graphics/shading/perceptual.h"
 #include "materials/finish_lighting.h"
 
-// --- [TYPES] -----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Backdrop_kind : uint {
     field,
@@ -20,7 +20,7 @@ enum class Backdrop_kind : uint {
     ridges,
 };
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Backdrop {
     Surface_words words;
@@ -47,7 +47,7 @@ struct Polygon_cell {
     uint sides;
 };
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto color_field(const Backdrop backdrop) -> float4 {
     const uint count = uint(backdrop.first.x);

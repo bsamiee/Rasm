@@ -3,7 +3,7 @@
 #include "graphics/shading/optics.h"
 #include "materials/surface_words.h"
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto rib_height(const float phase, const uint profile) -> float {
     const float rib = 2.0F * metal::fract(phase) - 1.0F;

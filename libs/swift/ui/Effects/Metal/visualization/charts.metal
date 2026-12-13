@@ -7,6 +7,10 @@
 
 using namespace metal;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr constant float sqrt_three = 1.7320508075688772F;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Chart_vertex {
@@ -14,17 +18,6 @@ struct Chart_vertex {
     float2 local;
     uint item [[flat]];
 };
-
-struct Series_sample {
-    float low;
-    float high;
-    float energy;
-    uint valid;
-};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constant float sqrt_three = 1.7320508075688772F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,25 +59,18 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const uint hi = size.z + (size.w > 0U ? uint(min(ulong(group + 1U) * ulong(size.w), ulong(count))) : uint(ulong(group + 1U) * ulong(count) / ulong(column_count)));
     const uint first = min(lo, size.z + count - 1U);
     const uint end = max(first + 1U, hi);
-    const auto fold = [&](const auto& self, const uint index, const Series_sample kept) -> Series_sample {
-        if (index < end) {
-            const float value = values[index];
-            const bool finite = isfinite(value);
-            const Series_sample next{
-                finite ? min(kept.low, value) : kept.low,
-                finite ? max(kept.high, value) : kept.high,
-                kept.energy + (finite ? value * value : 0.0F),
-                kept.valid + uint(finite),
-            };
-            [[clang::musttail]] return self(self, index + width, next);
-        }
-        return kept;
+    const auto fold = [&](const auto& self, const uint index, const float4 kept) -> float4 {
+        const bool active = index < end;
+        const float value = active ? values[index] : NAN;
+        const bool finite = isfinite(value);
+        const float4 next(finite ? min(kept.x, value) : kept.x, finite ? max(kept.y, value) : kept.y, kept.z + (finite ? value * value : 0.0F), as_type<float>(as_type<uint>(kept.w) + uint(finite)));
+        return active ? self(self, index + width, next) : kept;
     };
-    const auto [lo_value, hi_value, squares, valid] = fold(fold, first + lane, Series_sample{INFINITY, -INFINITY, 0.0F, 0U});
-    const float minimum = simd_min(lo_value);
-    const float maximum = simd_max(hi_value);
-    const float energy = simd_sum(squares);
-    const uint hits = simd_sum(valid);
+    const float4 reduced = fold(fold, first + lane, float4(INFINITY, -INFINITY, 0.0F, as_type<float>(0U)));
+    const float minimum = simd_min(reduced.x);
+    const float maximum = simd_max(reduced.y);
+    const float energy = simd_sum(reduced.z);
+    const uint hits = simd_sum(as_type<uint>(reduced.w));
     if (lane == 0U) {
         columns[2U * group] = float4(minimum, maximum, energy / max(1.0F, float(hits)), float(hits));
         columns[2U * group + 1U] = float4(values[first], values[end - 1U], float(end - first), 0.0F);

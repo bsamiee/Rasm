@@ -2,7 +2,7 @@
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Atmosphere {
     float ground_radius;
@@ -11,7 +11,7 @@ struct Atmosphere {
     float3 ground;
 };
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto sphere_distance(const float3 point, const float3 ray, const float radius) -> float2 {
     const float projection = metal::dot(point, ray);
@@ -124,7 +124,7 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Sur
     return float4(result.rgb, 1.0F - result.a);
 }
 
-// --- [COMPOSITION] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void prepare_clear_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device float* const values [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
     const Surface_words words{values};

@@ -34,7 +34,7 @@ struct Surface_frame {
     float3 bitangent;
 };
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto surface_frame(const Surface_location location) -> Surface_frame {
     const float3 tangent = safe_normalize(location.dx);

@@ -1,6 +1,6 @@
 import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenNumber, isTokenNumeric, NumberType } from '@csstools/css-tokenizer';
-import { Array, Chunk, Effect, HashMap, Match, Option, pipe, Schema } from 'effect';
+import { Array, Effect, HashMap, HashSet, Match, Option, pipe, Schema } from 'effect';
 import type { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -70,12 +70,24 @@ const REPORTS = {
             onEmpty: Array.empty,
             onNonEmpty: ([first]) =>
                 pipe(
-                    candidates.reduce((groups, candidate) => HashMap.modifyAt(groups, candidate.signature, (held) => held.pipe(Option.getOrElse(Chunk.empty<typeof first>), Chunk.append(candidate), Option.some)), HashMap.empty<typeof first.signature, Chunk.Chunk<typeof first>>()),
+                    candidates.reduce(
+                        (groups, { rule, variant, signature }) =>
+                            HashMap.modifyAt(groups, signature, (held) =>
+                                held.pipe(
+                                    Option.match({
+                                        onNone: () => ({ rule, variants: HashSet.make(variant) }),
+                                        onSome: (group) => ({ ...group, variants: HashSet.add(group.variants, variant) }),
+                                    }),
+                                    Option.some,
+                                ),
+                            ),
+                        HashMap.empty<typeof first.signature, { readonly rule: Rule; readonly variants: HashSet.HashSet<Member['variant']> }>(),
+                    ),
                     HashMap.values,
                     Array.fromIterable,
-                ).flatMap((group) => {
-                    const variants = new Set(group.pipe(Iterator.from).map(({ variant }) => variant)).size;
-                    return variants < 2 ? [] : Option.toArray(Chunk.head(group)).map(({ rule }) => ({ node: rule, message: 'attribute' as const, args: [variants, family] as const }));
+                ).flatMap(({ rule, variants }) => {
+                    const count = HashSet.size(variants);
+                    return count < 2 ? [] : [{ node: rule, message: 'attribute' as const, args: [count, family] as const }];
                 }),
         });
     },

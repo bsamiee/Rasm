@@ -5,9 +5,11 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/noise.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool has_dry_substrate [[function_constant(0)]];
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto dry_tooth(const float2 page, const metal::texture2d<float> substrate, const float4 bounds, const float2 height) -> float {
     constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);

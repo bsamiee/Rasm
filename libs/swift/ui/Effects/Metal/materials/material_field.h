@@ -4,7 +4,7 @@
 #include "graphics/shading/noise.h"
 #include "materials/finish_lighting.h"
 
-// --- [TYPES] -----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Finish_kind : uint {
     paper,
@@ -22,7 +22,7 @@ enum class Finish_kind : uint {
     film,
 };
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Material_field {
     float4 control;
@@ -45,7 +45,7 @@ struct Material_field {
     }
 };
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto paper_fibers(const float2 point, const float footprint, const float4 controls, const uint seed) -> float {
     const float2 material = point / controls.x;

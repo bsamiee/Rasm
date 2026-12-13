@@ -1,7 +1,7 @@
 #include "materials/backdrop.h"
 #include "surface.h"
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[stitchable]] half4 generated_backdrop(const float2 position, const half4 canvas, const float4 bounds, const device float* const values, const int count, const half4 gray, const half4 red) {
     const Surface_words words{values};

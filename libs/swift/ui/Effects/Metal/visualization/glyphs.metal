@@ -101,24 +101,24 @@ static inline auto glyph_winding(const device float4* const curves, const device
 }
 
 static inline auto glyph_signed_distances(const device float4* const curves, const uint2 span, const float2 at) -> float4 {
+    const auto step = [&](const uint index, const float4 best, const int winding) __attribute__((always_inline)) {
+        const auto [curve, channels] = glyph_curve(curves, index);
+        const float exact = sq_bezier_distance_sq(curve, at);
+        const float2 from = at - curve[0];
+        const float2 to = at - curve[2];
+        const float2 start = curve[1] - curve[0];
+        const float2 end = curve[2] - curve[1];
+        const float2 extents = float2(wedge(start, from), wedge(end, to));
+        const float2 pseudo = extents * fast::rsqrt(float2(length_squared(start), length_squared(end)) + FLT_MIN);
+        const bool2 past = bool2(dot(start, from) < 0.0F && length_squared(from) <= exact + 1e-6F, dot(end, to) > 0.0F && length_squared(to) <= exact + 1e-6F);
+        const float2 distances = select(float2(exact), pseudo * pseudo, past);
+        const float extended = min(distances.x, distances.y);
+        const bool3 takes = bool3(channels & uint3(1U, 2U, 4U));
+        return float2x4(min(best, float4(select(float3(INFINITY), float3(extended), takes), exact)), float4(as_type<float>(winding + sq_bezier_winding(curve, at))));
+    };
     const auto traverse = [&](const auto& self, const uint index, const float4 best, const int winding) -> float4 {
-        if (index < span.y) {
-            const auto [curve, channels] = glyph_curve(curves, index);
-            const float exact = sq_bezier_distance_sq(curve, at);
-            const float2 from = at - curve[0];
-            const float2 to = at - curve[2];
-            const float2 start = curve[1] - curve[0];
-            const float2 end = curve[2] - curve[1];
-            const float2 extents = float2(wedge(start, from), wedge(end, to));
-            const float2 pseudo = extents * fast::rsqrt(float2(length_squared(start), length_squared(end)) + FLT_MIN);
-            const bool2 past = bool2(dot(start, from) < 0.0F && length_squared(from) <= exact + 1e-6F, dot(end, to) > 0.0F && length_squared(to) <= exact + 1e-6F);
-            const float2 distances = select(float2(exact), pseudo * pseudo, past);
-            const float extended = min(distances.x, distances.y);
-            const bool3 takes = bool3(channels & uint3(1U, 2U, 4U));
-            const float4 next = min(best, float4(select(float3(INFINITY), float3(extended), takes), exact));
-            [[clang::musttail]] return self(self, index + 1U, next, winding + sq_bezier_winding(curve, at));
-        }
-        return fast::sqrt(select(best.wwww, best, isfinite(best))) * (winding == 0 ? 1.0F : -1.0F);
+        const float2x4 next = index < span.y ? step(index, best, winding) : float2x4(best, float4(0.0F));
+        return index < span.y ? self(self, index + 1U, next[0], as_type<int>(next[1].x)) : fast::sqrt(select(best.wwww, best, isfinite(best))) * (winding == 0 ? 1.0F : -1.0F);
     };
     return traverse(traverse, span.x, float4(INFINITY), 0);
 }

@@ -2,7 +2,7 @@
 #include "materials/material_field.h"
 #include "surface.h"
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto finish_inline(const float2 position, const half4 current, const float4 bounds, const device float* const values, const int count, const uint encoding, const float coverage)
     -> half4 {

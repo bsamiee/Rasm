@@ -89,7 +89,7 @@ auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto cage_refine(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto cage_refine(benchmark::State& state) -> void {
     const auto side = static_cast<int>(state.range(0));
     Deterministic_lcg lcg{modeling_seed ^ static_cast<std::uint32_t>(side)};
     const Cage_fixture fixture = cage_of(side, lcg);

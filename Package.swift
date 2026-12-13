@@ -104,7 +104,7 @@ let exported: [(target: Target, suite: [String]?)] = [
         library(
             "Rendering", "libs/swift/graphics/Rendering",
             ["Color", "Concurrency", "Containers", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "DequeModule", "OrderedCollections", "Tagged"],
-            exclude: ["Metal"], plugins: ["MetalShaderPlugin"]), ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Clocks", "Tagged"]
+            exclude: ["Metal"], plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "ImagingLayout", "OverlayLayout", "ShadingLayout", "VectorLayout", "Clocks", "Tagged"]
     ), (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
     (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore"]), ["Encoding", "Clocks"]),
     (

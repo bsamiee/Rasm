@@ -92,7 +92,7 @@ auto delivered(const std::vector<Received>& subscribers) -> Received {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline, gnu::aligned(128)]] auto deliver_to(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto deliver_to(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint64_t>(state.range(0));
     std::vector<Received> subscribers(count);
     const auto emitter = std::make_shared<Emitter>(watch);

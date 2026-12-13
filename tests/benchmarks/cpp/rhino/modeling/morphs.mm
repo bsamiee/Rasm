@@ -42,7 +42,7 @@ struct Morph_fixture {
 
 auto lattice_of(Deterministic_lcg& lcg) -> std::vector<rasm_rhino_point> {
     const auto at = [](std::size_t step) { return -half_extent + (2.0 * half_extent * static_cast<double>(step) / static_cast<double>(lattice_side - 1)); };
-    return std::views::indices(static_cast<std::size_t>(lattice_side * lattice_side * lattice_side)) | std::views::transform([&](std::size_t index) {
+    return std::views::indices(std::size_t{lattice_side} * lattice_side * lattice_side) | std::views::transform([&](std::size_t index) {
         const auto [dx, dy, dz] = lcg.next_perturbation(1.0);
         return rasm_rhino_point{.x = at(index % lattice_side) + dx, .y = at((index / lattice_side) % lattice_side) + dy, .z = at(index / lattice_side / lattice_side) + dz};
     }) | std::ranges::to<std::vector>();
@@ -105,12 +105,12 @@ auto expected_digest_of(const ON_SpaceMorph& morph, const std::vector<rasm_rhino
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <Morph Kind>
-[[gnu::noinline, gnu::aligned(128)]] auto points_morph(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto points_morph(benchmark::State& state, Morph kind) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     Deterministic_lcg lcg{modeling_seed ^ static_cast<std::uint32_t>(count)};
     const Morph_fixture fixture{.lattice = lattice_of(lcg)};
-    const rasm_rhino_morph_definition definition = definition_of(Kind, fixture);
-    std::unique_ptr<void, Destroys_morph> morph{};
+    const rasm_rhino_morph_definition definition = definition_of(kind, fixture);
+    std::unique_ptr<void, decltype(&rasm_rhino_morph_destroy)> morph{nullptr, rasm_rhino_morph_destroy};
     const bool created = rasm_rhino_morph_create(&definition, std::out_ptr(morph)) == rasm_rhino_status_done;
     const auto points = points_of(count, lcg);
     const std::uint64_t expected_digest = created ? expected_digest_of(*static_cast<const ON_SpaceMorph*>(morph.get()), points) : digest_seed;

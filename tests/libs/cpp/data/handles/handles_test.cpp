@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
+#include "data/handles/errors.hpp"
 #include "data/handles/pool.hpp"
 #include "test_pool.hpp"
 
@@ -33,6 +34,7 @@ namespace {
 
 using Catch::Matchers::UnorderedRangeEquals;
 using data::handles::Handle;
+using data::handles::Handles_error;
 using data::handles::Pool;
 using rasm::test::expected_refusal;
 using rasm::test::expected_value;
@@ -73,7 +75,7 @@ auto listed(const Pool<std::string, Handle, Test_error>& pool) -> std::vector<En
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("the default pool issues a generational handle and reports typed lookup failures") {
-    data::handles::Pool<int> pool{7U};
+    Pool<int> pool{7U};
     using data::handles::Handles_error;
     const auto added = pool.add([](Handle) { return 17; });
     REQUIRE(added.has_value());

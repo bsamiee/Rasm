@@ -1,6 +1,6 @@
 #include "materials/backdrop.h"
 
-// --- [COMPOSITION] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void generate_backdrop(metal::texture2d<float, metal::access::write> target [[texture(0)]], const device float* const values [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
     const Surface_words words{values};

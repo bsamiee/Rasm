@@ -9,8 +9,8 @@ import { Host } from '#/host';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-vi.mock('adobe:uxp', () => ({ default: {} }));
-vi.mock('adobe:fs', () => ({
+vi.mock<unknown>(import('adobe:uxp'), () => ({ default: {} }));
+vi.mock<unknown>(import('adobe:fs'), () => ({
     default: {
         readFileSync: (file: string): unknown => {
             const module: unknown = globalThis.require('fs');

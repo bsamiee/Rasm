@@ -1,7 +1,7 @@
 #include "materials/fluted_optics.h"
 #include "materials/material_field.h"
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Image>
 static inline auto texel_size(const Image image) -> uint2 {
@@ -42,7 +42,7 @@ static inline auto evaluate_material(const Surface_location at, const Surface_wo
     return material_channels(at, words, here, normal, variance);
 }
 
-// --- [COMPOSITION] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void finish_material_planar(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], const device float* const values [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {

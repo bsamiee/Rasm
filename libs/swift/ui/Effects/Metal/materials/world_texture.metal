@@ -3,7 +3,7 @@
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto projection_for(const float3 normal, const uint axis) -> metal::float3x3 {
     const float3 across = axis == 0U ? float3(0.0F, 1.0F, 0.0F) : axis == 1U ? float3(0.0F, 0.0F, 1.0F) : float3(1.0F, 0.0F, 0.0F);
@@ -76,7 +76,7 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
     return position.w > 0.0F ? shade() : float4(0.0F);
 }
 
-// --- [COMPOSITION] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 template <bool Normal>
 [[kernel]] void world_texture(metal::texture2d<float, metal::access::write> output [[texture(0)]],
