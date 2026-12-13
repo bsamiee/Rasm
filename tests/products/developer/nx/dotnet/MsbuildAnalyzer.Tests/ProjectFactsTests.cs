@@ -6,7 +6,7 @@ namespace MsbuildAnalyzer.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ProjectFactsWorkspace() : Analyzed(
-        ("graph/Directory.Build.props", """<Project><ItemGroup Condition="'$(MSBuildProjectName)' == 'App'"><ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" /></ItemGroup></Project>"""),
+        ("graph/Directory.Build.props", """<Project><ItemGroup Condition="'$(MSBuildProjectName)' == 'App'"><ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" ReferenceOutputAssembly="false" /></ItemGroup></Project>"""),
         ("graph/apps/App/App.csproj", TempWorkspace.Project("""<ItemGroup><ProjectReference Include="../../libs/Core/Core.csproj" /></ItemGroup>""")),
         ("graph/libs/Core/Core.csproj", TempWorkspace.Project()),
         ("graph/libs/Shared/Shared.csproj", TempWorkspace.Project()),
@@ -34,7 +34,8 @@ public sealed class ProjectFactsWorkspace() : Analyzed(
               "core": { "type": "Project" }
             },
             "net10.0-windows": {
-              "Serilog": { "type": "Transitive", "resolved": "4.3.0", "contentHash": "sha512-serilog" }
+              "serilog": { "type": "Direct", "requested": "[4.3.0, )", "resolved": "4.3.0", "contentHash": "sha512-serilog", "dependencies": { "Serilog.Platform": "2.0.0" } },
+              "Serilog.Platform": { "type": "Transitive", "resolved": "2.0.0", "contentHash": "sha512-platform" }
             }
           }
         }
@@ -46,21 +47,22 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     // --- [GRAPH]
 
     [Fact]
-    public void ReferencesNameTheFileDeclaringEach()
+    public void ImportedBuildReferenceRemainsDistinctFromACompilerReference()
         => Assert.Equal(
-            [("graph/libs/Core", "graph/apps/App/App.csproj"), ("graph/libs/Shared", "graph/Directory.Build.props")],
+            [("graph/libs/Core", "graph/apps/App/App.csproj", true), ("graph/libs/Shared", "graph/Directory.Build.props", false)],
             analyzed.Node("graph/apps/App/App.csproj").References
-                .Select(static reference => (reference.Root, reference.Declared))
-                .Order());
+                .Select(static reference => (reference.Root, reference.Declared, reference.Linked))
+                .OrderBy(static reference => reference.Root, StringComparer.Ordinal));
 
     [Fact]
-    public void LockedPackagesAreTheLockFileGraphOnceEachWithoutProjects() {
+    public void SharedPackageVersionKeepsDirectEdgesAndDependenciesFromEveryFramework() {
         Node node = analyzed.Node("locked/App/App.csproj");
 
         Assert.Equal(
             [
-                ("Serilog", "4.3.0", "sha512-serilog", false, ""),
+                ("Serilog", "4.3.0", "sha512-serilog", true, "Serilog.Platform"),
                 ("Serilog.Formatting", "1.0.0", "sha512-formatting", false, "Serilog"),
+                ("Serilog.Platform", "2.0.0", "sha512-platform", false, ""),
                 ("Serilog.Sinks.File", "7.0.0", "sha512-file", true, "Serilog,Serilog.Formatting"),
             ],
             node.Packages

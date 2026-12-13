@@ -90,9 +90,7 @@ def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict
             pending, missing = state
             line, column, code, spans, phrases = entry
             match tuple(
-                error
-                for error in found
-                if (error.line, str(ErrorCode.from_error(type(error)))) == (line, code) and (column is None or error.column + 1 == column) and said(error.msg, spans, phrases)
+                error for error in found if (error.line, str(ErrorCode.from_error(type(error)))) == (line, code) and (column is None or error.column + 1 == column) and said(error.msg, spans, phrases)
             ):
                 case (error,) if any(held is error for held in pending):
                     return tuple(held for held in pending if held is not error), missing

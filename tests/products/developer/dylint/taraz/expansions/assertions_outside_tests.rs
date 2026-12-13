@@ -69,19 +69,20 @@ fn main() { black_box(&(POSITIVE, bounded(&[1, 2]), accepted(&Reply::Accepted(1)
 
 #[cfg(test)]
 mod tests {
-    fn helper(value: usize) {
-        assert!(value > 0);
+    fn nonempty(values: &[usize]) {
+        assert!(!values.is_empty(), "a summation input is present");
     }
 
     #[test]
     fn asserted() {
         core::hint::black_box(super::main as fn());
-        helper(1);
-        assert_eq!(1, 1);
+        let values = [4, 7];
+        nonempty(&values);
+        assert_eq!(super::bounded(&values), 11, "the sum of the input values");
     }
 }
 
 #[test]
 fn asserted_directly() {
-    assert_ne!(0, 1);
+    assert_ne!(accepted(&Reply::Accepted(3)), accepted(&Reply::Rejected), "an accepted count differs from a rejection");
 }

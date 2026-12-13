@@ -42,14 +42,7 @@ const scopedValue = (nodes: ReturnType<typeof Value.of>, names: ReadonlyMap<stri
             const variable = Value.isCall('var')(part) ? [Value.variable(part).target] : [];
             return contextual || incomplete || inherited ? { emit: [Option.none()], recurse: false } : { emit: variable };
         }),
-    ).pipe(
-        Option.map((reads) =>
-            valueKey(
-                nodes,
-                new Map(reads.flatMap(({ name, span }) => Option.toArray(Option.map(Option.fromUndefinedOr(names.get(name)), (slot) => [span.start, slot] as const)))),
-            ),
-        ),
-    );
+    ).pipe(Option.map((reads) => valueKey(nodes, new Map(reads.flatMap(({ name, span }) => Option.toArray(Option.map(Option.fromUndefinedOr(names.get(name)), (slot) => [span.start, slot] as const)))))));
 
 const selectorFeatures = (rule: Rule) =>
     Selector.of(rule).ast.pipe(
@@ -111,8 +104,9 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                     ? Option.all({
                           parameters: Option.all(
                               signature.parameters.map((parameter) => {
+                                  const type = parameter.getParameterType();
                                   const value = parameter.getDefaultValue();
-                                  return (value === null ? Option.some(null) : scopedValue(Value.parse(value), names)).pipe(Option.map((fallback) => [parameter.getParameterType(), fallback] as const));
+                                  return value === null ? Option.some([type, null] as const) : Option.map(scopedValue(Value.parse(value), names), (fallback) => [type, fallback] as const);
                               }),
                           ),
                           result: scopedValue(Value.of(result), scope),

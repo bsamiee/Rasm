@@ -38,11 +38,6 @@ static inline auto camera(const constant float4* const uniforms) -> Camera { ret
 
 static inline auto plane(const constant float4* const uniforms) -> Plane { return {uniforms[0].xyz, uniforms[1].xyz, uniforms[2].xyz}; }
 
-template <typename Texture>
-static inline auto extent(const Texture image) -> uint2 {
-    return uint2(image.get_width(), image.get_height());
-}
-
 static inline auto unit(const float3 v) -> float3 { return v * fast::rsqrt(length_squared(v) + FLT_MIN); }
 
 static inline auto sample_position(const uint2 p) -> float2 { return float2(p) + 0.5F; }

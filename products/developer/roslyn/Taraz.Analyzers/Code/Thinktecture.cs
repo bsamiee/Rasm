@@ -164,8 +164,8 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
         return !finiteness.IsEmpty && WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("System.Numerics.IFloatingPointIeee754`1") is { } floating
             ? [new BlockRule(block =>
                 generated.ValidationHook(block.OwningSymbol) is { Parameters: [var error, .. var inputs] }
+                    && block.OperationBlocks.SelectMany(static body => body.DescendantsAndSelf()).ToImmutableArray() is var operations
                     ? inputs.Where(input => input.Type.AllInterfaces.Any(face => Same(face, floating))
-                            && block.OperationBlocks.SelectMany(static body => body.DescendantsAndSelf()).ToImmutableArray() is var operations
                             && !operations.Any(held => Refers(held, input) && Written(held))
                             && operations.Any(held => Bounded(held, input))
                             && new[] { double.NegativeInfinity, double.PositiveInfinity }.Any(infinity =>

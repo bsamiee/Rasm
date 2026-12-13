@@ -84,6 +84,8 @@ def _fingerprint(expr: Expression, bound: Mapping[SymbolNode, int], /) -> Hashab
             return (type(held), len(parts), operators), tuple(zip(parts, repeat(scope)))
 
         match held:
+            case RefExpr(fullname=name) if name in _REFLECTION:
+                return None, ()
             case NameExpr(node=definition) if definition is not None and definition in scope:
                 return (NameExpr, scope[definition]), ()
             case RefExpr(node=definition, fullname=name) if definition is not None and name and definition.fullname == name:
@@ -92,8 +94,6 @@ def _fingerprint(expr: Expression, bound: Mapping[SymbolNode, int], /) -> Hashab
                 return shape((owner,), member)
             case StrExpr(value=value) | BytesExpr(value=value) | IntExpr(value=value) | FloatExpr(value=value):
                 return (type(held), value), ()
-            case CallExpr(callee=RefExpr(fullname=name)) if name in _REFLECTION:
-                return None, ()
             case CallExpr(callee=callee, args=args, arg_kinds=kinds, arg_names=names, analyzed=None):
                 return shape((callee, *args), tuple(kinds), tuple(names))
             case OpExpr(op=operator, left=left, right=right, analyzed=None):
@@ -125,7 +125,7 @@ def _fingerprint(expr: Expression, bound: Mapping[SymbolNode, int], /) -> Hashab
 
 
 def _returned(function: FuncDef, /) -> tuple[Hashable, bool] | None:
-    """The function's computation with a flag for queries that take one item."""
+    """The function's computation, with a flag for a traversal across collection or first-result callers."""
     signature = get_proper_type(function.type)
     match function.body.body:
         case [ExpressionStmt(expr=StrExpr()), *steps]:
@@ -157,22 +157,21 @@ def _returned(function: FuncDef, /) -> tuple[Hashable, bool] | None:
             if len(locals_) != len(assignments):
                 return None
             consumed = returned.args[0] if isinstance(returned, CallExpr) and returned.arg_kinds == [ARG_POS] and isinstance(returned.args[0], CallExpr) else returned
-            terminal: tuple[GeneratorExpr, bool] | None
+            traversal: GeneratorExpr | None
             match returned, consumed:
                 case CallExpr(callee=RefExpr(fullname=name), args=[GeneratorExpr() as query], arg_kinds=[kind]), _ if name == fullname(tuple) and kind is ARG_POS:
-                    terminal = query, False
+                    traversal = query
                 case _, CallExpr(callee=RefExpr(fullname=name), args=[GeneratorExpr() as query, NameExpr(fullname="builtins.None")], arg_kinds=[kind, default]) if (
                     name == fullname(next) and kind is default is ARG_POS
                 ):
-                    terminal = query, True
+                    traversal = query
                 case _:
-                    terminal = None
-            expression, first = terminal if terminal is not None else (returned, False)
-            keys = (*(_fingerprint(rhs, bind) for _, rhs in locals_), _fingerprint(expression, bind))
-            if None in keys or (not assignments and isinstance(expression, NameExpr | StrExpr | BytesExpr | IntExpr | FloatExpr | MemberExpr)):
+                    traversal = None
+            keys = (*(_fingerprint(rhs, bind) for _, rhs in locals_), _fingerprint(returned if traversal is None else traversal, bind))
+            if None in keys or (not assignments and isinstance(returned, NameExpr | StrExpr | BytesExpr | IntExpr | FloatExpr | MemberExpr)):
                 return None
-            types = (tuple(signature.arg_kinds), tuple(signature.arg_types), None if terminal is not None else signature.ret_type)
-            return (types, keys), first
+            types = (tuple(signature.arg_kinds), tuple(signature.arg_types), None if traversal is not None else signature.ret_type)
+            return (types, keys), traversal is not None
         case _:
             return None
 
@@ -184,21 +183,23 @@ def check(node: MypyFile | ClassDef, errors: list[Error]) -> None:
     """Report repeated sibling definitions against the first matching computation."""
     siblings = node.defs if isinstance(node, MypyFile) else node.defs.body
     rows = tuple(
-        (key, first, function)
+        (key, traversal, function)
         for function in siblings
-        if isinstance(function, FuncDef) and not function.name.startswith("__") and (found := _returned(function)) is not None
-        for key, first in (found,)
+        if isinstance(function, FuncDef)
+        and not function.name.startswith("__")
+        and (isinstance(node, MypyFile) or not any(base.get(function.name) is not None for base in node.info.mro[1:]))
+        and (found := _returned(function)) is not None
+        for key, traversal in (found,)
     )
     original = {key: function for key, _, function in reversed(rows)}
-    variants = {(key, first): function for key, first, function in reversed(rows)}
     errors.extend(
         ErrorDuplicateDefinition.from_node(
             function,
             f"`{function.name}` repeats the traversal of `{owner.name}`. Share an iterator and let callers decide how much to consume"
-            if (key, not first) in variants
+            if traversal
             else f"`{function.name}` repeats the computation of `{owner.name}`. Keep one definition",
         )
-        for key, first, function in rows
+        for key, traversal, function in rows
         for owner in (original[key],)
         if owner is not function
     )

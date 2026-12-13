@@ -36,9 +36,7 @@ class NodeSettings(msgspec.Struct, frozen=True, kw_only=True):
         """Group sockets of every input field at its value by field name, each declared as the stock node declares its input."""
         rna = self.kind.bl_rna.properties
         return tuple(
-            Socket(key=field, kind=StockInput(node=self.kind, input=bpy.path.display_name(field)), default_value=value)
-            for field, value in msgspec.structs.asdict(self).items()
-            if field not in rna
+            Socket(key=field, kind=StockInput(node=self.kind, input=bpy.path.display_name(field)), default_value=value) for field, value in msgspec.structs.asdict(self).items() if field not in rna
         )
 
     def node(
@@ -55,7 +53,6 @@ class NodeSettings(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Output expression.
         """
-
         rna = self.kind.bl_rna.properties
         fields: dict[str, Value] = msgspec.structs.asdict(self)
         members = dict[str | RnaPath, Value]((field, value) for field, value in fields.items() if field in rna)

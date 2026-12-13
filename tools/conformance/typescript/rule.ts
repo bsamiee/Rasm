@@ -117,23 +117,6 @@ const collectStrings: (value: unknown) => readonly string[] = Match.type<unknown
 
 const isPassthroughExport = (key: string): boolean => PASSTHROUGH_EXPORTS.has(key) || CSS_EXPORT.test(key);
 
-const includeIsInherited = (file: string, raw: TsConfigRaw, jsonCache: RawTsconfigJsonCache): boolean => {
-    const inherited = new Map<string, TsConfigRaw>();
-    walkTsconfigExtendsChain(
-        file,
-        (path, json) => {
-            const decoded = path === file ? Option.none() : Result.getSuccess(decodeTsConfigRaw(json));
-            Option.map(decoded, (config) => inherited.set(path, config));
-            return 'continue';
-        },
-        { jsonCache },
-    );
-    const selected = inherited.entries().find(([, config]) => config.include !== undefined);
-    const absolutePatterns = (path: string, patterns: readonly string[]) => new Set(patterns.map((pattern) => resolve(dirname(path), pattern)));
-    const previous = selected?.[1].include ?? (raw.files === undefined && inherited.values().every((config) => config.files === undefined) ? ['**/*'] : []);
-    return absolutePatterns(file, raw.include ?? []).symmetricDifference(absolutePatterns(selected?.[0] ?? file, previous)).size === 0;
-};
-
 const failing = (rows: readonly (readonly [failed: boolean, message: string])[]): readonly string[] => rows.flatMap(([failed, message]) => (failed ? [message] : []));
 
 const checkDescription = Match.type<string | undefined>().pipe(
@@ -322,7 +305,22 @@ const rule = createConformanceRule<Options>({
                                   Effect.orElseSucceed(Option.none<Record.ReadonlyRecord<string, unknown>>),
                               )
                             : Effect.succeedNone;
-                        const selectedByDefault = raw.include !== undefined && includeIsInherited(fullPath, raw, jsonCache);
+                        const selectedByDefault = Option.exists(Option.fromUndefinedOr(raw.include), (include) => {
+                            const inherited = new Map<string, TsConfigRaw>();
+                            walkTsconfigExtendsChain(
+                                fullPath,
+                                (path, json) => {
+                                    const decoded = path === fullPath ? Option.none() : Result.getSuccess(decodeTsConfigRaw(json));
+                                    Option.map(decoded, (config) => inherited.set(path, config));
+                                    return 'continue';
+                                },
+                                { jsonCache },
+                            );
+                            const selected = inherited.entries().find(([, config]) => config.include !== undefined);
+                            const absolutePatterns = (path: string, patterns: readonly string[]) => new Set(patterns.map((pattern) => resolve(dirname(path), pattern)));
+                            const previous = selected?.[1].include ?? (raw.files === undefined && inherited.values().every((config) => config.files === undefined) ? ['**/*'] : []);
+                            return absolutePatterns(fullPath, include).symmetricDifference(absolutePatterns(selected?.[0] ?? fullPath, previous)).size === 0;
+                        });
                         const isSolution = raw.files?.length === 0 && (raw.include === undefined || raw.include.length === 0);
                         return { name, root, file, parsed, raw, effectiveOptions, inheritedOptions, isSolution, selectedByDefault, isConcrete: entry !== 'tsconfig.base.json' && !isSolution };
                     }).pipe(Effect.mapError((reason) => ({ sourceProject: name, file, message: `does not parse as a tsconfig, ${reason}` }))),

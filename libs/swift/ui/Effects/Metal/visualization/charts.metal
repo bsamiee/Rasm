@@ -3,6 +3,7 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/sampling.h"
 #include "visualization/visualization.h"
 
 using namespace metal;
@@ -176,7 +177,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const float4 grid = config[0];
     const float4 view = config[1];
     const float4 style = config[2];
-    const float2 pixel = view.zw / viz_size(output);
+    const float2 pixel = view.zw / float2(texture_extent(output));
     const float2 data = view.xy + (float2(gid) + 0.5F) * pixel;
     const float2 local = (data - grid.xy) / grid.z;
     const bool hexagonal = grid.w > 0.0F;

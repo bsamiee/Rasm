@@ -134,6 +134,15 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
     numpy.testing.assert_allclose(out_grp, 2.0 * angles * angles - 3.0 * angles + 1.5, rtol=1e-4, atol=1e-5)
 
 
+def test_stock_node_links_keep_unlisted_field_values(identity: Identity) -> None:
+    """A field link supplies a per-point bound while other inputs keep the settings record values."""
+    values = numpy.array([-0.5, 0.5, 2.5], dtype=numpy.float32)
+    limits = numpy.array([8.0, 6.0, 4.0], dtype=numpy.float32)
+    mapped = nodes.MapRange(from_max=2.0, to_min=2.0).node(nodes.column("values"), linked={nodes.MapRange.to_max: nodes.column("limits")}.get)
+    (output,) = settled(nodes.sampled(identity, {"values": values, "limits": limits}, mapped))
+    numpy.testing.assert_allclose(output, 2.0 + (limits - 2.0) * numpy.clip(values / 2.0, 0.0, 1.0))
+
+
 def test_fielded_and_decoded_roundtrip_nested_structs_enums_and_refuse_invalid() -> None:
     """`fielded` derives sockets and nested panels from a `msgspec.Struct` and `decoded` reconstructs updated records while refusing out-of-range values."""
     seed = _OuterRecord()

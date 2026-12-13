@@ -24,6 +24,9 @@ typedef enum rasm_metal_sampling_code {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <typename Texture>
+static inline auto texture_extent(const Texture texture) -> uint2 { return uint2(texture.get_width(), texture.get_height()); }
+
 static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::fmod(point, period); }
 
 static inline auto folded(const rasm_metal_wrap_mode_code wrap, const float point, const float size, const float offset) -> float2 {
@@ -89,7 +92,7 @@ static inline auto bilinear(const Texture texture, const float2 point, const ras
 template <typename Texture>
 static inline auto sampled(
     const Texture texture, const float2 point, const rasm_metal_sampling_code sampling, const int reach, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down) -> float4 {
-    const int2 size = int2(uint2(texture.get_width(), texture.get_height()));
+    const int2 size = int2(texture_extent(texture));
     const float support = float(reach);
     const auto confined = [pad = support + 1.0F](const rasm_metal_wrap_mode_code wrap, const float at, const float extent) {
         const float period = wrap == rasm_metal_wrap_mode_code_mirror ? 2.0F * extent : extent;

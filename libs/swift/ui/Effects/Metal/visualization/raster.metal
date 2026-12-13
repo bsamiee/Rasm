@@ -3,6 +3,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/sampling.h"
 #include "simulation/particle_flow.h"
 #include "visualization/comparison.h"
 #include "visualization/visualization.h"
@@ -48,7 +49,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const constant uint4& options [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) -> void {
     constexpr sampler lookup(coord::normalized, address::clamp_to_zero, filter::linear);
-    const float2 uv = (float2(gid) + 0.5F) / viz_size(output);
+    const float2 uv = (float2(gid) + 0.5F) / float2(texture_extent(output));
     const float4 transform = configuration[0];
     const float4 style = configuration[1];
     const float2 other = float2(dot(transform.xy, uv), dot(transform.zw, uv)) + configuration[2].xy;
@@ -65,7 +66,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
         return premultiply(visualization_ramp(ramp, options.y, value));
     };
     const float coordinate = options.w == 0U ? uv.x : uv.y;
-    const float pixel = 1.0F / (options.w == 0U ? viz_size(output).x : viz_size(output).y);
+    const float pixel = 1.0F / float(options.w == 0U ? output.get_width() : output.get_height());
     const float4 result = options.x == 0U ? mix(a, b, smoothstep(style.x - 0.5F * pixel, style.x + 0.5F * pixel, coordinate)) : options.x == 1U ? (style.y < 0.5F ? a : b) : difference();
     output.write(result, gid);
 }
@@ -79,7 +80,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const float4 geometry = configuration[0];
     const float4 treatment = configuration[1];
     const float2 extent = float2(field.get_width(), field.get_height());
-    const float2 pitch = viz_size(output) / extent;
+    const float2 pitch = float2(texture_extent(output)) / extent;
     const float2 p = (float2(gid) + 0.5F) / pitch;
     const float2 local = (fract(p) - 0.5F) * pitch;
     const float2 half_cell = max(0.0F, (pitch - geometry.z) * 0.5F);
@@ -107,7 +108,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const constant uint2& counts [[buffer(3)]],
     const uint2 gid [[thread_position_in_grid]]) -> void {
     const int2 limit = int2(uint2(heights.get_width(), heights.get_height())) - 1;
-    const int2 at = clamp(int2((float2(gid) + 0.5F) / viz_size(output) * float2(limit + 1)), 0, limit);
+    const int2 at = clamp(int2((float2(gid) + 0.5F) / float2(texture_extent(output)) * float2(limit + 1)), 0, limit);
     const float center = heights.read(uint2(at)).x;
     const auto gradient = [&](const int2 axis, const float units) {
         const int2 before = clamp(at - axis, 0, limit);
@@ -145,7 +146,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const uint2 gid [[thread_position_in_grid]]) -> void {
     const float4 config = options[0];
     const float4 range = options[1];
-    const float2 extent = viz_size(output);
+    const float2 extent = float2(texture_extent(output));
     const float2 at = (float2(gid) + 0.5F) / extent;
     const bool axis = counts.z != 0U;
     const float2 noise_extent = extent / config.x;
@@ -190,7 +191,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const uint2 gid [[thread_position_in_grid]]) -> void {
     const uint width = ring.get_width();
     const uint bins = ring.get_height();
-    const float2 uv = (float2(gid) + 0.5F) / viz_size(output);
+    const float2 uv = (float2(gid) + 0.5F) / float2(texture_extent(output));
     const uint age = min(uint((1.0F - uv.x) * float(width)), width - 1U);
     const uint column = (history.x + width - 1U - age) % width;
     const float across = 1.0F - uv.y;

@@ -24,6 +24,10 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
         { code: '.card { opacity: 1; @media (hover: hover) { opacity: 0; } } .banner { opacity: 1; }' },
         { code: '.card { opacity: 1; } .card { opacity: 1; }' },
         { code: '@function --a(--x <number>: 2) { result: var(--x); } @function --b(--y <number>: 3) { result: var(--y); }' },
+        { code: '@function --a(--x: inherit) { result: var(--x); } @function --b(--y: inherit) { result: var(--y); }' },
+        { code: '@function --a(--x: var(--y), --y: 1) { result: var(--x); } @function --b(--m: var(--y), --n: 1) { result: var(--m); }' },
+        { code: '@function --a() { --x: inherit; result: var(--x); } @function --b() { --y: inherit; result: var(--y); }' },
+        { code: '@function --a(--x: 2) { --x: 3; result: var(--x); } @function --b(--y: 2) { --z: 3; result: var(--y); }' },
         { code: '@function --a(--x <number>) returns <integer> { result: var(--x); } @function --b(--y <number>) returns <number> { result: var(--y); }' },
         { code: '@function --a(--x, --y) { result: calc(var(--x) - var(--y)); } @function --b(--m, --n) { result: calc(var(--n) - var(--m)); }' },
         { code: '@function --a(--x) { result: calc(var(--x) + var(--outer)); } @function --b(--y) { result: calc(var(--y) + var(--Outer)); }' },
@@ -60,6 +64,12 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
         },
         {
             code: '@function --scale(--factor <number>) returns <length> { result: calc(var(--factor) * 2rem); }\n@function --space(--amount <number>) returns <length> { result: calc(var(--amount) * 2rem); }',
+            message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
+            line: 2,
+            column: 1,
+        },
+        {
+            code: '@function --scale(--x: var(--y), --y: 1) { --base: calc(var(--x) + var(--y)); result: var(--base); }\n@function --space(--a: var(--b), --b: 1) { --step: calc(var(--a) + var(--b)); result: var(--step); }',
             message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
             line: 2,
             column: 1,

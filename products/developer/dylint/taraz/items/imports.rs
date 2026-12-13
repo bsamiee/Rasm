@@ -71,9 +71,15 @@ fn signature_items(cx: &LateContext<'_>) -> FxHashSet<DefId> {
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
         gen fn leaves<'hir>(root: UseTree<'hir>, root_node: HirId) -> (UseTree<'hir>, HirId, Option<Ident>) {
-            let mut pending = vec![(root, root_node, None)];
+            let named = |tree: UseTree<'hir>, parent| tree.prefix.segments.iter().rev().map(|segment| segment.ident).find(|ident| ident.name != kw::SelfLower).or(parent);
+            let root_name = named(root, None);
+            let UseKind::Nested { items } = root.kind else {
+                yield (root, root_node, root_name);
+                return;
+            };
+            let mut pending = items.iter().rev().map(|&(nested, node, _)| (nested, node, root_name)).collect::<Vec<_>>();
             while let Some((tree, at, parent)) = pending.pop() {
-                let original = tree.prefix.segments.iter().rev().map(|segment| segment.ident).find(|ident| ident.name != kw::SelfLower).or(parent);
+                let original = named(tree, parent);
                 match tree.kind {
                     UseKind::Nested { items } => pending.extend(items.iter().rev().map(|&(nested, node, _)| (nested, node, original))),
                     UseKind::Single(_) | UseKind::Glob => yield (tree, at, original),

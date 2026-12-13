@@ -1,6 +1,6 @@
 # [TRZ1107]
 
-Validation bounds a floating value from one side, add the other side or a finiteness test.
+Validation bounds allow an infinite value.
 
 ## [01]-[RULE]
 
@@ -15,12 +15,12 @@ Validation bounds a floating value from one side, add the other side or a finite
 
 ## [02]-[REFUSES]
 
-In the `ValidateFactoryArguments` partial hook, a lower bound alone admits positive infinity. An upper bound alone admits negative infinity. Check both bounds or call `IsFinite`.
+In the `ValidateFactoryArguments` partial hook, a lower bound alone admits positive infinity, and an upper bound alone admits negative infinity. A disjunction can admit infinity even when it mentions both bounds or includes a finiteness test. Each accepting path needs to reject both infinities.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{0}` is bounded from one side alone in `ValidateFactoryArguments`, so an infinity passes, add `{1}.IsFinite({0})` or a bound on the other side
+`{0}` can pass `ValidateFactoryArguments` with an infinite value, require `{1}.IsFinite({0})` or bounds that reject both infinities
 ```

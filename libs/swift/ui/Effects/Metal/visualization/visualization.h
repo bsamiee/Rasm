@@ -32,8 +32,6 @@ static inline auto rectangle_corner(const float4 rectangle, const float2 extent,
     return {visualization_clip(local, extent), local, item};
 }
 
-static inline auto viz_size(const metal::texture2d<float, metal::access::write> output) -> float2 { return float2(output.get_width(), output.get_height()); }
-
 static inline auto glyph_reveal_opacity(const float2 position, const float phase, const float grain) -> float {
     const auto printed = [&]() {
         const float noise = ign_dither(metal::floor(position / grain));

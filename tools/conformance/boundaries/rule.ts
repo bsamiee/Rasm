@@ -82,7 +82,7 @@ const rule = createConformanceRule<{
         const appViolations = Record.collect(dependencies, (sourceProject, edges) =>
             Option.toArray(Record.get(classified, sourceProject)).flatMap(({ allowApps, constraint }) =>
                 edges
-                    .filter(({ type, target }) => type !== DependencyType.implicit && nodes[target]?.type === 'app')
+                    .filter(({ type, target }) => type !== String(DependencyType.implicit) && nodes[target]?.type === 'app')
                     .filter(
                         ({ target }) =>
                             !allowApps ||

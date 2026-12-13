@@ -1,12 +1,8 @@
+#include "graphics/shading/sampling.h"
 #include "materials/fluted_optics.h"
 #include "materials/material_field.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Image>
-static inline auto texel_size(const Image image) -> uint2 {
-    return uint2(image.get_width(), image.get_height());
-}
 
 static inline auto film_color(const Surface_material sample, const Surface_words words, const float4 optics) -> float3 {
     const float3 reflected = film_reflectance(optics.y, float3(optics.x, words[9].yz));
@@ -61,7 +57,7 @@ static inline auto evaluate_material(const Surface_location at, const Surface_wo
     const Surface_words words{values};
     const Material_field field = material_field(words);
     const float4 p = positions.read(pixel);
-    const uint2 last = texel_size(positions) - 1U;
+    const uint2 last = texture_extent(positions) - 1U;
     const auto difference = [&](const uint2 step) {
         const float4 ahead = positions.read(metal::min(last, pixel + step));
         const uint2 before = pixel - metal::min(pixel, step);
@@ -83,7 +79,7 @@ static inline auto evaluate_material(const Surface_location at, const Surface_wo
     const uint2 pixel [[thread_position_in_grid]]) {
     const Surface_words words{values};
     const Material_field field = material_field(words);
-    const uint2 last = texel_size(geometry) - 1U;
+    const uint2 last = texture_extent(geometry) - 1U;
     const float4 height = geometry.read(pixel);
     const float4 ahead = geometry.read(metal::min(pixel + uint2(1, 0), last));
     const float4 top = geometry.read(metal::min(pixel + uint2(0, 1), last));

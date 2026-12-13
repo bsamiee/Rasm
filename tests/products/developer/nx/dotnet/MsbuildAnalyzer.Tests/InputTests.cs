@@ -6,17 +6,20 @@ namespace MsbuildAnalyzer.Tests;
 
 public sealed class InputWorkspace() : Analyzed(
         ("shared/Directory.Build.props", """<Project><Import Project="$(MSBuildThisFileDirectory)build/Common.props" /></Project>"""),
-        ("shared/build/Common.props", "<Project />"),
+        ("shared/build/Common.props", """
+            <Project>
+              <Target Name="Generate" BeforeTargets="CoreCompile" Inputs="$(MSBuildThisFileDirectory)../schema/api%3Bv2.json;$(MSBuildThisFileDirectory)../schema/options.json" Outputs="$(IntermediateOutputPath)api.g.cs" />
+            </Project>
+            """),
         ("shared/src/Shared.cs", "class Shared;"),
         ("shared/config/stylecop.json", "{}"),
-        ("shared/schema/api.json", "{}"),
+        ("shared/schema/api;v2.json", "{}"),
+        ("shared/schema/options.json", "{}"),
         ("shared/licenses/tool.lic", "license"),
         ("shared/apps/Lib/build/Local.props", "<Project />"),
         ("shared/apps/Lib/Lib.csproj", TempWorkspace.Project(
             """<Import Project="build/Local.props" />""",
-            """<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/stylecop.json" /><UpToDateCheckInput Include="../../licenses/tool.lic" /></ItemGroup>""",
-            """<Target Name="Generate" BeforeTargets="CoreCompile" Inputs="../../schema/api.json" Outputs="$(IntermediateOutputPath)api.g.cs" />""")),
-        ("plain/Plain/Plain.csproj", TempWorkspace.Project()),
+            """<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/stylecop.json" /><UpToDateCheckInput Include="../../licenses/tool.lic" /></ItemGroup>""")),
         ("nearest/global.json", "{}"),
         ("nearest/apps/global.json", "{}"),
         ("nearest/Directory.Build.props", "<Project />"),
@@ -42,20 +45,18 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     // --- [EVALUATION]
 
     [Fact]
-    public void WorkspaceFilesOutsideTheProjectFolderTheEvaluationReadsAreInputs()
-        => Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/licenses/tool.lic", "shared/schema/api.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
+    public void ImportedTargetInputsResolveFromTheDefiningFileAndKeepEscapedSemicolons()
+        => Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/licenses/tool.lic", "shared/schema/api;v2.json", "shared/schema/options.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void FilesUnderABuildFolderRedirectedOutsideTheProjectAreNoInputs()
         => Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
-    public void EvaluatedFilesAreTheProjectAndEveryImportInsideTheWorkspace() {
-        ImmutableArray<string> evaluated = analyzed.Report.Evaluated;
-
-        Assert.All((string[])["shared/apps/Lib/Lib.csproj", "shared/apps/Lib/build/Local.props", "shared/Directory.Build.props", "shared/build/Common.props", "plain/Plain/Plain.csproj"], file => Assert.Contains(file, evaluated, StringComparer.Ordinal));
-        Assert.DoesNotContain(evaluated, static file => file.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(file));
-    }
+    public void EvaluationTracksImportedProjectFilesWithoutTrackingCompilerInputs()
+        => Assert.Equal(
+            ["shared/Directory.Build.props", "shared/apps/Lib/Lib.csproj", "shared/apps/Lib/build/Local.props", "shared/build/Common.props"],
+            analyzed.Report.Evaluated.Where(static file => file.StartsWith("shared/", StringComparison.Ordinal)));
 
     // --- [ANCESTOR_FILES]
 

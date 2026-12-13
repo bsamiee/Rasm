@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Predicate, Schema } from 'effect';
+import { Predicate, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { PlaywrightFixture } from '#/fixtures';
@@ -96,10 +96,11 @@ describe('inferred Playwright targets across graph passes', () => {
             })
             .graph(plugin);
         const second = await workspace.write(after).graph(plugin);
+
         expect(first.nodes['alpha']).toBeUndefined();
         expect(
             [first, second].map(({ nodes }) =>
-                Object.values(nodes)
+                Record.values(nodes)
                     .filter(({ data }) => data.targets?.['clean']?.configurations?.['cache'] !== undefined)
                     .map(({ name }) => name),
             ),

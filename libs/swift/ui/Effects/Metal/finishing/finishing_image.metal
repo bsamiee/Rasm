@@ -34,7 +34,7 @@ template <typename Depth>
     const Surface_lighting surface,
     const constant float4* const lights,
     const uint count) -> float3 {
-    const uint2 size = viewport::extent(depth);
+    const uint2 size = texture_extent(depth);
     const auto direct = [&](const auto& self, const float3 accumulated, const uint index) -> float3 {
         const auto contribution = [&] {
             const float4 source = lights[3U * index];
@@ -91,7 +91,7 @@ template <typename Depth>
         const float2 nearest = float2(min(west.y, east.y), min(north.y, south.y));
         const float2 farthest = float2(max(west.y, east.y), max(north.y, south.y));
         const auto shade = [&] {
-            const uint2 size = viewport::extent(depth);
+            const uint2 size = texture_extent(depth);
             const auto point_at = [&](const float2 p, const float d) { return viewport::unproject(camera, size, float3(p, d)); };
             const float3 point = point_at(at, center);
             const float3 view = -depth_options.z * viewport::view_ray(camera, size, at).direction;
@@ -119,7 +119,7 @@ template <typename Depth>
 [[gnu::always_inline]] static inline auto camera_velocity(const Depth depth, const constant float4* const words, const uint2 id) -> float4 {
     const auto current = viewport::camera(words);
     const float4 settings = words[10];
-    const uint2 size = viewport::extent(depth);
+    const uint2 size = texture_extent(depth);
     const float2 at = viewport::sample_position(id);
     const float center = depth_sample(depth, at);
     const float4 previous = viewport::load_matrix(words + 11) * float4(viewport::unproject(current, size, float3(at, center)), 1.0F);
@@ -150,7 +150,7 @@ template <typename Depth>
     const uint2 id [[thread_position_in_grid]]) {
     const float weight = settings[5].x;
     const float4 base = standard.read(id);
-    const float3 gain_value = gain.sample(linear_uv, viewport::sample_position(id) / float2(viewport::extent(output))).rgb;
+    const float3 gain_value = gain.sample(linear_uv, viewport::sample_position(id) / float2(texture_extent(output))).rgb;
     const float3 sample = settings[5].y > 0.0F ? float3(gain_value.r) : gain_value;
     output.write(weight > 0.0F ? gain_applied(base, sample, gain_map(settings), weight) : base, id);
 }
@@ -159,7 +159,7 @@ template <typename Depth>
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     const constant float4* const settings [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float2 size = float2(viewport::extent(output));
+    const float2 size = float2(texture_extent(output));
     output.write(leaked(source.read(id), viewport::sample_position(id) / size, size.x / size.y, settings[0], settings[1], as_type<uint>(settings[2].x)), id);
 }
 
@@ -221,7 +221,7 @@ template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(v
 
 [[kernel]] void finishing_camera_motion_max(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> motion [[texture(1)]], const uint2 id [[thread_position_in_grid]]) {
-    const uint2 extent = viewport::extent(motion);
+    const uint2 extent = texture_extent(motion);
     const uint2 start = id * 8U;
     const auto best = [&](const auto& self, const float4 held, const uint step) -> float4 {
         const uint2 at = start + uint2(step % 8U, step / 8U);
@@ -266,7 +266,7 @@ template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(v
                 const float coverage = separation < 0.0F ? supported : max(supported, 1.0F - divergence);
                 return float(sampled.w > 0.0F) * occlusion * coverage * (1.0F - abs(2.0F * t - 1.0F) * 0.5F);
             };
-            const float weight = viewport::inside(p, viewport::extent(output)) ? tap() : 0.0F;
+            const float weight = viewport::inside(p, texture_extent(output)) ? tap() : 0.0F;
             const float4 gathered = color + source.sample(linear_pixel, p) * weight;
             return step + 1U < count ? self(self, gathered, total + weight, step + 1U) : gathered / (total + weight);
         };

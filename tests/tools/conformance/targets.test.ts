@@ -22,6 +22,7 @@ const app = { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), cl
 describe('targets', () => {
     it('counts parsed shell commands and ignores separators in comments and here-documents', async () => {
         const file = 'libs/lib/package.json';
+
         await expect(
             checked({
                 projects: { lib: {} },

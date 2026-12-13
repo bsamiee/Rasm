@@ -1,6 +1,6 @@
 # [NO_DUPLICATE_RULE_BODIES]
 
-`taraz/no-duplicate-rule-bodies` reports adjacent style rules that repeat a declaration block or start with the same declarations. It also reports custom functions with equivalent signatures and results after resolving parameter names by position.
+`taraz/no-duplicate-rule-bodies` reports adjacent style rules that repeat a declaration block or start with the same declarations. It also reports copied functions after resolving parameter and local names by position.
 
 ## [01]-[REASON]
 

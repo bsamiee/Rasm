@@ -81,11 +81,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let binding = read.res_local_id()?;
                 let Node::LetStmt(declaration) = tcx.parent_hir_node(binding) else { return None };
                 let block = get_enclosing_block(cx, binding)?;
-                (tcx.hir_enclosing_body_owner(read.hir_id) == tcx.hir_enclosing_body_owner(binding)
-                    && !tcx.hir_parent_iter(read.hir_id).take_while(|(parent, _)| *parent != block.hir_id).any(|(_, parent)| matches!(parent, Node::Expr(Expr { kind: ExprKind::Loop(..), .. })))
-                    && local_used_once(cx, block, binding).is_some_and(|only| only.hir_id == read.hir_id))
-                .then_some(declaration.init)
-                .flatten()
+                declaration.init.filter(|_| {
+                    tcx.hir_enclosing_body_owner(read.hir_id) == tcx.hir_enclosing_body_owner(binding)
+                        && !tcx.hir_parent_iter(read.hir_id).take_while(|(parent, _)| *parent != block.hir_id).any(|(_, parent)| matches!(parent, Node::Expr(Expr { kind: ExprKind::Loop(..), .. })))
+                        && local_used_once(cx, block, binding).is_some_and(|only| only.hir_id == read.hir_id)
+                })
             }
         })
         .last();

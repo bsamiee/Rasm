@@ -55,8 +55,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let (receiver, arguments) = match expr.kind {
             ExprKind::MethodCall(_, receiver, arguments, _) => (Some(receiver), arguments),
             ExprKind::Call(_, arguments) => (None, arguments),
-            ExprKind::Field(receiver, _) => (Some(receiver), &[][..]),
-            ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => (Some(expr), &[][..]),
+            ExprKind::Field(receiver, _) => (Some(receiver), &[]),
+            ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => (Some(expr), &[]),
             _ => return,
         };
         let typeck = cx.typeck_results();

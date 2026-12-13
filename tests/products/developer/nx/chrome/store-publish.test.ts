@@ -1,11 +1,8 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
 import { publish } from '@rasm/nx-chrome/executors/publish/executor';
 import type { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Chunk, Clock, Deferred, Effect, Fiber, Formatter, MutableRef, Scheduler, Stream } from 'effect';
-import { Zip } from 'effect/encoding';
+import { Chunk, Clock, Deferred, Effect, Fiber, Formatter, MutableRef, Scheduler } from 'effect';
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { describe, expect, vi } from 'vitest';
@@ -55,10 +52,7 @@ const prepareClipper = async (workspace: Workspace, stated: { readonly item?: st
         'clipper/manifest.json': manifest,
         'clipper/store.json': Formatter.formatJson({ ...stated, ...LISTING }),
     });
-    const archive = join(workspace.root, 'clipper/clipper.zip');
-    mkdirSync(dirname(archive), { recursive: true });
-    const bytes = await Stream.fromIterable([Zip.file('manifest.json', new TextEncoder().encode(manifest))]).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.mkUint8Array, Effect.runPromise);
-    writeFileSync(archive, bytes);
+    await workspace.zip('clipper/clipper.zip', { 'manifest.json': manifest });
     workspace.committed(...tags);
     return workspace.graph(chrome);
 };

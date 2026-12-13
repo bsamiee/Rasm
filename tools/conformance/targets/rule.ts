@@ -5,7 +5,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Ajv } from 'ajv';
 import { Array, Formatter, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' };
-import { parse as parseShell } from 'sh-syntax/sync';
+import { parse } from 'sh-syntax/sync';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -94,10 +94,10 @@ const rule = createConformanceRule({
                     ),
                 ),
             ...targets
-                .filter(({ configuration }) => configuration.defaultConfiguration !== undefined && !Object.hasOwn(configuration.configurations ?? {}, configuration.defaultConfiguration))
+                .filter(({ configuration }) => configuration.defaultConfiguration !== undefined && !Record.has(configuration.configurations ?? {}, configuration.defaultConfiguration))
                 .map(({ name, target, configuration }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} defaultConfiguration ${Formatter.formatJson(configuration.defaultConfiguration)} is not defined in configurations` })),
             ...dependsOnEntries
-                .filter(({ name, stated }) => stated.projects !== undefined && !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some((selected) => selected.projects.some((held) => Object.hasOwn(projectGraph.nodes[held]?.data.targets ?? {}, selected.target))))
+                .filter(({ name, stated }) => stated.projects !== undefined && !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some((selected) => selected.projects.some((held) => Record.has(projectGraph.nodes[held]?.data.targets ?? {}, selected.target))))
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...targets
                 .filter(({ target, configuration }) => configuration.cache === true && (target === 'nx-release-publish' || (configuration.executor !== undefined && RELEASE_PUBLISH_EXECUTORS.has(configuration.executor))))
@@ -106,13 +106,13 @@ const rule = createConformanceRule({
                 Option.toArray(decodeTargetCommands(configuration)).flatMap((target) => {
                     const commands = Predicate.isString(target)
                         ? [target]
-                        : [target, ...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap(({ command, commands = [] }) => [
+                            : [target, ...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap(({ command, commands: entries = [] }) => [
                               ...Array.fromNullishOr(command).map((entry) => (Predicate.isString(entry) ? entry : entry.join(' '))),
-                              ...commands.flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command))),
+                                  ...entries.flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command))),
                           ]);
                     return Array.dedupe(
                         commands.flatMap((command) =>
-                            Result.try(() => parseShell(command)).pipe(
+                                Result.try(() => parse(command)).pipe(
                                 Result.match({
                                     onFailure: (cause) => [`does not parse as shell, ${Error.isError(cause) ? cause.message : Formatter.format(cause)}`],
                                     onSuccess: ({ stmts }) => (stmts.length > 1 || stmts.some(({ cmd }) => cmd?.type === 'BinaryCmd') ? ['contains a multi-command shell string'] : []),

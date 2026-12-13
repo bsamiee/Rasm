@@ -498,10 +498,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && tcx.hir_maybe_body_owned_by(target).is_some_and(|body| {
                         let mut first = None;
                         for_each_expr_without_closures(body.value, |expr| match expr.kind {
-                            ExprKind::Call(callee, _)
-                                if let Some(called) = callee.basic_res().opt_def_id()
-                                    && tcx.def_kind(tcx.parent(called)) == DefKind::ForeignMod
-                                    && *first.get_or_insert(called) != called =>
+                            ExprKind::Call(function, _)
+                                if let Some(foreign) = function.basic_res().opt_def_id()
+                                    && tcx.def_kind(tcx.parent(foreign)) == DefKind::ForeignMod
+                                    && *first.get_or_insert(foreign) != foreign =>
                                 ControlFlow::Break(()),
                             _ => ControlFlow::Continue(()),
                         })

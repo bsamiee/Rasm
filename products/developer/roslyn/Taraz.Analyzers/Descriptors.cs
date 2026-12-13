@@ -242,12 +242,12 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_oneSidedBound = new(
         "TRZ1107",
-        "Validation bounds a floating value from one side, add the other side or a finiteness test",
-        "`{0}` is bounded from one side alone in `ValidateFactoryArguments`, so an infinity passes, add `{1}.IsFinite({0})` or a bound on the other side",
+        "Validation bounds allow an infinite value",
+        "`{0}` can pass `ValidateFactoryArguments` with an infinite value, require `{1}.IsFinite({0})` or bounds that reject both infinities",
         Categories.Thinktecture,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Relational tests on a floating value hold for the infinity past their open side, a validated value takes a bound on each side or a finiteness test.",
+        "Each accepting path through the validation hook must exclude both infinities when it bounds a floating value.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_enumScan = new(

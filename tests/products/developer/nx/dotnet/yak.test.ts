@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { FsTree } from '@nx/devkit/internal';
@@ -9,8 +9,8 @@ import { packYak } from '@rasm/nx-dotnet/executors/pack-yak/executor';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Record, Schema, Stream } from 'effect';
-import { Yaml, Zip } from 'effect/encoding';
+import { Effect, Formatter, Record, Schema } from 'effect';
+import { Yaml } from 'effect/encoding';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -220,12 +220,10 @@ describe('yak-pack and yak-install executors', () => {
         });
         workspace.write({
             'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
-            [archive]: '',
             [`${packageRoot}0.1.0/old.rhp`]: 'obsolete',
             ...report({ 'apps/Arches/Arches.csproj': { publishable: true, versioned: true, targetExt: '.rhp', platforms: ['macOS'], evaluated: { configuration: 'Release', published: ['out/publish'], packed: 'out/package' } } }),
         });
-        const bytes = await Stream.fromIterable([Zip.file('manifest.yml', new TextEncoder().encode(manifest))]).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.mkUint8Array, Effect.runPromise);
-        writeFileSync(join(workspace.root, archive), bytes);
+        await workspace.zip(archive, { 'manifest.yml': manifest });
         const graph = await workspace.graph(plugin);
 
         await expect(workspace.execute(installYak, { graph, project: 'Arches', target: 'install' })).resolves.toStrictEqual({ success: true });

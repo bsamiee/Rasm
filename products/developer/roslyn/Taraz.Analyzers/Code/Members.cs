@@ -127,7 +127,7 @@ public sealed class TrySiblingAnalyzer() : RuleAnalyzer(Descriptors.s_trySibling
                 ? [(method.OriginalDefinition, (operation, method, sibling))]
                 : [],
             static _ => [],
-            (ledger, _) =>
+            static (ledger, _) =>
                 from calls in ledger.Seen
                 let bodies = ledger.Bodies(calls.Key)
                 from candidate in calls.Value
