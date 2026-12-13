@@ -6,7 +6,7 @@
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "uv run --quiet --locked --script ./hooks/orchestrate_guard.py pre-orchestrate",
+                        "command": "python3 -I ./hooks/orchestrate_guard.py pre-orchestrate",
                         "timeout": 10
                     }
                 ]
@@ -15,7 +15,7 @@
         "PreInvocation": [
             {
                 "type": "command",
-                "command": "uv run --quiet --locked --script ./hooks/orchestrate_guard.py pre-invocation",
+                "command": "python3 -I ./hooks/orchestrate_guard.py pre-invocation",
                 "timeout": 10
             }
         ]
