@@ -217,7 +217,7 @@ jobs:
                   key: vcpkg-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', '**/vcpkg*.json', 'CMakePresets.json', '.config/cmake/**') }}
                   restore-keys: vcpkg-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               timeout-minutes: 15
               with:
                   server-url: ${{ case(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork, '', vars.NIKS3_SERVER_URL) }}
@@ -398,7 +398,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   dev-shell: ci-unreal
@@ -449,7 +449,7 @@ jobs:
             - name: Expose the mounted Nix toolchain
               run: printf '%s\n' /nix/var/nix/profiles/system/sw/bin >> "${GITHUB_PATH}"
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               timeout-minutes: 15
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}

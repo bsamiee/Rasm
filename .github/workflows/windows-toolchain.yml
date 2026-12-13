@@ -25,7 +25,7 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
             - id: versions
               name: Evaluate the windows-toolchain flake output
               shell: bash

@@ -86,7 +86,7 @@ jobs:
                   metal: true
             - name: Setup Nix environment ci-dotnet
               if: ${{ inputs.suite != 'rhino-windows' }}
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -221,7 +221,7 @@ jobs:
                   [[ -x "${binary}" ]] || { echo '::error::No Blender executable on the UI runner'; exit 1; }
                   printf 'BLENDER_BIN=%s\n' "${binary}" >> "${GITHUB_ENV}"
             - name: Setup Nix environment blender
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0404877af787df3beaa80dec892f2d37764dc943 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
