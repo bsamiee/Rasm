@@ -4,7 +4,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import type { UxpPlugin } from '@rasm/uxp/plugin';
 import type { Event, Panel } from 'adobe:indesign';
-import { Array, Effect, Equal, Formatter, Match, Option, pipe, Predicate, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Formatter, Match, Option, pipe, Predicate, Result, Stream, String, Struct, UndefinedOr } from 'effect';
 import { type DefaultTreeAdapterMap, defaultTreeAdapter, html, parseFragment } from 'parse5';
 import { events } from '#/events';
 import { InDesign } from '#/scripting/application';
@@ -113,7 +113,7 @@ const Controls = {
                     ),
                 ),
                 Match.when([menuActions.constructorName, Match.string, Match.string], (identifiers) =>
-                    Schema.decodeEffect(Specifier.FromString)(Array.lastNonEmpty(identifiers)).pipe(
+                    Specifier.parse(Array.lastNonEmpty(identifiers)).pipe(
                         Effect.flatMap(InDesign.locate),
                         Effect.filterOrFail(InDesign.owning('invoke'), () => SearchError.of({ subject: 'menu action', query: Option.some(Array.lastNonEmpty(identifiers)) })),
                         Effect.filterOrFail(

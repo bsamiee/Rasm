@@ -7,7 +7,7 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { isExportDeclaration, isImportDeclaration, isVariableDeclaration, SyntaxKind } from '@typescript/native/ast';
 import { API, type Checker, ModuleKind, type Symbol, SymbolFlags } from '@typescript/native/sync';
-import { Array, Console, Effect, FileSystem, Match, Number, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Console, Effect, FileSystem, Filter, Function, Match, Number, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,6 +20,8 @@ const Manifest = Schema.fromJsonString(
         exports: Schema.optionalKey(Schema.Unknown),
     }),
 );
+const decodeManifest = Schema.decodeEffect(Manifest);
+const decodeSubpaths = Schema.decodeUnknownOption(Subpaths);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -41,7 +43,7 @@ const leaves = (value: unknown): readonly string[] =>
         Match.orElse(() => []),
     );
 const firstLine = (text: string) => Array.findFirst(text.split('\n'), (line) => String.isNonEmpty(line.trim()));
-const declarations = (symbol: Symbol) => Array.getSomes(symbol.declarations.map((handle) => Option.fromUndefinedOr(handle.resolve())));
+const declarations = (symbol: Symbol) => Array.filterMap(symbol.declarations, (handle) => Result.fromNullishOr(handle.resolve(), Function.constVoid));
 const walk = (
     checker: Checker,
     { entry, label, module, ancestors }: { readonly entry: string; readonly label: string; readonly module: Symbol; readonly ancestors: ReadonlySet<string> },
@@ -101,7 +103,7 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
         Effect.fnUntraced(function* ([directory, specifier]) {
             const project = resolve(directory);
             const fs = yield* FileSystem.FileSystem;
-            const read = (path: string) => Effect.flatMap(fs.readFileString(path), Schema.decodeEffect(Manifest));
+            const read = (path: string) => Effect.flatMap(fs.readFileString(path), decodeManifest);
             const projectManifest = join(project, 'package.json');
             const { type } = yield* read(projectManifest);
             const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: project })));
@@ -116,23 +118,22 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
                       const manifest = yield* Effect.fromOption(Option.fromUndefinedOr(findPackageJSON(name, pathToFileURL(projectManifest))), unresolved(`${name}/package.json`));
                       const { exports } = yield* read(manifest);
                       const [wildcards, literals] = Array.partition(
-                          Schema.decodeUnknownOption(Subpaths)(exports).pipe(
+                          decodeSubpaths(exports).pipe(
                               Option.getOrElse(() => ({ '.': exports })),
                               Record.toEntries,
                           ),
                           ([key, value]) => Option.match(decodePattern(key), { onNone: () => Result.fail({ key, value }), onSome: ([head, , tail]) => Result.succeed({ head, tail, value }) }),
                       );
-                      const patterns = wildcards.flatMap(({ head, tail, value }) => Array.getSomes(leaves(value).map((leaf) => decodePattern(leaf))).map(([from, , to]) => ({ head, tail, from: from.replace(/^\.\//u, ''), to })));
+                      const patterns = wildcards.flatMap(({ head, tail, value }) => Array.filterMap(leaves(value), Filter.fromPredicateOption((leaf) => Option.map(decodePattern(leaf), ([from, , to]) => ({ head, tail, from: from.replace(/^\.\//u, ''), to })))));
                       const globbed = yield* Effect.forEach(patterns, ({ head, tail, from, to }) =>
                           Effect.map(fs.glob(posix.join(posix.dirname(`${from}*`), '**', `*${to}`), { root: dirname(manifest) }), (matches) => matches.filter((match) => match.startsWith(from) && match.endsWith(to)).map((match) => `${head}${match.slice(from.length, match.length - to.length)}${tail}`)),
                       );
                       return [...literals.filter(({ value }) => value !== null).map(Struct.get('key')), ...globbed.flat()].map((subpath) => posix.join(name, subpath));
                   })
                 : Effect.succeed(Array.empty<string>());
-            const located = Array.getSomes(
-                Array.dedupe(specifiers)
-                    .filter((entry) => entry !== specifier)
-                    .map((entry) => Option.map(Option.fromUndefinedOr(locate(entry)), ({ resolvedFileName }) => ({ entry, resolvedFileName }))),
+            const located = Array.filterMap(
+                Array.dedupe(specifiers),
+                (entry) => entry === specifier ? Result.failVoid : Result.fromNullishOr(locate(entry), Function.constVoid).pipe(Result.map(({ resolvedFileName }) => ({ entry, resolvedFileName }))),
             );
             const entries = Array.dedupeWith([{ entry: specifier, resolvedFileName: root.resolvedFileName }, ...located], (left, right) => left.resolvedFileName === right.resolvedFileName);
             const files = entries.map(Struct.get('resolvedFileName'));

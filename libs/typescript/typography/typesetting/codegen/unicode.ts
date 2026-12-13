@@ -1,6 +1,6 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Array, Codegen, Effect, FileSystem, Option, Order, Record, Result, Schema, Struct } from 'effect';
+import { Array, Codegen, Effect, FileSystem, Match, Order, Record, Result, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient } from 'effect/http';
 import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parseFragment } from 'parse5';
 
@@ -39,8 +39,13 @@ const character = (text: string) => String.fromCodePoint(...codePoints(text));
 
 const descendants = (node: DefaultTreeAdapterTypes.ParentNode): readonly DefaultTreeAdapterTypes.Element[] => defaultTreeAdapter.getChildNodes(node).flatMap((child) => (defaultTreeAdapter.isElementNode(child) ? [child, ...descendants(child)] : []));
 
-const text = (node: DefaultTreeAdapterTypes.ParentNode): string =>
-    defaultTreeAdapter.getChildNodes(node).flatMap((child) => defaultTreeAdapter.isTextNode(child) ? [defaultTreeAdapter.getTextNodeContent(child)] : Array.fromOption(Option.map(Option.liftPredicate(child, defaultTreeAdapter.isElementNode), text))).join('');
+const text = (node: DefaultTreeAdapterTypes.ParentNode): string => defaultTreeAdapter.getChildNodes(node).map(childText).join('');
+
+const childText = Match.type<DefaultTreeAdapterTypes.ChildNode>().pipe(
+    Match.when(defaultTreeAdapter.isTextNode, defaultTreeAdapter.getTextNodeContent),
+    Match.when(defaultTreeAdapter.isElementNode, text),
+    Match.orElse(() => ''),
+);
 
 const entry = ({ lspace: [lspace], rspace: [rspace], properties }: Row) => ({ lspace, rspace, ...Record.fromIterableWith(SOURCE.properties, (property) => [property, properties.split(' ').includes(property)] as const) });
 

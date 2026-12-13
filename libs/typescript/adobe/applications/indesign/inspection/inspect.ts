@@ -118,7 +118,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                           const held = yield* Properties.all(style);
                           const { basedOn } = held;
                           const container = Option.getOrElse(Array.findFirst(ancestors, InDesign.document), (): Application => host.app);
-                          const [own, above] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(style.toSpecifier()), Schema.decodeEffect(Specifier.FromString)(container.toSpecifier())]);
+                          const [own, above] = yield* Effect.all([Specifier.parse(style.toSpecifier()), Specifier.parse(container.toSpecifier())]);
                           const base: unknown = Predicate.isString(basedOn)
                               ? yield* InDesign.resolve(Specifier.make({ steps: [...above.steps, ...Array.map(Array.takeRight(own.steps, 1), ({ kind }) => ({ separator: '/' as const, kind, selector: Specifier.Selector.cases.Key.make({ key: 'name', value: basedOn }) }))] }))
                               : basedOn;

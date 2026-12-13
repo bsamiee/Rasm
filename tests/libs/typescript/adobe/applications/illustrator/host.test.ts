@@ -46,7 +46,7 @@ class Document {
 
 const collection = <T extends object>(items: readonly T[]): ArrayLike<T> => ({ ...Record.fromIterableWith(items.entries(), ([index, item]) => [String(index), item]), length: items.length });
 
-const requested = Schema.decodeEffect(Specifier.FromString);
+const requested = Specifier.parse;
 
 const hosted = Effect.fnUntraced(function* () {
     const documents = [new Document({ name: '/art/A.ai', artboardRect: [11, 230, 510, 25], visibleBounds: [51, 180, 170, 40], uuid: 'item-a' }), new Document({ name: '/art/B.ai', artboardRect: [5, 700, 640, 33], visibleBounds: [-20, 65, 25, -10], uuid: 'item-b' })] as const;

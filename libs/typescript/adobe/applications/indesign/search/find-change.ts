@@ -13,6 +13,12 @@ type Query = { readonly mode: typeof FindChangeMode.Type } & Record<'find' | 'ch
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const countItems = Match.type<number | readonly unknown[]>().pipe(Match.when(Predicate.isNumber, identity<number>), Match.orElse(Array.length));
+const spellText = Match.type<unknown>().pipe(
+    Match.when(InDesign.enumerator, (special) => `<${special.toString()}>`),
+    Match.when(Predicate.isString, identity<string>),
+    Match.orElse(Formatter.format),
+);
 const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unknown[]) {
     const members = FindChangeMode.members(query.mode);
     const { app, NothingEnum } = yield* InDesign;
@@ -28,12 +34,6 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
             );
         }),
         { discard: true },
-    );
-    const countItems = Match.type<number | readonly unknown[]>().pipe(Match.when(Predicate.isNumber, identity<number>), Match.orElse(Array.length));
-    const spellText = Match.type<unknown>().pipe(
-        Match.when(InDesign.enumerator, (special) => `<${special.toString()}>`),
-        Match.when(Predicate.isString, identity<string>),
-        Match.orElse(Formatter.format),
     );
     const searched = yield* Effect.forEach(scopes, (each) => (InDesign.owning(members.change)(each) ? Effect.succeed(each) : SearchError.of({ subject: `${query.mode} search target`, query: InDesign.domObject(each) ? Option.some(each.toSpecifier()) : Option.none() })));
     const found = yield* Effect.forEach(

@@ -73,7 +73,7 @@ const Handlers = {
         return { count, matches: request.slice.of(matches) };
     }),
     adjust: Effect.fn('adjust')(function* ({ target, deltas }: RequestPayloads['Adjust']) {
-        const [{ app }, specifier] = yield* Effect.all([InDesign, Schema.decodeEffect(Specifier.FromString)(target)]);
+        const [{ app }, specifier] = yield* Effect.all([InDesign, Specifier.parse(target)]);
         const text = yield* specifier.root ? Effect.succeed(app.textDefaults) : Effect.flatMap(InDesign.locate(specifier), InDesign.textOf);
         const written = yield* adjust(text, deltas);
         return RequestPayloads.Adjust.Result.make({ ...(yield* InDesign.reference(text)), written });

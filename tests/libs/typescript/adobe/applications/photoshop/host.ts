@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { type Cause, Deferred, Effect, Option, Schema } from 'effect';
+import { type Cause, Deferred, Effect, Option } from 'effect';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
 import { vi } from 'vitest';
 
@@ -112,7 +112,7 @@ const Host = {
         yield* UxpHostFixture.stubHostRequire({ photoshop: module });
         return { ...module, doc, context, ready, cancelled, listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
     }),
-    requested: Schema.decodeEffect(Specifier.FromString),
+    requested: Specifier.parse,
     Document,
     Layer,
     module: {

@@ -1,7 +1,7 @@
 import { mediaEncoderLayer } from '@rasm/mediaencoder/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { Deferred, Effect, Option, Schema } from 'effect';
+import { Deferred, Effect, Option } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ const Fixture = {
         };
     },
     JOB: '/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]',
-    requested: Schema.decodeEffect(Specifier.FromString),
+    requested: Specifier.parse,
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

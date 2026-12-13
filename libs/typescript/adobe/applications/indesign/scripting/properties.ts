@@ -27,7 +27,7 @@ const encoding: Parameters<typeof encode>[1] = {
             InDesign.collection,
             flow(InDesign.collect, ({ specifier, ...held }) => ({ ...held, ...Record.getSomes({ specifier }) })),
         ),
-        Match.when(InDesign.domObject, flow(InDesign.referenceUnsafe, Schema.encodeOption(Specifier.Reference), Option.getOrUndefined)),
+        Match.when(InDesign.domObject, flow(InDesign.referenceUnsafe, Specifier.encodeReference, Option.getOrUndefined)),
         Match.orElse(Function.constUndefined),
     ),
     replace: Match.type<object>().pipe(

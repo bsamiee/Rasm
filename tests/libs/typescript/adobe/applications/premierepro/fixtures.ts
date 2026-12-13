@@ -1,7 +1,7 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { premiereProLayer } from '@rasm/premierepro/scripting/application';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { Deferred, Effect, Function, Layer, Option, Path, Schema } from 'effect';
+import { Deferred, Effect, Function, Layer, Option, Path } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -103,7 +103,7 @@ const Fixture = {
             run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(Layer.merge(premiereProLayer, Path.layer)), UxpHostFixture.withHostRequire({ premierepro: module })),
         };
     },
-    requested: Schema.decodeEffect(Specifier.FromString),
+    requested: Specifier.parse,
     WRITTEN: { name: 'rendered.png', nativePath: '/private/var/folders/plugin-temp/rendered.png' } as const,
 };
 

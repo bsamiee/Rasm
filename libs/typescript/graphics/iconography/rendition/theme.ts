@@ -1,6 +1,6 @@
 import { Color } from '@rasm/color/color';
 import { Array, Effect, Number, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
-import { type AtrulePlain, type CssNodePlain, fromPlainObject, generate, lexer } from '#css-tree';
+import { type CssNodePlain, fromPlainObject, generate, lexer } from '#css-tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,8 +56,9 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             .to(Color.gamuts.sRGB.space)
             .toCss({ format: 'rgba_number' });
 
-    static readonly adaptiveCss = (schemes: Schemes): string =>
-        print([
+    static readonly adaptiveCss = (schemes: Schemes): string => {
+        const wide = rules(schemes, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss())));
+        return print([
             ...rule(
                 [
                     { type: 'TypeSelector', name: 'svg' },
@@ -66,12 +67,19 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 [{ property: 'color-scheme', value: Struct.keys(Schemes.fields).join(' ') }],
             ),
             ...rules(schemes, painted),
-            ...media(
-                'color-gamut',
-                'p3',
-                rules(schemes, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss()))),
-            ),
+            ...Array.match(wide, {
+                onEmpty: () => [],
+                onNonEmpty: (children): readonly CssNodePlain[] => [
+                    {
+                        type: 'Atrule',
+                        name: 'media',
+                        prelude: { type: 'AtrulePrelude', children: [{ type: 'MediaQueryList', children: [{ type: 'MediaQuery', modifier: null, mediaType: null, condition: { type: 'Condition', kind: 'media', children: [{ type: 'Feature', kind: 'media', name: 'color-gamut', value: { type: 'Identifier', name: 'p3' } }] } }] }] },
+                        block: { type: 'Block', children: [...children] },
+                    },
+                ],
+            }),
         ]);
+    };
 
     toCss(): string {
         return print(rules({ light: this, dark: this }, painted));
@@ -117,11 +125,6 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `${value}` : Theme.paint(value));
 
-const shade = (serialize: Serialize, light: Color | undefined, dark: Color | undefined): Option.Option<string> =>
-    dark === undefined || light?.equals(dark) === true
-        ? Option.flatMap(Option.fromUndefinedOr(light ?? dark), serialize)
-        : Option.as(Option.firstSomeOf([light, dark].flatMap((side) => (side === undefined ? [] : [serialize(side)]))), `light-dark(${[light, dark].map((side) => (side === undefined ? 'currentColor' : Option.getOrElse(serialize(side), () => Theme.paint(side)))).join(', ')})`);
-
 const rule = (selector: readonly CssNodePlain[], declarations: readonly { readonly property: string; readonly value: string }[]): readonly CssNodePlain[] =>
     Array.match(declarations, {
         onEmpty: () => [],
@@ -135,7 +138,19 @@ const rule = (selector: readonly CssNodePlain[], declarations: readonly { readon
     });
 
 const paints = (light: Part, dark: Part, serialize: Serialize) =>
-    [...Struct.keys(PAINTS).map((key) => [key, shade(serialize, light[key], dark[key])] as const), ...OPACITIES.map((key) => [key, Option.flatMap(Option.fromUndefinedOr(light[key] ?? dark[key]), serialize)] as const)].flatMap(([key, value]) =>
+    [...Struct.keys(PAINTS).map((key) => {
+        const day = light[key];
+        const night = dark[key];
+        const left = Option.flatMap(Option.fromUndefinedOr(day), serialize);
+        const value = Option.match(night === undefined || day?.equals(night) === true ? Option.none() : Option.some(night), {
+            onNone: () => left,
+            onSome: (color) => {
+                const right = serialize(color);
+                return Option.map(Option.firstSomeOf([left, right]), () => `light-dark(${day === undefined ? 'currentColor' : Option.getOrElse(left, () => Theme.paint(day))}, ${Option.getOrElse(right, () => Theme.paint(color))})`);
+            },
+        });
+        return [key, value] as const;
+    }), ...OPACITIES.map((key) => [key, Option.flatMap(Option.fromUndefinedOr(light[key] ?? dark[key]), serialize)] as const)].flatMap(([key, value]) =>
         Option.toArray(Option.all({ property: Option.flatMap(PROPERTIES, Record.get(key)), value })),
     );
 
@@ -143,19 +158,6 @@ const rules = ({ light, dark }: Schemes, serialize: Serialize): readonly CssNode
     ...rule([{ type: 'TypeSelector', name: 'svg' }], paints({ color: light.color }, { color: dark.color }, serialize)),
     ...Array.sort(Array.union(Record.keys(light.parts), Record.keys(dark.parts)), Order.String).flatMap((name) => rule([{ type: 'ClassSelector', name }], paints(light.parts[name] ?? {}, dark.parts[name] ?? {}, serialize))),
 ];
-
-const media = (name: string, value: string, children: readonly CssNodePlain[]): readonly AtrulePlain[] =>
-    Array.match(children, {
-        onEmpty: () => [],
-        onNonEmpty: (block) => [
-            {
-                type: 'Atrule',
-                name: 'media',
-                prelude: { type: 'AtrulePrelude', children: [{ type: 'MediaQueryList', children: [{ type: 'MediaQuery', modifier: null, mediaType: null, condition: { type: 'Condition', kind: 'media', children: [{ type: 'Feature', kind: 'media', name, value: { type: 'Identifier', name: value } }] } }] }] },
-                block: { type: 'Block', children: [...block] },
-            },
-        ],
-    });
 
 const print = (children: readonly CssNodePlain[]): string => generate(fromPlainObject({ type: 'StyleSheet', children: [...children] }));
 

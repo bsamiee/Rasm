@@ -52,7 +52,7 @@ const Path = Schema.Union([Schema.Struct({ steps: Schema.Array(Step) }), Schema.
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const walked = (specifier: string, containment: Containment = HELD) =>
-    Schema.decodeEffect(Specifier.FromString)(specifier).pipe(
+    Specifier.parse(specifier).pipe(
         Effect.orDie,
         Effect.flatMap((parsed) => containment.resolve(parsed)),
     );

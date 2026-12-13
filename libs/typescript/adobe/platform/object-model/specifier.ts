@@ -45,6 +45,8 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
             encode: SchemaGetter.transform((specifier) => format(specifier)),
         }),
     );
+    static readonly parse = Schema.decodeEffect(Specifier.FromString);
+    static readonly encodeReference = Schema.encodeOption(Specifier.Reference);
 
     get path(): string {
         return format(this);

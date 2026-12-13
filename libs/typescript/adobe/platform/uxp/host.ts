@@ -90,13 +90,13 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
     });
     static readonly execute = Effect.fnUntraced(function* <E = never, R = never>(containment: Containment, code: string, step: (call: Effect.Effect<unknown, ObjectModelError>) => Effect.Effect<unknown, ObjectModelError | E, R> = Function.identity) {
         const resolve = flow(
-            Schema.decodeEffect(Specifier.FromString),
+            Specifier.parse,
             Effect.flatMap((specifier) => containment.resolve(specifier)),
             Effect.runSync,
         );
         const { run, settle } = yield* UxpHost.evaluate({ resolve }, code);
         const result = yield* settle(yield* step(run));
-        return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe: (object) => containment.reference(object).pipe(Option.flatMap(Schema.encodeOption(Specifier.Reference)), Option.getOrUndefined) }), catch: ObjectModelError.refused('result') }));
+        return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe: (object) => containment.reference(object).pipe(Option.flatMap(Specifier.encodeReference), Option.getOrUndefined) }), catch: ObjectModelError.refused('result') }));
     }, Effect.scoped);
     static readonly renderFile = Effect.fnUntraced(function* <E, R>(write: (file: File) => Effect.Effect<void, E, R>) {
         const { uxp, fs } = yield* UxpHost;

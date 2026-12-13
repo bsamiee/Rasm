@@ -47,9 +47,7 @@ import type { FindChangeMode } from '#/search/mode';
 type Listened = { readonly specifier: string; readonly type: keyof InDesignEventMap };
 type Member<E extends Enumeration> = [Extract<E[keyof E], Enumerator>] extends [never] ? Enumerator : Extract<E[keyof E], Enumerator>;
 type EnumerationName = { readonly [K in keyof typeof indesign]: (typeof indesign)[K] extends typeof indesign.Enumeration ? K : never }[keyof typeof indesign];
-type Owns<T extends { readonly [K in keyof T]: Record<K, unknown> }> = T;
-type Owned = Owns<
-    {
+type Owned = {
         readonly toSpecifier: InDesignDOMObject<unknown>;
         readonly createTOC: Document;
         readonly everyItem: BaseCollection<unknown, unknown, InDesignDOMObject<unknown, 'plural'> & { readonly getElements: () => InDesignDOMObject<unknown>[] }> & Pick<InDesignDOMObject<unknown>, 'constructorName'>;
@@ -75,8 +73,7 @@ type Owned = Owns<
         readonly textStyleRanges: InDesignDOMObject<unknown> & Pick<Text, 'textStyleRanges'>;
         readonly postscriptName: Font;
         readonly aggregatedResults: PreflightProcess;
-    } & Readonly<Record<`change${typeof FindChangeMode.Type}`, InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${typeof FindChangeMode.Type}`>>>
->;
+} & Readonly<Record<`change${typeof FindChangeMode.Type}`, InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${typeof FindChangeMode.Type}`>>>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -128,7 +125,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
     // --- [PREDICATES]
 
     static readonly owning =
-        <K extends keyof Owned>(member: K) =>
+        <K extends keyof Owned>(member: K & (Owned[K] extends Record<K, unknown> ? unknown : never)) =>
         (value: unknown): value is Owned[K] =>
             Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
     static readonly domObject = InDesign.owning('toSpecifier');
