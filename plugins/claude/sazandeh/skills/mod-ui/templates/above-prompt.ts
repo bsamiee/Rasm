@@ -16,9 +16,11 @@ const openPane = (to?: { readonly key: string }) => Ui.use(({ panes }) => panes.
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const layer = Layer.effect(Ledger, Ledger.make);
+
 function register(on: On) {
     mount(on, {
-        layer: Layer.effect(Ledger, Ledger.make),
+        layer,
         hooks: {
             'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, next(e))),
         },

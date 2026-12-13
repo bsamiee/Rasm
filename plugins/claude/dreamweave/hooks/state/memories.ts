@@ -16,6 +16,7 @@ type RecallCue = { readonly file: TopicFile; readonly score: number };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SKILL_CACHE_KEY = 'dreamweave:skills';
+const INDEX_NAME = 'MEMORY.md';
 const SKILL_LIMITS = { bytes: 2 * 1024 * 1024, count: 16 } as const;
 const ENCODER = new TextEncoder();
 const SAME_SNAPSHOT = Record.makeEquivalence(Equivalence.strictEqual<string>());
@@ -59,6 +60,12 @@ class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Sc
 const byteLength = (text: string) => ENCODER.encode(text).byteLength;
 const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs;
 const stampOf = ({ realPath, size, mtimeMs, version }: FsStat) => [realPath, size, mtimeMs, version].join(':');
+const isTopicFile = (name: string): boolean => !name.startsWith('.') && name.endsWith('.md') && name !== INDEX_NAME;
+const describe = ({ rows }: IndexOutcome): Option.Option<string> =>
+    joined(
+        rows.filter(IndexRow.guards.Change).map((change) => `${CHANGE_FORMS[change.status].verb} ${change.stem} (${CHANGE_FORMS[change.status].detail(change)}${change.held ? ', not committed' : ''})`),
+        ', ',
+    );
 
 const make = Effect.gen(function* () {
         const [engine, store, fs, path, spawner] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
@@ -134,7 +141,7 @@ const make = Effect.gen(function* () {
             );
         const listFiles = (folder: string) =>
             engine.files.list(folder).pipe(
-                Effect.map((entries) => entries.filter(({ name, kind, isLink }) => Memories.isTopicFile(name) && (isLink || kind === 'file'))),
+                Effect.map((entries) => entries.filter(({ name, kind, isLink }) => isTopicFile(name) && (isLink || kind === 'file'))),
                 Effect.flatMap((entries) =>
                     Effect.filterMapEffect(
                         entries,
@@ -203,7 +210,7 @@ const make = Effect.gen(function* () {
             yield* Result.isSuccess(ran)
                 ? Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]).pipe(
                       Effect.flatMap(([after, held]) => {
-                          const entries = { ...Record.remove(before, Memories.indexName), ...Record.filter(after, (_, name) => name === Memories.indexName) };
+                          const entries = { ...Record.remove(before, INDEX_NAME), ...Record.filter(after, (_, name) => name === INDEX_NAME) };
                           const head = Array.findFirst(outcome.rows, IndexRow.guards.Head).pipe(
                               Option.map(Struct.get('commit')),
                               Option.orElse(() =>
@@ -228,7 +235,7 @@ const make = Effect.gen(function* () {
         }, Semaphore.withPermit(lock));
         const reindex = (folder: string, { source, since }: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) =>
             runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
-                Effect.tap((outcome) => (source === 'manual' ? Option.match(Memories.describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
+                Effect.tap((outcome) => (source === 'manual' ? Option.match(describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
             );
         const hostPid = Config.Int('CLAUDE_PID').pipe(Effect.orElseSucceed(() => 0));
         return {
@@ -403,15 +410,11 @@ const make = Effect.gen(function* () {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/state/memories', { make }) {
-    static readonly indexName = 'MEMORY.md';
+    static readonly indexName = INDEX_NAME;
     static readonly validStem = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-    static readonly isTopicFile = (name: string): boolean => !name.startsWith('.') && name.endsWith('.md') && name !== Memories.indexName;
+    static readonly isTopicFile = isTopicFile;
     static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => joined(rows.flatMap(lineOf), '\n');
-    static readonly describe = ({ rows }: IndexOutcome): Option.Option<string> =>
-        joined(
-            rows.filter(IndexRow.guards.Change).map((change) => `${CHANGE_FORMS[change.status].verb} ${change.stem} (${CHANGE_FORMS[change.status].detail(change)}${change.held ? ', not committed' : ''})`),
-            ', ',
-        );
+    static readonly describe = describe;
     static readonly reverted = ({ rows }: IndexOutcome): Option.Option<string> => Array.findFirst(rows, IndexRow.guards.Reverted).pipe(Option.map(Struct.get('commit')));
 }
 
