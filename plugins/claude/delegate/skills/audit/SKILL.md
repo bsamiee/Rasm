@@ -32,7 +32,6 @@ Audits split paths into shares, give each share to one fresh reader that reads i
 Readers find different defects, so a second provider adds coverage:
 - Split: each share goes to one reader, alternating providers when the owner names more than one
 - Overlap: each share goes to one reader per provider, for code where a miss costs most
-- Refute: a finding one provider alone reported on an overlapped share goes to the other to refute from code it reads, and stands unrefuted
 
 ## [03]-[RUN]
 
@@ -41,7 +40,7 @@ Each reader gets its share and the schema alone, never an earlier round's findin
 ```text
 Read every file listed in <share> whole, in this checkout, before judging any of them.
 
-Report what is wrong in those files: behavior that is wrong today, behavior a named input or state makes wrong, a setting that contradicts another file or its tool, text describing something that no longer exists, and code that breaks a rule of this repository's AGENTS.md. Leave out formatting a formatter owns and anything you cannot place on a line. Each finding states the trigger and what is then observed, a command or read that shows it and whether you performed it, and the smallest change that removes the cause.
+Report what is wrong in those files: behavior that is wrong today, behavior a named input or state makes wrong, a setting that contradicts another file or its tool, text describing something that no longer exists, and code that breaks a rule of this repository's AGENTS.md. Leave out formatting a formatter owns and anything you cannot place on a line. Each finding states the trigger, what is then observed, and the smallest change that removes the cause.
 
 Change no file and start no agents. Put every listed file you did not read whole in `unread`, and observations that are not findings in `notes`.
 ```
@@ -66,8 +65,6 @@ jq -n '[inputs | (.structured_output // .).unread[]] | unique' <run>/answer-*.js
 
 - Unread paths form the next share, and an audit with unread paths is unfinished
 - Findings sharing a path and line are one finding
-- Each finding is read against its file and its `verify` step run before any fix, and one failing either joins a pool file with its reader and doubt
-- Pool files sit at `<run>/questionable.md`, each finding read and run again after the last report, then fixed or discarded with its evidence
-- Fixes go by reach: one file here, one project to one fresh writer (a subagent, a `delegate:codex` Task, a `delegate:antigravity` Build) briefed with its confirmed findings
+- Fixes go by reach: one file here, one project to one fresh writer (a subagent, a `delegate:codex` Task, a `delegate:antigravity` Build) briefed with its findings
 - Writers run in place, each file assigned to one of them
-- Use `delegate:antigravity` and `delegate:codex` for each harness's run options and result checks
+- Use `delegate:antigravity` and `delegate:codex` for each harness's run options

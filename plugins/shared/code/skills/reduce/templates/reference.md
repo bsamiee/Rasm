@@ -76,7 +76,7 @@ Command outputs read by their own rules:
 [<GROUP>]:
 - <Mechanism>: <form and what it replaces>
 
-Host rules apply where a host or compiler checks code, each proved by one probe build:
+Host rules apply where a host or compiler checks code:
 - <Host>: <rule and form it forces>
 
 ## [05]-[PATTERNS]
@@ -90,17 +90,7 @@ Host rules apply where a host or compiler checks code, each proved by one probe 
 Rows hold under conditions below:
 - Row [01] -> <code the rebuild leaves in place, with its reason>
 
-## [06]-[CHECK]
+## [06]-[TOOLS]
 
-Checks run per pass, each command in its own background call, `<fix>` and `<check>` naming the repository's own fix and check commands:
-
-```bash
-<fix> <paths>
-<check> <paths>
-<host validator over a fresh build>
-```
-
-- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they report findings outside pass paths
-- Build: `<check>` runs <checkers> over each project a change reaches, dependents included
-- Manifest: `<paths>` holding `<manifest>` or `<lock>` -> repository-wide checks run too
-- Host: `<host>` code in `<paths>` -> validator over its fresh build
+Tool behavior passes meet, each a fact of a command's output or effect:
+- <Tool>: <behavior a reader acts on>

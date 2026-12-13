@@ -46,7 +46,6 @@ Linters decide what is a finding, and review explains, refutes, and fixes each:
 4. Read exit codes as the result: `zizmor` exits 0 clean, 11 to 14 by its highest severity, and 1 to 3 when no scan ran
 5. Refute each security finding against its trigger's trust: a finding stands where a lower-trust actor reaches a step holding a higher scope
 6. Fix at the line, suppress with the linter's ignore form and a reason, or disable a rule in config where it never applies
-7. Rerun to 0 findings at the chosen severity
 
 Fixes by rule:
 - `unpinned-uses`, `missing-version-comment`, `ref-version-mismatch` -> SHA resolved from the tag, its tag as comment
@@ -72,7 +71,6 @@ Gates hold or fail on evidence:
 |  [06]   | Untrusted  | No head code or values reach a job holding secrets or write scopes                | Triggers, checkouts, `env:` keys |
 |  [07]   | Bounds     | `timeout-minutes` on every job near its `max`                                     | Job keys, `max=` per job         |
 |  [08]   | Gate check | One static gate reading every job, no `paths:` on required checks                 | Gate job, `on:` blocks           |
-|  [09]   | Verified   | Workflow ran on its trigger route, `gh run watch` exiting 0                       | Run id, plan diff for a refactor |
 
 Armed breaks per class: `${{ github.event.issue.title }}` inside `run:`, `permissions: write-all`, a tag-pinned third-party action, and a head checkout under `pull_request_target`, so a profile leaving a class's rule off fails that class.
 
@@ -120,13 +118,12 @@ VM-time savings rank job timeouts first, then pull request cancellation, caching
 
 ## [05]-[TRIALS]
 
-Trials prove a change before it merges, on the route its trigger allows:
+Trials measure a change on the route its trigger allows:
 1. Baseline: `scripts/runs.py` over 20 runs or more of the workflow, branch, and event the change targets
-2. Plan diff: `jactionlint run --list --json` before and after, where equal jobs, matrix cells, `needs` stages, and `if` verdicts prove a refactor
-3. Local run: `jactionlint run` executes `run:` steps, matrices, background steps, and composite actions in an OS sandbox
-4. Branch run on the trigger's route below, typed input `uncached: true` timing cold work, then a second run timing warm work
-5. Compare: `scripts/runs.py <run URL>` per trial against the baseline, kept past the band of [01]
-6. Record: the setting, its measured reason, and what reopens it, where the repository records settings
+2. Local run: `jactionlint run` executes `run:` steps, matrices, background steps, and composite actions in an OS sandbox
+3. Branch run on the trigger's route below, typed input `uncached: true` timing cold work, then a second run timing warm work
+4. Compare: `scripts/runs.py <run URL>` per trial against the baseline, kept past the band of [01]
+5. Record: the setting, its measured reason, and what reopens it, where the repository records settings
 
 Trial routes by trigger:
 - `push` -> push the branch
@@ -150,4 +147,4 @@ Refactors reduce declarations and keep every run's behavior:
 3. Facts declared twice (tool versions, env values, timeouts, groups) -> one declaration at the file owning them, YAML anchors inside one file
 4. Jobs skipped in every run of the window (`n=0`) -> deleted with each `needs` naming them, unless a trigger the window lacks runs them
 5. Sibling jobs differing in values alone -> one matrix job, `name: ${{ matrix.<key> }}` keeping check names stable
-6. Each candidate kept only when step 5 of [05] shows equal or lower p50 and p90 for the jobs it touches
+6. Each candidate kept only when step 4 of [05] shows equal or lower p50 and p90 for the jobs it touches

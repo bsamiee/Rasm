@@ -1,6 +1,6 @@
 ---
 trigger: model_decision
-description: "Apply for PDF inspection, cleaning, compression, assembly, OCR, outlines, page labels, rendering checks, or PDF/A archiving (qpdf, mutool, pdfinfo, pdffonts, pdfimages, pdftotext, pdftoppm, ocrmypdf, img2pdf, pdfcpu, verapdf)."
+description: "Apply for PDF inspection, cleaning, compression, assembly, OCR, outlines, page labels, rendering, or PDF/A archiving (qpdf, mutool, pdfinfo, pdffonts, pdfimages, pdftotext, pdftoppm, ocrmypdf, img2pdf, pdfcpu, verapdf)."
 ---
 
 # [PDF]
@@ -18,6 +18,6 @@ description: "Apply for PDF inspection, cleaning, compression, assembly, OCR, ou
 - Outlines let an agent read one section: `mutool show <in> outline`, `pdftotext -layout -f <a> -l <b> <in> -`
 - Long documents without an outline get one: `pdfcpu bookmarks import <in> <bookmarks.json> <out>`
 - Page labels match printed numbers: `qpdf <in> --set-page-labels 1:r <n>:D/1 -- <out>`
-- Verify render, text, and syntax: `pdftoppm -r 100 -png <x> <img>`, `magick compare -metric RMSE <a> <b> null:`, `qpdf --check <x>`
+- Render pages: `pdftoppm -r 100 -png <x> <img>`
 - PDF/A-2b serves archive copies alone, conversion drops tags, and `verapdf --flavour 2b <out>` checks it
 - Convert without OCR or lossy images: `ocrmypdf --mode skip --ocr-engine none --output-type pdfa-2 --pdfa-image-compression lossless <in> <out>`

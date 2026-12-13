@@ -58,9 +58,7 @@ Separate duplicated rules from standing rules ready to promote out of auto-memor
 - Graduation targets: classify each candidate as `project_instruction` (repo instructions), `user_instruction` (user `CLAUDE.md`), or `linter_or_code`
 - Read-only boundary: report candidates in `graduationCandidates` (stem, target, rationale) in `/dream` output without editing repo or user files
 
-## [05]-[VERIFY]
+## [05]-[LIMITS]
 
-Verify every consolidation pass before finishing:
-1. Run `scripts/index.py <memory-dir>` (or `--check` for read-only audit) and fix every blocking finding until exit `0`
-2. Keep `MEMORY.md` under 160 lines and 20,000 UTF-16 code units (hard block over 200 lines or 25,000 units) and topic files within 4,096 bytes
-3. Recall rollback safety: `/dream undo` runs `scripts/index.py --undo <memory-dir>` to revert the latest dream commit when no files drifted
+- `MEMORY.md` stays under 160 lines and 20,000 UTF-16 code units (hard block over 200 lines or 25,000 units), topic files within 4,096 bytes
+- `/dream undo` runs `scripts/index.py --undo <memory-dir>` to revert the latest dream commit when no files drifted

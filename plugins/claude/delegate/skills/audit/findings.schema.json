@@ -9,7 +9,7 @@
             "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["path", "line", "kind", "severity", "issue", "evidence", "verify", "fix"],
+                "required": ["path", "line", "kind", "severity", "issue", "evidence", "fix"],
                 "properties": {
                     "path": { "type": "string", "description": "File path relative to the checkout root" },
                     "line": { "type": "integer", "description": "First line of the code or text the finding is about" },
@@ -21,7 +21,6 @@
                     "severity": { "type": "string", "enum": ["high", "medium", "low"], "description": "high: data loss, a wrong result, or a broken build. medium: wrong in a case users reach. low: wrong in a rare case or costly to maintain" },
                     "issue": { "type": "string", "description": "What is wrong, in one sentence" },
                     "evidence": { "type": "string", "description": "Input, call, or state that triggers it and what is then observed" },
-                    "verify": { "type": "string", "description": "Command or read that shows it, and whether this run performed it" },
                     "fix": { "type": "string", "description": "Smallest change that removes the cause" }
                 }
             }

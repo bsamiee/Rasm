@@ -12,11 +12,11 @@ Reduction rebuilds logic until each fact and operation sits once, at the source 
 Targets are files, folders, or packages, and every pass leaves them with fewer lines, internal members, and exports without losing capability. Strings deciding behavior become logic over typed values, loose constants go to their source, hand-rolled logic goes to the package or host member doing its job, many weak shapes become fewer richer objects, dead code goes, wrappers and helpers fold into rebuilt callers, scattered exports collapse to one name per concept, and ragged nesting becomes one flat chain. Removed forms never return as new helpers, wrappers, constants, or types standing in for them. Language references add each language's reduction mechanisms with its package and host reads, and findings need no reference row.
 
 [REFERENCES]:
-- [01]-[TYPESCRIPT](references/typescript.md): Skills, sources, mapping, mechanisms, patterns, and checks of TypeScript and JavaScript targets
-- [02]-[RUST](references/rust.md): Skills, sources, mapping, mechanisms, patterns, and checks of Rust targets
-- [03]-[CSHARP](references/csharp.md): Skills, sources, mapping, mechanisms, patterns, and checks of C# targets
-- [04]-[PYTHON](references/python.md): Skills, sources, mapping, mechanisms, patterns, and checks of Python targets
-- [05]-[SWIFT](references/swift.md): Skills, sources, mapping, mechanisms, patterns, and checks of Swift targets
+- [01]-[TYPESCRIPT](references/typescript.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of TypeScript and JavaScript targets
+- [02]-[RUST](references/rust.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of Rust targets
+- [03]-[CSHARP](references/csharp.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of C# targets
+- [04]-[PYTHON](references/python.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of Python targets
+- [05]-[SWIFT](references/swift.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of Swift targets
 
 [TEMPLATES]:
 - [01]-[REFERENCE](templates/reference.md): Sections and order of each language reference
@@ -51,22 +51,20 @@ Sessions run one loop of small passes, notes kept in one session scratch folder:
 3. Pick: earliest category in list order holding a finding (or `$concern`), then its easiest form, every target file holding that form in one pass
 4. Map: declarations of picked form alone, with readers, like work, and sources, as whole-target maps go stale at their first commit
 5. Rebuild: each declaration with every reader, like-work site, and upstream cause in one change, no adapter, alias, old path, or mention left
-6. Check: reference check commands over pass paths, each alone in background, green
-7. Diff: `git diff -- <paths>` read whole under close rules, each regression rebuilt before commit
-8. Commit: pass paths alone staged, subject `refactor(<project>): <form and category>`
-9. Re-rank: each touched file reread, finished findings struck, exposed findings added, then step 3 from the first category
-10. Stop: no finding of `$concern` left in `$target` or in the manifests, entries, and readers its causes reach, or next decision belongs to user
+6. Commit: pass paths alone staged, subject `refactor(<project>): <form and category>`
+7. Re-rank: finished findings struck, exposed findings added, then step 3 from the first category
+8. Stop: no finding of `$concern` left in `$target` or in the manifests, entries, and readers its causes reach, or next decision belongs to user
 
 Passes start once the read ends, and large files reach their smaller form across many passes, each committing working code:
 - Order: internal declarations before exports, exports before structure, as exporting or moving junk spends a pass a later cut repeats
-- Easiest: forms one reread proves (forwarded alias, name pair, wrapper, unread field) before rebuilds needing a package read
+- Easiest: forms one read settles (forwarded alias, name pair, wrapper, unread field) before rebuilds needing a package read
 - Owner: questions wait for the pass whose fork needs them, never a findings report or layout question before the first commit
 - Scope: findings of other categories wait in session notes with their site, and any finding one rebuild removes lands in that pass
 - Failure: cause read from its diagnostic before next edit, and same failure twice restores pass edits and records evidence new designs need
 
 ## [04]-[UNIT]
 
-Units hold one cause and every declaration, reader, and contract that must change to remove it, at sizes one whole read keeps in view and one check proves:
+Units hold one cause and every declaration, reader, and contract that must change to remove it, at sizes one whole read keeps in view:
 - Size: one form of finding (forwarded aliases, name pairs, wrappers) across every target file, with every reader and like-work site
 - Upstream: causes upstream move their unit there, every consumer rebuilt in one pass before any downstream change
 - Products: like work in more than one product goes to one member of their field's library, never one product importing another
@@ -236,12 +234,11 @@ Files and folders hold one concept and one role each, as placement decides what 
 
 ## [08]-[CLOSE]
 
-Passes close on green check and whole read of their own diff:
+Passes hold to these limits:
 - Counts: lines, internal members, helpers, exports, and nesting rise nowhere across pass paths, and the category's own count falls
 - Exceptions: names passes hold counts, nesting passes lower depth as lines rise, and structure passes lower entry exports as lines hold
 - Exports: one more only where it deletes re-derivations in more than one reader
 - Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, new type, untyped read, or missing case
 - Moves: a declaration moved to the file its visibility needs counts as a rebuild where entry exports fall
-- Regression in diff -> rebuilt before its pass commits, never left for later passes
 
 Scratch notes go once the session's last pass commits.

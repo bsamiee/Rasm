@@ -34,7 +34,7 @@ Case 01 block (only opening turn carries bracket parameters; omit `[skip-intervi
 
 ```text
 /teamwork [skip-interview] Workspace: <abs-path>. Integrity mode: <development|demo|benchmark>.
-Goal: <concise objective + exact acceptance checks or runnable benchmark command>.
+Goal: <concise objective or runnable benchmark command>.
 Quality Contract: <paste Section 06 contract>.
 ```
 
@@ -64,13 +64,13 @@ Verify `teamwork_dependency` pre-flights before launching or recommending a spec
 
 ## [04]-[DUO_DISCOVER_OPTIMIZATION]
 
-Use `benchmark-and-metrics.md` for Duo-Discover yardstick co-discovery, Kendall-tau re-checks, clean-room `teamwork_evaluator` isolation, Victory Auditor zero-facade checks, and fleet compounding. Ready-to-paste `teamwork_optimizer` prompt:
+Use `benchmark-and-metrics.md` for Duo-Discover yardstick co-discovery and fleet compounding. Ready-to-paste `teamwork_optimizer` prompt:
 
 ```text
 /teamwork [skip-interview] Workspace: <abs-path>. Integrity mode: development.
 Optimize <exact quantitative metric: wall time, throughput, allocations, or check latency>
 against canonical benchmark command: `<exact runnable command>`.
-Allowlisted mutable paths: <paths>. Correctness gate: `<exact check/test command>`.
+Allowlisted mutable paths: <paths>.
 ```
 
 ## [05]-[INTEGRITY_MODES]
@@ -84,7 +84,7 @@ Allowlisted mutable paths: <paths>. Correctness gate: `<exact check/test command
 ## [06]-[N_PASS_QUALITY_CONTRACT]
 
 Attach this contract in project context (or Phase-1 confirmation) so every Teamwork role enforces `engineering-core.md` and plugin skills:
-- Enforce `engineering-core.md` per milestone: `libs/<lang>/<domain>/` design, `ls -la` hygiene, N-pass convergence, consolidated checks
+- Enforce `engineering-core.md` per milestone: `libs/<lang>/<domain>/` design, `ls -la` hygiene, N-pass convergence
 - Run `fd . docs/functional` and read each touched language file beside `plugins/shared/<lang>/skills/coding/SKILL.md` and `references/*.md`
 - Read `plugins/shared/code/skills/{rebuild,reduce}/SKILL.md` and `plugins/shared/writing/skills/names/SKILL.md` for rebuilds and naming
 - Read `plugins/shared/writing/skills/prose/SKILL.md` only on Markdown, docs, comments, or user-facing prose

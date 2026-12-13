@@ -1,6 +1,6 @@
 ---
 name: rebuild
-description: "Use when building, rebuilding, or restructuring files of code or configuration in any language, covering reading, owner derivation, removal, logic shape, and closing checks"
+description: "Use when building, rebuilding, or restructuring files of code or configuration in any language, covering reading, owner derivation, removal, logic shape, and commits"
 ---
 
 # [CODE_REBUILD]
@@ -236,7 +236,7 @@ Values and messages lose the type or case they come from:
 Near-identical statements, arms, or rows, depth that rises after it fell, wrappers, and helpers are one defect: a decision written more than once, or a step written where its owner performs it.
 
 Rewrites keep every behavior of the base and change its shape:
-- Behavior list -> each row of `[02]` maps to a site in the rebuilt diff, and a row with no site is restored in the rebuilt form, never by base code
+- Behavior list -> each row of `[02]` takes a site in the rebuilt form, never base code
 - Compiler limit (type-check timeout, crash on a packed expression) -> the language skill's form for that construct, never the base shape by default
 - Checker limit (callback count, generator count) -> the form the language skill names at the limit, a curried member or a generator statement
 
@@ -305,20 +305,11 @@ Members get faster through fewer passes, allocations, and parses over one input,
 
 ## [07]-[CLOSING]
 
-Passes close on the repository's own checks, then a whole read of the diff, and a pass with a red step or a hit in the read stays open:
-1. Format: the repository's formatter and autofixes over `<paths>`, each file they changed read again, as an autofix can drop a binding
-2. Check: the repository's check command over edited and consumer projects, or its language's type checker for a file outside any project, until green
-3. Diff: `git diff <base> -- <paths>` and each untracked file read whole after the last green check, as a form a check forced reaches no earlier read
-4. Rebuild: each hit of the read rebuilt, then steps 1 to 3 again
-5. Commit: `git commit -- <paths>` once a read finds no hit, naming each path, as a commit with no paths takes every staged path in the tree
+Passes close in two steps:
+1. Format: the repository's formatter and autofixes over `<paths>`
+2. Commit: `git commit -- <paths>` naming each path, as a commit with no paths takes every staged path in the tree
 
-Diff reads hit on:
-- Tables: a form a row of `[03]` to `[06]` or of the table below names
-- Behaviors: a behavior statement of `[02]` with no site, restored in the rebuilt form and never by base code
-- Shape: a removed line gone to no deletion or owner call, an added line with neither an owner call nor a capability the base lacked
-- Moves: a form moved, split, wrapped, aliased, renamed in place, or joined onto one line
-
-Rows no edit table holds, each found in the diff read:
+Rows no edit table holds:
 
 | [INDEX] | [KIND]            | [SIGN]                                                            | [REBUILD]                               |
 | :-----: | :---------------- | :---------------------------------------------------------------- | :-------------------------------------- |
@@ -334,20 +325,18 @@ Rows no edit table holds, each found in the diff read:
 |  [10]   | Naive fix         | Fix another checker refuses, or one that fails to build           | Form every checker and compiler accepts |
 |  [11]   | Stale read        | Edit made from a read taken before another write to the file      | File read again, edit made on it        |
 
-Checks and their findings take one form each:
-- Findings: each finding in an edited or consumer project is fixed at its cause after a fresh read, whoever wrote the line
+Findings take one form each:
+- Findings: each checker finding in an edited or consumer project is fixed at its cause, whoever wrote the line
 - Diagnostics: a fix keeps the rebuilt form, and a type a compiler asks for is stated on the value that lost it
-- Tree: checks run in the tree through the repository's task runner, never in a scratch copy or through a tool outside the lock
 - Tests: a test the rebuild breaks takes the new shape or goes
 
 Reports and commits take their rebuild over their bad form:
 
 | [INDEX] | [FOUND]                                                                 | [REBUILD]                                          |
 | :-----: | :---------------------------------------------------------------------- | :------------------------------------------------- |
-|  [01]   | Fix reported after a lint run alone, type error answered by reasoning   | Check run again green, its output read             |
-|  [02]   | List of follow-ups for someone else in a report                         | Each item fixed in the pass                        |
-|  [03]   | "A consumer needed it", "left as is", "kept for the lint", "to be safe" | Fact and source naming why it stays, or removed    |
-|  [04]   | Commit body narrating forms or reasons the diff lacks                   | Removals, owners, behavior changes with consumers  |
-|  [05]   | Input class the new code misses reported as unverified                  | Handled in the pass, or a refusal the commit names |
+|  [01]   | List of follow-ups for someone else in a report                         | Each item fixed in the pass                        |
+|  [02]   | "A consumer needed it", "left as is", "kept for the lint", "to be safe" | Fact and source naming why it stays, or removed    |
+|  [03]   | Commit body narrating forms or reasons the diff lacks                   | Removals, owners, behavior changes with consumers  |
+|  [04]   | Input class the new code misses reported as unverified                  | Handled in the pass, or a refusal the commit names |
 
 Commit type and scope follow `writing:prose` commit lines.

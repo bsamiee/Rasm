@@ -100,8 +100,7 @@ Native rules in Rhino:
 - `PAL_MachExceptionMode=2` disables Rhino's managed debugger, so a managed and a native session each take a launch of their own
 - Function stops in an optimized library can land in an inlined callee holding no locals
 - Re-signed copies keep signing identifier `com.mcneel.rhinoceros.9`, as Rhino calls `_Exit(1)` at launch under any other
-- Restore both signed files and the prior `MRKeepDebuggableAfterUpdate` preference with Rhino quit
-- Verify with `codesign --verify --strict "/Applications/Rhino 9.app"`, then restore the prior Full Disk Access setting
+- Restore both signed files, the prior `MRKeepDebuggableAfterUpdate` preference, and the prior Full Disk Access setting with Rhino quit
 
 ## [06]-[EVIDENCE]
 
@@ -125,12 +124,6 @@ Readings in Rhino and their action:
 - License prompt in a second task Rhino -> close the task instance and use the licensed instance when it is available
 - Adapter death during a stop -> Rhino's runtime stays suspended, and `dotnet-stack` and a new attach time out -> force quit Rhino and launch again
 
-## [08]-[PROOF]
+## [08]-[CLEANUP]
 
-Fix and proof, in order:
-1. `session` `detach`, then Rhino quit
-2. Debug build of a fix installed, Rhino launched, same attach and trigger: a value that was wrong reads right at its breakpoint
-3. Same trigger with no session, its result read through `rhino-mcp-platform`
-4. Covering tests through `rhino:testing`
-
-Cleanup restores signing changes through `[05]`, deletes scratch copies and logs, and quits task instances. Children such as RhinoCycles' kernel compiler inherit `DOTNET_DefaultDiagnosticPortSuspend` and can stay held after Rhino quits, so the task ends each by PID. Reports add `Rhino:` with the build and `Signature:` as McNeel's or re-signed.
+Cleanup detaches the session, quits Rhino, restores signing changes through `[05]`, deletes scratch copies and logs, and quits task instances. Children such as RhinoCycles' kernel compiler inherit `DOTNET_DefaultDiagnosticPortSuspend` and can stay held after Rhino quits, so the task ends each by PID. Reports add `Rhino:` with the build and `Signature:` as McNeel's or re-signed.

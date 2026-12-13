@@ -145,8 +145,6 @@ Build from the smallest site that carries the fact, and add a site only when the
 6. Ask a decision only the person holds with `ask`, and send the answer on through the hook's own answer (`references/model.md`, `templates/ask.ts`)
 7. Declare model-callable tools and agent types the mod serves (`references/events.md`, `templates/runner-tool.ts`)
 8. Set a theme only on the person's ask, previewed before it stays (`references/themes.md`)
-9. Check: `tsc --noEmit -p <tsconfig>`, then the bundle build, then `scripts/preview.py` on the bundle with steps reaching every state the mod draws (`references/preview.md`)
-10. Read each surface's trees and the `model` line before claiming a site works there, as the preview paints the terminal alone
 
 Templates compile against the library; a template that fails is a library change to answer, never a template to delete.
 

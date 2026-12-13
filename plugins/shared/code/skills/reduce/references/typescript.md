@@ -100,7 +100,7 @@ TypeScript states each domain concept once through algebraic classes, schemas, a
 - Iteration: replace loops, `let`, and `.push` accumulators with `Array.map`, `filterMap`, `mapAccum`, `unfold`, `Stream.paginate`, and `Reducer`
 - Traced effects: wrap operations with `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`, attaching transforms as trailing arguments
 
-Host rules apply where a runtime or compiler restricts syntax, each proved by one probe build:
+Host rules apply where a runtime or compiler restricts syntax:
 - Erasable syntax: `enum`, runtime `namespace`, and constructor parameter properties fail compilation under `erasableSyntaxOnly`
 - Exact optionality: keep omitted keys (`Schema.optionalKey`) distinct from `undefined` (`Schema.optional`) under `exactOptionalPropertyTypes`
 - Host compatibility: verify Web, Worker, and embedded host globals against target runtime types before using runtime-specific built-ins
@@ -131,18 +131,3 @@ Rows hold under conditions below:
 - Imperative host adapters: leave `void` statements intact only where foreign callback signatures forbid returning values
 - Host callbacks: keep parameter lists a host fixes past 3 (`String.replaceAll` replacers, visitor and device callbacks, `override` members)
 - Explicit boundary codecs: keep a second decode only when crossing a trust boundary (network, disk, host IPC)
-
-## [06]-[CHECK]
-
-Checks run per pass, each command in its own background call, `<fix>` and `<check>` naming the repository's own fix and check commands:
-
-```bash
-<fix> <paths>
-<check> <paths>
-<host validator over a fresh build>
-```
-
-- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they report findings outside pass paths
-- Build: `<check>` runs formatting, linting, typechecking, and tests over each project a change reaches, dependents included
-- Manifest: `<paths>` holding `package.json`, `tsconfig*.json`, or lockfiles -> run repository-wide checks
-- Host: host-targeted code in `<paths>` -> run the host validator over a fresh build

@@ -199,18 +199,8 @@ Rows hold under conditions below:
 - Row [09] -> public types keep `Debug` under `missing_debug_implementations`, and wire types keep the serde derives their codec reads
 - Row [10] -> spellings no case rule derives (`"3.0"`, `"central directory"`) stay one literal at their codec
 
-## [06]-[CHECK]
+## [06]-[TOOLS]
 
-Checks run per pass, each command in its own background call, `<fix>` and `<check>` naming the repository's own fix and check commands:
-
-```bash
-<fix> <paths>
-<check> <paths>
-cargo clippy --locked -p <package> --all-targets --all-features --target x86_64-unknown-linux-gnu
-```
-
-- Scope: repository-wide checks report findings outside pass paths, and passes leave them out
-- Manifest: `<paths>` holding `Cargo.toml` or `Cargo.lock` -> repository-wide checks and `cargo deny check` run too
-- Packages: clippy, dylint, and rustdoc run over each package a change reaches, dependents included
-- Platform: units holding `cfg` arms -> Linux line, as macOS checks compile macOS arms alone
+Tool behavior passes meet:
+- Platform: macOS checks compile macOS `cfg` arms alone, and `--target x86_64-unknown-linux-gnu` compiles Linux arms
 - Windows: arms compile where a toolchain holds the `x86_64-pc-windows-msvc` standard library, in CI otherwise

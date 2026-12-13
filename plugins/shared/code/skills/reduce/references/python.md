@@ -190,20 +190,8 @@ Rebuilds skip code matching each condition:
 - Row [11] -> local `def` holding type parameters, `try` around awaited calls, or closures over loop values stay
 - Row [12] -> names Blender or codecs read by name (`register`, operator functions) stay public
 
-## [06]-[CHECK]
+## [06]-[TOOLS]
 
-Check per pass, each command its own background call, `<fix>` and `<check>` naming the repository's own fix and check commands:
-
-```bash
-<fix> <paths>
-<check> <paths>
-ty check --project <uv-root> <paths>
-ty check --python "$(uv python find --script <script>)" <script>
-```
-
-Warning: `uv run --exact --package <member>` syncs root `.venv` to one member and uninstalls every other package unless `UV_PROJECT_ENVIRONMENT` names an environment of its own, and `uv sync --locked --all-packages` in the root restores it:
-- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they fail on other work in shared working trees
-- Types: `<paths>` in a uv root -> `ty` line over that root
-- Manifest: `<paths>` holding `pyproject.toml` or `uv.lock` -> `uv lock --check` in its root, and repository-wide checks run too
-- Blender: extension projects -> `blender --command extension validate <folder>`, Blender's own validator
-- Script: PEP 723 scripts in no uv root -> `ty` line over each, with `ruff check --fix` and `ruff format`
+Tool behavior passes meet:
+- Environments: `uv run --exact --package <member>` syncs root `.venv` to one member and uninstalls every other package unless `UV_PROJECT_ENVIRONMENT` names an environment of its own, and `uv sync --locked --all-packages` in the root restores it
+- Blender: `blender --command extension validate <folder>` is Blender's own extension validator

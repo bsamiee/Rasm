@@ -64,7 +64,7 @@ install(TARGETS core EXPORT core FILE_SET HEADERS)
 
 - List headers in generator commands with `$<TARGET_PROPERTY:<target>,HEADER_SET_<set>>` and `COMMAND_EXPAND_LISTS`. Use `HEADER_SET` for `HEADERS`
 - For self-contained include checks, enable `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS` in a development preset
-- Build `all_verify_header_sets` to check each header by itself in its usage contexts. Set a header's `LANGUAGE` when inference picks the wrong one
+- Target `all_verify_header_sets` compiles each header by itself in its usage contexts. Set a header's `LANGUAGE` when inference picks the wrong one
 
 ### [01.2]-[SWIFT_AND_MIXED_TARGETS]
 
@@ -97,7 +97,7 @@ In SwiftPM, use the manifest's language standard settings where available. Other
 ```
 
 - When C headers require `cLanguageStandard: .c2x`, pass `-Xcc -std=c23` to their Swift importer
-- Build a separate consumer. Importer flags can stay local to the target, while unsafe linker flags can affect the client’s final link
+- Importer flags can stay local to the target, while unsafe linker flags can affect the client’s final link
 - For CMake targets requiring ARC, set `"$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"`
 - Declare frameworks through `.linkedFramework` in the package manifest
 - Use a SwiftPM `BuildToolPlugin` to compile Metal with custom flags. Declare transitive shader headers as command inputs

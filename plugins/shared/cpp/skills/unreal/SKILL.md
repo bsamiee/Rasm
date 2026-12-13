@@ -72,7 +72,7 @@ Headless runs use the `-Cmd` binary for the build configuration, `UnrealEditor-C
 
 - Unless `UseCommandletResultAsExitCode` is set, logged errors change a zero commandlet result to 1
 - `-ReportExportPath="<dir>"` exports structured automation results to `index.json`
-- Confirm each intended test completed and passed, as an exit status alone does not prove test selection or execution
+- Exit status alone names neither the tests selected nor the tests run
 - `Test Completed. Result={<result>} Name={<name>} Path={<test>}` names each completed test, and `No automation tests matched` an empty filter
 - `-ExecCmds` separates top-level console commands at commas. The automation parser handles `;Quit` after `Automation RunTests`
 - Shut down a Python-driven editor with `unreal.SystemLibrary.quit_editor()`
@@ -205,7 +205,7 @@ runpy.run_path("<absolute script path>", run_name="__main__")
 
 ## [06]-[HOT_RELOAD]
 
-For a function-body change on macOS, run `Module Recompile <module>` in the editor console. Hot Reload loads a dylib with a numeric suffix. Check the log for `Reloading module <module> after successful compile` and `Reload/Re-instancing Complete`, then exercise the changed function.
+For a function-body change on macOS, run `Module Recompile <module>` in the editor console. Hot Reload loads a dylib with a numeric suffix. `Reloading module <module> after successful compile` and `Reload/Re-instancing Complete` in the log mark a finished reload.
 
 - `Module Recompile` passes `-FailIfGeneratedCodeChanges` to UnrealHeaderTool
 - Rebuild and restart after changes to reflected declarations or object layout

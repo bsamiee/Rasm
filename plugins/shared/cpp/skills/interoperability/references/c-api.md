@@ -52,8 +52,6 @@ image_observe(image* handle, image_changed changed, image_context_released relea
 - For interior pointers, specify both the lifetime of the owner and the operations that invalidate the pointed-to storage
 - Use typed constants (`static const uint32_t`) to preserve integral width through importers
 - Prefer C scalars and plain aggregates. Vector types, blocks, `long double`, and `__int128` depend on target ABI and importer support
-- Verify offsets, alignment, and calling conventions for by-value aggregates, especially over-aligned fields and target-specific scalar types
-- Check that C# flags bindings apply `[Flags]` when a native enum uses `flag_enum`
 
 ## [02]-[IMPLEMENTATION]
 

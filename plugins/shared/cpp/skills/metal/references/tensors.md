@@ -36,7 +36,7 @@ auto make_row_major_tensor(id<MTLBuffer> buffer, NSInteger rows, NSInteger colum
 }
 ```
 
-- Reversing dimensions swaps rows and columns; confirm with asymmetric rectangular matrices against a reference
+- Reversing dimensions swaps rows and columns
 - Use dynamic slices for edge tiles; static slice extents eliminate bounds checks when every tile fits
 - `matmul2d_descriptor::mode::multiply_accumulate` adds into the destination, which the default mode overwrites
 - Pass slice locals to `run`, which takes operands by reference

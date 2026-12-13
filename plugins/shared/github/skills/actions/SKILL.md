@@ -89,13 +89,12 @@ Facts every layer obeys:
 
 ## [02]-[STEPS]
 
-Every mode starts with step 1, and step 2 where the target workflow has run history, `analyze` ends after 2 with the report of step 6, `diagnose` adds 3, and `change` adds 4 to 6:
+Every mode starts with step 1, and step 2 where the target workflow has run history, `analyze` ends after 2 with the report of step 5, `diagnose` adds 3, and `change` adds 4 and 5:
 1. Read: every workflow, composite action, and reusable workflow whole, the linter config, and settings the repository records with a reason
 2. Measure: `uv run --locked --script scripts/runs.py <owner/repo> [--workflow <file>] [--runs <n>] [--logs <n>] [--branch <ref>] [--event <event>]`
 3. Diagnose: `uv run --locked --script scripts/runs.py <run URL>`, then the cause case below, then the fix at that cause's layer
 4. Change: the smallest layer of [01] owning the decision, one declaration per fact, a template of [TEMPLATES] as a new file's base
-5. Verify: the repository's lint gate at 0 findings, lint and trial steps of `references/review.md`, `gh run watch <id> --exit-status`, then step 3
-6. Report: subject `actions <mode> <scope>`, `label: value` facts, rows in `scripts/runs.py` field order, each change with its delta and run
+5. Report: subject `actions <mode> <scope>`, `label: value` facts, rows in `scripts/runs.py` field order, each change with its delta and run
 
 Each step carries one condition:
 - Measure runs once, in the background

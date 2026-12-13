@@ -165,7 +165,7 @@ C# states behavior on nominal types, and its compiler and source generators writ
 - Sealing: passes decide `sealed` on public types, as CA1852 fails builds on internal types no type extends and no `sealed` closes
 - Interfaces: explicit interface implementation keeps interface members off a type's public members
 
-Host rules apply where a compiler or generator refuses a form, each proved by one probe build:
+Host rules apply where a compiler or generator refuses a form:
 - Extension blocks compile only inside a top-level, non-generic static class (CS9283), never nested in their concept's type or generic over it
 - `file` applies to types alone (CS0106), and members their own file alone reads stay `private`
 - `union` declarations need `IUnion` and `UnionAttribute` (CS0518, CS0656), held in .NET 11 reference pack and absent from .NET 10
@@ -207,18 +207,8 @@ Rows hold under conditions below:
 - Row [11] -> host seams (Eto handlers, platform files, `PlugIn`), static-abstract constraints (`IBlend`), and type-erasing interfaces (`ISlot`) stay
 - Row [12] -> types a host loads by reflection (plug-in, command, component) keep the level their loader reads
 
-## [06]-[CHECK]
+## [06]-[TOOLS]
 
-Checks run per pass, each command in its own background call, `<fix>` naming the repository's own fix command:
-
-```bash
-<fix> <paths>
-dotnet build <project> -warnaserror
-dotnet format <project> --verify-no-changes
-```
-
-- Scope: repository-wide checks (clone scans, NuGet restore) stay out of pass checks, as they report findings outside pass paths
-- Build: `dotnet build` compiles with warnings as errors under every analyzer the project references, the repository's own analyzers included
-- Format: `dotnet format --verify-no-changes` checks style, and codelens `get_diagnostics` runs analyzers with no option values and decides nothing
-- Manifest: `<paths>` holding `.csproj`, `.props`, `.targets`, or `packages.lock.json` -> `dotnet restore --locked-mode` and repository-wide checks run too
-- Host: Rhino and Grasshopper plug-ins have no validator, and host-loaded changes prove themselves through their `rhino:testing` suite
+Tool behavior passes meet:
+- Build: `dotnet build -warnaserror` compiles under every analyzer the project references, the repository's own analyzers included
+- Analyzers: codelens `get_diagnostics` runs analyzers with no option values and decides nothing

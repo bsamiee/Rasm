@@ -277,7 +277,6 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 
 Each new postscript is one `GhidraScript` file in the bundle, arguments through `Arguments.Usage` or `Arguments.parse`, lines through `Report.write`:
 - Build: Ghidra recompiles only files newer than their classes, a changed signature in a shared file takes `touch` on each caller
-- Checks: Every script compiles under `javac` against the jars under `$GHIDRA_INSTALL_DIR/Ghidra` and passes the project's Java checkers
 - Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed API's source
 - Carriers: `Report.Result` holds expected failures, `Report.all` collects every one
 - Libraries: Guava, Gson, commons-lang3, and commons-io are on the script classpath

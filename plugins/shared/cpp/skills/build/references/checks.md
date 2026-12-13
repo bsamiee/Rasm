@@ -21,9 +21,9 @@ Set `CMAKE_<LANG>_CLANG_TIDY` to a semicolon-separated command in a Ninja or Mak
 - Use `HeaderFilterRegex` to restrict header diagnostics. System header diagnostics also require `SystemHeaders`
 - Enable query-based checks with `--experimental-custom-checks`. Each `CustomChecks` entry names a check, a `clang-query` matcher, and diagnostics
 - Select each query with `custom-<name>` in `Checks`. Match each diagnostic's `BindName` to a binding in the query
-- Run custom checks on matching and nonmatching files with the real compiler flags. `--verify-config` can flag custom names as unknown
+- `--verify-config` can flag custom check names as unknown
 - In a fix preset, set `CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR=<dir>` and append `--warnings-as-errors=-*` to collect diagnostic fixes
-- Apply them with `clang-apply-replacements --format --style=file --style-config=<root> <dir>` and rerun lint
+- Apply them with `clang-apply-replacements --format --style=file --style-config=<root> <dir>`
 
 ### [02.1]-[HEADER_DIAGNOSTICS]
 
@@ -32,7 +32,7 @@ Checks limited to the main file need a compilation entry for the header.
 - Add headers to `FILE_SET <set> TYPE SOURCES` in lint trees. Set `LANGUAGE` on sets with one language or on individual headers in mixed sets
 - With Clang, select `-xc-header`, `-xc++-header`, or `-xobjective-c++-header` and pass `SHELL:-Xclang -emit-obj` to emit an object
 - For a header-only library, put the source set on an object target that links the interface target
-- Validate pure Metal headers with the Metal compiler
+- Pure Metal headers take diagnostics from the Metal compiler
 
 ## [03]-[CLANG_FORMAT]
 
@@ -61,4 +61,4 @@ Diagnostics:
 
 - Without a direct header entry, clangd can borrow a compile command from an including source or infer one from a similarly named file
 - Use `clangd --check=<file>` to inspect the selected command and diagnose a single file
-- Query-based checks require `FastCheckFilter: Loose` or `None`. Run the full check set in the lint build
+- Query-based checks require `FastCheckFilter: Loose` or `None`, and the lint build runs the full check set

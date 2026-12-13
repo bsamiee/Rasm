@@ -18,7 +18,7 @@ description: "Apply for video probing, HDR tone-mapping, frame rate conformance,
 - Finish filtered graphics as 8-bit BT.709 before a 10-bit master: `scale=out_color_matrix=bt709:out_range=tv,format=yuv420p`
 - Hardware encoders serve drafts, software encodes the master: `-c:v h264_videotoolbox -q:v <q>`
 - Cut and join by stream copy, cuts snap to keyframes: `ffmpeg -ss <t0> -to <t1> -i <in> -c copy <out>`
-- Re-wrap a download with its index first, prove streams equal: `-map 0 -c copy -movflags +faststart`, `-map 0 -c copy -f streamhash -`
+- Re-wrap a download with its index first: `-map 0 -c copy -movflags +faststart`
 - Agents read frames and a transcript, never a transcript alone: `video-sheets <video> <dir>` writes labeled 2x2 sheets
 - `video-sheets` keeps the last frame before each screen change, `0.01 3 10` after `<dir>` for a room-filmed talk, `0.1 3 30` for a podcast
 - Cut detection (`scdet`, `select='gt(scene,0.3)'`) finds hard cuts alone and misses slides and screen recordings

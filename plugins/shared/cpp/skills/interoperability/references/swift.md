@@ -33,7 +33,7 @@ Functions:
   SwiftName: 'Image.unobserve(self:_:)'
 ```
 
-Keep an explicit module map in SwiftPM so the importer discovers the adjacent API notes. Run `swift-synthesize-interface` with a fresh cache and the client's target, SDK, and importer flags. Check the signatures, since API notes that match no declaration can pass silently.
+Keep an explicit module map in SwiftPM so the importer discovers the adjacent API notes. `swift-synthesize-interface` with a fresh cache and the client's target, SDK, and importer flags prints the imported Swift interface, and API notes that match no declaration pass silently.
 
 ```bash
 xcrun swift-synthesize-interface -module-name Image -I . -Xcc -std=c23 \

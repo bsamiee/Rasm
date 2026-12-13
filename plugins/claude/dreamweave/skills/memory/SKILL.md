@@ -1,6 +1,6 @@
 ---
 name: memory
-description: "Use when saving, editing, or consolidating Claude Code auto-memory files, covering acceptance criteria, kinds, layers, links, names, descriptions, and index checks"
+description: "Use when saving, editing, or consolidating Claude Code auto-memory files, covering acceptance criteria, kinds, layers, links, names, descriptions, and the index"
 ---
 
 # [DREAMWEAVE_MEMORY]
@@ -129,7 +129,6 @@ Knowledge splits into general and specific layers, keeping each fact in 1 file o
 1. Partition candidate facts into shared general facts against per-subject specifics before writing any file
 2. Create or update the general memory before writing specifics that link it
 3. Write each specific memory silent on shared facts, linking inline via `[[<general-stem>]]` naming what that file answers
-4. Check sibling descriptions remain disjoint with 3 should-load prompts and 1 nearest-sibling excluded prompt per file
 
 ## [05]-[DESCRIPTIONS]
 
@@ -158,19 +157,18 @@ Select the workflow matching the scope of changes:
 1. Filter candidate facts through `[02]` acceptance gates; stop when no fact passes
 2. Search `<memory-dir>` with `rg -il` for subject, tool, and error text, and list `<field>-*` stems; switch to `Edit 1` if an existing memory owns it
 3. Pick kind, `metadata.type`, and stem by `[03]` and `[04]`; write lead, bounds (`Allowed:` / `Holds until:`), body with marks, and inline links
-4. Draft `description` by `[05]` and test against 3 should-load prompts and 1 nearest-sibling excluded prompt
-5. Write the file silently, run `scripts/index.py <memory-dir>`, and fix every blocking finding
+4. Draft `description` by `[05]`
+5. Write the file silently
 
 [CREATE_N]:
 1. Filter all candidate facts through `[02]` and partition shared general facts from per-subject specifics by `[04]`
 2. Write or update the general memory first, then each specific memory silent on shared facts with inline `[[<general-stem>]]` link clauses
-3. Check disjoint descriptions across new and sibling files, run `scripts/index.py <memory-dir>`, and fix every blocking finding
 
 [EDIT_1]:
 1. Read target file, its `MEMORY.md` line, its general memory, nearest siblings, and linkers (`rg -l '\[\[<stem>\]\]' <memory-dir>`)
 2. Rewrite current understanding in place with Edit, preserving unknown frontmatter keys and harness `metadata.{node_type,modified,originSessionId}`
 3. Move cross-sibling facts to the general memory and fix broken, aliased, fragment, or context-free links in touched files
-4. Update `description` when lead, scope, or body answers changed, run `scripts/index.py <memory-dir>`, and fix every blocking finding
+4. Update `description` when lead, scope, or body answers changed
 5. Switch to `Consolidate` when the file passes 4,096 bytes, serves disjoint request groups, or repeats facts shared with siblings lacking a general
 
 [CONSOLIDATE]:

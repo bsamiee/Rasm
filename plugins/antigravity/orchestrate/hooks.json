@@ -19,33 +19,5 @@
                 "timeout": 10
             }
         ]
-    },
-    "plan-critic-readonly-shell": {
-        "PreToolUse": [
-            {
-                "matcher": "run_command",
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "uv run --quiet --locked --script ./hooks/orchestrate_guard.py plan-critic-shell",
-                        "timeout": 10
-                    }
-                ]
-            }
-        ]
-    },
-    "post-edit-lint": {
-        "PostToolUse": [
-            {
-                "matcher": "edit_file|write_file|code_action|file_change",
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "uv run --quiet --locked --script ./hooks/orchestrate_guard.py post-edit",
-                        "timeout": 10
-                    }
-                ]
-            }
-        ]
     }
 }

@@ -39,9 +39,8 @@ Investigations run read-only until step 6 writes one setting:
 2. Local load: pause any bulk transfer flagged by `local_bandwidth_consumer` (`nettop`) before attributing latency or loss to the network
 3. Route: open the reference matching each finding `code` (or `$ARGUMENTS` mode) before deciding any change
 4. Isolate: run one isolating command per failing layer, confirming one suspected cause explains every observed symptom before editing
-5. Monitor: run `network.py monitor --duration <s> --out <before>.ndjson` (`--wifi` wireless, `--duration 0` intermittent), rerun after changing
-6. Change: apply one setting per round with readback and rollback ready; stop read-only if baseline or rollback is unobservable
-7. Prove: rerun `diagnose --baseline <before>.json` (with `--speed` for WAN) or `lan --baseline <before>.json`, confirming `deltas` and fixes
+5. Monitor: run `network.py monitor --duration <s> --out <before>.ndjson` (`--wifi` wireless, `--duration 0` intermittent)
+6. Change: apply one setting per round with rollback ready; stop read-only if baseline or rollback is unobservable
 
 Linux hosts replace `network.py` baseline reads with `ip -j route`, `ip -j -s link`, `ip -j neigh`, `tc -j -s qdisc show`, `ss -tinm`, `nstat -az`, `/proc/net/softnet_stat`, and `resolvectl status`.
 

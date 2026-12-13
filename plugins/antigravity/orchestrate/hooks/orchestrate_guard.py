@@ -11,9 +11,6 @@
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 import re
-import shlex
-import shutil
-import subprocess
 import sys
 
 import msgspec
@@ -21,39 +18,6 @@ import msgspec
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 ALLOW: frozendict[str, object] = frozendict({"decision": "allow"})
-BANNED_LIB_DIRS: frozenset[str] = frozenset({"utils", "helpers", "common", "misc", "drivers", "types", "testing"})
-SOURCE_SUFFIXES: frozenset[str] = frozenset({".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".swift", ".py", ".pyi", ".cs", ".rs", ".cpp", ".cc", ".mm", ".h", ".hpp", ".metal"})
-AST_GREP_SUFFIXES: frozenset[str] = frozenset({
-    ".cs",
-    ".swift",
-    ".ts",
-    ".tsx",
-    ".mts",
-    ".cts",
-    ".js",
-    ".jsx",
-    ".mjs",
-    ".cjs",
-    ".py",
-    ".py3",
-    ".pyi",
-    ".yml",
-    ".yaml",
-    ".json",
-    ".sh",
-    ".bash",
-    ".zsh",
-    ".java",
-})
-OXLINT_SUFFIXES: frozenset[str] = frozenset({".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"})
-PYTHON_SUFFIXES: frozenset[str] = frozenset({".py", ".pyi"})
-READONLY_PROGRAMS: frozenset[str] = frozenset({"rg", "fd", "ls", "wc", "head", "tail", "jq", "yq", "cat", "stat", "file"})
-READONLY_GIT_SUBCOMMANDS: frozenset[str] = frozenset({"ls-files", "status", "diff", "show", "log", "rev-parse", "branch"})
-GIT_VALUE_FLAGS: frozenset[str] = frozenset({"-C", "-c", "--git-dir", "--work-tree"})
-MUTATING_GIT_BRANCH_FLAGS: frozenset[str] = frozenset({"-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy"})
-MUTATING_AST_GREP_FLAGS: frozenset[str] = frozenset({"-U", "--update-all", "-i", "--interactive"})
-SHELL_METACHAR_PATTERN: re.Pattern[str] = re.compile(r"&&|\|\||[;|><`\n]|\$\(")
-MAX_FINDING_LINES: int = 25
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -65,10 +29,8 @@ class _HookInput(msgspec.Struct, frozen=True, kw_only=True):
     model_name: str
     invocation_num: int | None
     artifact_dir: Path | None
-    cwd: Path | None
     tool_name: str
     tool_args: Mapping[str, object]
-    result_text: str
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -104,7 +66,6 @@ def _parse_input(raw: str) -> _HookInput:
     tool_args = _as_mapping(tool_call.get("args"))
     conv_id = _text(data, "conversationId")
     raw_invocation = data.get("invocationNum")
-    raw_result = data.get("result")
     return _HookInput(
         conversation_id=conv_id,
         root_conversation_id=_text(data, "rootConversationId") or conv_id,
@@ -112,10 +73,8 @@ def _parse_input(raw: str) -> _HookInput:
         model_name=_text(data, "modelName"),
         invocation_num=raw_invocation if isinstance(raw_invocation, int) and not isinstance(raw_invocation, bool) else None,
         artifact_dir=_path_from(_text(data, "artifactDirectoryPath")),
-        cwd=_path_from(_text(data, "cwd")),
         tool_name=_text(tool_call, "name"),
         tool_args=tool_args,
-        result_text=raw_result if isinstance(raw_result, str) else "",
     )
 
 
@@ -149,16 +108,6 @@ def _deny(reason: str) -> dict[str, object]:
 def _is_teamwork(name: str) -> bool:
     lowered = name.lower()
     return lowered == "teamwork" or lowered.startswith("teamwork_")
-
-
-def _run_tool(argv: Sequence[str], cwd: Path) -> tuple[int, str]:
-    if shutil.which(argv[0]) is None:
-        return (0, "")
-    try:
-        completed = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=6, check=False)
-    except OSError, subprocess.SubprocessError:
-        return (0, "")
-    return (completed.returncode, "\n".join(part for part in (completed.stdout.strip(), completed.stderr.strip()) if part))
 
 
 # --- [PRE_ORCHESTRATE]
@@ -226,109 +175,6 @@ def _handle_pre_invocation(hook: _HookInput) -> Mapping[str, object]:
     return {}
 
 
-# --- [SHELL_GUARDS]
-
-
-def _git_subcommand(parts: Sequence[str]) -> tuple[str, tuple[str, ...]]:
-    match tuple(parts):
-        case (flag, _, *rest) if flag in GIT_VALUE_FLAGS:
-            return _git_subcommand(rest)
-        case (flag, *rest) if flag.startswith("-"):
-            return _git_subcommand(rest)
-        case (subcmd, *rest):
-            return (subcmd, tuple(rest))
-        case _:
-            return ("", ())
-
-
-def _is_readonly_command(command: str) -> bool:
-    if not command.strip() or SHELL_METACHAR_PATTERN.search(command):
-        return False
-    try:
-        parts = tuple(shlex.split(command))
-    except ValueError:
-        return False
-    match parts:
-        case (head, *rest):
-            match Path(head).name:
-                case program if program in READONLY_PROGRAMS:
-                    return True
-                case "ast-grep":
-                    return not any(arg in MUTATING_AST_GREP_FLAGS for arg in rest)
-                case "git":
-                    subcmd, args = _git_subcommand(rest)
-                    return subcmd in READONLY_GIT_SUBCOMMANDS and (subcmd != "branch" or not any(flag in MUTATING_GIT_BRANCH_FLAGS for flag in args))
-                case _:
-                    return False
-        case _:
-            return False
-
-
-def _handle_plan_critic_shell(hook: _HookInput) -> Mapping[str, object]:
-    if hook.agent_name != "plan-critic":
-        return ALLOW
-    command = _text(hook.tool_args, "CommandLine", "commandLine")
-    return ALLOW if _is_readonly_command(command) else _deny("plan-critic allows read-only inspection commands alone")
-
-
-# --- [POST_EDIT]
-
-
-def _is_lone_mini_folder(target: Path, parts: tuple[str, ...]) -> bool:
-    if len(parts) <= 4 or target.suffix not in SOURCE_SUFFIXES or target.stem.lower() != target.parent.name.lower():
-        return False
-    try:
-        children = tuple(target.parent.iterdir())
-    except OSError:
-        return False
-    return not any(child.is_dir() for child in children) and sum(child.is_file() and child.suffix in SOURCE_SUFFIXES for child in children) == 1
-
-
-def _layout_findings(target: Path, workspace: Path) -> tuple[str, ...]:
-    try:
-        rel = target.resolve().relative_to(workspace.resolve())
-    except ValueError:
-        return ()
-    parts = rel.parts
-    in_libs = len(parts) >= 3 and parts[0] == "libs"
-    banned = tuple(segment for segment in parts[1:-1] if segment.lower() in BANNED_LIB_DIRS) if in_libs else ()
-    return tuple(
-        item
-        for item in (f"layout: banned folder segment {banned[0]} in {rel}" if banned else "", f"layout: 1-file mini-folder {rel}" if in_libs and _is_lone_mini_folder(target, parts) else "")
-        if item
-    )
-
-
-def _linter_commands(target: Path, workspace: Path) -> tuple[tuple[str, ...], ...]:
-    suffix = target.suffix.lower()
-    candidates: tuple[tuple[bool, tuple[str, ...]], ...] = (
-        ((workspace / "sgconfig.yml").is_file() and suffix in AST_GREP_SUFFIXES, ("ast-grep", "scan", "--report-style", "short", str(target))),
-        (suffix in OXLINT_SUFFIXES and (workspace / ".config" / "oxlint.config.ts").is_file(), ("oxlint", "--config", ".config/oxlint.config.ts", "--format", "unix", str(target))),
-        (suffix == ".swift" and (workspace / ".config" / "swiftlint.yml").is_file(), ("swiftlint", "lint", "--quiet", "--config", ".config/swiftlint.yml", str(target))),
-        (suffix in PYTHON_SUFFIXES, ("ruff", "check", "--output-format", "concise", str(target))),
-    )
-    return tuple(argv for enabled, argv in candidates if enabled)
-
-
-def _handle_post_edit(hook: _HookInput) -> Mapping[str, object]:
-    raw_path = _text(hook.tool_args, "Path", "path", "TargetFile", "file_path")
-    if not raw_path:
-        return {}
-    workspace = (hook.cwd or Path.cwd()).resolve()
-    target = (Path(raw_path) if Path(raw_path).is_absolute() else (workspace / raw_path)).resolve()
-    if not target.is_file() or not target.is_relative_to(workspace):
-        return {}
-    all_lines = (
-        *_layout_findings(target, workspace),
-        *(line for argv in _linter_commands(target, workspace) for code, output in (_run_tool(argv, workspace),) if code != 0 and output for line in output.splitlines() if line.strip()),
-    )
-    if not all_lines:
-        return {}
-    suffix = f"\n... ({len(all_lines) - MAX_FINDING_LINES} more lines)" if len(all_lines) > MAX_FINDING_LINES else ""
-    report = "[orchestrate:lint]\n" + "\n".join(all_lines[:MAX_FINDING_LINES]) + suffix
-    return {"overwriteResult": f"{hook.result_text}\n\n{report}" if hook.result_text else report}
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
@@ -338,10 +184,6 @@ def _dispatch(command: str, hook: _HookInput) -> Mapping[str, object]:
             return _handle_pre_orchestrate(hook)
         case "pre-invocation":
             return _handle_pre_invocation(hook)
-        case "plan-critic-shell":
-            return _handle_plan_critic_shell(hook)
-        case "post-edit":
-            return _handle_post_edit(hook)
         case _:
             return ALLOW if hook.tool_name else {}
 

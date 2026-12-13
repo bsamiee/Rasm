@@ -64,9 +64,9 @@ Session rules:
 ## [04]-[RELOAD_AND_SCRIPTS]
 
 Development builds reload without restarting the host (installed plugins require host restart):
-1. Rebuild `<build>` and verify output contains the edit with `rg -Fq -- '<changed text>' <built script>`
+1. Rebuild `<build>`
 2. Send `reload` with the existing `pluginSessionId`
-3. Rerun failing operations and confirm updated values at each stop
+3. Rerun failing operations and read values at each stop
 
 UXP scripts (`.idjs`, `.psjs`) support debugging where `supportedFeatures.debugScripts` is true:
 - Send `runScript` with `"params": {"provider": {"type": "disk", "path": "<folder>"}, "fileName": "<script>", "userArgs": []}`

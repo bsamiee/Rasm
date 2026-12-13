@@ -42,18 +42,8 @@ Placeholders mean one thing each across these files: `<crate>` the crate under t
 Each test is seen red for its named reason before code makes it green, once `code:test` steps 1 to 6 fixed its source, partitions, and oracle:
 1. Signature: declare the item returning a value the test names as wrong (`Ok(0)`, `Vec::new()`), as a compile error or an early panic is no red
 2. Red: run `cargo nextest run -p <package> -E 'test(/^<module>::<function>(::|$)/)'`, and read the assertion's left and right
-3. Green: write the least code that passes, then rerun step 2's command, green on that test
+3. Green: write the least code that passes
 4. Next: add the next row and read its first run, where red returns to step 3 and green keeps the row only for a partition no other row holds
-5. Proof: run the commands in the table below in order
-6. Survivors: each missed mutant takes a case through Strengthening, and the built binary runs once through its own entry point
-
-Step 5 runs these commands in order:
-
-| [INDEX] | [COMMAND]                                   | [ARGUMENT]                        |
-| :-----: | :------------------------------------------ | :-------------------------------- |
-|  [01]   | `git add --intent-to-add`                   | Each new file                     |
-|  [02]   | `git diff --default-prefix <base> > <diff>` | Change's start commit as `<base>` |
-|  [03]   | Mutation command                            | `--in-diff <diff>`                |
 
 `no tests to run` (exit status 4) reads as a filter matching no name, a test file no `mod` line declares, or a package the profile's `default-filter` drops.
 
@@ -74,13 +64,11 @@ cargo mutants --baseline=skip --timeout <seconds> --file <source> -- -E 'test(/^
 Red tests change code or test once the behavior's source decides which is wrong:
 1. Reproduce: run `cargo nextest run -p <package> -E 'test(=<test>)' --no-capture`, and read the panic's location or the printed error
 2. Decide: compare the failing value with the behavior's source, where a wrong value sends the fix to code and a changed contract to the test
-3. Rerun: step 1's command green after the fix
 
 Flaky tests take a stress run as their red:
 1. Alone: run `cargo nextest run -p <package> -E 'test(=<test>)' --stress-count <count>`, where one red run shows nondeterminism inside the test
 2. Beside siblings: run the same with `-E 'binary_id(<package>::<target>)'`, where red only here shows an outside resource siblings share
 3. Fix: move the uncontrolled input (a clock, a port, an iteration order, a shared object) to a parameter or a controlled double, as a retry hides it
-4. Rerun: the stress run that went red, now green across every repetition
 
 ## [03]-[ASSERTIONS]
 
@@ -188,9 +176,8 @@ Editing, improving, or grading a suite runs in order, and a grade stops after st
 5. Delete: each test of a Delete kind with every mention (its fixture files, snapshot, nextest override, and each helper it alone read)
 6. Rebuild: each Coupled or Costly test at an interface callers use, and each Flaky test's input through Failures, one test per step
 7. Raise: each form in the table below to its raised form
-8. Compare: step 2's mutation runs again, where each mutant step 2 caught and no test now catches takes a new test red first
-9. Replace: each partition a deleted test claimed and no kept test holds takes a new test from its source, red first
-10. Strengthen: each missed mutant through Strengthening, or its verdict from the mutation reference
+8. Replace: each partition a deleted test claimed and no kept test holds takes a new test from its source, red first
+9. Strengthen: each missed mutant through Strengthening, or its verdict from the mutation reference
 
 Step 7 raises each form to the form beside it:
 

@@ -5,7 +5,7 @@ export const meta = {
     phases: [
         { title: 'Rebuild', detail: 'per file: a writer rebuilds for the focus, an adversary rebuilds further, no barrier between files' },
         { title: 'Review', detail: 'Claude, Codex, and Antigravity each score every file and trace each shortfall to a guidance line' },
-        { title: 'Land', detail: 'one agent lands the edits the code proves inside the guidance and returns the rest' },
+        { title: 'Land', detail: 'one agent lands the edits inside the guidance and returns the rest' },
     ],
 };
 
@@ -82,7 +82,7 @@ const brief = `Judge guidance by the code rebuilt from it. Edit no file and star
 Writers rebuilt each file below from the guidance for this round's focus, and adversaries rebuilt them further; their misses follow, each traced to an instruction line. ${READ} ${INTENT} Then read each file in full with \`git diff -- <file>\`, and each other instruction file the agents read where a miss traces to it: ${[...new Set(lanes.flatMap((lane) => lane.loaded))].filter((path) => !guidance.includes(path)).join(', ') || 'none'}.
 - Focus: ${focus}
 - scores: each file out of 10 against the focus and the guidance, with what holds it below 10.
-- edits: each defect, miss, or weaker form traced to its cause as one exact replacement: \`path\` the instruction file, \`old\` text copied from it that occurs once there and covers a whole line, bullet, or code fence, \`new\` its replacement or empty to cut, \`evidence\` each file:line it answers. ${GUIDANCE} are refined in depth around the focus: a form the code reached that they lack, a line the code proved wrong, vague, or buried, overlap merged, surface or restated content cut. Every other instruction file changes only at a line a miss traces to. New text states the form positively and completely, and names only members the installed packages and language declare.
+- edits: each defect, miss, or weaker form traced to its cause as one exact replacement: \`path\` the instruction file, \`old\` text copied from it that occurs once there and covers a whole line, bullet, or code fence, \`new\` its replacement or empty to cut, \`evidence\` each file:line it answers. ${GUIDANCE} are refined in depth around the focus: a form the code reached that they lack, a line the code showed wrong, vague, or buried, overlap merged, surface or restated content cut. Every other instruction file changes only at a line a miss traces to. New text states the form positively and completely, and names only members the installed packages and language declare.
 - code: each defect still in the files, at file:line, with the rebuilt form.
 ${SHAPE}
 
@@ -127,10 +127,10 @@ const land = await agent(
 
 Load writing:prose and write every guidance edit to it. ${READ} ${INTENT} Then read each file in full with \`git diff -- <file>\`, and the three reports.
 - Focus: ${focus}
-- Land each edit to ${GUIDANCE} whose evidence holds in the cited lines, merging overlapping edits into the strongest wording. Reject an edit that names a repository, product, project, or path, coins a term, restates a default or another line, rewords without changing what an agent writes, frames negatively, or moves a file off its purpose or form.
-- An edit to any other file whose evidence holds returns in \`outside\`, merged and unapplied.
+- Land each edit to ${GUIDANCE}, merging overlapping edits into the strongest wording. Reject an edit that names a repository, product, project, or path, coins a term, restates a default or another line, rewords without changing what an agent writes, frames negatively, or moves a file off its purpose or form.
+- An edit to any other file returns in \`outside\`, merged and unapplied.
 ${SHAPE}
-- Fix each code defect that holds when read, under these rules:
+- Fix each code defect under these rules:
 ${RULES}
 
 Return each reviewer's score per file, each landed edit with its path and the reviewers behind it, each outside edit, each rejected edit with its reason, and each code fix at file:line.

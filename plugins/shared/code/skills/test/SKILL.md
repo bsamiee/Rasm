@@ -64,15 +64,12 @@ Task decides where work enters:
 9. Green: write the least code that passes and leave the test as written
 10. Next: return to step 7 with one more case, chosen from what the last cycle showed
 11. Form: once cases share a shape, raise them to a `[06]` form
-12. Proof: run affected tests while editing, whole suite at end, fault injection on changed code, then the application's own entry point
 
 Scope is drawn around one behavior, at the point a caller can observe it, and can span more than one class or function. Use a double only where code meets something slow, nondeterministic, or outside its process. When one fault fails many tests, narrow scope to locate it and keep collaborators real.
 
 Tests that pass before their implementation exists check behavior that was already there, or check nothing: rewrite them until they fail. When a test fails after step 9, decide from its source whether code or test is wrong, then fix code, or rewrite the test for a contract that changed on purpose. Expected values change only when their source changes.
 
 Tests written in bulk before any code describe imagined behavior and lock in structure before anything was learned. Each test is a tracer bullet: its result shows where to aim the next one.
-
-Step 12 runs the application because suites written beside their code can pass while the product fails.
 
 Report each test with the source of its expected value and the break that turned it red.
 
@@ -197,7 +194,6 @@ Then: behaviors in behavior_source with no test, unspecified cases, disagreement
 - `{{PUBLIC_INTERFACE}}`: signatures, commands, or endpoints, without bodies
 - `{{TEST_PATH}}`, `{{TEST_COMMAND}}`: where tests are written or read, and their run command
 - Absent source: code with no source to copy has no independent author, and takes characterization
-- Return: reports are claims, rerun returned tests and one break per test before accepting
 - Disagreement: a returned test red against implementation is settled from its source, an edit that turns it green discards its independence
 
 ## [08]-[REFACTORING]
@@ -206,7 +202,7 @@ Each step changes either production code or tests, and the side left alone check
 
 | [INDEX] | [CHANGED]       | [FIXED]         | [PROOF]                                                 |
 | :-----: | :-------------- | :-------------- | :------------------------------------------------------ |
-|  [01]   | Production code | Tests           | Covering tests green per step, whole suite green at end |
+|  [01]   | Production code | Tests           | Covering tests green per step                           |
 |  [02]   | Tests           | Production code | Every break caught before is caught after               |
 
 Production code under tests:

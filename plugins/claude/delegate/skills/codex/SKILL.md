@@ -1,6 +1,6 @@
 ---
 name: codex
-description: "Use when work needs OpenAI's agent: its own review of a diff, a precise second reader, an exhaustive defect hunt, a 3D scene or formal proof, or a cheap bounded task run beside this session, covering headless `codex exec` runs, the choice between Sol and Astra, briefs, structured results, and result checks"
+description: "Use when work needs OpenAI's agent: its own review of a diff, a precise second reader, an exhaustive defect hunt, a 3D scene or formal proof, or a cheap bounded task run beside this session, covering headless `codex exec` runs, the choice between Sol and Astra, briefs, and structured results"
 argument-hint: "[task]"
 ---
 
@@ -16,13 +16,13 @@ Every job runs at `xhigh` effort on the standard service tier, and its row picks
 | :-----: | :----- | :--------------------------------------------------------------------------- | :-------------- |
 |  [01]   | Review | Codex's own review of uncommitted changes, a branch, or a commit             | `gpt-6.2-sol`   |
 |  [02]   | Read   | Precise second reading of a finished feature, few findings and few wrong     | `gpt-6.2-sol`   |
-|  [03]   | Task   | Bounded terminal or code task its brief states, proven by a command          | `gpt-6.2-sol`   |
+|  [03]   | Task   | Bounded terminal or code task its brief states                               | `gpt-6.2-sol`   |
 |  [04]   | Hunt   | Exhaustive defect search where a miss costs more than triage of false alarms | `gpt-6.2-astra` |
 |  [05]   | Trace  | One defect crossing services or processes this session failed to explain     | `gpt-6.2-astra` |
 |  [06]   | Scene  | 3D or interactive scene: WebGL, a game prototype, Blender scripting          | `gpt-6.2-astra` |
 |  [07]   | Proof  | Formal mathematics, a proof assistant, an algorithm with a stated bound      | `gpt-6.2-astra` |
 
-Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Task, Scene, and Proof write, every other job reads, and findings this session confirmed go to a fresh write run.
+Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Task, Scene, and Proof write, every other job reads, and findings go to a fresh write run.
 
 Features to merge, large refactors, unattended runs of hours, security review, and prose for readers stay here or go to `delegate:antigravity`: Astra stops early, reports tersely, and refuses some vulnerability work.
 
@@ -63,12 +63,11 @@ Rules a review enforces sit under `## Code Review Rules` in the `AGENTS.md` near
 
 ## [03]-[BRIEF]
 
-- Outcome first, then what this session checks when the work returns
-- Done condition as a command or an observable state: make it run, read the result, fix what fails
+- Outcome first
 - Actions that proceed without asking, listed, in place of a rule to ask first
-- For a read or hunt, each finding with its trigger, what is observed, and how to verify it
-- For a write, the task and the command that proves it done, and no commit
-- For a scene or proof, the artifact's path and the command that opens or checks it
+- For a read or hunt, each finding with its trigger and what is observed
+- For a write, the task and no commit
+- For a scene or proof, the artifact's path and the command that opens it
 - Final message complete without the run's history, with every blocker it met
 - Headless runs ask nothing: Codex decides each open choice itself, so the brief states every choice that matters
 
@@ -77,6 +76,5 @@ Rules a review enforces sit under `## Code Review Rules` in the `AGENTS.md` near
 Reports and the files they name decide a run's result:
 - Good results have exit `0` and an `-o` file of some size, findings included, and `turn.failed` in the events marks a failed turn
 - Stderr holds connection errors of MCP servers whose application is closed, the `-o` file alone is the verdict
-- Blockers Astra met can be missing from its report: a task is judged by its diff and proving command rerun here
-- Findings are read against the code before they are used, Astra's hunt most of all
+- Blockers Astra met can be missing from its report: a task is judged by its diff
 - Use `delegate:audit` for a reading of paths by parallel readers, `delegate:council` for a scored review of a change

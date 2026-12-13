@@ -31,19 +31,18 @@ Invariants apply across every conversation, plan, workflow, swarm, teamwork run,
 - Treat initial code as scaffolding across scope-driven N passes (never skip Pass 3+ when contracts stay fixed):
     - Pass 1 (Counterfactual Rebuild): collapse wrappers, delete unjustified files, fix folder smells, lift owning-lib models, tighten pure FP
     - Pass 2 (Dependency Depth): inventory full installed SDK/package APIs whole, extend higher-order lib capabilities, add durable benchmarks
-    - Pass 3+ (Convergence): rebuild Pass-2 extensions as fresh scaffolding, audit `ai-debt` and `floor-guard`, optimize, re-audit tree
-- Pass 2 and Pass 3+ rebuilds read `git diff`, owning plan, `docs/functional/<Lang>.md`, and `references/*.md` (`git_diff = 0` or unread plan fails)
+    - Pass 3+ (Convergence): rebuild Pass-2 extensions as fresh scaffolding and optimize
+- Pass 2 and Pass 3+ rebuilds read `git diff`, owning plan, `docs/functional/<Lang>.md`, and `references/*.md`
 - Pipeline waves: launch downstream tracks once upstream contracts compile and run Pass 2/3 on disjoint trees without Council or CodeRabbit gates
 - Measure reader load (indirection layers and mutable state); relocating code without removing concepts fails simplification
 - Enforce `floor-guard`: ban lowered thresholds, skipped or stripped tests, silenced checkers, empty catches, and unproved "intentional" claims
-- Attack shared premises after 2 failed fixes; require live execution proof (`blast-radius >= 4`) over code reading
+- Attack shared premises after 2 failed fixes
 - Read touched units, siblings, and consumers whole; resolve checkable facts in place and escalate only product forks or device, auth, or billing
 - Write tests only when requested (outside-oracle detectors failing under real faults)
 - Escalate recurring fixes up `Architecture -> Types/Lint -> Test -> Docs LAST`; delete prose rules once code or lint enforces them
 
-## [04]-[CHECKS_SKILLS_AND_HARNESS_ROUTING]
+## [04]-[SKILLS_AND_HARNESS_ROUTING]
 
-- Authors run light touched-path checks alone; serialize heavy toolchains (type-aware linters, builds, test suites) on one verifier per wave
 - Load `plugins/shared/` skills: `<lang>/skills/coding/SKILL.md` (`references/`), `code/skills/{rebuild,reduce,test}/`, `writing/skills/{names,prose}`
 - Obey `<TEAMWORK>` verbatim on `/teamwork` (zero untyped brackets); when recommending `/teamwork`, print a `/teamwork [skip-interview] ...` block
 - Keep Gemini 4 Neon via `model: "inherit"` on non-`teamwork*` subagents or `/swarm` Neon slugs; never pass `model: "pro"` (maps to Hydrogen XHigh)

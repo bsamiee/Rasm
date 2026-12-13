@@ -1,6 +1,6 @@
 # [PREVIEW]
 
-`scripts/preview.py` runs a built mod beside a recorder plugin and reports what each surface drew, called, and refused, as report lines. Read the report before claiming a draw works on a surface.
+`scripts/preview.py` runs a built mod beside a recorder plugin and reports what each surface drew, called, and refused, as report lines.
 
 ## [01]-[MOUNT]
 

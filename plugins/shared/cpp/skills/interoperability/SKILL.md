@@ -66,16 +66,7 @@ Members `width` and `height` are `uint32_t`, so their product fits in `uint64_t`
 
 Use `[[gnu::nothrow]]` only on declarations that prevent exception propagation. The compiler can omit unwind handling at those call sites.
 
-## [04]-[STEPS]
-
-1. Compile the C header on its own in C and C++ at each supported target, with the production warning flags
-2. Inspect Swift's synthesized interface or generated bindings for type widths, layout, nullability, ownership, and calling conventions
-3. Compare a dynamic library's exported symbols with its public declarations
-4. Exercise recovery from allocation failure and verify handle, buffer, and callback lifetimes across failure, cancellation, and teardown
-5. Run separate AddressSanitizer and ThreadSanitizer suites for concurrent calls and callback removal during delivery
-6. Load and call the library through each client in its actual host. Exercise termination paths in separate processes
-
-## [05]-[COST]
+## [04]-[COST]
 
 - Use a native function pointer or a blittable `LibraryImport` as a benchmark baseline
 - Measure dispatch, ownership, marshalling, and batch size separately

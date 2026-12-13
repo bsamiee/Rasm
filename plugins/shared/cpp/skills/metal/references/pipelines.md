@@ -80,11 +80,10 @@ xcrun metal-tt -gpu-family metal4 "-macos-version-min=$deployment_target" -L "$l
 
 ## [04]-[REFLECTION]
 
-Use shader reflection to check the bindings and ABI of the specialized pipeline.
-
-- Set `MTL4PipelineOptions.shaderReflection` to `MTL4ShaderReflectionBindingInfo | MTL4ShaderReflectionBufferTypeInfo` for layout inspection
-- Compare a bound struct's size and alignment with `bufferDataSize` and `bufferAlignment`, and offsets with `bufferStructType.members`
-- `packed_float3` and `float3` both reflect as `MTLDataTypeFloat3`; compare layout offsets and alignment, not the reflected element type alone
+Shader reflection reports the bindings and ABI of the specialized pipeline:
+- `MTL4PipelineOptions.shaderReflection` set to `MTL4ShaderReflectionBindingInfo | MTL4ShaderReflectionBufferTypeInfo` reports layout
+- `bufferDataSize`, `bufferAlignment`, and `bufferStructType.members` report a bound struct's size, alignment, and offsets
+- `packed_float3` and `float3` both reflect as `MTLDataTypeFloat3`, and only layout offsets and alignment tell them apart
 
 ## [05]-[FORWARD_PROGRESS]
 

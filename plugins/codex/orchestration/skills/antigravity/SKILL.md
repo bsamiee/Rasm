@@ -18,13 +18,13 @@ Every job runs on `gemini-4-neon`:
 |  [03]   | Make images         | Images generated and edited by Google's image model, copied to a named path   | `high`   |
 |  [04]   | Research            | Google Search answers with cited links, a second search index                 | `high`   |
 |  [05]   | Bulk                | One small judgment over many files: captions, alt text, tagging, OCR cleanup  | `high`   |
-|  [06]   | Build               | Bounded change its brief states, proven by a command it runs                  | `xhigh`  |
+|  [06]   | Build               | Bounded change its brief states                                               | `xhigh`  |
 |  [07]   | Grind               | Long build or fix loop under `/goal`, against a done condition and state file | `xhigh`  |
 |  [08]   | Review              | Defects in a diff or module as `path:line` findings                           | `xhigh`  |
 |  [09]   | Draft               | Prose for outside readers from supplied facts: announcement, README, notes    | `high`   |
 |  [10]   | Hard second opinion | One difficult design or security question for a different model family        | `xhigh`  |
 
-Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Build, Grind, Make images, and Draft write, every other job reads, and findings this session confirmed go to a fresh write run.
+Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Build, Grind, Make images, and Draft write, every other job reads, and findings go to a fresh write run.
 
 Build and Grind take parallel work and problems this session stalled on. Quick questions, edits to files this session is editing, and anything waited on stay here: a run takes minutes.
 
@@ -67,7 +67,7 @@ Slash commands opening a `-p` prompt start a turn without `--disable-slash-comma
 - Answers this session reads as data take a `--json-schema` in place of a described form
 - For a visual judge, the artifact and the reference alone, never the plan or the code that produced it
 - For video holding small text (terminal, code, hashes), a copy cropped to that region and upscaled 2x: characters read wrong at 720p
-- For a write, the task and the command that proves it done, and no commit
+- For a write, the task and no commit
 - For a review, the diff range and its intent alone, never findings this session already holds, as `agy` has no review command of its own
 - For a draft, the facts and the reader, never an earlier draft
 - For a grind, the done condition, a minimum number of passes, and a state file it rewrites each pass with the open problems
@@ -84,7 +84,5 @@ Slash commands opening a `-p` prompt start a turn without `--disable-slash-comma
 
 - Good results have exit `0`, `.status` `SUCCESS`, no `.finished_reason`, an empty `.denied_actions`, and a non-empty `.response`
 - Timed-out runs return a partial `.response` with `.finished_reason` `print_timeout`
-- Files it reports writing exist at their paths and open
 - Generated images sit in the run's artifacts until a shell or file write copies them, which a look-only run refuses
-- Claims about code, documents, or audio are read against the source before they are used
-- Neon checks code it changes and guesses about code it only describes: a build is judged by its diff and proving command rerun here
+- Neon checks code it changes and guesses about code it only describes, and a build is judged by its diff

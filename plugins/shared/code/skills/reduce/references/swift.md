@@ -181,7 +181,7 @@ Swift states a concept once through its type: synthesis and attached macros writ
 - Wrappers: `@propertyWrapper` types and accessor macros state one get and set pair for every property using them, and `$name` reads its projection
 - Builders: `@resultBuilder` types (`ViewBuilder`) state a declarative tree as statements, in place of arrays built by hand
 
-Host rules apply where the compiler checks code, each proved by a probe or a build of root `Package.swift`:
+Host rules apply where the compiler checks code:
 - Coders: hand-written `init(from:)` keeps synthesized `encode(to:)` over the same `CodingKeys`, and a hand-written encoder matching it goes alone
 - Enums: synthesized `Codable` writes `{"<case>": {"<label>": ..., "_1": ...}}` and `{"<case>": {}}`, a shape apart from a `_tag` field form
 - Observable: synthesized `Codable` of an `@Observable` class writes `_<field>` keys, and its warning on `_$observationRegistrar` fails the build
@@ -189,7 +189,7 @@ Host rules apply where the compiler checks code, each proved by a probe or a bui
 - Snake case: `.convertToSnakeCase` writes `traceID` as `trace_id` and leaves `[String: V]` keys as written
 - Chains: `-Xfrontend -warn-long-expression-type-checking-scopes <n>` under warnings as errors fails an expression past `<n>` type-check scopes, and flattened chains over `Result` and optionals state closure types
 - Case paths: `[case:]` subscript on a `Result` with a tuple success type crashes IR generation with no `error:` line, and non-tuple successes pass
-- Isolation: `swiftc -typecheck` passes region isolation and noncopyable move errors that `xcodebuild` reports, and only a build proves a pass
+- Isolation: `swiftc -typecheck` passes region isolation and noncopyable move errors that `xcodebuild` reports
 
 ## [05]-[PATTERNS]
 
@@ -225,20 +225,10 @@ Rows hold under conditions below:
 - Row [11] -> `make` a protocol requirement names (`makeIterator`, `makeAsyncIterator`, `makeNSView`) stays, as its host calls it by name
 - Row [11] -> wire keys stay exact as `CodingKeys` raw values, and a host's own spelling stays in the call reading it
 
-## [06]-[CHECK]
+## [06]-[TOOLS]
 
-Checks run per pass, each command in its own background call, one Xcode build at a time, `<fix>` and `<check>` naming the repository's own fix and check commands and `<scheme>` the workspace scheme building every module:
-
-```bash
-<fix> <paths>
-<check> <paths>
-xcodebuild test -workspace <workspace> -scheme <scheme> -destination 'platform=macOS' -only-testing:<Target>[/<Suite>]
-```
-
-- Autofix: swiftlint fixes rewrite `catch let name` to `catch` and `Type.init(` to `Self.init(`, and each file is read again after `<fix>`
-- Build: `<check>` builds `<scheme>` and each app reading the module in `xcodebuild`
+Tool behavior passes meet:
+- Autofix: swiftlint fixes rewrite `catch let name` to `catch` and `Type.init(` to `Self.init(`
 - Log: build logs read at "The following build commands failed" and "Please submit a bug report", never at `error:` lines alone
 - Stale: failed modules leave importers on a stale interface, and importer errors can be false until the first cause is fixed
-- Suites: pass changing a suite or code under test -> test line naming its target, its other forms in `swift:testing`
-- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they report findings outside pass paths
-- Nested roots: SwiftPM roots outside `<scheme>` build apart through `swift build --package-path <root>`
+- Nested roots: SwiftPM roots outside the workspace scheme build apart through `swift build --package-path <root>`

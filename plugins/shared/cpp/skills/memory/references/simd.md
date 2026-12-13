@@ -57,8 +57,6 @@ When compiling for one fixed target ISA (`-mcpu` or `-march`):
 - Inspect `-Rpass-missed=loop-vectorize -Rpass-analysis=loop-vectorize` for aliasing, alignment, and profitability decisions on contiguous traversals
 - Fold `<simd>` vectors (`std::simd::vec<T>`) loaded by `unchecked_load` from full contiguous chunks
 - Handle the tail with scalar code or `partial_load` and `select` to set inactive lanes to the identity before `reduce`
-- Compare each SIMD target against an independent scalar oracle at lengths `{0, 1, lanes - 1, lanes, lanes + 1, 4 * lanes + 1}` and unaligned offsets
-- Derive floating-point tolerances and NaN handling from the numerical contract
 
 ## [03]-[STREAMING_STORES]
 
@@ -66,7 +64,7 @@ For write-only buffers exceeding last-level cache, write-allocate caches may fet
 - Align the streaming region to cache-line and vector-store boundaries, leaving partial lines to ordinary stores
 - Stream full vectors with `hn::Stream(vec, tag, aligned_dst)`. Keep partial vectors out of this path because a store can exceed their logical width
 - Call `hwy::FlushStream()` from `hwy/cache_control.h` on the writer before publishing with release. Readers acquire before loading
-- Verify net speedup on hardware, as non-temporal stores reduce throughput when output fits in cache or readers touch it immediately
+- Non-temporal stores reduce throughput when output fits in cache or readers touch it immediately
 
 ## [04]-[SOFTWARE_PREFETCHING]
 

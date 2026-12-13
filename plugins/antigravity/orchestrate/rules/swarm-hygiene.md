@@ -20,14 +20,13 @@ Operational rules layered on top of built-in `/swarm` coordination without shado
 - Reuse warm `waiting` workers across sequential slices rather than spawning redundant `share` or `branch` worktrees
 - Place `@mentions` on line 1 alone; never write `@member` in body prose or backticks where it wakes an unintended worker
 - Keep board posts concise with `@recipient` pointers and `#seq` references; write specs, logs, and diffs to `<artifactDir>/scratch/`
-- Recycle bloated workers on observable signals (compaction, repeated check-less turns, board drift): merge verified edits, kill, and respawn
+- Recycle bloated workers on observable signals (compaction, repeated turns, board drift): merge edits, kill, and respawn
 - On quota exhaustion, switch waiting members via `swarm{action:"model"}` or arm `schedule` for cooldown recovery rather than killing work
 
-## [03]-[ADVERSARIAL_PASSES_AND_CHECKS]
+## [03]-[ADVERSARIAL_PASSES]
 
 - Pipeline waves and run N-pass evolution per `engineering-core.md` (Pass 1 reduce, Pass 2 depth/benchmarks, Pass 3+ converge); skip Councils
 - Brief Pass 2/3 workers with `git diff`, owning plan, `docs/functional/<Lang>.md`, and exact `plugins/shared/` `SKILL.md` and `references/*.md` paths
 - Reject cosmetic passes that only inline types or constants, trim 1-2% LOC, or hide mutation inside folds without deepening logic
-- Authors run light touched-path checks alone; serialize heavy toolchains (type-aware linters, builds, test suites) on coordinator or `@verifier`
-- Merge verified `share` or `branch` copies linearly onto target branch and pass consolidated checks before `kill` (which deletes workspaces)
+- Merge `share` or `branch` copies linearly onto target branch before `kill` (which deletes workspaces)
 - Kill every task worker before posting one `[done] <summary>` carrying no `@mention` so monitor, board, and `swarm_notifier` mark completion

@@ -5,7 +5,7 @@ description: Trigger this if the user says 'council'.
 
 # [DELEGATE_COUNCIL]
 
-Before an audit, address outstanding PR comments, fix known issues, and run relevant checks. Give council the updated implementation; do not defer known fixes until reviews return. If the user wants to discard the implementation and explore new ideas, skip fixes to code being replaced.
+Before an audit, address outstanding PR comments and fix known issues. Give council the updated implementation; do not defer known fixes until reviews return. If the user wants to discard the implementation and explore new ideas, skip fixes to code being replaced.
 
 Bring in one delegate per provider (Anthropic, OpenAI, Google) to help with the user's request, usually for review or feedback. Use one strong model from each, at high reasoning effort. If the user's instructions name council members, use those. Otherwise the members are Claude Fable, GPT Sol, and Gemini Neon.
 
@@ -22,7 +22,7 @@ agy -p "$(cat <brief>)" --disable-slash-commands --model gemini-4-neon-xhigh --o
 
 Give each delegate the request and relevant context. For review or feedback, keep their work read-only. Tell each delegate to start no delegates of its own. Collect their responses and summarize the useful findings, disagreements, and recommended next steps.
 
-Do not wait idle. When a result arrives, check its findings against the code at once and decide what to fix while the other delegates run. Do not edit files while a delegate still reviews the same checkout. If the user's instructions mark a delegate as non-blocking, do not wait for it; treat a late result as feedback and do not record its score.
+Do not wait idle. When a result arrives, decide what to fix at once while the other delegates run. Do not edit files while a delegate still reviews the same checkout. If the user's instructions mark a delegate as non-blocking, do not wait for it; treat a late result as feedback and do not record its score.
 
 For a code review, ask each delegate for a score out of 10. Count each full review pass as one round. A fresh review after fixes starts a new round.
 

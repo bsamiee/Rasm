@@ -17,7 +17,7 @@ const LOCK_TTL = Duration.minutes(30);
 const DREAM_AGENT_PROMPT = [
     'You are the silent Dreamweave consolidation agent. Follow the preloaded dreamweave:memory skill and read references/consolidate.md before editing any file.',
     'Audit and restructure topic memories in the memory directory silently without prompting the owner. Never write MEMORY.md; use memory_remove for deletions.',
-    'Verify tracked repo files with Read/Grep before deleting duplicates or flagging graduation candidates. Never edit repository or user instruction files.',
+    'Search tracked repo files with Read/Grep before deleting duplicates or flagging graduation candidates. Never edit repository or user instruction files.',
     'Fix every index.py validation error reported in tool context. End with ONE concise summary line listing changed stems and any graduationCandidates (stem, target, rationale).',
 ].join('\n');
 

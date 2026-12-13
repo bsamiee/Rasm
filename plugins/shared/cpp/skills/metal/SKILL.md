@@ -62,7 +62,7 @@ Metal scalar and vector layouts map to these host types:
 |  [06]   | `bool`          |   1    | `bool`               | `byte`                        |
 
 - Native Swift structs can reuse a nested struct's tail padding. Import the C declaration to preserve its layout
-- Verify C# size and field offsets with `sizeof` and field addresses. `Vector4` can misalign a field that expects `float4`
+- `Vector4` can misalign a C# field that expects `float4`
 
 ## [02]-[SHADING_LANGUAGE]
 
@@ -219,7 +219,7 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR
 - API Validation checks host encoding, including invalid bindings and launch dimensions
 - Shader Validation instruments out-of-bounds accesses and use of nonresident resources
 - Line tables map Shader Validation reports to source. Shader Validation zero-fills invalid reads and drops writes by default
-- Check readback even when submission succeeds. Ordering errors, partial-group mistakes, and NaN propagation can survive both validation layers
+- Ordering errors, partial-group mistakes, and NaN propagation can survive both validation layers
 - `MTL_HUD_ENABLED=1` displays runtime GPU metrics during interactive profiling
 
 ## [06]-[CAPTURES_AND_LOGGING]

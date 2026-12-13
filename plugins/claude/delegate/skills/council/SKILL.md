@@ -9,7 +9,7 @@ Councils give one change to one delegate per provider, each a strong model at hi
 
 ## [01]-[PREPARATION]
 
-- Outstanding pull request comments, known issues, and relevant checks are handled before a round, so the council reads the updated implementation
+- Outstanding pull request comments and known issues are handled before a round, so the council reads the updated implementation
 - Known fixes are made before the round, never deferred until reviews return
 - Code the owner discards to explore new ideas takes no fixes
 
@@ -34,7 +34,7 @@ Commands follow provider order OpenAI, Google:
 - Briefs hold the request and its context, keep a review or feedback run read-only, and tell the delegate to start no delegates of its own
 - Code reviews ask each delegate for a score out of 10
 - Rounds count full review passes, and a review after fixes starts a new round
-- Reports are checked against the code as each arrives, and fixes are decided while the other delegates run
+- Reports are read as each arrives, and fixes are decided while the other delegates run
 - Files stay unedited while a delegate still reviews the same checkout
 - Delegates the owner marks non-blocking are not waited for, and a late result is feedback with no recorded score
 - Findings, disagreements, and recommended next steps of every response are summarized together

@@ -125,8 +125,3 @@ Async code runs as futures a runtime polls:
 - Function breakpoint `pending` with `Resolved locations: 0` -> name differs from the printed path, take the `/re` form
 - Dependency frames name no file -> `[profile.<profile>.package.<crate>] debug = "full"`, rebuild
 - Debug build behaves and optimized build does not -> read `references/checks.md`, as undefined behavior shows there first
-
-## [09]-[PROOF]
-
-1. `cargo nextest run -p <package> -E 'test(=<test>)'` passes outside the debugger
-2. Fixes of undefined behavior pass the check of `references/checks.md` that found it

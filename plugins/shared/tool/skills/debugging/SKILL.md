@@ -17,7 +17,7 @@ Every runtime defect runs these steps in order, each finished before the next:
 2. Stop: one stop at the earliest line where state is in doubt, before any edit
 3. Read: stop's answer first, then frames back from a wrong value to the frame that produced it
 4. Cause: one sentence, `<X> causes it, as changing <Y> removes it`, weighed against one rival cause the same stop rules out
-5. Prove: one change at the producing frame, a stop at that line showing a correct value, then reproduction and covering tests passing
+5. Prove: one change at the producing frame, and a stop at that line showing a correct value
 6. Report: every session detached and every artifact removed, then the report block filled
 
 Evidence rules:
@@ -162,7 +162,6 @@ Reproduced: <command> -> <output> | no, because <difference>
 Evidence:   <file:line, frame, value, artifact path>
 Cause:      <one sentence> | unproven
 Fix:        <file:line, change> | none
-Proof:      <command> -> <output>
 Left open:  <what was not verified, the probe that would settle it>
 Removed:    <sessions, breakpoints, files, signals>
 ```

@@ -143,11 +143,7 @@ Readings and the next action:
 - Blender MCP call hangs -> a stop holds the main thread, `resume` `wait`, then `continue`
 - `pause` stopping nothing -> main thread waits in native code or loops on one line, [CRASH](references/crash.md) names the frame
 
-## [07]-[PROOF_AND_CLEANUP]
-
-Proofs repeat the trigger in the same process:
-1. Breakpoint at the corrected line shows the corrected value, and registered state or output shows the result
-2. Check shell status 0 for a background launch-hold run, whose debugger session can report `state: detached`
+## [07]-[CLEANUP]
 
 Cleanup leaves Blender as found:
 - Endpoint and its adapter live until Blender exits, and a normal exit removes `<pid>.port` and `<pid>.stacks`

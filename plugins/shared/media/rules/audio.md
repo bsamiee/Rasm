@@ -10,7 +10,7 @@ description: "Apply for audio loudness measurement, normalization, speech cleanu
 - Clean speech in order, loudness last: `-af highpass=f=<80>,afftdn=nr=<dB>,acompressor=threshold=<n>dB:ratio=<r>`
 - Intermediates stay 48 kHz and lossless: `-af aresample=48000:resampler=soxr -c:a pcm_s24le`
 - Master by linear gain: `ffmpeg-normalize <mix> -t -16 -tp -1 --keep-lra-above-loudness-range-target -ar 48000 -c:a pcm_s24le --verify -o <out>`
-- Reach the target by gain into a limiter at four times the rate, then measure true peak
+- Reach the target by gain into a limiter at four times the rate
 - Limiter chain: `volume=<n>dB,aresample=192000,alimiter=limit=<lin>:level=false,aresample=48000`
 - Compress a mono voice before any stereo upmix, upmixed it sits 3 dB lower and compresses less
 - Captions a video already carries come before any transcription: `yt-dlp --skip-download --asr <url>`
