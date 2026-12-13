@@ -37,6 +37,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "DarwinCTests",
+        "name": "DarwinCTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "KeyboardTests",
         "name": "KeyboardTests"
       }
@@ -128,6 +135,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "WindowServerTests",
+        "name": "WindowServerTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "AutomationTests",
         "name": "AutomationTests"
       }
@@ -137,20 +151,6 @@
         "containerPath": "container:../..",
         "identifier": "WindowControlTests",
         "name": "WindowControlTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "WindowServerTests",
-        "name": "WindowServerTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "DarwinExportsTests",
-        "name": "DarwinExportsTests"
       }
     },
     {
@@ -177,15 +177,15 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "DarwinCTests",
-        "name": "DarwinCTests"
+        "identifier": "RelayTests",
+        "name": "RelayTests"
       }
     },
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "RelayTests",
-        "name": "RelayTests"
+        "identifier": "DarwinExportsTests",
+        "name": "DarwinExportsTests"
       }
     }
   ],

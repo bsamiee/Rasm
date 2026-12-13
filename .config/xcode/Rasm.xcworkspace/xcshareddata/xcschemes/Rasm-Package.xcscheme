@@ -6,12 +6,6 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ImagingLayout" BuildableName="ImagingLayout" BlueprintName="ImagingLayout" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="PrivateSPI" BuildableName="PrivateSPI" BlueprintName="PrivateSPI" ReferencedContainer="container:../.."></BuildableReference>
-            </BuildActionEntry>
-            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="MetalCompiler" BuildableName="MetalCompiler" BlueprintName="MetalCompiler" ReferencedContainer="container:../.."></BuildableReference>
-            </BuildActionEntry>
-            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ShaderLayout" BuildableName="ShaderLayout" BlueprintName="ShaderLayout" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
@@ -78,9 +72,6 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Canvas" BuildableName="Canvas" BlueprintName="Canvas" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="DarwinExports" BuildableName="DarwinExports" BlueprintName="DarwinExports" ReferencedContainer="container:../.."></BuildableReference>
-            </BuildActionEntry>
-            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Relay" BuildableName="Relay" BlueprintName="Relay" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
@@ -92,8 +83,17 @@
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TestSupport" BuildableName="TestSupport" BlueprintName="TestSupport" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="DarwinExports" BuildableName="DarwinExports" BlueprintName="DarwinExports" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="PrivateSPI" BuildableName="PrivateSPI" BlueprintName="PrivateSPI" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="MetalCompiler" BuildableName="MetalCompiler" BlueprintName="MetalCompiler" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="SnapshotTestSupport" BuildableName="SnapshotTestSupport" BlueprintName="SnapshotTestSupport" ReferencedContainer="container:../.."></BuildableReference>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TestingSupport" BuildableName="TestingSupport" BlueprintName="TestingSupport" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
         </BuildActionEntries>
     </BuildAction>
