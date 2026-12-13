@@ -46,17 +46,12 @@
 
     <ItemGroup Label="Source Checksums"> <!-- Compile holds only sources here, before targets add generated files -->
         <SourceChecksum Include="$(MSBuildProjectFile);@(Compile);$([MSBuild]::ValueOrDefault('$(NuGetLockFilePath)', 'packages.lock.json'))" />
-        <SourceChecksum Include="$(DirectoryBuildPropsPath);$(DirectoryBuildTargetsPath);$(DirectoryPackagesPropsPath)" />
-        <SourceChecksum Include="$([MSBuild]::GetPathOfFileAbove('global.json', '$(MSBuildProjectDirectory)'));$([MSBuild]::GetPathOfFileAbove('NuGet.config', '$(MSBuildProjectDirectory)'))" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="PublishSourceChecksums" AfterTargets="ComputeFilesToPublish">
-        <ItemGroup>
-            <SourceChecksum Include="@(PotentialEditorConfigFiles->Exists());@(GlobalAnalyzerConfigFiles->Exists())" />
-        </ItemGroup>
-        <GetFileHash Files="@(SourceChecksum->Distinct())" Algorithm="SHA256">
+        <GetFileHash Files="@(SourceChecksum)" Algorithm="SHA256">
             <Output TaskParameter="Items" ItemName="_SourceChecksum" />
         </GetFileHash>
         <ItemGroup>
