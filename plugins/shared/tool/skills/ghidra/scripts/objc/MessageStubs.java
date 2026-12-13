@@ -2,8 +2,6 @@ package objc;
 
 import module java.base;
 
-import headless.Result;
-
 import ghidra.app.util.bin.format.objc.objc1.Objc1Constants;
 import ghidra.app.util.bin.format.objc.objc2.Objc2Constants;
 import ghidra.app.util.sourcelanguage.ObjcSourceLanguageSpecExtension;
@@ -21,6 +19,8 @@ import ghidra.program.model.symbol.ReferenceManager;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.util.exception.DuplicateNameException;
 import ghidra.util.exception.InvalidInputException;
+
+import headless.Result;
 
 import util.CollectionUtils;
 
@@ -71,8 +71,8 @@ public final class MessageStubs {
                 .map(selector -> Objc1Constants.OBJC_MSG_SEND + "$" + selector)
                 .map(name ->
                         name.equals(stub.getName())
-                                        && ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS.equals(
-                                                stub.getCallingConventionName())
+                                        && ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS
+                                                .equals(stub.getCallingConventionName())
                                 ? new Renaming(Status.UNCHANGED, row)
                                 : switch (retype(stub, name)) {
                                     case Result.Success(var renamed) ->

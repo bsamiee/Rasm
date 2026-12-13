@@ -22,7 +22,8 @@ public record Call(Call.Callee callee, Function caller, Address address, String 
 
     // --- [READING]
 
-    public static List<Result<Call>> read(DecompileResults results, Map<Address, List<Callee>> callees) {
+    public static List<Result<Call>> read(
+            DecompileResults results, Map<Address, List<Callee>> callees) {
         Function caller = results.getFunction();
         return Streams.stream(
                         Iterators.filter(
@@ -42,7 +43,8 @@ public record Call(Call.Callee callee, Function caller, Address address, String 
                 .filter(token -> token.getOpen() >= 0)
                 .findFirst()
                 .<Result<Call>>map(open ->
-                        new Result.Success<>(new Call(callee, caller, address, arguments(name, open))))
+                        new Result.Success<>(
+                                new Call(callee, caller, address, arguments(name, open))))
                 .orElseGet(() ->
                         new Result.Failure<>(
                                 "%s at %s: call to `%s` holds no argument list"
@@ -64,7 +66,8 @@ public record Call(Call.Callee callee, Function caller, Address address, String 
                 IntStream.range(0, tokens.size())
                         .filter(index -> ",".equals(tokens.get(index).getText()))
                         .filter(index -> name.Parent().equals(tokens.get(index).Parent()));
-        return IntStream.concat(IntStream.concat(IntStream.of(-1), commas), IntStream.of(tokens.size()))
+        return IntStream.concat(
+                        IntStream.concat(IntStream.of(-1), commas), IntStream.of(tokens.size()))
                 .boxed()
                 .gather(Gatherers.windowSliding(2))
                 .map(cut ->

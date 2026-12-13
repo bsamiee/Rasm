@@ -1,236 +1,54 @@
 import module java.base;
 
-import com.google.common.collect.Iterables;
-import com.google.common.collect.Streams;
+import callgraph.Functions;
+import callgraph.Neighbor;
+import callgraph.Selection;
 
-import ghidra.app.decompiler.ClangToken;
-import ghidra.app.decompiler.ClangTypeToken;
-import ghidra.app.decompiler.ClangVariableToken;
-import ghidra.app.decompiler.DecompileResults;
+import decompiler.Block;
+import decompiler.Decompilation;
+
 import ghidra.app.script.GhidraScript;
-import ghidra.program.database.data.DataTypeUtilities;
-import ghidra.program.model.address.Address;
-import ghidra.program.model.data.Composite;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeWriter;
-import ghidra.program.model.data.Enum;
-import ghidra.program.model.data.TypeDef;
-import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Function;
-import ghidra.program.model.pcode.HighFunctionDBUtil;
-import ghidra.program.model.pcode.HighLocal;
-import ghidra.program.model.pcode.HighSymbol;
-import ghidra.program.model.pcode.Varnode;
 
-import headless.Arguments;
-import headless.Functions;
 import headless.Report;
+import headless.Result;
+import headless.Setting;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public class Decompile extends GhidraScript {
-
-    // --- [RESULTS]
-
-    private record Decompiled(
-            String body, List<Map.Entry<Address, String>> globals, List<DataType> types) {}
-
-    private Decompiled read(DecompileResults results) {
-        Iterable<ClangToken> tokens = () -> results.getCCodeMarkup().tokenIterator(true);
-        return new Decompiled(
-                results.getDecompiledFunction().getC().strip(),
-                Streams.stream(Iterables.filter(tokens, ClangVariableToken.class))
-                        .flatMap(token ->
-                                Stream.concat(
-                                                Stream.ofNullable(token.getVarnode())
-                                                        .map(Varnode::getAddress),
-                                                Stream.ofNullable(token.getPcodeOp())
-                                                        .filter(_ ->
-                                                                !(token.getHighVariable()
-                                                                        instanceof HighLocal))
-                                                        .map(op ->
-                                                                HighFunctionDBUtil
-                                                                        .getSpacebaseReferenceAddress(
-                                                                                getAddressFactory(),
-                                                                                op)))
-                                        .filter(Objects::nonNull)
-                                        .filter(Address::isMemoryAddress)
-                                        .limit(1)
-                                        .map(address -> Map.entry(address, token)))
-                        .collect(
-                                Collectors.toCollection(
-                                        () -> new TreeSet<>(Map.Entry.comparingByKey())))
-                        .stream()
-                        .map(entry -> {
-                            Address address = entry.getKey();
-                            ClangVariableToken token = entry.getValue();
-                            var data = Optional.ofNullable(getDataAt(address));
-                            DataType type =
-                                    Optional.ofNullable(
-                                                    token.getHighSymbol(
-                                                            token.getClangFunction()
-                                                                    .getHighFunction()))
-                                            .map(HighSymbol::getDataType)
-                                            .or(() -> data.map(Data::getDataType))
-                                            .orElse(DataType.DEFAULT);
-                            String declared =
-                                    "// %s %s %s"
-                                            .formatted(
-                                                    address,
-                                                    type.getDisplayName(),
-                                                    token.getText());
-                            return Map.entry(
-                                    address,
-                                    data.map(Data::getDefaultValueRepresentation)
-                                            .filter(Predicate.not(String::isEmpty))
-                                            .map(value -> declared + " = " + value)
-                                            .orElse(declared));
-                        })
-                        .toList(),
-                Streams.stream(Iterables.filter(tokens, ClangTypeToken.class))
-                        .map(ClangTypeToken::getDataType)
-                        .map(DataTypeUtilities::getBaseDataType)
-                        .filter(type ->
-                                type instanceof Composite
-                                        || type instanceof Enum
-                                        || type instanceof TypeDef)
-                        .distinct()
-                        .toList());
-    }
-
-    // --- [SELECTION]
-
-    private static Stream<Map.Entry<Function, String>> expand(
-            Set<Function> seen,
-            List<Function> seeds,
-            java.util.function.Function<Function, Stream<Function>> neighbors,
-            String role,
-            int depth) {
-        return Streams.mapWithIndex(
-                        Stream.iterate(
-                                        seeds,
-                                        Predicate.not(List::isEmpty),
-                                        frontier ->
-                                                frontier.stream()
-                                                        .flatMap(neighbors)
-                                                        .filter(seen::add)
-                                                        .filter(Functions::isDecompilable)
-                                                        .sorted(Functions.BY_ENTRY)
-                                                        .toList())
-                                .limit(depth + 1L),
-                        (frontier, level) ->
-                                frontier.stream()
-                                        .map(function -> Map.entry(function, role + ":" + level)))
-                .skip(1)
-                .flatMap(entries -> entries);
-    }
-
-    // --- [EXECUTION]
-
     @Override
     public void run() throws Exception {
-        Arguments.Request request =
-                Arguments.parse(
+        Selection selection =
+                Selection.parse(
                         getScriptName(),
-                        EnumSet.allOf(Arguments.Setting.class),
+                        EnumSet.allOf(Setting.class),
                         currentProgram,
                         getScriptArgs());
-        Set<Function> seen = new HashSet<>(request.seeds());
-        List<Map.Entry<Function, String>> roles =
-                Streams.concat(
-                                request.seeds().stream().map(seed -> Map.entry(seed, "seed")),
-                                expand(
-                                        seen,
-                                        request.seeds(),
-                                        function -> Functions.callees(function, monitor),
-                                        "callee",
-                                        Arguments.Setting.CALLEES.read(request.settings())),
-                                expand(
-                                        seen,
-                                        request.seeds(),
-                                        function -> Functions.callers(function, monitor),
-                                        "caller",
-                                        Arguments.Setting.CALLERS.read(request.settings())))
-                        .toList();
-        SequencedMap<Function, Report.Result<Decompiled>> results =
-                Functions.decompile(
+        List<Neighbor> neighbors =
+                Neighbor.around(
+                        selection.seeds(),
+                        selection.read(Setting.CALLEES),
+                        selection.read(Setting.CALLERS),
+                        monitor);
+        SequencedMap<Function, Result<Block>> blocks =
+                Decompilation.run(
                         currentProgram,
-                        roles.stream()
-                                .map(Map.Entry::getKey)
+                        neighbors.stream()
+                                .map(Neighbor::function)
                                 .filter(Functions::isDecompilable)
                                 .toList(),
-                        request.settings(),
-                        this::read,
+                        selection.settings(),
+                        Block::read,
                         monitor);
-        List<Report.Result<String>> blocks =
-                roles.stream()
-                        .<Report.Result<String>>map(entry -> {
-                            Function function = entry.getKey();
-                            Address address = function.getEntryPoint();
-                            String name = function.getName(true);
-                            return switch (results.get(function)) {
-                                case null ->
-                                        new Report.Success<>(
-                                                "%s\n// %s %s -> %s"
-                                                        .formatted(
-                                                                Report.subdivider(name),
-                                                                address,
-                                                                function.isThunk()
-                                                                        ? "thunk"
-                                                                        : "stub",
-                                                                Functions.target(function)
-                                                                        .getName(true)));
-                                case Report.Success(var decompiled) -> {
-                                    List<String> names =
-                                            Functions.callers(function, monitor)
-                                                    .filter(caller ->
-                                                            results.get(caller)
-                                                                    instanceof Report.Success<?>)
-                                                    .sorted(Functions.BY_ENTRY)
-                                                    .map(caller -> caller.getName(true))
-                                                    .toList();
-                                    yield new Report.Success<>(
-                                            "%s\n// %s size=%s %s callers=%s%s\n%s"
-                                                    .formatted(
-                                                            Report.subdivider(name),
-                                                            address,
-                                                            function.getBody().getNumAddresses(),
-                                                            entry.getValue(),
-                                                            names.size(),
-                                                            names.isEmpty()
-                                                                    ? ""
-                                                                    : ": "
-                                                                            + String.join(
-                                                                                    ", ", names),
-                                                            decompiled.body()));
-                                }
-                                case Report.Failure(var cause) ->
-                                        new Report.Failure<>(
-                                                "%s %s %s: %s"
-                                                        .formatted(
-                                                                address,
-                                                                name,
-                                                                entry.getValue(),
-                                                                cause));
-                            };
-                        })
-                        .toList();
-        List<String> globals =
-                results.values().stream()
-                        .flatMap(Report.Result::values)
-                        .map(Decompiled::globals)
-                        .flatMap(List::stream)
-                        .collect(
-                                Collectors.toCollection(
-                                        () -> new TreeSet<>(Map.Entry.comparingByKey())))
-                        .stream()
-                        .map(Map.Entry::getValue)
-                        .toList();
+        List<Result<String>> texts =
+                neighbors.stream().map(neighbor -> text(neighbor, blocks)).toList();
         SortedSet<DataType> types =
-                results.values().stream()
-                        .flatMap(Report.Result::values)
-                        .map(Decompiled::types)
-                        .flatMap(List::stream)
+                blocks.values().stream()
+                        .flatMap(Result::values)
+                        .flatMap(block -> block.types().stream())
                         .collect(
                                 Collectors.toCollection(() ->
                                         new TreeSet<>(
@@ -238,17 +56,75 @@ public class Decompile extends GhidraScript {
         var declarations = new StringWriter();
         new DataTypeWriter(currentProgram.getDataTypeManager(), declarations)
                 .write(List.copyOf(types), monitor);
-        var sections =
-                List.of(
-                        Report.Section.rows(
-                                "FUNCTIONS",
-                                blocks.stream().flatMap(Report.Result::values).toList()),
-                        Report.Section.comments(
-                                "FAILED",
-                                blocks.stream().flatMap(Report.Result::failures).toList()),
-                        Report.Section.rows("GLOBALS", globals),
-                        new Report.Section(
-                                "TYPES", types.size(), declarations.toString().lines().toList()));
-        println(Report.write(request.out(), currentProgram, sections, request.arguments()));
+        var report =
+                new Report(
+                        currentProgram,
+                        Stream.concat(
+                                        Report.Section.outcomes("FUNCTIONS", "FAILED", texts)
+                                                .stream(),
+                                        Stream.of(
+                                                Report.Section.rows(
+                                                        "GLOBALS",
+                                                        blocks.values().stream()
+                                                                .flatMap(Result::values)
+                                                                .flatMap(block ->
+                                                                        block.globals().stream())
+                                                                .collect(
+                                                                        Collectors.toCollection(
+                                                                                () ->
+                                                                                        new TreeSet<>(
+                                                                                                Block
+                                                                                                        .BY_ADDRESS)))
+                                                                .stream()
+                                                                .map(Block.Global::row)
+                                                                .toList()),
+                                                new Report.Section(
+                                                        "TYPES",
+                                                        types.size(),
+                                                        declarations.toString().lines().toList())))
+                                .toList(),
+                        selection.arguments());
+        println(report.write(selection.out()));
+    }
+
+    private Result<String> text(Neighbor neighbor, Map<Function, Result<Block>> blocks) {
+        Function function = neighbor.function();
+        String header = Report.subdivider(function.getName(true));
+        return switch (blocks.get(function)) {
+            case null ->
+                    new Result.Success<>(
+                            "%s\n// %s %s -> %s"
+                                    .formatted(
+                                            header,
+                                            function.getEntryPoint(),
+                                            function.isThunk() ? "thunk" : "stub",
+                                            Functions.target(function).getName(true)));
+            case Result.Success(var block) -> {
+                List<String> callers =
+                        Functions.callers(function, monitor)
+                                .filter(caller -> blocks.get(caller) instanceof Result.Success<?>)
+                                .sorted(Functions.BY_ENTRY)
+                                .map(caller -> caller.getName(true))
+                                .toList();
+                yield new Result.Success<>(
+                        "%s\n// %s size=%s %s callers=%s%s\n%s"
+                                .formatted(
+                                        header,
+                                        function.getEntryPoint(),
+                                        function.getBody().getNumAddresses(),
+                                        neighbor.role(),
+                                        callers.size(),
+                                        callers.isEmpty() ? "" : ": " + String.join(", ", callers),
+                                        block.body()));
+            }
+            case Result.Failure(var cause) ->
+                    new Result.Failure<>(
+                            "%s %s %s: %s"
+                                    .formatted(
+                                            function.getEntryPoint(),
+                                            function.getName(true),
+                                            neighbor.role(),
+                                            cause));
+        };
     }
 }

@@ -55,7 +55,8 @@ public enum Seed {
                 .mapFailure(cause -> "Seed `%s` %s".formatted(text, cause))
                 .flatMap(found ->
                         found.isEmpty()
-                                ? new Result.Failure<>("Seed `%s` matches no function".formatted(text))
+                                ? new Result.Failure<>(
+                                        "Seed `%s` matches no function".formatted(text))
                                 : new Result.Success<>(found));
     }
 
@@ -91,12 +92,15 @@ public enum Seed {
                                     .distinct()
                                     .toList());
             case TAG ->
-                    switch (program.getFunctionManager().getFunctionTagManager().getFunctionTag(text)) {
+                    switch (program.getFunctionManager()
+                            .getFunctionTagManager()
+                            .getFunctionTag(text)) {
                         case null -> new Result.Failure<>("names no function tag");
                         case FunctionTag tag ->
                                 new Result.Success<>(
                                         Functions.internal(program)
-                                                .filter(function -> function.getTags().contains(tag))
+                                                .filter(function ->
+                                                        function.getTags().contains(tag))
                                                 .toList());
                     };
             case NAME -> new Result.Success<>(named(text::equals, program));
@@ -105,7 +109,8 @@ public enum Seed {
 
     private static List<Function> named(Predicate<String> test, Program program) {
         return Functions.internal(program)
-                .filter(function -> test.test(function.getName(true)) || test.test(function.getName()))
+                .filter(function ->
+                        test.test(function.getName(true)) || test.test(function.getName()))
                 .toList();
     }
 }

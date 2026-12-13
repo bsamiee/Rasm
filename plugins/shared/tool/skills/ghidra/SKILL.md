@@ -20,9 +20,6 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - [10]-[APPLY](scripts/Apply.java): Postscript applying names, labels, comments, prototypes, and locals from row files
 - [11]-[HEADERS](scripts/Headers.java): Postscript applying C header types and prototypes
 - [12]-[DROP](scripts/Drop.java): Postscript removing data types by path
-- [13]-[ARGUMENTS](scripts/headless/Arguments.java): Usage text, seeds, and settings scripts share
-- [14]-[FUNCTIONS](scripts/headless/Functions.java): Call graph and decompile operations scripts share
-- [15]-[REPORT](scripts/headless/Report.java): Result type, sections, and file writer scripts share
 
 [FACTS]:
 - Run: Postscripts take the output path as their first argument, `Serve.java` none
@@ -136,7 +133,7 @@ Seeds and settings of `Decompile.java` and `CallSites.java`:
 
 Repeated reads and edits on one project run through one `Serve.java` process, as each headless run pays a JVM start, bundle load, and project open:
 1. Process in the background on any program of the project
-2. One request per connection, the reply printing `ok <seconds>s[ saved <program>]` or `failed <seconds>s <cause>`
+2. One request per connection, the reply printing `ok <seconds>s[ saved <program>]` or `failed <seconds>s <cause>`, seconds to the nanosecond
 3. Stop, then the headless run saves and releases the project
 
 ```bash
@@ -147,6 +144,7 @@ echo stop | nc -U "$GHIDRA_PROJECT_DIR/<name>.sock"
 
 - Requests: `<program>` is a project path (`<file>` or `/<folder>/<file>`), `<script>` any script on `-scriptPath`, tab-split cells keep spaces
 - Requests: Run one at a time, a script edited between requests rebuilds before its next run
+- Requests: A malformed line or one past the size limit replies `failed 0.000000000s <cause>`, `stop` replies nothing
 - Socket: Intake and reply each allow five seconds, a request line holds at most 64 KiB
 - Socket: `nc` exits 1 with no reply when no `Serve.java` runs on the project
 - Socket: Paths over 102 bytes on macOS fail `Serve.java` with `Unix domain path too long`, import under a shorter `<name>`
@@ -188,6 +186,7 @@ clang -dM -E -x c /dev/null -target <triple> -fno-blocks -o <macros>
 - Defines: `-D<name>[=<value>]` on the command wins over a macro in the `-imacros` file
 - Defines: CParser rejects the `^` block pointers `__BLOCKS__` enables, `-fno-blocks` keeps the macro out of `<macros>`
 - Include: CoreFoundation and C library headers parse under `-I` framework `Headers`, `usr/include`, and clang's `include`
+- Include: `__has_include` and `::` conditions are rewritten in headers a literal `#include` reaches, a macro-named `#include` skips the rewrite
 - Prototypes: Definitions apply to functions named with and without a leading underscore and follow a thunk to the thunked function
 
 Types removed by path:
@@ -208,14 +207,12 @@ Types removed by path:
 
 ```json
 {
-    "steps": 2000000,
     "stubs": { "<external>": "<sleigh>" },
     "runs": [
         {
             "id": "<id>",
             "entry": "<seed> | 0x<hex>",
             "keep": false,
-            "steps": 2000000,
             "registers": { "<register>": "0x<hex>" },
             "memory": { "0x<hex>": "<hex bytes>" },
             "reads": { "0x<hex>": 16 },
@@ -229,7 +226,9 @@ Types removed by path:
 <run> -readOnly -postScript Emu.java <out> <plan>
 ```
 
-- Entry: Seed matching one function or an address, `keep` runs on memory the previous run left, a run's `steps` replaces the plan's
+- Entry: Seed matching one function or an address, `keep` runs on memory the previous run left
+- Steps: Plan `steps` caps each run at 100000 instructions and stub calls by default, a run's `steps` replaces it
+- Steps: Every step pays Ghidra's p-code interpreter, so a run raises its `steps` only after an `exhausted` stop
 - Stubs: Thunks and pointer slots of an external function run the plan's Sleigh for its name or zero the return register, then return
 - Stubs: Sleigh writes registers and memory (`x0 = *[ram]:8 0x<hex>:8;`), a heap is a cell the stub advances
 - Layout: Sentinel return address, stub traps, and stack sit above the program's last block, inputs go outside program blocks and layout
@@ -275,8 +274,12 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 
 ## [08]-[EXTEND]
 
-Each new postscript is one `GhidraScript` file in the bundle, arguments through `Arguments.Usage` or `Arguments.parse`, lines through `Report.write`:
+Each new postscript is one `GhidraScript` file at the bundle root composing a named package that holds its logic, arguments through `Usage` or `Selection.parse`, lines through `Report.write`:
+- Layout: `-postScript <Script>.java` resolves at a `-scriptPath` root alone, so entry scripts stay unpackaged and logic goes in a package
+- Layout: Package classes compile on the plain classpath of Ghidra's jars too, where JMH and JFR method timing reach them
 - Build: Ghidra recompiles only files newer than their classes, a changed signature in a shared file takes `touch` on each caller
+- Build: Bundles compile without `--enable-preview`, so a preview language feature or API fails the file and every file referencing it
+- Profiles: JFR method timing aborts on a bundle class, as the OSGi loader resolves no `jdk.jfr.tracing`, and JFR sampling reaches it
 - Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed API's source
-- Carriers: `Report.Result` holds expected failures, `Report.all` collects every one
+- Carriers: `Result` holds expected failures, `Result.zip` and `Result.all` collect every one
 - Libraries: Guava, Gson, commons-lang3, and commons-io are on the script classpath

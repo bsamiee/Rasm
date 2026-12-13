@@ -15,7 +15,8 @@ import util.CollectionUtils;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public final class Functions {
-    public static final Comparator<Function> BY_ENTRY = Comparator.comparing(Function::getEntryPoint);
+    public static final Comparator<Function> BY_ENTRY =
+            Comparator.comparing(Function::getEntryPoint);
 
     private Functions() {}
 
@@ -49,7 +50,9 @@ public final class Functions {
                                         current.filter(each ->
                                                         MessageStubs.isStub(each) && seen.add(each))
                                                 .flatMap(stub ->
-                                                        stub.getCalledFunctions(TaskMonitor.DUMMY)
+                                                        stub
+                                                                .getCalledFunctions(
+                                                                        TaskMonitor.DUMMY)
                                                                 .stream()
                                                                 .min(BY_ENTRY)))
                         .map(Optional::orElseThrow)
@@ -78,7 +81,9 @@ public final class Functions {
         return Stream.iterate(
                         calling.apply(List.of(function)),
                         Predicate.not(List::isEmpty),
-                        level -> calling.apply(level.stream().filter(Functions::isForwarder).toList()))
+                        level ->
+                                calling.apply(
+                                        level.stream().filter(Functions::isForwarder).toList()))
                 .flatMap(List::stream)
                 .filter(Predicate.not(Functions::isForwarder))
                 .distinct();

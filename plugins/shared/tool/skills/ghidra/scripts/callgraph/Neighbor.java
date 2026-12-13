@@ -54,14 +54,16 @@ public record Neighbor(Function function, String role) {
                                         Predicate.not(List::isEmpty),
                                         frontier ->
                                                 frontier.stream()
-                                                        .flatMap(each -> direction.of(each, monitor))
+                                                        .flatMap(
+                                                                each -> direction.of(each, monitor))
                                                         .filter(seen::add)
                                                         .filter(Functions::isDecompilable)
                                                         .sorted(Functions.BY_ENTRY)
                                                         .toList())
                                 .limit(depth + 1L),
                         (frontier, level) ->
-                                frontier.stream().map(each -> new Neighbor(each, direction.role(level))))
+                                frontier.stream()
+                                        .map(each -> new Neighbor(each, direction.role(level))))
                 .skip(1)
                 .flatMap(stream -> stream);
     }

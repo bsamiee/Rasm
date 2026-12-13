@@ -64,7 +64,7 @@ public record Block(String body, List<Block.Global> globals, List<DataType> type
                 .filter(Address::isMemoryAddress)
                 .limit(1)
                 .map(address -> {
-                    Optional<Data> data = Optional.ofNullable(program.getListing().getDataAt(address));
+                    var data = Optional.ofNullable(program.getListing().getDataAt(address));
                     String declared =
                             "// %s %s %s"
                                     .formatted(

@@ -28,7 +28,9 @@ public record Usage(String script, String form) {
     }
 
     public <T> Stream<Result<T>> require(boolean present, String noun) {
-        return present ? Stream.empty() : Stream.of(new Result.Failure<>("Arguments name no " + noun));
+        return present
+                ? Stream.empty()
+                : Stream.of(new Result.Failure<>("Arguments name no " + noun));
     }
 
     // --- [OPERANDS]
@@ -45,8 +47,7 @@ public record Usage(String script, String form) {
     }
 
     public Path only(String... args) {
-        reject(operands(args).stream()
-                .map("Argument `%s` follows the output path"::formatted));
+        reject(operands(args).stream().map("Argument `%s` follows the output path"::formatted));
         return out(args);
     }
 
