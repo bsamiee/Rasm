@@ -10,7 +10,7 @@ description: "Use when writing or reviewing a cyclopts app, covering commands, p
 Positional-only parameters are arguments, keyword-only ones options, `*args` takes remaining tokens, and docstring `Args` lines give help:
 
 ```python
-async def launch(folder: Path, /, *argv: str, executable: Annotated[ResolvedExistingFile, Parameter(env_var="HOST_PATH")]) -> Result[int, Faults]:
+def launch(folder: Path, /, *argv: str, executable: Annotated[ResolvedExistingFile, Parameter(env_var="HOST_PATH")]) -> Result[int, Faults]:
     """Run the host executable inside a folder.
 
     Args:
@@ -21,10 +21,7 @@ async def launch(folder: Path, /, *argv: str, executable: Annotated[ResolvedExis
     Returns:
         Host exit status, or the `FAILED` fault of a host that never starts.
     """
-    try:
-        return Ok((await anyio.run_process((executable, *argv), cwd=folder, stdout=None, stderr=None, check=False)).returncode)
-    except OSError as error:
-        return Error(Fault.of(Reason.FAILED, executable, error))
+    return catch(subprocess.call, exception=OSError)((executable, *argv), cwd=folder).map_error(partial(Fault.of, Reason.FAILED, executable))
 ```
 
 `launch <folder> -- -c <code>` passes `-c` to host, `HOST_PATH` fills an omitted `--executable`, and host status becomes command result. Registration reads a signature at once or at first use:

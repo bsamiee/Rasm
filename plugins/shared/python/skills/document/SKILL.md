@@ -48,7 +48,7 @@ Accurate existing docstrings stay. Docstrings in another convention (Sphinx `:pa
 |  [02]   | `Returns:`                | Function returns a value (`DOC201`, a "Returns" summary satisfies it), none without `return` (`DOC202`) |
 |  [03]   | `Yields:`                 | Function contains `yield` (`DOC402`), replaces `Returns:`, a `Yields:` without `yield` fails `DOC403`   |
 |  [04]   | `Raises:`                 | Body contains `raise` (`DOC501`)                                                                        |
-|  [05]   | `Note:` or `Notes:`       | Side effects, mutation of an argument, or a caveat the signature cannot show                            |
+|  [05]   | `Note:` or `Notes:`       | Side effects or a caveat the signature cannot show                                                      |
 |  [06]   | `Example:` or `Examples:` | Usage a reader misuses without one                                                                      |
 |  [07]   | `Attributes:`             | Attributes set in `__init__`, not properties                                                            |
 
@@ -171,7 +171,7 @@ class Match(msgspec.Struct, frozen=True):
 
 ### [05.2]-[ABSTRACT_BASE_CLASSES]
 
-Abstract methods and stub functions (`pass`, `...`, `raise NotImplementedError`) state the interface contract in `Returns:` and `Raises:`, `DOC` rules skip both.
+Abstract methods and `Protocol` members (bodies of `...` or `raise NotImplementedError`) state the interface contract in `Returns:` and `Raises:`, `DOC` rules skip both.
 
 ### [05.3]-[PROPERTIES]
 

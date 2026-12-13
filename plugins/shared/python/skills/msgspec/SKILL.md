@@ -108,23 +108,29 @@ TEXTUAL = frozendict[type, frozendict[str, str]]({Path: frozendict(type="string"
 
 
 def encoded(value: object, /) -> str:
-    if not isinstance(value, tuple(TEXTUAL)):
-        raise NotImplementedError(type(value))
-    return str(value)
+    match next(filter(TEXTUAL.__contains__, type(value).__mro__), None):
+        case None:
+            raise NotImplementedError(type(value))
+        case _:
+            return str(value)
 
 
 def decoded(kind: type, raw: object, /) -> object:
-    if kind not in TEXTUAL:
-        raise NotImplementedError(kind)
-    if not isinstance(raw, str):
-        raise TypeError(f"Expected `str`, got `{type(raw).__name__}`")
-    return kind(raw)
+    match TEXTUAL.get(kind), raw:
+        case None, _:
+            raise NotImplementedError(kind)
+        case _, str():
+            return kind(raw)
+        case _, _:
+            raise TypeError(f"Expected `str`, got `{type(raw).__name__}`")
 
 
 def schema(kind: type, /) -> dict[str, object]:
-    if (node := TEXTUAL.get(kind)) is None:
-        raise NotImplementedError(kind)
-    return dict(node)
+    match TEXTUAL.get(kind):
+        case None:
+            raise NotImplementedError(kind)
+        case node:
+            return dict(node)
 ```
 
 `Encoder(enc_hook=encoded)` writes and `Decoder(<Record>, dec_hook=decoded)` reads every `Path` and `IPv4Address` field, a new type adds one entry:
@@ -136,21 +142,22 @@ def schema(kind: type, /) -> dict[str, object]:
 
 ## [07]-[MESSAGEPACK]
 
-Records holding live handles (host objects, open resources) encode each as an extension value naming its side-table index, and decode resolves it. `linked` adds one entry per distinct handle during one encode and returns the table as a tuple beside the bytes:
+Records holding live handles (host objects, open resources) encode each as an extension value naming its side-table index, and decode resolves it. `linked` encodes each handle as its index in the table its caller holds:
 
 ```python
 LINK = 1
 
 
-def linked[H: Hashable](kind: type[H], record: msgspec.Struct, /) -> tuple[bytes, tuple[H, ...]]:
-    table = defaultdict[H, int](count().__next__)
-
-    def referenced(value: object, /) -> msgspec.msgpack.Ext:
-        if not isinstance(value, kind):
+def referenced[H: Hashable](index: Mapping[H, int], value: H, /) -> msgspec.msgpack.Ext:
+    match index.get(value):
+        case None:
             raise NotImplementedError(type(value))
-        return msgspec.msgpack.Ext(LINK, table[value].to_bytes(4))
+        case position:
+            return msgspec.msgpack.Ext(LINK, position.to_bytes(4))
 
-    return msgspec.msgpack.encode(record, enc_hook=referenced, order="deterministic"), tuple(table)
+
+def linked[H: Hashable](handles: tuple[H, ...], record: msgspec.Struct, /) -> bytes:
+    return msgspec.msgpack.encode(record, enc_hook=partial(referenced, frozendict(zip(handles, count()))))
 
 
 def resolved[H: Hashable](handles: tuple[H, ...], code: int, data: memoryview, /) -> H | msgspec.msgpack.Ext:

@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Python, covering functional design w
 
 # [PYTHON_CODING]
 
-Code targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, comprehension unpacking), or the lowest release `requires-python` accepts where older. Examples use Expression, msgspec, anyio, and numpy types as standard library.
+Code is functional and expression-oriented and targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, comprehension unpacking), or the lowest release `requires-python` accepts where older. Examples use Expression, msgspec, anyio, and numpy types as standard library.
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Functions as values, from operators and dispatch to iteration, topological order, and pipelines
@@ -44,7 +44,7 @@ Functions failing on part of their input narrow it to a validated type or widen 
 
 ### [01.2]-[PURITY]
 
-Pure functions read their arguments alone, and mutating a local that stays in its function keeps them pure:
+Pure functions read their arguments alone:
 - Clock, randomness, and configuration enter as arguments (`def expired(now: datetime, issued: datetime, lifetime: timedelta) -> bool`)
 - Module state and parameter defaults are immutable values built without I/O (`()`, `frozenset()`, `frozendict()`, `NOTHING`, a frozen record)
 - State a step changes returns as its next value (`(State, Event) -> State`)
@@ -128,8 +128,11 @@ class Ramp(msgspec.Struct, frozen=True):
     stops: Annotated[tuple[tuple[Unit, Positive], ...], msgspec.Meta(min_length=2)]
 
     def __post_init__(self) -> None:
-        if any(start >= end for (start, _), (end, _) in pairwise(self.stops)):
-            raise ValueError(self)
+        match tuple((start, end) for (start, _), (end, _) in pairwise(self.stops) if start >= end):
+            case ():
+                return
+            case refused:
+                raise ValueError(refused)
 
     @property
     def slopes(self) -> tuple[float, ...]:
@@ -270,14 +273,17 @@ class Faults(msgspec.Struct, frozen=True):
 - Consumers classify a fault by its `reason` member or by a class pattern on its `cause`
 - Suppressed or warned conditions become an `Error` or a `Result` holding the degraded value
 
-Calls raising one class run under `catch`, an overloaded one in a typed `def` under `@catch`, and calls raising unrelated classes take a `try`. `ran` keeps native launch and exit exceptions as its fault cause:
+Calls raising one class run under `catch`, an overloaded one in a typed `def` under `@catch`, and calls raising unrelated classes stack one `@catch` per class. `ran` keeps native launch and exit exceptions as its fault cause:
 
 ```python
+@catch(exception=subprocess.CalledProcessError)
+@catch(exception=OSError)
+def launched(command: tuple[str, ...], /, *, stdout: int | None) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(command, stdout=stdout, check=True)
+
+
 def ran(program: str, /, *args: str, stdout: int | None = None) -> Result[subprocess.CompletedProcess[bytes], Faults]:
-    try:
-        return Ok(subprocess.run((program, *args), stdout=stdout, check=True))
-    except (OSError, subprocess.CalledProcessError) as error:
-        return Error(Fault.of(Reason.FAILED, (program, *args), error))
+    return launched((program, *args), stdout=stdout).map_error(partial(Fault.of, Reason.FAILED, (program, *args)))
 ```
 
 ### [04.2]-[COMPOSITION]
@@ -373,19 +379,15 @@ Failed opens release every stream opened before them at scope exit, and the body
 
 ### [05.3]-[CONCURRENCY]
 
-Concurrent regions are anyio task groups, tasks return results that cancel no sibling on an expected failure, and exception groups hold defects. `catch` and `bind` span no `await`, and an `async def` holds an awaited raising call in `try` and returns `Error` from its handler:
+Concurrent regions are anyio task groups, tasks return results that cancel no sibling on an expected failure, and exception groups hold defects. `catch` and `bind` span no `await`, so a coroutine runs a caught blocking call through `to_thread.run_sync` and awaits its `Result`:
 
 ```python
-async def loaded(path: anyio.Path, /) -> Result[bytes, Faults]:
-    try:
-        return Ok(await path.read_bytes())
-    except OSError as error:
-        return Error(Fault.of(Reason.UNREADABLE, path, error))
+async def loaded(path: Path, /) -> Result[bytes, Faults]:
+    return await to_thread.run_sync(content, path)
 ```
 
 `await anyio.amap(loaded, paths)` returns each path's outcome in input order, a missing file's fault beside its siblings' bytes:
 - Blocking calls inside a coroutine take their anyio member (`anyio.Path`, `anyio.open_file`, `anyio.run_process`, `anyio.sleep`)
-- `except*` handlers hold no `return`, a handler binds the fault and the function returns it after the `try`
 
 ### [05.4]-[TIME]
 
@@ -461,9 +463,8 @@ Modules a value names at runtime load through the standard library member owning
 |  [02]   | `<module>:<attribute>` | `pkgutil.resolve_name`                                                   |
 |  [03]   | Installed plugin       | `importlib.metadata.entry_points(group=<group>)`, then `EntryPoint.load` |
 |  [04]   | Package data file      | `importlib.resources.files(<module>).joinpath(<part>, ...)`              |
-|  [05]   | Platform module        | Module-level `if sys.platform == "<platform>":` branch                   |
+|  [05]   | Platform module        | `importlib.import_module(f"<package>._{sys.platform}")`                  |
 
 - `importlib.util.find_spec("<package>.<module>")` runs the package's `__init__.py`, a top-level name alone probes without import
 - `importlib.util.LazyLoader` defers a module a runtime value names, `lazy` covers every name the source spells
 - `importlib.reload` re-executes into the same module object, and names a `from` import bound keep their old objects
-- Platform branches type-check under mypy for the `--platform` value alone and under ty for every platform `python-platform = "all"` selects

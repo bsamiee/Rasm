@@ -101,9 +101,11 @@ class Span(BaseModel, frozen=True, extra="forbid"):
 
     @model_validator(mode="after")
     def ordered(self) -> Self:
-        if self.lo > self.hi:
-            raise PydanticCustomError("span_order", "{lo} exceeds {hi}", {"lo": self.lo, "hi": self.hi})
-        return self
+        match self.lo, self.hi:
+            case lo, hi if lo > hi:
+                raise PydanticCustomError("span_order", "{lo} exceeds {hi}", {"lo": lo, "hi": hi})
+            case _:
+                return self
 ```
 
 - Model `before` validators receive any input object, a `dict` or not

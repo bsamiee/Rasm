@@ -20,7 +20,7 @@ def normalized(values: npt.NDArray[np.float64], /) -> npt.NDArray[np.float64]:
 - `shown(body)` names the subject by its `__qualname__`, so a method fails as `<Owner>.<method>` and its fault pickles
 - Scopes around a call are `@contextmanager` and `@asynccontextmanager` generators applied as `@<scope>()`
 - Each call enters a fresh scope at its first step and leaves it when a decorated generator exhausts or a coroutine returns
-- `np.errstate` scopes a plain `def` alone, and a generator or `async def` body enters it through `with`
+- `np.errstate` as a decorator scopes a plain `def` alone, as a generator or coroutine returns before its body runs
 - `@classmethod` over `@cache` keys each entry by class, and registration decorators sit outermost
 
 ## [02]-[REGISTRIES]

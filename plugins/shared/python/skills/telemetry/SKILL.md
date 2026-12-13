@@ -15,6 +15,11 @@ def correlated(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -
     return {**event_dict, "trace_id": trace.format_trace_id(span.trace_id), "span_id": trace.format_span_id(span.span_id)} if span.is_valid else event_dict
 
 
+def instrumented(stack: ExitStack, instrumentor: BaseInstrumentor, /) -> None:
+    instrumentor.instrument(raise_exception_on_conflict=True)
+    stack.callback(instrumentor.uninstrument)
+
+
 @contextmanager
 def observed(distribution: str, /, *, level: int = logging.INFO, views: Sequence[View] = (), instrumentors: Iterable[BaseInstrumentor] = ()) -> Generator[None]:
     encoder = msgspec.json.Encoder(enc_hook=repr)
@@ -41,9 +46,7 @@ def observed(distribution: str, /, *, level: int = logging.INFO, views: Sequence
     with ExitStack() as stack:
         stack.callback(metering.shutdown)
         stack.callback(tracing.shutdown)
-        for instrumentor in instrumentors:
-            instrumentor.instrument(raise_exception_on_conflict=True)
-            stack.callback(instrumentor.uninstrument)
+        seq.iter(instrumentors, partial(instrumented, stack))
         yield
 ```
 
@@ -84,11 +87,10 @@ def traced[**P, R: Result[object, Faults]](step: Callable[P, R], /) -> Callable[
             started = perf_counter()
             outcome = step(*args, **kwargs)
             elapsed = perf_counter() - started
-            faults = tuple(outcome.swap().default_value(()))
-            attributes = {ERROR_TYPE: faults[0].reason.name} if faults else {}
-            if faults:
-                span.set_status(Status(StatusCode.ERROR, "; ".join(fault.message for fault in faults)))
-                span.set_attributes(attributes)
+            failed = outcome.swap().to_option()
+            attributes = failed.map(lambda faults: {ERROR_TYPE: faults.first.reason.name}).default_value({})
+            span.set_status(failed.map(lambda faults: Status(StatusCode.ERROR, "; ".join(fault.message for fault in faults))).default_value(Status(StatusCode.UNSET)))
+            span.set_attributes(attributes)
             durations.record(elapsed, {CODE_FUNCTION_NAME: f"{run.__module__}.{run.__qualname__}"} | attributes)
             log.info(run.__qualname__, seconds=elapsed, **attributes)
             return outcome
@@ -101,7 +103,7 @@ Histogram series count calls per function, one per `error.type` and one for succ
 - Successes stay `UNSET`, and cancellation under anyio ends a span `UNSET` with no event
 - Samplers read attributes passed at start through `attributes=`, and `span.is_recording()` gates a later attribute that costs work
 - `@tracer.start_as_current_span(...)` opens one span per call and holds it across an `async def`'s whole await
-- Decorated generators parent every span their caller opens between `next` calls, and consumers open a span around their loop
+- Decorated generators parent every span their caller opens between `next` calls, and consumers open a span around their iteration
 - Spans around `async with anyio.create_task_group()` record a child's `ExceptionGroup` as `ERROR`, and a span in the host task ends `UNSET`
 - Misuse (`end()` twice, `set_attribute` after `end()`, `Counter.add(-1)`) logs a warning and changes nothing
 
@@ -113,10 +115,9 @@ Observable instruments read library statistics (limiter tokens, stream buffers, 
 def limited(resource: str, limit: int, /) -> anyio.CapacityLimiter:
     limiter = anyio.CapacityLimiter(limit)
 
-    def read(_options: CallbackOptions, /) -> Iterator[Observation]:
+    def read(_options: CallbackOptions, /) -> tuple[Observation, ...]:
         statistics = limiter.statistics()
-        yield Observation(statistics.borrowed_tokens, {"limiter.state": "borrowed"})
-        yield Observation(statistics.tasks_waiting, {"limiter.state": "waiting"})
+        return Observation(statistics.borrowed_tokens, {"limiter.state": "borrowed"}), Observation(statistics.tasks_waiting, {"limiter.state": "waiting"})
 
     metrics.get_meter(__name__).create_observable_up_down_counter(f"{resource}.limiter", callbacks=[read], unit="{task}")
     return limiter

@@ -21,7 +21,7 @@ Select members by each pass's operation and input domain:
 |  [13]   | Recurrence with any other step              | `jax.lax.scan(step, carry, xs)` under `jax.jit`                                          |
 |  [14]   | Sum over any span, running extreme          | `np.cumulative_sum(include_initial=True)` differenced at span bounds, `ufunc.accumulate` |
 |  [15]   | Grouped sum or count                        | `np.bincount(keys, weights=..., minlength=n)`, keys from `np.unique_inverse(labels)`     |
-|  [16]   | Grouped extreme                             | `np.maximum.at(<filled buffer>, keys, values)`                                           |
+|  [16]   | Grouped extreme                             | `sp.ndimage.maximum(values, keys, np.arange(n))`                                         |
 |  [17]   | Window statistic                            | Named `sp.ndimage` filter or `sp.ndimage.vectorized_filter(values, <reduction>, size=n)` |
 |  [18]   | Row-wise dot, stacked matrix-vector product | `np.vecdot`, `np.matvec`                                                                 |
 |  [19]   | Range or precision of a dtype               | `np.iinfo(<dtype>).max`, `np.finfo(<dtype>).eps`                                         |
@@ -62,21 +62,19 @@ def diffused(heat: npt.NDArray[np.float64], span: float, count: int, /) -> npt.N
 
 ## [03]-[OWNERSHIP]
 
-Passes return a new array, arrays a function receives stay unwritten, and `out=` targets a buffer the pass allocated:
+Passes return a new array, and arrays a function receives stay unwritten:
 
 ```python
 def kernel(offsets: npt.NDArray[np.float64], width: float, /) -> npt.NDArray[np.float64]:
     weights = np.exp(-0.5 * np.square(offsets / width))
-    return np.divide(weights, weights.sum(axis=-1, keepdims=True), out=weights)
+    return weights / weights.sum(axis=-1, keepdims=True)
 ```
 
-`kernel` divides the one array its `exp` allocated in place, each row of weights sums to 1, and `offsets` stays unwritten. Each call states whether its result aliases its input:
+Each row of weights `kernel` returns sums to 1, and `offsets` stays unwritten. Each call states whether its result aliases its input:
 - `np.asarray(<x>, copy=False)` and `reshape(<shape>, copy=False)` return a view or raise `ValueError`, and default `copy=None` copies when it must
 - `astype(<dtype>, copy=False)` returns the array itself when its dtype matches
 - `sliding_window_view` and `broadcast_to` return read-only views
-- Writes reach `a` through one index expression on `a` itself (`a[mask] = value`)
 - Arrays build once (`np.fromiter(items, dtype, count=n)`, one `np.concatenate`)
-- Ufuncs buffer overlapping operands, `np.add(a[:-1], a[1:], out=a[1:])` over an owned `a` returns sums of the original values
 
 ## [04]-[FLOATING_POINT]
 
@@ -85,12 +83,15 @@ Error bounds hold for the dtype, operation order, and rounding a pass runs, whic
 NumPy defaults warn on division by zero, overflow, and invalid operations and ignore underflow. Scopes nest, and an inner scope ignoring one condition leaves the outer scope raising every other one:
 
 ```python
+@np.errstate(under="ignore")
+def falloff(distance: npt.NDArray[np.float64], /) -> npt.NDArray[np.float64]:
+    return np.exp(-np.square(distance))
+
+
 @caught(FloatingPointError)
 @np.errstate(all="raise")
 def glow(distance: npt.NDArray[np.float64], weight: float, /) -> npt.NDArray[np.float64]:
-    with np.errstate(under="ignore"):
-        falloff = np.exp(-np.square(distance))
-    return falloff / weight
+    return falloff(distance) / weight
 ```
 
 `glow` returns `Ok` zero where `exp` underflows and fails with `glow failed. divide by zero encountered in divide` on a zero weight. Each `errstate` keyword names one error kind:

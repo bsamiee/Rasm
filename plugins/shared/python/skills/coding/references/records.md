@@ -33,9 +33,11 @@ class Plan(msgspec.Struct, frozen=True):
     needs: frozendict[str, frozenset[str]]
 
     def __post_init__(self) -> None:
-        if unknown := frozenset(*needed for needed in self.needs.values()) - self.needs.keys():
-            raise ValueError(sorted(unknown))
-        TopologicalSorter(self.needs).prepare()
+        match sorted(frozenset(*needed for needed in self.needs.values()) - self.needs.keys()):
+            case []:
+                TopologicalSorter(self.needs).prepare()
+            case unknown:
+                raise ValueError(unknown)
 ```
 
 `msgspec.json.decode(b'{"needs": {"a": ["b"], "b": ["a"]}}', type=Plan)` fails with `('nodes are in a cycle', ['a', 'b', 'a'])`, and `{"a": ["c"]}` with `['c']`. `TopologicalSorter(plan.needs).static_order()` lists each node after its needs:
@@ -102,8 +104,11 @@ class Trace(msgspec.Struct, frozen=True, eq=False):
     volts: npt.NDArray[np.float64]
 
     def __post_init__(self) -> None:
-        if self.step <= 0.0 or self.volts.ndim != 1 or self.volts.size < 2:
-            raise ValueError(f"step {self.step} over shape {self.volts.shape}")
+        match self.step, self.volts.shape:
+            case step, (count,) if step > 0.0 and count >= 2:
+                return
+            case step, shape:
+                raise ValueError(f"step {step} over shape {shape}")
 
     @property
     def slopes(self) -> npt.NDArray[np.float64]:

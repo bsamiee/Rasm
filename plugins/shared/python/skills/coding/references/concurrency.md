@@ -2,11 +2,11 @@
 
 ## [01]-[TASKS]
 
-Dependent steps chain on one result: `await (await loaded(index)).bind(named).abind(loaded)` reads an index file, decodes an `anyio.Path` through synchronous `named`, and reads it, and a failed step returns its faults with no later read. `await anyio.functools.reduce(lambda held, item: held.abind(lambda state: <step>(state, item)), items, initial=Ok(<seed>))` folds state through dependent awaited steps until the first fault. Independent awaits start together, and the anyio member follows the shape of the work:
+Dependent steps chain on one result: `await (await loaded(index)).bind(named).abind(loaded)` reads an index file, decodes a `Path` through synchronous `named`, and reads it, and a failed step returns its faults with no later read. `await anyio.functools.reduce(lambda held, item: held.abind(lambda state: <step>(state, item)), items, initial=Ok(<seed>))` folds state through dependent awaited steps until the first fault. Independent awaits start together, and the anyio member follows the shape of the work:
 - `anyio.gather` returns a typed tuple, and `paired(*await anyio.gather(loaded(left), loaded(right)))` keeps the faults of every failed read
 - `accumulated(await anyio.amap(loaded, paths))` combines a batch into one outcome holding every fault in input order
 - `async with anyio.as_completed(*coroutines) as done` yields handles as tasks finish, `await <handle>` reads each, and block exit cancels the rest
-- `create_memory_object_stream[T](<size>)` gives producers and consumers backpressure, the receiver's `async for` ends when every send clone closes
+- `create_memory_object_stream[T](<size>)` gives producers and consumers backpressure, a receiver's iteration ending when every send clone closes
 - `anyio.itertools` members (`batched(<receiver>, <n>)`, `pairwise`, `groupby`) and `anyio.functools.reduce` read a receiver as their iterable
 - `@anyio.functools.lru_cache(ttl=<seconds>)` runs one call per key while concurrent callers wait, and caches an `Error` as it caches `Ok`
 

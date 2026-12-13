@@ -63,15 +63,13 @@ def filled[V](readings: Sequence[tuple[int, V]], /, *, step: int) -> tuple[tuple
 
 ## [04]-[TOPOLOGICAL_ORDER]
 
-Walks over an acyclic graph with shared successors run through `graphlib.TopologicalSorter`, with no recursion depth and no node visited twice. `generations` yields each batch of nodes with every predecessor done, one batch per longest-path layer, from a sorter it owns, and `iter` calls `get_ready` until the empty tuple it returns once every node is done:
+Walks over an acyclic graph with shared successors run through `graphlib.TopologicalSorter`, with no recursion depth and no node visited twice. `generations` yields each batch of nodes with every predecessor done, one batch per longest-path layer, from a sorter it owns, and `iter` calls the step marking each batch done until the empty tuple `get_ready` returns once every node is done:
 
 ```python
 def generations[K: Hashable](graph: Mapping[K, Iterable[K]], /) -> Iterator[tuple[K, ...]]:
     sorter = TopologicalSorter(graph)
     sorter.prepare()
-    for ready in iter(sorter.get_ready, ()):
-        yield ready
-        sorter.done(*ready)
+    return iter(lambda: sorter.done(*(ready := sorter.get_ready())) or ready, ())
 ```
 
 `graph` maps each node to its predecessors, `{"c": ("a", "b"), "b": ("a",), "d": ()}` yields `a` and `d`, then `b`, then `c`. Nodes of one batch can run in parallel. A scheduler calling `done` per finished node in place of per batch starts each node once its own predecessors finish.
