@@ -23,7 +23,7 @@ describe('one MSBuild run per batch', () => {
         const graph = await workspace
             .write({
                 'lib/lib.csproj': project([]),
-                'bad/bad.csproj': project([]).replace('</ItemGroup>', '<Compile Include="../shared/Linked.cs" Link="Linked.cs" /></ItemGroup>'),
+                'bad/bad.csproj': project([]).replace('</PropertyGroup>', '<TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>').replace('</ItemGroup>', '<Compile Include="../shared/Linked.cs" Link="Linked.cs" /></ItemGroup>'),
                 'shared/Linked.cs': '#warning diagnostic from linked compilation\n',
                 ...declared({ lib: [], bad: [] }),
             })

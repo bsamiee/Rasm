@@ -181,7 +181,7 @@ const plugin = Plugin({
                     const stamps = {
                         installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...(NxWorkspace.isContained(folder) ? [] : sources.map((at) => resolve(workspaceRoot, at)))]),
                         executables: ['dotnet'],
-                        environment: Array.dedupe(['DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
+                        environment: Array.dedupe(['DOTNET_ROOT', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
                     };
                     const stamped = (atRoot: string, files: readonly string[]) => ({
                         ...stamps,
