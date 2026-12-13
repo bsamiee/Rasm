@@ -170,11 +170,9 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
                           Effect.fnUntraced(function* (file) {
                               const text = yield* versionActions.readText(tree, file);
                               const patched = patch(text, yield* decodeManifest(text, { file, preserved, floors }));
-                              if (patched === text) {
-                                  return `No dependency updates needed in ${file}`;
-                              }
-                              tree.write(file, patched);
-                              return `Updated ${floors.size} dependencies in ${file}`;
+                              return yield* patched === text
+                                  ? Effect.succeed(`No dependency updates needed in ${file}`)
+                                  : Effect.sync(() => tree.write(file, patched)).pipe(Effect.as(`Updated ${floors.size} dependencies in ${file}`));
                           }),
                       );
                   }),
