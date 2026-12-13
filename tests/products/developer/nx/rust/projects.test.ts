@@ -92,7 +92,7 @@ describe('inferred projects', () => {
                 'crates/app/Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\n',
                 'crates/app/src/main.rs': 'fn main() {}\n',
             })
-            .graph(rust, { buildTargetName: 'compile', checkTargetName: 'lint', checkRustTargetName: 'audit--rust', upgradeCargoTargetName: 'bump--cargo' });
+            .graph(rust, { buildTargetName: 'compile', checkTargetName: 'lint', checkRustTargetName: 'audit--rust', upgradeTargetName: 'bump' });
 
         const app = graph.nodes['app']?.data;
         const suite = graph.nodes['suite']?.data;
@@ -103,7 +103,7 @@ describe('inferred projects', () => {
         expect(root?.targets).toMatchObject({
             'audit--rust': { executor: '@rasm/nx:run' },
             fix: { executor: '@rasm/nx:run' },
-            'bump--cargo': { executor: '@rasm/nx-rust:upgrade', options: { cwd: '.', dylint: true } },
+            bump: { executor: '@rasm/nx:upgrade', options: { commands: [{ executor: '@rasm/nx-rust:upgrade', options: { cwd: '.', dylint: true } }] } },
             clean: {
                 executor: '@rasm/nx:clean',
                 options: { cacheFolders: [{ variable: 'DYLINT_HOME', directory: 'drivers', home: '.dylint_drivers' }] },

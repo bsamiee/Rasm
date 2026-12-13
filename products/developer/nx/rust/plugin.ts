@@ -297,7 +297,8 @@ const plugin = Plugin({
                         ...(deny.length > 0 || sheared
                             ? [
                                   {
-                                      name: targetName('check', 'rust'),
+                                      verb: 'check',
+                                      tool: 'rust',
                                       target: {
                                           cache: true,
                                           executor: nxExecutor('run'),
@@ -311,8 +312,8 @@ const plugin = Plugin({
                         ...(sheared
                             ? [
                                   {
-                                      name: crated ? targetName('fix', 'rust') : targetName('fix'),
-                                      merge: !crated,
+                                      verb: 'fix',
+                                      ...(crated ? { tool: 'rust' } : { merge: true }),
                                       target: {
                                           executor: nxExecutor('run'),
                                           options: { cwd, commands: [[...shear, '--fix']] },
@@ -322,15 +323,12 @@ const plugin = Plugin({
                                   },
                               ]
                             : []),
-                        {
-                            name: targetName('upgrade', 'cargo'),
-                            target: {
-                                executor: executor('upgrade'),
-                                options: { cwd, ...(libraries.length > 0 && { dylint: true }) },
-                                inputs: graphInputs,
-                                metadata: { help: { command: 'cargo upgrade --help', example: { options: { dryRun: true } } } },
-                            } satisfies TargetConfiguration,
-                        },
+                        context.upgrade({
+                            options: { commands: [{ executor: executor('upgrade'), options: { cwd, ...(libraries.length > 0 && { dylint: true }) } }] },
+                            inputs: graphInputs,
+                            description: 'Upgrades Cargo dependency requirements and the lockfile',
+                            help: 'cargo upgrade --help',
+                        }),
                     ];
                     return {
                         manifest,
@@ -457,7 +455,7 @@ const plugin = Plugin({
                                                 { inputs },
                                             ),
                                         },
-                                        ...(crate.installable ? [{ name: targetName('install'), target: cargoTarget('install', { cwd, commands: [{ args: installArgs }] }, { configurations: Record.fromIterableWith(profiles, (held) => [held, { commands: [{ args: [...installArgs, '--profile', held] }] }]) }) }] : []),
+                                        ...(crate.installable ? [{ name: targetName('install'), target: cargoTarget('install', { cwd, commands: [{ args: [...installArgs, '--profile', crate.releaseProfile] }] }) }] : []),
                                         ...(packed.length > 0 ? [{ name: targetName('pack'), release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] }, { cache: true, outputs: packed }) }] : []),
                                         ...(root === cwd ? workspaceTargets(true) : []),
                                     ];
@@ -482,7 +480,7 @@ const plugin = Plugin({
                                             targets: [
                                                 ...Record.values(
                                                     Record.union(
-                                                        Record.fromIterableWith(rows, (row) => [row.name, row]),
+                                                        Record.fromIterableWith(rows, (row) => [row.name ?? targetName(row.verb, row.tool), row]),
                                                         Record.map(nx.targets, (target, key) => ({ name: key, target })),
                                                         (row, own) => ({ ...row, target: mergeTargetConfigurations(own.target, row.target) }),
                                                     ),
