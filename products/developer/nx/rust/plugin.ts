@@ -40,7 +40,7 @@ const INSTA_ENV_VARS = ['INSTA_UPDATE', 'INSTA_FORCE_UPDATE', 'INSTA_FORCE_PASS'
 // --- [MODELS] --------------------------------------------------------------------------
 
 const OptionalStrings = Schema.Array(Schema.String).pipe(Schema.optionalKey);
-const BenchProfile = Schema.Literals(['timing', 'alloc', 'heap', 'counters', 'paired']);
+const BenchProfile = Schema.Literals(['timing', 'alloc', 'counters', 'instructions', 'paired']);
 const Warnings = Schema.Literals(['warn', 'allow', 'deny']);
 
 const Metadata = <S extends Schema.Decoder<string>>(WorkspacePath: S) =>

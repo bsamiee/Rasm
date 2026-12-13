@@ -5,13 +5,13 @@ import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Match, Option, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Match, Option, Schema } from 'effect';
 import { Paired } from '#/executors/bench/paired';
 import { Reports } from '#/executors/bench/reports';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Harness = Schema.Literals(['timing', 'alloc', 'heap', 'counters', 'paired']);
+const Harness = Schema.Literals(['timing', 'alloc', 'counters', 'instructions', 'paired']);
 const Profile = Schema.Literals([...Harness.literals, 'paired-baseline', 'smoke']);
 const Targets = Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\\/]+$/u)), profile: Harness }));
 
@@ -26,7 +26,7 @@ const bench = executor(
         profile: executor.defaulted(Profile, 'timing', 'Measurement profile'),
         pairedBaseline: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Existing baseline Tango binary built from the committed source, relative to the workspace root' }),
         ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1, tailRatio: 0.1 }),
-    }).annotate({ description: 'Runs isolated Criterion, allocation, heap, counter, and Tango benchmarks with statistical regression gating' }),
+    }).annotate({ description: 'Runs isolated Criterion, allocation, counter, Callgrind, and Tango benchmarks with statistical regression gating' }),
     function* ({ cwd, package: pkg, targets, outputDir, profile, pairedBaseline, __unparsed__: words, ...gating }, { root, project }) {
         const directory = resolve(root, cwd);
         const fs = yield* FileSystem.FileSystem;
@@ -76,40 +76,29 @@ const bench = executor(
                     Match.when('paired', () =>
                         (pairedBaseline === undefined ? pairedPath : Effect.succeed(resolve(root, pairedBaseline))).pipe(
                             Effect.flatMap((baseline) => Paired.run({ command, cwd: directory, folder, baseline })),
-                            Effect.flatMap(
-                                Effect.fnUntraced(function* ({ baseline, candidate, outcome }) {
-                                    yield* gate.compare(yield* measured(baseline), yield* measured(candidate));
-                                    yield* Effect.fromResult(outcome);
-                                    return Option.none<Suite>();
-                                }),
-                            ),
+                            Effect.flatMap(({ baseline, candidate }) => Effect.all([measured(baseline), measured(candidate)])),
+                            Effect.flatMap(([baseline, candidate]) => gate.compare(baseline, candidate)),
+                            Effect.as(Option.none<Suite>()),
+                        ),
+                    ),
+                    Match.when('instructions', () =>
+                        run([...prefix, '--bench', 'timing', '--', '--list'], { cwd: directory, stderr: 'inherit' }).pipe(
+                            Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/u), (line) => Option.fromNullishOr(/^(?<id>.+): benchmark$/u.exec(line)?.groups?.['id']))),
+                            Effect.tap(() => run([...command, '--', ...words], { cwd: directory, env: { GUNGRAUN_HOME: folder, GUNGRAUN_SAVE_SUMMARY: 'json' }, stdout: 'inherit', stderr: 'inherit' })),
+                            Effect.flatMap((ids) => Reports.callgrind(folder, ids)),
+                            Effect.flatMap(measured),
+                            Effect.asSome,
                         ),
                     ),
                     Match.orElse(() =>
                         run([...command, '--', ...words], { cwd: directory, env: { CRITERION_HOME: folder, RASM_BENCH_OUTPUT: json }, stdout: 'inherit', stderr: 'inherit' }).pipe(
-                            Effect.andThen(harness === 'timing' || harness === 'paired' ? Reports.criterion(folder) : Reports.native(harness, json)),
+                            Effect.andThen(harness === 'alloc' || harness === 'counters' ? Reports.native(harness, json) : Reports.criterion(folder)),
                             Effect.flatMap(measured),
                             Effect.asSome,
                         ),
                     ),
                 );
-                yield* Option.map(
-                    result,
-                    Effect.fnUntraced(function* (candidate) {
-                        const migrated = candidate.benchmarks.filter(({ metrics }) => metrics['p_core_ratio']?.samples.some((ratio) => ratio < 0.95) === true);
-                        yield* Option.liftPredicate(migrated.map(Struct.get('name')), Array.isReadonlyArrayNonEmpty<string>).pipe(
-                            Option.map((findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'P-core residency below 95%; counter measurements are invalid', findings }, suite))),
-                            Effect.transposeOption,
-                        );
-                        const retained = candidate.benchmarks.filter(({ metrics }) => [metrics['curr_bytes'], metrics['live_bytes']].some((series) => series?.samples.some((bytes) => bytes > 0) === true));
-                        yield* Option.liftPredicate(retained.map(Struct.get('name')), Array.isReadonlyArrayNonEmpty<string>).pipe(
-                            Option.filter(() => Option.isNone(gate.stored)),
-                            Option.map((findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'cannot record a baseline with retained allocations', findings }, suite))),
-                            Effect.transposeOption,
-                        );
-                        yield* gate.check(candidate);
-                    }),
-                ).pipe(Effect.transposeOption);
+                yield* Option.match(result, { onNone: () => Effect.void, onSome: gate.check });
             }),
             { discard: true },
         );

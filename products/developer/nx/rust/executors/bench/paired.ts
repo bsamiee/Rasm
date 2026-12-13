@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import type { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Option, Result, Schema, Stream, String } from 'effect';
+import { Array, Effect, FileSystem, Option, Schema, Stream, String } from 'effect';
 import { Csv } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,37 +48,18 @@ const Paired = {
         const comparable = Array.intersection(priorNames, candidateNames);
         const files = comparable.map((name) => ({ name, file: join(folder, `${name.replaceAll('/', '-')}.csv`) }));
         yield* Array.isReadonlyArrayNonEmpty(files) && new Set(files.map(({ file }) => file)).size === files.length ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'no paired comparisons or colliding Tango CSV file names' }, candidate));
-        const outcome = yield* run([candidate, 'compare', baseline, '--fail-fast', '--noise-threshold', '1.0', '--samples', globalThis.String(PAIRED_SAMPLES), '--dump', folder], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.result);
-        const reports = yield* Effect.forEach(files, ({ name, file }) =>
+        yield* run([candidate, 'compare', baseline, '--samples', globalThis.String(PAIRED_SAMPLES), '--dump', folder], { cwd, stdout: 'inherit', stderr: 'inherit' });
+        const pairs = yield* Effect.forEach(files, ({ name, file }) =>
             fs.readFileString(file).pipe(
                 Effect.flatMap((raw) => Stream.make(raw).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(Measurement)()), Stream.runCollect)),
                 Effect.filterOrFail(
-                    ({ length }) => length === PAIRED_SAMPLES,
+                    (rows): rows is Array.NonEmptyReadonlyArray<typeof Measurement.Type> => rows.length === PAIRED_SAMPLES && Array.isReadonlyArrayNonEmpty(rows),
                     ({ length }) => NxError.of({ _tag: 'Mismatch', field: 'paired sample count', expected: globalThis.String(PAIRED_SAMPLES), actual: globalThis.String(length) }, file),
                 ),
-                Effect.flatMap((rows) =>
-                    Array.match(rows, {
-                        onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected: 'paired timing samples' }, file)),
-                        onNonEmpty: (values) =>
-                            Effect.succeed([
-                                entry(
-                                    name,
-                                    Array.map(values, ([old, , iters]) => old / iters),
-                                ),
-                                entry(
-                                    name,
-                                    Array.map(values, ([, next, iters]) => next / iters),
-                                ),
-                            ] as const),
-                    }),
-                ),
-                Effect.asSome,
-                Effect.catchReason('PlatformError', 'NotFound', () => (Result.isFailure(outcome) ? Effect.succeedNone : Effect.fail(NxError.of({ _tag: 'Missing', expected: file }, candidate)))),
+                Effect.map((rows) => [entry(name, Array.map(rows, ([old, , iters]) => old / iters)), entry(name, Array.map(rows, ([, next, iters]) => next / iters))] as const),
             ),
         );
-        const completed = Array.getSomes(reports);
-        yield* Array.isReadonlyArrayEmpty(completed) ? Effect.fromResult(outcome) : Effect.void;
-        return { baseline: completed.map(([old]) => old), candidate: completed.map(([, next]) => next), outcome };
+        return { baseline: pairs.map(([old]) => old), candidate: pairs.map(([, next]) => next) };
     }),
 };
 
