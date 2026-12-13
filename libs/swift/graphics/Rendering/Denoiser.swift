@@ -71,36 +71,6 @@ public struct Denoiser: Sendable {
         case albedo
         case normal
 
-        fileprivate var kind: DenoiseKind {
-            switch self {
-            case .beauty: .beauty
-            case .lightmap: .lightmap
-            case .albedo: .albedo
-            case .normal: .normal
-            }
-        }
-
-        fileprivate var flags: DenoiseFlags {
-            switch self {
-            case .beauty(_, _, let clean, let srgb, _): DenoiseFlags(rawValue: (clean ? DenoiseFlags.cleanAux.rawValue : 0) | (srgb ? DenoiseFlags.ldrSRGB.rawValue : 0))
-            case .lightmap(let directional, _): directional ? .directional : .none
-            case .albedo, .normal: .none
-            }
-        }
-
-        fileprivate var inputScale: Float {
-            switch self {
-            case .beauty(_, _, _, _, let scale), .lightmap(_, let scale): scale ?? 0
-            case .albedo, .normal: 0
-            }
-        }
-
-        fileprivate var guides: (albedo: (any MTLBuffer)?, normal: (any MTLBuffer)?) {
-            switch self {
-            case .beauty(let albedo, let normal, _, _, _): (albedo, normal)
-            case .lightmap, .albedo, .normal: (nil, nil)
-            }
-        }
     }
 
     public struct Job: Sendable {
@@ -212,8 +182,16 @@ public struct Denoiser: Sendable {
     deinit { unsafe runtime.destroy(pointer) }
 
     func run(_ job: Denoiser.Job, quality: Denoiser.Quality) throws(RenderingError) {
-        let (albedo, normal) = job.target.guides
-        try RenderingError.require([job.image, job.output, albedo, normal].allSatisfy { $0.map { $0.device === queue.device } ?? true }, .sameDevice)
+        let (kind, flags, inputScale, albedo, normal): (DenoiseKind, DenoiseFlags, Float, (any MTLBuffer)?, (any MTLBuffer)?) =
+            switch job.target {
+            case .beauty(let albedo, let normal, let clean, let srgb, let scale):
+                (.beauty, .init(rawValue: (clean ? DenoiseFlags.cleanAux.rawValue : 0) | (srgb ? DenoiseFlags.ldrSRGB.rawValue : 0)), scale ?? 0, albedo, normal)
+            case .lightmap(let directional, let scale): (.lightmap, directional ? .directional : .none, scale ?? 0, nil, nil)
+            case .albedo: (.albedo, .none, 0, nil, nil)
+            case .normal: (.normal, .none, 0, nil, nil)
+            }
+        let device = queue.device
+        try RenderingError.require([job.image, job.output, albedo, normal].allSatisfy { $0.map { $0.device === device } ?? true }, .sameDevice)
         let (width, height): (UInt32, UInt32) =
             switch (UInt32(exactly: job.width), UInt32(exactly: job.height)) {
             case (let wide?, let high?) where wide > 0 && high > 0: (wide, high)
@@ -223,7 +201,7 @@ public struct Denoiser: Sendable {
             let request = unsafe DenoiseRequest(
                 imageBuffer: Unmanaged.passUnretained(job.image as AnyObject).toOpaque(), outputBuffer: job.output.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
                 albedoBuffer: albedo.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, normalBuffer: normal.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
-                width: width, height: height, inputScale: job.target.inputScale, format: job.format.native, kind: job.target.kind, quality: quality.native, flags: job.target.flags, reserved: 0)
+                width: width, height: height, inputScale: inputScale, format: job.format.native, kind: kind, quality: quality.native, flags: flags, reserved: 0)
             try lock.withLock { _ throws(RenderingError) in
                 try unsafe runtime.execute(pointer, request: request)
                 try unsafe runtime.sync(pointer)
@@ -236,7 +214,7 @@ public struct Denoiser: Sendable {
     private static let cachedDefault = Mutex<DenoiserRuntime?>(nil)
     private static let libraryName = "librasm-denoising.dylib"
 
-    @unsafe private let ownedHandle: UnsafeMutableRawPointer?
+    @unsafe private let handle: UnsafeMutableRawPointer
     private let digestFn: @convention(c) () -> UInt64
     private let errorMessageFn: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
     private let errorDestroyFn: @convention(c) (OpaquePointer?) -> Void
@@ -246,14 +224,14 @@ public struct Denoiser: Sendable {
     private let syncFn: @convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus
 
     @unsafe private init(
-        ownedHandle: UnsafeMutableRawPointer?, digestFn: @escaping @convention(c) () -> UInt64, errorMessageFn: @escaping @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>,
+        handle: UnsafeMutableRawPointer, digestFn: @escaping @convention(c) () -> UInt64, errorMessageFn: @escaping @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>,
         errorDestroyFn: @escaping @convention(c) (OpaquePointer?) -> Void,
         createFn: @escaping @convention(c) (UInt64, UnsafeMutableRawPointer?, UnsafeMutablePointer<OpaquePointer?>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus,
         destroyFn: @escaping @convention(c) (OpaquePointer?) -> Void,
         executeFn: @escaping @convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus,
         syncFn: @escaping @convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus
     ) {
-        unsafe self.ownedHandle = ownedHandle
+        unsafe self.handle = handle
         self.digestFn = digestFn
         unsafe self.errorMessageFn = errorMessageFn
         unsafe self.errorDestroyFn = errorDestroyFn
@@ -263,12 +241,7 @@ public struct Denoiser: Sendable {
         unsafe self.syncFn = syncFn
     }
 
-    deinit {
-        switch unsafe ownedHandle {
-        case let handle?: _ = unsafe dlclose(handle)
-        case nil: ()
-        }
-    }
+    deinit { _ = unsafe dlclose(handle) }
 
     static func load(explicitURL: URL?) throws(RenderingError) -> DenoiserRuntime {
         switch explicitURL {
@@ -294,16 +267,16 @@ public struct Denoiser: Sendable {
 
     private static func open(candidates: [String?]) throws(RenderingError) -> DenoiserRuntime {
         let resolved: DenoiserRuntime? = candidates.lazy.compactMap { path in
-            let opened: (handle: UnsafeMutableRawPointer, owned: Bool)? =
+            let opened =
                 switch path {
-                case nil: unsafe UnsafeMutableRawPointer(bitPattern: -2).map { unsafe ($0, false) }
-                case let path?: unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL).map { unsafe ($0, true) }
+                case nil: unsafe dlopen(nil, RTLD_LAZY)
+                case let path?: unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST)
                 }
-            return unsafe opened.flatMap { image in
-                switch unsafe resolveSymbols(in: image.handle, owned: image.owned) {
+            return unsafe opened.flatMap { handle in
+                switch unsafe resolveSymbols(in: handle) {
                 case let runtime?: return runtime
                 case nil:
-                    _ = unsafe image.owned ? dlclose(image.handle) : 0
+                    _ = unsafe dlclose(handle)
                     return nil
                 }
             }
@@ -314,7 +287,7 @@ public struct Denoiser: Sendable {
         }
     }
 
-    @unsafe private static func resolveSymbols(in handle: UnsafeMutableRawPointer, owned: Bool) -> DenoiserRuntime? {
+    @unsafe private static func resolveSymbols(in handle: UnsafeMutableRawPointer) -> DenoiserRuntime? {
         func symbol<Fn>(_ name: String, as type: Fn.Type) -> Fn? { unsafe dlsym(handle, name).map { pointer in unsafe unsafeBitCast(pointer, to: type) } }
         return
             switch unsafe (
@@ -331,7 +304,7 @@ public struct Denoiser: Sendable {
         {
         case (let digest?, let message?, let errorDestroy?, let create?, let destroy?, let execute?, let sync?):
             unsafe DenoiserRuntime(
-                ownedHandle: owned ? handle : nil, digestFn: digest, errorMessageFn: message, errorDestroyFn: errorDestroy, createFn: create, destroyFn: destroy, executeFn: execute, syncFn: sync)
+                handle: handle, digestFn: digest, errorMessageFn: message, errorDestroyFn: errorDestroy, createFn: create, destroyFn: destroy, executeFn: execute, syncFn: sync)
         default: nil
         }
     }

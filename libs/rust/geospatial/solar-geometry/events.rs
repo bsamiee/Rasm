@@ -13,7 +13,7 @@ use uom::si::f64::{Angle, Time};
 use uom::si::length::meter;
 use uom::si::time::second;
 
-use crate::{Input, Operation, SolarError, Sun, at, delta_t, direction, location, position, positioning, prepared};
+use crate::{Input, Operation, SolarError, Sun, at, delta_t, direction, location, position, positioning, prepared, refused};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,14 +42,14 @@ pub fn windows(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Resul
 
 pub fn sampled<I>(sun: &Sun, cells: I, rule: &GaussLegendre) -> Result<Vec<(usize, PreparedPositions, SolarPosition, Time)>, SolarError>
 where I: IntoIterator<Item = Range<Timestamp>> {
-    let cells = cells.into_iter().collect_vec();
-    cells.iter().map(|cell| cell.start).min().zip(cells.iter().map(|cell| cell.end).max()).map_or_else(
+    let cells = cells.into_iter().enumerate().filter(|(_, cell)| cell.start != cell.end).collect_vec();
+    refused(cells.iter().filter_map(|(index, cell)| (cell.start > cell.end).then_some(Input::Duration(*index))))?;
+    cells.iter().map(|(_, cell)| cell.start).min().zip(cells.iter().map(|(_, cell)| cell.end).max()).map_or_else(
         || Ok(Vec::new()),
         |(start, end)| {
             let lit = windows(sun, Range { start, end }, Angle::default())?;
             cells
                 .into_iter()
-                .enumerate()
                 .flat_map(|(index, cell)| {
                     lit.iter()
                         .skip(lit.partition_point(|window| window.end <= cell.start))

@@ -217,7 +217,12 @@ public actor ThemeStore {
                     let published = try publish(id: document.id, data: original, in: directory)
                     _ = try reconcile(in: directory)
                     return published
-                } catch  where error.reason[case: \.duplicateDocument] == document.id { return try publishCopy(in: try reconcile(in: directory)) }
+                } catch {
+                    switch error.reason {
+                    case .duplicateDocument(document.id): return try publishCopy(in: try reconcile(in: directory))
+                    default: throw error
+                    }
+                }
             }
         }
     }
@@ -355,7 +360,7 @@ public actor ThemeStore {
         }
         let readResult = Result { () throws(InterfaceError) -> ReadSample in
             let metadata = try status.mapError { code in InterfaceError(.system(code, at: file)) }.get()
-            return try Self.withReader(file) { descriptor, opened in
+            return try Self.withReader(file) { (descriptor, opened) throws(InterfaceError) in
                 switch (opened == metadata, reloadBytes, previous) {
                 case (false, _, _): throw InterfaceError(.staleFile(file))
                 case (true, false, let previous?) where previous.revision?.metadata == opened: .unchanged(previous)
@@ -520,7 +525,7 @@ public actor ThemeStore {
     }
 
     private static func readBytes(_ file: URL) throws(InterfaceError) -> (data: Data, revision: Stat) {
-        try withReader(file) { descriptor, info in (try readBytes(file, from: descriptor, at: info), info) }
+        try withReader(file) { (descriptor, info) throws(InterfaceError) in (try readBytes(file, from: descriptor, at: info), info) }
     }
 
     private static func readBytes(_ file: URL, from descriptor: FileDescriptor, at info: Stat) throws(InterfaceError) -> Data {

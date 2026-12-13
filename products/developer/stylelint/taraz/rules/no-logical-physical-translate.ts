@@ -2,7 +2,7 @@ import { calc } from '@csstools/css-calc';
 import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
 import { Array, Option, Predicate, pipe, Record } from 'effect';
-import { type Declaration, Rule } from 'postcss';
+import { AtRule, type Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -15,6 +15,7 @@ const INSET_PROPS = new Set(['inset-inline', 'inset-inline-start', 'inset-inline
 const INSET_KEYWORDS = new Set(['auto', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
 const INLINE_EDGE = /inline-(?:start|end)$/iu;
 const TRANSLATE_FUNCTIONS = new Set(['translate', 'translatex', 'translate3d']);
+const CONDITIONS = new Set(['media', 'supports', 'container']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,9 +45,9 @@ const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boo
     nodes.some((node) =>
         Value.match(node, {
             onFunction: (fn) => {
-                const source = fn.toString();
-                const simplified = Value.isMath(fn) ? calc(source, { rawPercentages: true }) : source;
-                return shifts(simplified === source ? fn.value : Value.parse(simplified), test);
+                const source = Value.isMath(fn) ? fn.toString() : undefined;
+                const simplified = source === undefined ? undefined : calc(source, { rawPercentages: true });
+                return shifts(simplified === undefined || simplified === source ? fn.value : Value.parse(simplified), test);
             },
             onBlock: (block) => shifts(block.value, test),
             onToken: ({ value }) => test(value),
@@ -85,7 +86,7 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                         refinesDirection && parent !== undefined
                             ? [Selector.canonical(parent)]
                             : Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root' ? Option.some({ wildcard: '', variant: node.value }) : Option.none())).map(({ family }) => family);
-                    const scope = ancestors.filter((node) => node.type === 'atrule' && !Sheet.at('layer')(node));
+                    const scope = ancestors.flatMap((node) => (node instanceof AtRule && node.name.toLowerCase() !== 'layer' ? [node] : []));
                     return families.flatMap((family) => declarations.map((decl) => ({ family, decl, scope })));
                 }),
         );
@@ -102,13 +103,15 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
             .flatMap((rule) =>
                 Option.toArray(Array.findFirst(INTENTS, (intent) => intent.holds(rule))).flatMap((intent) => {
                     const family = Selector.canonical(rule);
-                    const ancestors = Sheet.ancestors(rule);
+                    const ancestors = Sheet.ancestors(rule).filter((node) => node instanceof AtRule);
+                    const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean =>
+                        scope.every((guard) => ancestors.some((ancestor) => ancestor === guard || (CONDITIONS.has(guard.name.toLowerCase()) && ancestor.name.toLowerCase() === guard.name.toLowerCase() && ancestor.params === guard.params)));
                     const covered = overrides.get(family);
                     return Sheet.declarations(rule).flatMap((decl) =>
                         pipe(
                             decl.prop.toLowerCase(),
                             (property) =>
-                                covered?.some(({ decl: override, scope }) => override.prop.toLowerCase() === property && (decl.important !== true || override.important === true) && scope.every((node) => ancestors.includes(node))) === true
+                                covered?.some((entry) => entry.decl.prop.toLowerCase() === property && (decl.important !== true || entry.decl.important === true) && inScope(entry)) === true
                                     ? []
                                     : Option.match(Record.get(TRANSLATIONS, property), { onNone: () => [], onSome: (translate) => translate(decl) }),
                             (translations) =>
@@ -116,7 +119,7 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                                     .filter(({ nodes }) =>
                                         pipe(
                                             Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }),
-                                            (reads) => intent.moves(nodes, reads) && !reads.some((name) => variables.get(name)?.some(({ family: source, scope }) => (source === family || source === ':root' || (sheet.shadow && source === ':host')) && scope.every((node) => ancestors.includes(node))) === true),
+                                            (reads) => intent.moves(nodes, reads) && !reads.some((name) => variables.get(name)?.some((entry) => (entry.family === family || entry.family === ':root' || (sheet.shadow && entry.family === ':host')) && inScope(entry)) === true),
                                         ),
                                     )
                                     .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),
