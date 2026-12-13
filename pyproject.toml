@@ -876,3 +876,8 @@ trailing-comment-space-width    = 1
 [tool.tombi.schema.format.rules]
 table-keys-order.enabled   = false
 array-values-order.enabled = false
+
+[[tool.tombi.schemas]]
+path    = "https://www.schemastore.org/cargo-config.json"
+include = [".cargo/config.toml"]
+strict  = false                                           # Cargo's `[unstable]` table takes every nightly `-Z` flag, which the schema lists only in part
