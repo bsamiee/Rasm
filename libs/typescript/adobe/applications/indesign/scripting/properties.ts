@@ -147,9 +147,7 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
         Record.toEntries(values),
         Effect.fnUntraced(function* ([field, value]: readonly [string, unknown]) {
             const refused = ObjectModelError.refused(`${specifier} ${field}`);
-            if (!Predicate.hasProperty(field)(target)) {
-                return yield* SearchError.of({ subject: `field of ${specifier}`, query: Option.some(field), candidates: Record.keys(fields) });
-            }
+            yield* Predicate.hasProperty(target, field) ? Effect.void : SearchError.of({ subject: `field of ${specifier}`, query: Option.some(field), candidates: Record.keys(fields) });
             yield* unavailable(target, field, isPlain(value) ? 'read' : 'write').pipe(Option.map(refused), Effect.transposeOption);
             const held: unknown = isPlain(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(target, field), catch: refused }) : undefined;
             return yield* isPlain(value) && InDesign.domObject(held)

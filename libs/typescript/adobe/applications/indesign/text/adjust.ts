@@ -1,6 +1,6 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
-import type { InDesignDOMObject, Text, TextDefault, TextStyleRange } from 'adobe:indesign';
+import type { Text, TextDefault, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, flow, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import type { RequestPayloads } from '#/requests/payloads';
 import { InDesign } from '#/scripting/application';
@@ -63,45 +63,44 @@ const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas
             ),
         catch: ObjectModelError.refused(`style runs of ${target.toSpecifier()}`),
     });
-    const commit = (writes: readonly (readonly [InDesignDOMObject<unknown>, Record.ReadonlyRecord<string, number>])[]) =>
-        InDesign.commit(`Adjust ${Struct.keys(deltas).join(', ')} of ${target.toSpecifier()}`, Effect.forEach(writes, ([run, values]) => Effect.flatten(Properties.write(run, values))).pipe(Effect.map(flow(Array.flatten, Array.dedupe))));
-    if (kerning === 0) {
-        return yield* commit(sums);
-    }
-    const range = yield* InDesign.text(target) ? Effect.succeed(target) : SearchError.of({ subject: 'text range', query: Option.some(target.toSpecifier()) });
-    const refused = ObjectModelError.refused(`kerning after ${range.toSpecifier()}`);
-    const end = yield* Effect.try({
-        try: () => {
-            const last = range.insertionPoints.lastItem();
-            const container = last.parent;
-            return { container, index: last.index, glyphs: glyphsOf(container) };
-        },
-        catch: refused,
-    });
-    const found = yield* Effect.fromOption(gap(end.glyphs, end.index), () => SearchError.of({ subject: 'kerned gap', query: Option.some(range.toSpecifier()) }));
-    const kerned = yield* Effect.try({
-        try: () => {
-            const points = end.container.insertionPoints;
-            const manual = app.translateKeyString('$ID/Manual');
-            const methods = points.everyItem().kerningMethod;
-            const carried = Array.unfold(found.start, (boundary) =>
-                Option.Do.pipe(
-                    Option.bind('next', () => gap(end.glyphs, boundary)),
-                    Option.filter(({ next }) => methods[next.point] !== manual),
-                    Option.bind('amount', ({ next }) =>
-                        Result.try(() => points.item(next.point).kerningValue).pipe(
-                            Result.getSuccess,
-                            Option.filter((value) => value !== 0),
+    const kerned = yield* Effect.forEach(
+        kerning === 0 ? [] : [target],
+        Effect.fnUntraced(function* (text) {
+            const range = yield* InDesign.text(text) ? Effect.succeed(text) : SearchError.of({ subject: 'text range', query: Option.some(text.toSpecifier()) });
+            const refused = ObjectModelError.refused(`kerning after ${range.toSpecifier()}`);
+            const end = yield* Effect.try({
+                try: () => {
+                    const last = range.insertionPoints.lastItem();
+                    return { container: last.parent, index: last.index, glyphs: glyphsOf(last.parent) };
+                },
+                catch: refused,
+            });
+            const found = yield* Effect.fromOption(gap(end.glyphs, end.index), () => SearchError.of({ subject: 'kerned gap', query: Option.some(range.toSpecifier()) }));
+            return yield* Effect.try({
+                try: () => {
+                    const points = end.container.insertionPoints;
+                    const manual = app.translateKeyString('$ID/Manual');
+                    const methods = points.everyItem().kerningMethod;
+                    const carried = Array.unfold(found.start, (boundary) =>
+                        Option.Do.pipe(
+                            Option.bind('next', () => gap(end.glyphs, boundary)),
+                            Option.filter(({ next }) => methods[next.point] !== manual),
+                            Option.bind('kerningValue', ({ next }) =>
+                                Result.try(() => points.item(next.point).kerningValue).pipe(
+                                    Result.getSuccess,
+                                    Option.filter((value) => value !== 0),
+                                ),
+                            ),
+                            Option.map(({ next, kerningValue }) => [{ point: next.point, kerningValue }, next.start] as const),
                         ),
-                    ),
-                    Option.map(({ next, amount }) => [{ point: next.point, kerning: amount }, next.start] as const),
-                ),
-            );
-            return [{ point: found.point, kerning: points.item(found.point).kerningValue + encoded.kerning }, ...carried].map(({ point, kerning: amount }) => [points.item(point), { kerningValue: amount }] as const);
-        },
-        catch: refused,
-    });
-    return yield* commit([...sums, ...kerned]);
+                    );
+                    return [{ point: found.point, kerningValue: points.item(found.point).kerningValue + encoded.kerning }, ...carried].map(({ point, kerningValue }) => [points.item(point), { kerningValue }] as const);
+                },
+                catch: refused,
+            });
+        }),
+    );
+    return yield* InDesign.commit(`Adjust ${Struct.keys(deltas).join(', ')} of ${target.toSpecifier()}`, Effect.forEach([...sums, ...Array.flatten(kerned)], ([run, values]) => Effect.flatten(Properties.write(run, values))).pipe(Effect.map(flow(Array.flatten, Array.dedupe))));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
