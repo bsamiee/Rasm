@@ -70,30 +70,33 @@ public sealed partial class Interpolation {
         }))).IfNone(knots);
 
     internal void Edges(SKPathBuilder path, Seq<SKPoint> knots, double[] at, float density, bool closed) {
-        if (Spline.Case is Func<double[], double[], CubicSpline> spline && knots.Count >= 3) {
+        var controls = Spline.Filter(_ => knots.Count >= 3).Map(spline => {
             (CubicSpline across, CubicSpline up) = Curves(knots, at, spline);
             SKPoint Tangent(double t, double distance) => new((float)(across.Differentiate(t) * distance), (float)(up.Differentiate(t) * distance));
-            path.MoveTo(knots[0]);
-            for (int index = 1; index < knots.Count; index++) {
+            return fun((int index) => {
                 double third = (at[index] - at[index - 1]) / 3d;
-                path.CubicTo(knots[index - 1] + Tangent(at[index - 1], third), knots[index] - Tangent(at[index], third), knots[index]);
-            }
-        } else if (Bump.Case is PhysicalAxis along && knots.Count >= 2) {
-            path.MoveTo(knots[0]);
-            knots.Zip(knots.Tail).Iter(pair => {
-                (Vector2 from, Vector2 to) = ((Vector2)pair.First, (Vector2)pair.Second);
-                float middle = (along.Of(from) + along.Of(to)) / 2f;
-                path.CubicTo((SKPoint)along.With(from, middle), (SKPoint)along.With(to, middle), pair.Second);
+                SKPoint next = knots[index];
+                return (knots[index - 1] + Tangent(at[index - 1], third), next - Tangent(at[index], third), next);
             });
-        } else {
-            path.AddPoly([.. knots.Count < 3
+        }) || Bump.Filter(_ => knots.Count >= 2).Map(along => fun((int index) => {
+            (Vector2 from, Vector2 to) = ((Vector2)knots[index - 1], (Vector2)knots[index]);
+            float middle = (along.Of(from) + along.Of(to)) / 2f;
+            return ((SKPoint)along.With(from, middle), (SKPoint)along.With(to, middle), (SKPoint)to);
+        }));
+        controls.Match(
+            Some: segment => {
+                path.MoveTo(knots[0]);
+                Range(1, knots.Count - 1).ForEach(index => {
+                    (SKPoint first, SKPoint second, SKPoint next) = segment(index);
+                    path.CubicTo(first, second, next);
+                });
+                if (closed) path.Close();
+            },
+            None: () => path.AddPoly([.. knots.Count < 3
                 ? knots
                 : toSeq(DouglasPeuckerSimplifier.Simplify(GeometryFactory.Default.CreateLineString((closed ? knots + knots.Take(1) : knots).Coordinates), 0.5f / density).Coordinates).Map(static at => at.Point) switch {
                     var line => closed && line.Count > 1 ? line.Init : line,
-                }], closed);
-            return;
-        }
-        if (closed) path.Close();
+                }], closed));
     }
 
     internal static double[] Chords(Seq<SKPoint> knots) => [.. knots.Zip(knots.Tail, static (from, to) => (double)SKPoint.Distance(from, to)).Scan(0d, static (length, step) => length + step)];
@@ -317,8 +320,8 @@ public abstract partial record Figure : IInterpolated<Figure> {
                     var level => held.Curve.Runs(held.Frame, held.Pen, held.Curve.Samples, held.Curve.Shared(held.Frame, None))
                         .Map(run => held.Curve.Traced(held.Frame, held.Pen, run) + held.Frame.Walked([run[run.Count - 1] with { Y = level }, run[0] with { Y = level }], closed: false, held.Pen)),
                 },
-                lower: static (held, lower) => held.Curve.Shared(held.Frame, Some(lower.Samples)) switch {
-                    var shared => toSeq(held.Curve.Runs(held.Frame, held.Pen, held.Curve.Samples, shared).Zip(held.Curve.Runs(held.Frame, held.Pen, lower.Samples, shared),
+                lower: static (held, floor) => held.Curve.Shared(held.Frame, Some(floor.Samples)) switch {
+                    var shared => toSeq(held.Curve.Runs(held.Frame, held.Pen, held.Curve.Samples, shared).Zip(held.Curve.Runs(held.Frame, held.Pen, floor.Samples, shared),
                         (upper, under) => held.Curve.Traced(held.Frame, held.Pen, upper) + held.Curve.Traced(held.Frame, held.Pen, under).Rev())),
                 })).IfNone([]);
 
@@ -427,7 +430,7 @@ public abstract partial record Figure : IInterpolated<Figure> {
             float half = (float)Width * frame.Plane.Bandwidth * MathF.Abs(slot) / 2f;
             float center = Values.Across(Domain, index);
             return from value in Values.At(index)
-                   from floor in Floor.Switch(index, baseline: static (_, baseline) => Some(baseline.Value), lower: static (at, lower) => lower.Samples.At(at))
+                   from floor in Floor.Switch(index, baseline: static (_, baseline) => Some(baseline.Value), lower: static (at, sampled) => sampled.Samples.At(at))
                    from bar in Region.Spanning(center - half, center + half, floor, value)
                    select bar;
         }

@@ -77,10 +77,7 @@ const scoreTerm = (context: RankContext, doc: IndexedFile, term: string | Group[
                   onNone: () => NO_SCORE,
                   onSome: (tf) => {
                       const { corpus, average, total, logTotal } = context;
-                      const rarity = corpus.postings.pipe(
-                          HashMap.get(term),
-                          Option.match({ onNone: () => 0, onSome: (indexed) => total <= 1 ? 1 : Math.log(total / HashSet.size(indexed)) / logTotal }),
-                      );
+                      const rarity = corpus.postings.pipe(HashMap.get(term), Option.match({ onNone: () => 0, onSome: (indexed) => (total <= 1 ? 1 : Math.log(total / HashSet.size(indexed)) / logTotal) }));
                       const weighted = FIELDS.reduce((sum, field) => (tf[field] === 0 ? sum : sum + (BM25.weights[field] * tf[field]) / (1 - BM25.b + (BM25.b * doc.lengths[field]) / average[field])), 0);
                       return { value: rarity * (weighted / (weighted + BM25.k1)), curated: rarity >= 0.5 && (tf.stem > 0 || tf.description > 0) };
                   },
@@ -171,20 +168,35 @@ class RecallIndex extends Context.Service<RecallIndex>()('@rasm/dreamweave/hooks
                                       Option.getOrElse(() => ''),
                                   );
                                   const fields = Record.map({ stem: file.stem, description, body }, (value) =>
-                                      terms(value).flat().reduce(
-                                          ({ length, map }, { whole, parts }) => ({
-                                              length: length + 1,
-                                              map: [whole, ...parts].reduce((counts, term) => HashMap.modifyAt(counts, term, (count) => Option.some(Option.getOrElse(count, () => 0) + 1)), map),
-                                          }),
-                                          { length: 0, map: HashMap.empty<string, number>() },
-                                      ),
+                                      terms(value)
+                                          .flat()
+                                          .reduce(
+                                              ({ length, map }, { whole, parts }) => ({
+                                                  length: length + 1,
+                                                  map: [whole, ...parts].reduce((counts, term) => HashMap.modifyAt(counts, term, (count) => Option.some(Option.getOrElse(count, () => 0) + 1)), map),
+                                              }),
+                                              { length: 0, map: HashMap.empty<string, number>() },
+                                          ),
                                   );
                                   const vocabulary = new Set(
                                       Record.values(fields)
                                           .values()
                                           .flatMap(({ map }) => HashMap.keys(map)),
                                   );
-                                  const frequencies = HashMap.fromIterable(vocabulary.values().map((term) => [term, Record.map(fields, ({ map }) => map.pipe(HashMap.get(term), Option.getOrElse(() => 0)))] as const));
+                                  const frequencies = HashMap.fromIterable(
+                                      vocabulary.values().map(
+                                          (term) =>
+                                              [
+                                                  term,
+                                                  Record.map(fields, ({ map }) =>
+                                                      map.pipe(
+                                                          HashMap.get(term),
+                                                          Option.getOrElse(() => 0),
+                                                      ),
+                                                  ),
+                                              ] as const,
+                                      ),
+                                  );
                                   return { file, description, frequencies, lengths: Record.map(fields, Struct.get('length')) };
                               }),
                           ),
@@ -229,7 +241,7 @@ class RecallIndex extends Context.Service<RecallIndex>()('@rasm/dreamweave/hooks
                                                 HashMap.get(term),
                                                 Option.match({
                                                     onNone: () => matched,
-                                                    onSome: (indexed) => HashSet.size(indexed) > context.maxInformativeDf ? matched : HashSet.union(matched, indexed),
+                                                    onSome: (indexed) => (HashSet.size(indexed) > context.maxInformativeDf ? matched : HashSet.union(matched, indexed)),
                                                 }),
                                             ),
                                         HashSet.empty<string>(),
@@ -243,24 +255,30 @@ class RecallIndex extends Context.Service<RecallIndex>()('@rasm/dreamweave/hooks
                     const unique = HashMap.toValues(HashMap.fromIterable(keyed.slice(start, start + BM25.window)));
                     const floor = Math.max(BM25.floor, Math.sqrt(unique.length) / 2);
                     const matched = unique.reduce(({ once, twice }, { hits }) => ({ once: HashSet.union(once, hits), twice: HashSet.union(twice, HashSet.intersection(once, hits)) }), { once: HashSet.empty<string>(), twice: HashSet.empty<string>() });
-                    return Iterator.from(matched.twice).flatMap((key) => corpus.files.pipe(HashMap.get(key), Option.map((doc) => ({ doc, unique, floor })), Option.toArray));
+                    return Iterator.from(matched.twice).flatMap((key) =>
+                        corpus.files.pipe(
+                            HashMap.get(key),
+                            Option.map((doc) => ({ doc, unique, floor })),
+                            Option.toArray,
+                        ),
+                    );
                 });
                 const best = candidates.reduce((ranked, { doc, unique, floor }) => {
                     const { score, curated } = unique.reduce(
                         (tally, { group }) => {
-                            const segments = group.reduce(
-                                (previous, segment) => {
-                                    const next = scoreTerm(context, doc, segment);
-                                    return { value: previous.value + next.value, curated: previous.curated || next.curated };
-                                },
-                                NO_SCORE,
-                            );
+                            const segments = group.reduce((previous, segment) => {
+                                const next = scoreTerm(context, doc, segment);
+                                return { value: previous.value + next.value, curated: previous.curated || next.curated };
+                            }, NO_SCORE);
                             return segments.value === 0 ? tally : { score: tally.score + segments.value / group.length, curated: tally.curated + (segments.curated ? 1 : 0) };
                         },
                         { score: 0, curated: 0 },
                     );
                     const { file, description } = doc;
-                    const stronger = !ranked.pipe(HashMap.get(file.stem), Option.exists((previous) => previous.score >= score));
+                    const stronger = !ranked.pipe(
+                        HashMap.get(file.stem),
+                        Option.exists((previous) => previous.score >= score),
+                    );
                     return curated >= context.minCurated && score >= floor && stronger ? HashMap.set(ranked, file.stem, { file, description, score }) : ranked;
                 }, HashMap.empty<string, Pick<IndexedFile, 'file' | 'description'> & { readonly score: number }>());
                 return best.pipe(HashMap.toValues, Array.sort(Order.Struct({ score: Order.flip(Order.Number), file: Order.Struct({ stem: Order.String }) })), Array.match({ onEmpty: Array.empty, onNonEmpty: (all) => all.filter((hit) => hit.score >= all[0].score / 2) }));

@@ -77,7 +77,10 @@ const preferStatePseudoClass = LintRule.make({
                       onSome: (ast) => {
                           const candidates = Selector.nodes(ast).flatMap((node) =>
                               selectorParser.isAttribute(node) && node.operator === undefined && node.qualifiedAttribute === node.attribute
-                                  ? Option.fromUndefinedOr(STATES.get(node.attribute.toLowerCase())).pipe(Option.map((state) => ({ attribute: node, state })), Option.toArray)
+                                  ? Option.fromUndefinedOr(STATES.get(node.attribute.toLowerCase())).pipe(
+                                        Option.map((state) => ({ attribute: node, state })),
+                                        Option.toArray,
+                                    )
                                   : [],
                           );
                           return Array.match(candidates, {

@@ -17,9 +17,9 @@ const makeMount = Mount.make(() =>
     }),
 );
 
-const serve = (mount: Pick<ReturnType<typeof makeMount<App['env'], never>>, 'served'>) =>
+const serve = ({ served, schedules }: Pick<ReturnType<typeof makeMount<App['env'], never>>, 'served' | 'schedules'>) =>
     Effect.acquireRelease(
-        Effect.sync(() => HttpRouter.toWebHandler(mount.served.pipe(Layer.provide(HttpServer.layerServices), Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({})))), { disableLogger: true })),
+        Effect.sync(() => HttpRouter.toWebHandler(served.pipe(Layer.provide([schedules, HttpServer.layerServices, ConfigProvider.layer(ConfigProvider.fromUnknown({}))])), { disableLogger: true })),
         ({ dispose }) => Effect.promise(dispose),
     );
 

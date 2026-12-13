@@ -84,9 +84,9 @@ public static partial class ProcessEntry {
             .Services
             .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(["System.Runtime", ConfiguredExporterExtensions.LibraryScope, .. meters]).AddProcessInstrumentation());
 
-    private static void Logged(ILoggingBuilder logging, IConfiguration settings, string name) {
+    private static ILoggingBuilder Logged(ILoggingBuilder logging, IConfiguration settings, string name) {
         logging.AddJsonLines(settings, name, Optional(Version), [name], mirror: LogLevel.Warning);
-        if (settings.GetSection("RandomProbabilisticSampler").Exists()) logging.AddRandomProbabilisticSampler(settings);
+        return settings.GetSection("RandomProbabilisticSampler").Exists() ? logging.AddRandomProbabilisticSampler(settings) : logging;
     }
 
     // --- [TERMINATION]
@@ -121,8 +121,11 @@ public static partial class ProcessEntry {
             ]);
 
         private void Crashed(object sender, UnhandledExceptionEventArgs args) {
-            if (args.ExceptionObject is Exception exception) Unhandled(logger, exception);
-            Shutdown();
+            try {
+                Optional(args.ExceptionObject as Exception).Iter(exception => Unhandled(logger, exception));
+            } finally {
+                Shutdown();
+            }
         }
 
         private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => Unobserved(logger, args.Exception);

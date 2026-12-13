@@ -13,6 +13,4 @@ static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Movin
 
 mod workloads;
 
-fn main() {
-    must(rasm_bench::alloc(&ALLOCATOR, workloads::cases()))
-}
+fn main() { must(rasm_bench::alloc(&ALLOCATOR, workloads::cases())) }
