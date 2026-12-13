@@ -12,8 +12,6 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
-#pragma METAL fp math_mode(fast)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
@@ -60,7 +58,7 @@ static inline auto variable_radius(const SwiftUI::Layer layer, const float2 posi
     const uint encoding = swiftui_display_encoding(gray, red);
     const auto tap = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge(uint(uniforms.params1.y))});
     const float2 pixel = metal::fwidth(position);
-    const float pixel_length = metal::max(metal::fast::length(pixel) * M_SQRT1_2_F, FLT_MIN);
+    const float pixel_length = metal::max(metal::length(pixel) * M_SQRT1_2_F, FLT_MIN);
     const half4 center = swiftui_sample_inside(layer, position, bounds);
     const float limit = metal::clamp(uniforms.params1.x, 1.0F, 24.0F);
     const auto filtered = [&]() {
@@ -161,7 +159,7 @@ static inline auto variable_radius(const SwiftUI::Layer layer, const float2 posi
         const auto outline = iris_outline(iris);
         const auto aperture = iris_tap(iris, uniforms.params0.y);
         const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), dithered_bearing(position), math_golden_angle, taps, [&](const float2 heading, const float index) {
-            const float2 point = heading * metal::fast::sqrt((index + 0.5F) / taps);
+            const float2 point = heading * metal::sqrt((index + 0.5F) / taps);
             const float4 color = float4(tap(point * confusion));
             const float luma = metal::max(rec709_luma(color.rgb), 0.0F);
             const float4 weights = aperture(outline(point), 1.0F) * float4(float3(1.0F + uniforms.params0.z * luma * luma * luma), 1.0F);
@@ -180,7 +178,7 @@ static inline auto variable_radius(const SwiftUI::Layer layer, const float2 posi
     const half4 center = tap(float2(0.0F));
     const auto exposed = [&](const float time) { return weighed(tap(velocity * (uniforms.params0.z * 0.5F * time)), 1.0F - 0.45F * metal::abs(time)); };
     const auto smeared = [&](const auto... step) { return averaged((weighed(center, 1.0F) + ... + exposed((float(step) + jitter) / 5.5F))); };
-    return metal::fast::length(velocity) >= 0.25F ? smeared(-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5) : center;
+    return metal::length(velocity) >= 0.25F ? smeared(-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5) : center;
 }
 
 [[stitchable]] half4 anisotropic_kuwahara(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
@@ -193,13 +191,13 @@ static inline auto variable_radius(const SwiftUI::Layer layer, const float2 posi
         const float3 across = slope(float2(1.0F, 0.0F));
         const float3 down = slope(float2(0.0F, 1.0F));
         const float2 tensor = float2(metal::length_squared(across) - metal::length_squared(down), 2.0F * metal::dot(across, down));
-        const float2 turn = metal::fast::sqrt(metal::saturate(0.5F + float2(0.5F, -0.5F) * safe_div(tensor.x, metal::fast::length(tensor), 1.0F)));
+        const float2 turn = metal::sqrt(metal::saturate(0.5F + float2(0.5F, -0.5F) * safe_div(tensor.x, metal::length(tensor), 1.0F)));
         const metal::float2x2 sector = metal::max(radius * 0.5F, 0.75F) * metal::float2x2(bearing(-0.11F), 2.0F * bearing(0.11F));
         const metal::float2x2 first = rotation(float2(turn.x, metal::copysign(turn.y, tensor.y))) * sector;
         const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), first, M_PI_4_F, 8.0F, [&](const metal::float2x2 spokes, const float) {
             const half4 inner = tap(spokes[0]);
             const half4 outer = tap(spokes[1]);
-            const float contrast = metal::fast::powr(5.0F * metal::fast::distance(float3(inner.rgb), float3(outer.rgb)), uniforms.params0.y);
+            const float contrast = metal::powr(5.0F * metal::distance(float3(inner.rgb), float3(outer.rgb)), uniforms.params0.y);
             return weighed((inner + outer) * 0.5H, 1.0F / (1.0F + contrast));
         });
         return half4(safe_div(sum[0], sum[1], float4(center)));

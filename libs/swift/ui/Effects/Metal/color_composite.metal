@@ -31,7 +31,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         const float3 input = float3(rgb);
-        const float3 graded = metal::copysign(metal::fast::powr(metal::abs(input), uniforms.params0.x), input) * uniforms.primary.rgb;
+        const float3 graded = metal::copysign(metal::powr(metal::abs(input), uniforms.params0.x), input) * uniforms.primary.rgb;
         const float peak = metal::max(metal::max3(graded.r, graded.g, graded.b), 1.0F);
         const float compression = uniforms.params0.y;
         const float threshold = 1.0F - 0.35F * compression;
@@ -44,7 +44,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 [[stitchable]] half4 primary_cdl_grade(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
-        const float3 graded = metal::fast::powr(metal::max(float3(rgb) * uniforms.primary.rgb + uniforms.secondary.rgb, 0.0F), uniforms.params0.rgb);
+        const float3 graded = metal::powr(metal::max(float3(rgb) * uniforms.primary.rgb + uniforms.secondary.rgb, 0.0F), uniforms.params0.rgb);
         return metal::mix(float3(rec709_luma(graded)), graded, uniforms.params0.w);
     });
 }
@@ -72,7 +72,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
         const auto [shadow_lift, gamma, gain, hue_kept] = uniforms.params0;
         const float3 level = metal::saturate(float3(rgb));
         const float3 lifted = metal::saturate(level + shadow_lift * (1.0F - level) * (1.0F - level));
-        const float3 curved = metal::saturate(metal::fast::powr(lifted, gamma) * gain);
+        const float3 curved = metal::saturate(metal::powr(lifted, gamma) * gain);
         return metal::mix(curved, set_lum(float3(rgb), lum(curved)), hue_kept);
     });
 }
@@ -138,7 +138,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const auto [tolerance, softness] = uniforms.params0.xy;
-    return color * half(metal::smoothstep(tolerance, tolerance + softness, metal::fast::distance(float3(unpremultiply(color).rgb), primary.rgb)));
+    return color * half(metal::smoothstep(tolerance, tolerance + softness, metal::distance(float3(unpremultiply(color).rgb), primary.rgb)));
 }
 
 [[stitchable]] half4 lens_vignette(const float2 position, const half4 color, const float4 bounds, const device void* const ptr, const int size) {
@@ -155,7 +155,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
     const auto [threshold, softness] = uniforms.params0.xy;
     const bool contour = uniforms.mode != 0U;
     const float luma = float(rec709_luma(color.rgb));
-    const float edge = 2.0F * metal::fast::length(float2(metal::dfdx(luma), metal::dfdy(luma)));
+    const float edge = 2.0F * metal::length(float2(metal::dfdx(luma), metal::dfdy(luma)));
     const half coverage = half(metal::smoothstep(threshold - softness, threshold + softness, contour ? edge : float(rec709_luma(unpremultiply(color).rgb))));
     const half4 foreground = premultiply(half4(metal::saturate(primary)));
     return contour ? foreground * coverage : metal::mix(premultiply(half4(metal::saturate(secondary))), foreground, coverage) * color.a;

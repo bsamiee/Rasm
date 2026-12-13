@@ -64,8 +64,8 @@ static inline auto reveal_slot(const device float* const slots, const int column
 static inline auto gauge_arc(const float2 local, const float distance, const float angle, const float start, const float radius, const float sweep, const float half_width) -> float {
     const float2 end_angles = start + float2(0.0F, sweep);
     const float2 turns = 2.0F * end_angles;
-    const float start_cap = fast::length(local - radius * float2(cospi(turns.x), sinpi(turns.x)));
-    const float end_cap = fast::length(local - radius * float2(cospi(turns.y), sinpi(turns.y)));
+    const float start_cap = length(local - radius * float2(cospi(turns.x), sinpi(turns.x)));
+    const float end_cap = length(local - radius * float2(cospi(turns.y), sinpi(turns.y)));
     return min(angle <= sweep ? abs(distance - radius) : INFINITY, min(start_cap, end_cap)) - half_width;
 }
 
@@ -79,7 +79,7 @@ static inline auto gauge_arc(const float2 local, const float distance, const flo
     const device half4* const colors,
     const int count) -> half4 {
     const float2 local = position - bounds.xy - bounds.zw * 0.5F;
-    const float distance = fast::length(local);
+    const float distance = length(local);
     const float band = decorations.w;
     const float available = max(0.0F, min(bounds.z, bounds.w) * 0.5F - decorations.y - max(band, decorations.z));
     const float half_width = min(ring.y * 0.5F, available * (ring.x > 1.0F ? 0.22F : 0.5F));

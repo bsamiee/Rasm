@@ -29,7 +29,7 @@ static inline auto finish_inline(const float2 position, const half4 current, con
         const Surface_material surface = field.built(base, height, authored.grain, authored.roughness, authored.anisotropy_weight);
         const float2 geometry = float2(metal::dfdx(height), metal::dfdy(height));
         const float2 slopes = source_driven ? field.first.x * source_slope : geometry;
-        const float3 normal = height_normal(slopes, float2(metal::fast::length(location.dx), metal::fast::length(location.dy)));
+        const float3 normal = height_normal(slopes, float2(metal::length(location.dx), metal::length(location.dy)));
         const float variance = metal::min(0.5F, 0.2F * metal::length_squared(metal::fwidth(normal)));
         const float4 film = words[9];
         const auto filmed = [&]() {

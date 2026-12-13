@@ -20,7 +20,7 @@ static inline auto veiled(const half4 base, const float3 color, const float opac
 static inline auto scattered(const float2 at, const uint field, const float jitter) -> float3 {
     const uint3 words = pcg(uint3(as_type<uint2>(int2(metal::floor(at))), field));
     const float4 draw = unit_draws(uint4(words, pcg(words).x));
-    return float3(draw.x, metal::fast::length(metal::fract(at) - 0.5F - (draw.yz - 0.5F) * jitter), draw.w);
+    return float3(draw.x, metal::length(metal::fract(at) - 0.5F - (draw.yz - 0.5F) * jitter), draw.w);
 }
 
 // --- [BACKDROPS]
@@ -31,7 +31,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 uv = swiftui_normalized_uv(position, bounds);
     const float haze = gradient_noise(uv * 2.2F + uniforms.time * uniforms.params0.x * float2(0.15F, -0.12F), uniforms.seed);
-    const float glow = uniforms.params0.y * metal::fast::exp(-1.96F * metal::length_squared(uv - float2(0.5F, 0.35F))) + 0.06F + 0.06F * haze;
+    const float glow = uniforms.params0.y * metal::exp(-1.96F * metal::length_squared(uv - float2(0.5F, 0.35F))) + 0.06F + 0.06F * haze;
     return half4(half3(metal::saturate(metal::mix(secondary.rgb, primary.rgb, metal::saturate(glow)))), 1.0H);
 }
 
@@ -46,7 +46,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
         const float depth = metal::fract(float(layer) / 3.0F + travel * 0.25F);
         const float2 at = uv * (uniforms.params0.y * (1.0F - 0.82F * depth)) + float2(19.3F, 7.1F) * float(layer);
         const auto [rank, reach] = scattered(at, uniforms.seed + layer * 41U, 0.5F).xy;
-        return metal::select(0.0F, metal::smoothstep(0.18F, 0.01F, reach) * metal::fast::sinpi(depth), rank > 0.94F);
+        return metal::select(0.0F, metal::smoothstep(0.18F, 0.01F, reach) * metal::sinpi(depth), rank > 0.94F);
     };
     const float cloud = 0.5F + 0.5F * gradient_noise(uv * 3.5F + float2(travel * 0.1F, 0.0F), uniforms.seed + 5U);
     const float2 amounts = float2(star(0U) + star(1U) + star(2U), cloud * cloud * uniforms.params0.z) * float2(primary.a, secondary.a);
@@ -62,7 +62,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const float near = gradient_noise(uv * scale + wind, uniforms.seed);
     const float far = gradient_noise(uv * scale * 2.1F - float2(wind.x * 0.6F, 0.0F), uniforms.seed + 7U);
     const float depth = density * uv.y * metal::saturate(0.5F + 0.35F * near + 0.2F * far);
-    return veiled(current_color, primary.rgb, primary.a * (1.0F - metal::fast::exp(-depth)));
+    return veiled(current_color, primary.rgb, primary.a * (1.0F - metal::exp(-depth)));
 }
 
 [[stitchable]] half4 multi_basis_noise_field(
@@ -75,7 +75,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const float phase = uniforms.time * speed;
     const auto ridge = [](const Noise_sample first, const Noise_sample second) { return metal::saturate(second.value - first.value); };
     const float level = uniforms.mode == 1U   ? cell_ranked(2, float4(at.x + phase * 0.2F, at.y, 0.0F, 0.0F), 2.0F, 1.0F, uniforms.seed, ridge)
-                        : uniforms.mode == 2U ? 0.5F + 0.5F * metal::fast::sin((at.x + at.y) * M_PI_F + phase + 3.0F * gradient_noise(at, uniforms.seed))
+                        : uniforms.mode == 2U ? 0.5F + 0.5F * metal::sin((at.x + at.y) * M_PI_F + phase + 3.0F * gradient_noise(at, uniforms.seed))
                                               : 0.5F + 0.5F * gradient_noise(3, float4(at, phase, 0.0F), uniforms.seed);
     return veiled(current_color, metal::mix(secondary.rgb, primary.rgb, level), opacity);
 }
@@ -89,11 +89,11 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const float2 at = swiftui_normalized_uv(position, bounds) * scale;
     const float drift = uniforms.time * 0.4F;
     const float2 warp = float2(gradient_noise(at + drift, uniforms.seed), gradient_noise(at + 13.7F - drift, uniforms.seed + 5U));
-    const float ratio = metal::fast::sqrt(metal::max(uniforms.params1.x, 0.02F) / metal::max(uniforms.params1.y, 0.02F));
+    const float ratio = metal::sqrt(metal::max(uniforms.params1.x, 0.02F) / metal::max(uniforms.params1.y, 0.02F));
     const float kill = uniforms.params0.w;
     const float2 phase = at * (5.5F * ratio) + warp * (1.5F + 48.0F * feed) + float2(40.0F * feed, -25.0F * kill);
     const float edge = metal::saturate(12.0F * (kill - feed));
-    const float band = metal::smoothstep(0.35F + 0.25F * edge, 0.65F + 0.25F * edge, 0.5F + 0.5F * metal::fast::sin(phase.x) * metal::fast::cos(phase.y));
+    const float band = metal::smoothstep(0.35F + 0.25F * edge, 0.65F + 0.25F * edge, 0.5F + 0.5F * metal::sin(phase.x) * metal::cos(phase.y));
     return veiled(current_color, metal::mix(secondary.rgb, primary.rgb, band), opacity);
 }
 
@@ -106,8 +106,8 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [frequency, speed, intensity] = uniforms.params0.xyz;
     const float2 uv = swiftui_normalized_uv(position, bounds);
-    const float4 waves = float4(uv, uv.x + uv.y, metal::fast::length(uv - 0.5F)) * frequency * float4(1.0F, 1.0F, 0.7F, 1.8F) + uniforms.time * speed * float4(1.0F, -0.8F, 1.3F, -1.6F);
-    const float level = 0.5F + 0.5F * metal::fast::sin(metal::dot(metal::fast::sin(waves), float4(0.85F)));
+    const float4 waves = float4(uv, uv.x + uv.y, metal::length(uv - 0.5F)) * frequency * float4(1.0F, 1.0F, 0.7F, 1.8F) + uniforms.time * speed * float4(1.0F, -0.8F, 1.3F, -1.6F);
+    const float level = 0.5F + 0.5F * metal::sin(metal::dot(metal::sin(waves), float4(0.85F)));
     return screen_emission(current_color, half3(metal::mix(secondary.rgb, primary.rgb, level) * intensity));
 }
 
@@ -120,9 +120,9 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const float2 from = swiftui_normalized_uv(position, bounds) - uniforms.params0.xy;
     const float2 axis = uniforms.params0.zw - uniforms.params0.xy;
     const float along = metal::saturate(metal::dot(from, axis) / metal::max(metal::length_squared(axis), 1e-4F));
-    const float sway = gradient_noise(float2(along * 8.0F, uniforms.time * 6.0F), uniforms.seed) * jitter * metal::fast::sinpi(along);
-    const float reach = metal::fast::length(from - axis * along - safe_normalize(float2(-axis.y, axis.x)) * sway) / thickness;
-    return screen_emission(current_color, half3(primary.rgb * metal::fast::exp(-reach) + secondary.rgb * (0.45F * metal::fast::exp(-0.2F * reach))));
+    const float sway = gradient_noise(float2(along * 8.0F, uniforms.time * 6.0F), uniforms.seed) * jitter * metal::sinpi(along);
+    const float reach = metal::length(from - axis * along - safe_normalize(float2(-axis.y, axis.x)) * sway) / thickness;
+    return screen_emission(current_color, half3(primary.rgb * metal::exp(-reach) + secondary.rgb * (0.45F * metal::exp(-0.2F * reach))));
 }
 
 [[stitchable]] half4 fluid_dust_veil(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
@@ -164,7 +164,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const float2 offset = metal::abs(metal::fract(cell) - 0.5F) * spacing;
     const float pixel = swiftui_pixel_width(position);
     const float lines = sdf_aa_fill(metal::min(offset.x, offset.y) - stroke * 0.5F, pixel);
-    const float dots = sdf_aa_fill(metal::fast::length(offset) - radius, pixel);
+    const float dots = sdf_aa_fill(metal::length(offset) - radius, pixel);
     const float checks = metal::select(0.25F, 1.0F, ((uint(cell.x) ^ uint(cell.y)) & 1U) == 0U);
     return veiled(current_color, primary.rgb, primary.a * float3(lines, dots, checks)[uniforms.mode]);
 }
@@ -177,7 +177,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const auto [corner, smoothing, rim] = uniforms.params0.xyz;
     const float2 local = position - swiftui_rect_center(bounds);
     const float panel = sdf_continuous_squircle(local, swiftui_rect_half_size(bounds) * 0.7F, corner);
-    const float disc = metal::fast::length(local - (uniforms.params1.xy - 0.5F) * bounds.zw) - uniforms.params1.z;
+    const float disc = metal::length(local - (uniforms.params1.xy - 0.5F) * bounds.zw) - uniforms.params1.z;
     const auto [distance, share] = sdf_smin_cubic_blend(panel, disc, smoothing);
     const float pixel = swiftui_pixel_width(position);
     const half4 filled = half4(half3(metal::saturate(metal::mix(primary.rgb, secondary.rgb, share))), 1.0H) * half(sdf_aa_fill(distance, pixel));

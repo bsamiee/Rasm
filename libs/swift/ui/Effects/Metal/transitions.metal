@@ -14,7 +14,6 @@
 static inline auto transition_mask(const float progress, const float moving) -> float { return metal::select(moving, 1.0F - progress, metal::fract(progress) == 0.0F); }
 
 [[stitchable]] half4 transition_liquid_wipe(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float progress = metal::saturate(uniforms.progress);
     const auto base = [&] { return swiftui_sample_clamped(layer, position, bounds); };
@@ -33,7 +32,7 @@ static inline auto transition_mask(const float progress, const float moving) -> 
         const float mask = feather > 0.0F ? metal::smoothstep(-feather, feather, distance) : metal::step(0.0F, distance);
         const float fade = metal::saturate(metal::min(progress, 1.0F - progress) / metal::max(margin, FLT_EPSILON));
         const float normalized_distance = distance / metal::max(band, FLT_EPSILON);
-        const float offset = reach * fade * metal::fast::exp(-normalized_distance * normalized_distance);
+        const float offset = reach * fade * metal::exp(-normalized_distance * normalized_distance);
         const half4 original = base();
         const half4 sampled = offset == 0.0F ? original : swiftui_sample_clamped(layer, position + flow * offset, bounds);
         const half alpha_scale = sampled.a > original.a ? original.a / sampled.a : 1.0H;
@@ -43,7 +42,6 @@ static inline auto transition_mask(const float progress, const float moving) -> 
 }
 
 [[stitchable]] half4 transition_genie_warp(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds);
@@ -57,7 +55,6 @@ static inline auto transition_mask(const float progress, const float moving) -> 
 }
 
 [[stitchable]] half4 transition_crosswarp(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds);
@@ -70,12 +67,11 @@ static inline auto transition_mask(const float progress, const float moving) -> 
 }
 
 [[stitchable]] half4 transition_swirl(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds) - 0.5F;
     const float radius = metal::max(uniforms.params.x, 0.1F);
-    const float dist = metal::fast::length(uv);
+    const float dist = metal::length(uv);
     const float factor = metal::max(radius - dist, 0.0F) / radius;
     const float theta = factor * factor * 8.0F * p;
     const float2 turn = float2(metal::cos(theta), metal::sin(theta));
@@ -85,18 +81,16 @@ static inline auto transition_mask(const float progress, const float moving) -> 
 }
 
 [[stitchable]] half4 transition_pixellate(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float max_block = metal::max(uniforms.params.x, 1.0F);
-    const float block = 1.0F + max_block * metal::fast::sinpi(p);
+    const float block = 1.0F + max_block * metal::sinpi(p);
     const float2 snapped = (metal::floor((position - bounds.xy) * (1.0F / block)) + 0.5F) * block + bounds.xy;
     const half4 sampled = swiftui_sample_clamped(layer, metal::select(position, snapped, bool2(p > 0.0F)), bounds);
     return sampled * half(1.0F - p);
 }
 
 [[stitchable]] half4 transition_radial_sweep(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds) - 0.5F;
@@ -107,7 +101,6 @@ static inline auto transition_mask(const float progress, const float moving) -> 
 }
 
 [[stitchable]] half4 transition_wind_dissolve(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds);
@@ -120,7 +113,6 @@ static inline auto transition_mask(const float progress, const float moving) -> 
 }
 
 [[stitchable]] half4 transition_geometric_grid(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float cell_size = metal::max(uniforms.params.x, 4.0F);
@@ -134,7 +126,6 @@ static inline auto transition_mask(const float progress, const float moving) -> 
 }
 
 [[stitchable]] half4 transition_fluid_dust(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds);

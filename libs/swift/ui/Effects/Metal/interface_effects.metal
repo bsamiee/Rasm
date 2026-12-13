@@ -130,7 +130,7 @@ static inline auto interface_control_body(const float2 point, const shader_inter
         const float2 origin = float2(fields[offset], fields[offset + 1U]);
         const float2 extent = float2(fields[offset + 2U], fields[offset + 3U]);
         const float2 limited = metal::clamp(local, origin, origin + extent);
-        const float2 normal = gradient * metal::fast::rsqrt(metal::max(1e-5F, metal::dot(gradient, gradient)));
+        const float2 normal = gradient * metal::rsqrt(metal::max(1e-5F, metal::dot(gradient, gradient)));
         const float2 anchor = distance > 0.0F ? metal::clamp(local - normal * (distance + u.parameters.w), origin, origin + extent) : limited;
         const float2 reachable = local + metal::clamp(anchor - local, -u.parameters.z, u.parameters.z);
         return pair_linearize(float4(layer.sample(bounds.xy + metal::clamp(reachable, float2(0.0F), bounds.zw))), encoded);
@@ -257,9 +257,9 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
     const float sq = metal::dot(position, position);
     const float level = u.parameters.y;
     const float pixel = u.parameters.w;
-    const float distance = (metal::fast::sqrt(sq) - 1.0F) * radius;
+    const float distance = (metal::sqrt(sq) - 1.0F) * radius;
     const float coverage = sdf_aa_fill(distance, pixel);
-    const float facing = metal::fast::sqrt(metal::max(0.0F, 1.0F - sq));
+    const float facing = metal::sqrt(metal::max(0.0F, 1.0F - sq));
     const float3 normal = float3(position, facing);
     const float phase = u.parameters.x;
     const float3 bands = u.region.xyz;

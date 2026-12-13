@@ -52,7 +52,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
     const float2 uv = 0.5F + 0.5F * centered * (1.0F + curvature * (centered * centered).yx);
     const auto lit = [&] {
         const half4 color = swiftui_sample_clamped(layer, bounds.xy + uv * bounds.zw, bounds);
-        const float beam = 1.0F - scanline * (0.5F + 0.5F * metal::fast::cospi(2.0F * metal::fract(uv.y * lines) - 1.0F));
+        const float beam = 1.0F - scanline * (0.5F + 0.5F * metal::cospi(2.0F * metal::fract(uv.y * lines) - 1.0F));
         const float3 triad = metal::select(float3(0.85F), float3(1.15F), uint(metal::floor(position.x)) % 3U == uint3(0U, 1U, 2U));
         return clamp_premultiplied(half4(color.rgb * half3(metal::mix(1.0F, triad, mask) * beam), color.a));
     };
@@ -66,7 +66,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
     const float row = swiftui_normalized_uv(position, bounds).y;
     const float tick = uniforms.time * 60.0F;
     const float tear = 18.0F * metal::smoothstep(0.92F, 1.0F, row) + 6.0F * (ign_dither(float2(position.y, tick)) - 0.5F);
-    const float shift = 0.4F * metal::fast::sin(row * 14.0F + uniforms.time * 7.0F) + tracking * tear;
+    const float shift = 0.4F * metal::sin(row * 14.0F + uniforms.time * 7.0F) + tracking * tear;
     const half4 luma = tap(float2(shift, 0.0F));
     const half3 chroma = tap(float2(shift + chroma_bleed, 0.0F)).rgb;
     const float speck = cell_draws(position, uint(tick) + uniforms.seed).x > 0.96F ? snow : 0.0F;
@@ -120,8 +120,8 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
     const float2 cell = turn * (position - bounds.xy) / pitch;
     const half4 color = swiftui_sample_clamped(layer, bounds.xy + cell_center(cell, pitch) * turn, bounds);
     const float feather = metal::clamp(swiftui_pixel_width(position) / pitch, 0.02F, 0.25F);
-    const float radius = 0.92F * metal::fast::sqrt(1.0F - metal::saturate(float(rec709_luma(unpremultiply(color).rgb))));
-    const float paper = metal::smoothstep(radius - feather, radius + feather, 2.0F * metal::fast::length(metal::fract(cell) - 0.5F));
+    const float radius = 0.92F * metal::sqrt(1.0F - metal::saturate(float(rec709_luma(unpremultiply(color).rgb))));
+    const float paper = metal::smoothstep(radius - feather, radius + feather, 2.0F * metal::length(metal::fract(cell) - 0.5F));
     return swiftui_contains(position, bounds) ? half4(metal::mix(color.rgb, premultiply(half4(secondary), color.a).rgb, half(paper)), color.a) : half4(0.0H);
 }
 

@@ -28,7 +28,7 @@
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [k1, k2, p1, p2] = uniforms.params0;
     const float2 center = swiftui_rect_center(bounds);
-    const float reach = metal::max(metal::fast::length(swiftui_rect_half_size(bounds)), 1.0F);
+    const float reach = metal::max(metal::length(swiftui_rect_half_size(bounds)), 1.0F);
     return center + distorted({k1, k2, p1, p2, uniforms.params1.x, INFINITY}, (position - center) / reach).value * (reach * uniforms.params1.y);
 }
 
@@ -51,7 +51,7 @@
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [radius, strength] = uniforms.params1.xy;
     const float2 delta = position - bounds.xy - bounds.zw * uniforms.params0.xy;
-    const float falloff = metal::max(1.0F - metal::fast::length(delta) / radius, 0.0F);
+    const float falloff = metal::max(1.0F - metal::length(delta) / radius, 0.0F);
     const float pull = falloff * falloff * strength;
     return position + metal::float3x2(-pull * uniforms.params0.zw, -0.5F * pull * delta, rotation(pull) * delta - delta) * float3(uniforms.mode == uint3(0U, 1U, 2U));
 }
@@ -60,8 +60,8 @@
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [frequency, speed, amplitude, damping] = uniforms.params0;
     const float2 radial = swiftui_normalized_uv(position, bounds) - 0.5F;
-    const float reach = metal::fast::length(radial);
-    return position + safe_normalize(radial) * (amplitude * metal::fast::exp(-reach * damping) * metal::fast::cos(reach * frequency * math_tau - uniforms.time * speed));
+    const float reach = metal::length(radial);
+    return position + safe_normalize(radial) * (amplitude * metal::exp(-reach * damping) * metal::cos(reach * frequency * math_tau - uniforms.time * speed));
 }
 
 [[stitchable]] float2 mesh_deform_warp(const float2 position, const float4 bounds, const device void* const ptr, const int size) {
@@ -79,10 +79,10 @@
         const auto [amplitude, frequency, speed, decay] = shape;
         const float elapsed = origin_time_crest.z;
         const float2 delta = position - bounds.xy - origin_time_crest.xy;
-        const float lag = metal::fast::length(delta) - speed * elapsed;
-        const float ring = elapsed > 0.0F ? metal::fast::exp(-metal::abs(lag) * decay) : 0.0F;
-        const float crest = origin_time_crest.w * metal::max(metal::fast::cos(lag * frequency), 0.0F);
-        return ring * float3(safe_normalize(delta) * (amplitude * metal::fast::sin(lag * frequency)), crest);
+        const float lag = metal::length(delta) - speed * elapsed;
+        const float ring = elapsed > 0.0F ? metal::exp(-metal::abs(lag) * decay) : 0.0F;
+        const float crest = origin_time_crest.w * metal::max(metal::cos(lag * frequency), 0.0F);
+        return ring * float3(safe_normalize(delta) * (amplitude * metal::sin(lag * frequency)), crest);
     };
     const auto summed = [&](const auto& self, const float3 sum, const uint index) -> float3 {
         return index < metal::min(uniforms.count, uint(sizeof(uniforms.waves) / sizeof(uniforms.waves[0])))
