@@ -7,7 +7,7 @@ use diffsol::{
     FaerContext, FaerSparseMat, FaerVec, NonLinearOp as _, OdeEquations as _, OdeEquationsAdjoint, OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeSolverProblem, Vector as _,
     VectorCommon as _,
 };
-use itertools::{Itertools as _, iproduct};
+use itertools::iproduct;
 use nalgebra::DMatrix;
 use nonempty_collections::{NEVec, nev};
 use petgraph::data::{Element, FromElements as _};
@@ -316,7 +316,7 @@ fn differenced<P>((_, grid, network, rooms): &(P, Grid, &'static Network, Vec<Ro
             let slope = derivative(index).or_refuse("derivative covers every parameter")?;
             Refused::near(slope * 2.0 * PERTURBATION * nominal, change, 1.0e-2_f64.mul_add(change.abs(), 1.0e-5), "derivative matches the central difference").map(|()| slope)
         })
-        .try_collect::<_, Vec<_>, _>()
+        .try_collect::<Vec<_>>()
         .map(|slopes| digest(slopes.iter().map(|slope| slope.to_le_bytes())))
 }
 
@@ -360,7 +360,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             (must(thermal(network, rooms.clone(), sensed())), grid(DAY), network, rooms)
         };
         match gradient {
-            Gradient::Forward => Case::new(id, throughput, input, |(sensed, grid, _, _)| ode::sensitivities(sensed, Method::Bdf, grid), |fixture, output| {
+            Gradient::Forward => Case::new(id, throughput, input, |(model, grid, _, _)| ode::sensitivities(model, Method::Bdf, grid), |fixture, output| {
                 let (_, sensitivities) = output.as_ref().or_refuse("forward sensitivities solve")?;
                 differenced(fixture, |index| sensitivities.get(index).and_then(|lane| lane.iter().last().copied()))
             }),
@@ -368,7 +368,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 id,
                 throughput,
                 input,
-                |(sensed, grid, _, _)| ode::gradient(sensed, Method::Bdf, grid, None, |trajectory| vec![terminal(trajectory)]),
+                |(model, grid, _, _)| ode::gradient(model, Method::Bdf, grid, None, |trajectory| vec![terminal(trajectory)]),
                 |fixture, output| {
                     let (_, gradient) = output.as_ref().or_refuse("adjoint gradient solves")?;
                     differenced(fixture, |index| gradient.get((index, 0)).copied())
@@ -401,7 +401,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                             .try_for_each(|(&actual, &expected)| Refused::near(actual, expected, 1.0e-9, "sweep matches the sequential trajectory"))
                             .map(|()| digest(swept.values.iter().map(|value| value.to_le_bytes())))
                     })
-                    .try_collect::<_, Vec<_>, _>()
+                    .try_collect::<Vec<_>>()
                     .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
             },
         )

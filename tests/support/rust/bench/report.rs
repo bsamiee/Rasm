@@ -1,100 +1,75 @@
-use std::collections::BTreeSet;
+use core::iter;
+use std::collections::BTreeMap;
+use std::io;
 use std::path::PathBuf;
 
 use clap::Parser;
-use dhat::HeapStats;
+use itertools::Itertools as _;
 use serde::Serialize;
+use serde_json::{Map, Value};
 
-use crate::{AllocationDrift, AllocationStats, BenchError, CounterSample};
+use crate::error::Fault;
+use crate::{BenchError, Case, Held, Threads};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Serialize)]
-pub struct NativeReport {
-    name: String,
-    digest: String,
-    #[serde(flatten)]
-    metrics: Metrics,
-}
-
-impl NativeReport {
-    pub fn allocation(name: &str, digest: u64, samples: &[AllocationStats]) -> Result<Self, BenchError> {
-        samples.iter().try_for_each(AllocationStats::require_no_retained)?;
-        (!name.is_empty() && !samples.is_empty())
-            .then(|| Self {
-                name: name.to_owned(),
-                digest: format!("{digest:016x}"),
-                metrics: Metrics::Allocation {
-                    alloc_count: samples.iter().map(|sample| sample.allocs).collect(),
-                    alloc_bytes: samples.iter().map(|sample| sample.bytes_allocated).collect(),
-                    peak_bytes: samples.iter().map(|sample| sample.peak_live_bytes).collect(),
-                    curr_bytes: samples.iter().map(|sample| sample.live_bytes).collect(),
-                    realloc_count: samples.iter().map(|sample| sample.reallocs).collect(),
-                },
-            })
-            .ok_or(BenchError::EmptyReport)
-    }
-
-    pub fn heap(name: &str, digest: u64, samples: &[HeapStats]) -> Result<Self, BenchError> {
-        samples.iter().try_for_each(|sample| (sample.curr_bytes == 0).then_some(()).ok_or(BenchError::AllocationDrift { kind: AllocationDrift::Retained, bytes: sample.curr_bytes }))?;
-        (!name.is_empty() && !samples.is_empty())
-            .then(|| Self {
-                name: name.to_owned(),
-                digest: format!("{digest:016x}"),
-                metrics: Metrics::Heap {
-                    alloc_count: samples.iter().map(|sample| sample.total_blocks).collect(),
-                    alloc_bytes: samples.iter().map(|sample| sample.total_bytes).collect(),
-                    peak_bytes: samples.iter().map(|sample| sample.max_bytes).collect(),
-                    curr_bytes: samples.iter().map(|sample| sample.curr_bytes).collect(),
-                },
-            })
-            .ok_or(BenchError::EmptyReport)
-    }
-
-    pub fn counters(name: &str, digest: u64, samples: &[CounterSample]) -> Result<Self, BenchError> {
-        (!name.is_empty() && !samples.is_empty())
-            .then(|| Self {
-                name: name.to_owned(),
-                digest: format!("{digest:016x}"),
-                metrics: Metrics::Counters {
-                    instructions: samples.iter().map(|sample| sample.instructions.get()).collect(),
-                    cycles: samples.iter().map(|sample| sample.cycles.get()).collect(),
-                    phys_footprint: samples.iter().map(|sample| sample.phys_footprint).collect(),
-                    resident_size: samples.iter().map(|sample| sample.resident_size).collect(),
-                },
-            })
-            .ok_or(BenchError::EmptyReport)
-    }
-}
-
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-enum Metrics {
-    Allocation { alloc_count: Vec<usize>, alloc_bytes: Vec<usize>, peak_bytes: Vec<usize>, curr_bytes: Vec<usize>, realloc_count: Vec<usize> },
-    Heap { alloc_count: Vec<u64>, alloc_bytes: Vec<u64>, peak_bytes: Vec<usize>, curr_bytes: Vec<usize> },
-    Counters { instructions: Vec<u64>, cycles: Vec<u64>, phys_footprint: Vec<u64>, resident_size: Vec<u64> },
-}
-
 #[derive(Debug, Parser)]
-pub struct NativeOptions {
+struct Options {
     #[arg(long, env = "RASM_BENCH_OUTPUT")]
     output: PathBuf,
+    #[arg(long, env = "RASM_BENCH_SAMPLES", default_value_t = 10, value_parser = clap::value_parser!(u16).range(1..))]
+    samples: u16,
     filter: Option<String>,
     #[arg(long = "bench", hide = true)]
     _bench: bool,
 }
 
-impl NativeOptions {
-    #[must_use]
-    pub fn matches(&self, name: &str) -> bool { self.filter.as_deref().is_none_or(|filter| name.contains(filter)) }
+#[derive(Debug, Serialize)]
+struct Row {
+    name: String,
+    digest: String,
+    threads: Threads,
+    #[serde(flatten)]
+    series: BTreeMap<String, Vec<Value>>,
+}
 
-    pub fn write(&self, reports: &[NativeReport]) -> Result<(), BenchError> {
-        let first = reports.first().ok_or(BenchError::EmptyReport)?;
-        let profile = core::mem::discriminant(&first.metrics);
-        (reports.iter().map(|report| &report.name).collect::<BTreeSet<_>>().len() == reports.len() && reports.iter().all(|report| core::mem::discriminant(&report.metrics) == profile))
-            .then_some(())
-            .ok_or(BenchError::InvalidReport)?;
-        serde_json::to_writer(fs_err::File::create(&self.output)?, reports)?;
-        Ok(())
-    }
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+pub(crate) fn sampled<S>(mut sample: impl FnMut(&Case, &mut Held) -> Result<S, BenchError>, cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError>
+where S: Serialize {
+    let options = Options::parse();
+    let selected = Case::distinct(cases)?.into_iter().filter(|case| options.filter.as_deref().is_none_or(|filter| case.id.to_string().contains(filter))).collect::<Vec<_>>();
+    match (selected.as_slice(), &options.filter) {
+        ([], Some(filter)) => Err(BenchError::from(Fault::Unmatched { filter: filter.clone() })),
+        _ => Ok(()),
+    }?;
+    let rows = selected
+        .iter()
+        .map(|case| -> Result<Row, BenchError> {
+            let mut held = case.prepared()?;
+            let samples = iter::repeat_n((), usize::from(options.samples))
+                .map(|()| {
+                    held.workload.stage();
+                    sample(case, &mut held)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            held.recheck()?;
+            Ok(Row {
+                name: case.id.to_string(),
+                digest: format!("{:016x}", held.digest),
+                threads: case.threads,
+                series: samples.iter().map(serde_json::to_value).process_results(|records| {
+                    records.flat_map(|record| match record {
+                        Value::Object(fields) => fields,
+                        _ => Map::new(),
+                    })
+                    .into_group_map()
+                    .into_iter()
+                    .collect()
+                })
+                .map_err(io::Error::from)?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(fs_err::write(&options.output, serde_json::to_vec(&rows).map_err(io::Error::from)?)?)
 }

@@ -1,179 +1,371 @@
+use core::f64::consts::{PI, TAU};
 use core::iter;
+use core::num::NonZero;
+use core::ops::ControlFlow;
 use core::range::RangeInclusive;
+use std::sync::LazyLock;
 
-use average::{Merge as _, Variance};
+use average::Variance;
 use datasketches::tdigest::TDigest;
+use itertools::{Itertools as _, iproduct};
 use nalgebra::DMatrix;
-use nonempty_collections::nebtm;
-use rasm_bench::{digest_chunks, must};
-use rasm_stats::{Bounds, Indices, Saltelli, StatsError, Summary, Window, fit};
-use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+use nonempty_collections::{NEBTreeMap, NEVec, nebtm};
+use nuts_rs::DiagNutsSettings;
+use rand::rngs::ChaCha8Rng;
+use rand::{RngExt as _, SeedableRng as _};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_stats::descriptive::{Dependence, dependence, quantile};
+use rasm_stats::{Bounds, Interval, Levels, Morris, OpenUnitInterval, Saltelli, Summary, Window, bootstrap, calibrate, convergence};
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
+use strum::{IntoStaticStr, VariantArray};
 
-use super::{Case, Failure};
+use super::refused;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Collection {
+    Sequential,
+    Parallel,
+}
+
+impl Collection {
+    fn stream(self, samples: usize) -> Stream {
+        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+        let ordered = iter::repeat_with(|| (10.0 * rng.random::<f64>()).exp()).take(samples).collect::<Vec<_>>();
+        let mean = ordered.iter().sum::<f64>() / samples as f64;
+        Stream {
+            collection: self,
+            values: ordered.iter().copied().chain(NON_FINITE.into_iter().cycle().take(NON_FINITE.len() * NON_FINITE_REPEATS)).collect(),
+            variance: ordered.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / (samples - 1) as f64,
+            ordered: ordered.into_iter().sorted_unstable_by(f64::total_cmp).collect(),
+            mean,
+        }
+    }
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Ties {
+    Distinct,
+    HeavyTie,
+}
+
+impl Ties {
+    fn frequencies(self, samples: usize) -> Vec<(f64, usize)> {
+        match self {
+            Self::Distinct => (0..samples).map(|index| ((index * STRIDE % samples) as f64, 1)).collect(),
+            Self::HeavyTie => (0..LEVELS).map(|level| ((level * STRIDE % LEVELS) as f64, samples / LEVELS + usize::from(level < samples % LEVELS))).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Association {
+    Independent,
+    Coupled,
+}
+
+impl Association {
+    fn correlation(self, row: usize, column: usize) -> f64 {
+        match (self, row == column) {
+            (Self::Independent | Self::Coupled, true) => 1.0,
+            (Self::Independent, false) => 0.0,
+            (Self::Coupled, false) => COUPLING * COUPLING / COUPLING.mul_add(COUPLING, 1.0),
+        }
+    }
+
+    fn reading(self, variable: usize, observation: usize) -> f64 {
+        match self {
+            Self::Independent => hadamard(variable + 1, observation),
+            Self::Coupled => COUPLING.mul_add(hadamard(1, observation), hadamard(variable + 2, observation)),
+        }
+    }
+}
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SEED: u64 = 0x7374_6174_6973_7473;
+const SKETCH_SAMPLES: [usize; 2] = [100_000, 10_000_000];
+const NON_FINITE: [f64; 2] = [f64::NAN, f64::INFINITY];
+const NON_FINITE_REPEATS: usize = 8;
+const RANKS: [f64; 7] = [0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999];
+const RANK_ERROR: f64 = 0.01;
+const QUANTILE_SAMPLES: [usize; 2] = [100_000, 10_000_000];
+const LEVELS: usize = 64;
+const STRIDE: usize = 7919;
+const VARIABLES: [usize; 2] = [10, 100];
+const OBSERVATIONS: usize = 1024;
+const COUPLING: f64 = 1.0;
+const SALTELLI_SAMPLES: [usize; 2] = [10_000, 200_000];
+const SOBOL_SEED: u32 = 2024;
+const ISHIGAMI: [f64; 2] = [7.0, 0.1];
+const SOBOL_SPREAD: f64 = 4.0;
+const TRAJECTORIES: [u16; 2] = [10, 100];
+const EFFECTS: [f64; 6] = [1.0, -2.0, 3.0, 0.5, 0.0, 4.0];
+const MORRIS_LEVELS: u16 = 4;
+const DRAWS: [usize; 2] = [1000, 100_000];
+const RESAMPLES: NonZero<usize> = NonZero::new(1000).unwrap();
+const CONFIDENCE: OpenUnitInterval = OpenUnitInterval::try_new(0.95).ok().unwrap();
+const CRITICAL: f64 = 1.959_963_984_540_054;
+const LOCATION: [f64; 2] = [5.0, 2.0];
+const CHAINS: usize = 4;
+const TUNE: u64 = 500;
+const CALIBRATION_DIMENSIONS: usize = 4;
+const CALIBRATION_REACH: f64 = 10.0;
+
+static ISHIGAMI_SPACE: LazyLock<NEBTreeMap<&'static str, Bounds>> = LazyLock::new(|| {
+    let bounds = must(Bounds::try_new(RangeInclusive { start: -PI, last: PI }));
+    nebtm!["x1" => bounds, "x2" => bounds, "x3" => bounds]
+});
+
+static UNIT_SPACE: LazyLock<NEBTreeMap<usize, Bounds>> = LazyLock::new(|| {
+    let bounds = must(Bounds::try_new(RangeInclusive { start: 0.0, last: 1.0 }));
+    must(NEBTreeMap::try_from_map((0..EFFECTS.len()).map(|dimension| (dimension, bounds)).collect()).or_refuse("screening space holds a dimension"))
+});
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Stream {
+    collection: Collection,
+    values: Vec<f64>,
+    ordered: Vec<f64>,
+    mean: f64,
+    variance: f64,
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    fn quantiles(count: u32) -> Case {
-        const RANKS: [f64; 7] = [0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999];
-        let shard_size = count / 8;
-        let values = (0..8)
-            .flat_map(|shard| {
-                (0..shard_size).map(move |index| {
-                    let rank = shard * shard_size + (index * 9973).rem_euclid(shard_size);
-                    (10.0 * f64::from(rank) / f64::from(count)).exp()
-                })
-            })
-            .collect::<Vec<_>>();
-        let shards = values.chunks_exact(must(usize::try_from(shard_size))).map(|chunk| chunk.iter().copied().chain([f64::NAN, f64::INFINITY]).collect::<Vec<_>>()).collect::<Vec<_>>();
-        let mean = values.iter().sum::<f64>() / f64::from(count);
-        let variance = values.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / f64::from(count - 1);
-        let mut ordered = values;
-        ordered.sort_unstable_by(f64::total_cmp);
-        Case::new(
-            format!("tdigest/{count}-samples-8-shards"),
-            u64::from(count) + 16,
-            (shards, ordered),
-            |(shards, _)| {
-                let summaries = shards
-                    .par_iter()
-                    .map(|shard| {
-                        let mut summary = Summary::new(400)?;
-                        summary.extend(shard.iter().copied());
-                        Ok(summary)
-                    })
-                    .collect::<Result<Vec<_>, StatsError>>()?;
-                let summary = summaries.into_iter().collect::<Summary>();
-                let moments: &Variance = summary.as_ref();
-                let measures = (moments.len(), moments.mean(), moments.sample_variance(), summary.non_finite());
-                let digest = TDigest::from(summary);
-                let estimates = digest.quantiles(&RANKS)?.ok_or(Failure::MissingQuantiles)?;
-                Ok((measures, digest, estimates))
-            },
-            move |(_, ordered), ((length, observed_mean, observed_variance, skipped), digest, estimates)| {
-                assert!(*length == u64::from(count) && digest.total_weight() == *length && *skipped == 16, "t-digest finite and skipped counts");
-                assert!(digest.k() == 400 && estimates.len() == RANKS.len(), "t-digest compression or quantile count");
-                assert!(
-                    digest.min_value().map(f64::to_bits) == ordered.first().copied().map(f64::to_bits) && digest.max_value().map(f64::to_bits) == ordered.last().copied().map(f64::to_bits),
-                    "t-digest extrema"
-                );
-                assert!((*observed_mean - mean).abs() <= mean * 1.0e-10 && (*observed_variance - variance).abs() <= variance * 1.0e-10, "t-digest exact moments");
-                for (estimate, rank) in iter::zip(estimates, RANKS) {
-                    let empirical = nalgebra::convert::<usize, f64>(ordered.partition_point(|value| value <= estimate)) / f64::from(count);
-                    assert!(estimate.is_finite() && (empirical - rank).abs() <= 0.003, "t-digest empirical quantile rank");
-                }
-                Ok(digest_chunks(estimates.iter().copied().chain([*observed_mean, *observed_variance]).map(f64::to_le_bytes)))
-            },
-        )
-    }
-    fn calibration(count: u32) -> Case {
-        let pairs = (0..count)
-            .map(|hour| {
-                let measured = 30.0_f64.mul_add((f64::from(hour.rem_euclid(24)) * core::f64::consts::TAU / 24.0).sin(), 120.0);
-                let residual = if hour.is_multiple_of(2) { 1.0 } else { 7.0 };
-                (measured, measured - residual)
-            })
-            .chain([(f64::NAN, 1.0), (120.0, f64::INFINITY)])
-            .collect::<Vec<_>>();
-        let correction = f64::from(count) / f64::from(count - 4);
-        Case::new(
-            format!("calibration/fit/{count}-observations"),
-            u64::from(count) + 2,
-            pairs,
-            |pairs| Ok(fit(pairs.iter().copied(), 4)?),
-            move |_, result| {
-                assert!(result.non_finite == 2, "calibration skipped observation count");
-                assert!((result.nmbe - correction * 4.0 / 120.0).abs() < 1.0e-10, "calibration analytical NMBE");
-                assert!((result.cv_rmse - correction.sqrt() * 5.0 / 120.0).abs() < 1.0e-10, "calibration analytical CV-RMSE");
-                Ok(digest_chunks([result.nmbe, result.cv_rmse].into_iter().map(f64::to_le_bytes)))
-            },
-        )
-    }
-    [(10_000, 1), (50_000, 4)]
-        .into_iter()
-        .map(|(samples, batches)| sensitivity(samples, batches))
-        .chain([10_000, 200_000].into_iter().map(quantiles))
-        .chain([8760, 175_200].into_iter().map(calibration))
+fn hadamard(row: usize, column: usize) -> f64 { f64::from((row & column).count_ones() % 2 == 0).mul_add(2.0, -1.0) }
+
+fn ishigami([x, y, z]: [f64; 3]) -> f64 {
+    let [a, b] = ISHIGAMI;
+    b.mul_add(z.powi(4) * x.sin(), a.mul_add(y.sin().powi(2), x.sin()))
 }
 
-// --- [SENSITIVITY]
+fn ishigami_indices() -> [(f64, f64); 3] {
+    let [a, b] = ISHIGAMI;
+    let first = 0.5 * b.mul_add(PI.powi(4) / 5.0, 1.0).powi(2);
+    let second = a * a / 8.0;
+    let joint = b * b * PI.powi(8) * (18.0_f64.recip() - 50.0_f64.recip());
+    let total = first + second + joint;
+    [(first / total, (first + joint) / total), (second / total, second / total), (0.0, joint / total)]
+}
 
-fn sensitivity(batch_size: u16, batch_count: u32) -> Case {
-    const RESPONSES: [(f64, [f64; 3], [f64; 3]); 4] = [
-        (14.0 / 3.0, [1.0 / 14.0, 4.0 / 14.0, 9.0 / 14.0], [1.0 / 14.0, 4.0 / 14.0, 9.0 / 14.0]),
-        (1.0 / 9.0, [0.0; 3], [1.0, 1.0, 0.0]),
-        (31.0 / 9.0, [27.0 / 31.0, 0.0, 0.0], [27.0 / 31.0, 4.0 / 31.0, 4.0 / 31.0]),
-        (19.0 / 45.0, [4.0 / 19.0, 15.0 / 19.0, 0.0], [4.0 / 19.0, 15.0 / 19.0, 0.0]),
-    ];
-    fn merge_sensitivity(held: &mut [(u64, Vec<Indices>)], observed: Vec<(u64, Vec<Indices>)>) {
-        for ((skipped, dimensions), (other_skipped, other_dimensions)) in iter::zip(held, observed) {
-            *skipped += other_skipped;
-            for (Indices { first, total, variance }, other) in iter::zip(dimensions, other_dimensions) {
-                first.merge(&other.first);
-                total.merge(&other.total);
-                variance.merge(&other.variance);
-            }
+fn cube(dimensions: usize, span: RangeInclusive<f64>) -> NEBTreeMap<usize, Bounds> {
+    let bounds = must(Bounds::try_new(span));
+    must(NEBTreeMap::try_from_map((0..dimensions).map(|dimension| (dimension, bounds)).collect()).or_refuse("space holds a dimension"))
+}
+
+fn median(frequencies: &[(f64, usize)], samples: usize) -> f64 {
+    let ordered = frequencies.iter().copied().sorted_unstable_by(|left, right| left.0.total_cmp(&right.0)).collect::<Vec<_>>();
+    let at = |rank: usize| {
+        ordered
+            .iter()
+            .scan(0, |seen, &(value, count)| {
+                *seen += count;
+                Some((value, *seen))
+            })
+            .find(|&(_, seen)| seen >= rank)
+            .map_or(f64::NAN, |(value, _)| value)
+    };
+    f64::midpoint(at(samples.div_ceil(2)), at(samples / 2 + 1))
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    let sketches = iproduct!(Collection::VARIANTS, SKETCH_SAMPLES).map(|(&collection, samples)| {
+        let case = Case::new(
+            Id::new("sketch", collection.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            Throughput::Elements(samples.strict_cast::<u64>()),
+            move || collection.stream(samples),
+            |stream| match stream.collection {
+                Collection::Sequential => stream.values.iter().copied().collect::<Summary>(),
+                Collection::Parallel => stream.values.par_iter().copied().collect::<Summary>(),
+            },
+            |stream, summary| {
+                let moments: &Variance = summary.as_ref();
+                let count = stream.ordered.len();
+                Refused::equal(moments.len(), count.strict_cast::<u64>(), "sketch counts every finite sample")?;
+                Refused::equal(summary.non_finite(), (stream.values.len() - count).strict_cast::<u64>(), "sketch skips every non-finite sample")?;
+                Refused::near(moments.mean(), stream.mean, 1.0e-10 * stream.mean, "sketch holds the exact mean")?;
+                Refused::near(moments.sample_variance(), stream.variance, 1.0e-9 * stream.variance, "sketch holds the exact variance")?;
+                let sketch = TDigest::from(summary.clone());
+                Refused::unless(
+                    sketch.min_value().map(f64::to_bits) == stream.ordered.first().map(|value| value.to_bits()) && sketch.max_value().map(f64::to_bits) == stream.ordered.last().map(|value| value.to_bits()),
+                    "sketch keeps the extrema",
+                )?;
+                let estimates = sketch.quantiles(&RANKS).or_refuse("sketch answers quantiles")?.or_refuse("sketch holds samples")?;
+                iter::zip(&estimates, RANKS).try_for_each(|(estimate, rank)| {
+                    Refused::near(stream.ordered.partition_point(|value| value <= estimate) as f64 / count as f64, rank, RANK_ERROR, "sketch quantiles stay within the rank error bound")
+                })?;
+                Ok(digest(estimates.iter().chain([moments.mean(), moments.sample_variance()].iter()).map(|value| value.to_le_bytes())))
+            },
+        );
+        match collection {
+            Collection::Sequential => case,
+            Collection::Parallel => case.pooled(),
         }
-    }
-    let count = u64::from(batch_size) * u64::from(batch_count);
-    let bounds = must(Bounds::try_new(RangeInclusive { start: -1.0, last: 1.0 }));
-    let space = nebtm!["x" => bounds, "y" => bounds, "z" => bounds];
-    let window = must(Window::try_new(RangeInclusive { start: 0, last: batch_size - 1 }));
-    Case::new(
-        format!("saltelli/{count}-samples"),
-        count,
-        (space, window),
-        move |(space, window)| {
-            let batches = (0..batch_count)
-                .into_par_iter()
-                .map(|batch| {
-                    let design = Saltelli::new(space, *window, 2024 + batch);
-                    let points = &design.points;
-                    let outputs = DMatrix::from_iterator(
-                        RESPONSES.len(),
-                        points.ncols(),
-                        points.column_iter().flat_map(|point| {
-                            let (x, y, z) = (point[0], point[1], point[2]);
-                            [3.0_f64.mul_add(z, 2.0_f64.mul_add(y, x)), x * y, 3.0_f64.mul_add(x, 2.0 * y * z), x.mul_add(x, y)]
-                        }),
-                    );
-                    design
-                        .indices(outputs.as_view())?
-                        .into_iter()
-                        .map(|result| result.map(|result| (result.non_finite, result.dimensions.into_iter().map(|(_, indices)| indices).collect::<Vec<_>>())))
-                        .collect::<Result<Vec<_>, StatsError>>()
-                })
-                .collect::<Result<Vec<_>, StatsError>>()?;
-            let mut batches = batches.into_iter();
-            let mut aggregate = batches.next().ok_or(Failure::MissingSaltelliBatch)?;
-            for batch in batches {
-                merge_sensitivity(&mut aggregate, batch);
-            }
-            Ok(aggregate)
-        },
-        move |_, outputs| {
-            assert!(outputs.len() == RESPONSES.len(), "Saltelli response count");
-            for ((skipped, dimensions), (variance, first_order, total_order)) in iter::zip(outputs, RESPONSES) {
-                assert!(*skipped == 0 && dimensions.len() == 3, "Saltelli dimension count or discarded rows");
-                for (indices, (first, total)) in iter::zip(dimensions, iter::zip(first_order, total_order)) {
-                    assert!(indices.first.len() == count && indices.total.len() == count && indices.variance.len() == 2 * count, "Saltelli sample count");
-                    let observed = indices.variance.population_variance();
-                    assert!((observed - variance).abs() <= variance * 0.03, "Saltelli analytic variance");
-                    assert!((indices.first.population_covariance() / observed - first).abs() <= 0.025, "Saltelli analytic first-order sensitivity");
-                    assert!((indices.total.mean() / observed - total).abs() <= 0.025, "Saltelli analytic total-order sensitivity");
-                }
-            }
-            Ok(digest_chunks(
-                outputs
-                    .iter()
-                    .flat_map(|(_, dimensions)| {
-                        dimensions.iter().flat_map(|indices| {
-                            let variance = indices.variance.population_variance();
-                            [variance, indices.first.population_covariance() / variance, indices.total.mean() / variance]
-                        })
+    });
+    let quantiles = iproduct!(Ties::VARIANTS, QUANTILE_SAMPLES).map(|(&ties, samples)| {
+        Case::new(
+            Id::new("quantile", ties.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            Throughput::Elements(samples.strict_cast::<u64>()),
+            move || {
+                let frequencies = ties.frequencies(samples);
+                let expected = median(&frequencies, samples);
+                (frequencies, expected)
+            },
+            |(frequencies, _)| quantile(frequencies.iter().copied(), 0.5),
+            |(_, expected), found| {
+                Refused::near((*found).or_refuse("quantile is defined")?, *expected, 1.0e-9, "quantile returns the median order statistic")?;
+                Ok(digest(found.iter().map(|value| value.to_le_bytes())))
+            },
+        )
+    });
+    let dependences = iproduct!(Association::VARIANTS, VARIABLES).map(|(&association, variables)| {
+        Case::new(
+            Id::new("dependence", association.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
+            Throughput::Elements(variables.strict_cast::<u64>()),
+            move || (association, DMatrix::from_fn(variables, OBSERVATIONS, |variable, observation| association.reading(variable, observation))),
+            |(_, points)| dependence(points.as_view(), Dependence::Pearson),
+            |(association, points), matrix| {
+                Refused::unless(matrix.shape() == (points.nrows(), points.nrows()), "dependence pairs every variable")?;
+                matrix.row_iter().enumerate().try_for_each(|(row, entries)| {
+                    entries.iter().enumerate().try_for_each(|(column, &actual)| Refused::near(actual, association.correlation(row, column), 1.0e-12, "dependence recovers the planted correlation"))
+                })?;
+                Ok(digest(matrix.iter().map(|value| value.to_le_bytes())))
+            },
+        )
+        .pooled()
+    });
+    let sobols = SALTELLI_SAMPLES.into_iter().map(|samples| {
+        Case::new(
+            Id::new("saltelli", "ishigami", Size::new(samples.strict_cast::<u64>(), "samples")),
+            Throughput::Elements(samples.strict_cast::<u64>()),
+            move || {
+                let points = samples / (ISHIGAMI_SPACE.len().get() + 2);
+                let design = Saltelli::new(&ISHIGAMI_SPACE, must(Window::try_new(RangeInclusive { start: 0, last: (points - 1).strict_cast::<u16>() })), SOBOL_SEED);
+                let outputs = DMatrix::from_iterator(1, design.points.ncols(), design.points.column_iter().map(|point| ishigami([point[0], point[1], point[2]])));
+                (design, outputs, points)
+            },
+            |(design, outputs, _)| design.indices(outputs.as_view()),
+            |(_, _, points), indices| {
+                let sensitivity = match indices.as_ref().or_refuse("Saltelli estimates its indices")?.as_slice() {
+                    [sensitivity] => sensitivity.as_ref().or_refuse("Ishigami response holds variance"),
+                    _ => Err(Refused::from("Saltelli answers one response")),
+                }?;
+                Refused::equal(sensitivity.non_finite, 0, "Saltelli keeps every group")?;
+                let tolerance = SOBOL_SPREAD / (*points as f64).sqrt();
+                iter::zip(sensitivity.dimensions.values(), ishigami_indices())
+                    .map(|(estimate, (first, total))| {
+                        let variance = estimate.variance.population_variance();
+                        let observed = [estimate.first.population_covariance() / variance, estimate.total.mean() / variance];
+                        Refused::near(observed[0], first, tolerance, "first-order index matches Ishigami")?;
+                        Refused::near(observed[1], total, tolerance, "total-order index matches Ishigami")?;
+                        Ok(observed)
                     })
-                    .map(f64::to_le_bytes),
-            ))
-        },
-    )
+                    .try_collect::<Vec<_>>()
+                    .map(|observed| digest(observed.iter().flatten().map(|value| value.to_le_bytes())))
+            },
+        )
+        .pooled()
+    });
+    let screenings = TRAJECTORIES.into_iter().map(|trajectories| {
+        Case::new(
+            Id::new("morris", "linear", Size::new(u64::from(trajectories), "trajectories")),
+            Throughput::Elements(u64::from(trajectories)),
+            move || {
+                let design = Morris::new(
+                    &UNIT_SPACE,
+                    must(NonZero::new(trajectories).or_refuse("screening takes a trajectory")),
+                    None,
+                    must(Levels::try_new(MORRIS_LEVELS)),
+                    &mut ChaCha8Rng::seed_from_u64(SEED),
+                );
+                let outputs = DMatrix::from_iterator(1, design.points.ncols(), design.points.column_iter().map(|point| iter::zip(point.iter(), EFFECTS).map(|(&at, effect)| at * effect).sum::<f64>()));
+                (design, outputs)
+            },
+            |(design, outputs)| design.effects(outputs.as_view()),
+            |_, effects| {
+                let sensitivity = match effects.as_ref().or_refuse("Morris estimates its effects")?.as_slice() {
+                    [sensitivity] => sensitivity.as_ref().or_refuse("linear response holds effects"),
+                    _ => Err(Refused::from("Morris answers one response")),
+                }?;
+                iter::zip(sensitivity.dimensions.values(), EFFECTS).try_for_each(|(estimate, effect)| {
+                    Refused::near(estimate.signed.mean(), effect, 1.0e-9, "mean effect equals the coefficient")?;
+                    Refused::near(estimate.absolute.mean(), effect.abs(), 1.0e-9, "absolute effect equals the coefficient magnitude")
+                })?;
+                Ok(digest(sensitivity.dimensions.values().into_iter().flat_map(|estimate| [estimate.signed.mean(), estimate.signed.sample_variance()]).map(f64::to_le_bytes)))
+            },
+        )
+        .pooled()
+    });
+    let resamplings = DRAWS.into_iter().map(|draws| {
+        Case::mutating(
+            Id::new("bootstrap", "iid", Size::new(draws.strict_cast::<u64>(), "draws")),
+            Throughput::Elements(draws.strict_cast::<u64>()),
+            move || {
+                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+                let [location, scale] = LOCATION;
+                let gaussian = iter::repeat_with(|| (-2.0 * (1.0 - rng.random::<f64>()).ln()).sqrt() * (TAU * rng.random::<f64>()).cos()).map(|normal| scale.mul_add(normal, location));
+                let sample = must(NEVec::try_from_vec(gaussian.take(draws).collect()).or_refuse("bootstrap sample holds a draw"));
+                let moments = sample.iter().copied().collect::<Variance>();
+                let half = CRITICAL * moments.sample_variance().sqrt() / (draws as f64).sqrt();
+                (sample, ChaCha8Rng::seed_from_u64(SEED), [moments.mean() - half, moments.mean() + half])
+            },
+            |(sample, rng, _)| {
+                bootstrap(&sample.as_nonempty_slice(), |draws: &mut [f64]| draws.iter().sum::<f64>() / draws.len() as f64, NonZero::<usize>::MIN, RESAMPLES, Interval::Percentile, CONFIDENCE, rng)
+            },
+            |(_, _, [start, last]), interval| {
+                let interval = interval.as_ref().or_refuse("bootstrap resamples the mean")?;
+                let tolerance = 0.15 * (last - start) / 2.0;
+                Refused::near(interval.start, *start, tolerance, "bootstrap lower bound matches the normal interval")?;
+                Refused::near(interval.last, *last, tolerance, "bootstrap upper bound matches the normal interval")?;
+                Ok(digest([interval.start, interval.last].map(f64::to_le_bytes)))
+            },
+        )
+        .pooled()
+    });
+    let calibrations = DRAWS.into_iter().map(|draws| {
+        Case::new(
+            Id::new("calibration", "iid", Size::new(draws.strict_cast::<u64>(), "draws")),
+            Throughput::Elements(draws.strict_cast::<u64>()),
+            move || {
+                (
+                    cube(CALIBRATION_DIMENSIONS, RangeInclusive { start: -CALIBRATION_REACH, last: CALIBRATION_REACH }),
+                    DiagNutsSettings { num_tune: TUNE, num_draws: (draws / CHAINS).strict_cast::<u64>(), num_chains: CHAINS, seed: SEED, ..Default::default() },
+                    DMatrix::from_fn(CALIBRATION_DIMENSIONS, CHAINS, |dimension, chain| 0.5 * (chain as f64 - dimension as f64) / CHAINS as f64),
+                )
+            },
+            |(space, settings, starts)| {
+                calibrate(
+                    space,
+                    settings,
+                    starts.as_view(),
+                    |position: &[f64], gradient: &mut [f64]| {
+                        iter::zip(gradient.iter_mut(), position).for_each(|(slope, &at)| *slope = -at);
+                        -0.5 * position.iter().map(|at| at * at).sum::<f64>()
+                    },
+                    |_| ControlFlow::Continue(()),
+                )
+            },
+            |(space, settings, _), traces| {
+                let traces = traces.as_ref().map_err(refused)?;
+                let draws = traces.iter().map(|trace| trace.draws.ncols()).sum::<usize>();
+                Refused::equal(draws.strict_cast::<u64>(), settings.num_draws * CHAINS.strict_cast::<u64>(), "calibration keeps every draw")?;
+                let diagnostics = convergence(space, traces).or_refuse("calibration diagnoses its chains")?;
+                diagnostics.values().into_iter().try_for_each(|diagnostic| {
+                    Refused::unless(diagnostic.rhat <= 1.05, "split R-hat stays near one")?;
+                    Refused::unless(diagnostic.ess_bulk >= draws as f64 / 4.0, "bulk ESS stays near the draw count")
+                })?;
+                Ok(digest(traces.iter().flat_map(|trace| trace.draws.iter().map(|value| value.to_le_bytes()))))
+            },
+        )
+        .pooled()
+    });
+    sketches.chain(quantiles).chain(dependences).chain(sobols).chain(screenings).chain(resamplings).chain(calibrations)
 }

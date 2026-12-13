@@ -1,217 +1,469 @@
-use core::hint::black_box;
-use core::iter;
+use core::cell::RefCell;
+use core::f64::consts::FRAC_PI_4;
+use core::num::NonZero;
+use core::{iter, mem};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use enum_map::EnumMap;
-use kurbo::{Point, Rect, Shape};
+use indexmap::IndexMap;
+use itertools::{Itertools as _, iproduct};
+use kurbo::{Affine, Line, Point, Rect, Shape as _, Vec2};
 use linebender_resource_handle::Blob;
-use nonempty_collections::{NEVec, nev};
+use nonempty_collections::NEVec;
 use parlance::{FontFamily, GenericFamily};
-use rasm_bench::{assert_digest, digest_chunks, must};
-use rasm_drafting::dimensions::{self, Arrangement, Dimension, Linear, Measure, Orientation};
-use rasm_drafting::notation::{self, Decimal, Increment, Subdivision};
-use rasm_drafting::{Annotation, Arrowhead, Cell, Column, Content, Drawing, Head, IncludedAngle, Label, Lettering, Style, Table, Terminator, Typesetter, draw, leaders};
-use rasm_drawing::{Cmyk, Color, Element, Pen, Placement, PositiveLength, Side};
-use rust_decimal::Decimal as Dec;
+use rand::rngs::ChaCha8Rng;
+use rand::{RngExt as _, SeedableRng as _};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_drafting::dimensions::{self, Dimension, Measure, Orientation};
+use rasm_drafting::notation::{self, Denominator, Increment, Inches, Sign, Subdivision};
+use rasm_drafting::{Annotation, Arrowhead, Drawing, Head, IncludedAngle, Label, Layer, Lettering, Note, Output, Set, Sheet, Style, Terminator, Typesetter, Viewport, compose, draw, leaders};
+use rasm_drawing::pages::Scale;
+use rasm_drawing::{Element, Path, Pen, Placement, PositiveLength, Side, Text, Visibility};
+use rust_decimal::Decimal;
+use strum::{IntoStaticStr, VariantArray};
+use typed_floats::as_const;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
-use uom::si::length::millimeter;
+use uom::si::length::{inch, millimeter};
 
-use super::{Case, Measurement, Prepared, tolerance, value};
+use super::{INK, TOLERANCE, joined};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Writing {
+    Latin,
+    MixedScript,
+}
+
+impl Writing {
+    fn texts(self, count: u32) -> Vec<Text> {
+        (0..count)
+            .map(|index| Text {
+                content: match self {
+                    Self::Latin => format!("RUN {index:05} AB-CD"),
+                    Self::MixedScript => format!("RUN {index:05} ΑΒΓ ЖЗИ"),
+                }
+                .into(),
+                family: FontFamily::Single(GenericFamily::SansSerif.into()),
+                size: LETTERING,
+                placement: Placement::default(),
+                ..
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
 enum Density {
     Spacious,
     Tight,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Pagination {
-    Continuous,
-    Folded,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(super) fn cases() -> impl Iterator<Item = Case> {
-    let schedule = |count: u32, pagination: Pagination| {
-        let mut setter = typesetter();
-        let style = style();
-        let header = ["MARK", "LEVEL", "TYPE", "WIDTH"];
-        let body = (0..count).map(|row| [format!("D{row:04}"), format!("L{:02}", row % 25), format!("T{:03}", row % 200), format!("{} mm", 800 + 50 * (row % 12))]).collect::<Vec<_>>();
-        let cell = |content: &str| Cell { content: Content::Label(Label { content: Arc::from(content), .. }), .. };
-        let rows = NEVec::from((header.iter().map(|text| cell(text)).collect::<Vec<_>>(), body.iter().map(|row| row.iter().map(|text| cell(text)).collect::<Vec<_>>()).collect::<Vec<_>>()));
-        let fixed = |width| Column { width: Some(must(PositiveFinite::new(width))), .. };
-        let columns = match pagination {
-            Pagination::Continuous => nev![fixed(15.0), fixed(15.0), fixed(15.0), fixed(20.0)],
-            Pagination::Folded => nev![Column { .. }, fixed(15.0), Column { .. }, fixed(20.0)],
-        };
-        let height = match pagination {
-            Pagination::Continuous => None,
-            Pagination::Folded => Some(must(PositiveFinite::new(40.0))),
-        };
-        let rules = EnumMap::from_fn(|_| Some(pen(0.2)));
-        let table = Annotation::Table(Box::new(Table { at: Point::ORIGIN, columns, rows, header: 1, rules, height }));
-        Prepared::new(
-            move || value(draw(&mut setter, black_box(&style), Placement::default(), [black_box(&table)])),
-            |drawing| {
-                let mut pages = drawing.mask.contours.iter().map(|contour| contour.path.bounding_box()).collect::<Vec<_>>();
-                pages.sort_unstable_by(|left, right| left.x0.total_cmp(&right.x0));
-                match pagination {
-                    Pagination::Continuous => {
-                        assert_eq!(pages.len(), 1, "an unrestricted schedule stays on one page");
-                    }
-                    Pagination::Folded => assert!(pages.len() > 1 && pages.iter().all(|page| page.height() < 40.0 + tolerance().get()), "bounded schedule must paginate inside its height limit"),
-                }
-                assert!(
-                    pages.windows(2).all(|pair| (pair[1].x0 - pair[0].x1 - 0.5).abs() < tolerance().get() && (pair[0].width() - pair[1].width()).abs() < tolerance().get()),
-                    "schedule pages remain disjoint with a uniform width and specified gap"
-                );
-                let epsilon = tolerance().get();
-                let cells = drawing
-                    .graphics
-                    .iter()
-                    .flat_map(|graphics| &graphics.masks)
-                    .map(Shape::bounding_box)
-                    .filter(|mask| !pages.iter().any(|page| [mask.x0 - page.x0, mask.y0 - page.y0, mask.x1 - page.x1, mask.y1 - page.y1].iter().all(|delta| delta.abs() < epsilon)))
-                    .collect::<Vec<_>>();
-                assert_eq!(cells.len(), (must(usize::try_from(count)) + pages.len()) * header.len(), "schedule draws all cells and a header in each page");
-                assert!(cells.iter().all(|bounds| pages.iter().any(|page| page.inflate(epsilon, epsilon).contains_rect(*bounds))), "every cell is held by a page border");
-                verify_nonoverlap(cells);
-                let mut expected = body.iter().flatten().map(String::as_str).chain(iter::repeat_n(header, pages.len()).flatten()).collect::<Vec<_>>();
-                let mut actual = labels(drawing).collect::<Vec<_>>();
-                assert!(
-                    actual.iter().copied().filter(|text| !header.contains(text)).eq(body.iter().flatten().map(String::as_str)),
-                    "the schedule retains record and column order across page boundaries"
-                );
-                expected.sort_unstable();
-                actual.sort_unstable();
-                assert_eq!(actual, expected, "schedule text has neither dropped nor duplicated records");
-                let digest = text_digest(actual);
-                must(assert_digest(text_digest(expected), digest));
-                digest
-            },
-        )
-    };
-    [50, 2_000].into_iter().flat_map(move |count| {
-        [
-            Case::new(format!("dimensions/spacious/{count}"), Measurement::Timing, move || chains(count, Density::Spacious)),
-            Case::new(format!("dimensions/tight/{count}"), Measurement::Timing, move || chains(count, Density::Tight)),
-            Case::new(format!("schedule/continuous/{count}"), Measurement::Timing, move || schedule(count, Pagination::Continuous)),
-            Case::new(format!("schedule/paginated/{count}"), Measurement::Timing, move || schedule(count, Pagination::Folded)),
-        ]
-    })
-}
-
-fn typesetter() -> Typesetter {
-    let fonts = typst_assets::fonts().map(|font| Blob::new(Arc::new(font)));
-    value(Typesetter::new(fonts, [(GenericFamily::SansSerif, Arc::from("Libertinus Serif"))], []))
-}
-
-fn pen(width: f64) -> Pen { Pen { width: must(PositiveFinite::new(width)), color: Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 100 }), .. } }
-
-fn style() -> Style {
-    let pen = pen(0.2);
-    let terminator =
-        Terminator { size: must(PositiveFinite::new(3.0)), head: Head::Arrow { angle: must(IncludedAngle::try_new(Angle::new::<degree>(20.0))), arrowhead: Arrowhead::Filled }, pen: pen.clone() };
-    Style {
-        lettering: Lettering { family: FontFamily::Single(GenericFamily::SansSerif.into()), size: must(StrictlyPositiveFinite::new(1.0)), color: pen.color.clone(), .. },
-        pen,
-        gap: must(PositiveFinite::new(0.5)),
-        linear: notation::Linear::Decimal { unit: notation::Unit::<Length>::new::<millimeter>(), decimal: Decimal { increment: must(Increment::try_new(Dec::new(1, 1))), .. }, .. },
-        angular: notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: Decimal { increment: must(Increment::try_new(Dec::ONE)), .. } },
-        dimension: dimensions::Style { terminator: terminator.clone(), orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), overshoot: must(PositiveFinite::new(1.5)), .. },
-        leader: leaders::Style { terminator: terminator.clone(), landing: must(PositiveFinite::new(3.0)) },
-        arrow: terminator,
-        unit: must(PositiveLength::try_new(Length::new::<millimeter>(1.0))),
-        tolerance: tolerance(),
-    }
-}
-
-fn verify_nonoverlap(mut boxes: Vec<Rect>) {
-    boxes.sort_unstable_by(|left, right| left.y0.total_cmp(&right.y0));
-    let epsilon = tolerance().get();
-    for (index, left) in boxes.iter().enumerate() {
-        for right in boxes.iter().skip(index + 1).take_while(|right| right.y0 < left.y1 - epsilon) {
-            assert!(left.x1.min(right.x1) - left.x0.max(right.x0) <= epsilon, "drafted label masks have intersecting interiors");
+impl Density {
+    fn step(self, index: u32) -> f64 {
+        match self {
+            Self::Tight if index.is_multiple_of(3) => TIGHT,
+            Self::Spacious | Self::Tight => SPACIOUS + f64::from(index % 4),
         }
     }
 }
 
-fn text_digest<'texts>(texts: impl IntoIterator<Item = &'texts str>) -> u64 { digest_chunks(texts.into_iter().flat_map(|text| [text.as_bytes(), &[0_u8]])) }
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Reading {
+    Decimal,
+    Linear,
+    Bearing,
+}
+
+impl Reading {
+    fn readings(self, count: usize) -> Readings {
+        let mut generator = ChaCha8Rng::seed_from_u64(SEED);
+        let (rendering, range) = match self {
+            Self::Decimal => (Rendering::Decimal(notation::Decimal { increment: must(Increment::try_new(Decimal::new(1, 3))), .. }), -10_000.0..10_000.0),
+            Self::Linear => (Rendering::Linear(notation::Linear::Imperial { inches: Inches::Fractional(must(Denominator::try_new(const { NonZero::new(16).unwrap() }))), .. }), 0.0..1_200.0),
+            Self::Bearing => (
+                Rendering::Bearing(notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: notation::Decimal { increment: must(Increment::try_new(Decimal::ONE)), .. } }),
+                0.0..FULL_TURN,
+            ),
+        };
+        Readings { rendering, values: iter::repeat_with(|| generator.random_range(range.clone())).take(count).collect() }
+    }
+}
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SEED: u64 = 0x00DE_C1A1;
+const FAMILY: &str = "Libertinus Serif";
+const LAYER: &str = "model";
+const SHEET: &str = "A-101";
+const LETTERING: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 2.5);
+const TERMINATOR: PositiveFinite = as_const!(PositiveFinite, 3.0);
+const PEN: Pen = Pen { width: as_const!(PositiveFinite, 0.2), color: INK, .. };
+const SPANS: u32 = 10;
+const TIGHT: f64 = 6.0;
+const SPACIOUS: f64 = 24.0;
+const ROW_PITCH: f64 = 20.0;
+const LINE_OFFSET: f64 = 8.0;
+const ADVANCE_SLACK: f64 = 1.0e-3;
+const SLACK: f64 = 1.0e-9;
+const MINUTE: f64 = 1.0 / 60.0;
+const HALF_TURN: f64 = 180.0;
+const FULL_TURN: f64 = 360.0;
+const INCHES_PER_FOOT: f64 = 12.0;
+const COLUMNS: u32 = 8;
+const MARGIN: f64 = 20.0;
+const PITCH: Vec2 = Vec2::new(100.0, 70.0);
+const ROOM: kurbo::Size = kurbo::Size::new(2_000.0, 1_500.0);
+const SCALE: Scale = Scale { paper: NonZero::<u32>::MIN, model: NonZero::new(50).unwrap() };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+enum Rendering {
+    Decimal(notation::Decimal),
+    Linear(notation::Linear),
+    Bearing(notation::Angular),
+}
+
+impl Rendering {
+    fn step(&self) -> Option<f64> {
+        match self {
+            Self::Decimal(digits) => f64::try_from(digits.increment.into_inner()).ok(),
+            Self::Linear(notation::Linear::Imperial { inches: Inches::Fractional(denominator), .. }) => Some(f64::from(denominator.into_inner().get()).recip()),
+            Self::Bearing(notation::Angular::Sexagesimal { decimal, .. }) => f64::try_from(decimal.increment.into_inner()).ok().map(|minutes| minutes * MINUTE),
+            Self::Linear(_) | Self::Bearing(_) => None,
+        }
+    }
+
+    fn parsed(&self, line: &str) -> Option<f64> {
+        match self {
+            Self::Decimal(_) => line.parse().ok(),
+            Self::Linear(_) => {
+                let (feet, inches) = line.strip_suffix('"')?.split_once("'-")?;
+                let (whole, fraction) = inches.split_once(' ').unwrap_or((inches, "0/1"));
+                let [numerator, denominator] = fraction.split('/').map(str::parse::<f64>).collect_array::<2>()?.try_map(Result::ok)?;
+                Some(feet.parse::<f64>().ok()?.mul_add(INCHES_PER_FOOT, whole.parse::<f64>().ok()? + numerator / denominator))
+            }
+            Self::Bearing(_) => {
+                let [meridian, angle, departure] = line.split(' ').collect_array::<3>()?;
+                let [degrees, minutes] = angle.split(|character: char| !character.is_ascii_digit()).filter(|part| !part.is_empty()).map(str::parse::<f64>).collect_array::<2>()?.try_map(Result::ok)?;
+                let reduced = minutes.mul_add(MINUTE, degrees);
+                match (meridian, departure) {
+                    ("N", "E") => Some(reduced),
+                    ("S", "E") => Some(HALF_TURN - reduced),
+                    ("S", "W") => Some(HALF_TURN + reduced),
+                    ("N", "W") => Some(FULL_TURN - reduced),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    fn distance(&self, found: f64, value: f64) -> f64 {
+        match self {
+            Self::Decimal(_) | Self::Linear(_) => (found - value).abs(),
+            Self::Bearing(_) => {
+                let turned = (found - value).rem_euclid(FULL_TURN);
+                turned.min(FULL_TURN - turned)
+            }
+        }
+    }
+}
+
+struct Readings {
+    rendering: Rendering,
+    values: Vec<f64>,
+}
+
+impl Readings {
+    fn cases() -> impl Iterator<Item = Case> {
+        const SIZES: [usize; 2] = [10_000, 1_000_000];
+        iproduct!(Reading::VARIANTS, SIZES).map(|(&reading, count)| {
+            Case::new(
+                Id::new("notation", reading.into(), Size::new(count.strict_cast::<u64>(), "values")),
+                Throughput::Elements(count.strict_cast::<u64>()),
+                move || reading.readings(count),
+                |readings| match &readings.rendering {
+                    Rendering::Decimal(digits) => readings.values.iter().map(|&value| notation::decimal(digits, value, Sign::Negative)).join("\n"),
+                    Rendering::Linear(linear) => readings.values.iter().map(|&value| notation::linear(linear, Length::new::<inch>(value), Sign::Negative)).join("\n"),
+                    Rendering::Bearing(angular) => readings.values.iter().map(|&value| notation::bearing(angular, Angle::new::<degree>(value))).join("\n"),
+                },
+                |readings, rendered| {
+                    let step = readings.rendering.step().or_refuse("notation states its increment")?;
+                    let parsed = rendered.lines().map(|line| readings.rendering.parsed(line)).collect::<Option<Vec<_>>>().or_refuse("rendered text parses back")?;
+                    Refused::equal(parsed.len(), readings.values.len(), "one line per value")?;
+                    Refused::unless(
+                        iter::zip(&parsed, &readings.values).all(|(&found, &value)| readings.rendering.distance(found, value) <= step / 2.0 + SLACK),
+                        "parsed text equals its value at the notation's increment",
+                    )?;
+                    Ok(digest([rendered]))
+                },
+            )
+        })
+    }
+}
+
+struct Typesetting {
+    setter: RefCell<Typesetter>,
+    texts: Vec<Text>,
+}
+
+impl Typesetting {
+    fn cases() -> impl Iterator<Item = Case> {
+        const SIZES: [u32; 2] = [100, 10_000];
+        iproduct!(Writing::VARIANTS, SIZES).map(|(&writing, count)| {
+            Case::new(
+                Id::new("typeset", writing.into(), Size::new(u64::from(count), "runs")),
+                Throughput::Elements(u64::from(count)),
+                move || Self { setter: RefCell::new(typesetter()), texts: writing.texts(count) },
+                |typesetting| {
+                    let mut setter = typesetting.setter.borrow_mut();
+                    typesetting.texts.iter().map(|text| setter.typeset(text)).try_collect::<Vec<_>>()
+                },
+                |typesetting, typeset| {
+                    let blocks = typeset.as_ref().map_err(joined).or_refuse("typesetter refused a run")?;
+                    Refused::equal(blocks.len(), typesetting.texts.len(), "one block per run")?;
+                    iter::zip(blocks, &typesetting.texts).try_for_each(|(block, text)| {
+                        let advance = block.runs.iter().flat_map(|run| &run.glyphs).map(|glyph| glyph.advance.x).sum::<f64>();
+                        Refused::equal(block.runs.iter().map(|run| run.glyphs.len()).sum::<usize>(), text.content.chars().count(), "one glyph per character")?;
+                        Refused::near(advance, block.extent.width(), ADVANCE_SLACK, "glyph advances span the line")
+                    })?;
+                    Ok(digest([blocks.iter().map(|block| block.runs.len()).sum::<usize>().to_le_bytes()]))
+                },
+            )
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Outlining {
+    setter: Rc<RefCell<Typesetter>>,
+    elements: Vec<Element>,
+    bounds: Rc<[Rect]>,
+}
+
+impl Outlining {
+    fn new(writing: Writing, count: u32) -> Self {
+        let mut setter = typesetter();
+        let blocks = writing.texts(count).iter().map(|text| must(setter.typeset(text).map_err(|errors| joined(&errors)))).collect::<Vec<_>>();
+        Self {
+            elements: blocks.iter().flat_map(|block| block.runs.iter().cloned().map(|run| Element::Glyphs { run, color: INK, .. })).collect(),
+            bounds: blocks.iter().flat_map(|block| iter::repeat_n(block.extent.inflate(LETTERING.get(), LETTERING.get()), block.runs.len())).collect(),
+            setter: Rc::new(RefCell::new(setter)),
+        }
+    }
+
+    fn cases() -> impl Iterator<Item = Case> {
+        const SIZES: [u32; 2] = [100, 10_000];
+        iproduct!(Writing::VARIANTS, SIZES).map(|(&writing, count)| {
+            Case::mutating(
+                Id::new("glyph-outline", writing.into(), Size::new(u64::from(count), "runs")),
+                Throughput::Elements(u64::from(count)),
+                move || Self::new(writing, count),
+                |outlining| outlining.setter.borrow_mut().shape(mem::take(&mut outlining.elements), Output::Outlines(TOLERANCE)),
+                |outlining, shaped| {
+                    let fills = shaped.as_ref().map_err(joined).or_refuse("shape refused the glyph runs")?;
+                    Refused::equal(fills.len(), outlining.bounds.len(), "one outline per glyph run")?;
+                    let areas = iter::zip(fills, outlining.bounds.iter())
+                        .map(|(element, bounds)| match element {
+                            Element::Fill { region, .. } if bounds.contains_rect(region.bounding_box()) => Some(region.area().abs()),
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .or_refuse("each run outlines into a fill within its line box")?;
+                    Refused::unless(areas.iter().all(|&area| area > 0.0), "each outline holds area")?;
+                    Ok(digest([areas.len().to_le_bytes()]))
+                },
+            )
+        })
+    }
+}
+
+struct Annotating {
+    setter: RefCell<Typesetter>,
+    style: Style,
+    chains: Vec<Annotation>,
+    ranges: Vec<Vec<[f64; 2]>>,
+    labels: Vec<String>,
+}
+
+impl Annotating {
+    fn new(density: Density, count: u32) -> Self {
+        let ranges = (0..count / SPANS)
+            .map(|row| {
+                (row * SPANS..(row + 1) * SPANS)
+                    .scan(0.0_f64, |station, index| {
+                        let left = *station;
+                        *station += density.step(index);
+                        Some([left, *station])
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        Self {
+            setter: RefCell::new(typesetter()),
+            style: style(),
+            chains: (0_u32..)
+                .zip(&ranges)
+                .map(|(row, spans)| {
+                    let height = ROW_PITCH * f64::from(row);
+                    Annotation::Dimension(Dimension {
+                        measure: Measure::Linear(dimensions::Linear {
+                            origin: Point::new(0.0, height),
+                            ends: must(NEVec::try_from_vec(spans.iter().map(|&[_, right]| Point::new(right, height)).collect()).ok_or("each chain measures a span")),
+                            offset: LINE_OFFSET,
+                            ..
+                        }),
+                        ..
+                    })
+                })
+                .collect(),
+            labels: ranges.iter().flatten().map(|&[left, right]| format!("{:.1}", right - left)).collect(),
+            ranges,
+        }
+    }
+
+    fn cases() -> impl Iterator<Item = Case> {
+        const SIZES: [u32; 2] = [50, 2_000];
+        iproduct!(Density::VARIANTS, SIZES).map(|(&density, count)| {
+            Case::new(
+                Id::new("annotation", density.into(), Size::new(u64::from(count), "items")),
+                Throughput::Elements(u64::from(count)),
+                move || Self::new(density, count),
+                |annotating| draw(&mut annotating.setter.borrow_mut(), &annotating.style, Placement::default(), &annotating.chains),
+                |annotating, drawn| {
+                    let drawing = drawn.as_ref().map_err(joined).or_refuse("draw refused the dimension chains")?;
+                    let epsilon = TOLERANCE.get();
+                    let masks = drawing.graphics.iter().flat_map(|graphics| &graphics.masks).map(|mask| mask.bounding_box()).collect::<Vec<_>>();
+                    let elements = || drawing.graphics.iter().flat_map(|graphics| &graphics.elements);
+                    let tight = annotating.ranges.iter().flatten().filter(|&&[left, right]| right - left < SPACIOUS).count();
+                    let dot = FRAC_PI_4 * TERMINATOR.get().powi(2) / 2.0;
+                    Refused::unless(labels(drawing).eq(annotating.labels.iter().map(String::as_str)), "each span's label states its measure")?;
+                    Refused::equal(masks.len(), annotating.labels.len(), "one mask per span")?;
+                    Refused::equal(drawing.graphics.len(), annotating.ranges.len(), "one graphic per chain")?;
+                    Refused::unless(
+                        iter::zip(&drawing.graphics, &annotating.ranges).zip(0_u32..).all(|((graphics, spans), row)| {
+                            let line = f64::from(row).mul_add(ROW_PITCH, LINE_OFFSET);
+                            graphics.masks.len() == spans.len()
+                                && iter::zip(&graphics.masks, spans).all(|(mask, &[left, right])| {
+                                    let bounds = mask.bounding_box();
+                                    bounds.x0 >= left - epsilon && bounds.x1 <= right + epsilon && (bounds.center().y - line).abs() < epsilon
+                                })
+                        }),
+                        "each label sits within its span on its dimension line",
+                    )?;
+                    Refused::unless(disjoint(&masks), "label masks do not overlap")?;
+                    Refused::equal(elements().filter(|element| matches!(element, Element::Clip { keep: Side::Outside, .. })).count(), annotating.labels.len(), "dimension lines break around each label")?;
+                    Refused::equal(elements().filter(|element| matches!(element, Element::Fill { region, .. } if region.area().abs() > dot)).count(), 2 * tight, "tight spans substitute dot terminators")?;
+                    Ok(digest(annotating.labels.iter().flat_map(|label| [label.as_bytes(), &[0_u8]])))
+                },
+            )
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Composition {
+    setter: Rc<RefCell<Typesetter>>,
+    set: Option<Set>,
+    placements: Rc<[(Placement, Scale)]>,
+}
+
+impl Composition {
+    fn new(count: u32) -> Self {
+        let placements = (0..count)
+            .map(|index| {
+                let offset = Vec2::new(PITCH.x.mul_add(f64::from(index % COLUMNS), MARGIN), PITCH.y.mul_add(f64::from(index / COLUMNS), MARGIN));
+                (must(Placement::try_new(Affine::translate(offset))), SCALE)
+            })
+            .collect::<Vec<_>>();
+        let room = || {
+            let corners = [Point::ORIGIN, Point::new(ROOM.width, 0.0), Point::new(ROOM.width, ROOM.height), Point::new(0.0, ROOM.height)];
+            corners
+                .into_iter()
+                .circular_tuple_windows()
+                .chain([(Point::new(0.0, ROOM.height / 2.0), Point::new(ROOM.width, ROOM.height / 2.0))])
+                .map(|(start, end)| Element::Stroke { path: must(Path::try_new(Line::new(start, end).to_path(TOLERANCE.get()))), pen: PEN, linetype: None })
+                .collect::<Vec<_>>()
+        };
+        let viewports = placements
+            .iter()
+            .enumerate()
+            .map(|(index, &(placement, scale))| {
+                let note = Annotation::Note(Note { at: Point::new(ROOM.width / 2.0, ROOM.height / 2.0), label: Label { content: Arc::from(format!("ROOM {index:02}")), .. }, .. });
+                (Arc::<str>::from(format!("V{index:02}")), Viewport { placement, scale, layers: BTreeMap::from([(Arc::from(LAYER), Layer { elements: room(), annotations: vec![note], .. })]), .. })
+            })
+            .collect::<IndexMap<_, _>>();
+        let sheet = Sheet { size: kurbo::Size::new(841.0, 594.0), style: Arc::new(style()), viewports, .. };
+        Self {
+            setter: Rc::new(RefCell::new(typesetter())),
+            set: Some(must(Set::new(IndexMap::from([(Arc::from(LAYER), EnumMap::from_fn(|_| Visibility::Visible))]), IndexMap::from([(Arc::from(SHEET), sheet)])).map_err(|errors| joined(&errors)))),
+            placements: placements.into(),
+        }
+    }
+
+    fn cases() -> impl Iterator<Item = Case> {
+        const SIZES: [u32; 2] = [4, 64];
+        SIZES.into_iter().map(|count| {
+            Case::mutating(
+                Id::new("sheet-compose", "viewports", Size::new(u64::from(count), "viewports")),
+                Throughput::Elements(u64::from(count)),
+                move || Self::new(count),
+                |composition| composition.set.take().map(|set| compose(&mut composition.setter.borrow_mut(), set)),
+                |composition, composed| {
+                    let pages = composed.as_ref().or_refuse("compose ran with no set")?.as_ref().map_err(joined).or_refuse("compose refused the sheet")?;
+                    let page = pages.iter().exactly_one().ok().or_refuse("one sheet composes one page")?;
+                    Refused::unless(page.viewports.iter().map(|viewport| (viewport.placement, viewport.scale)).eq(composition.placements.iter().copied()), "each viewport keeps its placement and scale")?;
+                    Refused::unless(page.viewports.iter().all(|viewport| !viewport.layers.is_empty()), "each viewport carries its model layer")?;
+                    Ok(digest([page.viewports.len().to_le_bytes(), page.layers.len().to_le_bytes()]))
+                },
+            )
+            .pooled()
+        })
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn typesetter() -> Typesetter {
+    must(Typesetter::new(typst_assets::fonts().map(|font| Blob::new(Arc::new(font))), [(GenericFamily::SansSerif, Arc::from(FAMILY))], []).map_err(|errors| joined(&errors)))
+}
+
+fn style() -> Style {
+    let terminator = Terminator { size: TERMINATOR, head: Head::Arrow { angle: must(IncludedAngle::try_new(Angle::new::<degree>(20.0))), arrowhead: Arrowhead::Filled }, pen: PEN };
+    Style {
+        lettering: Lettering { family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 1.0), color: INK, .. },
+        pen: PEN,
+        gap: as_const!(PositiveFinite, 0.5),
+        linear: notation::Linear::Decimal { unit: notation::Unit::<Length>::new::<millimeter>(), decimal: notation::Decimal { increment: must(Increment::try_new(Decimal::new(1, 1))), .. }, .. },
+        angular: notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: notation::Decimal { increment: must(Increment::try_new(Decimal::ONE)), .. } },
+        dimension: dimensions::Style { terminator: terminator.clone(), orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), overshoot: as_const!(PositiveFinite, 1.5), .. },
+        leader: leaders::Style { terminator: terminator.clone(), landing: TERMINATOR },
+        arrow: terminator,
+        unit: must(PositiveLength::try_new(Length::new::<millimeter>(1.0))),
+        tolerance: TOLERANCE,
+    }
+}
 
 fn labels(drawing: &Drawing) -> impl Iterator<Item = &str> {
     drawing.graphics.iter().flat_map(|graphics| &graphics.elements).filter_map(|element| match element {
         Element::Glyphs { run, .. } => Some(run.text.as_ref()),
-        Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+        _ => None,
     })
 }
 
-fn chains(count: u32, density: Density) -> Prepared {
-    let mut setter = typesetter();
-    let style = style();
-    let ranges = (0..count / 10)
-        .map(|row| {
-            (row * 10..row * 10 + 10)
-                .scan(0.0_f64, |station, index| {
-                    let left = *station;
-                    *station += match density {
-                        Density::Tight if index.is_multiple_of(3) => 6.0,
-                        Density::Spacious | Density::Tight => 24.0 + f64::from(index % 4),
-                    };
-                    Some([left, *station])
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let chains = (0_u32..)
-        .zip(&ranges)
-        .map(|(row, spans)| {
-            let origin = Point::new(0.0, 20.0 * f64::from(row));
-            let ends = spans.iter().map(|&[_, right]| Point::new(right, origin.y)).collect::<Vec<_>>();
-            Annotation::Dimension(Dimension {
-                measure: Measure::Linear(Linear { origin, ends: must(NEVec::try_from_vec(ends).ok_or("nonempty dimension chain")), offset: 8.0, arrangement: Arrangement::Chain, .. }),
-                ..
-            })
-        })
-        .collect::<Vec<_>>();
-    let expected = ranges.iter().flatten().map(|&[left, right]| format!("{:.1}", right - left)).collect::<Vec<_>>();
-    Prepared::new(
-        move || value(draw(&mut setter, black_box(&style), Placement::default(), black_box(&chains))),
-        |drawing| {
-            let actual = labels(drawing).collect::<Vec<_>>();
-            assert_eq!(actual, expected.iter().map(String::as_str).collect::<Vec<_>>(), "each chained span emits its own measured dimension");
-            let boxes = drawing.graphics.iter().flat_map(|graphics| &graphics.masks).map(Shape::bounding_box).collect::<Vec<_>>();
-            assert_eq!(boxes.len(), must(usize::try_from(count)), "each span has exactly one independently placed text mask");
-            assert_eq!(drawing.graphics.len(), must(usize::try_from(count / 10)), "each elevation row has one dimension chain");
-            let epsilon = tolerance().get();
-            for (row, (graphics, spans)) in (0_u32..).zip(iter::zip(&drawing.graphics, &ranges)) {
-                assert_eq!(graphics.masks.len(), spans.len(), "each row must place exactly one mask per measured span");
-                let line_y = f64::from(row).mul_add(20.0, 8.0);
-                assert!(
-                    iter::zip(&graphics.masks, spans).all(|(mask, &[left, right])| {
-                        let bounds = mask.bounding_box();
-                        bounds.x0 >= left - epsilon && bounds.x1 <= right + epsilon && (bounds.center().y - line_y).abs() < epsilon
-                    }),
-                    "every label fits within its measured span and is centered on its dimension line"
-                );
-            }
-            verify_nonoverlap(boxes);
-            let elements = || drawing.graphics.iter().flat_map(|graphics| &graphics.elements);
-            assert_eq!(
-                elements().filter(|element| matches!(element, Element::Clip { keep: Side::Outside, .. })).count(),
-                must(usize::try_from(count)),
-                "unidirectional dimensions break around the text masks"
-            );
-            let tight = ranges.iter().flatten().filter(|&&[left, right]| right - left < 8.0).count();
-            let dots = elements().filter(|element| matches!(element, Element::Fill { region, .. } if region.area().abs() > 5.0)).count();
-            assert_eq!(dots, tight * 2, "tight span terminators must substitute dots when arrows cannot fit");
-            let digest = text_digest(actual);
-            must(assert_digest(text_digest(expected.iter().map(String::as_str)), digest));
-            digest
-        },
-    )
+fn disjoint(boxes: &[Rect]) -> bool {
+    let epsilon = TOLERANCE.get();
+    let sorted = boxes.iter().copied().sorted_unstable_by(|upper, lower| upper.y0.total_cmp(&lower.y0)).collect::<Vec<_>>();
+    sorted.iter().enumerate().all(|(index, upper)| sorted.iter().skip(index + 1).take_while(|lower| lower.y0 < upper.y1 - epsilon).all(|lower| upper.x1.min(lower.x1) - upper.x0.max(lower.x0) <= epsilon))
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+pub(crate) fn cases() -> impl Iterator<Item = Case> { Typesetting::cases().chain(Outlining::cases()).chain(Annotating::cases()).chain(Readings::cases()).chain(Composition::cases()) }

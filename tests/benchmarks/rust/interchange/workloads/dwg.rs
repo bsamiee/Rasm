@@ -1,6 +1,4 @@
-use core::cell::RefCell;
 use core::f64::consts::FRAC_PI_2;
-use core::hint::black_box;
 use core::{iter, mem};
 use std::io::Cursor;
 use std::sync::Arc;
@@ -9,45 +7,29 @@ use acadrust::entities::{Arc as CadArc, EntityType, Insert, Line, Spline, Spline
 use acadrust::objects::{Layout, ObjectType, PlotPaperUnits};
 use acadrust::tables::BlockRecord;
 use acadrust::{CadDocument, DwgReadOptions, DxfVersion, ReadOutcome, Vector3};
-use kurbo::{PathEl, Point, Rect, Shape as _};
-use rasm_bench::{assert_digest, must};
-use rasm_drawing::Element;
-use rasm_drawing::pages::{Layer, affine};
-use rasm_dwg::linework::{Projection, layers};
-use rasm_dwg::{Format, Reading, Unit, layouts, read, write};
+use itertools::{Itertools as _, iproduct};
+use kurbo::{PathEl, Rect, Shape as _};
+use nonempty_collections::NEVec;
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_drawing::pages::{Layer, Page};
+use rasm_drawing::{Element, Path, PositiveLength};
+use rasm_dwg::linework::{Authoring, Projection, drawing, layers};
+use rasm_dwg::{CadError, Format, Reading, Unit, layouts, read, write};
+use strum::VariantArray as _;
 use typed_floats::tf64::StrictlyPositiveFinite;
-use xxhash_rust::xxh3::Xxh3;
 
-use super::{Failure, Prepared, Regime, must_many, prepared};
+use super::joined;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Shape {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stroke {
     Line,
     Arc,
     Spline,
-    Insert,
 }
 
-impl Shape {
-    const fn code(self) -> u8 {
-        match self {
-            Self::Line => 1,
-            Self::Arc => 2,
-            Self::Spline => 3,
-            Self::Insert => 4,
-        }
-    }
-
-    fn of(index: u32, regime: Regime) -> Self {
-        let shapes = match regime {
-            Regime::Compact => [Self::Line, Self::Line, Self::Arc, Self::Insert],
-            Regime::Complex => [Self::Line, Self::Arc, Self::Spline, Self::Insert],
-        };
-        shapes[must(usize::try_from(index % 4))]
-    }
-
+impl Stroke {
     fn entity(self, x: f64) -> EntityType {
         match self {
             Self::Line => EntityType::Line(Line::from_coords(x, 0.0, 0.0, x + 4.0, 0.0, 0.0)),
@@ -55,272 +37,457 @@ impl Shape {
             Self::Spline => EntityType::Spline(Spline {
                 degree: 2,
                 flags: SplineFlags { rational: true, planar: true, ..SplineFlags::new() },
-                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                weights: vec![1.0, 0.75, 1.0],
+                knots: KNOTS.to_vec(),
+                weights: WEIGHTS.to_vec(),
                 control_points: vec![Vector3::new(x, 0.0, 0.0), Vector3::new(x + 2.0, 4.0, 0.0), Vector3::new(x + 4.0, 0.0, 0.0)],
                 ..Spline::new()
             }),
-            Self::Insert => EntityType::Insert(Insert::new(BLOCK, Vector3::new(x, 0.0, 0.0))),
+        }
+    }
+
+    fn bounds(self, x: f64) -> Rect {
+        match self {
+            Self::Line => Rect::new(x, 0.0, x + 4.0, 0.0),
+            Self::Arc => Rect::new(x + 2.0, 2.0, x + 4.0, 4.0),
+            Self::Spline => Rect::new(x, 0.0, x + 4.0, 12.0 / 7.0),
+        }
+    }
+
+    fn traced(path: &Path) -> Self {
+        match (path.elements().iter().any(|command| matches!(command, PathEl::CurveTo(..))), path.elements().len()) {
+            (true, _) => Self::Arc,
+            (false, 0..=2) => Self::Line,
+            (false, _) => Self::Spline,
+        }
+    }
+
+    const fn code(self) -> u8 {
+        match self {
+            Self::Line => 1,
+            Self::Arc => 2,
+            Self::Spline => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Encoding {
+    Compact,
+    Complex,
+}
+
+impl Encoding {
+    const fn mix(self) -> Mix {
+        match self {
+            Self::Compact => Mix { cycle: [Shape::LINE, Shape::LINE, Shape::ARC, Shape::Insert], block: &[Stroke::Line, Stroke::Arc] },
+            Self::Complex => Mix { cycle: [Shape::LINE, Shape::ARC, Shape::SPLINE, Shape::Insert], block: &[Stroke::Line, Stroke::Arc, Stroke::Spline] },
+        }
+    }
+
+    const fn flat(self) -> Mix {
+        match self {
+            Self::Compact => Mix { cycle: [Shape::LINE, Shape::LINE, Shape::ARC, Shape::LINE], block: &[] },
+            Self::Complex => Mix { cycle: [Shape::LINE, Shape::ARC, Shape::SPLINE, Shape::SPLINE], block: &[] },
+        }
+    }
+}
+
+#[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Content {
+    Inserts,
+    Splines,
+}
+
+impl Content {
+    const fn mix(self) -> Mix {
+        match self {
+            Self::Inserts => Mix { cycle: [Shape::Insert, Shape::Insert, Shape::Insert, Shape::LINE], block: &[Stroke::Line, Stroke::Arc] },
+            Self::Splines => Mix { cycle: [Shape::SPLINE, Shape::SPLINE, Shape::SPLINE, Shape::LINE], block: &[Stroke::Line, Stroke::Arc] },
         }
     }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const ENTITIES: [u32; 2] = [500, 25_000];
+const VIEWPORTS: [u32; 2] = [2, 32];
+const LAYOUT_ENTITIES: u32 = 500;
+const KNOTS: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+const WEIGHTS: [f64; 3] = [1.0, 0.75, 1.0];
 const BLOCK: &str = "FACADE_MODULE";
 const PAPER: &str = "Layout1";
+const PAPER_SIZE: [f64; 2] = [420.0, 297.0];
 const TOLERANCE: f64 = 0.001;
+const NOISE: f64 = 1.0e-9;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shape {
+    Drawn(Stroke),
+    Insert,
+}
+
+impl Shape {
+    const ARC: Self = Self::Drawn(Stroke::Arc);
+    const LINE: Self = Self::Drawn(Stroke::Line);
+    const SPLINE: Self = Self::Drawn(Stroke::Spline);
+
+    fn entity(self, x: f64) -> EntityType {
+        match self {
+            Self::Drawn(stroke) => stroke.entity(x),
+            Self::Insert => EntityType::Insert(Insert::new(BLOCK, Vector3::new(x, 0.0, 0.0))),
+        }
+    }
+
+    const fn code(self) -> u8 {
+        match self {
+            Self::Drawn(stroke) => stroke.code(),
+            Self::Insert => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Mix {
+    cycle: [Shape; 4],
+    block: &'static [Stroke],
+}
+
+impl Mix {
+    fn shape(self, index: u32) -> Shape { self.cycle[must(usize::try_from(index % 4))] }
+
+    fn model(self, entities: u32, viewports: u32) -> u32 { entities - must(u32::try_from(self.block.len())) - 2 - viewports }
+
+    fn strokes(self, model: u32) -> Vec<(Stroke, Rect)> {
+        (0..model)
+            .flat_map(|index| {
+                let drawn = match self.shape(index) {
+                    Shape::Drawn(stroke) => vec![stroke],
+                    Shape::Insert => self.block.to_vec(),
+                };
+                drawn.into_iter().map(move |stroke| (stroke, stroke.bounds(station(index))))
+            })
+            .sorted_by(ordered)
+            .collect()
+    }
+
+    fn document(self, model: u32, viewports: u32) -> CadDocument {
+        let mut document = CadDocument::with_version(DxfVersion::AC1032);
+        document.header.insertion_units = Unit::Millimeters as i16;
+        document.header.measurement = 1;
+        document.reserve_entities(must(usize::try_from(model)));
+        let block = BlockRecord { handle: document.allocate_handle(), block_entity_handle: document.allocate_handle(), block_end_handle: document.allocate_handle(), ..BlockRecord::new(BLOCK) };
+        let owner = block.handle;
+        document.block_records.add_or_replace(block);
+        self.block.iter().for_each(|stroke| {
+            let mut entity = stroke.entity(0.0);
+            entity.common_mut().owner_handle = owner;
+            _ = must(document.add_entity(entity));
+        });
+        (0..model).for_each(|index| _ = must(document.add_entity(self.shape(index).entity(station(index)))));
+        let layout = must(
+            document
+                .objects
+                .values_mut()
+                .find_map(|object| match object {
+                    ObjectType::Layout(layout) if layout.name == PAPER => Some(layout),
+                    _ => None,
+                })
+                .ok_or("paper layout"),
+        );
+        *layout = Layout {
+            paper_width: PAPER_SIZE[0],
+            paper_height: PAPER_SIZE[1],
+            plot_margin_left: 0.0,
+            plot_margin_bottom: 0.0,
+            plot_rotation: 0,
+            plot_origin_x: 0.0,
+            plot_origin_y: 0.0,
+            plot_scale_numerator: 1.0,
+            plot_scale_denominator: 1.0,
+            plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
+            ..mem::replace(layout, Layout::new(PAPER))
+        };
+        let span = station(model);
+        _ = must(document.add_entity_to_layout(EntityType::Viewport(Box::new(Viewport { id: 1, ..Viewport::with_size(Vector3::new(PAPER_SIZE[0] / 2.0, PAPER_SIZE[1] / 2.0, 0.0), PAPER_SIZE[0], PAPER_SIZE[1]) })), PAPER));
+        frames(viewports).zip(2..).for_each(|([x, y, width, height], id)| {
+            let detail = Viewport { id, view_center: Vector3::new(span / 2.0, 2.0, 0.0), view_height: span, ..Viewport::with_size(Vector3::new(x, y, 0.0), width, height) };
+            _ = must(document.add_entity_to_layout(EntityType::Viewport(Box::new(detail)), PAPER));
+        });
+        _ = must(document.add_entity_to_layout(EntityType::Line(Line::from_coords(10.0, 10.0, 0.0, 410.0, 10.0, 0.0)), PAPER));
+        document
+    }
+
+    fn decoded(self, model: u32, viewports: u32, outcome: &ReadOutcome) -> Result<u64, Refused> {
+        Refused::unless(
+            outcome.document.header.insertion_units == Unit::Millimeters as i16 && outcome.stats.has_usable_drawing_data() && !outcome.stats.recovered(),
+            "millimetre drawing read without recovery",
+        )?;
+        let placed = outcome.document.model_space_entities().map(sourced).try_collect::<Vec<_>>()?.into_iter().sorted_by(|(left, _), (right, _)| left.total_cmp(right)).collect_vec();
+        Refused::equal(placed.len(), must(usize::try_from(model)), "model-space entity count")?;
+        iter::zip(0..model, &placed).try_for_each(|(index, &(x, shape))| Refused::unless((x - station(index)).abs() < NOISE && shape == self.shape(index), "model entity station and kind"))?;
+        let block = outcome.document.entities_in_block(BLOCK).map(sourced).try_collect::<Vec<_>>()?;
+        Refused::unless(block.iter().all(|&(x, _)| x.abs() < NOISE), "block entities at the block origin")?;
+        Refused::unless(block.iter().map(|&(_, shape)| shape).sorted().eq(self.block.iter().map(|&stroke| Shape::Drawn(stroke)).sorted()), "block holds every source shape")?;
+        let paper = outcome.document.entities_in_block("*Paper_Space").try_fold([0_u32; 3], |[overall, details, borders], entity| match entity {
+            EntityType::Viewport(viewport) if viewport.id == 1 => Ok([overall + 1, details, borders]),
+            EntityType::Viewport(_) => Ok([overall, details + 1, borders]),
+            EntityType::Line(line) if (line.start - Vector3::new(10.0, 10.0, 0.0)).length() < NOISE && (line.end - Vector3::new(410.0, 10.0, 0.0)).length() < NOISE => Ok([overall, details, borders + 1]),
+            _ => Err(Refused::from("paper entity of a source kind")),
+        })?;
+        Refused::unless(paper == [1, viewports, 1], "overall viewport, detail viewports and border")?;
+        Ok(digest(placed.iter().map(|&(x, shape)| [x, f64::from(shape.code())]).chain(block.iter().map(|&(_, shape)| [0.0, f64::from(shape.code())])).flatten().map(|value| value.to_le_bytes())))
+    }
+
+    fn traced(self, model: u32, layers: &[Layer]) -> Result<u64, Refused> {
+        let found = strokes(layers)?.into_iter().map(|(path, bounds)| (Stroke::traced(path), bounds)).sorted_by(ordered).collect_vec();
+        let expected = self.strokes(model);
+        Refused::equal(found.len(), expected.len(), "stroke count with inserts expanded")?;
+        iter::zip(&found, &expected).try_for_each(|((stroke, bounds), (wanted, bound))| Refused::unless(stroke == wanted && close(*bounds, *bound), "stroke kind and curve bounds"))?;
+        Ok(digest(found.iter().flat_map(|&(stroke, bounds)| [f64::from(stroke.code()), bounds.x0, bounds.y0, bounds.x1, bounds.y1]).map(|value| ((value * 10.0).round() + 0.0).to_le_bytes())))
+    }
+}
+
+struct Encoded {
+    bytes: Arc<[u8]>,
+    mix: Mix,
+    model: u32,
+}
+
+impl Encoded {
+    fn new(mix: Mix, entities: u32) -> Self {
+        let model = mix.model(entities, 1);
+        Self { bytes: encoded(&mix.document(model, 1)), mix, model }
+    }
+
+    fn read(&self) -> Result<ReadOutcome, CadError> { read(Cursor::new(Arc::clone(&self.bytes)), reading()) }
+
+    fn check(&self, found: &Result<ReadOutcome, CadError>) -> Result<u64, Refused> { self.mix.decoded(self.model, 1, found.as_ref().or_refuse("DWG read")?) }
+}
+
+struct Authored {
+    document: CadDocument,
+    mix: Mix,
+    model: u32,
+}
+
+impl Authored {
+    fn new(mix: Mix, entities: u32) -> Self {
+        let model = mix.model(entities, 1);
+        Self { document: mix.document(model, 1), mix, model }
+    }
+
+    fn write(&self) -> Result<Vec<u8>, CadError> {
+        let mut sink = Cursor::new(Vec::new());
+        write(&self.document, Format::Dwg, |_| false, &mut sink).map(|()| sink.into_inner())
+    }
+
+    fn check(&self, found: &Result<Vec<u8>, CadError>) -> Result<u64, Refused> {
+        let bytes = found.as_ref().or_refuse("DWG write")?;
+        Refused::unless(bytes.starts_with(b"AC1032"), "AC1032 file signature")?;
+        self.mix.decoded(self.model, 1, &read(Cursor::new(bytes.clone()), reading()).or_refuse("DWG read of the written file")?)
+    }
+}
+
+#[derive(Clone)]
+struct Drafted {
+    document: CadDocument,
+    projection: Projection,
+    mix: Mix,
+    model: u32,
+    viewports: u32,
+}
+
+impl Drafted {
+    fn new(mix: Mix, entities: u32, viewports: u32) -> Self {
+        let model = mix.model(entities, viewports);
+        Self { document: must(read(Cursor::new(encoded(&mix.document(model, viewports))), reading())).document, projection: projection(), mix, model, viewports }
+    }
+
+    fn layers(&mut self) -> Result<(PositiveLength, Vec<Layer>), NEVec<CadError>> { layers(&mut self.document, &self.projection) }
+
+    fn pages(&mut self) -> Result<Vec<(Arc<str>, Page)>, NEVec<CadError>> { layouts::pages(&mut self.document, &self.projection, None) }
+
+    fn traced(&self, found: &Result<(PositiveLength, Vec<Layer>), NEVec<CadError>>) -> Result<u64, Refused> {
+        let (_, layers) = found.as_ref().map_err(joined).or_refuse("DWG linework")?;
+        self.mix.traced(self.model, layers)
+    }
+
+    fn paged(&self, found: &Result<Vec<(Arc<str>, Page)>, NEVec<CadError>>) -> Result<u64, Refused> {
+        let pages = found.as_ref().map_err(joined).or_refuse("DWG layouts")?;
+        let (_, page) = pages.iter().find(|(name, _)| name.as_ref() == PAPER).or_refuse("paper layout page")?;
+        Refused::unless((page.size.width - PAPER_SIZE[0]).abs() < TOLERANCE && (page.size.height - PAPER_SIZE[1]).abs() < TOLERANCE, "paper size")?;
+        Refused::equal(page.viewports.len(), must(usize::try_from(self.viewports)), "one projected viewport per detail viewport")?;
+        let traced = iter::zip(&page.viewports, frames(self.viewports))
+            .map(|(viewport, [x, y, width, height])| {
+                let clip = viewport.boundary.as_ref().or_refuse("viewport clip")?.bounding_box();
+                let framed = Rect::new(x - width / 2.0, PAPER_SIZE[1] - (y + height / 2.0), x + width / 2.0, PAPER_SIZE[1] - (y - height / 2.0));
+                Refused::unless(close(clip, framed), "viewport clip on its paper frame")?;
+                self.mix.traced(self.model, &viewport.layers)
+            })
+            .try_collect::<Vec<_>>()?;
+        let border = match page.layers.iter().flat_map(|layer| &layer.elements).collect_vec().as_slice() {
+            [Element::Stroke { path, .. }] => Some(path.bounding_box()),
+            _ => None,
+        }
+        .or_refuse("one paper border stroke")?;
+        Refused::unless(close(border, Rect::new(10.0, PAPER_SIZE[1] - 10.0, 410.0, PAPER_SIZE[1] - 10.0)), "paper border")?;
+        Ok(digest(traced.into_iter().map(u64::to_le_bytes)))
+    }
+}
+
+#[derive(Clone)]
+struct Sketched {
+    layers: Vec<Layer>,
+    unit: PositiveLength,
+    authoring: Authoring,
+    projection: Projection,
+    mix: Mix,
+    model: u32,
+}
+
+impl Sketched {
+    fn new(mix: Mix, elements: u32) -> Self {
+        let mut document = must(read(Cursor::new(encoded(&mix.document(elements, 1))), reading())).document;
+        let (unit, layers) = must(layers(&mut document, &projection()).map_err(joined));
+        Self { layers, unit, authoring: Authoring { tolerance: must(StrictlyPositiveFinite::new(TOLERANCE)), .. }, projection: projection(), mix, model: elements }
+    }
+
+    fn drawing(&mut self) -> Result<CadDocument, NEVec<CadError>> { drawing(mem::take(&mut self.layers), self.unit, &self.authoring) }
+
+    fn check(&self, found: &Result<CadDocument, NEVec<CadError>>) -> Result<u64, Refused> {
+        let mut document = found.as_ref().map_err(joined).or_refuse("DWG drawing")?.clone();
+        let (_, layers) = layers(&mut document, &self.projection).map_err(joined).or_refuse("linework of the authored drawing")?;
+        let traced = strokes(&layers)?.into_iter().map(|(_, bounds)| bounds).sorted_by(|left, right| left.x0.total_cmp(&right.x0).then(left.y1.total_cmp(&right.y1))).collect_vec();
+        let expected = self.mix.strokes(self.model).into_iter().map(|(_, bounds)| bounds).sorted_by(|left, right| left.x0.total_cmp(&right.x0).then(left.y1.total_cmp(&right.y1))).collect_vec();
+        Refused::equal(traced.len(), expected.len(), "read-back element count")?;
+        iter::zip(&traced, &expected).try_for_each(|(&bounds, &bound)| Refused::unless(close(bounds, bound), "read-back element bounds"))?;
+        Ok(digest(traced.iter().flat_map(|bounds| [bounds.x0, bounds.y0, bounds.x1, bounds.y1]).map(|value| ((value * 10.0).round() + 0.0).to_le_bytes())))
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn block_shapes(regime: Regime) -> &'static [Shape] {
-    match regime {
-        Regime::Compact => &[Shape::Line, Shape::Arc],
-        Regime::Complex => &[Shape::Line, Shape::Arc, Shape::Spline],
-    }
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    let reads = iproduct!(Encoding::VARIANTS, ENTITIES).map(|(&encoding, entities)| {
+        Case::new(
+            Id::new("dwg-read", encoding.into(), Size::new(u64::from(entities), "entities")),
+            Throughput::Elements(u64::from(entities)),
+            move || Encoded::new(encoding.mix(), entities),
+            Encoded::read,
+            Encoded::check,
+        )
+    });
+    let linework = iproduct!(Content::VARIANTS, ENTITIES).map(|(&content, entities)| {
+        Case::mutating(
+            Id::new("dwg-linework", content.into(), Size::new(u64::from(entities), "entities")),
+            Throughput::Elements(u64::from(entities)),
+            move || Drafted::new(content.mix(), entities, 1),
+            Drafted::layers,
+            Drafted::traced,
+        )
+    });
+    let layouts = VIEWPORTS.into_iter().map(|viewports| {
+        Case::mutating(
+            Id::new("dwg-layouts", "viewports", Size::new(u64::from(viewports), "viewports")),
+            Throughput::Elements(u64::from(viewports)),
+            move || Drafted::new(Encoding::Compact.mix(), LAYOUT_ENTITIES, viewports),
+            Drafted::pages,
+            Drafted::paged,
+        )
+    });
+    let drawings = iproduct!(Encoding::VARIANTS, ENTITIES).map(|(&encoding, elements)| {
+        Case::mutating(
+            Id::new("dwg-drawing", encoding.into(), Size::new(u64::from(elements), "elements")),
+            Throughput::Elements(u64::from(elements)),
+            move || Sketched::new(encoding.flat(), elements),
+            Sketched::drawing,
+            Sketched::check,
+        )
+    });
+    let writes = iproduct!(Encoding::VARIANTS, ENTITIES).map(|(&encoding, entities)| {
+        Case::new(
+            Id::new("dwg-write", encoding.into(), Size::new(u64::from(entities), "entities")),
+            Throughput::Elements(u64::from(entities)),
+            move || Authored::new(encoding.mix(), entities),
+            Authored::write,
+            Authored::check,
+        )
+    });
+    reads.chain(linework).chain(layouts).chain(drawings).chain(writes)
 }
-
-fn model_count(count: u32, regime: Regime) -> u32 { count - 3 - must(u32::try_from(block_shapes(regime).len())) }
 
 fn station(index: u32) -> f64 { 10.0 * f64::from(index) }
 
-fn fixture(count: u32, regime: Regime) -> Arc<[u8]> {
-    let mut document = CadDocument::with_version(DxfVersion::AC1032);
-    document.header.insertion_units = Unit::Millimeters as i16;
-    document.header.measurement = 1;
-    document.reserve_entities(must(usize::try_from(count)));
-    let block = BlockRecord { handle: document.allocate_handle(), block_entity_handle: document.allocate_handle(), block_end_handle: document.allocate_handle(), ..BlockRecord::new(BLOCK) };
-    let owner = block.handle;
-    document.block_records.add_or_replace(block);
-    for &shape in block_shapes(regime) {
-        let mut entity = shape.entity(0.0);
-        entity.common_mut().owner_handle = owner;
-        must(document.add_entity(entity));
-    }
-    for index in 0..model_count(count, regime) {
-        must(document.add_entity(Shape::of(index, regime).entity(station(index))));
-    }
-    let layout = must(
-        document
-            .objects
-            .values_mut()
-            .find_map(|object| match object {
-                ObjectType::Layout(layout) if layout.name == PAPER => Some(layout),
-                _ => None,
-            })
-            .ok_or("paper layout"),
-    );
-    *layout = Layout {
-        paper_width: 420.0,
-        paper_height: 297.0,
-        plot_margin_left: 0.0,
-        plot_margin_bottom: 0.0,
-        plot_rotation: 0,
-        plot_origin_x: 0.0,
-        plot_origin_y: 0.0,
-        plot_scale_numerator: 1.0,
-        plot_scale_denominator: 1.0,
-        plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
-        ..mem::replace(layout, Layout::new(PAPER))
-    };
-    let overall = Viewport { id: 1, ..Viewport::with_size(Vector3::new(210.0, 148.5, 0.0), 420.0, 297.0) };
-    must(document.add_entity_to_layout(EntityType::Viewport(Box::new(overall)), PAPER));
-    let viewport = Viewport {
-        id: 2,
-        view_center: Vector3::new(station(model_count(count, regime)) / 2.0, 2.0, 0.0),
-        view_height: station(model_count(count, regime)),
-        ..Viewport::with_size(Vector3::new(210.0, 148.0, 0.0), 380.0, 240.0)
-    };
-    must(document.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), PAPER));
-    must(document.add_entity_to_layout(EntityType::Line(Line::from_coords(10.0, 10.0, 0.0, 410.0, 10.0, 0.0)), PAPER));
+fn reading() -> Reading { Reading { options: DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }, .. } }
+
+fn projection() -> Projection { Projection { tolerance: must(StrictlyPositiveFinite::new(TOLERANCE)), .. } }
+
+fn encoded(document: &CadDocument) -> Arc<[u8]> {
     let mut sink = Cursor::new(Vec::new());
-    must(write(&document, Format::Dwg, |_| false, &mut sink));
-    let bytes = sink.into_inner();
-    assert!(bytes.starts_with(b"AC1032"), "AC1032 file signature");
-    Arc::from(bytes)
+    must(write(document, Format::Dwg, |_| false, &mut sink));
+    Arc::from(sink.into_inner())
 }
 
-fn decoded(bytes: &Arc<[u8]>) -> ReadOutcome { must(read(Cursor::new(Arc::clone(black_box(bytes))), Reading { options: DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }, .. })) }
+fn frames(viewports: u32) -> impl Iterator<Item = [f64; 4]> {
+    let root = viewports.isqrt();
+    let columns = root + u32::from(root * root < viewports);
+    let (width, height) = ((PAPER_SIZE[0] - 20.0) / f64::from(columns), (PAPER_SIZE[1] - 40.0) / f64::from(viewports.div_ceil(columns)));
+    (0..viewports).map(move |index| [(f64::from(index % columns) + 0.5).mul_add(width, 10.0), (f64::from(index / columns) + 0.5).mul_add(height, 20.0), width - 10.0, height - 10.0])
+}
 
-fn verify_decoded(count: u32, regime: Regime, outcome: &ReadOutcome) -> u64 {
-    fn source_entity(entity: &EntityType) -> (f64, Shape) {
-        match entity {
-            EntityType::Line(line) => {
-                assert!((line.end.x - line.start.x - 4.0).abs() < 1.0e-9, "line width");
-                assert!([line.start.y, line.end.y, line.start.z, line.end.z].into_iter().all(|coordinate| coordinate.abs() < 1.0e-9), "line baseline");
-                (line.start.x, Shape::Line)
-            }
-            EntityType::Arc(arc) => {
-                assert!((arc.radius - 2.0).abs() < 1.0e-9 && (arc.center.y - 2.0).abs() < 1.0e-9 && arc.center.z.abs() < 1.0e-9, "arc radius and center");
-                assert!(arc.start_angle.abs() < 1.0e-9 && (arc.end_angle - FRAC_PI_2).abs() < 1.0e-9, "arc quarter sweep");
-                (arc.center.x - 2.0, Shape::Arc)
-            }
-            EntityType::Spline(spline) => {
-                assert!(spline.flags.rational && spline.degree == 2, "rational quadratic spline");
-                let [start, middle, end] = &spline.control_points else {
-                    return must(Err(Failure::SplineControlPoints));
-                };
-                assert!((middle.x - start.x - 2.0).abs() < 1.0e-9 && (middle.y - 4.0).abs() < 1.0e-9, "middle spline control point");
-                assert!((end.x - start.x - 4.0).abs() < 1.0e-9 && end.y.abs() < 1.0e-9 && start.y.abs() < 1.0e-9, "spline endpoints");
-                assert!([start.z, middle.z, end.z].into_iter().all(|coordinate| coordinate.abs() < 1.0e-9), "planar spline control points");
-                for (name, observed, expected) in [("weights", spline.weights.as_slice(), [1.0, 0.75, 1.0].as_slice()), ("knots", spline.knots.as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0].as_slice())] {
-                    assert_eq!(observed.len(), expected.len(), "rational spline {name} count");
-                    assert!(iter::zip(observed, expected).all(|(got, want)| (got - want).abs() < 1.0e-9), "rational spline {name}");
-                }
-                (start.x, Shape::Spline)
-            }
-            EntityType::Insert(insert) => {
-                assert_eq!(insert.block_name, BLOCK, "insert block reference");
-                assert!(insert.insert_point.y.abs() < 1.0e-9 && insert.insert_point.z.abs() < 1.0e-9, "insert baseline");
-                (insert.insert_point.x, Shape::Insert)
-            }
-            _ => must(Err(Failure::UnexpectedSourceEntity)),
+fn sourced(entity: &EntityType) -> Result<(f64, Shape), Refused> {
+    match entity {
+        EntityType::Line(line) => Refused::unless(
+            ((line.end.x - line.start.x) - 4.0).abs() < NOISE && [line.start.y, line.end.y, line.start.z, line.end.z].iter().all(|coordinate| coordinate.abs() < NOISE),
+            "line width and baseline",
+        )
+        .map(|()| (line.start.x, Shape::LINE)),
+        EntityType::Arc(arc) => Refused::unless(
+            (arc.radius - 2.0).abs() < NOISE && (arc.center.y - 2.0).abs() < NOISE && arc.center.z.abs() < NOISE && arc.start_angle.abs() < NOISE && (arc.end_angle - FRAC_PI_2).abs() < NOISE,
+            "arc radius, center and quarter sweep",
+        )
+        .map(|()| (arc.center.x - 2.0, Shape::ARC)),
+        EntityType::Spline(spline) => match spline.control_points.as_slice() {
+            [start, middle, end] => Refused::unless(
+                spline.flags.rational
+                    && spline.degree == 2
+                    && (middle.x - start.x - 2.0).abs() < NOISE
+                    && (middle.y - 4.0).abs() < NOISE
+                    && (end.x - start.x - 4.0).abs() < NOISE
+                    && [start.y, end.y, start.z, middle.z, end.z].iter().all(|coordinate| coordinate.abs() < NOISE)
+                    && spline.weights.len() == WEIGHTS.len()
+                    && iter::zip(&spline.weights, WEIGHTS).all(|(found, stated)| (found - stated).abs() < NOISE)
+                    && spline.knots.len() == KNOTS.len()
+                    && iter::zip(&spline.knots, KNOTS).all(|(found, stated)| (found - stated).abs() < NOISE),
+                "rational quadratic spline control points, weights and knots",
+            )
+            .map(|()| (start.x, Shape::SPLINE)),
+            _ => Err(Refused::from("three spline control points")),
+        },
+        EntityType::Insert(insert) => {
+            Refused::unless(insert.block_name == BLOCK && insert.insert_point.y.abs() < NOISE && insert.insert_point.z.abs() < NOISE, "insert of the module block on the baseline").map(|()| (insert.insert_point.x, Shape::Insert))
         }
+        _ => Err(Refused::from("model entity of a source kind")),
     }
-    assert_eq!(outcome.document.header.insertion_units, Unit::Millimeters as i16, "decoded insertion units");
-    assert!(outcome.stats.has_usable_drawing_data(), "decoded DWG records");
-    assert!(!outcome.stats.recovered(), "DWG reader reported recovery");
-    let mut model = outcome.document.model_space_entities().map(source_entity).collect::<Vec<_>>();
-    model.sort_unstable_by(|(left, _), (right, _)| left.total_cmp(right));
-    assert_eq!(model.len(), must(usize::try_from(model_count(count, regime))), "model-space entity count");
-    let (mut expected, mut actual) = (Xxh3::new(), Xxh3::new());
-    for (index, (x, shape)) in (0..model_count(count, regime)).zip(model) {
-        assert!((x - station(index)).abs() < 1.0e-9, "model entity station {index}");
-        expected.update(&station(index).to_bits().to_le_bytes());
-        expected.update(&[Shape::of(index, regime).code()]);
-        actual.update(&x.to_bits().to_le_bytes());
-        actual.update(&[shape.code()]);
-    }
-    let mut block = outcome
-        .document
-        .entities_in_block(BLOCK)
-        .map(source_entity)
-        .map(|(x, shape)| {
-            assert!(x.abs() < 1.0e-9, "block-local origin");
-            shape
+}
+
+fn strokes(layers: &[Layer]) -> Result<Vec<(&Path, Rect)>, Refused> {
+    layers
+        .iter()
+        .flat_map(|layer| &layer.elements)
+        .map(|element| match element {
+            Element::Stroke { path, .. } => Ok((path, path.bounding_box())),
+            _ => Err(Refused::from("strokes alone")),
         })
-        .collect::<Vec<_>>();
-    block.sort_unstable();
-    assert_eq!(block, block_shapes(regime), "block contains all source shapes");
-    for (expected_shape, observed_shape) in iter::zip(block_shapes(regime), block) {
-        expected.update(&[expected_shape.code()]);
-        actual.update(&[observed_shape.code()]);
-    }
-    let paper = outcome.document.entities_in_block("*Paper_Space");
-    let (overall, viewports, borders) = paper.fold((0_u32, 0_u32, 0_u32), |(overall, viewports, borders), entity| match entity {
-        EntityType::Viewport(viewport) if viewport.id == 1 => (overall + 1, viewports, borders),
-        EntityType::Viewport(viewport) if viewport.id == 2 => (overall, viewports + 1, borders),
-        EntityType::Line(line) => {
-            assert!((line.start - Vector3::new(10.0, 10.0, 0.0)).length() < 1.0e-9, "paper border start");
-            assert!((line.end - Vector3::new(410.0, 10.0, 0.0)).length() < 1.0e-9, "paper border end");
-            (overall, viewports, borders + 1)
-        }
-        _ => must(Err(Failure::UnexpectedPaperEntity)),
-    });
-    assert_eq!((overall, viewports, borders), (1, 1, 1), "DWG paper space must preserve both the overall and detail viewports and the border");
-    let digest = actual.digest();
-    must(assert_digest(expected.digest(), digest));
-    digest
+        .try_collect()
 }
 
-fn close(actual: Rect, expected: Rect) {
-    assert!(
-        [actual.x0 - expected.x0, actual.y0 - expected.y0, actual.x1 - expected.x1, actual.y1 - expected.y1].into_iter().all(|delta| delta.abs() <= TOLERANCE * 2.0),
-        "expected bounds {expected}, got {actual}"
-    );
-}
+fn ordered((left_stroke, left): &(Stroke, Rect), (right_stroke, right): &(Stroke, Rect)) -> core::cmp::Ordering { left.x0.total_cmp(&right.x0).then(left_stroke.cmp(right_stroke)) }
 
-pub(super) fn parse(count: u32, regime: Regime) -> Prepared {
-    let bytes = fixture(count, regime);
-    prepared(move || decoded(&bytes), move |outcome| verify_decoded(count, regime, outcome))
-}
-
-pub(super) fn expand(count: u32, regime: Regime) -> Prepared {
-    fn verify_layers(count: u32, regime: Regime, layers: &[Layer]) -> u64 {
-        fn expected_bounds(shape: Shape, x: f64) -> Rect {
-            match shape {
-                Shape::Line => Rect::new(x, 0.0, x + 4.0, 0.0),
-                Shape::Arc => Rect::new(x + 2.0, 2.0, x + 4.0, 4.0),
-                Shape::Spline => Rect::new(x, 0.0, x + 4.0, 12.0 / 7.0),
-                Shape::Insert => must(Err(Failure::UnexpandedInsert)),
-            }
-        }
-        let mut observed = layers
-            .iter()
-            .flat_map(|layer| &layer.elements)
-            .map(|element| {
-                let Element::Stroke { path, .. } = element else {
-                    return must(Err(Failure::ExpectedStroke));
-                };
-                let shape = match (path.elements().iter().any(|command| matches!(command, PathEl::CurveTo(..))), path.elements().len()) {
-                    (true, _) => Shape::Arc,
-                    (false, 0..=2) => Shape::Line,
-                    (false, _) => Shape::Spline,
-                };
-                (shape, path.bounding_box())
-            })
-            .collect::<Vec<_>>();
-        let order = |(left_shape, left_bounds): &(Shape, Rect), (right_shape, right_bounds): &(Shape, Rect)| left_bounds.x0.total_cmp(&right_bounds.x0).then(left_shape.cmp(right_shape));
-        observed.sort_unstable_by(order);
-        let mut expected = (0..model_count(count, regime))
-            .flat_map(|index| {
-                let shape = Shape::of(index, regime);
-                let shapes = match shape {
-                    Shape::Insert => block_shapes(regime).to_vec(),
-                    Shape::Line | Shape::Arc | Shape::Spline => vec![shape],
-                };
-                shapes.into_iter().map(move |expanded| (expanded, expected_bounds(expanded, station(index))))
-            })
-            .collect::<Vec<_>>();
-        expected.sort_unstable_by(order);
-        assert_eq!(observed.len(), expected.len(), "expanded stroke count");
-        let (mut want, mut got) = (Xxh3::new(), Xxh3::new());
-        for ((shape, bounds), (expected_shape, expected_bounds)) in iter::zip(observed, expected) {
-            close(bounds, expected_bounds);
-            want.update(&[expected_shape.code()]);
-            got.update(&[shape.code()]);
-            for (expected_coordinate, observed_coordinate) in iter::zip([expected_bounds.x0, expected_bounds.y0, expected_bounds.x1, expected_bounds.y1], [bounds.x0, bounds.y0, bounds.x1, bounds.y1])
-            {
-                want.update(&((expected_coordinate * 10.0).round() + 0.0).to_bits().to_le_bytes());
-                got.update(&((observed_coordinate * 10.0).round() + 0.0).to_bits().to_le_bytes());
-            }
-        }
-        let digest = got.digest();
-        must(assert_digest(want.digest(), digest));
-        digest
-    }
-    let outcome = decoded(&fixture(count, regime));
-    let _verified = verify_decoded(count, regime, &outcome);
-    let document = RefCell::new(outcome.document);
-    let projection = Projection { tolerance: must(StrictlyPositiveFinite::new(TOLERANCE)), .. };
-    prepared(
-        move || {
-            let mut drawing = black_box(&document).borrow_mut();
-            let (_, model) = must_many(layers(&mut drawing, &projection));
-            let layouts = must_many(layouts::pages(&mut drawing, &projection, None));
-            (model, layouts)
-        },
-        move |(model, layouts)| {
-            let digest = verify_layers(count, regime, model);
-            let page = &must(layouts.iter().find(|(name, _)| name.as_ref() == PAPER).ok_or("projected layout")).1;
-            assert!((page.size.width - 420.0).abs() < TOLERANCE && (page.size.height - 297.0).abs() < TOLERANCE, "paper size");
-            assert_eq!(page.viewports.len(), 1, "one detail viewport in paper layout");
-            let viewport = must(page.viewports.first().ok_or("projected viewport"));
-            must(assert_digest(digest, verify_layers(count, regime, &viewport.layers)));
-            close(must(viewport.boundary.as_ref().ok_or("viewport clip")).bounding_box(), Rect::new(20.0, 29.0, 400.0, 269.0));
-            let mapped = *must(affine(viewport));
-            let view_height = station(model_count(count, regime));
-            let center = Point::new(view_height / 2.0, 2.0);
-            for (model_point, paper_point) in [(center, Point::new(210.0, 149.0)), (center + (view_height, 0.0), Point::new(450.0, 149.0)), (center + (0.0, view_height), Point::new(210.0, -91.0))] {
-                assert!((mapped * model_point).distance(paper_point) < TOLERANCE * 2.0, "viewport model-to-paper transform");
-            }
-            let mut paper = page.layers.iter().flat_map(|layer| &layer.elements);
-            let Some(Element::Stroke { path, .. }) = paper.next() else {
-                return must(Err(Failure::MissingPaperBorder));
-            };
-            assert!(paper.next().is_none(), "only one paper border");
-            close(path.bounding_box(), Rect::new(10.0, 287.0, 410.0, 287.0));
-            digest
-        },
-    )
+fn close(found: Rect, expected: Rect) -> bool {
+    [found.x0 - expected.x0, found.y0 - expected.y0, found.x1 - expected.x1, found.y1 - expected.y1].into_iter().all(|delta| delta.abs() <= TOLERANCE * 2.0)
 }

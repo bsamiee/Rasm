@@ -1,33 +1,16 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, integer_casts)]
 
 use std::alloc::System;
-use std::path::Path;
 
-use clap::Parser as _;
-use rasm_bench::{CountingAlloc, NativeOptions, NativeReport, Reallocation, must};
+use rasm_bench::{CountingAlloc, Reallocation, must};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[global_allocator]
-static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::InPlace);
+static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod native;
-mod server;
 mod workloads;
 
-fn main() {
-    must(native::run(
-        |case, echo, scratch| {
-            let (actual, stats) = ALLOCATOR.measure(|| case.run(echo, scratch))?;
-            let actual = actual?;
-            stats.require_no_retained()?;
-            Ok((actual, stats))
-        },
-        NativeReport::allocation,
-        &NativeOptions::parse(),
-        env!("CARGO_BIN_EXE_rasm-bench-ai-echo"),
-        Path::new(env!("CARGO_TARGET_TMPDIR")),
-    ));
-}
+fn main() { must(rasm_bench::alloc(&ALLOCATOR, workloads::cases())) }

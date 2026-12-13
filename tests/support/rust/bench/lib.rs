@@ -1,18 +1,12 @@
+#![feature(current_thread_id, default_field_values, thread_id_value)]
+#![cfg_attr(target_os = "linux", feature(array_try_map))]
+
 use core::fmt::Display;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod allocation;
-mod error;
-mod fixtures;
-mod heap;
-mod measurement;
-mod qos;
-mod report;
-mod rusage;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[track_caller]
-#[expect(clippy::panic, reason = "An infallible benchmark entry or Criterion callback must fail the process on a rejected measurement")]
+#[expect(clippy::panic, reason = "A benchmark entry or a harness callback typed as infallible fails the process on a refused measurement")]
 pub fn must<T, E>(result: Result<T, E>) -> T
 where E: Display {
     match result {
@@ -21,14 +15,40 @@ where E: Display {
     }
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+mod alloc;
+mod allocation;
+mod case;
+mod counters;
+mod digest;
+mod error;
+mod instructions;
+mod paired;
+mod qos;
+mod report;
+mod timing;
+
+cfg_select! {
+    target_os = "macos" => {
+        mod rusage;
+        use rusage::Counters;
+    }
+    target_os = "linux" => {
+        mod perf;
+        use perf::Counters;
+    }
+    _ => {}
+}
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use allocation::{AllocationStats, CountingAlloc, Reallocation};
-pub use dhat::HeapStats;
-pub use error::{AllocationDrift, BenchError};
-pub use fixtures::{SeededRng, assert_digest, digest_chunks};
-pub use heap::measure_heap;
-pub use measurement::InstructionMeasurement;
-pub use qos::request_interactive_qos;
-pub use report::{NativeOptions, NativeReport};
-pub use rusage::{CounterSample, RusageCounters};
+pub use alloc::alloc;
+pub use allocation::{CountingAlloc, Reallocation, Tally};
+pub use case::{Allocation, Case, Held, Id, Pairing, Refuse, Refused, Size, Threads};
+pub use counters::counters;
+pub use criterion::Throughput;
+pub use digest::digest;
+pub use error::BenchError;
+pub use paired::paired;
+pub use timing::timing;

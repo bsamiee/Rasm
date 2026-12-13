@@ -3,7 +3,7 @@
 [package]
 name              = "rasm-bench-ai"
 edition.workspace = true
-description       = "Loopback MCP, stdio relay, and synthetic DAP round trips"
+description       = "MCP hub requests, report layout, and argument validation, and the derang and mcp-muxer products over warm stdio and HTTP/2"
 
 [package.metadata.cargo-shear]
 ignored = ["mcp-muxer", "derang"] # Executable artifacts named by Cargo's CARGO_BIN_FILE variables
@@ -14,24 +14,14 @@ host = "ai" # Complete product subprocess lifecycles, including their local logi
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bin]]
-name  = "rasm-bench-ai-echo"
-path  = "echo.rs"
+name  = "upstream-peer"
+path  = "upstream_peer.rs"
 test  = false
 bench = false
 
 [[bench]]
-name    = "mcp"
-path    = "mcp.rs"
-harness = false
-
-[[bench]]
-name    = "muxer"
-path    = "muxer.rs"
-harness = false
-
-[[bench]]
-name    = "derang"
-path    = "derang.rs"
+name    = "timing"
+path    = "timing.rs"
 harness = false
 
 [[bench]]
@@ -44,34 +34,43 @@ name    = "counters"
 path    = "counters.rs"
 harness = false
 
+[[bench]]
+name    = "paired"
+path    = "paired.rs"
+harness = false
+
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-clap       = { workspace = true }
-futures    = { workspace = true }
-rasm-bench = { workspace = true }
-rasm-mcp   = { workspace = true, features = ["app", "http"] }
-rmcp       = { workspace = true, features = ["server", "macros", "transport-io"] }
-schemars   = { workspace = true }
-serde      = { workspace = true }
-thiserror  = { workspace = true }
-tokio      = { workspace = true, features = ["rt-multi-thread", "macros", "net", "process", "io-util", "time"] }
+rasm-mcp = { workspace = true, features = ["app", "http"] }
+rmcp     = { workspace = true, features = ["macros", "server", "transport-io"] }
+schemars = { workspace = true }
+serde    = { workspace = true }
+tokio    = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
-axum                = { workspace = true }
-criterion           = { workspace = true }
-derang              = { workspace = true }
-mcp-muxer           = { workspace = true }
-reqwest             = { workspace = true }
-serde_json          = { workspace = true }
-serde_path_to_error = { workspace = true }
-tempfile            = { workspace = true }
-tokio-util          = { workspace = true, features = ["rt"] }
-url                 = { workspace = true }
-xxhash-rust         = { workspace = true }
-
-[target."cfg(unix)".dev-dependencies]
-nix = { workspace = true, features = ["process", "signal"] }
+axum        = { workspace = true }
+bytes       = { workspace = true }
+dap-types   = { workspace = true }
+derang      = { workspace = true }
+futures     = { workspace = true }
+gungraun    = { workspace = true }
+itertools   = { workspace = true }
+mcp-muxer   = { workspace = true }
+rand        = { workspace = true }
+rasm-bench  = { workspace = true }
+reqwest     = { workspace = true }
+serde_json  = { workspace = true }
+strum       = { workspace = true }
+tango-bench = { workspace = true }
+tempfile    = { workspace = true }
+tokio-util  = { workspace = true, features = ["codec"] }
+url         = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

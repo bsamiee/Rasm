@@ -1,10 +1,8 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, integer_casts)]
 
 use std::alloc::System;
 
-use cases::matrix;
-use clap::Parser as _;
-use rasm_bench::{CountingAlloc, NativeOptions, NativeReport, Reallocation, must};
+use rasm_bench::{CountingAlloc, Reallocation, must};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,32 +11,6 @@ static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Movin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod cases;
+mod workloads;
 
-fn main() {
-    let options = NativeOptions::parse();
-    let reports = matrix()
-        .filter(|case| options.matches(&case.name))
-        .map(|case| {
-            let (digest, limit, run) = (case.prepare)();
-            let samples = core::iter::repeat_with(|| {
-                let ((), sample) = must(ALLOCATOR.measure(&run));
-                must(sample.require_no_retained());
-                if let Some((requests, bytes)) = limit {
-                    assert!(
-                        sample.allocs <= requests && sample.bytes_allocated <= bytes,
-                        "invalidation allocation budget exceeded for {}: {} requests and {} bytes",
-                        case.name,
-                        sample.allocs,
-                        sample.bytes_allocated
-                    );
-                }
-                sample
-            })
-            .take(3)
-            .collect::<Vec<_>>();
-            must(NativeReport::allocation(&case.name, digest, &samples))
-        })
-        .collect::<Vec<_>>();
-    must(options.write(&reports));
-}
+fn main() { must(rasm_bench::alloc(&ALLOCATOR, workloads::cases())) }

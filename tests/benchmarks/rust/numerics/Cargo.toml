@@ -8,33 +8,8 @@ description       = "Numerical analysis, simulation, optimization, regression, s
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bench]]
-name    = "numerical_analysis"
-path    = "numerical_analysis.rs"
-harness = false
-
-[[bench]]
-name    = "optimization"
-path    = "optimization.rs"
-harness = false
-
-[[bench]]
-name    = "regression"
-path    = "regression.rs"
-harness = false
-
-[[bench]]
-name    = "signal_processing"
-path    = "signal_processing.rs"
-harness = false
-
-[[bench]]
-name    = "stats"
-path    = "stats.rs"
-harness = false
-
-[[bench]]
-name    = "dynamic_simulation"
-path    = "dynamic_simulation.rs"
+name    = "timing"
+path    = "timing.rs"
 harness = false
 
 [[bench]]
@@ -52,35 +27,42 @@ name    = "paired"
 path    = "paired.rs"
 harness = false
 
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx                  = { workspace = true }
 average                 = { workspace = true }
-clap                    = { workspace = true }
+bounded-integer         = { workspace = true }
 clarabel                = { workspace = true }
-criterion               = { workspace = true }
 datasketches            = { workspace = true }
 diffsol                 = { workspace = true }
 good_lp                 = { workspace = true }
+gungraun                = { workspace = true }
+itertools               = { workspace = true }
 nalgebra                = { workspace = true }
 ndarray                 = { workspace = true }
-ndarray-conv            = { workspace = true }
 nlopt                   = { workspace = true }
 nonempty-collections    = { workspace = true }
 num-complex             = { workspace = true }
 num-dual                = { workspace = true }
+nuts-rs                 = { workspace = true }
 petgraph                = { workspace = true }
+rand                    = { workspace = true }
 rasm-bench              = { workspace = true }
 rasm-dynamic-simulation = { workspace = true }
 rasm-numerical-analysis = { workspace = true }
-rasm-optimization       = { workspace = true, features = ["conic", "linear", "nonlinear"] }
+rasm-optimization       = { workspace = true }
 rasm-regression         = { workspace = true }
 rasm-signal-processing  = { workspace = true }
 rasm-stats              = { workspace = true }
 rayon                   = { workspace = true }
+strict-num              = { workspace = true }
+strum                   = { workspace = true }
 tango-bench             = { workspace = true }
-thiserror               = { workspace = true }
 typed_floats            = { workspace = true }
 uom                     = { workspace = true }
 

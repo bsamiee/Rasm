@@ -1,62 +1,48 @@
-use core::fmt::{self, Display};
+use core::fmt::Display;
 
 use itertools::Itertools as _;
 use nalgebra::Point3;
 use nonempty_collections::NEVec;
+use parry3d_f64::mass_properties::details::trimesh_signed_volume_and_center_of_mass;
 use parry3d_f64::shape::TriMesh;
-
-use crate::Runner;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AllocationGate {
-    Balanced,
-    RayBatch,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-pub(crate) struct Errors<E>(pub(crate) NEVec<E>);
-
-impl<E: Display> Display for Errors<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}", self.0.iter().format("; ")) }
-}
+use rasm_bench::{Case, Refuse as _, Refused};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn close(actual: f64, expected: f64, tolerance: f64) {
-    assert!((actual - expected).abs() <= tolerance, "expected {expected}, got {actual}, tolerance {tolerance}");
+pub(crate) fn accepted<T, E>(output: &Result<T, NEVec<E>>, fact: &'static str) -> Result<&T, Refused>
+where E: Display {
+    output.as_ref().map_err(|errors| errors.iter().join("; ")).or_refuse(fact)
 }
+
+pub(crate) fn enclosed_volume(mesh: &TriMesh) -> f64 { trimesh_signed_volume_and_center_of_mass(mesh.vertices(), mesh.indices()).0 }
 
 pub(crate) fn surface_area(mesh: &TriMesh) -> f64 {
     mesh.indices()
         .iter()
         .map(|indices| {
-            let [first, second, third] = indices.map(|index| Point3::from(mesh.vertices()[index as usize]));
+            let [first, second, third] = indices.map(|index| Point3::from(mesh.vertices()[index.strict_cast::<usize>()]));
             (second - first).cross(&(third - first)).norm() * 0.5
         })
         .sum()
 }
 
-pub(crate) fn closed_euler(mesh: &TriMesh) -> usize {
+pub(crate) fn closed_euler(mesh: &TriMesh) -> Result<isize, Refused> {
     let edges = mesh.indices().iter().flat_map(|&[first, second, third]| [(first, second), (second, third), (third, first)]).counts();
-    assert!(edges.iter().all(|(&(first, second), &count)| first != second && count == 1 && edges.get(&(second, first)) == Some(&1)), "surface has unmatched or repeated directed edges");
-    mesh.vertices().len() + mesh.indices().len() - edges.len() / 2
+    Refused::unless(
+        edges.iter().all(|(&(first, second), &count)| first != second && count == 1 && edges.get(&(second, first)) == Some(&1)),
+        "surface holds an unmatched or repeated directed edge",
+    )
+    .map(|()| mesh.vertices().len().cast_signed() + mesh.indices().len().cast_signed() - (edges.len() / 2).cast_signed())
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod form;
-mod implicit;
+mod form_finding;
+mod implicit_modeling;
 mod mesh;
-mod planar;
+mod planar_geometry;
 mod proximity;
 
-pub(crate) fn register(runner: &mut Runner) {
-    mesh::register(runner);
-    proximity::register(runner);
-    planar::register(runner);
-    implicit::register(runner);
-    form::register(runner);
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    mesh::cases().chain(proximity::cases()).chain(planar_geometry::cases()).chain(implicit_modeling::cases()).chain(form_finding::cases())
 }

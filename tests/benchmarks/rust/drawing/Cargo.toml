@@ -8,8 +8,8 @@ description       = "Architectural visibility, linework, and drafting benchmarks
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bench]]
-name    = "drawing"
-path    = "drawing.rs"
+name    = "timing"
+path    = "timing.rs"
 harness = false
 
 [[bench]]
@@ -27,12 +27,17 @@ name    = "paired"
 path    = "paired.rs"
 harness = false
 
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-clap                       = { workspace = true }
-criterion                  = { workspace = true }
 enum-map                   = { workspace = true }
+gungraun                   = { workspace = true }
+indexmap                   = { workspace = true }
 itertools                  = { workspace = true }
 kurbo                      = { workspace = true }
 linebender_resource_handle = { workspace = true }
@@ -41,11 +46,14 @@ nalgebra                   = { workspace = true }
 nonempty-collections       = { workspace = true }
 parlance                   = { workspace = true }
 parry3d-f64                = { workspace = true }
+rand                       = { workspace = true }
 rasm-bench                 = { workspace = true }
 rasm-drafting              = { workspace = true }
 rasm-drawing               = { workspace = true }
 rasm-drawing-views         = { workspace = true }
+rasm-mesh                  = { workspace = true }
 rust_decimal               = { workspace = true }
+strum                      = { workspace = true }
 tango-bench                = { workspace = true }
 typed_floats               = { workspace = true }
 typst-assets               = { workspace = true }

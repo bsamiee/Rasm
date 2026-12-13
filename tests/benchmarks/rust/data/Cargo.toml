@@ -3,23 +3,18 @@
 [package]
 name              = "rasm-bench-data"
 edition.workspace = true
-description       = "Columnar record, Parquet lookup and Arrow IPC aggregation benchmarks"
+description       = "Parquet write, scan, and key lookup, and Arrow record batch decode benchmarks"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bench]]
-name    = "arrow"
-path    = "arrow.rs"
+name    = "timing"
+path    = "timing.rs"
 harness = false
 
 [[bench]]
 name    = "alloc"
 path    = "alloc.rs"
-harness = false
-
-[[bench]]
-name    = "heap"
-path    = "heap.rs"
 harness = false
 
 [[bench]]
@@ -32,24 +27,28 @@ name    = "paired"
 path    = "paired.rs"
 harness = false
 
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
 arrow        = { workspace = true }
 bytes        = { workspace = true }
-clap         = { workspace = true }
-criterion    = { workspace = true }
-dhat         = { workspace = true }
 futures      = { workspace = true }
+gungraun     = { workspace = true }
+itertools    = { workspace = true }
 newtype-uuid = { workspace = true }
 parquet      = { workspace = true }
+rand         = { workspace = true }
 rasm-arrow   = { workspace = true }
 rasm-bench   = { workspace = true }
 serde        = { workspace = true }
 serde_with   = { workspace = true }
+strum        = { workspace = true }
 tango-bench  = { workspace = true }
-thiserror    = { workspace = true }
-xxhash-rust  = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

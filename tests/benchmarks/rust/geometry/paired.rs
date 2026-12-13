@@ -1,39 +1,7 @@
-#![feature(default_field_values)]
-
-use core::hint::black_box;
-
-use tango_bench::{Benchmark, benchmark_fn, tango_benchmarks};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Runner(Vec<Benchmark>);
-
-impl Runner {
-    fn case<P, W, V, T>(&mut self, name: &str, _gate: workloads::AllocationGate, prepare: P)
-    where
-        P: Fn() -> (W, V) + 'static,
-        W: Fn() -> T + 'static,
-        V: Fn(&T) -> u64 + 'static,
-        T: 'static,
-    {
-        self.0.push(benchmark_fn(name, move |bencher| {
-            let (work, verify) = prepare();
-            _ = verify(&work());
-            bencher.iter(move || black_box(work()))
-        }));
-    }
-}
+#![feature(default_field_values, integer_casts, iterator_try_collect)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod workloads;
 
-fn benchmarks() -> Vec<Benchmark> {
-    #[cfg(target_os = "macos")]
-    rasm_bench::must(rasm_bench::request_interactive_qos());
-    let mut runner = Runner(Vec::new());
-    workloads::register(&mut runner);
-    runner.0
-}
-
-tango_benchmarks!(benchmarks());
+tango_bench::tango_benchmarks!(rasm_bench::paired(workloads::cases()));

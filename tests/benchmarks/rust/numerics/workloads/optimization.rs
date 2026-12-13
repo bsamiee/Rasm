@@ -1,47 +1,74 @@
+use core::convert::Infallible;
 use core::iter;
 use core::range::RangeInclusive;
 
+use bounded_integer::BoundedU32;
 use clarabel::algebra::CscMatrix;
+use clarabel::solver::DefaultSettings;
 use clarabel::solver::SupportedConeT::{NonnegativeConeT, ZeroConeT};
-use clarabel::solver::{DefaultSettings, SolverStatus};
 use good_lp::{Expression, SolutionStatus, highs};
-use nalgebra::{DMatrix, DVector, convert};
+use itertools::{Itertools as _, iproduct};
+use nalgebra::{DMatrix, DVector};
 use nlopt::Algorithm;
-use nonempty_collections::{IntoNonEmptyIterator as _, NEBTreeMap, NonEmptyIterator as _};
-use rasm_bench::{digest_chunks, must};
-use rasm_optimization::{Block, Coverage, Integrality, Optimizer, Resource, Settings, Target, allocation, optimize, rank, solve};
+use nonempty_collections::NEBTreeMap;
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_optimization::{Block, Coverage, Integrality, Optimizer, Resource, Settings, Target, Update, allocation, optimize, rank, solve};
 use rasm_stats::Bounds;
+use strum::{IntoStaticStr, VariantArray};
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use super::{Case, Failure};
+use super::refused;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
 enum Coupling {
     Sparse,
-    Dense,
+    DensePanel,
 }
 
 impl Coupling {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Sparse => "sparse",
-            Self::Dense => "dense",
-        }
-    }
-
-    fn coefficients(self, rows: usize, variables: usize) -> DMatrix<f64> {
-        DMatrix::from_fn(rows, variables, |row, column| match self {
-            Self::Sparse if column % rows != row => 0.0,
-            Self::Sparse | Self::Dense => 0.5 + convert::<usize, f64>((row * 3 + column * 7) % 8) / 8.0,
+    fn coefficients(self, variables: usize) -> DMatrix<f64> {
+        DMatrix::from_fn(COUPLED_ROWS, variables, |row, column| match self {
+            Self::Sparse if column % COUPLED_ROWS != row => 0.0,
+            Self::Sparse | Self::DensePanel => 0.5 + ((row * 3 + column * 7) % 8) as f64 / 8.0,
         })
     }
 }
 
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Start {
+    Cold,
+    WarmStart,
+}
+
+impl Start {
+    const fn solves(self) -> usize {
+        match self {
+            Self::Cold => 1,
+            Self::WarmStart => 2,
+        }
+    }
+}
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const VARIABLES: [usize; 2] = [100, 5000];
+const SITES: usize = 10;
+const COUPLED_ROWS: usize = 4;
+const PANEL: usize = 100;
+const SHIFT: usize = 3;
+const POINTS: [usize; 2] = [1000, 20_000];
+const FRONTS: usize = 20;
+const DIMENSIONS: [usize; 2] = [10, 1000];
+const TOLERANCE: f64 = 1.0e-6;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct LinearFixture {
+struct Assignment {
     costs: DMatrix<f64>,
     demands: DMatrix<f64>,
     capacities: DVector<f64>,
@@ -52,209 +79,248 @@ struct LinearFixture {
     objective: f64,
 }
 
-struct QuadraticFixture {
+impl Assignment {
+    fn new(coupling: Coupling, variables: usize) -> Self {
+        let items = variables / SITES;
+        let optimum = DMatrix::from_fn(items, SITES, |item, site| f64::from(site == (item * 7 + 3) % SITES));
+        let demands = DMatrix::from_fn(items, SITES, |item, site| 1.0 + ((item + site) % 4) as f64 / 4.0);
+        let weights = coupling.coefficients(variables);
+        let costs = DMatrix::from_fn(items, SITES, |item, site| {
+            let shadow = demands[(item, site)].mul_add(0.5, weights.column(site * items + item).sum() * 0.25);
+            5.0 - optimum[(item, site)] - shadow
+        });
+        Self {
+            capacities: DVector::from_fn(SITES, |site, _| demands.column(site).dot(&optimum.column(site))),
+            budgets: &weights * DVector::from_column_slice(optimum.as_slice()),
+            objective: costs.component_mul(&optimum).sum(),
+            coverage: must(Coverage::try_new(RangeInclusive { start: 1.0, last: 1.0 })),
+            costs,
+            demands,
+            weights,
+            optimum,
+        }
+    }
+}
+
+struct Planted {
+    point: DVector<f64>,
+    linear: Vec<f64>,
+    equality: Block,
+    budgets: DVector<f64>,
+    objective: f64,
+}
+
+impl Planted {
+    fn new(weights: &DMatrix<f64>, shift: usize) -> Self {
+        let (rows, variables) = weights.shape();
+        let (panel, scale) = (PANEL.min(variables), (variables as f64).sqrt().recip());
+        let point = DVector::from_fn(variables, |index, _| scale * (1.0 + ((index + shift) % 8) as f64 / 8.0));
+        let curvature = DVector::from_iterator(
+            variables,
+            point.as_slice().chunks_exact(panel).flat_map(|chunk| {
+                let mean = chunk.iter().sum::<f64>() / panel as f64;
+                chunk.iter().map(move |&value| value + mean)
+            }),
+        );
+        let budgets = weights * &point;
+        let linear = -&curvature - weights.transpose() * DVector::from_element(rows, 0.125 * scale);
+        let (nonzero_rows, columns): (Vec<_>, Vec<_>) = iproduct!(0..variables, 0..rows).map(|(column, row)| (row, column)).filter(|&(row, column)| weights[(row, column)] != 0.0).unzip();
+        let entries = iter::zip(&nonzero_rows, &columns).map(|(&row, &column)| weights[(row, column)]).collect();
+        Self {
+            equality: must(Block::new(ZeroConeT(rows), CscMatrix::new_from_triplets(rows, variables, nonzero_rows, columns, entries), budgets.as_slice().to_vec())),
+            objective: 0.5_f64.mul_add(point.dot(&curvature), linear.dot(&point)),
+            linear: linear.as_slice().to_vec(),
+            point,
+            budgets,
+        }
+    }
+}
+
+struct Quadratic {
     quadratic: CscMatrix<f64>,
     linear: Vec<f64>,
     blocks: [Block; 2],
+    updates: Vec<Update>,
     weights: DMatrix<f64>,
-    budgets: DVector<f64>,
-    optimum: DVector<f64>,
-    objective: f64,
+    planted: Vec<Planted>,
+}
+
+impl Quadratic {
+    fn new(start: Start, variables: usize) -> Self {
+        let panel = PANEL.min(variables);
+        let (rows, columns): (Vec<_>, Vec<_>) = (0..variables).flat_map(|column| (column / panel * panel..=column).map(move |row| (row, column))).unzip();
+        let entries = iter::zip(&rows, &columns).map(|(row, column)| f64::from(row == column) + (panel as f64).recip()).collect();
+        let weights = Coupling::Sparse.coefficients(variables);
+        let nonnegative =
+            must(Block::new(NonnegativeConeT(variables), CscMatrix::new(variables, variables, (0..=variables).collect(), (0..variables).collect(), vec![-1.0; variables]), vec![0.0; variables]));
+        let planted = (0..start.solves()).map(|solve| Planted::new(&weights, solve * SHIFT)).collect::<Vec<_>>();
+        Self {
+            quadratic: CscMatrix::new_from_triplets(variables, variables, rows, columns, entries),
+            linear: planted[0].linear.clone(),
+            blocks: [planted[0].equality.clone(), nonnegative.clone()],
+            updates: planted[1..].iter().map(|update| Update { linear: update.linear.clone(), blocks: vec![update.equality.clone(), nonnegative.clone()], .. }).collect(),
+            weights,
+            planted,
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn linear_case(variables: usize, coupling: Coupling) -> Case {
-    let sites = 10;
-    let items = variables / sites;
-    let optimum = DMatrix::from_fn(items, sites, |item, site| f64::from(site == (item * 7 + 3) % sites));
-    let demands = DMatrix::from_fn(items, sites, |item, site| 1.0 + convert::<usize, f64>((item + site) % 4) / 4.0);
-    let capacities = Vec::from_fn(sites, |site| demands.column(site).dot(&optimum.column(site)));
-    let weights = coupling.coefficients(4, variables);
-    let budgets = &weights * DVector::from_column_slice(optimum.as_slice());
-    let costs = DMatrix::from_fn(items, sites, |item, site| {
-        let premium = 1.0 - optimum[(item, site)];
-        let shadow = demands[(item, site)].mul_add(0.5, weights.column(site * items + item).sum() * 0.25);
-        4.0 + premium - shadow
+fn rosenbrock(point: &[f64], gradient: Option<&mut [f64]>) -> Result<f64, Infallible> {
+    let pairs = point.as_chunks::<2>().0;
+    gradient.into_iter().for_each(|slopes| {
+        iter::zip(pairs, slopes.as_chunks_mut::<2>().0).for_each(|(&[x, y], slope)| {
+            let residual = x.mul_add(-x, y);
+            *slope = [(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual];
+        });
     });
-    let objective = costs.component_mul(&optimum).sum();
-    Case::new(
-        format!("lp/highs/{}/{variables}", coupling.name()),
-        convert::<usize, u64>(variables),
-        LinearFixture { costs, demands, capacities: DVector::from_vec(capacities), weights, budgets, coverage: must(Coverage::try_new(RangeInclusive { start: 1.0, last: 1.0 })), optimum, objective },
-        |fixture| {
-            allocation(
-                fixture.costs.as_view(),
-                &[Resource { demands: fixture.demands.as_view(), capacities: fixture.capacities.as_view() }],
-                fixture.coverage,
-                Integrality::Continuous,
-                highs,
-                |_, shares| {
-                    let constraints = fixture
-                        .weights
-                        .row_iter()
-                        .zip(&fixture.budgets)
-                        .map(|(coefficients, &budget)| {
-                            let usage = coefficients.iter().zip(shares.iter()).filter(|&(&weight, _)| weight != 0.0).map(|(&weight, &share)| weight * share).sum::<Expression>();
-                            usage.leq(budget)
-                        })
-                        .collect();
-                    (Expression::default(), constraints)
-                },
-                |problem| Ok(problem.set_threads(1)),
-            )
-            .map_err(Failure::OptimizeMany)
-        },
-        |fixture, solution| {
-            assert!(matches!(solution.status, SolutionStatus::Optimal), "LP optimal status");
-            assert!(solution.duals.is_some(), "LP dual solution");
-            assert!(solution.shares.shape() == fixture.optimum.shape(), "LP solution shape");
-            assert!(solution.shares.iter().zip(&fixture.optimum).all(|(&actual, &expected)| (actual - expected).abs() < 1.0e-7), "LP planted unique optimum");
-            assert!((solution.objective - fixture.objective).abs() < 1.0e-6, "LP exact optimal objective");
-            Ok(digest_chunks(iter::once(solution.objective).chain(solution.shares.iter().copied()).map(f64::to_le_bytes)))
-        },
-    )
+    Ok(pairs.iter().map(|&[x, y]| 100.0_f64.mul_add(x.mul_add(-x, y).powi(2), (1.0 - x).powi(2))).sum())
 }
 
-fn nonlinear_case(dimensions: usize) -> Case {
-    let bounds = must(Bounds::try_new(RangeInclusive { start: -5.0, last: 5.0 }));
-    let space = must(NEBTreeMap::try_from_map((0..dimensions).map(|dimension| (dimension, bounds)).collect()).ok_or("nonempty Rosenbrock space"));
-    let start = DVector::from_fn(dimensions, |index, _| match index % 2 {
-        0 => -1.2 + convert::<usize, f64>(index % 10) / 20.0,
-        _ => 1.0,
-    });
-    let settings =
-        Settings { optimizer: Optimizer { algorithm: Algorithm::Lbfgs, maxeval: must(5_000_u32.try_into()), xtol_rel: Some(must(StrictlyPositiveFinite::try_from(1.0e-10))), .. }, seed: 17, .. };
-    Case::new(
-        format!("nonlinear/lbfgs/rosenbrock/{dimensions}"),
-        convert::<usize, u64>(dimensions),
-        (space, start, settings),
-        |(space, start, settings)| {
-            optimize(
-                space,
-                start.clone(),
-                Target::Minimize,
-                |point, gradient| {
-                    let pairs = point.as_chunks::<2>().0;
-                    for (&[x, y], output) in iter::zip(pairs, gradient.into_iter().flat_map(|values| values.as_chunks_mut::<2>().0)) {
-                        let residual = x.mul_add(-x, y);
-                        *output = [(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual];
-                    }
-                    Ok::<_, !>(pairs.iter().map(|&[x, y]| 100.0_f64.mul_add(x.mul_add(-x, y).powi(2), (1.0 - x).powi(2))).sum())
-                },
-                settings,
-            )
-            .map_err(|error| error.either(|impossible| match impossible {}, Failure::OptimizeMany))
-        },
-        move |_, solution| {
-            assert!(solution.point.len() == dimensions, "Rosenbrock solution shape");
-            assert!(solution.point.iter().all(|value| (value - 1.0).abs() < 1.0e-6), "Rosenbrock analytical minimizer");
-            assert!(solution.objective.abs() < 1.0e-6, "Rosenbrock optimal objective");
-            Ok(digest_chunks(iter::once(solution.objective).chain(solution.point.iter().copied()).map(f64::to_le_bytes)))
-        },
-    )
+fn fronts(points: usize) -> impl Fn(usize) -> (usize, usize) {
+    move |point| {
+        let slot = point * 37 % points;
+        (slot % FRONTS, slot / FRONTS)
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    fn quadratic_case(variables: usize, coupling: Coupling) -> Case {
-        let panel = match coupling {
-            Coupling::Sparse => 1,
-            Coupling::Dense => 100,
-        };
-        let scale = convert::<usize, f64>(variables).sqrt().recip();
-        let optimum = DVector::from_fn(variables, |index, _| scale * (1.0 + convert::<usize, f64>(index % 8) / 8.0));
-        let curvature = DVector::from_iterator(
-            variables,
-            optimum.as_slice().chunks_exact(panel).flat_map(|chunk| {
-                let mean = chunk.iter().sum::<f64>() / convert::<usize, f64>(panel);
-                chunk.iter().map(move |&value| value + mean)
-            }),
-        );
-        let quadratic_entries = (0..variables).flat_map(|column| (column / panel * panel..=column).map(move |row| (row, column)));
-        let (quadratic_rows, quadratic_columns): (Vec<_>, Vec<_>) = quadratic_entries.unzip();
-        let curvature_entries = iter::zip(&quadratic_rows, &quadratic_columns).map(|(row, column)| f64::from(row == column) + convert::<usize, f64>(panel).recip()).collect();
-        let quadratic = CscMatrix::new_from_triplets(variables, variables, quadratic_rows, quadratic_columns, curvature_entries);
-        let weights = coupling.coefficients(4, variables);
-        let budgets = &weights * &optimum;
-        let linear = -&curvature - weights.transpose() * DVector::from_element(weights.nrows(), 0.125 * scale);
-        let objective = 0.5_f64.mul_add(optimum.dot(&curvature), linear.dot(&optimum));
-        let weight_entries = (0..variables).flat_map(|column| (0..weights.nrows()).map(move |row| (row, column))).filter(|&(row, column)| weights[(row, column)] != 0.0);
-        let (rows, columns): (Vec<_>, Vec<_>) = weight_entries.unzip();
-        let entries = iter::zip(&rows, &columns).map(|(&row, &column)| weights[(row, column)]).collect();
-        let equality = must(Block::new(ZeroConeT(weights.nrows()), CscMatrix::new_from_triplets(weights.nrows(), variables, rows, columns, entries), budgets.as_slice().to_vec()));
-        let nonnegative =
-            must(Block::new(NonnegativeConeT(variables), CscMatrix::new(variables, variables, (0..=variables).collect(), (0..variables).collect(), vec![-1.0; variables]), vec![0.0; variables]));
+    let linear = iproduct!(Coupling::VARIANTS, VARIABLES).map(|(&coupling, variables)| {
         Case::new(
-            format!("qp/clarabel/{}/panel-{panel}/{variables}", coupling.name()),
-            convert::<usize, u64>(variables),
-            QuadraticFixture { quadratic, linear: linear.as_slice().to_vec(), blocks: [equality, nonnegative], weights, budgets, optimum, objective },
-            |fixture| {
-                let settings = DefaultSettings { max_threads: 1, ..DefaultSettings::default() };
-                let (base, _) = solve(settings, |_| false, Some(&fixture.quadratic), &fixture.linear, &fixture.blocks, &[]).map_err(Failure::OptimizeMany)?.into_nonempty_iter().next();
-                base.map_err(Failure::OptimizeMany)
+            Id::new("lp", coupling.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
+            Throughput::Elements(variables.strict_cast::<u64>()),
+            move || Assignment::new(coupling, variables),
+            |assignment| {
+                allocation(
+                    assignment.costs.as_view(),
+                    &[Resource { demands: assignment.demands.as_view(), capacities: assignment.capacities.as_view() }],
+                    assignment.coverage,
+                    Integrality::Continuous,
+                    highs,
+                    |_, shares| {
+                        let budgets = assignment.weights.row_iter().zip(&assignment.budgets).map(|(coefficients, &budget)| {
+                            coefficients.iter().zip(shares.iter()).filter(|&(&weight, _)| weight != 0.0).map(|(&weight, &share)| weight * share).sum::<Expression>().leq(budget)
+                        });
+                        (Expression::default(), budgets.collect())
+                    },
+                    |model| Ok(model.set_threads(1)),
+                )
             },
-            |fixture, solution| {
-                assert!(matches!(solution.status, SolverStatus::Solved | SolverStatus::AlmostSolved), "QP optimal status");
-                assert!(solution.x.len() == fixture.optimum.len(), "QP solution shape");
-                assert!(iter::zip(&solution.x, &fixture.optimum).all(|(&actual, &expected)| (actual - expected).abs() < 1.0e-6), "QP analytical minimizer");
-                assert!((&fixture.weights * DVector::from_column_slice(&solution.x) - &fixture.budgets).iter().all(|residual| residual.abs() < 1.0e-6), "QP equality feasibility");
-                assert!((solution.obj_val - fixture.objective).abs() < 1.0e-6 && (solution.obj_val_dual - fixture.objective).abs() < 1.0e-6, "QP primal and dual optimal objective");
-                Ok(digest_chunks(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied()).map(f64::to_le_bytes)))
+            |assignment, solution| {
+                let solution = solution.as_ref().map_err(refused)?;
+                Refused::unless(matches!(solution.status, SolutionStatus::Optimal) && solution.duals.is_some(), "LP reaches an optimum with duals")?;
+                Refused::unless(solution.shares.shape() == assignment.optimum.shape(), "LP shares cover every item and site")?;
+                iter::zip(solution.shares.iter(), assignment.optimum.iter()).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "LP recovers the planted optimum"))?;
+                Refused::near(solution.objective, assignment.objective, TOLERANCE, "LP reaches the planted objective")?;
+                Ok(digest(iter::once(solution.objective).chain(solution.shares.iter().copied()).map(f64::to_le_bytes)))
             },
         )
-    }
-    fn pareto_case(points: usize) -> Case {
-        let depth = 20;
-        let width = points / depth;
-        let coordinates = move |point| {
-            let slot = point * 37 % points;
-            (slot % depth, slot / depth)
-        };
-        let objectives = DMatrix::from_fn(2, points, |axis, point| {
-            let (front, tradeoff) = coordinates(point);
-            let step = match axis {
-                0 => tradeoff,
-                _ => width - 1 - tradeoff,
-            };
-            convert::<usize, f64>(step * depth + front)
-        });
-        let constraints = DMatrix::from_fn(1, points, |_, point| convert::<usize, f64>(coordinates(point).0.saturating_sub(depth - 3)));
+    });
+    let quadratic = iproduct!(Start::VARIANTS, VARIABLES).map(|(&start, variables)| {
         Case::new(
-            format!("nsga2-ranking/{points}"),
-            convert::<usize, u64>(points),
-            (objectives, constraints),
-            |(objectives, constraints)| rank(objectives.as_view(), Some(constraints.as_view())).map_err(Failure::Optimize),
-            move |(_, constraints), solution| {
-                assert!(solution.len() == points, "Pareto population retained");
-                assert!(solution.windows(2).all(|pair| pair[0].front < pair[1].front || (pair[0].front == pair[1].front && pair[0].crowding >= pair[1].crowding)), "Pareto front and crowding order");
-                let mut members = solution.iter().collect::<Vec<_>>();
-                members.sort_unstable_by_key(|member| member.point);
-                assert!(
-                    members.iter().enumerate().all(|(point, member)| {
-                        let (front, tradeoff) = coordinates(point);
-                        let crowding = match tradeoff {
-                            0 => f64::INFINITY,
-                            last if last == width - 1 => f64::INFINITY,
-                            _ => 4.0 / convert::<usize, f64>(width - 1),
-                        };
+            Id::new("qp", start.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
+            Throughput::Elements(variables.strict_cast::<u64>()),
+            move || Quadratic::new(start, variables),
+            |problem| solve(DefaultSettings { max_threads: 1, ..DefaultSettings::default() }, |_| false, Some(&problem.quadratic), &problem.linear, &problem.blocks, &problem.updates),
+            |problem, outcome| {
+                let solutions = outcome.as_ref().map_err(refused)?;
+                Refused::equal(solutions.len().get(), problem.planted.len(), "solve answers the base and every update")?;
+                iter::zip(solutions.iter(), &problem.planted)
+                    .map(|(solution, planted)| {
+                        let solution = solution.as_ref().map_err(refused)?;
+                        Refused::equal(solution.x.len(), planted.point.len(), "QP solution spans every variable")?;
+                        iter::zip(&solution.x, &planted.point).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "QP recovers the planted minimizer"))?;
+                        (&problem.weights * DVector::from_column_slice(&solution.x) - &planted.budgets)
+                            .iter()
+                            .try_for_each(|&residual| Refused::near(residual, 0.0, TOLERANCE, "QP meets its equality budgets"))?;
+                        Refused::near(solution.obj_val, planted.objective, TOLERANCE, "QP reaches the planted primal objective")?;
+                        Refused::near(solution.obj_val_dual, planted.objective, TOLERANCE, "QP reaches the planted dual objective")?;
+                        Ok(digest(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied()).map(f64::to_le_bytes)))
+                    })
+                    .try_collect::<Vec<_>>()
+                    .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
+            },
+        )
+    });
+    let ranks = POINTS.into_iter().map(|points| {
+        Case::new(
+            Id::new("nsga2-rank", "planted-fronts", Size::new(points.strict_cast::<u64>(), "points")),
+            Throughput::Elements(points.strict_cast::<u64>()),
+            move || {
+                let (width, located) = (points / FRONTS, fronts(points));
+                let objectives = DMatrix::from_fn(2, points, |axis, point| {
+                    let (front, tradeoff) = located(point);
+                    let step = match axis {
+                        0 => tradeoff,
+                        _ => width - 1 - tradeoff,
+                    };
+                    (step * FRONTS + front) as f64
+                });
+                let constraints = DMatrix::from_fn(1, points, |_, point| located(point).0.saturating_sub(FRONTS - 3) as f64);
+                (objectives, constraints)
+            },
+            |(objectives, constraints)| rank(objectives.as_view(), Some(constraints.as_view())),
+            |(_, constraints), ranked| {
+                let ranked = ranked.as_ref().or_refuse("NSGA-II ranks the population")?;
+                let (points, located) = (constraints.ncols(), fronts(constraints.ncols()));
+                let width = points / FRONTS;
+                Refused::equal(ranked.len(), points, "ranking keeps the population")?;
+                Refused::unless(
+                    ranked.array_windows().all(|[earlier, later]| earlier.front < later.front || (earlier.front == later.front && earlier.crowding >= later.crowding)),
+                    "ranking orders fronts, then crowding",
+                )?;
+                let members = ranked.iter().sorted_unstable_by_key(|member| member.point).collect::<Vec<_>>();
+                members.iter().enumerate().try_for_each(|(point, member)| {
+                    let (front, tradeoff) = located(point);
+                    let crowding = match tradeoff {
+                        0 => f64::INFINITY,
+                        last if last == width - 1 => f64::INFINITY,
+                        _ => 4.0 / (width - 1) as f64,
+                    };
+                    Refused::unless(
                         member.point == point
                             && member.front == front
                             && member.violation.total_cmp(&constraints[(0, point)]).is_eq()
-                            && (member.crowding.total_cmp(&crowding).is_eq() || (member.crowding - crowding).abs() < 1.0e-12)
-                    }),
-                    "Pareto analytical fronts, violations and normalized crowding"
-                );
-                Ok(digest_chunks(
-                    members.into_iter().flat_map(|member| [convert::<usize, f64>(member.point), convert::<usize, f64>(member.front), member.violation, member.crowding]).map(f64::to_le_bytes),
-                ))
+                            && (member.crowding.total_cmp(&crowding).is_eq() || (member.crowding - crowding).abs() < 1.0e-12),
+                        "ranking recovers the planted fronts, violations, and crowding",
+                    )
+                })?;
+                Ok(digest(members.iter().flat_map(|member| [member.point as f64, member.front as f64, member.violation, member.crowding]).map(f64::to_le_bytes)))
             },
         )
-    }
-    [100, 5_000]
-        .into_iter()
-        .flat_map(|variables| [Coupling::Sparse, Coupling::Dense].into_iter().flat_map(move |coupling| [linear_case(variables, coupling), quadratic_case(variables, coupling)]))
-        .chain([1_000, 20_000].into_iter().map(pareto_case))
-        .chain([10, 100].into_iter().map(nonlinear_case))
+        .pooled()
+    });
+    let descents = DIMENSIONS.into_iter().map(|dimensions| {
+        Case::new(
+            Id::new("lbfgs", "rosenbrock", Size::new(dimensions.strict_cast::<u64>(), "dimensions")),
+            Throughput::Elements(dimensions.strict_cast::<u64>()),
+            move || {
+                let bounds = must(Bounds::try_new(RangeInclusive { start: -5.0, last: 5.0 }));
+                (
+                    must(NEBTreeMap::try_from_map((0..dimensions).map(|dimension| (dimension, bounds)).collect()).or_refuse("Rosenbrock space holds a dimension")),
+                    DVector::from_fn(dimensions, |index, _| match index % 2 {
+                        0 => (index % 10) as f64 / 20.0 - 1.2,
+                        _ => 1.0,
+                    }),
+                    Settings {
+                        optimizer: Optimizer { algorithm: Algorithm::Lbfgs, maxeval: BoundedU32::const_new::<5_000>(), xtol_rel: Some(as_const!(StrictlyPositiveFinite, 1.0e-10)), .. },
+                        seed: 17,
+                        ..
+                    },
+                )
+            },
+            |(space, start, settings)| optimize(space, start.clone(), Target::Minimize, rosenbrock, settings),
+            |(_, start, _), solution| {
+                let solution = solution.as_ref().map_err(|failure| failure.as_ref().either(|never| match *never {}, refused))?;
+                Refused::equal(solution.point.len(), start.len(), "minimizer spans every dimension")?;
+                solution.point.iter().try_for_each(|&coordinate| Refused::near(coordinate, 1.0, TOLERANCE, "minimizer sits at all ones"))?;
+                Refused::near(solution.objective, 0.0, TOLERANCE, "minimum is zero")?;
+                Ok(digest(iter::once(solution.objective).chain(solution.point.iter().copied()).map(f64::to_le_bytes)))
+            },
+        )
+    });
+    linear.chain(quadratic).chain(ranks).chain(descents)
 }

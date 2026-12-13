@@ -3,13 +3,13 @@
 [package]
 name              = "rasm-bench-network"
 edition.workspace = true
-description       = "Bounded localhost HTTP/2 session throughput, allocation and counter benchmarks"
+description       = "HTTP/2 echo requests served by rasm-http over warm loopback connections"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bench]]
-name    = "http"
-path    = "http.rs"
+name    = "timing"
+path    = "timing.rs"
 harness = false
 
 [[bench]]
@@ -22,26 +22,33 @@ name    = "counters"
 path    = "counters.rs"
 harness = false
 
+[[bench]]
+name    = "paired"
+path    = "paired.rs"
+harness = false
+
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-axum                 = { workspace = true }
-bytes                = { workspace = true }
-clap                 = { workspace = true }
-criterion            = { workspace = true }
-futures              = { workspace = true }
-http                 = { workspace = true }
-http-body-util       = { workspace = true }
-hyper                = { workspace = true }
-hyper-util           = { workspace = true }
-nonempty-collections = { workspace = true }
-rasm-bench           = { workspace = true }
-rasm-http            = { workspace = true }
-thiserror            = { workspace = true }
-tokio                = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "time"] }
-tokio-util           = { workspace = true }
-validated            = { workspace = true }
-xxhash-rust          = { workspace = true }
+axum           = { workspace = true }
+bytes          = { workspace = true }
+futures        = { workspace = true }
+gungraun       = { workspace = true }
+http-body-util = { workspace = true }
+hyper          = { workspace = true }
+hyper-util     = { workspace = true }
+itertools      = { workspace = true }
+rand           = { workspace = true }
+rasm-bench     = { workspace = true }
+rasm-http      = { workspace = true }
+strum          = { workspace = true }
+tango-bench    = { workspace = true }
+tokio          = { workspace = true, features = ["net", "rt-multi-thread"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

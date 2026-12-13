@@ -3,23 +3,13 @@
 [package]
 name              = "rasm-bench-runtime"
 edition.workspace = true
-description       = "Benchmark telemetry, CLI settings and parsing, and owned process streams"
+description       = "Benchmark JSON log records, OTLP span export, request spans, process line splitting, and child spawn and reap"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bench]]
-name    = "telemetry"
-path    = "telemetry_bench.rs"
-harness = false
-
-[[bench]]
-name    = "process"
-path    = "process_bench.rs"
-harness = false
-
-[[bench]]
-name    = "cli"
-path    = "cli_bench.rs"
+name    = "timing"
+path    = "timing.rs"
 harness = false
 
 [[bench]]
@@ -32,40 +22,45 @@ name    = "counters"
 path    = "counters.rs"
 harness = false
 
+[[bench]]
+name    = "paired"
+path    = "paired.rs"
+harness = false
+
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 [[bin]]
-name  = "runtime-bench-peer"
-path  = "peer.rs"
+name  = "echo-peer"
+path  = "echo_peer.rs"
 test  = false
 bench = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-camino               = { workspace = true }
-clap                 = { workspace = true }
-criterion            = { workspace = true }
-fs-err               = { workspace = true }
-futures              = { workspace = true }
-nonempty-collections = { workspace = true }
-opentelemetry        = { workspace = true }
-opentelemetry-otlp   = { workspace = true }
-opentelemetry-proto  = { workspace = true }
-opentelemetry_sdk    = { workspace = true }
-prost                = { workspace = true }
-rasm-bench           = { workspace = true }
-rasm-cli             = { workspace = true }
-rasm-process         = { workspace = true }
-rasm-telemetry       = { workspace = true, features = ["export", "logs"] }
-serde                = { workspace = true }
-serde_json           = { workspace = true }
-serde_path_to_error  = { workspace = true }
-tempfile             = { workspace = true }
-thiserror            = { workspace = true }
-tokio                = { workspace = true, features = ["rt", "macros", "process", "io-util", "time"] }
-tracing              = { workspace = true }
-tracing-subscriber   = { workspace = true }
-validated            = { workspace = true }
-xxhash-rust          = { workspace = true }
+futures                            = { workspace = true }
+gungraun                           = { workspace = true }
+itertools                          = { workspace = true }
+opentelemetry                      = { workspace = true }
+opentelemetry-otlp                 = { workspace = true }
+opentelemetry-proto                = { workspace = true }
+opentelemetry-semantic-conventions = { workspace = true }
+opentelemetry_sdk                  = { workspace = true }
+prost                              = { workspace = true }
+rand                               = { workspace = true }
+rasm-bench                         = { workspace = true }
+rasm-process                       = { workspace = true }
+rasm-telemetry                     = { workspace = true, features = ["export", "logs"] }
+serde_json                         = { workspace = true }
+strum                              = { workspace = true }
+tango-bench                        = { workspace = true }
+thiserror                          = { workspace = true }
+tokio                              = { workspace = true, features = ["io-util", "macros", "process", "rt", "time"] }
+tracing                            = { workspace = true }
+tracing-subscriber                 = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

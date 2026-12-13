@@ -1,44 +1,41 @@
-use core::num::TryFromIntError;
 use std::io;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-pub enum AllocationDrift {
-    #[display("released pre-existing allocation baseline")]
-    BaselineReleased,
-    #[display("retained live memory after measurement")]
-    Retained,
-}
+use crate::{Allocation, Id, Refused, Tally};
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
-pub enum BenchError {
-    #[error("an allocation measurement is already active")]
-    AllocationScopeActive,
-    #[error("workload {kind}: {bytes} bytes")]
-    AllocationDrift { kind: AllocationDrift, bytes: usize },
-    #[error("steady-state workload allocated {allocs} blocks ({bytes} bytes), including {reallocs} reallocations")]
-    SteadyStateAllocation { allocs: usize, bytes: usize, reallocs: usize },
-    #[error("correctness digest mismatch: expected {expected:016x}, got {actual:016x}")]
-    DigestMismatch { expected: u64, actual: u64 },
-    #[error("process-wide hardware counters are unavailable on this platform")]
-    UnsupportedCounters,
-    #[error("process identifier does not fit i32")]
-    ProcessId(#[from] TryFromIntError),
-    #[error("unable to read Darwin process resource usage: {0}")]
-    Rusage(String),
-    #[error("process hardware counters did not advance monotonically")]
-    CounterRegression,
-    #[error("process hardware counters are unavailable or returned zero")]
-    CounterUnavailable,
-    #[error("benchmark name and sample series must be nonempty")]
-    EmptyReport,
-    #[error("benchmark report contains duplicate names or mixed measurement profiles")]
-    InvalidReport,
+#[error(transparent)]
+pub struct BenchError(Box<Fault>);
+
+impl From<Fault> for BenchError {
+    fn from(value: Fault) -> Self { Self(Box::new(value)) }
+}
+
+impl From<io::Error> for BenchError {
+    fn from(value: io::Error) -> Self { Fault::Io(value).into() }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Fault {
+    #[error("{id} is declared twice, and Criterion would merge both histories under it")]
+    Repeated { id: Id },
+    #[error("{id}: {source}")]
+    Refused { id: Id, source: Refused },
+    #[error("{id} digest {actual:016x} differs from its first call's {expected:016x}")]
+    Digest { id: Id, expected: u64, actual: u64 },
+    #[error("{id} breaks its {allocation} rule with {} blocks, {} bytes, {} reallocations, and {} retained bytes", tally.alloc_count, tally.alloc_bytes, tally.realloc_count, tally.live_bytes)]
+    Allocation { id: Id, allocation: Allocation, tally: Tally },
+    #[cfg(target_os = "linux")]
+    #[error("{id} counters ran {running_ns} of {enabled_ns} enabled nanoseconds, so the kernel multiplexed them")]
+    Multiplexed { id: Id, running_ns: u128, enabled_ns: u128 },
+    #[error("{id} read process hardware counters that stood still or ran backwards")]
+    CounterUnavailable { id: Id },
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[error("process hardware counters are unavailable on this platform")]
+    CounterUnsupported,
+    #[error("no case matches filter {filter}")]
+    Unmatched { filter: String },
     #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
+    Io(io::Error),
 }

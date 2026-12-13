@@ -1,255 +1,454 @@
 use core::f64::consts::{PI, TAU};
 use core::iter;
 use core::num::NonZero;
+use core::range::{Range, RangeInclusive};
 
-use approx::relative_eq;
-use nalgebra::convert;
+use itertools::{Itertools as _, iproduct};
 use ndarray::{Array1, Axis};
-use ndarray_conv::ConvMode;
 use num_complex::Complex;
-use rasm_bench::{SeededRng, digest_chunks, must};
-use rasm_signal_processing::{Average, Boundary, Direction, Lagged, Pass, Product, Rate, Samples, Scaling, Series, Stage, Taper, Welch, convolve, estimate, filter, spectrum};
-use uom::si::f64::Frequency;
+use rand::rngs::ChaCha8Rng;
+use rand::{RngExt as _, SeedableRng as _};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_signal_processing::{
+    Average, Band, Boundary, Decay, Direction, Lundeby, Pass, Product, Rate, Samples, Scaling, Series, Spectrum, Stage, Taper, Welch, bands, bank, banded, convolve, deconvolve, estimate, filter,
+    interaural, reverberation, signal, spectrum,
+};
+use strum::{IntoStaticStr, VariantArray};
+use uom::si::f64::{Frequency, Time};
 use uom::si::frequency::hertz;
+use uom::si::ratio::ratio;
 use uom::si::time::second;
 
-use super::{Case, Failure};
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Radix {
+    #[strum(serialize = "radix-2")]
+    Two,
+    Mixed,
+    Prime,
+}
+
+impl Radix {
+    fn length(self, scale: usize) -> usize {
+        match self {
+            Self::Two => scale,
+            Self::Mixed => scale / 16 * 15,
+            Self::Prime => must((scale..).find(|&candidate| (2..).take_while(|divisor| divisor * divisor <= candidate).all(|divisor| !candidate.is_multiple_of(divisor))).or_refuse("a prime follows the scale")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Statistic {
+    Mean,
+    Median,
+}
+
+impl Statistic {
+    fn periodogram(self, frames: usize) -> Periodogram {
+        let (waveform, transform) = fourier(SEGMENT.get());
+        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+        let gains = (0..frames).map(|frame| 4.0_f64.mul_add(f64::from(frame.is_multiple_of(17)), 0.6 + rng.random::<f64>())).collect::<Vec<_>>();
+        let squares = gains.iter().map(|gain| gain.powi(2)).sorted_unstable_by(f64::total_cmp).collect::<Vec<_>>();
+        let order = frames.div_ceil(2);
+        let (power, average) = match self {
+            Self::Mean => (squares.iter().sum::<f64>() / frames as f64, Average::Mean),
+            Self::Median => (squares[order - 1] / (order..=frames).map(|rank| (rank as f64).recip()).sum::<f64>(), Average::Median),
+        };
+        Periodogram {
+            series: series(gains.iter().flat_map(|&gain| waveform.iter().map(move |&sample| gain * sample)).collect()),
+            welch: Welch { segment: SEGMENT, taper: Taper::Rectangular, detrend: None, average, .. },
+            expected: transform.iter().enumerate().map(|(bin, coefficient)| sides(bin, SEGMENT.get()) * power * coefficient.norm_sqr() / (SAMPLE_RATE * SEGMENT.get() as f64)).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Filtering {
+    Forward,
+    ZeroPhase,
+}
+
+impl Filtering {
+    fn response(self, samples: usize) -> Response {
+        match self {
+            Self::Forward => {
+                let series = excitation(samples);
+                Response { expected: cascade(&series.samples.to_vec()), series, direction: Direction::Forward, margin: 0, tolerance: 1.0e-9 }
+            }
+            Self::ZeroPhase => {
+                let phase = |frequency: f64, index: usize| (TAU * frequency * index as f64 / SAMPLE_RATE).sin();
+                Response {
+                    series: series(Array1::from_shape_fn(samples, |index| TONES.iter().map(|&(frequency, amplitude)| amplitude * phase(frequency, index)).sum())),
+                    expected: (0..samples).map(|index| TONES.iter().map(|&(frequency, amplitude)| amplitude * attenuation(frequency) * phase(frequency, index)).sum()).collect(),
+                    direction: Direction::ZeroPhase,
+                    margin: MARGIN,
+                    tolerance: 1.0e-6,
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Inversion {
+    Direct,
+    Deconvolve,
+}
+
+impl Inversion {
+    fn recording(self, samples: usize) -> Recording {
+        let taps = samples / KERNEL_FRACTION;
+        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+        let excitation = Array1::from_shape_fn(samples, |_| rng.random_range(-1.0..1.0));
+        let decay = (-5.0 / taps as f64).exp();
+        let truncated = decay.powi(taps.strict_cast::<i32>());
+        let normalization = (1.0 - decay) / (1.0 - truncated);
+        let kernel = Array1::from_shape_fn(taps, |index| normalization * decay.powi(index.strict_cast::<i32>()));
+        let sample = |index: usize| excitation.get(index).copied().unwrap_or_default();
+        let recording = (0..samples + taps - 1)
+            .scan(0.0, |prior, index| {
+                *prior = decay.mul_add(*prior, truncated.mul_add(-index.checked_sub(taps).map_or(0.0, sample), sample(index)));
+                Some(normalization * *prior)
+            })
+            .collect::<Array1<f64>>();
+        Recording { inversion: self, excitation: series(excitation), kernel: series(kernel), recording: series(recording) }
+    }
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Acoustics {
+    T30,
+    Iacc,
+}
+
+impl Acoustics {
+    fn truncation(self) -> Option<Lundeby> {
+        match self {
+            Self::T30 => None,
+            Self::Iacc => Some(Lundeby { .. }),
+        }
+    }
+
+    fn impulse(self, samples: usize) -> Impulse {
+        let reverberation = samples as f64 / SAMPLE_RATE / 2.0;
+        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+        let floor = match self {
+            Self::T30 => 0.0,
+            Self::Iacc => NOISE_FLOOR,
+        };
+        Impulse {
+            acoustics: self,
+            response: series(Array1::from_shape_fn(samples, |index| {
+                let envelope = 10.0_f64.powf(-DECIBELS / 20.0 * index as f64 / SAMPLE_RATE / reverberation);
+                let sign = f64::from(rng.random_bool(0.5)).mul_add(2.0, -1.0);
+                floor.mul_add(3.0_f64.sqrt() * rng.random_range(-1.0..1.0), sign * envelope)
+            })),
+            reverberation,
+        }
+    }
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const SEED: u64 = 0x7369_676e_616c_7321;
 const SAMPLE_RATE: f64 = 48_000.0;
+const SCALES: [usize; 2] = [1 << 10, 1 << 16];
+const SEGMENT: NonZero<usize> = NonZero::new(1024).unwrap();
+const FRAMES: [usize; 2] = [63, 255];
+const BINS: [usize; 2] = [1024, 65_536];
+const FLOOR: f64 = 1.0e-3;
+const TONE: f64 = 1.0;
+const OCTAVE: NonZero<u8> = NonZero::<u8>::MIN;
+const SPAN: [f64; 2] = [31.5, 16_000.0];
+const SAMPLES: [usize; 2] = [10_000, 1_000_000];
+const CUTOFF: f64 = 3000.0;
+const ORDER: NonZero<u8> = NonZero::new(4).unwrap();
+const MARGIN: usize = 1000;
+const TONES: [(f64, f64); 2] = [(500.0, 1.0), (9000.0, 0.5)];
+const BANK_SPAN: [f64; 2] = [63.0, 8000.0];
+const KERNEL_FRACTION: usize = 16;
+const NOISE_FLOOR: f64 = 1.0e-3;
+const DECIBELS: f64 = 60.0;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Periodogram {
+    series: Series,
+    welch: Welch,
+    expected: Vec<f64>,
+}
+
+struct Banded {
+    spectrum: Spectrum,
+    bands: Vec<Band>,
+    expected: Vec<f64>,
+}
+
+impl Banded {
+    fn new(bins: usize) -> Self {
+        let width = SAMPLE_RATE / (2 * (bins - 1)) as f64;
+        let tone = bins / 3;
+        let frequencies = Array1::from_shape_fn(bins, |bin| Frequency::new::<hertz>(bin as f64 * width));
+        let octaves = must(bands(OCTAVE, band(SPAN)));
+        let expected = octaves
+            .iter()
+            .map(|octave| {
+                let count = ((octave.last.get::<hertz>() / width).floor() - (octave.start.get::<hertz>() / width).ceil() + 1.0).max(0.0);
+                FLOOR.mul_add(count, TONE * f64::from(octave.contains(&frequencies[tone]))) * width
+            })
+            .collect();
+        Self { spectrum: Spectrum { powers: Array1::from_shape_fn(bins, |bin| TONE.mul_add(f64::from(bin == tone), FLOOR)), frequencies, scaling: Scaling::Density }, bands: octaves, expected }
+    }
+}
+
+struct Response {
+    series: Series,
+    direction: Direction,
+    expected: Vec<f64>,
+    margin: usize,
+    tolerance: f64,
+}
+
+struct Recording {
+    inversion: Inversion,
+    excitation: Series,
+    kernel: Series,
+    recording: Series,
+}
+
+impl Recording {
+    fn expected(&self) -> (f64, Vec<f64>) {
+        let (samples, taps) = (self.excitation.samples.len(), self.kernel.samples.len());
+        match self.inversion {
+            Inversion::Direct => (0.0, self.recording.samples.to_vec()),
+            Inversion::Deconvolve => (
+                -((samples - 1) as f64) / SAMPLE_RATE,
+                iter::repeat_n(0.0, samples - 1).chain(self.kernel.samples.iter().copied()).chain(iter::repeat_n(0.0, samples - 1)).collect(),
+            ),
+        }
+    }
+}
+
+struct Impulse {
+    acoustics: Acoustics,
+    response: Series,
+    reverberation: f64,
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    fn fft_case(regime: &str, length: usize) -> Case {
-        let (input, expected) = fourier_fixture(length);
-        let count = convert::<usize, f64>(length);
-        let time_energy = input.iter().map(|sample| sample * sample).sum::<f64>();
-        Case::new(
-            format!("fft/{regime}/{length}"),
-            convert(length),
-            input,
-            |input| Ok(spectrum(input, Axis(0), [])?),
-            move |input, actual| {
-                assert!(actual.len() == expected.len(), "real FFT returned the wrong half-spectrum length");
-                assert!(
-                    actual.iter().zip(&expected).all(|(actual, expected)| {
-                        relative_eq!(actual.re, expected.re, epsilon = 1.0e-8, max_relative = 1.0e-10) && relative_eq!(actual.im, expected.im, epsilon = 1.0e-8, max_relative = 1.0e-10)
-                    }),
-                    "real FFT differs from the analytic spectrum of a multitonal impulse-excited signal"
-                );
-                let spectral_energy = actual.iter().enumerate().map(|(bin, coefficient)| coefficient.norm_sqr() * if bin == 0 || 2 * bin == input.len() { 1.0 } else { 2.0 }).sum::<f64>() / count;
-                assert!(relative_eq!(spectral_energy, time_energy, epsilon = 1.0e-8, max_relative = 1.0e-10), "FFT violates Parseval energy conservation");
-                Ok(digest_chunks(actual.iter().flat_map(|coefficient| [coefficient.re, coefficient.im]).map(f64::to_le_bytes)))
-            },
-        )
-    }
-    fn welch_case(segment: usize, frames: usize, average: Average) -> Case {
-        let (waveform, spectrum) = fourier_fixture(segment);
-        let mut rng = SeededRng::new(0x7765_6C63_6821);
-        let gains = Vec::from_fn(frames, |frame| 0.6 + rng.next_f64() + if frame.is_multiple_of(17) { 4.0 } else { 0.0 });
-        let data = series(Array1::from_iter(gains.iter().flat_map(|&gain| waveform.iter().map(move |&sample| gain * sample))));
-        let name = match average {
-            Average::Mean => "mean",
-            Average::Median => "bias-corrected-median",
-        };
-        let mean_square = match average {
-            Average::Mean => gains.iter().map(|gain| gain.powi(2)).sum::<f64>() / convert::<usize, f64>(frames),
-            Average::Median => {
-                let mut squares = gains.into_iter().map(|gain| gain.powi(2)).collect::<Vec<_>>();
-                squares.sort_unstable_by(f64::total_cmp);
-                let order = frames.div_ceil(2);
-                let bias = (order..=frames).map(|rank| convert::<usize, f64>(rank).recip()).sum::<f64>();
-                squares[order - 1] / bias
-            }
-        };
-        let width = SAMPLE_RATE / convert::<usize, f64>(segment);
-        let normalization = SAMPLE_RATE * convert::<usize, f64>(segment);
-        let expected = spectrum
-            .iter()
-            .enumerate()
-            .map(|(bin, coefficient)| {
-                let sides = if bin == 0 || 2 * bin == segment { 1.0 } else { 2.0 };
-                sides * mean_square * coefficient.norm_sqr() / normalization
-            })
-            .collect::<Vec<_>>();
-        let welch = Welch { segment: must(NonZero::new(segment).ok_or("nonempty Welch segment")), taper: Taper::Rectangular, detrend: None, average, .. };
-        Case::new(
-            format!("power/welch/{name}/{segment}-{frames}-frames"),
-            convert(segment * frames),
-            (data, welch),
-            |(data, welch)| Ok(estimate(data, *welch)?),
-            move |_, result| {
-                assert!(matches!(result.scaling, Scaling::Density) && result.frequencies.len() == expected.len(), "Welch scaling or frequency shape differs from the requested power density");
-                assert!(
-                    result.frequencies.iter().enumerate().all(|(bin, frequency)| convert::<usize, f64>(bin).mul_add(-width, frequency.get::<hertz>()).abs() < 1.0e-9),
-                    "Welch frequency calibration"
-                );
-                Ok(verified_samples(&expected, &result.powers))
-            },
-        )
-    }
-    fn fir_case(length: usize, taps: usize) -> Case {
-        let data = excitation(length);
-        let middle = taps / 2;
-        let cutoff = 0.125;
-        let weights = Array1::from_shape_fn(taps, |index| {
-            let distance = convert::<usize, f64>(index) - convert::<usize, f64>(middle);
-            let window = 0.5 * (1.0 - (TAU * convert::<usize, f64>(index) / convert::<usize, f64>(taps - 1)).cos());
-            window * if index == middle { 2.0 * cutoff } else { (TAU * cutoff * distance).sin() / (PI * distance) }
-        });
-        let kernel = series(&weights / weights.sum());
-        let expected = (middle..middle + length)
-            .map(|index| kernel.samples.iter().enumerate().filter_map(|(tap, &weight)| index.checked_sub(tap).and_then(|at| data.samples.get(at)).map(|&sample| sample * weight)).sum())
-            .collect::<Vec<_>>();
-        let boundary = Boundary { mode: ConvMode::Same, .. };
-        let lag = convert::<usize, f64>(middle) / SAMPLE_RATE;
-        Case::new(
-            format!("fir/windowed-sinc/{length}/{taps}"),
-            convert(length),
-            (data, kernel),
-            move |(data, kernel)| Ok(convolve(data, kernel, Product::Convolution, boundary)?),
-            move |(data, _), output| Ok(verified_convolution(data, &expected, lag, output)),
-        )
-    }
-    fn iir_case(length: usize, order: u8) -> Case {
-        let cutoff = 3000.0;
-        let data = excitation(length);
-        let stage = Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(cutoff)), order: must(NonZero::new(order).ok_or("IIR order must be nonzero")) };
-        let prewarp = (PI * cutoff / SAMPLE_RATE).tan();
-        let expected = (0..order / 2).fold(data.samples.to_vec(), |input, pole| {
-            let damping = 2.0 * (PI * f64::from(2 * pole + 1) / f64::from(2 * order)).sin();
-            let squared = prewarp * prewarp;
-            let normalization = damping.mul_add(prewarp, 1.0) + squared;
-            let feedforward = squared / normalization;
-            let a1 = 2.0 * (squared - 1.0) / normalization;
-            let a2 = (damping.mul_add(-prewarp, 1.0) + squared) / normalization;
-            input
-                .into_iter()
-                .scan([0.0; 4], |history, sample| {
-                    let [x1, x2, y1, y2] = *history;
-                    let output = a2.mul_add(-y2, a1.mul_add(-y1, feedforward * (2.0_f64.mul_add(x1, sample) + x2)));
-                    *history = [sample, x1, output, y1];
-                    Some(output)
-                })
-                .collect()
-        });
-        Case::new(
-            format!("iir/butterworth/{length}/{order}"),
-            convert(length),
-            data,
-            move |data| Ok(filter(data, [stage], Direction::Forward)?),
-            move |data, output| {
-                assert!(output.rate == data.rate, "IIR changed the sample rate");
-                Ok(verified_samples(&expected, &output.samples))
-            },
-        )
-    }
-    [("radix-2", 1024), ("radix-2", 65_536), ("mixed", 15_000), ("prime", 65_537)]
-        .into_iter()
-        .map(|(regime, length)| fft_case(regime, length))
-        .chain([(1024, 63), (4096, 255)].into_iter().flat_map(|(segment, frames)| [Average::Mean, Average::Median].into_iter().map(move |average| welch_case(segment, frames, average))))
-        .chain([(4096, 33), (65_536, 129)].into_iter().map(|(length, taps)| fir_case(length, taps)))
-        .chain([(4096, 2), (65_536, 8)].into_iter().map(|(length, order)| iir_case(length, order)))
-        .chain([(16_384, 1024, 4096), (262_144, 4096, 16_384)].into_iter().flat_map(|(length, taps, block)| convolution_cases(length, taps, block)))
-}
-
-// --- [FIXTURES]
-
 fn series(samples: Array1<f64>) -> Series { Series { rate: must(Rate::try_new(Frequency::new::<hertz>(SAMPLE_RATE))), samples: must(Samples::try_new(samples)) } }
 
+fn band([start, last]: [f64; 2]) -> Band { must(Band::try_new(RangeInclusive { start: Frequency::new::<hertz>(start), last: Frequency::new::<hertz>(last) })) }
+
+fn lowpass() -> Stage { Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(CUTOFF)), order: ORDER } }
+
+const fn sides(bin: usize, length: usize) -> f64 {
+    match (bin, 2 * bin == length) {
+        (0, _) | (_, true) => 1.0,
+        _ => 2.0,
+    }
+}
+
 fn excitation(length: usize) -> Series {
-    let mut rng = SeededRng::new(0x6465_6361_7965_6421);
+    let mut rng = ChaCha8Rng::seed_from_u64(SEED);
     series(Array1::from_shape_fn(length, |index| {
-        let time = convert::<usize, f64>(index);
+        let time = index as f64;
         let envelope = 0.5_f64.mul_add((TAU * time / 1024.0).cos(), 0.5);
-        let low = (TAU * time / 97.0).sin();
-        let high = (TAU * time / 5.0).cos();
-        envelope.mul_add(0.35_f64.mul_add(high, low), 0.2_f64.mul_add(rng.next_f64() - 0.5, 0.1))
+        envelope.mul_add(0.35_f64.mul_add((TAU * time / 5.0).cos(), (TAU * time / 97.0).sin()), 0.2_f64.mul_add(rng.random::<f64>() - 0.5, 0.1))
     }))
 }
 
-fn verified_samples(expected: &[f64], actual: &Array1<f64>) -> u64 {
-    assert!(actual.len() == expected.len(), "signal output length differs from the oracle");
-    assert!(
-        iter::zip(expected, actual).all(|(&reference, &sample)| sample.is_finite() && relative_eq!(sample, reference, epsilon = 1.0e-9, max_relative = 1.0e-8)),
-        "signal output differs from the independent numerical oracle"
-    );
-    digest_chunks(actual.iter().copied().map(f64::to_le_bytes))
-}
-
-fn verified_convolution(data: &Series, expected: &[f64], lag: f64, output: &Lagged) -> u64 {
-    assert!(output.series.rate == data.rate && relative_eq!(output.lag.get::<second>(), lag, epsilon = 1.0e-12), "convolution sample rate or lag differs from the requested boundary");
-    verified_samples(expected, &output.series.samples)
-}
-
-// --- [FOURIER]
-
-fn fourier_fixture(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
-    let count = convert::<usize, f64>(length);
+fn fourier(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
+    let count = length as f64;
     let tones = [(3, 0.75, 0.25), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
     let impulses = [(length / 7, 0.75), (length / 2, -1.25), (length - 1, 0.375)];
-    let phase = |bin: usize, index: usize| TAU * convert::<usize, f64>((bin * index) % length) / count;
+    let phase = |bin: usize, index: usize| TAU * ((bin * index) % length) as f64 / count;
     let input = Array1::from_shape_fn(length, |index| {
-        0.25 + tones.iter().map(|&(bin, cosine, sine)| f64::mul_add(sine, phase(bin, index).sin(), cosine * phase(bin, index).cos())).sum::<f64>()
+        0.25 + tones.iter().map(|&(bin, cosine, sine)| sine.mul_add(phase(bin, index).sin(), cosine * phase(bin, index).cos())).sum::<f64>()
             + impulses.iter().filter_map(|&(at, amplitude)| (at == index).then_some(amplitude)).sum::<f64>()
     });
     let expected = Array1::from_shape_fn(length / 2 + 1, |bin| {
-        let dc = if bin == 0 { 0.25 * count } else { 0.0 };
-        let harmonic: Complex<f64> = tones.iter().filter_map(|&(at, cosine, sine)| (at == bin).then_some(Complex::new(cosine, -sine) * (count / 2.0))).sum();
-        let broadband: Complex<f64> = impulses.iter().map(|&(at, amplitude)| Complex::cis(-phase(bin, at)) * amplitude).sum();
-        Complex::from(dc) + harmonic + broadband
+        let harmonic = tones.iter().filter_map(|&(at, cosine, sine)| (at == bin).then_some(Complex::new(cosine, -sine) * (count / 2.0))).sum::<Complex<f64>>();
+        let broadband = impulses.iter().map(|&(at, amplitude)| Complex::cis(-phase(bin, at)) * amplitude).sum::<Complex<f64>>();
+        Complex::from(0.25 * count * f64::from(bin == 0)) + harmonic + broadband
     });
     (input, expected)
 }
 
-// --- [CONVOLUTION]
+fn cascade(samples: &[f64]) -> Vec<f64> {
+    let order = ORDER.get();
+    let prewarp = (PI * CUTOFF / SAMPLE_RATE).tan();
+    (0..order / 2).fold(samples.to_vec(), |input, pole| {
+        let damping = 2.0 * (PI * f64::from(2 * pole + 1) / f64::from(2 * order)).sin();
+        let squared = prewarp * prewarp;
+        let normalization = damping.mul_add(prewarp, 1.0) + squared;
+        let (feedforward, first, second) = (squared / normalization, 2.0 * (squared - 1.0) / normalization, (damping.mul_add(-prewarp, 1.0) + squared) / normalization);
+        input
+            .into_iter()
+            .scan([0.0; 4], |history, sample| {
+                let [x1, x2, y1, y2] = *history;
+                let output = second.mul_add(-y2, first.mul_add(-y1, feedforward * (2.0_f64.mul_add(x1, sample) + x2)));
+                *history = [sample, x1, output, y1];
+                Some(output)
+            })
+            .collect()
+    })
+}
 
-fn convolution_cases(length: usize, taps: usize, block: usize) -> [Case; 2] {
-    let data = excitation(length);
-    let decay = (-5.0 / convert::<usize, f64>(taps)).exp();
-    let truncated = decay.powf(convert::<usize, f64>(taps));
-    let normalization = (1.0 - decay) / (1.0 - truncated);
-    let kernel = series(Array1::from_shape_fn(taps, |index| normalization * decay.powf(convert::<usize, f64>(index))));
-    let sample = |index: usize| data.samples.get(index).copied().unwrap_or_default();
-    let expected = (0..length + taps - 1)
-        .scan(0.0, |prior, index| {
-            let entering = sample(index);
-            let leaving = index.checked_sub(taps).map_or(0.0, sample);
-            let next = decay.mul_add(*prior, truncated.mul_add(-leaving, entering));
-            *prior = next;
-            Some(normalization * next)
-        })
-        .collect::<Vec<_>>();
-    let blocks = data.samples.axis_chunks_iter(Axis(0), block).map(|chunk| series(chunk.to_owned())).collect::<Vec<_>>();
-    let full_expected = expected.clone();
-    let boundary = Boundary { .. };
-    [
+fn attenuation(frequency: f64) -> f64 { (1.0 + ((PI * frequency / SAMPLE_RATE).tan() / (PI * CUTOFF / SAMPLE_RATE).tan()).powi(2 * i32::from(ORDER.get()))).recip() }
+
+fn compared(actual: impl IntoIterator<Item = f64>, expected: impl IntoIterator<Item = f64>, tolerance: f64, fact: &'static str) -> Result<(), Refused> {
+    iter::zip(actual, expected).try_for_each(|(actual, expected)| Refused::near(actual, expected, tolerance * (1.0 + expected.abs()), fact))
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    let transforms = iproduct!(Radix::VARIANTS, SCALES).map(|(&radix, scale)| {
+        let length = radix.length(scale);
         Case::new(
-            format!("convolution/whole-fft/{length}/{taps}"),
-            convert(length),
-            (data, kernel.clone()),
-            move |(data, kernel)| Ok(convolve(data, kernel, Product::Convolution, boundary)?),
-            move |(data, _), output| Ok(verified_convolution(data, &full_expected, 0.0, output)),
-        ),
-        Case::new(
-            format!("convolution/composed-overlap-add/{length}/{taps}/{block}"),
-            convert(length),
-            (blocks, kernel),
-            move |(blocks, kernel)| {
-                let mut output = vec![0.0; length + taps - 1];
-                blocks.iter().enumerate().try_for_each(|(index, input)| {
-                    let part = convolve(input, kernel, Product::Convolution, boundary)?;
-                    let offset = index * block;
-                    for (slot, value) in iter::zip(&mut output[offset..], &*part.series.samples) {
-                        *slot += value;
-                    }
-                    Ok::<_, Failure>(())
-                })?;
-                Ok(Array1::from_vec(output))
+            Id::new("fft", radix.into(), Size::new(length.strict_cast::<u64>(), "samples")),
+            Throughput::Elements(length.strict_cast::<u64>()),
+            move || fourier(length),
+            |(input, _)| spectrum(input, Axis(0), []),
+            |(input, expected), output| {
+                let output = output.as_ref().or_refuse("real FFT transforms the signal")?;
+                Refused::equal(output.len(), expected.len(), "FFT returns the half spectrum")?;
+                iter::zip(output, expected).try_for_each(|(actual, exact)| Refused::near((actual - exact).norm(), 0.0, 1.0e-9 * (1.0 + exact.norm()), "FFT matches the analytic spectrum"))?;
+                let energy = input.iter().map(|sample| sample * sample).sum::<f64>();
+                let spectral = output.iter().enumerate().map(|(bin, coefficient)| coefficient.norm_sqr() * sides(bin, input.len())).sum::<f64>() / input.len() as f64;
+                Refused::near(spectral, energy, 1.0e-10 * energy, "FFT conserves Parseval energy")?;
+                compared(signal(output, Axis(0), input.len(), []).or_refuse("inverse FFT returns the signal")?, input.iter().copied(), 1.0e-9, "inverse FFT returns the signal")?;
+                Ok(digest(output.iter().flat_map(|coefficient| [coefficient.re, coefficient.im]).map(f64::to_le_bytes)))
             },
-            move |_, output| Ok(verified_samples(&expected, output)),
-        ),
-    ]
+        )
+        .pooled()
+    });
+    let periodograms = iproduct!(Statistic::VARIANTS, FRAMES).map(|(&statistic, frames)| {
+        Case::new(
+            Id::new("welch", statistic.into(), Size::new(frames.strict_cast::<u64>(), "frames")),
+            Throughput::Elements((frames * SEGMENT.get()).strict_cast::<u64>()),
+            move || statistic.periodogram(frames),
+            |periodogram| estimate(&periodogram.series, periodogram.welch),
+            |periodogram, result| {
+                let result = result.as_ref().or_refuse("Welch estimates the power density")?;
+                let width = SAMPLE_RATE / SEGMENT.get() as f64;
+                Refused::unless(matches!(result.scaling, Scaling::Density) && result.frequencies.len() == periodogram.expected.len(), "Welch keeps the density scaling and bin count")?;
+                result.frequencies.iter().enumerate().try_for_each(|(bin, frequency)| Refused::near(frequency.get::<hertz>(), bin as f64 * width, 1.0e-9, "Welch calibrates every bin"))?;
+                compared(result.powers.iter().copied(), periodogram.expected.iter().copied(), 1.0e-8, "Welch matches the calibrated analytic power")?;
+                Ok(digest(result.powers.iter().map(|power| power.to_le_bytes())))
+            },
+        )
+        .pooled()
+    });
+    let banded_powers = BINS.into_iter().map(|bins| {
+        Case::new(
+            Id::new("band-power", "octave", Size::new(bins.strict_cast::<u64>(), "bins")),
+            Throughput::Elements(bins.strict_cast::<u64>()),
+            move || Banded::new(bins),
+            |fixture| banded(&fixture.spectrum, &fixture.bands),
+            |fixture, powers| {
+                Refused::equal(powers.len(), fixture.expected.len(), "band power covers every octave")?;
+                compared(powers.iter().copied(), fixture.expected.iter().copied(), 1.0e-9, "band sums hold the floor and the known tone")?;
+                Ok(digest(powers.iter().map(|power| power.to_le_bytes())))
+            },
+        )
+    });
+    let filters = iproduct!(Filtering::VARIANTS, SAMPLES).map(|(&filtering, samples)| {
+        Case::new(
+            Id::new("iir", filtering.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            Throughput::Elements(samples.strict_cast::<u64>()),
+            move || filtering.response(samples),
+            |response| filter(&response.series, [lowpass()], response.direction),
+            |response, output| {
+                let output = output.as_ref().or_refuse("filter runs")?;
+                Refused::unless(output.rate == response.series.rate && output.samples.len() == response.expected.len(), "filter keeps the rate and length")?;
+                let kept = response.expected.len() - 2 * response.margin;
+                compared(
+                    output.samples.iter().copied().skip(response.margin).take(kept),
+                    response.expected.iter().copied().skip(response.margin).take(kept),
+                    response.tolerance,
+                    "filter matches the direct-form reference",
+                )?;
+                Ok(digest(output.samples.iter().map(|sample| sample.to_le_bytes())))
+            },
+        )
+    });
+    let banks = SAMPLES.into_iter().map(|samples| {
+        Case::new(
+            Id::new("iir", "bank", Size::new(samples.strict_cast::<u64>(), "samples")),
+            Throughput::Elements(samples.strict_cast::<u64>()),
+            move || excitation(samples),
+            |series| bank(series, OCTAVE, band(BANK_SPAN), ORDER, Direction::Forward),
+            |series, output| {
+                let filtered = output.as_ref().or_refuse("bank filters every band")?;
+                let expected = bands(OCTAVE, band(BANK_SPAN)).or_refuse("octave bands span the bank")?;
+                Refused::equal(filtered.len(), expected.len(), "bank covers every octave band")?;
+                iter::zip(filtered, &expected)
+                    .map(|(passed, &octave)| {
+                        Refused::unless(passed.band == octave, "bank keeps the band order")?;
+                        let reference = filter(series, [Stage::Butterworth { pass: Pass::Band(octave), order: ORDER }], Direction::Forward).or_refuse("reference band filters")?;
+                        compared(passed.series.samples.iter().copied(), reference.samples.iter().copied(), 1.0e-12, "bank matches the single-band filter")?;
+                        Refused::near(passed.energy, reference.samples.dot(&*reference.samples) / SAMPLE_RATE, 1.0e-9 * passed.energy, "band energy integrates its series").map(|()| passed.energy)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|energies| digest(energies.iter().map(|energy| energy.to_le_bytes())))
+            },
+        )
+        .pooled()
+    });
+    let convolutions = iproduct!(Inversion::VARIANTS, SAMPLES).map(|(&inversion, samples)| {
+        Case::new(
+            Id::new("convolution", inversion.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            Throughput::Elements(samples.strict_cast::<u64>()),
+            move || inversion.recording(samples),
+            |recording| match recording.inversion {
+                Inversion::Direct => convolve(&recording.excitation, &recording.kernel, Product::Convolution, Boundary { .. }),
+                Inversion::Deconvolve => deconvolve(&recording.recording, &recording.excitation, 0.0),
+            },
+            |recording, output| {
+                let output = output.as_ref().or_refuse("convolution runs")?;
+                let (lag, expected) = recording.expected();
+                let peak = expected.iter().copied().map(f64::abs).fold(0.0, f64::max);
+                Refused::unless(output.series.rate == recording.excitation.rate && output.series.samples.len() == expected.len(), "convolution keeps the rate and full length")?;
+                Refused::near(output.lag.get::<second>(), lag, 1.0e-12, "convolution reports its lag")?;
+                iter::zip(output.series.samples.iter(), &expected).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, 1.0e-8 * peak, "convolution pairs with the direct sum"))?;
+                Ok(digest(output.series.samples.iter().map(|sample| sample.to_le_bytes())))
+            },
+        )
+        .pooled()
+    });
+    let decays = iproduct!(Acoustics::VARIANTS, SAMPLES).map(|(&acoustics, samples)| {
+        Case::new(
+            Id::new("decay", acoustics.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            Throughput::Elements(samples.strict_cast::<u64>()),
+            move || acoustics.impulse(samples),
+            |impulse| Decay::new(&impulse.response, impulse.acoustics.truncation()),
+            |impulse, decay| {
+                let decay = decay.as_ref().or_refuse("decay integrates the response")?;
+                match impulse.acoustics {
+                    Acoustics::T30 => Refused::near(
+                        reverberation(decay, RangeInclusive { start: -5.0, last: -35.0 }).or_refuse("T30 regression finds the decay")?.time.get::<second>(),
+                        impulse.reverberation,
+                        1.0e-3 * impulse.reverberation,
+                        "T30 recovers the synthetic T60",
+                    ),
+                    Acoustics::Iacc => Refused::unless(decay.noise.is_some(), "truncation finds the noise floor").and_then(|()| {
+                        let window = Range { start: Time::new::<second>(0.0), end: Time::new::<second>(impulse.response.samples.len() as f64 / SAMPLE_RATE) };
+                        Refused::near(interaural(decay, &impulse.response, &impulse.response, window).or_refuse("IACC correlates both ears")?.get::<ratio>(), 1.0, 1.0e-9, "identical ears correlate fully")
+                    }),
+                }?;
+                Ok(digest(decay.curve.series.samples.iter().map(|level| level.to_le_bytes())))
+            },
+        )
+    });
+    transforms.chain(periodograms).chain(banded_powers).chain(filters).chain(banks).chain(convolutions).chain(decays)
 }

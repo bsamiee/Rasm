@@ -3,12 +3,12 @@
 [package]
 name              = "rasm-bench-interchange"
 edition.workspace = true
-description       = "Scaling benchmarks for IFCX composition, DWG decoding and BCF issue archives"
+description       = "IFCX, DWG and BCF read, write, composition and projection benchmarks"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bench]]
-name    = "interchange"
+name    = "timing"
 path    = "timing.rs"
 harness = false
 
@@ -27,16 +27,22 @@ name    = "paired"
 path    = "paired.rs"
 harness = false
 
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
 acadrust             = { workspace = true }
-clap                 = { workspace = true }
-criterion            = { workspace = true }
-indexmap             = { workspace = true }
+gungraun             = { workspace = true }
+itertools            = { workspace = true }
 kurbo                = { workspace = true }
 nalgebra             = { workspace = true }
 nonempty-collections = { workspace = true }
+parry3d-f64          = { workspace = true }
+rand                 = { workspace = true }
 rasm-bcf             = { workspace = true }
 rasm-bench           = { workspace = true }
 rasm-drawing         = { workspace = true }
@@ -44,12 +50,10 @@ rasm-dwg             = { workspace = true }
 rasm-ifc             = { workspace = true }
 serde                = { workspace = true }
 serde_json           = { workspace = true }
-serde_path_to_error  = { workspace = true }
+strum                = { workspace = true }
 tango-bench          = { workspace = true }
-thiserror            = { workspace = true }
 typed_floats         = { workspace = true }
 uom                  = { workspace = true }
-xxhash-rust          = { workspace = true }
 zip                  = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

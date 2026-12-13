@@ -1,176 +1,196 @@
-use core::fmt::Write as _;
-use core::hint::black_box;
 use core::iter;
 use std::io::{Cursor, Write as _};
 
-use indexmap::IndexMap;
+use itertools::{Itertools as _, iproduct};
 use nalgebra::Vector3;
-use rasm_bcf::{IfcGuid, Issues, Projection, Topic, TopicUuid, Uuid, ViewpointUuid, read};
-use rasm_bench::{assert_digest, must};
+use nonempty_collections::NEVec;
+use rasm_bcf::{BcfError, IfcGuid, Issues, Projection, TopicUuid, Uuid, ViewpointUuid, read, write};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use strum::VariantArray as _;
 use uom::si::angle::degree;
 use uom::si::length::meter;
-use xxhash_rust::xxh3::Xxh3;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::{Failure, Prepared, Regime, must_many, prepared};
+use super::joined;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum View {
+    Camera,
+    Clipping,
+}
+
+impl View {
+    const fn planes(self) -> usize {
+        match self {
+            Self::Camera => 0,
+            Self::Clipping => 2,
+        }
+    }
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const TOPICS: [u32; 2] = [10, 500];
 const VIEWPOINTS: u32 = 2;
+const TITLE: &str = "Façade & structure 東京";
+const VERSION: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="3.0"/>"#;
+const TOLERANCE: f64 = 5.0e-10;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Archive {
+    bytes: Vec<u8>,
+    topics: u32,
+    view: View,
+}
+
+impl Archive {
+    fn new(view: View, topics: u32) -> Self {
+        let entries = (0..topics).flat_map(|index| {
+            let topic = topic_id(index);
+            let references = (0..VIEWPOINTS)
+                .map(|shot| {
+                    let id = viewpoint_id(index, shot);
+                    format!(r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{shot}</Index></ViewPoint>"#)
+                })
+                .collect::<String>();
+            let markup = format!(
+                r#"<Markup><Topic Guid="{topic}" TopicType="Clash" TopicStatus="Open"><Title>Façade &amp; structure 東京</Title><CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor><Description>Inspect floor {index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"#
+            );
+            iter::once((format!("{topic}/markup.bcf"), markup)).chain((0..VIEWPOINTS).map(move |shot| (format!("{topic}/{}.bcfv", viewpoint_id(index, shot)), visualization(view, index, shot))))
+        });
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        iter::once(("bcf.version".to_owned(), VERSION.to_owned())).chain(entries).for_each(|(name, xml)| {
+            must(writer.start_file(name, SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Deflated)));
+            must(writer.write_all(xml.as_bytes()));
+        });
+        Self { bytes: must(writer.finish()).into_inner(), topics, view }
+    }
+
+    fn check(&self, found: &Result<Issues, NEVec<BcfError>>) -> Result<u64, Refused> {
+        let issues = found.as_ref().map_err(joined).or_refuse("BCF read")?;
+        let rewritten = write(issues, Cursor::new(Vec::new())).or_refuse("BCF write of the read archive")?.into_inner();
+        Refused::unless(read(Cursor::new(rewritten.as_slice())).map_err(joined).or_refuse("BCF read of the written archive")? == *issues, "read of write equals the source")?;
+        verified(self.topics, self.view, issues)
+    }
+}
+
+struct Held {
+    issues: Issues,
+    topics: u32,
+    view: View,
+}
+
+impl Held {
+    fn new(view: View, topics: u32) -> Self { Self { issues: must(read(Cursor::new(Archive::new(view, topics).bytes.as_slice())).map_err(joined)), topics, view } }
+
+    fn check(&self, found: &Result<Cursor<Vec<u8>>, BcfError>) -> Result<u64, Refused> {
+        let reread = read(Cursor::new(found.as_ref().or_refuse("BCF write")?.get_ref().as_slice())).map_err(joined).or_refuse("BCF read of the written archive")?;
+        Refused::unless(reread == self.issues, "read of write equals the source")?;
+        verified(self.topics, self.view, &reread)
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn topic_id(index: u32) -> Uuid { Uuid::from_u128(u128::from(index) + 1) }
-
-fn viewpoint_id(index: u32, view: u32) -> Uuid { Uuid::from_u128(0x1000 + u128::from(index * VIEWPOINTS + view)) }
-
-fn component_id(index: u32, view: u32) -> Uuid { Uuid::from_u128(0x2000 + u128::from(index * VIEWPOINTS + view)) }
-
-fn verify(count: u32, views: u32, regime: Regime, issues: &Issues) -> u64 {
-    const TITLE: &str = "Façade & structure 東京";
-    fn geometry_digest(expected: &mut Xxh3, actual: &mut Xxh3, pairs: impl IntoIterator<Item = (f64, f64)>) {
-        for (want, got) in pairs {
-            assert!((got - want).abs() < 5.0e-10, "expected geometry scalar {want}, got {got}");
-            expected.update(&((want * 1.0e6).round() + 0.0).to_bits().to_le_bytes());
-            actual.update(&((got * 1.0e6).round() + 0.0).to_bits().to_le_bytes());
-        }
-    }
-    let topics: &IndexMap<TopicUuid, Topic> = &issues.topics;
-    assert_eq!(topics.len(), must(usize::try_from(count)), "archive topic count");
-    let (mut expected, mut actual) = (Xxh3::new(), Xxh3::new());
-    for index in 0..count {
-        let id = topic_id(index);
-        let (found, topic) = must(topics.get_key_value(&must(id.to_string().parse::<TopicUuid>())).ok_or("topic GUID"));
-        expected.update(id.to_string().as_bytes());
-        actual.update(found.to_string().as_bytes());
-        let description = format!("Inspect floor {index}");
-        for (want, got) in [
-            (TITLE, Some(topic.title.as_str())),
-            ("Clash", topic.r#type.as_ref().map(|kind| kind.as_str())),
-            ("Open", topic.status.as_ref().map(|status| status.as_str())),
-            ("coordinator@example.com", Some(topic.creation_author.as_str())),
-            (description.as_str(), topic.description.as_ref().map(|content| content.as_str())),
-        ] {
-            assert_eq!(got, Some(want), "topic {index} markup");
-            expected.update(want.as_bytes());
-            actual.update(must(got.ok_or("topic markup")).as_bytes());
-        }
-        assert_eq!(topic.viewpoints.len(), must(usize::try_from(views)), "topic viewpoint count");
-        for view in 0..views {
-            let view_id = viewpoint_id(index, view);
-            let (found_view, viewpoint) = must(topic.viewpoints.get_key_value(&must(view_id.to_string().parse::<ViewpointUuid>())).ok_or("viewpoint GUID"));
-            expected.update(view_id.to_string().as_bytes());
-            actual.update(found_view.to_string().as_bytes());
-            let visualization = must(viewpoint.visualization.as_ref().ok_or("visualization"));
-            assert_eq!(visualization.components.selection.len(), 1, "one selected component per viewpoint");
-            let selected = must(visualization.components.selection.first().and_then(|component| component.reference.as_ref().left()).copied().ok_or("selected IFC GUID"));
-            expected.update(component_id(index, view).as_bytes());
-            actual.update(Uuid::from(selected).as_bytes());
-            let camera = visualization.camera;
-            let (direction, projection) = match view {
-                0 => (Vector3::z(), 60.0),
-                _ => (Vector3::x(), 10.0),
-            };
-            let observed_projection = match (view, camera.projection) {
-                (0, Projection::Perspective(fov)) => fov.into_inner().get::<degree>(),
-                (1, Projection::Orthogonal(scale)) => scale.get::<meter>(),
-                (0, Projection::Orthogonal(_)) | (1, Projection::Perspective(_)) | (2.., Projection::Perspective(_) | Projection::Orthogonal(_)) => must(Err(Failure::UnexpectedProjection(view))),
-            };
-            let expected_geometry = [Vector3::new(f64::from(index), f64::from(view), 30.0), direction, Vector3::y()];
-            let observed_geometry = [camera.placement.translation.vector, camera.placement.rotation * Vector3::z(), camera.placement.rotation * Vector3::y()];
-            geometry_digest(
-                &mut expected,
-                &mut actual,
-                expected_geometry
-                    .into_iter()
-                    .flat_map(|vector| [vector.x, vector.y, vector.z])
-                    .chain([1.5, projection])
-                    .zip(observed_geometry.into_iter().flat_map(|vector| [vector.x, vector.y, vector.z]).chain([camera.aspect_ratio.into_inner(), observed_projection])),
-            );
-            assert_eq!(
-                visualization.clipping_planes.len(),
-                match regime {
-                    Regime::Compact => 0,
-                    Regime::Complex => 2,
-                },
-                "viewpoint clipping-plane count"
-            );
-            for (plane, (location, normal)) in
-                iter::zip(&visualization.clipping_planes, [(Vector3::new(f64::from(index), 0.0, 0.0), Vector3::x()), (Vector3::new(f64::from(index), 10.0, 20.0), -Vector3::y())])
-            {
-                geometry_digest(&mut expected, &mut actual, location.iter().chain(normal.iter()).copied().zip(plane.location.coords.iter().chain(plane.direction.iter()).copied()));
-            }
-        }
-    }
-    let digest = actual.digest();
-    must(assert_digest(expected.digest(), digest));
-    digest
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    let reads = iproduct!(View::VARIANTS, TOPICS).map(|(&view, topics)| {
+        Case::new(
+            Id::new("bcf-read", view.into(), Size::new(u64::from(topics), "topics")),
+            Throughput::Elements(u64::from(topics)),
+            move || Archive::new(view, topics),
+            |archive| read(Cursor::new(archive.bytes.as_slice())),
+            Archive::check,
+        )
+    });
+    let writes = iproduct!(View::VARIANTS, TOPICS).map(|(&view, topics)| {
+        Case::new(
+            Id::new("bcf-write", view.into(), Size::new(u64::from(topics), "topics")),
+            Throughput::Elements(u64::from(topics)),
+            move || Held::new(view, topics),
+            |held| write(&held.issues, Cursor::new(Vec::new())),
+            Held::check,
+        )
+    });
+    reads.chain(writes)
 }
 
-pub(super) fn parse(count: u32, regime: Regime) -> Prepared {
-    fn fixture(count: u32, views: u32, regime: Regime) -> Vec<u8> {
-        let entries = (0..count).flat_map(|index| {
-            let topic = topic_id(index);
-            let mut references = String::new();
-            for view in 0..views {
-                let id = viewpoint_id(index, view);
-                must(write!(references, r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{view}</Index></ViewPoint>"#));
-            }
-            let markup = (
-                format!("{topic}/markup.bcf"),
-                format!(
-                    r#"<Markup><Topic Guid="{topic}" TopicType="Clash" TopicStatus="Open">
-                  <Title>Façade &amp; structure 東京</Title>
-                  <CreationDate>2026-01-01T00:00:00Z</CreationDate>
-                  <CreationAuthor>coordinator@example.com</CreationAuthor>
-                  <Description>Inspect floor {index}</Description>
-                  <Viewpoints>{references}</Viewpoints></Topic></Markup>"#
-                ),
-            );
-            iter::once(markup).chain((0..views).map(move |view| {
-                let id = viewpoint_id(index, view);
-                let (camera, projection, direction) = match view {
-                    0 => ("PerspectiveCamera", "<FieldOfView>60</FieldOfView>", "<X>0</X><Y>0</Y><Z>1</Z>"),
-                    _ => ("OrthogonalCamera", "<ViewToWorldScale>10</ViewToWorldScale>", "<X>2</X><Y>0</Y><Z>0</Z>"),
-                };
-                let component = IfcGuid::from(component_id(index, view));
-                let clipping = match regime {
-                    Regime::Compact => String::new(),
-                    Regime::Complex => format!(
-                        "<ClippingPlanes>
-                    <ClippingPlane><Location><X>{index}</X><Y>0</Y><Z>0</Z></Location><Direction><X>2</X><Y>0</Y><Z>0</Z></Direction></ClippingPlane>
-                    <ClippingPlane><Location><X>{index}</X><Y>10</Y><Z>20</Z></Location><Direction><X>0</X><Y>-3</Y><Z>0</Z></Direction></ClippingPlane>
-                  </ClippingPlanes>"
-                    ),
-                };
-                (
-                    format!("{topic}/{id}.bcfv"),
-                    format!(
-                        r#"<VisualizationInfo Guid="{id}">
-                      <Components><Selection><Component IfcGuid="{component}"/></Selection></Components>
-                      <{camera}>
-                        <CameraViewPoint><X>{index}</X><Y>{view}</Y><Z>30</Z></CameraViewPoint>
-                        <CameraDirection>{direction}</CameraDirection>
-                        <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
-                        {projection}<AspectRatio>1.5</AspectRatio>
-                      </{camera}>
-                      {clipping}</VisualizationInfo>"#
-                    ),
-                )
-            }))
-        });
-        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-        for (name, xml) in iter::once(("bcf.version".to_owned(), r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="3.0"/>"#.to_owned())).chain(entries) {
-            must(writer.start_file(name, SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Deflated)));
-            must(writer.write_all(xml.as_bytes()));
-        }
-        must(writer.finish()).into_inner()
-    }
-    let views = match regime {
-        Regime::Compact => 1,
-        Regime::Complex => VIEWPOINTS,
+fn topic_id(index: u32) -> Uuid { Uuid::from_u128(u128::from(index) + 1) }
+
+fn viewpoint_id(index: u32, shot: u32) -> Uuid { Uuid::from_u128(0x1000 + u128::from(index * VIEWPOINTS + shot)) }
+
+fn component_id(index: u32, shot: u32) -> Uuid { Uuid::from_u128(0x2000 + u128::from(index * VIEWPOINTS + shot)) }
+
+fn visualization(view: View, index: u32, shot: u32) -> String {
+    let id = viewpoint_id(index, shot);
+    let component = IfcGuid::from(component_id(index, shot));
+    let (camera, projection, direction) = match shot {
+        0 => ("PerspectiveCamera", "<FieldOfView>60</FieldOfView>", "<X>0</X><Y>0</Y><Z>1</Z>"),
+        _ => ("OrthogonalCamera", "<ViewToWorldScale>10</ViewToWorldScale>", "<X>2</X><Y>0</Y><Z>0</Z>"),
     };
-    let bytes = fixture(count, views, regime);
-    prepared(move || must_many(read(Cursor::new(black_box(&bytes)))), move |issues| verify(count, views, regime, issues))
+    let clipping = match view {
+        View::Camera => String::new(),
+        View::Clipping => format!(
+            "<ClippingPlanes><ClippingPlane><Location><X>{index}</X><Y>0</Y><Z>0</Z></Location><Direction><X>2</X><Y>0</Y><Z>0</Z></Direction></ClippingPlane><ClippingPlane><Location><X>{index}</X><Y>10</Y><Z>20</Z></Location><Direction><X>0</X><Y>-3</Y><Z>0</Z></Direction></ClippingPlane></ClippingPlanes>"
+        ),
+    };
+    format!(
+        r#"<VisualizationInfo Guid="{id}"><Components><Selection><Component IfcGuid="{component}"/></Selection></Components><{camera}><CameraViewPoint><X>{index}</X><Y>{shot}</Y><Z>30</Z></CameraViewPoint><CameraDirection>{direction}</CameraDirection><CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>{projection}<AspectRatio>1.5</AspectRatio></{camera}>{clipping}</VisualizationInfo>"#
+    )
+}
+
+fn verified(topics: u32, view: View, issues: &Issues) -> Result<u64, Refused> {
+    Refused::equal(u32::try_from(issues.topics.len()).or_refuse("topic count")?, topics, "one topic per markup entry")?;
+    let facts = (0..topics)
+        .map(|index| {
+            let topic = issues.topics.get(&topic_id(index).to_string().parse::<TopicUuid>().or_refuse("topic GUID text")?).or_refuse("topic of every markup GUID")?;
+            let description = format!("Inspect floor {index}");
+            Refused::unless(
+                topic.title.as_str() == TITLE
+                    && topic.r#type.as_ref().map(|kind| kind.as_str()) == Some("Clash")
+                    && topic.status.as_ref().map(|status| status.as_str()) == Some("Open")
+                    && topic.creation_author.as_str() == "coordinator@example.com"
+                    && topic.description.as_ref().map(|text| text.as_str()) == Some(description.as_str()),
+                "topic markup",
+            )?;
+            Refused::equal(u32::try_from(topic.viewpoints.len()).or_refuse("viewpoint count")?, VIEWPOINTS, "viewpoints per topic")?;
+            (0..VIEWPOINTS)
+                .map(|shot| {
+                    let viewpoint = topic.viewpoints.get(&viewpoint_id(index, shot).to_string().parse::<ViewpointUuid>().or_refuse("viewpoint GUID text")?).or_refuse("viewpoint of every reference")?;
+                    let visualization = viewpoint.visualization.as_ref().or_refuse("visualization of every viewpoint")?;
+                    let selected = match visualization.components.selection.as_slice() {
+                        [component] => component.reference.as_ref().left().copied(),
+                        _ => None,
+                    }
+                    .or_refuse("one selected IFC GUID per viewpoint")?;
+                    Refused::unless(Uuid::from(selected) == component_id(index, shot), "selected component GUID")?;
+                    let camera = visualization.camera;
+                    let (scale, direction) = match (shot, camera.projection) {
+                        (0, Projection::Perspective(field)) => Some((field.into_inner().get::<degree>() - 60.0, Vector3::z())),
+                        (1, Projection::Orthogonal(scale)) => Some((scale.get::<meter>() - 10.0, Vector3::x())),
+                        _ => None,
+                    }
+                    .or_refuse("perspective then orthogonal camera")?;
+                    let placed = [camera.placement.translation.vector, camera.placement.rotation * Vector3::z(), camera.placement.rotation * Vector3::y()];
+                    iter::zip(placed, [Vector3::new(f64::from(index), f64::from(shot), 30.0), direction, Vector3::y()])
+                        .try_for_each(|(found, expected)| Refused::unless((found - expected).norm() < TOLERANCE, "camera point, direction and up vector"))?;
+                    Refused::unless(scale.abs() < TOLERANCE && (camera.aspect_ratio.into_inner() - 1.5).abs() < TOLERANCE, "field of view, world scale and aspect ratio")?;
+                    Refused::equal(visualization.clipping_planes.len(), view.planes(), "clipping planes per viewpoint")?;
+                    iter::zip(&visualization.clipping_planes, [(Vector3::new(f64::from(index), 0.0, 0.0), Vector3::x()), (Vector3::new(f64::from(index), 10.0, 20.0), -Vector3::y())]).try_for_each(
+                        |(plane, (location, normal))| Refused::unless((plane.location.coords - location).norm() < TOLERANCE && (plane.direction.into_inner() - normal).norm() < TOLERANCE, "clipping plane"),
+                    )?;
+                    Ok::<_, Refused>(placed
+                        .into_iter()
+                        .chain(visualization.clipping_planes.iter().flat_map(|plane| [plane.location.coords, plane.direction.into_inner()]))
+                        .flat_map(|vector| [vector.x, vector.y, vector.z])
+                        .collect_vec())
+                })
+                .try_collect::<Vec<_>>()
+        })
+        .try_collect::<Vec<_>>()?;
+    Ok(digest(facts.into_iter().flatten().flatten().map(|value| ((value * 1.0e6).round() + 0.0).to_le_bytes())))
 }

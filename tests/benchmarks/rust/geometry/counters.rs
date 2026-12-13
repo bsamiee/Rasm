@@ -1,47 +1,7 @@
-#![feature(default_field_values)]
-
-use core::hint::black_box;
-
-use clap::Parser as _;
-use rasm_bench::{NativeOptions, NativeReport, RusageCounters, must};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Runner {
-    options: NativeOptions,
-    reports: Vec<NativeReport>,
-}
-
-impl Runner {
-    fn case<P, W, V, T>(&mut self, name: &str, _gate: workloads::AllocationGate, prepare: P)
-    where
-        P: Fn() -> (W, V) + 'static,
-        W: Fn() -> T + 'static,
-        V: Fn(&T) -> u64 + 'static,
-        T: 'static,
-    {
-        const SAMPLES: usize = 5;
-        if !self.options.matches(name) {
-            return;
-        }
-        let (work, verify) = prepare();
-        let expected = verify(&work());
-        let samples = [(); SAMPLES].map(|()| {
-            let (result, sample) = must(RusageCounters::measure(|| black_box(work())));
-            must(rasm_bench::assert_digest(expected, verify(&result)));
-            sample
-        });
-        self.reports.push(must(NativeReport::counters(name, expected, &samples)));
-    }
-}
+#![feature(default_field_values, integer_casts, iterator_try_collect)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod workloads;
 
-fn main() {
-    must(rasm_bench::request_interactive_qos());
-    let mut runner = Runner { options: NativeOptions::parse(), reports: Vec::new() };
-    workloads::register(&mut runner);
-    must(runner.options.write(&runner.reports));
-}
+fn main() { rasm_bench::must(rasm_bench::counters(workloads::cases())) }

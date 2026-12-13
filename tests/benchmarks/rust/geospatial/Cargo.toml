@@ -3,23 +3,13 @@
 [package]
 name              = "rasm-bench-geospatial"
 edition.workspace = true
-description       = "Annual solar exposure, weather and coordinate transformation benchmarks"
+description       = "Solar exposure, sky matrix, weather file and coordinate transformation benchmarks"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bench]]
-name    = "solar_geometry"
-path    = "solar_geometry.rs"
-harness = false
-
-[[bench]]
-name    = "site"
-path    = "site.rs"
-harness = false
-
-[[bench]]
-name    = "weather"
-path    = "weather.rs"
+name    = "timing"
+path    = "timing.rs"
 harness = false
 
 [[bench]]
@@ -37,29 +27,36 @@ name    = "paired"
 path    = "paired.rs"
 harness = false
 
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-clap                 = { workspace = true }
-criterion            = { workspace = true }
-geo-types            = { workspace = true }
-itertools            = { workspace = true }
-jiff                 = { workspace = true }
-nalgebra             = { workspace = true }
-ndarray              = { workspace = true }
-nonempty-collections = { workspace = true }
-parry3d-f64          = { workspace = true }
-rasm-bench           = { workspace = true }
-rasm-proximity       = { workspace = true }
-rasm-site            = { workspace = true }
-rasm-solar-geometry  = { workspace = true, features = ["proximity"] }
-rasm-weather         = { workspace = true }
-tango-bench          = { workspace = true }
-thermalcomfort       = { workspace = true }
-thiserror            = { workspace = true }
-typed_floats         = { workspace = true }
-uom                  = { workspace = true }
-xxhash-rust          = { workspace = true }
+bounded-integer     = { workspace = true }
+gauss-quad          = { workspace = true }
+geo-types           = { workspace = true }
+geographiclib-rs    = { workspace = true }
+gungraun            = { workspace = true }
+itertools           = { workspace = true }
+jiff                = { workspace = true }
+nalgebra            = { workspace = true }
+ndarray             = { workspace = true }
+parry3d-f64         = { workspace = true }
+rand                = { workspace = true }
+rasm-bench          = { workspace = true }
+rasm-proximity      = { workspace = true }
+rasm-site           = { workspace = true }
+rasm-solar-geometry = { workspace = true, features = ["proximity"] }
+rasm-weather        = { workspace = true }
+solar-positioning   = { workspace = true }
+strict-num          = { workspace = true }
+strum               = { workspace = true }
+tango-bench         = { workspace = true }
+typed_floats        = { workspace = true }
+uom                 = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 
