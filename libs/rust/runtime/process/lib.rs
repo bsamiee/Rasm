@@ -1,8 +1,9 @@
-#![feature(error_reporter, try_blocks_heterogeneous)]
+#![feature(error_reporter, integer_casts, try_blocks_heterogeneous)]
 #![cfg_attr(unix, feature(exit_status_error))]
 
 #[cfg(windows)]
 use core::ffi::c_void;
+use core::mem;
 #[cfg(windows)]
 use core::mem::ManuallyDrop;
 use core::num::NonZero;
@@ -34,6 +35,7 @@ use std::sync::Arc;
 use futures::FutureExt as _;
 #[cfg(unix)]
 use futures::future::maybe_done;
+use futures::{TryStreamExt as _, stream};
 #[cfg(unix)]
 use nix::fcntl::{self, OFlag};
 #[cfg(target_vendor = "apple")]
@@ -196,8 +198,6 @@ pub fn detach() -> io::Result<()> {
 }
 
 pub fn grouped(command: Command, grace: Duration) -> io::Result<Group> {
-    let mut command = CommandWrap::from(command);
-    command.wrap(KillOnDrop);
     cfg_select! {
         unix => {{
             let (watch, parent) = io::pipe()?;
@@ -207,26 +207,25 @@ pub fn grouped(command: Command, grace: Duration) -> io::Result<Group> {
                 CommandWrap::with_new("/bin/sh", |shell| _ = shell.args(["-c", &script]).env_clear().stdin(watch).stdout(started).stderr(Stdio::null())).wrap(ProcessGroup::leader()).spawn()?;
             (&ready).read_exact(&mut [0])?;
             let leader = watcher.id().ok_or(io::ErrorKind::NotFound)?;
-            let child = command.wrap(ProcessGroup::attach_to(leader)).spawn()?.into_inner();
+            let child = CommandWrap::from(command).wrap(KillOnDrop).wrap(ProcessGroup::attach_to(leader)).spawn()?.into_inner();
             Ok(Group { inner: Box::new(OwnedGroup { child, watcher, _parent: parent }) })
         }}
         windows => {{
             let _: Duration = grace;
-            command.wrap(JobObject).spawn().map(|inner| Group { inner })
+            CommandWrap::from(command).wrap(KillOnDrop).wrap(JobObject).spawn().map(|inner| Group { inner })
         }}
     }
 }
 
-pub fn spawn(mut command: Command, buffer: usize, grace: Duration) -> Result<(Group, impl AsyncRead + Send + Unpin + 'static, impl AsyncWrite + Send + Unpin + 'static), ProcessError> {
+pub fn spawn(mut command: Command, buffer: NonZero<usize>, grace: Duration) -> Result<(Group, impl AsyncRead + Send + Unpin + 'static, impl AsyncWrite + Send + Unpin + 'static), ProcessError> {
     let program = command.as_std().get_program().to_owned();
     let spawned = try bikeshed io::Result<_> {
-        (buffer > 0).ok_or(io::ErrorKind::InvalidInput)?;
         cfg_select! {
             unix => {{
                 let (near, far) = Socket::pair()?;
                 [&near, &far].into_iter().map(SockRef::from).try_for_each(|socket| {
-                    socket.set_send_buffer_size(buffer)?;
-                    socket.set_recv_buffer_size(buffer)
+                    socket.set_send_buffer_size(buffer.get())?;
+                    socket.set_recv_buffer_size(buffer.get())
                 })?;
                 near.set_nonblocking(true)?;
                 let (reader, writer) = UnixStream::from_std(near)?.into_split();
@@ -234,7 +233,7 @@ pub fn spawn(mut command: Command, buffer: usize, grace: Duration) -> Result<(Gr
                 (grouped(command, grace)?, reader, writer)
             }}
             windows => {{
-                let _: usize = buffer;
+                let _: NonZero<usize> = buffer;
                 command.stdin(Stdio::piped()).stdout(Stdio::piped());
                 let mut child = grouped(command, grace)?;
                 let (reader, writer) = child.stdout().take().zip(child.stdin().take()).ok_or(io::ErrorKind::BrokenPipe)?;
@@ -276,28 +275,28 @@ pub async fn reap<T>(mut child: Group, grace: Duration, stopping: impl Future<Ou
 
 pub async fn lines<R>(reader: R, limit: u64, mut each: impl FnMut(&str))
 where R: AsyncRead + Unpin {
-    let budget = usize::try_from(limit).unwrap_or(usize::MAX);
+    let budget = limit.saturating_cast::<usize>();
     let kept = budget.checked_sub(1).map_or(0, |last| last.saturating_add(char::MAX_LEN_UTF8));
-    let mut emit = |line: &[u8]| {
-        let text = String::from_utf8_lossy(line.strip_suffix(b"\n").map_or(line, |text| text.strip_suffix(b"\r").unwrap_or(text)));
-        each(text.split_at(text.floor_char_boundary(budget)).0);
-    };
-    let (mut reader, mut line) = (BufReader::new(reader), Vec::new());
-    let read = try bikeshed io::Result<()> {
-        while let chunk @ [_, ..] = reader.fill_buf().await? {
-            let (taken, ended) = chunk.iter().position(|byte| *byte == b'\n').map_or((chunk.len(), false), |index| (index + 1, true));
-            line.extend_from_slice(&chunk[..taken.min(kept.saturating_sub(line.len()))]);
-            reader.consume(taken);
-            if ended && !line.is_empty() {
-                emit(&line);
-                line.clear();
+    stream::try_unfold(Some((BufReader::new(reader), Vec::new())), async |held| match held {
+        None => Ok::<_, io::Error>(None),
+        Some((mut buffered, mut line)) => match buffered.fill_buf().await? {
+            [] => Ok(Some((Some(line), None))),
+            chunk => {
+                let (taken, ended) = chunk.iter().position(|byte| *byte == b'\n').map_or((chunk.len(), false), |index| (index + 1, true));
+                line.extend_from_slice(&chunk[..taken.min(kept.saturating_sub(line.len()))]);
+                buffered.consume(taken);
+                Ok(Some((ended.then(|| mem::take(&mut line)), Some((buffered, line)))))
             }
-        }
-        if !line.is_empty() {
-            emit(&line);
-        }
-    };
-    read.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process output unreadable"));
+        },
+    })
+    .try_filter_map(async |line| Ok(line.filter(|bytes| !bytes.is_empty())))
+    .map_ok(|line| {
+        let text = String::from_utf8_lossy(line.strip_suffix(b"\n").map_or(line.as_slice(), |text| text.strip_suffix(b"\r").unwrap_or(text)));
+        each(text.split_at(text.floor_char_boundary(budget)).0);
+    })
+    .try_collect::<()>()
+    .await
+    .unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process output unreadable"));
 }
 
 #[cfg(unix)]
@@ -324,7 +323,7 @@ pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
         windows => {{
             match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
                 Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => Ok(()),
-                opened => Ok(Waiting::register(unsafe { OwnedHandle::from_raw_handle(opened?.0) })?.held.1.notified().await),
+                opened => try bikeshed io::Result<()> { Waiting::register(unsafe { OwnedHandle::from_raw_handle(opened?.0) })?.held.1.notified().await },
             }
         }}
         _ => {{
@@ -358,25 +357,41 @@ pub async fn login(directory: &Path, limit: Duration, grace: Duration) -> Result
     cfg_select! {
         unix => {{
             let user = Uid::effective();
-            let found = try bikeshed io::Result<User> { User::from_uid(user)?.ok_or(io::ErrorKind::NotFound)? };
-            let account = found.map_err(|source| ProcessError { program: format!("user {user}").into(), source })?;
-            let mut shell = Command::new(&account.shell);
-            shell.args(["-i", "-l", "-c", "printf '\\0'; exec /usr/bin/env -0"]).current_dir(directory).env_clear();
-            #[cfg(target_vendor = "apple")]
-            {
-                let printed = async |program: &str, arguments: &[&str]| {
-                    let refused = |source| ProcessError { program: program.into(), source };
-                    let output = Command::new(program).args(arguments).env_clear().stdin(Stdio::null()).kill_on_drop(true).output().await.map_err(refused)?;
-                    output.status.exit_ok().map_err(io::Error::other).map_err(refused)?;
-                    Ok::<_, ProcessError>(String::from_utf8_lossy_owned(output.stdout))
-                };
-                let domain = ["print", &format!("gui/{user}")];
-                let (launchd, temporary) = tokio::try_join!(printed("/bin/launchctl", &domain), printed("/usr/bin/getconf", &["DARWIN_USER_TEMP_DIR"]))?;
-                let block = launchd.lines().map(str::trim).skip_while(|line| *line != "environment = {").skip(1).take_while(|line| *line != "}");
-                shell.envs(block.filter_map(|line| line.split_once(" => "))).env("TMPDIR", temporary.trim_end())
+            let account = try bikeshed io::Result<User> { User::from_uid(user)?.ok_or(io::ErrorKind::NotFound)? }.map_err(|source| ProcessError { program: format!("user {user}").into(), source })?;
+            let session = cfg_select! {
+                target_vendor = "apple" => {{
+                    let printed = async |program: &str, arguments: &[&str]| {
+                        let refused = |source| ProcessError { program: program.into(), source };
+                        let output = Command::new(program).args(arguments).env_clear().stdin(Stdio::null()).kill_on_drop(true).output().await.map_err(refused)?;
+                        output.status.exit_ok().map_err(io::Error::other).map_err(refused)?;
+                        Ok::<_, ProcessError>(String::from_utf8_lossy_owned(output.stdout))
+                    };
+                    let domain = ["print", &format!("gui/{user}")];
+                    let (launchd, temporary) = tokio::join!(printed("/bin/launchctl", &domain), printed("/usr/bin/getconf", &["DARWIN_USER_TEMP_DIR"]));
+                    launchd?
+                        .lines()
+                        .map(str::trim)
+                        .skip_while(|line| *line != "environment = {")
+                        .skip(1)
+                        .take_while(|line| *line != "}")
+                        .filter_map(|line| line.split_once(" => "))
+                        .chain([("TMPDIR", temporary?.trim_end())])
+                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                        .collect::<Vec<_>>()
+                }}
+                _ => {{ Vec::new() }}
             };
-            shell.envs([("HOME", &account.dir), ("SHELL", &account.shell)]).envs([("USER", &account.name), ("LOGNAME", &account.name)]);
-            shell.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+            let mut shell = Command::new(&account.shell);
+            shell
+                .args(["-i", "-l", "-c", "printf '\\0'; exec /usr/bin/env -0"])
+                .current_dir(directory)
+                .env_clear()
+                .envs(session)
+                .envs([("HOME", &account.dir), ("SHELL", &account.shell)])
+                .envs([("USER", &account.name), ("LOGNAME", &account.name)])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
             let read = try bikeshed io::Result<Vec<(OsString, OsString)>> {
                 let mut child = grouped(shell, grace)?;
                 let mut stdout = child.stdout().take().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -388,8 +403,11 @@ pub async fn login(directory: &Path, limit: Duration, grace: Duration) -> Result
                 read.ok_or(io::ErrorKind::TimedOut)??;
                 status.exit_ok().map_err(io::Error::other)?;
                 let (_, environment) = printed.split_once(|byte| *byte == 0).ok_or(io::ErrorKind::InvalidData)?;
-                let entries = environment.split(|byte| *byte == 0).filter_map(|entry| entry.split_once(|byte| *byte == b'='));
-                entries.map(|entry| <[_; 2]>::from(entry).map(|text| OsString::from_vec(text.to_vec())).into()).collect()
+                environment
+                    .split(|byte| *byte == 0)
+                    .filter_map(|entry| entry.split_once(|byte| *byte == b'='))
+                    .map(|entry| <[_; 2]>::from(entry).map(|text| OsString::from_vec(text.to_vec())).into())
+                    .collect()
             };
             read.map_err(|source| ProcessError { program: account.shell.into(), source })
         }}
@@ -401,8 +419,10 @@ pub async fn login(directory: &Path, limit: Duration, grace: Duration) -> Result
                 let token = unsafe { Owned::new(token) };
                 unsafe { CreateEnvironmentBlock(&raw mut block, Some(*token), false) }?;
                 let at = |start: *const u16| unsafe { slice::from_raw_parts(start, PCWSTR(start).len()) };
-                let entries = iter::successors(Some(at(block.cast_const().cast())), |held| (!held.is_empty()).then(|| at(unsafe { held.as_ptr_range().end.add(1) })));
-                let variables = entries.filter_map(|entry| entry.split_once(|unit| *unit == u16::from(b'='))).map(|entry| <[_; 2]>::from(entry).map(OsString::from_wide).into()).collect();
+                let variables = iter::successors(Some(at(block.cast_const().cast())), |held| (!held.is_empty()).then(|| at(unsafe { held.as_ptr_range().end.add(1) })))
+                    .filter_map(|entry| entry.split_once(|unit| *unit == u16::from(b'=')))
+                    .map(|entry| <[_; 2]>::from(entry).map(OsString::from_wide).into())
+                    .collect();
                 unsafe { DestroyEnvironmentBlock(block) }?;
                 Ok::<_, io::Error>(variables)
             });
