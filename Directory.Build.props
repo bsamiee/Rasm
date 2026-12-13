@@ -18,8 +18,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Source Control">
-        <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries> <!-- Outputs follow their hashed inputs, so no assembly or package reads the commit, which a cached one would hold from an older run -->
-        <EnableSourceLink>false</EnableSourceLink>
+        <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink> <!-- Outputs follow their hashed inputs, so no assembly or package reads the commit, which a cached one would hold from an older run -->
         <EmbedAllSources>true</EmbedAllSources> <!-- Debuggers read sources from the PDB in place of commit-pinned SourceLink URLs -->
         <DebugType>embedded</DebugType> <!-- Every assembly carries its PDB, so a host loading it from an install folder binds breakpoints with no symbol file beside it -->
         <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild> <!-- Every build writes /_/ in place of the repository root, so one cached output serves every machine -->
@@ -47,7 +46,9 @@
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
         <AnalysisLevel>latest-all</AnalysisLevel>
-        <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+        <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
+        <WarningLevel>9999</WarningLevel> <!-- Every compiler warning wave, past the one the target framework selects -->
+        <Features>$(Features);strict</Features>
         <GenerateDocumentationFile>true</GenerateDocumentationFile> <!-- Roslyn parses the comments IDE0005 reads only when it writes documentation -->
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
         <NoWarn>$(NoWarn);NU5104</NoWarn> <!-- Packages below 1.0 pin prerelease dependencies -->
@@ -68,9 +69,10 @@
         <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
         <RestoreEnableAnalyzerAssets>true</RestoreEnableAnalyzerAssets>
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>
+        <NuGetAudit>false</NuGetAudit>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino">
+    <PropertyGroup Label="Rhino SDK">
         <RhinoSdkLine>[9.2.26342.13001, 9.3)</RhinoSdkLine>
         <RhinoSdkVersion>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0])</RhinoSdkVersion>
         <RhinoSdkBuild>$(RhinoSdkVersion.Split(`-`)[0])</RhinoSdkBuild>
@@ -93,10 +95,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Diagnostics">
-        <GlobalAnalyzerConfigFiles Include="$(RepositoryRoot).config/.globalconfig" />
+        <GlobalAnalyzerConfigFiles Include="$(RepositoryRoot).config/dotnet/.globalconfig" />
     </ItemGroup>
-
-    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.props" Condition="'$(RhinoHost)' == 'true'" />
 </Project>

@@ -65,6 +65,10 @@
         <Using Include="Rasm.Telemetry.Api" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Telemetry.Api'))" />
     </ItemGroup>
 
+    <ItemGroup Label="Test Access">
+        <InternalsVisibleTo Include="$(AssemblyName).Tests" Condition="!$(AssemblyName.EndsWith('.Tests'))" />
+    </ItemGroup>
+
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
         <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
@@ -104,7 +108,8 @@
         <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" Private="false" Condition="'@(_DirectMacOSRef)' != ''" />
         <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))" />
         <_DirectWindowsDesktopRef Remove="@(_DirectWindowsDesktopRef->WithMetadataValue('AdditionalReference', 'true'))" />
-        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/PresentationCore.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/PresentationFramework.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/WindowsBase.dll" Private="false" Condition="'@(_DirectWindowsDesktopRef)' != ''" />
+        <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" />
+        <Reference Include="@(WindowsDesktopReference->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/%(Identity).dll')" Private="false" Condition="'@(_DirectWindowsDesktopRef)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Package Assets">
@@ -191,9 +196,10 @@
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
+    <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.props" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.targets" Condition="'$(RhinoHost)' == 'true'" />
     <PropertyGroup>
         <_ClangSharpTargetsImported Condition="'$(_ClangSharpTargetsImported)' == ''">false</_ClangSharpTargetsImported>
     </PropertyGroup>
-    <Import Project=".config/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
+    <Import Project=".config/dotnet/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
 </Project>
